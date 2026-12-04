@@ -174,6 +174,7 @@ mod tests {
             summary: None,
             difficulty: Default::default(),
             repeatable: false,
+            seen: None,
         }
     }
     fn run(from: &Template, standing: Standing) -> SavedRunInfo {
@@ -196,6 +197,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: Vec::new(),
+            seen: None,
         }
     }
     fn event(run: &SavedRunInfo, session: Option<Uuid>) -> Event {

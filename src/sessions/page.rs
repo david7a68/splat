@@ -817,7 +817,7 @@ pub struct Sessions {
     pub wants_group: Option<String>,
     group_search: String,
     /// What tonight's note links, kept while another session's note is open.
-    tonight_links: Option<(Uuid, Vec<String>)>,
+    tonight_links: Option<(Uuid, u64, Vec<String>)>,
     pub wants_back_to_run: bool,
     /// A saved run to open, to read in full.
     pub wants_saved_run: Option<PathBuf>,
@@ -1062,10 +1062,10 @@ fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
     (out, count)
 }
 
-/// The lines of a section that hold prose, never a line made only of links.
-fn prose(section: &str) -> Option<String> {
-    let lines: Vec<_> = section
-        .lines()
+/// The lines that hold prose, never a line made only of links.
+fn prose<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let lines: Vec<_> = lines
+        .into_iter()
         .filter(|line| {
             let mut prose = line.trim().trim_start_matches(['-', '*', ' ']).to_owned();
             while let Some(start) = prose.find("[[") {
@@ -1077,43 +1077,70 @@ fn prose(section: &str) -> Option<String> {
             !prose.trim().is_empty()
         })
         .collect();
-    (!lines.is_empty()).then(|| plain_links(&lines.join("\n")))
+    (!lines.is_empty()).then(|| plain_links(lines.join("\n").trim()))
+}
+
+/// The lines of words of `body` that start in `range` (`Headings::blocks`): never a heading's
+/// line or a line in a code block.
+fn words_in<'a>(
+    body: &'a str,
+    found: &'a super::Headings,
+    range: std::ops::Range<usize>,
+) -> impl Iterator<Item = &'a str> + 'a {
+    found
+        .blocks(body, range)
+        .filter_map(|block| match block.kind {
+            super::Kind::Words(line) => Some(line),
+            super::Kind::Heading | super::Kind::Code { .. } => None,
+        })
+}
+
+/// The prose under a note's `What happened` (`Headings::section`, `words_in`): the session's own
+/// words, as the Last time line and Carry over both read them.
+fn written_prose(body: &str, found: &super::Headings) -> Option<String> {
+    let section = found.section(body, "What happened")?;
+    prose(words_in(body, found, section.words))
 }
 
 /// What the Last time line reads of the last session: the prose under its `What happened`,
 /// then its processed recap, the one source that carry-over reads too. When neither holds
 /// words, the note's first written line, so the line still shows last week's words: also a
 /// line before any section. `body` comes without the note's own title and date
-/// (`without_own_heading`); the line is never a heading, the recap of the session before, or
-/// the plan.
+/// (`without_own_heading`); the line is never a heading, a line in a code block, the recap of
+/// the session before, or the plan: no section under either heading, however many there are.
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
     // The note's headings, read once for every section below.
     let found = super::headings(body);
-    if let Some(words) =
-        super::section_text_in(body, &found, "What happened").and_then(|words| prose(&words))
-    {
+    if let Some(words) = written_prose(body, &found) {
         return Some(words);
     }
     if let Some(words) = processed() {
         return Some(words);
     }
-    // Skipped: the headings, and the recap's and the plan's sections.
-    let skipped: Vec<_> = ["Recap of last time", super::PLAN]
+    // Skipped: every section under the recap's and the plan's headings, walked once in the
+    // note's order beside the blocks.
+    let mut skipped: Vec<_> = ["Recap of last time", super::PLAN]
         .into_iter()
-        .filter_map(|name| found.section(body, name))
+        .flat_map(|name| found.sections(body, name))
         .map(|section| section.words)
         .collect();
-    let mut next = 0;
-    body.split_inclusive('\n')
-        .filter(|line| {
-            let at = next;
-            next += line.len();
-            !found.holds(at) && !skipped.iter().any(|range| range.contains(&at))
+    skipped.sort_by_key(|range| range.start);
+    let mut skipped = skipped.into_iter().peekable();
+    found
+        .blocks(body, 0..body.len())
+        .filter(|block| {
+            let at = block.lines.start;
+            while skipped.peek().is_some_and(|range| range.end <= at) {
+                skipped.next();
+            }
+            !skipped.peek().is_some_and(|range| range.contains(&at))
         })
-        .find_map(|line| {
-            let line = line.trim_end_matches(['\n', '\r']);
+        .find_map(|block| {
+            let super::Kind::Words(line) = block.kind else {
+                return None;
+            };
             let line = super::task_parts(line.trim()).map_or(line, |(_, words)| words);
-            prose(line.trim_start_matches(['-', '*', '+', ' ']))
+            prose([line.trim_start_matches(['-', '*', '+', ' '])])
         })
 }
 
@@ -1140,17 +1167,29 @@ pub(super) fn compact_plan(
 ) -> (String, Option<std::ops::Range<usize>>) {
     // The plan's heading and words, from one call: what is cut or replaced below is what was
     // read here.
-    let Some(found) = super::section(body, super::PLAN) else {
+    let headings = super::headings(body);
+    let Some(found) = headings.section(body, super::PLAN) else {
         return (body.to_owned(), None);
     };
     let plan = body[found.words.clone()].trim();
+    // The plan's blocks (`Headings::blocks`): a heading or a code block in it is the DM's own,
+    // so the plan stays as it is.
+    let mut own = false;
     // A line planned from a journey's check ends with its mark, which no reader shows.
-    let lines: Vec<_> = plan
-        .lines()
+    let lines: Vec<_> = headings
+        .blocks(body, found.words.clone())
+        .filter_map(|block| match block.kind {
+            super::Kind::Words(line) => Some(line),
+            super::Kind::Heading | super::Kind::Code { .. } => {
+                own = true;
+                None
+            }
+        })
         .filter(|line| !line.trim().is_empty())
         .map(|line| crate::timeline::checks::marked(line).words)
         .collect();
-    let only_planned_links = !lines.is_empty()
+    let only_planned_links = !own
+        && !lines.is_empty()
         && lines.iter().all(|line| {
             // A scene's line starts at the line's start; a nested copy of it is note text.
             if scenes.iter().any(|scene| *scene == line.trim_end()) {
@@ -1233,17 +1272,20 @@ pub(super) fn compact_plan(
     (reading, Some(start..start + words.len()))
 }
 
-/// Whether `body` has a line of words: not blank, not a heading's (`super::headings`), and not a
-/// lone list mark or rule.
+/// Whether `body` has written words (`Headings::blocks`): a code block, or a line of words that
+/// is not blank and not a lone list mark or rule. A heading is not.
 fn has_written_text(body: &str) -> bool {
     let found = super::headings(body);
-    let mut next = 0;
-    body.split_inclusive('\n').any(|line| {
-        let at = next;
-        next += line.len();
-        let line = line.trim();
-        !line.is_empty() && !found.holds(at) && !matches!(line, "-" | "*" | "---")
-    })
+    found
+        .blocks(body, 0..body.len())
+        .any(|block| match block.kind {
+            super::Kind::Words(line) => {
+                let line = line.trim();
+                !line.is_empty() && !matches!(line, "-" | "*" | "---")
+            }
+            super::Kind::Code { .. } => true,
+            super::Kind::Heading => false,
+        })
 }
 
 /// A session that is not tonight's: the session being played is dated before today, or the open
@@ -3954,7 +3996,7 @@ impl Sessions {
                     .insert(session, timeline::referenced_ids(&draft.body));
             }
         }
-        if let Some((_, names)) = &mut self.tonight_links {
+        if let Some((.., names)) = &mut self.tonight_links {
             for name in names
                 .iter_mut()
                 .filter(|name| name.eq_ignore_ascii_case(old))
@@ -3983,13 +4025,20 @@ impl Sessions {
         let tonight = self.current();
         if self.selected == tonight
             && let (Some(id), Some(draft)) = (tonight, &self.draft)
+            && self
+                .tonight_links
+                .as_ref()
+                .is_none_or(|(kept, seen, _)| (*kept, *seen) != (id, draft.revision()))
         {
-            self.tonight_links = Some((id, linked_names(&draft.body)));
+            // Read once per change of the words, outside code blocks (`linked_names_in`): a
+            // fenced example plans no group.
+            let names = super::linked_names_in(draft.body.as_str(), &draft.body.headings());
+            self.tonight_links = Some((id, draft.revision(), names));
         }
         self.tonight_links
             .as_ref()
-            .filter(|(id, _)| Some(*id) == tonight)
-            .map_or_else(Vec::new, |(_, names)| names.clone())
+            .filter(|(id, ..)| Some(*id) == tonight)
+            .map_or_else(Vec::new, |(.., names)| names.clone())
     }
 
     /// Everything the DM wrote, for Lookup. The open note gives the words not yet saved.
@@ -4741,6 +4790,14 @@ impl Sessions {
     }
 }
 
+impl Sessions {
+    /// The next poll looks at the disk, as when its interval has passed: the window came back
+    /// from another app, or a sync landed (`Splat::check_files`).
+    pub fn check_files(&mut self) {
+        self.last_check = None;
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 impl Sessions {
     pub fn busy(&self) -> bool {
@@ -4833,7 +4890,7 @@ impl Sessions {
 
     /// The next poll looks at the disk, as when its interval has passed.
     pub fn check_disk_now(&mut self) {
-        self.last_check = None;
+        self.check_files();
     }
 
     /// The open note changes outside Splat, as when Obsidian edits the same file.
@@ -5821,6 +5878,33 @@ mod tests {
         assert_eq!(
             recap_preview("What happened\n---\nThe heron slept.\n", none).as_deref(),
             Some("The heron slept.")
+        );
+        // #990: the heading as the Reader shows it, inline marks or a no-break space and all.
+        for heading in ["## **What happened**", "## What\u{a0}happened"] {
+            let marked = format!("Plan.\n\n{heading}\nThe heron slept.\n\n## Open threads\nWho?\n");
+            assert_eq!(
+                recap_preview(&marked, none).as_deref(),
+                Some("The heron slept."),
+                "{heading:?}"
+            );
+        }
+        // A line in a code block is never the line: not under `What happened`, not after it.
+        assert_eq!(
+            recap_preview("## What happened\n\n```\nNorth signal\n```\n", none),
+            None
+        );
+        assert_eq!(
+            recap_preview("```\nNorth signal\n```\n\nWe rode.\n", none).as_deref(),
+            Some("We rode.")
+        );
+        // Every plan and every older recap is left out, not only the first.
+        let twice = "## Plan for tonight\n\n- [ ] Meet Wren\n\n## What happened\n\n\
+                     ## Plan for tonight\n\n- [ ] Ring the bell\n\n## Recap of last time\n\nWe won.\n\n\
+                     ## Recap of last time\n\nWe lost.\n\n## Open threads\n\nThe ferry is gone.\n";
+        assert_eq!(
+            recap_preview(twice, none).as_deref(),
+            Some("The ferry is gone."),
+            "an unplayed plan is never the Last time line"
         );
         // Row 16: `What happened` first, as carry-over reads it, then the processed recap.
         let both = "## Recap of last time\nWe won.\n\n## What happened\nWe ran.";

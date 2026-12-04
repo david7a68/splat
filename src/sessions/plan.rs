@@ -17,7 +17,7 @@ use crate::{
     resolved::Resolved,
     sessions::{
         ActFault, Apply, NOT_SAVED, NoteUndo, PlanLine, RewardsFault, TaskLine, add_scene,
-        change_line, each_linked_name, insert_in_plan, linked_names, plain_links, ticked,
+        change_line, each_linked_name, insert_in_plan, plain_links, ticked,
     },
     timeline::{
         self, Book, checks,
@@ -125,6 +125,7 @@ pub(super) fn planned_saved_run<'a>(
             summary: None,
             difficulty: Default::default(),
             repeatable: false,
+            seen: None,
         }];
         runs.iter().find(|run| {
             run.standing == crate::encounter_run::Standing::Unfinished
@@ -155,56 +156,40 @@ fn unlink_group(body: &mut String, name: &str) {
     *body = unlink_planned_fight(body, name, 0);
 }
 
+/// The note's words without the `occurrence`-th plan link (`plan_links_in`) to `name`; the same
+/// words when there is none.
 fn unlink_planned_fight(body: &str, name: &str, occurrence: usize) -> String {
-    // The plan's words (`section`): a link elsewhere in the note stays.
-    let plan =
-        crate::sessions::section(body, crate::sessions::PLAN).map_or(0..0, |plan| plan.words);
-    let mut found = 0;
-    let mut removed = false;
-    let mut next = 0;
-    body.split_inclusive('\n')
-        .filter_map(|line| {
-            let at = next;
-            next += line.len();
-            if !plan.contains(&at) || removed {
-                return Some(line.to_owned());
-            }
-            let mut start = 0;
-            while let Some(at) = line[start..].find("[[") {
-                let at = start + at;
-                let Some(end) = line[at..].find("]]").map(|end| at + end + 2) else {
-                    break;
-                };
-                let target = &line[at + 2..end - 2];
-                if target
-                    .split('|')
-                    .next()
-                    .is_some_and(|target| target.trim().eq_ignore_ascii_case(name))
-                {
-                    if found == occurrence {
-                        removed = true;
-                        let prefix = line[..at].trim();
-                        if matches!(
-                            prefix,
-                            "" | "-" | "*" | "- [ ]" | "- [x]" | "- [X]" | "* [ ]" | "* [x]"
-                        ) && checks::marked(&line[end..]).words.trim().is_empty()
-                        {
-                            return None;
-                        }
-                        return Some(format!(
-                            "{}{}{}",
-                            &line[..at],
-                            target.rsplit('|').next().unwrap_or(target),
-                            &line[end..]
-                        ));
-                    }
-                    found += 1;
-                }
-                start = end;
-            }
-            Some(line.to_owned())
-        })
-        .collect()
+    crate::sessions::plan_links_in(body, &crate::sessions::headings(body))
+        .into_iter()
+        .filter(|link| link.name.eq_ignore_ascii_case(name))
+        .nth(occurrence)
+        .map_or_else(|| body.to_owned(), |link| unlink(body, &link))
+}
+
+/// The note's words without the plan link `link` (`PlanLink`), which `body` holds: an isolated
+/// plan line goes whole, and a link in a sentence leaves its words.
+fn unlink(body: &str, link: &crate::sessions::PlanLink) -> String {
+    let line = &body[link.line.clone()];
+    let (at, end) = (
+        link.link.start - link.line.start,
+        link.link.end - link.line.start,
+    );
+    let target = &line[at + 2..end - 2];
+    let prefix = line[..at].trim();
+    let mut out = body.to_owned();
+    if matches!(
+        prefix,
+        "" | "-" | "*" | "- [ ]" | "- [x]" | "- [X]" | "* [ ]" | "* [x]"
+    ) && checks::marked(&line[end..]).words.trim().is_empty()
+    {
+        out.replace_range(link.line.clone(), "");
+    } else {
+        out.replace_range(
+            link.link.clone(),
+            target.rsplit('|').next().unwrap_or(target),
+        );
+    }
+    out
 }
 
 /// A played event's unfinished saved run, unless it is the open run.
@@ -385,8 +370,9 @@ pub(super) fn words_outside_links(words: &str) -> String {
 /// One line of the plan as the plan draws it.
 enum ModelLine {
     Scene(Scene),
-    /// The planned fights that one line links, in its order.
-    Fights(Vec<String>),
+    /// The planned fights that one line links, in its order: each link where the note holds it
+    /// (`PlanLink`), named by its fight's name.
+    Fights(Vec<crate::sessions::PlanLink>),
 }
 
 /// The note's plan as rows: which lines are scenes, with what each scene links, and which
@@ -429,10 +415,10 @@ impl PlanModel {
         groups: &[Arc<crate::encounter_run::RunGroup>],
         index: Option<&ContentIndex>,
     ) -> Self {
-        let lines = crate::sessions::plan_lines_in(body, headings)
+        let lines = crate::sessions::plan_entries_in(body, headings)
             .into_iter()
-            .map(|line| {
-                let (names, task) = match line {
+            .map(|entry| {
+                let (names, task) = match entry.line {
                     PlanLine::Task(task) => (each_linked_name(&task.words), Some(task)),
                     PlanLine::Links(names) => (names, None),
                 };
@@ -449,13 +435,17 @@ impl PlanModel {
                         })
                     }
                     None => ModelLine::Fights(
-                        names
+                        entry
+                            .links
                             .into_iter()
-                            .filter_map(|name| {
+                            .filter_map(|link| {
                                 fights
                                     .iter()
-                                    .find(|fight| fight.name.eq_ignore_ascii_case(&name))
-                                    .map(|fight| fight.name.clone())
+                                    .find(|fight| fight.name.eq_ignore_ascii_case(&link.name))
+                                    .map(|fight| crate::sessions::PlanLink {
+                                        name: fight.name.clone(),
+                                        ..link
+                                    })
                             })
                             .collect(),
                     ),
@@ -583,6 +573,12 @@ pub(super) struct PlanProjection {
 pub(super) struct Planned {
     pub(super) name: String,
     pub(super) found: Resolved<Target>,
+    /// A planned fight's link, where the note holds it (`PlanLink`): what `Remove from tonight`
+    /// of this row removes. `None` for a group, which `unlink_group` removes by its name.
+    pub(super) link: Option<crate::sessions::PlanLink>,
+    /// The day a planned fight is played on when its line came from a journey's check
+    /// (`road_day`).
+    pub(super) day: Option<String>,
 }
 
 /// What a plan line's link names: an encounter or a group, by its place in `Plan::fights` or
@@ -655,18 +651,14 @@ impl Lines {
 impl PlanProjection {
     fn build(
         model: Arc<PlanModel>,
-        body: &str,
+        (body, headings): (&str, &crate::sessions::Headings),
         book: &Book,
         session: Option<Uuid>,
         plan: &Plan<'_>,
     ) -> Self {
         let lines = Lines::new(plan);
-        let mut played: BTreeMap<String, usize> = BTreeMap::new();
-        for event in &book.events {
-            if event.is_in(session) && event.run.is_some() {
-                *played.entry(event.title.to_lowercase()).or_default() += 1;
-            }
-        }
+        let mut played = played_in(&book.events, session);
+        let starts = timeline::clock(&book.events);
         let mut planned = Vec::new();
         let mut scenes: Vec<Vec<usize>> = vec![Vec::new()];
         for (at, line) in model.lines.iter().enumerate() {
@@ -675,19 +667,18 @@ impl PlanProjection {
                     .last_mut()
                     .expect("one list of scenes for each place")
                     .push(at),
-                ModelLine::Fights(names) => {
-                    for name in names {
-                        let found = lines.resolve(name, plan);
+                ModelLine::Fights(links) => {
+                    for link in links {
+                        let found = lines.resolve(&link.name, plan);
                         if found == Resolved::None {
                             continue;
                         }
-                        let done = played.entry(name.to_lowercase()).or_default();
-                        let waiting = *done == 0;
-                        *done = done.saturating_sub(1);
-                        if waiting {
+                        if take_played(&mut played, &link.name) {
                             planned.push(Planned {
-                                name: name.clone(),
+                                name: link.name.clone(),
                                 found,
+                                day: road_day(link, &book.events, &starts, session),
+                                link: Some(link.clone()),
                             });
                             scenes.push(Vec::new());
                         }
@@ -695,12 +686,16 @@ impl PlanProjection {
                 }
             }
         }
-        let planned_groups = linked_names(body)
+        // The note's links outside code blocks (`linked_names_in`): a fenced example plans
+        // no group.
+        let planned_groups = crate::sessions::linked_names_in(body, headings)
             .iter()
             .filter(|name| !lines.fights.contains_key(&name.to_lowercase()))
             .map(|name| Planned {
                 name: name.clone(),
                 found: lines.resolve(name, plan),
+                link: None,
+                day: None,
             })
             .filter(|planned| planned.found != Resolved::None)
             .collect();
@@ -980,63 +975,58 @@ pub enum SceneAct {
 /// Each link to a fight under the plan's heading, in order: where its line starts in the words,
 /// the fight, and whether it is still to come. A played event of the session takes one link of
 /// its name, so a plan can hold the same fight again.
-/// Each fight still to come in the plan, in order, by its name (lower case), with the day it
-/// is played on when its line came from a journey's check: `Day 2 of Road to the ford`
-/// (W5-D1).
-pub(super) fn road_days(
-    body: &str,
+/// The day a planned fight's line is played on when the line came from a journey's check:
+/// `Day 2 of Road to the ford` (W5-D1). `starts` is `timeline::clock(events)`.
+fn road_day(
+    link: &crate::sessions::PlanLink,
     events: &[timeline::Event],
+    starts: &[Option<u64>],
     session: Option<Uuid>,
-    fights: &[PlanFight],
-) -> Vec<(String, Option<String>)> {
-    let starts = timeline::clock(events);
-    plan_links(body, events, session, fights)
-        .into_iter()
-        .filter(|(_, _, waiting)| *waiting)
-        .map(|(at, fight, _)| {
-            let line = body[at..].lines().next().unwrap_or_default();
-            let day = checks::marked(line)
-                .mark
-                .and_then(|mark| mark.day_words(events, &starts, session));
-            (fight.name.to_lowercase(), day)
-        })
-        .collect()
+) -> Option<String> {
+    checks::marked(&link.words)
+        .mark
+        .and_then(|mark| mark.day_words(events, starts, session))
 }
 
+/// Each plan link (`plan_links_in`) that names a fight of `fights`, with the fight and whether
+/// it is still to come: a fight takes one link each time it was played in the session.
 fn plan_links<'a>(
     body: &str,
     events: &[timeline::Event],
     session: Option<Uuid>,
     fights: &'a [PlanFight],
-) -> Vec<(usize, &'a PlanFight, bool)> {
+) -> Vec<(crate::sessions::PlanLink, &'a PlanFight, bool)> {
+    let mut played = played_in(events, session);
+    crate::sessions::plan_links_in(body, &crate::sessions::headings(body))
+        .into_iter()
+        .filter_map(|link| {
+            let fight = fights
+                .iter()
+                .find(|fight| fight.name.eq_ignore_ascii_case(&link.name))?;
+            let waiting = take_played(&mut played, &fight.name);
+            Some((link, fight, waiting))
+        })
+        .collect()
+}
+
+/// How many times each fight (by its name in lower case) was played in `session`.
+fn played_in(events: &[timeline::Event], session: Option<Uuid>) -> BTreeMap<String, usize> {
     let mut played: BTreeMap<String, usize> = BTreeMap::new();
     for event in events {
         if event.is_in(session) && event.run.is_some() {
             *played.entry(event.title.to_lowercase()).or_default() += 1;
         }
     }
-    let mut links = Vec::new();
-    // The plan's words (`section`), by their lines.
-    let Some(plan) = crate::sessions::section(body, crate::sessions::PLAN) else {
-        return links;
-    };
-    let mut start = plan.words.start;
-    for line in body[plan.words].split_inclusive('\n') {
-        let at = start;
-        start += line.len();
-        let text = line.trim_end_matches(['\n', '\r']);
-        for name in each_linked_name(text) {
-            if let Some(fight) = fights
-                .iter()
-                .find(|fight| fight.name.eq_ignore_ascii_case(&name))
-            {
-                let done = played.entry(fight.name.to_lowercase()).or_default();
-                links.push((at, fight, *done == 0));
-                *done = done.saturating_sub(1);
-            }
-        }
-    }
-    links
+    played
+}
+
+/// One more plan link to the fight `name`: whether it is still to come (no play of it is left
+/// to take this link). The one rule of which link a play takes: the first ones, in order.
+pub(super) fn take_played(played: &mut BTreeMap<String, usize>, name: &str) -> bool {
+    let done = played.entry(name.to_lowercase()).or_default();
+    let waiting = *done == 0;
+    *done = done.saturating_sub(1);
+    waiting
 }
 
 /// The note's words with a plan line before the first line still to come, so that its fight is
@@ -1054,7 +1044,8 @@ fn plan_first(
         .into_iter()
         .find(|(_, _, waiting)| *waiting)
     {
-        Some((at, _, _)) => {
+        Some((link, _, _)) => {
+            let at = link.line.start;
             words.insert_str(at, &format!("{line}\n"));
             crate::sessions::inserted_in(&words, crate::sessions::PLAN, at..at + line.len())?;
         }
@@ -1130,10 +1121,15 @@ impl JourneyPlan {
             .filter(|(_, _, waiting)| *waiting)
             .map(|(_, fight, _)| fight.name.clone())
             .collect();
-        coming.extend(linked_names(body).into_iter().filter(|name| {
-            !fights.iter().any(|fight| fight.eq_ignore_ascii_case(name))
-                && groups.iter().any(|group| group.eq_ignore_ascii_case(name))
-        }));
+        let headings = crate::sessions::headings(body);
+        coming.extend(
+            crate::sessions::linked_names_in(body, &headings)
+                .into_iter()
+                .filter(|name| {
+                    !fights.iter().any(|fight| fight.eq_ignore_ascii_case(name))
+                        && groups.iter().any(|group| group.eq_ignore_ascii_case(name))
+                }),
+        );
         Self {
             known: fights.iter().chain(groups).cloned().collect(),
             coming,
@@ -1949,10 +1945,10 @@ impl Sessions {
         let note = self.notes.iter().find(|note| Some(note.id) == session)?;
         let text = std::fs::read_to_string(&note.path).ok()?;
         let fight = plan_fight_stubs(&[name.to_owned()]);
-        let (at, _, _) = plan_links(&text, events, session, &fight)
+        let (link, _, _) = plan_links(&text, events, session, &fight)
             .into_iter()
             .find(|(_, _, waiting)| *waiting)?;
-        checks::marked(text[at..].lines().next().unwrap_or_default()).mark
+        checks::marked(&link.words).mark
     }
 
     /// F9, W5-D1, at `Begin combat`: where a fight that enters the Timeline now is played. One
@@ -2931,27 +2927,28 @@ impl Sessions {
         planned: &[Planned],
     ) {
         let session = self.selected;
+        // The row's own link, where the note held it when the row was made (`Planned::link`).
+        let Some(link) = planned
+            .get(position)
+            .and_then(|planned| planned.link.clone())
+        else {
+            return;
+        };
         // A draft is open only for a selected session, so the act has its session.
         if let Some(draft) = &mut self.draft
             && let Some(note) = session
         {
-            let occurrence = book
-                .events
-                .iter()
-                .filter(|event| {
-                    event.is_in(session)
-                        && event.run.is_some()
-                        && event.title.eq_ignore_ascii_case(&name)
-                })
-                .count()
-                + planned[..position]
-                    .iter()
-                    .filter(|planned| planned.name.eq_ignore_ascii_case(&name))
-                    .count();
-            // A fight that is not in the words changes nothing, and says nothing, as before.
+            // The line changed since the row was made: nothing is removed, and the page says why.
+            if !link.stands_in(draft.body.as_str()) {
+                self.say(
+                    Tone::Warning,
+                    format!("{name} was not removed: its plan line changed. Try again."),
+                    session,
+                );
+                return;
+            }
             if let Ok(undo) = draft.apply(note, Apply::WithTyping, |words| {
-                let after = unlink_planned_fight(words, &name, occurrence);
-                (after != words).then_some(after)
+                link.stands_in(words).then(|| unlink(words, &link))
             }) {
                 self.plan_notice_state = Some((undo.after().to_owned(), book.events.clone()));
                 self.removed_fight = Some((session, position, name, undo));
@@ -3205,11 +3202,23 @@ impl Sessions {
                 .insert(design::memo::Revised::new(inputs))
                 .revision(),
         };
-        let body = self.draft.as_ref().map_or("", |draft| draft.body.as_str());
+        let draft = self.draft.as_ref();
         let builds = &mut cache.builds;
         Arc::clone(cache.kept.get_or(revision, || {
             *builds += 1;
-            Arc::new(PlanProjection::build(model, body, book, session, plan))
+            // The draft's headings, read once for its words (`NoteBody::headings`).
+            let headings = draft.map_or_else(
+                || Arc::new(crate::sessions::headings("")),
+                |draft| draft.body.headings(),
+            );
+            let body = draft.map_or("", |draft| draft.body.as_str());
+            Arc::new(PlanProjection::build(
+                model,
+                (body, &headings),
+                book,
+                session,
+                plan,
+            ))
         }))
     }
 
@@ -3769,6 +3778,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: vec![],
+            seen: None,
         }
     }
 
@@ -3782,6 +3792,110 @@ mod tests {
             revision: None,
             difficulty: Default::default(),
         }
+    }
+
+    /// A plan row holds its own link's place (`Planned::link`). A link in a heading of the plan
+    /// is a row, as the plan shows it: `Remove from tonight` of that row takes the heading's
+    /// link and leaves a later line to the same fight. A row whose line changed since the row
+    /// was made is refused with its reason, and the note keeps its words.
+    #[test]
+    fn remove_takes_the_rows_own_link_and_refuses_a_changed_line() {
+        use crate::sessions::{NewNote, create_note};
+        let dir = tempfile::tempdir().unwrap();
+        let note = create_note(
+            dir.path(),
+            &NewNote {
+                number: 1,
+                title: "One",
+                date: "2026-11-01",
+                campaign: "Marches",
+                template: "## Plan for tonight\n\n### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n\n```\n[[Ash Pack]]\n```\n",
+            },
+        )
+        .unwrap();
+        let fights = [planned_fight(
+            "Bridge Ambush",
+            "Encounters/Bridge Ambush.md",
+        )];
+        let groups = [std::sync::Arc::new(crate::encounter_run::RunGroup {
+            id: Uuid::new_v4(),
+            path: "Group.md".into(),
+            name: "Ash Pack".into(),
+            side: "enemies".into(),
+            encounter: None,
+            encounter_name: None,
+            members: vec![],
+            notes: String::new(),
+            xp: 0,
+            xp_unknown: vec![],
+            unavailable: 0,
+            unavailable_members: vec![],
+            problem: None,
+            warnings: vec![],
+        })];
+        let still = crate::design::memo::Revised::new(()).revision();
+        let plan = Plan {
+            fights: &fights,
+            saved_runs: &[],
+            saved_runs_revision: still,
+            fights_revision: still,
+            groups: &groups,
+            group_blocked: None,
+            group_open: false,
+            group_discard: &|_| None,
+            arrivals_open: false,
+            blocked: None,
+            run_directory: None,
+            open_run: None,
+            open_state: String::new(),
+            open_encounter: None,
+            party: &[],
+            tables: &[],
+        };
+        let book = Book::default();
+        let mut page = Sessions {
+            selected: Some(note.id),
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
+            folder: Some(dir.path().to_owned()),
+            draft: Some(Draft::open(&note.path, note.id).unwrap()),
+            ..Sessions::default()
+        };
+        let words = |page: &Sessions| page.draft.as_ref().unwrap().body.as_str().to_owned();
+        let projection = page.plan_projection(&book, Some(note.id), &plan, None);
+        let rows: Vec<&str> = projection
+            .planned
+            .iter()
+            .map(|planned| planned.name.as_str())
+            .collect();
+        assert_eq!(
+            rows,
+            ["Bridge Ambush", "Bridge Ambush"],
+            "a link in a heading of the plan is a row"
+        );
+        assert!(
+            projection.planned_groups.is_empty(),
+            "a group link in a code block is the DM's example, not a planned group"
+        );
+        let before = words(&page);
+        page.remove_planned_fight((0, "Bridge Ambush".into()), &book, &projection.planned);
+        assert_eq!(
+            words(&page),
+            before.replace("### [[Bridge Ambush]] at dusk", "### Bridge Ambush at dusk"),
+            "Remove takes the row's own link, in the heading"
+        );
+        // The rows of the words now; then the second row's line changes before its Remove.
+        let projection = page.plan_projection(&book, Some(note.id), &plan, None);
+        let changed =
+            words(&page).replace("- [[Bridge Ambush]]\n", "- [[Bridge Ambush]] at the ford\n");
+        let draft = page.draft.as_mut().unwrap();
+        let _ = draft.body.own_words(changed.clone(), None);
+        draft.edited();
+        page.remove_planned_fight((0, "Bridge Ambush".into()), &book, &projection.planned);
+        assert_eq!(words(&page), changed, "a changed line keeps its words");
+        assert_eq!(
+            page.notice().map(|notice| notice.words.as_str()),
+            Some("Bridge Ambush was not removed: its plan line changed. Try again."),
+        );
     }
 
     /// Review of PR 284, finding 1: the mark is one whole comment and nothing else. The DM's
@@ -3812,6 +3926,21 @@ mod tests {
         );
         let folded = super::super::compact_plan_for_reading(&alone, &fights, &[], &[], true);
         assert!(!folded.contains("Bridge"), "{folded:?}");
+        // A link in a code block in the plan is the DM's example: Remove takes the plan's own
+        // line, and Read keeps a plan with a code block as it is.
+        let example = "```\n- [[Bridge Ambush]]\n```\n";
+        let fenced = format!("## Plan for tonight\n{example}- [[Bridge Ambush]] {mark}\n");
+        assert_eq!(
+            unlink_planned_fight(&fenced, "Bridge Ambush", 0),
+            format!("## Plan for tonight\n{example}"),
+            "Remove takes the line outside the code block"
+        );
+        let with_code = format!("## Plan for tonight\n- [[Bridge Ambush]]\n{example}");
+        assert_eq!(
+            super::super::compact_plan_for_reading(&with_code, &fights, &[], &[], true),
+            with_code,
+            "a plan with a code block is not folded"
+        );
         let half = "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road\n";
         assert_eq!(
             super::super::compact_plan_for_reading(half, &fights, &[], &[], true),
@@ -4279,6 +4408,7 @@ mod tests {
                 setup: false,
                 saved_at: None,
                 unsent: Vec::new(),
+                seen: Some(splat_campaign::file_batch::Print::of(b"{}")),
             };
             let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
             sessions.record_deleted_run(book, deleted, id);
@@ -4516,7 +4646,7 @@ mod tests {
             .lines
             .iter()
             .flat_map(|line| match line {
-                ModelLine::Fights(names) => names.clone(),
+                ModelLine::Fights(links) => links.iter().map(|link| link.name.clone()).collect(),
                 ModelLine::Scene(_) => Vec::new(),
             })
             .collect();
@@ -4530,6 +4660,23 @@ mod tests {
         let offer = JourneyPlan::read(odd, &[], Some(session), &names, &[]);
         assert_eq!(offer.get("SHRINE"), Some(true));
         assert_eq!(offer.get("Ravens"), None);
+        // A group link in a code block is the DM's example: the group is not to come.
+        let pack = ["Ash Pack".to_owned()];
+        let fenced = "## Plan for tonight\n\n```\n[[Ash Pack]]\n```\n";
+        let offer = JourneyPlan::read(fenced, &[], Some(session), &names, &pack);
+        assert_eq!(
+            offer.get("Ash Pack"),
+            Some(false),
+            "a group link in a code block is not to come"
+        );
+        let linked = JourneyPlan::read(
+            &fenced.replace("```\n", ""),
+            &[],
+            Some(session),
+            &names,
+            &pack,
+        );
+        assert_eq!(linked.get("Ash Pack"), Some(true));
     }
 
     /// Row 123, R26 and points 1 to 3, 5: Timeline's `Plan “<name>”` for a journey of session B
@@ -5368,6 +5515,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: Vec::new(),
+            seen: None,
         };
         let mut page = Sessions {
             selected: Some(session),
@@ -5461,6 +5609,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: vec!["Kestrel".into()],
+            seen: None,
         };
         let mut other = saved.clone();
         other.id = Some(Uuid::new_v4());

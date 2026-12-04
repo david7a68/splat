@@ -244,6 +244,22 @@ impl Trackers {
         });
     }
 
+    /// The DM screen's tiles are hidden (another grid shows, Arrange begins, another page
+    /// shows): an amount field open in a tile ends there, and presses nothing. The field is
+    /// this object's, so it ends here, at the event that hides it, and no later key of the same
+    /// batch types into it or presses its action.
+    pub fn tiles_hidden(&mut self) {
+        if self
+            .view
+            .asking
+            .as_ref()
+            .is_some_and(|asking| matches!(asking.from, AskedIn::Tile { .. }))
+        {
+            self.view.asking = None;
+            self.view.focus_asking = false;
+        }
+    }
+
     /// Whether a proposed change of a Due row is ticked (the default) or the DM unticked it.
     pub fn ticked(&self, tick: &Tick) -> bool {
         !self.view.unticked.contains(tick)

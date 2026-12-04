@@ -258,37 +258,49 @@ impl Options {
             for source in &files {
                 let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
                 let bytes = fs::read(source).map_err(|e| e.to_string())?;
-                let mut staged =
-                    tempfile::NamedTempFile::new_in(&target).map_err(|e| e.to_string())?;
-                use std::io::Write;
-                staged
-                    .write_all(&bytes)
-                    .and_then(|_| staged.as_file().sync_all())
-                    .map_err(|e| e.to_string())?;
-                staged.persist_noclobber(&destination).map_err(|e| {
-                    format!("Could not move runs. No existing file was replaced: {e}")
-                })?;
+                // The one write path: a first creation, refused where a file has the path.
+                match crate::file_batch::write(&destination, None, Some(&bytes)) {
+                    crate::file_batch::Written::Done(())
+                    | crate::file_batch::Written::Unsynced((), _) => {}
+                    outcome => {
+                        return Err(format!(
+                            "Could not move runs. No existing file was replaced: {}",
+                            outcome.words(&destination).unwrap_or_default()
+                        ));
+                    }
+                }
                 copied.push((source.clone(), destination, bytes));
             }
             self.save(campaign, baseline)
         })();
+        // Each copy and each source goes only while it holds the bytes this move read
+        // (`file_batch::write`, the one conditional write).
+        use crate::file_batch::{Refusal, Written, write};
         if let Err(error) = result {
-            for (_, destination, _) in &copied {
-                let _ = fs::remove_file(destination);
+            let mut words = vec![error];
+            for (_, destination, bytes) in &copied {
+                // A copy that changed since this move made it stays, with its words.
+                match write(destination, Some(bytes), None) {
+                    Written::Done(()) | Written::Refused(_) => {}
+                    outcome => words.extend(outcome.words(destination)),
+                }
             }
-            return Err(error);
+            return Err(words.join(" "));
         }
         let mut warnings = Vec::new();
         for (source, _, bytes) in copied {
-            if fs::read(&source).ok().as_deref() == Some(bytes.as_slice()) {
-                if let Err(e) = fs::remove_file(&source) {
+            match write(&source, Some(&bytes), None) {
+                Written::Done(()) => {}
+                Written::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => {
                     warnings.push(format!("Could not remove {}: {e}", source.display()));
                 }
-            } else {
-                warnings.push(format!(
+                Written::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
                     "{} changed during the move and stays in the old folder.",
                     source.display()
-                ));
+                )),
+                outcome @ (Written::Unsynced(..) | Written::NotRestored { .. }) => {
+                    warnings.extend(outcome.words(&source));
+                }
             }
         }
         Ok((!warnings.is_empty())
@@ -417,8 +429,9 @@ impl Options {
                 document.baseline.as_deref(),
                 Some(&text),
             ),
-        ])?;
-        Ok(())
+        ])
+        .done()?
+        .map_or(Ok(()), Err)
     }
 }
 

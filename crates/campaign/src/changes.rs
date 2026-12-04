@@ -1,8 +1,8 @@
-//! How many changes Splat made, or found, in the files under a folder: one count per watched
-//! folder. The one write path (`file_batch`) moves it after each change that landed on disk (a
-//! file replaced, made or removed), and when it refuses a write because the file changed on disk
-//! (Splat found an outside change), on whatever thread the write runs. Nothing else moves it, so
-//! a write that failed before it changed a file leaves it as it was.
+//! How many changes Splat made in the files under a folder: one count per watched folder. The one
+//! write path (`file_batch`) moves it after each change that may have left other bytes at a path
+//! (a file replaced, made or removed, or a restore that did not finish), on whatever thread the
+//! write runs. Nothing else moves it, so a refused or failed write, which leaves the file as it
+//! was, moves nothing.
 //!
 //! A read of a folder's files notes the count before it reads ([`Seen`]). Its result still
 //! stands while the count has not moved ([`Seen::holds`]): a change Splat made after the read
@@ -58,8 +58,7 @@ fn watched(root: &Path) -> Arc<Folder> {
     folder
 }
 
-/// A change to the file at `path` landed on disk, or a write found the file changed on disk:
-/// each watched folder that holds it counts it. A live object's file holds the count back until
+/// A change to the file at `path` landed on disk: each watched folder that holds it counts it. A live object's file holds the count back until
 /// the object lets it go. Only the one write path calls this.
 pub(crate) fn changed(path: &Path) {
     let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);

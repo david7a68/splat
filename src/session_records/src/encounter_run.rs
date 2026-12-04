@@ -3,7 +3,6 @@ pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -179,6 +178,9 @@ pub struct SavedRunInfo {
     pub saved_at: Option<u64>,
     /// Who holds values not sent to D&D Beyond.
     pub unsent: Vec<String>,
+    /// The print of the bytes the row was drawn from (`None`: the list could not read them). A
+    /// delete from the row removes only that file (`DeletedRun::delete`).
+    pub seen: Option<splat_campaign::file_batch::Print>,
 }
 
 /// A run file the DM deleted, kept in memory for one step of undo.
@@ -188,49 +190,70 @@ pub struct DeletedRun {
     saved_at: Option<std::time::SystemTime>,
     pub encounter: String,
     pub unsent: Vec<String>,
+    /// The file is gone, but the system did not confirm it: the DM's words.
+    unsynced: Option<String>,
 }
 
 impl DeletedRun {
     /// One deletion warning on every page, including the way to keep unsent changes.
     pub fn message(&self) -> String {
         let name = &self.encounter;
-        if self.unsent.is_empty() {
+        let mut words = if self.unsent.is_empty() {
             format!("Deleted the saved run of “{name}”.")
         } else {
             format!(
                 "Deleted the saved run of “{name}”. It held changes for {} that D&D Beyond does not have. Undo to keep them.",
                 self.unsent.join(", ")
             )
+        };
+        if let Some(unsynced) = &self.unsynced {
+            words.push(' ');
+            words.push_str(unsynced);
         }
+        words
     }
 
-    /// Remove the run's file.
+    /// Remove the run's file: only the file the row was drawn from (`info.seen`). The Undo keeps
+    /// the exact bytes the remove took; nothing here reads the file to make its own baseline.
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
-        let bytes = fs::read(&info.path).map_err(|e| e.to_string())?;
+        const CHANGED: &str = "The saved run changed on disk. Nothing was deleted.";
+        let seen = info.seen.as_ref().ok_or(CHANGED)?;
         let saved_at = fs::metadata(&info.path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        fs::remove_file(&info.path).map_err(|e| e.to_string())?;
+        use splat_campaign::file_batch::{Refusal, Written, remove_seen, unsynced_words};
+        let (bytes, unsynced) = match remove_seen(&info.path, seen) {
+            Written::Done(bytes) => (bytes, None),
+            // Gone: the Undo is made, and the fault shows in the deletion's message.
+            Written::Unsynced(bytes, error) => (bytes, Some(unsynced_words(&info.path, &error))),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => return Err(CHANGED.into()),
+            outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
+        };
         Ok(Self {
             path: info.path.clone(),
             bytes,
             saved_at,
             encounter: info.encounter.clone(),
             unsent: info.unsent.clone(),
+            unsynced,
         })
     }
     /// Put the file back as it was. A file that has since appeared there stays.
     pub fn restore(&self) -> Result<(), String> {
-        let parent = self.path.parent().ok_or("Invalid run location")?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temp.write_all(&self.bytes)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        if let Some(at) = self.saved_at {
-            temp.as_file().set_modified(at).map_err(|e| e.to_string())?;
+        // The one write path: a first creation, refused where a file has the path now.
+        use splat_campaign::file_batch::{Written, write};
+        match write(&self.path, None, Some(&self.bytes)) {
+            Written::Done(()) | Written::Unsynced((), _) => {}
+            outcome => return Err(outcome.words(&self.path).unwrap_or_default()),
         }
-        temp.persist_noclobber(&self.path)
-            .map_err(|e| e.to_string())?;
+        // The run keeps its place in the lists, which sort by the time it was saved.
+        if let Some(at) = self.saved_at {
+            fs::File::options()
+                .write(true)
+                .open(&self.path)
+                .and_then(|file| file.set_modified(at))
+                .map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 }

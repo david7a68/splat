@@ -256,7 +256,13 @@ impl Store {
             before: self.baseline.clone(),
             after: Some(bytes.clone()),
         });
-        crate::file_batch::apply(&changes)?;
+        use crate::file_batch::Applied;
+        match crate::file_batch::apply(&changes) {
+            // On disk: the baseline moves. A folder the system did not confirm is not shown:
+            // a settings save has no notice for a done write (a gap the PR names).
+            Applied::Done | Applied::Unsynced(_) => {}
+            Applied::Refused(words) | Applied::NeedsRepair(words) => return Err(words),
+        }
         self.baseline = Some(bytes);
         Ok(())
     }

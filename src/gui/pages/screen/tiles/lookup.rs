@@ -37,7 +37,7 @@ pub(super) fn view(
             .density(Density::Read);
         left -= back.width(window) + XS;
         actions.push(
-            back.on_click(cx.listener(|root, _, _, cx| {
+            back.on_click(super::super::tile::on(&room.key, cx, |root, _, _, cx| {
                 root.app.lookup.go(crate::history::Step::Back);
                 cx.notify();
             }))
