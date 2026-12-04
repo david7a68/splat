@@ -617,6 +617,8 @@ fn trackers_at_the_smallest_window() {
     the_race_session(&mut shell);
     shell.press("ctrl-t");
     show_plan(&mut shell);
+    // #1016: the list runs past the window and has no footer: the rule at its foot says so.
+    capture(&mut shell, "trackers__02-trackers-beside-the-plan__960x640");
     shell.click("Cistern or Sands");
     shell.settle();
     assert_eq!(shell.read(|root| root.app.trackers.due()), 1);

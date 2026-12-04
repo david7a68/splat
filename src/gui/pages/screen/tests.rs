@@ -1872,6 +1872,83 @@ fn lookup_follows_the_grid_and_the_page() {
         "the search across a change of page"
     );
     assert_eq!(lookup_entry(&mut shell).as_deref(), Some(goblin.as_str()));
+    // #1016: a found session note keeps its reading place when Lookup changes host (the tile
+    // on `Table`, the side panel on `Notes`): its scroll is kept by the note, not by the
+    // result's place. A frame where nothing changed builds none of its found lines and compares
+    // none of its words.
+    new_session(&mut shell);
+    let long: String = (1..=80)
+        .map(|at| format!("Line {at}: the ferry waits at the Quillback ford.\n\n"))
+        .collect();
+    load_session(&mut shell, &format!("# Session\n\n{long}"));
+    // The tile reads the found notes again when it comes into view.
+    shell.press("ctrl-2");
+    shell.press("ctrl-1");
+    assert_eq!(lookup_place(&mut shell), Place::Tile);
+    shell.update(|root, _, cx| {
+        root.app.lookup.set_query("quillback");
+        cx.notify();
+    });
+    shell.settle();
+    let written = |shell: &mut Shell| {
+        shell.read(|root| {
+            matches!(
+                root.app.lookup.showing(),
+                crate::lookup::panel_view::Showing::Written(_)
+            )
+        })
+    };
+    assert!(written(&mut shell), "the found note is open in the tile");
+    let scroll = |shell: &mut Shell| {
+        shell.read(|root| {
+            let view = root
+                .pages
+                .lookup
+                .written
+                .as_ref()
+                .expect("the found note's view");
+            (view.scroll.offset().y, view.scroll.max_offset().y)
+        })
+    };
+    let (_, most) = scroll(&mut shell);
+    assert!(
+        most > px(300.0),
+        "the note is long enough to scroll: {most:?}"
+    );
+    shell.update(|root, _, cx| {
+        let view = root
+            .pages
+            .lookup
+            .written
+            .as_ref()
+            .expect("the found note's view");
+        view.scroll.set_offset(gpui::point(px(0.0), px(-240.0)));
+        cx.notify();
+    });
+    shell.settle();
+    shell.capture("screen-lookup-grids__02-found-note-tile__1920x1080");
+    shell.press("ctrl-2");
+    shell.press("ctrl-k");
+    assert_eq!(lookup_place(&mut shell), Place::Panel);
+    assert!(written(&mut shell), "the found note is open in the panel");
+    assert_eq!(
+        scroll(&mut shell).0,
+        px(-240.0),
+        "the found note keeps its reading place in the panel"
+    );
+    shell.capture("screen-lookup-grids__03-found-note-panel__1920x1080");
+    let found = crate::gui::pages::lookup::FOUND_LINES.with(std::cell::Cell::get);
+    let compared = crate::gui::kit::markdown::WORDS_COMPARED.with(std::cell::Cell::get);
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    assert_eq!(
+        (
+            crate::gui::pages::lookup::FOUND_LINES.with(std::cell::Cell::get),
+            crate::gui::kit::markdown::WORDS_COMPARED.with(std::cell::Cell::get),
+        ),
+        (found, compared),
+        "a frame where nothing changed builds no found lines and compares no words"
+    );
 }
 
 /// The Lookup tile at its least span and on a tall span, and a second Lookup tile on one grid,

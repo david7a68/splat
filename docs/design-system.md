@@ -3875,8 +3875,8 @@ a change it did not see.
   its lines go to the page's footer. Every kind gets it from the contract.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
   (a footer has its hairline always). The contract draws it for a body and for rows; a kind whose content
-  scrolls inside itself (Lookup, the entry tile's Reader) draws it with the same part
-  (`kit::scroll::foot_rule`, `kit::Pane::scroll_ruled`).
+  scrolls inside itself (Lookup, its found note and Trackers in it, the entry tile's Reader) draws it with
+  the same part (`kit::scroll::foot_rule`, through `kit::Pane::scroll_ruled` or `kit::scroll::ruled_column`).
 - **A wrong reference stops only its tile.** A note that is gone, a heading that is gone, an entry that no
   package gives, a quick action that is no longer in play: that tile says what is missing by name, at the
   empty state's place, with where the DM can mend it on a second muted line when there is such a place
