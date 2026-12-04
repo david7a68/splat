@@ -141,6 +141,21 @@ impl Change {
     }
 }
 
+/// A press on a task box as it was painted: the box's identity and the state it was drawn in.
+/// Made only where a box is painted (`Draw::task_box`); read only by `Controls::task`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TaskPress {
+    id: ControlId,
+    painted: bool,
+}
+
+impl TaskPress {
+    /// The box `id`, painted done (`true`) or open.
+    pub fn painted(id: ControlId, painted: bool) -> Self {
+        Self { id, painted }
+    }
+}
+
 /// What the view keeps for a control of the current preparation, made once with it: its
 /// identity, its act and (a task box's) its name.
 #[derive(Clone, Debug)]
@@ -265,6 +280,22 @@ impl Controls {
     /// kept `id` (see the module). None: the item is not certainly the same one.
     pub fn control(&self, id: ControlId) -> Option<Control> {
         self.placed.get(&id).map(|placed| placed.control)
+    }
+
+    /// THE rule for a pressed task box (the Reader's and the note editor's): it acts only when
+    /// its control is still the same item (`control`) and is in `blocks` in the state it was
+    /// painted in. Then its `[` byte now, and the state the DM saw.
+    pub fn task(&self, press: TaskPress, blocks: &[Block]) -> Option<super::TaskAct> {
+        let control = self.control(press.id)?;
+        let Some(Block::Paragraph(paragraph)) = blocks.get(self.block(press.id)?) else {
+            return None;
+        };
+        (paragraph.task_source == Some(control) && paragraph.task == Some(press.painted)).then(
+            || super::TaskAct {
+                at: control.source().0,
+                done: press.painted,
+            },
+        )
     }
 
     /// The control's focus handle, made the first time it is asked for: a Tab stop.
