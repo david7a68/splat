@@ -6234,11 +6234,14 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "slot 2 is not a button"
         );
         let missing_at = words_at(&mut shell, "quick", missing);
-        // A wrong reference: the title line's warning mark names it, above its slot.
-        let mark = one_target(&mut shell, "Warning: “Cistern or Sands” is not in play.");
+        // A wrong reference: the title line's warning mark names it, above its slot (each tile
+        // of the file has its own).
+        let marks = crate::gui::kit::probe::find_all("Warning: “Cistern or Sands” is not in play.");
         assert!(
-            mark.bottom() <= missing_at.top(),
-            "the warning mark {mark:?} is in the title line, above {missing_at:?}"
+            marks.iter().any(|mark| mark.bottom() <= missing_at.top()
+                && missing_at.top() - mark.bottom() < crate::gui::theme::Density::Read.row() * 2.0
+                && mark.left() > missing_at.left()),
+            "a warning mark {marks:?} is in the title line above {missing_at:?}"
         );
         let slot = |shell: &mut Shell, n: usize| {
             shell

@@ -779,15 +779,18 @@ pub(super) fn render(
                 .with_tooltip(title.to_string()),
         )
         .children(mark)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(XS)
-                .children(view.actions),
-        );
+        // No box for no actions: a status that ends the line ends at its end, not a gap before.
+        .when(!view.actions.is_empty(), |line| {
+            line.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(XS)
+                    .children(view.actions),
+            )
+        });
     // The rule under the title line: a hairline, or the accent while the tile holds the
     // keyboard, in one slot of the accent's width.
     let rule = div()
