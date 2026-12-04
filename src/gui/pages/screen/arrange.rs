@@ -213,11 +213,10 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
     if let Some(release) = released {
         let _ = root.app.screen.commit(release.held, release.act);
     }
-    // The move into Arrange ends the Play view: what lives only in it ends here, and so does
-    // an amount field open in a tile (its owner's, `Trackers::tiles_hidden`).
+    // The move into Arrange ends the Play view: the tiles' states that live only while they
+    // show end here (`tiles_hidden`).
     if super::mode(root, window, cx).arranging() {
-        root.pages.screen.end_play();
-        root.app.trackers.tiles_hidden();
+        super::tiles_hidden(root, &super::Left::All);
     }
     cx.notify();
 }

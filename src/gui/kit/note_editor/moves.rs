@@ -2920,6 +2920,14 @@ impl NoteHandle {
         self.0.read(cx).owns_keys(window, cx)
     }
 
+    /// Whether the input method holds a composition (marked text) in its text area: the
+    /// composed letters reach the note only when it ends, through this editor, so a page keeps
+    /// the editor drawn until then.
+    pub fn composing(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.0
+            .update(cx, |state, cx| state.note.composing(window, cx))
+    }
+
     /// Give it the keyboard, opening it at byte 0 when at rest.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.0.update(cx, |state, cx| {
@@ -2927,6 +2935,17 @@ impl NoteHandle {
             state.keyboard_to_note(window, cx);
             state.defer_flush(window, cx);
         });
+    }
+
+    /// The text area's own input handler, for a host that takes words for this note while the
+    /// keyboard is on the host (the shell's page area beside the Notes panel): a key's character,
+    /// a paste, and an input method's composition from its first marked text to its commit go
+    /// through the same text area as when it holds the keyboard, so the note owns them. The host
+    /// gives the note the keyboard (`focus`) before it writes.
+    pub fn input_handler(&self, cx: &App) -> gpui::ElementInputHandler<TextareaState> {
+        let input = self.0.read(cx).note.input().clone();
+        let bounds = input.read(cx).input_bounds();
+        gpui::ElementInputHandler::new(bounds, input)
     }
 
     /// Start or go on with an input method's composition at the caret (tests).

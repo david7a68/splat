@@ -71,8 +71,9 @@ impl Default for Kept {
 }
 
 impl Kept {
-    /// The Play view ends (Arrange starts): the `+` search, part of that view, closes with it.
-    pub(super) fn end_play(&mut self) {
+    /// The tile left the screen (another grid, Arrange, another page): the `+` search, part of
+    /// its view, closes with it.
+    pub(super) fn hidden(&mut self) {
         self.search = Stamped::new(Pins::default(), None);
     }
 }

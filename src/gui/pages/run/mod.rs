@@ -24,7 +24,7 @@ mod setup;
 mod stat_block;
 mod strip;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::encounter_run::{Command, Phase, Run, view};
 use crate::gui::{SplatRoot, kit, theme};
@@ -89,19 +89,25 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         run.refresh_portraits();
         run.autosave();
     }
-    // When Lookup or Notes closes, the keyboard comes back to the run, so its letters work
-    // again (the closed panel's field no longer holds it); a hidden editor keeps no key.
+    // When Lookup or Notes closes, the keyboard comes back to the page area, so the run's
+    // letters work again (the closed panel's field no longer holds it); a hidden editor keeps
+    // no key.
     let side_open =
         root.app.lookup.place() == crate::lookup::Place::Panel || root.app.sessions.notes_open;
     let closed = std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open;
-    if let Some(focus) = root.page_focus.of(Page::Run)
-        && (closed
-            || window
-                .focused(cx)
-                .is_none_or(|focused| focused == root.focus))
-    {
-        window.focus(focus, cx);
+    if closed {
+        window.focus(&root.focus, cx);
     }
+}
+
+/// The run's keys, on the shell's page area (`pages::keys`): they hear a key while the page area
+/// or any control of the run holds the keyboard.
+pub(crate) fn page_keys(
+    area: gpui::Stateful<gpui::Div>,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Stateful<gpui::Div> {
+    area.key_context("RunPage")
+        .on_key_down(cx.listener(keys::key_down))
 }
 
 /// The page.
@@ -146,19 +152,14 @@ pub(crate) fn render(
             field.focus = false;
         }
     }
-    let mut page = div()
+    div()
         .id("run-page")
-        .key_context("RunPage")
-        .on_key_down(cx.listener(keys::key_down))
         .flex()
         .flex_col()
         .size_full()
         .child(body)
-        .children(dialog);
-    if let Some(focus) = root.page_focus.of(Page::Run) {
-        page = page.track_focus(focus);
-    }
-    page.into_any_element()
+        .children(dialog)
+        .into_any_element()
 }
 
 /// The page's width: the window less the rail, the page's padding and a side panel.

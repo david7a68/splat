@@ -8,7 +8,7 @@ mod banner;
 mod footer;
 mod form;
 mod list;
-mod note;
+pub(crate) mod note;
 mod panel;
 mod plan;
 mod recordings;
@@ -22,6 +22,12 @@ pub(crate) type NoteView = crate::sessions::NoteView<crate::screen::TileKey>;
 // its edits and steps go through the note's own, and it draws the note's `/` menu.
 pub(crate) use note::{edited as note_edited, stepped as note_stepped};
 pub(crate) use slash::render as slash_menu;
+
+/// The DM screen's tiles left the screen: the `/` menu opened in a section tile ends
+/// (`screen::tiles_hidden`).
+pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &dyn Fn(&crate::screen::TileKey) -> bool) {
+    root.pages.sessions.note.slash.tiles_hidden(left);
+}
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -508,12 +514,13 @@ pub(crate) fn travel_act(root: &mut SplatRoot, act: crate::sessions::page::gpui_
     plan::act(root, act);
 }
 
-/// The note in the side panel beside another page (`Sessions::notes_panel`).
+/// The note in the side panel beside another page (`Sessions::notes_panel`), with the
+/// `NoteText` of the note it drew when it drew an editable note (`note::set_page_text`).
 pub(crate) fn render_notes_panel(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Option<note::NoteText>) {
     panel::render(root, window, cx)
 }
 
