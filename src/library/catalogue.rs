@@ -942,6 +942,32 @@ fn unlist_note<K, Q>(
     }
 }
 
+/// Note `note` (number `at`) in the duplicate index: its id, key and path. The notes already
+/// there go to `also`.
+fn list_all(maps: &mut DuplicateIndex, note: &Note, at: usize, also: &mut Vec<usize>) {
+    if let Some(entry) = &note.entry {
+        list_note(&mut maps.ids, entry.id, at, also);
+        if let Some(key) = &entry.key {
+            list_note(&mut maps.keys, key.clone(), at, also);
+        }
+    }
+    let mut same_path = Vec::new();
+    list_note(&mut maps.paths, note.path.clone(), at, &mut same_path);
+}
+
+/// Note `note` (number `at`) out of the duplicate index. The notes left with its id or key go
+/// to `also`.
+fn unlist_all(maps: &mut DuplicateIndex, note: &Note, at: usize, also: &mut Vec<usize>) {
+    if let Some(entry) = &note.entry {
+        unlist_note(&mut maps.ids, &entry.id, at, also);
+        if let Some(key) = &entry.key {
+            unlist_note(&mut maps.keys, key.as_str(), at, also);
+        }
+    }
+    let mut same_path = Vec::new();
+    unlist_note(&mut maps.paths, note.path.as_str(), at, &mut same_path);
+}
+
 /// An entry as other entries name it: its id, and its key when it has one.
 pub type EntryRef = (Uuid, Option<String>);
 
@@ -1026,10 +1052,6 @@ impl Notes {
     }
 }
 
-/// One applied change, as [`Loaded::apply`] hands it on: the note's place, the note before (None
-/// for a new one), its facts before, and the other notes whose duplicate state can change with it.
-type Applied = (usize, Option<Note>, Option<Facets>, Vec<usize>);
-
 /// A change of the Library's notes after a load: what [`Loaded::apply`] takes.
 pub enum NoteChange {
     /// Note `at` is now this note: an edit, a move, a new identity, or the file's own words
@@ -1037,11 +1059,70 @@ pub enum NoteChange {
     Edit(usize, Note),
     /// A new note: it takes the place after the last.
     Add(Note),
+    /// Note `at` leaves the notes. The last note takes its number, so this starts a new layout.
+    Remove(usize),
+}
+
+/// One layout of the notes: which note has which number. A load and each Remove (which moves
+/// the last note's number) start a new one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Layout(crate::design::memo::Revision);
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self(crate::design::memo::Revised::new(()).revision())
+    }
+}
+
+/// A note's number in one layout of the notes: what a holder keeps (the open note). Only that
+/// layout reads it ([`Loaded::at`]), so a number that a Remove moved is never read as another
+/// note's; [`Applied::follow`] carries it across the change.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct NoteAt {
+    at: usize,
+    layout: Layout,
+}
+
+/// What [`Loaded::apply`] did: each change's note number (None for a removed note), and the
+/// numbers it moved.
+pub struct Applied {
+    notes: Vec<Option<usize>>,
+    /// Each moved number, in order: where it went (None: the note left).
+    moves: Vec<(usize, Option<usize>)>,
+    from: Layout,
+    to: Layout,
+}
+
+impl Applied {
+    /// The first change's note, where it is now.
+    pub fn first(&self) -> Option<usize> {
+        self.notes.first().copied().flatten()
+    }
+
+    /// `note` (of the layout before the change) in the layout after it: None when its note
+    /// left, or when it was of another layout.
+    pub fn follow(&self, note: NoteAt) -> Option<NoteAt> {
+        if note.layout != self.from {
+            return None;
+        }
+        let mut at = note.at;
+        for &(from, to) in &self.moves {
+            if at == from {
+                at = to?;
+            }
+        }
+        Some(NoteAt {
+            at,
+            layout: self.to,
+        })
+    }
 }
 
 #[derive(Default)]
 pub struct Loaded {
     pub notes: Notes,
+    /// Which note has which number now ([`NoteAt`]).
+    layout: Layout,
     pub owners: Vec<Owner>,
     /// Problems that kept content from loading. The notes cannot show these again.
     /// Each keyed by its package or campaign id, so two packages with one name count twice.
@@ -1706,46 +1787,134 @@ impl Loaded {
     /// facets, the duplicates and shared paths, and the problems. What is worked out the first
     /// time a page asks (the row subtitles, broken links, dependents, spells) is dropped, to be
     /// worked out again. Gives each change's note place.
-    pub fn apply(&mut self, changes: Vec<NoteChange>) -> Vec<usize> {
+    pub fn apply(&mut self, changes: Vec<NoteChange>) -> Applied {
         if self.index.get().is_some() {
             // The index's Uses scope reads the duplicates.
             let _ = self.duplicate_index();
         }
-        let mut done = Vec::new();
+        let from = self.layout;
+        let (mut notes, mut moves) = (Vec::new(), Vec::new());
         for change in changes {
-            let (at, old) = match change {
+            match change {
                 NoteChange::Edit(at, note) => {
-                    (at, Some(std::mem::replace(&mut self.notes.0[at], note)))
+                    let old = std::mem::replace(&mut self.notes.0[at], note);
+                    self.followed(at, Some(old));
+                    notes.push(Some(at));
                 }
                 NoteChange::Add(note) => {
                     self.notes.0.push(note);
-                    (self.notes.len() - 1, None)
+                    self.followed(self.notes.len() - 1, None);
+                    notes.push(Some(self.notes.len() - 1));
                 }
-            };
-            let also = self.patch_maps(at, old.as_ref());
-            let facets = self.notes[at].entry.as_ref().and_then(Facets::of);
-            let old_facets = match self.facets.get_mut() {
-                Some(kept) if at < kept.len() => std::mem::replace(&mut kept[at], facets),
-                Some(kept) => {
-                    kept.push(facets);
-                    None
+                NoteChange::Remove(at) => {
+                    let last = self.notes.len() - 1;
+                    self.remove_note(at);
+                    notes.push(None);
+                    moves.push((at, None));
+                    if at != last {
+                        moves.push((last, Some(at)));
+                    }
+                    self.layout = Layout::default();
                 }
-                None => None,
-            };
-            done.push((at, old, old_facets, also));
-        }
-        self.patch_duplicate_ids(&done);
-        self.patch_shared_paths(&done);
-        if let Some(mut index) = self.index.take() {
-            for (at, old, old_facets, also) in &done {
-                let old = old.as_ref().map(|note| (note, old_facets.as_ref()));
-                index.apply(self, *at, old, also);
             }
-            let _ = self.index.set(index);
         }
         self.drop_asked();
         self.refresh_diagnostics();
-        done.into_iter().map(|(at, ..)| at).collect()
+        Applied {
+            notes,
+            moves,
+            from,
+            to: self.layout,
+        }
+    }
+
+    /// Note `at` of this layout, to keep: [`Loaded::at`] reads it while the layout lasts.
+    pub fn note_at(&self, at: usize) -> NoteAt {
+        NoteAt {
+            at,
+            layout: self.layout,
+        }
+    }
+
+    /// The number of a kept note, when it is of this layout.
+    pub fn at(&self, note: NoteAt) -> Option<usize> {
+        (note.layout == self.layout && note.at < self.notes.len()).then_some(note.at)
+    }
+
+    /// Note `at` was `old` (None: it is new): the duplicates, facets, shared paths and the
+    /// list's index follow it.
+    fn followed(&mut self, at: usize, old: Option<Note>) {
+        let also = self.patch_maps(at, old.as_ref());
+        let facets = self.notes[at].entry.as_ref().and_then(Facets::of);
+        let old_facets = match self.facets.get_mut() {
+            Some(kept) if at < kept.len() => std::mem::replace(&mut kept[at], facets),
+            Some(kept) => {
+                kept.push(facets);
+                None
+            }
+            None => None,
+        };
+        let mut ids: Vec<Uuid> = old
+            .iter()
+            .filter_map(|old| old.entry.as_ref())
+            .map(|e| e.id)
+            .collect();
+        ids.extend(
+            std::iter::once(&at)
+                .chain(&also)
+                .filter_map(|&note| self.notes[note].entry.as_ref().map(|e| e.id)),
+        );
+        self.patch_duplicate_ids(ids);
+        let mut paths: Vec<String> = old.iter().map(|old| old.path.clone()).collect();
+        paths.push(self.notes[at].path.clone());
+        self.patch_shared_paths(paths);
+        if let Some(mut index) = self.index.take() {
+            index.apply(
+                self,
+                at,
+                old.as_ref().map(|old| (old, old_facets.as_ref())),
+                &also,
+            );
+            let _ = self.index.set(index);
+        }
+    }
+
+    /// Note `at` leaves; the last note takes its number. The duplicates, facets, shared paths
+    /// and the list's index follow: only the moved note and the notes that shared an id or a
+    /// key with the one that left are read.
+    fn remove_note(&mut self, at: usize) {
+        let last = self.notes.len() - 1;
+        let mut also = Vec::new();
+        if let Some(maps) = self.duplicates.get_mut() {
+            unlist_all(maps, &self.notes.0[at], at, &mut also);
+            if at != last {
+                let mut moved = Vec::new();
+                unlist_all(maps, &self.notes.0[last], last, &mut moved);
+                list_all(maps, &self.notes.0[last], at, &mut moved);
+            }
+        }
+        let removed = self.notes.0.swap_remove(at);
+        let removed_facets = self.facets.get_mut().and_then(|kept| kept.swap_remove(at));
+        // The notes that shared an id or a key with the one that left, by their numbers now.
+        for note in &mut also {
+            if *note == last {
+                *note = at;
+            }
+        }
+        also.sort_unstable();
+        also.dedup();
+        also.retain(|&other| other < self.notes.len() && (other != at || at == last));
+        let mut ids: Vec<Uuid> = removed.entry.iter().map(|e| e.id).collect();
+        ids.extend(
+            also.iter()
+                .filter_map(|&note| self.notes[note].entry.as_ref().map(|e| e.id)),
+        );
+        self.patch_duplicate_ids(ids);
+        self.patch_shared_paths(vec![removed.path.clone()]);
+        if let Some(mut index) = self.index.take() {
+            index.remove(self, at, last, (&removed, removed_facets.as_ref()), &also);
+            let _ = self.index.set(index);
+        }
     }
 
     /// Note `at`'s id, key and path in the duplicate index, from `old`'s (None: a new note) to
@@ -1755,48 +1924,22 @@ impl Loaded {
         let Some(maps) = self.duplicates.get_mut() else {
             return Vec::new();
         };
-        let (mut also, mut same_path) = (Vec::new(), Vec::new());
+        let mut also = Vec::new();
         if let Some(old) = old {
-            if let Some(entry) = &old.entry {
-                unlist_note(&mut maps.ids, &entry.id, at, &mut also);
-                if let Some(key) = &entry.key {
-                    unlist_note(&mut maps.keys, key.as_str(), at, &mut also);
-                }
-            }
-            unlist_note(&mut maps.paths, old.path.as_str(), at, &mut same_path);
+            unlist_all(maps, old, at, &mut also);
         }
-        let note = &self.notes.0[at];
-        if let Some(entry) = &note.entry {
-            list_note(&mut maps.ids, entry.id, at, &mut also);
-            if let Some(key) = &entry.key {
-                list_note(&mut maps.keys, key.clone(), at, &mut also);
-            }
-        }
-        list_note(&mut maps.paths, note.path.clone(), at, &mut same_path);
+        list_all(maps, &self.notes.0[at], at, &mut also);
         also.sort_unstable();
         also.dedup();
         also.retain(|&other| other != at);
         also
     }
 
-    /// The duplicate ids (when worked out) after `done`: the ids of the changed notes and of
-    /// the notes that share an id or a key with them, looked at again.
-    fn patch_duplicate_ids(&mut self, done: &[Applied]) {
+    /// The duplicate ids (when worked out), looked at again for `ids`: the ids of the changed
+    /// notes and of the notes that share an id or a key with them.
+    fn patch_duplicate_ids(&mut self, mut ids: Vec<Uuid>) {
         if self.duplicate_ids.get().is_none() {
             return;
-        }
-        let mut ids: Vec<Uuid> = Vec::new();
-        for (at, old, _, also) in done {
-            ids.extend(
-                old.as_ref()
-                    .and_then(|old| old.entry.as_ref())
-                    .map(|e| e.id),
-            );
-            ids.extend(
-                std::iter::once(at)
-                    .chain(also)
-                    .filter_map(|&note| self.notes[note].entry.as_ref().map(|e| e.id)),
-            );
         }
         ids.sort_unstable();
         ids.dedup();
@@ -1820,8 +1963,9 @@ impl Loaded {
         }
     }
 
-    /// The shared paths (when worked out) after `done`: the old and new path of each change.
-    fn patch_shared_paths(&mut self, done: &[Applied]) {
+    /// The shared paths (when worked out), looked at again for `paths`: the old and new path of
+    /// each change.
+    fn patch_shared_paths(&mut self, paths: Vec<String>) {
         if self.shared_paths.get().is_none() {
             return;
         }
@@ -1829,11 +1973,6 @@ impl Loaded {
             self.shared_paths.take();
             return;
         };
-        let mut paths: Vec<String> = Vec::new();
-        for (at, old, ..) in done {
-            paths.extend(old.as_ref().map(|old| old.path.clone()));
-            paths.push(self.notes[*at].path.clone());
-        }
         let owners: Vec<(String, Vec<String>)> = paths
             .into_iter()
             .map(|path| {

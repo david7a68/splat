@@ -364,6 +364,59 @@ impl LibraryIndex {
         self.list();
     }
 
+    /// Note `at` of `loaded` left (it was `removed`, with its facts), and the note that was
+    /// `last` took its number. `also` are the notes whose place can change with it (those that
+    /// shared an id or a key with it). Only the moved note and these are read; the removed note's
+    /// and the moved note's words change their postings, and the order takes out both numbers
+    /// and puts the moved note back under its new one.
+    pub(super) fn remove(
+        &mut self,
+        loaded: &Loaded,
+        at: usize,
+        last: usize,
+        (removed, removed_facets): (&Note, Option<&Facets>),
+        also: &[usize],
+    ) {
+        let facets = loaded.facets();
+        if at == last {
+            read(also.len());
+            self.words
+                .apply(at, |add| texts(removed, removed_facets, add), |_| {});
+            self.facts.apply(number(at), removed_facets, None);
+        } else {
+            read(1 + also.len());
+            let (moved, moved_facets) = (&loaded.notes[at], facets[at].as_ref());
+            self.words.apply(
+                at,
+                |add| texts(removed, removed_facets, add),
+                |add| texts(moved, moved_facets, add),
+            );
+            self.words
+                .apply(last, |add| texts(moved, moved_facets, add), |_| {});
+            self.facts.apply(number(at), removed_facets, moved_facets);
+            self.facts.apply(number(last), moved_facets, None);
+        }
+        self.words.set_len(last);
+        let (one, two) = (self.rank[at] as usize, self.rank[last] as usize);
+        self.order.remove(one.max(two));
+        if one != two {
+            self.order.remove(one.min(two));
+        }
+        self.places.swap_remove(at);
+        self.keys.swap_remove(at);
+        if at != last {
+            self.places[at] = Place::of(loaded, &loaded.notes[at]);
+            let row = self.order.partition_point(|&other| {
+                (&self.keys[other as usize], other) < (&self.keys[at], number(at))
+            });
+            self.order.insert(row, number(at));
+        }
+        for &other in also {
+            self.places[other] = Place::of(loaded, &loaded.notes[other]);
+        }
+        self.list();
+    }
+
     /// The rows, the scopes' postings and counts, the sections' notes, the Abouts and the filled
     /// packages, made from the order and the kept places in one pass, with no note read; and a
     /// new revision.
@@ -1075,9 +1128,10 @@ mod tests {
 
     #[test]
     fn a_followed_index_is_a_new_index() {
-        // A run of edits, renames, moves and new notes, with notes that stop parsing and two
-        // files with one id: after each, the index that followed the changes answers as a new
-        // build of the notes does.
+        // A run of edits, renames, moves, new notes and notes taken out, with notes that stop
+        // parsing and two files with one id: after each, the index that followed the changes
+        // answers as a new build of the notes does. A kept note number (the open note) follows
+        // each change through `Applied::follow`, and one that did not follow is not read.
         let mut seed = Seed(5);
         let (mut loaded, packages) = notes(240, &mut seed);
         let _ = loaded.index();
@@ -1093,16 +1147,26 @@ mod tests {
         let mut templates: Vec<Entry> = FACTS.iter().map(|facts| creature("x", facts)).collect();
         templates.extend(["spell", "rule"].map(|kind| entry("x", kind)));
         let words = ["zephyr", "wolf", "winter", "ash", "Wolf"];
-        let mut seen = [0; 7];
-        for step in 0..140 {
+        let mut seen = [0; 8];
+        for step in 0..160 {
             let at = seed.next(loaded.notes.len());
+            let kept = seed.next(loaded.notes.len());
+            let held = loaded.note_at(kept);
+            let file = |note: &Note| (note.owner.key(), note.path.clone());
+            let held_file = file(&loaded.notes[kept]);
             let mut note = loaded.notes[at].clone();
             let name = format!(
                 "{} {}",
                 words[seed.next(words.len())],
                 words[seed.next(words.len())]
             );
-            let kind = seed.next(7);
+            // Take out the last note now and then, so both kinds of Remove are made.
+            let at = if step % 9 == 0 {
+                loaded.notes.len() - 1
+            } else {
+                at
+            };
+            let kind = if step % 9 == 0 { 7 } else { seed.next(8) };
             seen[kind] += 1;
             match kind {
                 // A rename, with the file's new name.
@@ -1157,12 +1221,28 @@ mod tests {
                     note.path = format!("New/{name} {step}.md");
                 }
             }
-            let change = if kind == 6 {
-                NoteChange::Add(note)
-            } else {
-                NoteChange::Edit(at, note)
+            let change = match kind {
+                6 => NoteChange::Add(note),
+                7 => NoteChange::Remove(at),
+                _ => NoteChange::Edit(at, note),
             };
-            loaded.apply(vec![change]);
+            let applied = loaded.apply(vec![change]);
+            let followed = applied.follow(held);
+            if kind == 7 {
+                assert_eq!(loaded.at(held), None, "a number a Remove moved is not read");
+            }
+            if kind == 7 && kept == at {
+                assert_eq!(followed, None, "the open note left");
+            } else if kept != at || kind == 6 {
+                let now = followed
+                    .and_then(|note| loaded.at(note))
+                    .expect("it follows");
+                assert_eq!(
+                    file(&loaded.notes[now]),
+                    held_file,
+                    "the open note stays its file"
+                );
+            }
             if step % 20 == 19 {
                 same_as_new(&loaded, &scopes, &filters);
             }
@@ -1339,6 +1419,31 @@ mod tests {
                 work,
                 (2, 2),
                 "one change reads one note and splits its old and new words; the search reads it"
+            );
+            asked.push((work.0, work.1, found.len()));
+            // A Remove reads and splits only the note that left and the last note, which takes
+            // its number; the moved note is still found, under its new number.
+            let last = loaded.notes.len() - 1;
+            let moved = loaded.notes[last].name().to_owned();
+            loaded.apply(vec![NoteChange::Remove(0)]);
+            let found = loaded.index().find(
+                &loaded,
+                (Scope::All, Section::All, None),
+                &moved.to_lowercase(),
+                &Filter::default(),
+            );
+            assert_eq!(
+                found.note(0),
+                Some(0),
+                "{moved} is found under the number it took"
+            );
+            let work = (
+                NOTES_READ.with(|read| read.replace(0)),
+                crate::matching::DOCUMENTS_TOKENISED.with(|count| count.replace(0)),
+            );
+            assert!(
+                work.0 <= 3 && work.1 <= 4,
+                "a Remove reads the moved note, and the search a few: {work:?} at {count}"
             );
             asked.push((work.0, work.1, found.len()));
             reads.push(asked);

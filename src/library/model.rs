@@ -391,9 +391,19 @@ impl Library {
         (self.form, self.new_form)
     }
 
-    /// The open note.
+    /// The open note, while the notes keep the layout it was opened in.
     pub fn selected(&self) -> Option<usize> {
-        self.selected
+        self.loaded.as_ref()?.at(self.open_note?)
+    }
+
+    /// Note `at` of the notes as they are now is the open note (None: no note is open).
+    pub(crate) fn set_open(&mut self, at: Option<usize>) {
+        self.open_note = at.zip(self.loaded.as_ref()).map(|(at, l)| l.note_at(at));
+    }
+
+    /// The notes changed (`applied`): the open note goes where the change moved it.
+    pub(crate) fn follow(&mut self, applied: &Applied) {
+        self.open_note = self.open_note.and_then(|note| applied.follow(note));
     }
 
     /// The open entry's draft.
@@ -555,7 +565,7 @@ impl Library {
             .as_ref()
             .and_then(|change| change.fault.as_ref())
             .zip(
-                self.selected
+                self.selected()
                     .and_then(|at| self.loaded.as_ref()?.notes.get(at)),
             )
             .map(|(fault, note)| {
@@ -631,7 +641,7 @@ impl Library {
                 .map_or(0, |(_, n)| *n)
         };
         let searching = !self.search.trim().is_empty();
-        let about_open = self.selected.is_some_and(|at| {
+        let about_open = self.selected().is_some_and(|at| {
             loaded.notes[at].is_manifest()
                 && matches!(scope, Scope::Package(id) if loaded.notes[at].owner.is_package(id))
         });
@@ -740,7 +750,7 @@ impl Library {
         let mut select = None;
         if !dirty
             && self
-                .selected
+                .selected()
                 .is_none_or(|i| matches.row_of(i).is_none() && !loaded.notes[i].is_manifest())
         {
             // A name found only with a typo is a guess. It does not open by itself.
@@ -748,7 +758,7 @@ impl Library {
                 .note(0)
                 .filter(|_| !whole_catalogue && matches.typo_from() > 0);
             if select.is_none() {
-                self.selected = None;
+                self.open_note = None;
                 self.draft.clear();
             }
         }
@@ -789,7 +799,7 @@ impl Library {
         if let Some(i) = select {
             self.select(i);
         }
-        let selected = self.selected;
+        let selected = self.selected();
         let selected_row = selected.and_then(|selected| {
             let matches = &self.matches.as_ref()?.2;
             if let Some(row) = self
@@ -838,7 +848,7 @@ impl Library {
             name: note.name().to_owned(),
             hover: format!("{}\n{}\n{}", note.name(), subtitle, note.path),
             subtitle,
-            selected: self.selected == Some(i),
+            selected: self.selected() == Some(i),
         })
     }
 
@@ -846,10 +856,10 @@ impl Library {
     pub(super) fn select(&mut self, i: usize) {
         // Round 26 SF1, SB1: a list click leaves the open entry as a link does, so Back
         // returns to it and Forward ends.
-        if self.selected != Some(i) {
+        if self.selected() != Some(i) {
             self.trail.leave(self.here());
         }
-        self.selected = Some(i);
+        self.set_open(Some(i));
         let _ = self
             .draft
             .replace(self.loaded.as_ref().unwrap().notes[i].text.as_str());
@@ -920,7 +930,7 @@ impl Library {
         }
         let about_open = self.about_open();
         if about_open && !self.dirty() {
-            self.selected = None;
+            self.set_open(None);
             self.draft.clear();
         }
         self.section = section;
@@ -933,7 +943,7 @@ impl Library {
         let Some(loaded) = &self.loaded else {
             return false;
         };
-        self.selected.is_some_and(|at| {
+        self.selected().is_some_and(|at| {
             loaded.notes[at].is_manifest()
                 && matches!(self.scope, Scope::Package(id) if loaded.notes[at].owner.is_package(id))
         })
@@ -948,17 +958,17 @@ impl Library {
             return;
         };
         // Round 26 SB1: a list click records the trail, as a link does.
-        if self.selected != Some(index) {
+        if self.selected() != Some(index) {
             self.trail.leave(place(
                 loaded,
-                self.selected,
+                self.selected(),
                 self.scope,
                 self.section,
                 &self.search,
             ));
         }
         let text = loaded.notes[index].text.as_str().to_owned();
-        self.selected = Some(index);
+        self.set_open(Some(index));
         let _ = self.draft.replace(text);
         self.section = Section::All;
         self.unreadable_kind = None;
@@ -1208,7 +1218,8 @@ impl Library {
             {
                 set.insert(entry.id);
             }
-            self.selected = loaded.apply(vec![NoteChange::Add(note)]).first().copied();
+            let back = loaded.apply(vec![NoteChange::Add(note)]).first();
+            self.set_open(back);
             let _ = self.draft.replace(draft);
             self.draft_revision += 1;
             self.source = true;
@@ -1236,7 +1247,7 @@ impl Library {
 
     /// The heading fix (`Use <name>`) or its Undo, on the draft as it is now.
     fn heading_press(&mut self, fix: bool) {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return;
         };
         let note = &self.loaded.as_ref().unwrap().notes[i];
@@ -1324,7 +1335,7 @@ impl Library {
     /// The open package manifest's recovery, when it is broken: its package, path and whether
     /// a file is there.
     pub(super) fn recovery(&self) -> Option<(Module, String, bool)> {
-        self.selected
+        self.selected()
             .and_then(|at| self.loaded.as_ref()?.notes.get(at))
             .filter(|note| note.is_manifest() && note.error.is_some())
             .and_then(|note| match &note.owner {
@@ -1401,7 +1412,7 @@ impl Library {
 
     /// `Copy <entry> to <package>`: the campaign entry `id` that the open package entry links to.
     fn copy_dependency_of(&mut self, id: Uuid, campaigns: &Campaigns) -> Result<(), String> {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return Ok(());
         };
         let loaded = self.loaded.as_ref().unwrap();
@@ -1419,7 +1430,7 @@ impl Library {
     }
 
     fn open_note(&self) -> Option<&Note> {
-        self.loaded.as_ref()?.notes.get(self.selected?)
+        self.loaded.as_ref()?.notes.get(self.selected()?)
     }
 
     /// The entry the reader shows, by its file: the open note's, none while a form or Edit
@@ -1456,7 +1467,7 @@ impl Library {
         index: Option<&Arc<crate::lookup::ContentIndex>>,
         subtitle: &str,
     ) -> Option<(ReaderView, Vec<FooterLine<LibraryPress>>)> {
-        let i = self.selected?;
+        let i = self.selected()?;
         let draft_words = self.shared_draft();
         let recovery = self.recovery();
         let results = self.reader_results(campaigns);
@@ -1949,7 +1960,7 @@ impl Library {
 
     /// The subtitle line the reader starts from: the open note's list line.
     pub fn open_subtitle(&self) -> String {
-        self.selected
+        self.selected()
             .zip(self.loaded.as_ref())
             .and_then(|(i, loaded)| loaded.subtitles().get(i).cloned())
             .unwrap_or_default()
@@ -1996,7 +2007,7 @@ impl Library {
 
     /// Whether Save would run now (`DraftState::can_save` for the open draft).
     pub fn save_allowed(&mut self, campaigns: &Campaigns) -> bool {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return false;
         };
         let note = &self.loaded.as_ref().unwrap().notes[i];
@@ -2020,7 +2031,7 @@ impl Library {
 
     /// Discard: the saved text comes back, with an Undo.
     pub fn discard(&mut self) {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return;
         };
         let note = &self.loaded.as_ref().unwrap().notes[i];
@@ -2115,7 +2126,7 @@ impl Library {
 
     /// The disk change's safe choice: overwrite (or save again, or save at the moved path).
     pub fn overwrite_with_draft(&mut self) {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return;
         };
         let mut file_gone = false;
@@ -2136,7 +2147,7 @@ impl Library {
 
     /// The disk change's red choice: the file wins and the draft goes, with an Undo.
     pub fn lose_draft(&mut self) {
-        if let Some(i) = self.selected {
+        if let Some(i) = self.selected() {
             self.reload_note_from_disk(i);
         }
     }
@@ -2810,9 +2821,10 @@ impl Library {
                     manifest_gone: false,
                     owner,
                 })]);
+                let opened = at.first();
                 self.matches = None;
-                self.selected = at.first().copied();
-                if self.selected.is_some() {
+                self.open_note = opened.map(|i| l.note_at(i));
+                if opened.is_some() {
                     self.trail.leave(left);
                 }
                 self.reveal_row = true;
@@ -2826,10 +2838,7 @@ impl Library {
                 self.new_folder.clear();
                 self.new_form = false;
                 self.error = used.err();
-                if self
-                    .selected
-                    .is_some_and(|i| !l.in_scope(&l.notes[i], self.scope))
-                {
+                if opened.is_some_and(|i| !l.in_scope(&l.notes[i], self.scope)) {
                     self.scope = Scope::All;
                 }
                 self.content_changed = Some(root);

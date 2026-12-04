@@ -550,7 +550,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                     loaded.notes[unrelated].text.as_str()
                 ));
                 library.loaded = Some(loaded);
-                library.selected = Some(unrelated);
+                library.set_open(Some(unrelated));
                 assert!(library.dirty(), "fixture: an unrelated draft is unsaved");
                 // The encounter search's `Use it` (src/encounters.rs, `use_package_entry`):
                 // the one producer of this event that no Library draft locks (Lookup's
@@ -839,7 +839,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             "point-3-result-{path}"
         );
         library.loaded = None;
-        library.selected = None;
+        library.set_open(None);
         library.draft.clear();
         reload(&mut library, campaigns);
     }

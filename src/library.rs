@@ -260,7 +260,9 @@ pub struct Library {
     pub wants_settings: bool,
     loaded: Option<Loaded>,
     pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
-    selected: Option<usize>,
+    /// The open note, in the layout of the notes it was opened in: read through `selected`, so
+    /// a number a Remove moved is never read as another note's (`Applied::follow` carries it).
+    open_note: Option<NoteAt>,
     draft: crate::design::text_draft::TextDraft,
     /// The last answers of the draft's compares (layout PR 9b-C): with its note's saved text, and
     /// with the heading and stat fixes' words. Each by the two revisions it compared.
@@ -1097,7 +1099,7 @@ impl Library {
     }
 
     fn give_new_identity(&mut self) -> Result<(), String> {
-        let index = self.selected.ok_or("Open the copy first.")?;
+        let index = self.selected().ok_or("Open the copy first.")?;
         let note = &self.loaded.as_ref().unwrap().notes[index];
         note.entry.as_ref().ok_or("Repair this entry first.")?;
         let root = note
@@ -1140,7 +1142,7 @@ impl Library {
         write_note(&undo.root, &undo.path, Some(&undo.after), &undo.before)?;
         self.stale = true;
         self.content_changed = Some(undo.root.clone());
-        if let Some(index) = self.selected {
+        if let Some(index) = self.selected() {
             let loaded = self.loaded.as_mut().unwrap();
             let note = &loaded.notes[index];
             if note.path == undo.path && note.owner.root() == Some(undo.root.as_path()) {
@@ -1211,7 +1213,7 @@ impl Library {
             self.matches = None;
             return;
         }
-        match change.text {
+        let change = match change.text {
             Some(text) => {
                 self.stale = true;
                 match Entry::parse(&note.path, &text) {
@@ -1226,21 +1228,24 @@ impl Library {
                 }
                 note.text = crate::design::memo::Revised::new(text.clone());
                 let _ = self.draft.replace(text);
+                NoteChange::Edit(index, note)
             }
             None => {
+                // The file is gone: the note leaves the list, and Undo gives it back.
+                let _ = self.draft.replace(note.text.as_str());
                 self.kept.set_removed(LetGo {
-                    note: note.clone(),
+                    note,
                     used,
                     chosen,
                     campaign: None,
                 });
-                let _ = self.draft.replace(note.text.as_str());
-                self.stale = true;
-                self.selected = None;
+                self.set_open(None);
+                NoteChange::Remove(index)
             }
-        }
+        };
         if let Some(loaded) = &mut self.loaded {
-            loaded.apply(vec![NoteChange::Edit(index, note)]);
+            let applied = loaded.apply(vec![change]);
+            self.follow(&applied);
         }
         self.matches = None;
     }
@@ -1253,7 +1258,7 @@ impl Library {
         let Some(note) = self.loaded.as_ref().and_then(|l| l.notes.get(index)) else {
             return;
         };
-        if self.selected != Some(index) {
+        if self.selected() != Some(index) {
             self.trail.leave(self.here());
         }
         if !note.is_manifest() && !self.loaded.as_ref().unwrap().in_scope(note, self.scope) {
@@ -1261,7 +1266,7 @@ impl Library {
             self.kept
                 .set_scope_notice((note.name().to_owned(), Scope::All));
         }
-        self.selected = Some(index);
+        self.open_note = Some(self.loaded.as_ref().unwrap().note_at(index));
         let _ = self.draft.replace(note.text.as_str());
         self.disk_change = None;
         self.section = if note.is_manifest() {
@@ -1280,7 +1285,7 @@ impl Library {
         let note = self
             .loaded
             .as_ref()
-            .and_then(|l| self.selected.and_then(|i| l.notes.get(i)))
+            .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
             .filter(|n| !self.saved_is_draft(n))?;
         Some((
             note.name().to_owned(),
@@ -1301,7 +1306,7 @@ impl Library {
     pub fn dirty(&self) -> bool {
         self.loaded
             .as_ref()
-            .and_then(|l| self.selected.and_then(|i| l.notes.get(i)))
+            .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
             .is_some_and(|n| !self.saved_is_draft(n))
     }
     pub fn form_open(&self) -> bool {
@@ -1313,7 +1318,7 @@ impl Library {
             && self
                 .loaded
                 .as_ref()
-                .and_then(|l| self.selected.and_then(|i| l.notes.get(i)))
+                .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
                 .is_some_and(|n| matches!(n.owner, Owner::Campaign(_)))
     }
     /// Remove's Undo (and the draft it keeps) belongs to the removed entry in the campaign that was
@@ -1328,7 +1333,7 @@ impl Library {
     /// list, the About row, `reveal` (Lookup and other pages), Back or Forward, or `open_entry`.
     /// Its own Undo selects the entry it gives back after taking it.
     fn end_remove_on_selection(&mut self) {
-        if self.kept.removed().is_some() && self.selected.is_some() {
+        if self.kept.removed().is_some() && self.selected().is_some() {
             let _ = self.kept.take_removed();
             let _ = self.kept.take_discarded();
         }
@@ -1351,7 +1356,7 @@ impl Library {
         };
         // Round 26 review: every way to open another entry leaves the open one on the trail,
         // before the scope, the search or the selection changes.
-        if self.selected != Some(index) {
+        if self.selected() != Some(index) {
             self.trail.leave(self.here());
         }
         if !in_scope {
@@ -1361,7 +1366,7 @@ impl Library {
         self.section = Section::for_entry(entry);
         self.source = false;
         self.matches = None;
-        self.selected = Some(index);
+        self.set_open(Some(index));
         let _ = self
             .draft
             .replace(self.loaded.as_ref().unwrap().notes[index].text.as_str());
@@ -1380,7 +1385,7 @@ impl Library {
             return;
         }
         let here = self
-            .selected
+            .selected()
             .and_then(|i| self.loaded.as_ref()?.notes.get(i))
             .and_then(|note| Some(note.owner.root()?.join(&note.path)));
         if self
@@ -1412,7 +1417,7 @@ impl Library {
         self.dirty()
             && self.disk_change.is_none()
             && self
-                .selected
+                .selected()
                 .zip(self.loaded.as_ref())
                 .is_some_and(|(i, loaded)| {
                     let note = &loaded.notes[i];
@@ -1435,7 +1440,7 @@ impl Library {
         self.reconcile_registrations(campaigns);
         if self.dirty()
             && let Some(note) = self
-                .selected
+                .selected()
                 .and_then(|i| self.loaded.as_ref()?.notes.get(i))
             && note.owner.root() == Some(root)
         {
@@ -1453,7 +1458,7 @@ impl Library {
                             .loaded
                             .as_ref()
                             .unwrap()
-                            .duplicates(self.selected.unwrap())
+                            .duplicates(self.selected().unwrap())
                             .is_empty())
                     .then(|| {
                         crate::content_workspace::note_id(&note.text)
@@ -1516,7 +1521,7 @@ impl Library {
     fn open_file_id(&self) -> Option<FileId> {
         self.loaded
             .as_ref()
-            .and_then(|l| self.selected.and_then(|i| l.notes.get(i)))
+            .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
             .map(|n| (n.owner.key(), n.path.clone()))
     }
     fn invalidate(&mut self) {
@@ -1532,7 +1537,7 @@ impl Library {
         self.pending = Some(rx);
         self.loaded = None;
         self.invalidate();
-        self.selected = None;
+        self.set_open(None);
         self.error = None;
         std::thread::spawn(move || {
             let _ = tx.send(load_all(&modules, campaign.as_ref()));
@@ -1577,7 +1582,7 @@ impl Library {
             Some(PackageReason::ChangedFile)
         } else if self.dirty() {
             let campaign = self
-                .selected
+                .selected()
                 .and_then(|i| self.loaded.as_ref().map(|l| &l.notes[i].owner))
                 .is_some_and(|owner| matches!(owner, Owner::Campaign(_)));
             Some(if campaign {
@@ -1603,7 +1608,7 @@ impl Library {
     /// What the open entry's draft blocks: the part holds the words of its reason.
     fn draft_blocks(&self) -> design::DraftBlocks {
         let campaign = self
-            .selected
+            .selected()
             .and_then(|i| self.loaded.as_ref().map(|l| &l.notes[i].owner))
             .is_some_and(|owner| matches!(owner, Owner::Campaign(_)));
         if campaign {
@@ -1667,18 +1672,18 @@ impl Library {
                                     let _ = campaigns.rename_module(module.id, name);
                                 }
                             }
-                            self.selected = self
+                            let reselected = self
                                 .reselect
                                 .as_ref()
                                 .and_then(|(owner, path)| file_at(&l.notes, (*owner, path)));
-                            if let Some(i) = self.selected {
+                            if let Some(i) = reselected {
                                 let _ = self.draft.replace(l.notes[i].text.as_str());
                                 // The draft changed: a failed Save of the old words no longer owns it.
                                 self.draft_revision += 1;
                             }
-                            self.reveal_row |= self.selected.is_some();
+                            self.reveal_row |= reselected.is_some();
                             self.focus_repair =
-                                self.selected.is_some_and(|i| l.notes[i].error.is_some());
+                                reselected.is_some_and(|i| l.notes[i].error.is_some());
                             self.forget_changed_undos();
                             self.reconcile_registrations(campaigns);
                             // An offer whose entry changed outside Splat, or whose names now name
@@ -1686,6 +1691,8 @@ impl Library {
                             self.renamed_links
                                 .disk_changed(|offer| l.offer_holds(offer));
                             self.loaded = Some(l);
+                            // The open note, in the new notes' layout.
+                            self.set_open(reselected);
                             self.invalidate();
                         }
                         Err(e) => self.error = Some(e.into()),
@@ -1758,7 +1765,7 @@ impl Library {
 
     /// The open entry's identity and root: what owns a link offer and its result.
     fn open_entry_key(&self) -> Option<(Uuid, PathBuf)> {
-        let note = self.loaded.as_ref()?.notes.get(self.selected?)?;
+        let note = self.loaded.as_ref()?.notes.get(self.selected()?)?;
         Some((note.entry.as_ref()?.id, note.owner.root()?.to_path_buf()))
     }
 
@@ -2001,7 +2008,7 @@ impl Library {
     fn here(&self) -> Option<Place> {
         place(
             self.loaded.as_ref()?,
-            self.selected,
+            self.selected(),
             self.scope,
             self.section,
             &self.search,
@@ -2018,7 +2025,7 @@ impl Library {
         }) else {
             return;
         };
-        self.selected = Some(index);
+        self.set_open(Some(index));
         self.reveal_row = true;
         let _ = self
             .draft
@@ -2034,7 +2041,7 @@ impl Library {
     }
 
     fn save_selected(&mut self, file_gone: bool) {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return;
         };
         let note = &self.loaded.as_ref().unwrap().notes[i];
@@ -2881,7 +2888,7 @@ mod tests {
         let mut loaded = library.loaded.take().unwrap();
         loaded.notes.fixture_mut().insert(0, copy);
         library.loaded = Some(loaded);
-        library.selected = None;
+        library.set_open(None);
         library.open_link_to(gamma, &gamma_path, None);
         assert_eq!(
             library.open_name(),
@@ -2924,7 +2931,7 @@ mod tests {
             .collect();
         let second = format!("{:?}", copies[1].owner.key());
         library.loaded = Some(Loaded::fixture(copies));
-        library.selected = None;
+        library.set_open(None);
         library.open_link_to(gamma, "Spells/Watch.md", Some(&second));
         assert_eq!(
             library.open_name(),
@@ -3076,10 +3083,10 @@ mod tests {
             .unwrap();
         let mut library = Library {
             loaded: Some(loaded),
-            selected: Some(selected),
             draft: (format!("{text}\nMy draft.\n")).into(),
             ..Default::default()
         };
+        library.set_open(Some(selected));
         fs::rename(first.path.join("Wolf.md"), second.path.join("Moved.md")).unwrap();
         library.save_selected(false);
         assert!(library.error.is_none(), "{:?}", library.error);
@@ -3104,10 +3111,10 @@ mod tests {
             .unwrap();
         let mut library = Library {
             loaded: Some(loaded),
-            selected: Some(selected),
             draft: (format!("{text}\nMy draft.\n")).into(),
             ..Default::default()
         };
+        library.set_open(Some(selected));
         fs::rename(module.path.join("Wolf.md"), module.path.join("Moved.md")).unwrap();
         let outside = format!("{text}\nOutside edit.\n");
         fs::write(module.path.join("Moved.md"), &outside).unwrap();
@@ -3363,10 +3370,10 @@ mod tests {
             .unwrap();
         let mut library = Library {
             loaded: Some(loaded),
-            selected: Some(selected),
             draft: (format!("{text}\nEdited original.\n")).into(),
             ..Default::default()
         };
+        library.set_open(Some(selected));
         library.save_selected(false);
         assert!(library.error.is_none());
         assert_eq!(
@@ -3405,7 +3412,7 @@ mod tests {
             .iter()
             .position(|n| n.path == "Wolf copy.md")
             .unwrap();
-        library.selected = Some(copy_index);
+        library.set_open(Some(copy_index));
         let _ = library.draft.replace(format!("{copy}\nEdited copy.\n"));
         library.save_selected(false);
         let original = fs::read_to_string(module.path.join("Wolf.md")).unwrap();
@@ -3553,10 +3560,10 @@ mod tests {
             .unwrap();
         let mut library = Library {
             loaded: Some(loaded),
-            selected: Some(selected),
             draft: (format!("{text}\nMy draft.\n")).into(),
             ..Default::default()
         };
+        library.set_open(Some(selected));
         fs::remove_file(module.path.join("Wolf.md")).unwrap();
         library.refresh_destination(&module.path, &StateContext::new(), &Campaigns::default());
         assert!(library.disk_change.as_ref().unwrap().moved_to.is_none());
@@ -3591,10 +3598,10 @@ mod tests {
             .unwrap();
         let mut library = Library {
             loaded: Some(loaded),
-            selected: Some(selected),
             draft: (format!("{text}\nMy draft.\n")).into(),
             ..Default::default()
         };
+        library.set_open(Some(selected));
         fs::create_dir(module.path.join("Moved")).unwrap();
         fs::rename(
             module.path.join("Rule.md"),
@@ -3653,10 +3660,10 @@ mod tests {
             .unwrap();
         let mut library = Library {
             loaded: Some(loaded),
-            selected: Some(selected),
             draft: (text.clone()).into(),
             ..Default::default()
         };
+        library.set_open(Some(selected));
         library.save_selected(false);
         assert!(library.error.is_none(), "{:?}", library.error);
         assert!(library.stale, "the next frame must rebuild campaign uses");
@@ -3788,7 +3795,7 @@ mod tests {
         library.draft.push_str("Unsaved ruling.");
         let draft = library.draft.as_str().to_owned();
         library.go(Step::Back);
-        assert_eq!(library.selected, Some(1));
+        assert_eq!(library.selected(), Some(1));
         assert_eq!(library.draft.as_str(), draft);
         assert!(library.trail.peek(Step::Back).is_some());
     }
@@ -3799,9 +3806,9 @@ mod tests {
         library.open_entry(0);
         library.open_entry(1);
         library.go(Step::Back);
-        assert_eq!(library.selected, Some(0));
+        assert_eq!(library.selected(), Some(0));
         library.go(Step::Forward);
-        assert_eq!(library.selected, Some(1));
+        assert_eq!(library.selected(), Some(1));
         library.go(Step::Back);
         library.open_entry(2);
         assert!(
@@ -3823,7 +3830,7 @@ mod tests {
         library.open_entry(2);
         library.scope = Scope::All;
         library.go(Step::Back);
-        assert_eq!(library.selected, Some(1));
+        assert_eq!(library.selected(), Some(1));
         assert_eq!(library.scope, Scope::Package(owner));
         assert_eq!(library.search, "Second");
     }
@@ -4181,11 +4188,11 @@ mod tests {
         let mut library = Library {
             draft: loaded.notes[0].text.as_str().into(),
             loaded: Some(loaded),
-            selected: Some(0),
             section: Section::Creatures,
             search: "bronze".into(),
             ..Default::default()
         };
+        library.set_open(Some(0));
         // A press on the stat block's tile for `name` in the At Will list: the tile's own entry,
         // file and owner (`Out::entry_id`) go to `Library::open_link_to`, as the reader sends
         // them. `false` when the list has no tile for it.
@@ -4240,7 +4247,7 @@ mod tests {
             };
             assert!(press_tile(&mut library, name), "{name} has a tile");
             if dirty {
-                assert_eq!(library.selected, Some(0));
+                assert_eq!(library.selected(), Some(0));
                 assert!(library.draft.ends_with("Unsaved note.\n"));
                 assert_eq!(
                     library.peek,
@@ -4254,7 +4261,7 @@ mod tests {
                     .draft
                     .replace(library.loaded.as_ref().unwrap().notes[0].text.as_str());
             } else {
-                assert_eq!(library.selected, Some(place));
+                assert_eq!(library.selected(), Some(place));
                 assert_eq!(library.section, Section::Spells);
                 assert!(library.search.is_empty());
                 assert!(library.matches.is_none());
@@ -4286,7 +4293,7 @@ mod tests {
         library.peek = None;
         let pressed = press_tile(&mut library, "Detect Magic");
         assert_eq!(
-            library.selected,
+            library.selected(),
             Some(0),
             "a tile for two copies opens neither (pressed: {pressed})"
         );
@@ -4521,9 +4528,9 @@ mod tests {
             );
             let mut library = Library {
                 loaded: Some(loaded),
-                selected: Some(0),
                 ..Default::default()
             };
+            library.set_open(Some(0));
             let rendered = sd1_painted(&mut library);
             assert!(
                 rendered.contains("The package manifest was deleted."),
@@ -4905,7 +4912,7 @@ mod tests {
     /// The entry at `at` opens; its file, whole.
     fn open_file(library: &mut Library, at: usize) -> FileId {
         library.open_entry(at);
-        assert_eq!(library.selected, Some(at), "fixture: entry {at} opens");
+        assert_eq!(library.selected(), Some(at), "fixture: entry {at} opens");
         let note = &library.loaded.as_ref().unwrap().notes[at];
         (note.owner.key(), note.path.clone())
     }
@@ -5200,7 +5207,7 @@ mod tests {
         // Identity, by `give_new_identity` of the open entry.
         for name in ["Ash", "Brand"] {
             let before = library.kept.order_of(KeptKind::Identity);
-            library.selected = Some(at(&library, name));
+            library.set_open(Some(at(&library, name)));
             library.give_new_identity().unwrap();
             replaced(&library, KeptKind::Identity, before);
         }
@@ -5209,7 +5216,7 @@ mod tests {
         // draft (Ash, then Brand).
         let reload = |library: &mut Library, name: &str, text: Option<&str>| {
             let index = at(library, name);
-            library.selected = Some(index);
+            library.set_open(Some(index));
             let _ = library.draft.replace("An unsaved draft.");
             library.disk_change = Some(DiskChange {
                 text: text.map(str::to_owned),
@@ -5226,7 +5233,7 @@ mod tests {
         for name in ["Cinder", "Dusk"] {
             let before = library.kept.order_of(KeptKind::Discarded);
             let index = at(&library, name);
-            library.selected = Some(index);
+            library.set_open(Some(index));
             let _ = library.draft.replace(format!("A draft of {name}."));
             let note = &library.loaded.as_ref().unwrap().notes[index];
             Library::discard_draft(
@@ -5546,7 +5553,7 @@ mod tests {
             .iter()
             .position(|note| note.path == format!("{entry}.md"))
             .unwrap();
-        library.selected = Some(index);
+        library.set_open(Some(index));
         let _ = library.draft.replace("An unsaved draft.");
         library.disk_change = Some(DiskChange {
             text: None,
@@ -5559,7 +5566,7 @@ mod tests {
             name: package.into(),
             path: temp.path().join("modules/ashen-marches"),
         });
-        assert!(library.selected.is_none(), "fixture: no entry open");
+        assert!(library.selected().is_none(), "fixture: no entry open");
         let campaigns = Campaigns::default();
         let words = reader_words(&mut library, &campaigns);
         for whole in [
@@ -5620,7 +5627,11 @@ mod tests {
         library.open_entry(1);
         library.open_entry(2);
         library.go(Step::Back);
-        assert_eq!(library.selected, Some(1), "Back opens the campaign's file");
+        assert_eq!(
+            library.selected(),
+            Some(1),
+            "Back opens the campaign's file"
+        );
     }
 
     #[test]
@@ -5642,14 +5653,14 @@ mod tests {
         library.open_entry(1);
         library.reselect = library.open_file_id();
         library.loaded = None;
-        library.selected = None;
+        library.set_open(None);
         let (send, receive) = mpsc::channel();
         send.send(Ok(Loaded::fixture(notes()))).unwrap();
         library.pending = Some(receive);
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
         let _ = page_words(&mut library, &mut campaigns);
         assert_eq!(
-            library.selected,
+            library.selected(),
             Some(1),
             "the reload reselects the campaign's file"
         );
@@ -5685,9 +5696,9 @@ mod tests {
         campaigns.register_module(m.clone()).unwrap();
         let mut library = Library {
             loaded: Some(load(Some(&m)).unwrap()),
-            selected: Some(0),
             ..Default::default()
         };
+        library.set_open(Some(0));
         let _ = library
             .draft
             .replace(library.loaded.as_ref().unwrap().notes[0].text.as_str());
@@ -6067,12 +6078,13 @@ mod tests {
             .position(|note| note.path == path && note.owner.id() == owner)
             .unwrap_or_else(|| panic!("{path} is listed"));
         let draft = loaded.notes[selected].text.clone();
-        Library {
+        let mut library = Library {
             loaded: Some(loaded),
-            selected: Some(selected),
             draft: draft.as_str().into(),
             ..Default::default()
-        }
+        };
+        library.set_open(Some(selected));
+        library
     }
 
     /// SD1: both load paths (package and campaign) keep why a file could not be read. The plain
@@ -6262,7 +6274,7 @@ mod tests {
             );
         }
         // The stored error has its own words: the old code fell back to them.
-        let stored = library.loaded.as_ref().unwrap().notes[library.selected.unwrap()]
+        let stored = library.loaded.as_ref().unwrap().notes[library.selected().unwrap()]
             .error
             .clone()
             .unwrap();
@@ -6362,7 +6374,7 @@ mod tests {
         // close dialog), and a Save attempt leaves the file's bytes as they are.
         let path = campaign.path.join("Notes/Yaml.md");
         assert!(
-            library.loaded.as_ref().unwrap().notes[library.selected.unwrap()]
+            library.loaded.as_ref().unwrap().notes[library.selected().unwrap()]
                 .error
                 .is_none()
         );
@@ -6503,7 +6515,7 @@ mod tests {
         );
         // Never on another file, even with the same words: the failure is Yaml.md's.
         failed_again(&mut library);
-        let yaml_at = library.selected.unwrap();
+        let yaml_at = library.selected().unwrap();
         let other_at = library
             .loaded
             .as_ref()
@@ -6512,14 +6524,14 @@ mod tests {
             .iter()
             .position(|note| note.path == "Notes/Other.md")
             .unwrap();
-        library.selected = Some(other_at);
+        library.set_open(Some(other_at));
         let _ = library.draft.replace(accepted.clone());
         let painted = sd1_painted(&mut library);
         assert!(
             !painted.contains("Not saved"),
             "disk-failure-not-on-other\n{painted}"
         );
-        library.selected = Some(yaml_at);
+        library.set_open(Some(yaml_at));
         let painted = sd1_painted(&mut library);
         assert!(
             !painted.contains("Not saved"),
@@ -6691,7 +6703,7 @@ mod tests {
         let loaded = load(Some(&module)).unwrap();
         let mut library = sd1_select(loaded, Some(module.id), "Package.md");
         assert!(
-            library.loaded.as_ref().unwrap().notes[library.selected.unwrap()].is_manifest(),
+            library.loaded.as_ref().unwrap().notes[library.selected().unwrap()].is_manifest(),
             "the manifest is found by its file name"
         );
         let painted = sd1_painted(&mut library);
@@ -6791,7 +6803,7 @@ mod tests {
         // Reload and lose my draft: the note becomes the unreadable file; Undo keeps the draft.
         fs::write(&file, NOT_TEXT).unwrap();
         library.refresh_destination(&module.path, &ctx, &Campaigns::default());
-        let selected = library.selected.unwrap();
+        let selected = library.selected().unwrap();
         library.reload_note_from_disk(selected);
         let note = &library.loaded.as_ref().unwrap().notes[selected];
         assert_eq!(
