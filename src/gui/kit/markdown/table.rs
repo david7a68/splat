@@ -28,8 +28,7 @@ pub(crate) struct Laid {
 
 /// One run of `role` over all of `text`.
 fn run(text: &str, role: Type, family: &'static str) -> Vec<TextRun> {
-    let mut font = gpui::font(family);
-    font.weight = role.weight();
+    let font = crate::gui::theme::font(family, role.weight(), gpui::FontStyle::Normal);
     vec![TextRun {
         len: text.len(),
         font,
@@ -125,8 +124,7 @@ pub(crate) fn lay_out(table: &Table, available: Pixels, window: &Window) -> Laid
     };
     // A rollable table's first column holds the dice mark's slot before its words.
     let slot = if table.rolls.is_some() {
-        let mut font = gpui::font(icons::FAMILY);
-        font.weight = gpui::FontWeight::NORMAL;
+        let font = Type::icons();
         let glyph = window
             .text_system()
             .shape_line(

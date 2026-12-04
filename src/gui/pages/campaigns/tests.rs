@@ -1380,7 +1380,7 @@ fn data_integrity() {
     shell.update(|root, _, _| {
         let timeline = &mut root.app.timeline;
         timeline.add(crate::timeline::Kind::Travel, None);
-        timeline.events[0].notes = (1..=48)
+        timeline.events_mut()[0].notes = (1..=48)
             .map(|day| format!("Day {day}: The party followed the river."))
             .collect::<Vec<_>>()
             .join("\n");

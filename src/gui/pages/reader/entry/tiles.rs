@@ -87,17 +87,15 @@ pub fn tile_row(
                             view.status.clone(),
                         ))),
                 )
-                .child(div().flex().flex_row().flex_wrap().gap(S).children(
-                    view.actions.iter().enumerate().map(|(at, (word, action))| {
+                .child(kit::button::line(view.actions.iter().enumerate().map(
+                    |(at, (word, action))| {
                         let ctx = ctx.clone();
                         let action = *action;
                         let id = super::parts::child(id, format!("armed-{at}"));
-                        // FI9: the step that continues the task is framed; a quiet one at the
-                        // line's start hangs its padding in the gutter.
+                        // FI9: the step that continues the task is framed; a quiet one that
+                        // starts a line hangs its padding in the gutter (`button::line`).
                         let button = if action.continues() {
                             kit::Button::secondary(id, *word)
-                        } else if at == 0 {
-                            kit::Button::quiet(id, *word).line_start()
                         } else {
                             kit::Button::quiet(id, *word)
                         };
@@ -107,8 +105,8 @@ pub fn tile_row(
                                 window.refresh();
                             },
                         )
-                    }),
-                ));
+                    },
+                )));
         } else {
             let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
             if let Some(parts) = plain::preview_parts(ctx, entry, &links) {

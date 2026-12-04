@@ -997,8 +997,8 @@ impl PlanProjection {
         plan: &Plan<'_>,
     ) -> Self {
         let lines = Lines::new(plan);
-        let mut played = played_in(&book.events, session);
-        let starts = timeline::clock(&book.events);
+        let mut played = played_in(book.events(), session);
+        let starts = timeline::clock(book.events());
         let mut planned = Vec::new();
         let mut scenes: Vec<Vec<usize>> = vec![Vec::new()];
         for (at, line) in model.lines.iter().enumerate() {
@@ -1017,7 +1017,7 @@ impl PlanProjection {
                             planned.push(Planned {
                                 name: link.name.clone(),
                                 found,
-                                day: road_day(link, &book.events, &starts, session),
+                                day: road_day(link, book.events(), &starts, session),
                                 link: Some(link.clone()),
                             });
                             scenes.push(Vec::new());
@@ -1060,10 +1060,10 @@ impl PlanProjection {
         let last = book
             .unreadable
             .is_none()
-            .then(|| timeline::last_play(&book.events))
+            .then(|| timeline::last_play(book.events()))
             .flatten();
         let continues = last.and_then(|last| {
-            book.events
+            book.events()
                 .iter()
                 .position(|event| event.is_in(session) && event.run == Some(last))
         });
@@ -1071,17 +1071,17 @@ impl PlanProjection {
             continues,
             scene_count: scenes.iter().map(Vec::len).sum(),
             events_here: book
-                .events
+                .events()
                 .iter()
                 .filter(|event| event.is_in(session))
                 .count(),
             linked: book
-                .events
+                .events()
                 .iter()
                 .filter(|event| body.contains(&format!("^{}", event.id)))
                 .map(|event| event.id.clone())
                 .collect(),
-            days: timeline::day_numbers(&book.events),
+            days: timeline::day_numbers(book.events()),
             model,
             planned,
             scenes,
@@ -1398,7 +1398,7 @@ fn plan_first(
 /// clicked on, so that starting the fight plays it at that check (F9, W5-D1).
 fn road_plan_line(book: &Book, journey: &str, chosen: &checks::Planned) -> String {
     let mark = book
-        .events
+        .events()
         .iter()
         .find(|event| event.id == journey)
         .and_then(|event| event.checks.iter().find(|check| chosen.on(check)))
@@ -1700,12 +1700,12 @@ fn write_plan_line(
     let mut already = false;
     let mut not_shown = None;
     let written = draft.apply(note, Apply::Now, |words| {
-        let plan = JourneyPlan::read(words, &book.events, Some(note), &names, groups);
+        let plan = JourneyPlan::read(words, book.events(), Some(note), &names, groups);
         if plan.get(&chosen.name) == Some(true) {
             already = true;
             return None;
         }
-        plan_first(words, &line, &book.events, Some(note), fights)
+        plan_first(words, &line, book.events(), Some(note), fights)
             .map_err(|why| not_shown = Some(why))
             .ok()
     });
@@ -1760,11 +1760,11 @@ impl Travel {
 
 /// The label of the journey `id` (`Ford crossing`), for its plan line's told-apart words.
 fn journey_label(book: &Book, id: &str) -> String {
-    let days = timeline::day_numbers(&book.events);
-    book.events
+    let days = timeline::day_numbers(book.events());
+    book.events()
         .iter()
         .position(|event| event.id == id)
-        .map_or_else(String::new, |at| book.events[at].label(days[at]))
+        .map_or_else(String::new, |at| book.events()[at].label(days[at]))
 }
 
 /// See `Travel::followed`.
@@ -1835,7 +1835,7 @@ struct RewardsDone {
 fn fight_name(book: &Book, event: &str) -> String {
     #[cfg(any(test, feature = "test-support"))]
     FIGHT_NAME_READS.with(|reads| reads.set(reads.get() + 1));
-    book.events
+    book.events()
         .iter()
         .find(|one| one.id == event)
         .map_or_else(|| "this fight".to_owned(), |one| one.title.clone())
@@ -2045,7 +2045,7 @@ fn rewards_choice(with_xp: Option<bool>, xp: u64) -> String {
 /// The Timeline IDs of the fights that were played: a reference to another event is not a
 /// rewards block.
 fn played_fights(book: &Book) -> std::collections::BTreeSet<String> {
-    book.events
+    book.events()
         .iter()
         .filter(|event| event.run.is_some())
         .map(|event| event.id.clone())
@@ -2131,11 +2131,13 @@ impl Sessions {
                 rewards.fault = Some((note, event, words, draft.revision(), Severity::NeedsFixing));
             }
             RewardsAct::Add(event, run) => {
-                let Some(at) = book.events.iter().position(|one| one.id == event) else {
+                let Some(at) = book.events().iter().position(|one| one.id == event) else {
                     return;
                 };
-                let reference =
-                    timeline::reference(&book.events[at], timeline::day_numbers(&book.events)[at]);
+                let reference = timeline::reference(
+                    &book.events()[at],
+                    timeline::day_numbers(book.events())[at],
+                );
                 // R41 (round 30): a run folder's cause says itself (missing, unreadable);
                 // `REWARDS_BLOCKED` is for the run's own file.
                 let read = match (&plan.run_directory, &self.campaign) {
@@ -2265,10 +2267,10 @@ impl Sessions {
         {
             return (*at, *start);
         }
-        let at = book.events.iter().position(|event| event.id == open);
+        let at = book.events().iter().position(|event| event.id == open);
         let start = at
-            .filter(|at| checks::shown(&book.events[*at]))
-            .and_then(|at| timeline::clock(&book.events)[at]);
+            .filter(|at| checks::shown(&book.events()[*at]))
+            .and_then(|at| timeline::clock(book.events())[at]);
         self.travel.start = Some((book.changes(), open.to_owned(), at, start));
         (at, start)
     }
@@ -2304,10 +2306,10 @@ impl Sessions {
     ) -> Option<Result<(checks::RoadMark, timeline::Within), checks::OffRoad>> {
         let disk = book.on_disk();
         // With `Timeline.md` not read, the plan line is the one the Timeline in memory gives.
-        let mark = self.road_mark(session, name, disk.as_deref().unwrap_or(&book.events))?;
+        let mark = self.road_mark(session, name, disk.as_deref().unwrap_or(book.events()))?;
         let placed = disk.ok_or(checks::OffRoad::NotRead).and_then(|disk| {
             mark.place(&disk, session)?;
-            mark.place(&book.events, session)
+            mark.place(book.events(), session)
         });
         Some(placed.map(|within| (mark, within)))
     }
@@ -2325,13 +2327,13 @@ impl Sessions {
     ) -> Option<checks::OffRoad> {
         book.save();
         let others: Vec<_> = book
-            .events
+            .events()
             .iter()
             .filter(|event| event.run != Some(run))
             .cloned()
             .collect();
         let why = match self.road_mark(session, name, &others) {
-            Some(read) if read == *mark => mark.place(&book.events, session).err(),
+            Some(read) if read == *mark => mark.place(book.events(), session).err(),
             _ => Some(checks::OffRoad::Changed),
         };
         if why.is_some() {
@@ -2729,7 +2731,12 @@ impl Sessions {
         #[cfg(any(test, feature = "test-support"))]
         PLAN_OWNER_SCANS.with(|scans| scans.set(scans.get() + 1));
         if self.travel.planned.end_refusals(
-            |planned| !book.events.iter().any(|event| event.id == planned.journey),
+            |planned| {
+                !book
+                    .events()
+                    .iter()
+                    .any(|event| event.id == planned.journey)
+            },
             // R45: a refused line's Undo never comes back; its result ends with its answer.
             |_| false,
         ) > 0
@@ -2762,7 +2769,7 @@ impl Sessions {
         names: &PlanNames,
     ) -> Arc<JourneyPlan> {
         let session = book
-            .events
+            .events()
             .iter()
             .find(|event| event.id == journey)
             .and_then(|event| event.session);
@@ -2797,7 +2804,13 @@ impl Sessions {
                 .and_then(|watched| watched.body.as_deref()),
         };
         let plan = Arc::new(body.map_or_else(JourneyPlan::default, |body| {
-            JourneyPlan::read(body, &book.events, Some(note), &names.fights, &names.groups)
+            JourneyPlan::read(
+                body,
+                book.events(),
+                Some(note),
+                &names.fights,
+                &names.groups,
+            )
         }));
         self.travel.journey_plan = Some((key, Arc::clone(&plan)));
         plan
@@ -2816,7 +2829,7 @@ impl Sessions {
         names: &PlanNames,
     ) -> Result<(), String> {
         let session = book
-            .events
+            .events()
             .iter()
             .find(|event| event.id == journey)
             .and_then(|event| event.session);
@@ -3033,7 +3046,7 @@ impl Sessions {
             self.open_event = Some(id.to_owned());
             self.reveal_event = true;
             self.travel.focus_length = book
-                .events
+                .events()
                 .iter()
                 .any(|event| event.id == id && event.duration.trim().is_empty());
         }
@@ -3171,17 +3184,17 @@ impl Sessions {
     /// (`kept::PlanAdded`) keeps one step of Undo (both UIs).
     pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book, ctx: &StateContext) {
         let session = self.selected;
-        if let Some(event) = book.events.iter_mut().find(|event| event.id == *id) {
+        if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == *id) {
             event.title = event.kind.word().to_owned();
         }
-        let days = timeline::day_numbers(&book.events);
-        let index = book.events.iter().position(|event| event.id == *id);
+        let days = timeline::day_numbers(book.events());
+        let index = book.events().iter().position(|event| event.id == *id);
         let added = kept::PlanAdded {
             owner: self.of_session(session),
             id: id.to_owned(),
-            label: index.map_or_else(String::new, |at| book.events[at].label(days[at])),
+            label: index.map_or_else(String::new, |at| book.events()[at].label(days[at])),
             to: self.session_name(session),
-            count: book.events.len(),
+            count: book.events().len(),
         };
         self.added.record_timed(added, ctx);
         self.open_event = None;
@@ -3291,7 +3304,7 @@ impl Sessions {
             if let Ok(undo) = draft.apply(note, Apply::WithTyping, |words| {
                 link.stands_in(words).then(|| unlink(words, &link))
             }) {
-                self.plan_notice_state = Some((undo.after().to_owned(), book.events.clone()));
+                self.plan_notice_state = Some((undo.after().to_owned(), book.events().to_vec()));
                 self.removed_fight = Some((session, position, name, undo));
             }
         }
@@ -3316,7 +3329,7 @@ impl Sessions {
                 PlanKind::GroupRemoved,
             );
             self.removed_group = Some((session, position, act, height, name));
-            self.plan_notice_state = Some((draft.body.as_str().to_owned(), book.events.clone()));
+            self.plan_notice_state = Some((draft.body.as_str().to_owned(), book.events().to_vec()));
         }
     }
 
@@ -3345,7 +3358,7 @@ impl Sessions {
             self.draft
                 .as_ref()
                 .map_or_else(String::new, |draft| draft.body.as_str().to_owned()),
-            book.events.clone(),
+            book.events().to_vec(),
         ));
         self.open_event = None;
     }
@@ -3362,7 +3375,7 @@ impl Sessions {
                     self.draft
                         .as_ref()
                         .map_or_else(String::new, |draft| draft.body.as_str().to_owned()),
-                    book.events.clone(),
+                    book.events().to_vec(),
                 ));
                 self.record_deleted_run(book, deleted, saved.id);
             }
@@ -3724,7 +3737,7 @@ impl Sessions {
                 .draft
                 .as_ref()
                 .is_none_or(|draft| !draft.body.same_words(body))
-                || book.events != *events)
+                || book.events() != *events)
         {
             self.deleted_run = None;
             self.removed_group = None;
@@ -3825,10 +3838,10 @@ impl Sessions {
         let projection = self.added_view.refresh(&self.added, &key, inputs, |shown| {
             let just = shown.value();
             let restores = book
-                .events
+                .events()
                 .iter()
                 .any(|event| event.id == just.id && event.restores)
-                .then(|| timeline::fights_that_keep_hp(&book.events, session, plan.saved_runs));
+                .then(|| timeline::fights_that_keep_hp(book.events(), session, plan.saved_runs));
             let words = as_sentence(&added_message(&just.label, just.to.as_deref(), restores));
             // M0529 waits for layout 11c: an Add Undo that names its event moves under its words
             // and makes the footer a line taller, which shifts the plan under the DM.
@@ -3841,7 +3854,7 @@ impl Sessions {
         } else if !self.removal_superseded(book)
             && let Some(shown) = book.results.removal.get(&book.file())
         {
-            let days = timeline::day_numbers(&book.events);
+            let days = timeline::day_numbers(book.events());
             let label = shown.value().label().to_owned();
             let words = as_sentence(&removed_event_words(book, session, &days, &label, planned));
             // M-N1.7: the Undo names the event, as Timeline's line of the same removal does.
@@ -3855,7 +3868,7 @@ impl Sessions {
             }));
         }
         if let Some(rest) = book.rest_undo_id().filter(|id| {
-            book.events
+            book.events()
                 .iter()
                 .any(|event| event.id == *id && event.is_in(session))
         }) {
@@ -4323,8 +4336,8 @@ mod tests {
     }
 
     fn fight_start(b: &Book, run: Uuid) -> Option<u64> {
-        let at = b.events.iter().position(|e| e.run == Some(run)).unwrap();
-        timeline::clock(&b.events)[at]
+        let at = b.events().iter().position(|e| e.run == Some(run)).unwrap();
+        timeline::clock(b.events())[at]
     }
 
     /// Review round 2, finding 1: Begin takes the plan line that the played fights on disk give,
@@ -4334,7 +4347,7 @@ mod tests {
         let (dir, sessions, mut b, [_, second], id) = two_marked_lines();
         let session = sessions.selected;
         // A typed journey note waits for its pause, so the Timeline in memory is not read again.
-        let road = second.place(&b.events, session).unwrap().journey;
+        let road = second.place(b.events(), session).unwrap().journey;
         b.event_mut(&road).unwrap().notes = "Fog on the road.".into();
         b.touch();
         rename_scouts_outside(dir.path(), &id);
@@ -4506,18 +4519,18 @@ mod tests {
             ..Sessions::default()
         };
         assert_eq!(
-            sessions.road_mark(session, "Bridge Ambush", &b.events),
+            sessions.road_mark(session, "Bridge Ambush", b.events()),
             Some(mark.clone())
         );
         // Obsidian takes the mark off this plan line before Begin combat.
         fs::write(&note.path, text.replace(&mark.comment(), "")).unwrap();
         assert_eq!(
-            sessions.road_mark(session, "Bridge Ambush", &b.events),
+            sessions.road_mark(session, "Bridge Ambush", b.events()),
             None
         );
         fs::remove_file(&note.path).unwrap();
         assert_eq!(
-            sessions.road_mark(session, "Bridge Ambush", &b.events),
+            sessions.road_mark(session, "Bridge Ambush", b.events()),
             None,
             "a note that cannot be read says nothing about travel"
         );
@@ -4689,7 +4702,7 @@ mod tests {
         let first = book.add(Kind::Day, None);
         let second = book.add(Kind::Day, None);
         let run = Uuid::from_u128(7);
-        book.events[0].run = Some(run);
+        book.events_mut()[0].run = Some(run);
         book.remove(&first);
         // The plan's Delete the saved run: the file goes, its result keeps the run's id, and
         // the plan's edit witness is taken after the step.
@@ -4714,7 +4727,7 @@ mod tests {
                 .draft
                 .as_ref()
                 .map_or_else(String::new, |draft| draft.body.as_str().to_owned());
-            sessions.plan_notice_state = Some((body, book.events.clone()));
+            sessions.plan_notice_state = Some((body, book.events().to_vec()));
         };
         let mut sessions = Sessions::default();
         assert!(!sessions.removal_superseded(&book));
@@ -4830,7 +4843,7 @@ mod tests {
         let mut book = Book::default();
         let played = book.add(Kind::Encounter, Some(session));
         let event = book
-            .events
+            .events_mut()
             .iter_mut()
             .find(|event| event.id == played)
             .unwrap();
@@ -4840,7 +4853,7 @@ mod tests {
         let after = plan_first(
             body,
             "- [[Wolf Pack]]",
-            &book.events,
+            book.events(),
             Some(session),
             &fights,
         )
@@ -4852,7 +4865,7 @@ mod tests {
                 "- [[Wolf Pack]]\n- [[Bridge Ambush]]"
             )
         );
-        let to_come: Vec<&str> = plan_links(&after, &book.events, Some(session), &fights)
+        let to_come: Vec<&str> = plan_links(&after, book.events(), Some(session), &fights)
             .into_iter()
             .filter(|(_, _, waiting)| *waiting)
             .map(|(_, fight, _)| fight.name.as_str())
@@ -4882,12 +4895,12 @@ mod tests {
             line.starts_with("- [[Wolf Pack]] <!-- splat:check journey="),
             "{line}"
         );
-        let marked = plan_first(body, &line, &book.events, Some(session), &fights).unwrap();
+        let marked = plan_first(body, &line, book.events(), Some(session), &fights).unwrap();
         assert_eq!(unlink_planned_fight(&marked, "Wolf Pack", 1), body);
         // With every fight played, the line goes at the plan's end, before the next heading.
         let all = book.add(Kind::Encounter, Some(session));
         let event = book
-            .events
+            .events_mut()
             .iter_mut()
             .find(|event| event.id == all)
             .unwrap();
@@ -4896,7 +4909,7 @@ mod tests {
         let after = plan_first(
             body,
             "- [[Wolf Pack]]",
-            &book.events,
+            book.events(),
             Some(session),
             &fights,
         )
@@ -4913,7 +4926,7 @@ mod tests {
             plan_first(
                 "## Recap of last time\n\n```\nsignal\n\n## Plan for tonight\n\n- [[Bridge]]\n",
                 "- [[Wolf Pack]]",
-                &book.events,
+                book.events(),
                 Some(session),
                 &fights,
             )
@@ -5282,13 +5295,13 @@ mod tests {
             "{said:?}"
         );
         let without: Vec<_> = book
-            .events
+            .events()
             .iter()
             .filter(|event| event.id != road)
             .cloned()
             .collect();
         let mut without_book = Book::default();
-        without_book.events = without;
+        *without_book.events_mut() = without;
         without_book.touch();
         sessions.end_plan_answers_of_lost_journeys(&without_book);
         assert_eq!(sessions.plan_line_refusal(), None, "J left");
@@ -5801,8 +5814,8 @@ mod tests {
         let (session, run) = (Uuid::new_v4(), Uuid::new_v4());
         let mut book = Book::default();
         book.add(Kind::Encounter, Some(session));
-        book.events[0].title = "Bridge".into();
-        book.events[0].run = Some(run);
+        book.events_mut()[0].title = "Bridge".into();
+        book.events_mut()[0].run = Some(run);
         let saved = SavedRunInfo {
             path: PathBuf::from("bridge-run.json"),
             id: Some(run),
@@ -5894,9 +5907,9 @@ mod tests {
         let run = Uuid::new_v4();
         let mut book = Book::default();
         book.add(Kind::Encounter, Some(session));
-        book.events[0].title = "Bridge Ambush".into();
-        book.events[0].result = "Round 2".into();
-        book.events[0].run = Some(run);
+        book.events_mut()[0].title = "Bridge Ambush".into();
+        book.events_mut()[0].result = "Round 2".into();
+        book.events_mut()[0].run = Some(run);
         let saved = SavedRunInfo {
             path: PathBuf::from("source-deleted/run.json"),
             id: Some(run),
@@ -6005,7 +6018,7 @@ mod tests {
                 ..saved.clone()
             });
             played.add(Kind::Encounter, Some(note.id));
-            let event = played.events.last_mut().unwrap();
+            let event = played.events_mut().last_mut().unwrap();
             event.title = format!("Played {n}");
             event.run = Some(ended);
         }
@@ -6155,7 +6168,7 @@ mod tests {
         book.record_run(&bridge, Some(note.id), false);
         book.record_run(&shrine, Some(note.id), false);
         let id = |name: &str| {
-            book.events
+            book.events()
                 .iter()
                 .find(|event| event.title == name)
                 .unwrap()

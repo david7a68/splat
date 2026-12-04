@@ -66,7 +66,7 @@ pub(crate) fn render(
             range
                 .filter_map(|row| {
                     let index = *view.rows.get(row)?;
-                    let event = root.app.timeline.events.get(index)?;
+                    let event = root.app.timeline.events().get(index)?;
                     let session = event
                         .session
                         .and_then(|id| sessions.iter().find(|session| session.id == id))
@@ -102,13 +102,7 @@ fn second_line(words: &RowWords, from: usize) -> StyledText {
     let mut at = from.min(detail.len());
     let run = |len: usize, color: Hsla| TextRun {
         len,
-        font: gpui::Font {
-            family: SharedString::new_static(Type::Small.family()),
-            features: Default::default(),
-            fallbacks: None,
-            weight: Type::Small.weight(),
-            style: Type::Small.style(),
-        },
+        font: Type::Small.font(),
         color,
         background_color: None,
         underline: None,

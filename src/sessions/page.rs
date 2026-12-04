@@ -1067,14 +1067,14 @@ fn words_to_read(body: &str, book: &Book) -> String {
 }
 
 fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
-    let days = timeline::day_numbers(&book.events);
+    let days = timeline::day_numbers(book.events());
     let mut out = String::new();
     let mut copied = 0;
     let mut count = 0;
     timeline::each_reference(body, |start, end, id, label| {
         out.push_str(&body[copied..start]);
         if let Some((at, event)) = book
-            .events
+            .events()
             .iter()
             .enumerate()
             .find(|(_, event)| event.id == id)
@@ -2581,9 +2581,9 @@ impl Sessions {
             return None;
         }
         let renamed = book.renamed_links.get(event)?;
-        let current = book.events.iter().find(|item| item.id == event)?;
+        let current = book.events().iter().find(|item| item.id == event)?;
         let mut scoped = Book::default();
-        scoped.events = book.events.clone();
+        *scoped.events_mut() = book.events().to_vec();
         scoped
             .renamed_links
             .insert(event.to_owned(), renamed.clone());
@@ -2616,9 +2616,9 @@ impl Sessions {
         }
         // Issue #569: the result and a refused Undo name the links' own words (the reference
         // label, never blank), not the event's title, which a rename can leave blank.
-        let days = timeline::day_numbers(&book.events);
+        let days = timeline::day_numbers(book.events());
         let day = book
-            .events
+            .events()
             .iter()
             .position(|item| item.id == event)
             .map_or(0, |at| days[at]);
@@ -2645,7 +2645,7 @@ impl Sessions {
         }
         self.link_undo_state = Some(LinkUndoState {
             notes: self.note_bodies(),
-            events: book.events.clone(),
+            events: book.events().to_vec(),
         });
     }
 
@@ -2721,7 +2721,7 @@ impl Sessions {
         let ends = !on_timeline || self.draft.as_ref().is_some_and(Draft::needs_attention);
         let changed = !ends
             && self.link_undo_state.as_ref().is_some_and(|state| {
-                state.events != book.events || state.notes != self.note_bodies()
+                state.events != book.events() || state.notes != self.note_bodies()
             });
         if ends || changed {
             self.updated_links = None;
@@ -3127,14 +3127,14 @@ impl Sessions {
         if self.added.is_empty() {
             return;
         }
-        let days = crate::timeline::day_numbers(&book.events);
+        let days = crate::timeline::day_numbers(book.events());
         self.added.disk_changed(|added| {
-            added.count == book.events.len()
+            added.count == book.events().len()
                 && book
-                    .events
+                    .events()
                     .iter()
                     .position(|event| event.id == added.id)
-                    .is_some_and(|at| book.events[at].label(days[at]) == added.label)
+                    .is_some_and(|at| book.events()[at].label(days[at]) == added.label)
         });
     }
 
@@ -3366,9 +3366,9 @@ impl Sessions {
             .iter()
             .find(|note| note.id == session)
             .map_or_else(String::new, Note::label);
-        let days = timeline::day_numbers(&book.events);
+        let days = timeline::day_numbers(book.events());
         let events: Vec<String> = book
-            .events
+            .events()
             .iter()
             .zip(&days)
             .filter(|(event, _)| event.session == Some(session))
@@ -3657,7 +3657,7 @@ impl Sessions {
     /// The move itself, and what its Undo needs.
     fn move_run(&mut self, book: &mut Book, run: Uuid, session: Uuid) -> Option<kept::Moved> {
         let event = book
-            .events
+            .events_mut()
             .iter_mut()
             .find(|event| event.run == Some(run))?;
         let before = event.clone();
@@ -3684,7 +3684,7 @@ impl Sessions {
                     .as_ref()
                     .map_or_else(String::new, |draft| draft.body.as_str().to_owned()),
             ),
-            events: book.events.clone(),
+            events: book.events().to_vec(),
             name,
             number,
         };
@@ -3698,7 +3698,7 @@ impl Sessions {
         let page = self.page();
         let changed = self.moves.get(&page).is_some_and(|shown| {
             let moved = shown.value();
-            moved.events != book.events
+            moved.events != book.events()
                 || self.draft.as_ref().is_none_or(|draft| {
                     !draft
                         .body
@@ -3713,7 +3713,7 @@ impl Sessions {
     /// `Undo move`: the run's event goes back, and the run's session with it.
     fn undo_moved(&mut self, book: &mut Book, moved: kept::Moved) {
         if let Some(event) = book
-            .events
+            .events_mut()
             .iter_mut()
             .find(|event| event.id == moved.before.id)
         {
@@ -4151,8 +4151,8 @@ impl Sessions {
                 })
             })
             .collect();
-        let days = timeline::day_numbers(&book.events);
-        written.extend(book.events.iter().zip(&days).map(|(event, day)| {
+        let days = timeline::day_numbers(book.events());
+        written.extend(book.events().iter().zip(&days).map(|(event, day)| {
             let summary = event.facts();
             Written {
                 title: event.label(*day),
@@ -4444,11 +4444,11 @@ impl Sessions {
         }
         // Round 27 FI3, FN2: a marker's Add result, in its own session's footer while its event
         // stands. The marker row keeps `✓ On the timeline`.
-        if let Some(shown) = self
-            .markers
-            .get(&mine)
-            .filter(|shown| book.events.iter().any(|event| event.id == shown.value().id))
-        {
+        if let Some(shown) = self.markers.get(&mine).filter(|shown| {
+            book.events()
+                .iter()
+                .any(|event| event.id == shown.value().id)
+        }) {
             let session = self.session_name(self.selected);
             messages.kept(shown.outcome(frame, |added| {
                 let words = match &session {
@@ -4775,7 +4775,7 @@ impl Sessions {
         };
         // A save or a failed save of the folder ends the last move's result.
         self.folder_moves.owner_changed(&link);
-        let events = book.events.len();
+        let events = book.events().len();
         let saved = if move_files {
             // What it moved, listed at the act: never the listing drawn.
             super::move_storage(&campaign, &self.folder_text)
@@ -4845,7 +4845,7 @@ impl Sessions {
         let campaign = self.campaign.as_ref()?;
         let changed = super::resolve(campaign, &self.folder_text).ok() != self.folder.clone();
         self.folder.as_ref().filter(|_| changed)?;
-        storage_words(*files.as_ref().ok()?.as_ref()?, book.events.len())
+        storage_words(*files.as_ref().ok()?.as_ref()?, book.events().len())
     }
 
     /// Round 26 FN2, FN5, ruling R24: the Session folder form's messages, `S` below its save row,
@@ -5110,12 +5110,12 @@ mod tests {
             extra: Default::default(),
         };
         let mut book = Book::default();
-        book.events = vec![
+        *book.events_mut() = vec![
             fight("a", "Round 2"),
             fight("b", "Held the bridge, round 1"),
         ];
         book.remove("a");
-        let days = timeline::day_numbers(&book.events);
+        let days = timeline::day_numbers(book.events());
         assert_eq!(
             removed_event_words(&book, session, &days, "Bridge Ambush", &[]),
             "Removed “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
@@ -5128,23 +5128,23 @@ mod tests {
         // A removal from another session (made on the Timeline page) is not "the other" fight of
         // a same-name fight in the session shown.
         let other = Some(Uuid::new_v4());
-        book.events[0].session = other;
+        book.events_mut()[0].session = other;
         assert_eq!(
             removed_event_words(&book, other, &days, "Bridge Ambush", &[]),
             "Removed “Bridge Ambush” (Round 2 · Paused).",
             "iter10-lead-other-session"
         );
-        book.events[0].session = session;
+        book.events_mut()[0].session = session;
         // A remaining fight with no result yet stays, with no result to name.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        book.events[1].result.clear();
+        book.events_mut()[1].result.clear();
         book.remove("a");
         assert_eq!(
             removed_event_words(&book, session, &days, "Bridge Ambush", &[]),
             "Removed “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” stays."
         );
         // A planned fight of the same name counts too, with its ended run as its result.
-        book.events.remove(0);
+        book.events_mut().remove(0);
         assert_eq!(
             removed_event_words(
                 &book,
@@ -5177,7 +5177,7 @@ mod tests {
         };
         let (note_a, note_b) = (note(a, "A"), note(b, "B"));
         let mut book = Book::default();
-        book.events = vec![
+        *book.events_mut() = vec![
             timeline::Event {
                 session: Some(a),
                 ..fight("a", "Round 2")
@@ -5193,7 +5193,7 @@ mod tests {
             ..Default::default()
         };
         book.remove("a");
-        let days = timeline::day_numbers(&book.events);
+        let days = timeline::day_numbers(book.events());
         let words = removed_event_words(&book, Some(a), &days, "Bridge Ambush", &[]);
         assert_eq!(words, "Removed “Bridge Ambush” (Round 2 · Paused).");
         sessions.end_removal_on_note_edit(&mut book);
@@ -5224,8 +5224,8 @@ mod tests {
                 .as_deref(),
             Some("a")
         );
-        assert_eq!(book.events[0].id, "a");
-        assert_eq!(book.events[0].session, Some(a));
+        assert_eq!(book.events()[0].id, "a");
+        assert_eq!(book.events()[0].session, Some(a));
         assert!(book.removed().is_none(), "the words go with the Undo");
         book.remove("a");
         sessions.end_removal_on_note_edit(&mut book);
@@ -5504,7 +5504,7 @@ mod tests {
             sessions.updated_links = Some(Vec::new());
             sessions.link_undo_state = Some(LinkUndoState {
                 notes: sessions.note_bodies(),
-                events: book.events.clone(),
+                events: book.events().to_vec(),
             });
             sessions.expire_event_link_undo(true, &book);
             assert!(sessions.updated_links.is_some());
@@ -5550,7 +5550,7 @@ mod tests {
             .iter()
             .map(|note| fs::read(&note.path).unwrap())
             .collect();
-        book.events[0].title = "Rest at the mill".into();
+        book.events_mut()[0].title = "Rest at the mill".into();
         book.touch();
         // Merely renaming never writes a note.
         for (note, before) in notes.iter().zip(&original) {
@@ -5679,7 +5679,7 @@ mod tests {
         assert!(!sessions.notes.is_empty());
         sessions.link_undo_state = Some(LinkUndoState {
             notes: Vec::new(),
-            events: book.events.clone(),
+            events: book.events().to_vec(),
         });
         super::NOTE_READS.with(|reads| reads.set(0));
         sessions.expire_event_link_undo(false, &book);
@@ -5889,7 +5889,7 @@ mod tests {
             ),
         )
         .unwrap();
-        book.events[0].title = String::new();
+        book.events_mut()[0].title = String::new();
         book.touch();
         let sessions = Sessions {
             notes: crate::design::memo::Revised::new(vec![Note {
@@ -5901,7 +5901,7 @@ mod tests {
         let offer = sessions
             .event_link_offer(&book, &id)
             .expect("a blank title still offers to update the links");
-        let label = timeline::reference_label(&book.events[0], 0);
+        let label = timeline::reference_label(&book.events()[0], 0);
         assert!(!label.is_empty(), "the reference label is never blank");
         assert_eq!(offer.title, label, "the offer names the links' words");
     }
@@ -5950,7 +5950,7 @@ mod tests {
     fn event_link_update_changes_old_titles_and_keeps_custom_aliases() {
         let mut book = Book::default();
         let id = book.add(Kind::LongRest, None);
-        book.events[0].title = "Rest at the mill".into();
+        book.events_mut()[0].title = "Rest at the mill".into();
         book.renamed_links
             .insert(id.clone(), vec!["Long rest".into()]);
         let original = format!(
@@ -6238,7 +6238,7 @@ mod tests {
     fn read_view_keeps_inline_note_and_event_links_without_rewriting_the_note() {
         let mut book = Book::default();
         let id = book.add(Kind::LongRest, None);
-        book.events[0].title = "Rest at the mill".into();
+        book.events_mut()[0].title = "Rest at the mill".into();
         let source = format!("A [[Bridge Ambush]] before [[Timeline#^{id}|Old name]].");
         let rendered = words_to_read(&source, &book);
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
@@ -6647,12 +6647,12 @@ mod tests {
         };
         let mut book = Book::default();
         book.add(Kind::Encounter, Some(old));
-        book.events[0].run = Some(run);
-        book.events[0].continued_in = Some(new);
-        let before = book.events.clone();
+        book.events_mut()[0].run = Some(run);
+        book.events_mut()[0].continued_in = Some(new);
+        let before = book.events().to_vec();
         page.move_run_to_session(&mut book, run, new);
-        assert_eq!(book.events[0].session, Some(new));
-        assert_eq!(book.events[0].continued_in, None);
+        assert_eq!(book.events()[0].session, Some(new));
+        assert_eq!(book.events()[0].continued_in, None);
         // The act's result is kept in its store, owned by this campaign's page.
         assert!(page.moves.get(&page.page()).is_some());
         // The footer's own Undo, by its ticket. M0483: the Undo names the run it moves back.
@@ -6670,7 +6670,7 @@ mod tests {
             .and_then(gpui_facade::FooterLine::press_undo)
             .expect("the footer offers Undo move Bridge Ambush");
         let _ = page.kept_press(undo, &mut book);
-        assert_eq!(book.events, before);
+        assert_eq!(book.events(), before);
         assert_eq!(page.open_run.as_ref().unwrap().1, old);
         assert!(page.moves.is_empty());
         // An edit of the note ends a kept move.

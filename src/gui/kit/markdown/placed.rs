@@ -665,8 +665,11 @@ pub(super) fn space_width(
     use crate::gui::theme::Type;
     let text = window.text_system().clone();
     let prose = {
-        let mut font = gpui::font(Type::Prose.family());
-        font.weight = Type::Prose.weight();
+        let font = crate::gui::theme::font(
+            Type::Prose.family(),
+            Type::Prose.weight(),
+            gpui::FontStyle::Normal,
+        );
         (text.resolve_font(&font), Type::Prose.size())
     };
     move |font| {

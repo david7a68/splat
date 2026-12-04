@@ -20,17 +20,18 @@ pub(super) fn render(
 ) -> AnyElement {
     let header = root.app.encounters.list_header();
     let sessions = root.app.sessions.links();
+    let revision = Some((
+        root.app.timeline.revision(),
+        root.app.sessions.notes_revision(),
+    ));
     let story = Story {
-        events: &root.app.timeline.events,
+        events: root.app.timeline.run_events(),
         sessions: &sessions,
-        revision: Some((
-            root.app.timeline.revision(),
-            root.app.sessions.notes_revision(),
-        )),
+        revision,
     };
     let body = root.app.encounters.ledger_data(&story);
     let lines = root.app.encounters.list_footer();
-    let empty = matches!(body, Body::Empty { .. });
+    let empty = matches!(*body, Body::Empty { .. });
     let issues_open = root.pages.encounters.issues_open;
     let mut actions = Vec::new();
     if !empty {
@@ -60,7 +61,7 @@ pub(super) fn render(
             }))
             .into_any_element(),
     );
-    let content: AnyElement = match body {
+    let content: AnyElement = match &*body {
         Body::Reading => div()
             .flex()
             .flex_row()
@@ -73,7 +74,7 @@ pub(super) fn render(
         Body::Empty { issues } => div()
             .flex()
             .flex_col()
-            .children(issues_block(&issues, issues_open, cx))
+            .children(issues_block(issues, issues_open, cx))
             .child(kit::empty_state(
                 icons::ENCOUNTERS,
                 "No encounters yet",
@@ -102,7 +103,7 @@ pub(super) fn render(
                 ),
             ))
             .into_any_element(),
-        Body::Ledger(ledger) => ledger_body(root, &ledger, window, cx),
+        Body::Ledger(ledger) => ledger_body(root, ledger, window, cx),
     };
     let mut pane = kit::Pane::new("encounters-list").flush().child(content);
     for line in footer("encounters-list-footer", lines, cx) {

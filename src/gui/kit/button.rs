@@ -7,11 +7,12 @@
 //!   blocks one control also shows the reason beside it in `Small` words.
 //! - A quiet action that starts a line of text uses `.line_start()`: its words stay at the text
 //!   edge and its padding (and icon) hang in the gutter.
-//! - Every target is at least 24 px; the default height is a `Scan` control (30 px).
+//! - Every target is at least 24 px; the default height is `CONTROL_HEIGHT` (30 px), the height
+//!   of a one-line text field.
 use super::{OnClick, target, tooltip::tip};
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type, TypeExt, XS,
-    colors,
+    CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
+    TypeExt, XS, colors,
 };
 use gpui::{
     App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -68,7 +69,7 @@ impl Button {
             icon_after: None,
             blocked: None,
             hint: None,
-            height: Density::Scan.control(),
+            height: CONTROL_HEIGHT,
             key: None,
             key_before: None,
             selected: false,
@@ -414,6 +415,41 @@ impl RenderOnce for Button {
         };
         target(button, element_name(&self.id))
     }
+}
+
+/// Actions on one line that wraps (Lookup's `New NPC “…”` and `New location “…”`, World's
+/// `Make NPC` and `Make location`). Every action that starts a line, the first line or one it
+/// wrapped to, stands at the text edge: a quiet one is `line_start` (its words at the edge, its
+/// padding and icon in the gutter), a bordered one has its frame there. On a line the actions
+/// stand at least `S` apart (exactly `S` between actions that hang alike). Where a line wraps is
+/// the layout's: no action's place in the list says that it starts a line.
+pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
+    let actions: Vec<Button> = actions
+        .into_iter()
+        .map(|action| {
+            if action.kind == Kind::Quiet && !action.full_width {
+                action.line_start()
+            } else {
+                action
+            }
+        })
+        .collect();
+    // The line reaches `reach` into the gutter, and each action takes it back less its own
+    // hang: at a line's start the action stands where `line_start` puts it, and after another
+    // it stands `reach - hang` (at least `S`) after that one's frame.
+    let reach = actions.iter().map(Button::hang).fold(px(0.0), Pixels::max) + S;
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_y(S)
+        .ml(-reach)
+        .children(
+            actions
+                .into_iter()
+                .map(|action| div().flex_none().ml(reach).child(action)),
+        )
 }
 
 /// A disabled control is drawn at this opacity.

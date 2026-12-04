@@ -4,12 +4,12 @@
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use crate::{
     encounter_run::{SavedRunInfo, Standing},
-    timeline::{Event, SessionLink},
+    timeline::{RunEvents, SessionLink},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
-pub use splat_session_records::encounters::{Roster, Template, template_of};
+pub use splat_session_records::encounters::{Roster, Template, Templates};
 
 pub(super) struct ReadyRow<'a> {
     pub template: &'a Template,
@@ -26,19 +26,73 @@ pub(super) struct PastRun<'a> {
 /// Ended runs under one heading.
 pub(super) struct PastSession<'a> {
     pub label: &'a str,
-    pub runs: Vec<PastRun<'a>>,
+    pub runs: Rows<PastRun<'a>>,
+}
+
+/// Rows of the ledger as `arrange` made them (issue #1048). Only `arrange` adds to them, and
+/// their one walk counts each row (`walks::rows_walked`): a search of them for each row of
+/// another list shows in the count.
+pub(super) struct Rows<T>(Vec<T>);
+
+impl<T> Default for Rows<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> Rows<T> {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each row, in order: a walk, and each row it passes is counted.
+    pub fn iter(&self) -> impl Iterator<Item = &T> + '_ {
+        self.0
+            .iter()
+            .inspect(|_| splat_session_records::walks::walked(1))
+    }
+
+    fn push(&mut self, row: T) {
+        self.0.push(row);
+    }
+}
+
+impl<T> FromIterator<T> for Rows<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
+        Self(rows.into_iter().collect())
+    }
+}
+
+impl<'r, T> IntoIterator for &'r Rows<T> {
+    type Item = &'r T;
+    type IntoIter = Box<dyn Iterator<Item = &'r T> + 'r>;
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
+
+/// One row by its place: no walk.
+impl<T> std::ops::Index<usize> for Rows<T> {
+    type Output = T;
+    fn index(&self, at: usize) -> &T {
+        &self.0[at]
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Arranged<'a> {
     /// Unfinished runs, with the open one first. Ended runs always stay in History.
-    pub in_progress: Vec<&'a SavedRunInfo>,
+    pub in_progress: Rows<&'a SavedRunInfo>,
     /// The open run leads `in_progress`; the rows after it are in `Run::list`'s order, the
     /// run closed last first.
     pub open_first: bool,
-    pub ready: Vec<ReadyRow<'a>>,
-    pub history: Vec<PastSession<'a>>,
-    pub unreadable: Vec<&'a SavedRunInfo>,
+    pub ready: Rows<ReadyRow<'a>>,
+    pub history: Rows<PastSession<'a>>,
+    pub unreadable: Rows<&'a SavedRunInfo>,
     /// The run list could not be read, and why: the lists say so, never that they are empty
     /// (AB1, R41).
     pub runs_unread: Option<&'a crate::encounter_run::RunFolderFault>,
@@ -57,33 +111,69 @@ impl Arranged<'_> {
         }
     }
     pub fn ended_count(&self) -> usize {
-        self.history.iter().map(|session| session.runs.len()).sum()
+        self.history
+            .0
+            .iter()
+            .map(|session| session.runs.len())
+            .sum()
     }
 }
 
 const NO_SESSION: &str = "No session";
 
+/// The story as the ledger reads it: each run's events (`RunEvents`), and the sessions in their
+/// order and by id (the first link of each), made once for each ledger build (issue #1048).
+pub(super) struct Told<'a> {
+    pub events: RunEvents<'a>,
+    pub sessions: &'a [SessionLink],
+    by_id: HashMap<Uuid, &'a SessionLink>,
+}
+
+impl<'a> Told<'a> {
+    pub fn new(events: RunEvents<'a>, sessions: &'a [SessionLink]) -> Self {
+        let mut by_id = HashMap::new();
+        for link in sessions {
+            by_id.entry(link.id).or_insert(link);
+        }
+        Self {
+            events,
+            sessions,
+            by_id,
+        }
+    }
+
+    pub fn session(&self, id: Uuid) -> Option<&'a SessionLink> {
+        self.by_id.get(&id).copied()
+    }
+
+    /// The session of the first event that records `run`, if that event names one that exists.
+    pub fn session_of(&self, run: &SavedRunInfo) -> Option<&'a SessionLink> {
+        let (_, event) = self.events.of_run(run.id?).next()?;
+        self.session(event.session?)
+    }
+}
+
 /// `runs` is the list on disk, newest first. `open` is the open run as it is now. It replaces
 /// its own file's row, and it may have no file in the list yet.
 pub(super) fn arrange<'a>(
-    templates: &'a [Template],
+    templates: &'a Templates,
     runs: impl IntoIterator<Item = &'a SavedRunInfo>,
     open: Option<&'a SavedRunInfo>,
-    events: &[Event],
-    sessions: &'a [SessionLink],
+    told: &Told<'a>,
 ) -> Arranged<'a> {
     // The open run stands over its own row: its id, or its file (`runs::covers`).
     let on_disk = runs
         .into_iter()
         .filter(|run| open.is_none_or(|open| !super::runs::covers(open, run)));
     let mut page = Arranged::default();
-    page.in_progress
-        .extend(open.filter(|run| run.standing == Standing::Unfinished));
+    if let Some(open) = open.filter(|run| run.standing == Standing::Unfinished) {
+        page.in_progress.push(open);
+    }
     page.open_first = !page.in_progress.is_empty();
     let mut unfinished = BTreeSet::new();
     if let Some(open) = open
         && open.standing == Standing::Unfinished
-        && let Some(template) = template_of(open, templates)
+        && let Some(template) = templates.of(open)
     {
         unfinished.insert(template.id);
     }
@@ -92,11 +182,11 @@ pub(super) fn arrange<'a>(
         open.filter(|run| run.standing == Standing::Ended)
             .map(|run| PastRun {
                 run,
-                template: template_of(run, templates),
+                template: templates.of(run),
             }),
     );
     for run in on_disk {
-        let template = template_of(run, templates);
+        let template = templates.of(run);
         match run.standing {
             Standing::Unreadable => page.unreadable.push(run),
             Standing::Unfinished => {
@@ -116,33 +206,35 @@ pub(super) fn arrange<'a>(
             unfinished_run: unfinished.contains(&template.id),
         })
         .collect();
-    page.history = by_session(past, events, sessions);
+    page.history = by_session(past, told);
     page
 }
 
 /// Sessions newest first, and in each one the latest event first. The rest go last, newest
 /// first: a run with no event, an event with no session, or a session whose note is gone.
-fn by_session<'a>(
-    past: Vec<PastRun<'a>>,
-    events: &[Event],
-    sessions: &'a [SessionLink],
-) -> Vec<PastSession<'a>> {
-    let place: BTreeMap<Uuid, (Uuid, usize)> = events
-        .iter()
-        .enumerate()
-        .filter_map(|(index, event)| Some((event.run?, (event.session?, index))))
-        .filter(|(_, (session, _))| sessions.iter().any(|link| link.id == *session))
-        .collect();
+fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Rows<PastSession<'a>> {
+    // Each run's place: its last event that names a session that exists. Two files can hold
+    // one run id (a sync conflict's copy): the Timeline is asked once for each id.
+    let mut places: HashMap<Uuid, Option<(Uuid, usize)>> = HashMap::new();
+    let mut place = |run: &SavedRunInfo| {
+        let id = run.id?;
+        *places.entry(id).or_insert_with(|| {
+            told.events.of_run(id).rev().find_map(|(index, event)| {
+                let session = event.session.filter(|id| told.session(*id).is_some())?;
+                Some((session, index))
+            })
+        })
+    };
     let mut placed: BTreeMap<Uuid, Vec<(usize, PastRun<'a>)>> = BTreeMap::new();
     let mut rest = Vec::new();
     for run in past {
-        match run.run.id.and_then(|id| place.get(&id)) {
-            Some(&(session, index)) => placed.entry(session).or_default().push((index, run)),
+        match place(run.run) {
+            Some((session, index)) => placed.entry(session).or_default().push((index, run)),
             None => rest.push(run),
         }
     }
-    let mut history = Vec::new();
-    for link in sessions {
+    let mut history = Rows::default();
+    for link in told.sessions {
         if let Some(mut runs) = placed.remove(&link.id) {
             runs.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
             history.push(PastSession {
@@ -154,7 +246,7 @@ fn by_session<'a>(
     if !rest.is_empty() {
         history.push(PastSession {
             label: NO_SESSION,
-            runs: rest,
+            runs: rest.into_iter().collect(),
         });
     }
     history
@@ -163,7 +255,12 @@ fn by_session<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timeline::Kind;
+    use crate::timeline::{Book, Event, Kind};
+
+    /// No story: no events, no sessions.
+    fn no_story() -> Told<'static> {
+        Told::new(Box::leak(Box::<Book>::default()).run_events(), &[])
+    }
     use std::path::PathBuf;
 
     fn template(name: &str) -> Template {
@@ -237,30 +334,32 @@ mod tests {
 
     #[test]
     fn recovery_copies_keep_their_encounter_without_guessing_between_duplicates() {
-        let mut templates = vec![template("Bridge")];
+        let mut templates = Templates::new(vec![template("Bridge")]);
         let saved = old_run("Bridge · saved 03:00:00 (2)", Standing::Unfinished);
-        assert_eq!(template_of(&saved, &templates).unwrap().id, templates[0].id);
-        templates.push(template("Bridge"));
-        assert!(template_of(&saved, &templates).is_none());
+        assert_eq!(templates.of(&saved).unwrap().id, templates[0].id);
+        let mut second = template("Bridge");
+        second.path = "Encounters/Bridge 2.md".into();
+        templates.put(second);
+        assert!(templates.of(&saved).is_none());
         let mut saved = saved;
         saved.source = Some(templates[1].id);
-        assert_eq!(template_of(&saved, &templates).unwrap().id, templates[1].id);
+        assert_eq!(templates.of(&saved).unwrap().id, templates[1].id);
     }
 
     #[test]
     fn an_ended_run_returns_its_encounter_to_ready() {
-        let templates = [template("Bridge"), template("Mill")];
+        let templates = Templates::new(vec![template("Bridge"), template("Mill")]);
         let runs = [run(&templates[0], Standing::Ended)];
-        let page = arrange(&templates, &runs, None, &[], &[]);
+        let page = arrange(&templates, &runs, None, &no_story());
         assert_eq!(ready_names(&page), ["Bridge", "Mill"]);
         assert_eq!(page.ended_count(), 1);
     }
 
     #[test]
     fn an_unfinished_run_appears_only_in_progress() {
-        let templates = [template("Bridge")];
+        let templates = Templates::new(vec![template("Bridge")]);
         let runs = [run(&templates[0], Standing::Unfinished)];
-        let page = arrange(&templates, &runs, None, &[], &[]);
+        let page = arrange(&templates, &runs, None, &no_story());
         assert_eq!(page.in_progress.len(), 1);
         assert!(page.ready.is_empty());
     }
@@ -269,9 +368,9 @@ mod tests {
     fn a_repeatable_encounter_stays_ready() {
         let mut road = template("Road");
         road.repeatable = true;
-        let templates = [road];
+        let templates = Templates::new(vec![road]);
         let runs = [run(&templates[0], Standing::Unfinished)];
-        let page = arrange(&templates, &runs, None, &[], &[]);
+        let page = arrange(&templates, &runs, None, &no_story());
         assert_eq!(ready_names(&page), ["Road"]);
         assert!(
             page.ready[0].unfinished_run,
@@ -283,27 +382,27 @@ mod tests {
     /// A new run is in no list yet. An ending, and its undo, show before the run closes.
     #[test]
     fn the_open_run_counts_as_it_is_now_and_not_as_its_file_says() {
-        let templates = [template("Bridge")];
+        let templates = Templates::new(vec![template("Bridge")]);
         let saved = run(&templates[0], Standing::Ended);
 
         let mut live = run(&templates[0], Standing::Unfinished);
         live.id = saved.id;
         live.path = saved.path.clone();
         let runs = [saved];
-        let page = arrange(&templates, &runs, Some(&live), &[], &[]);
+        let page = arrange(&templates, &runs, Some(&live), &no_story());
         assert!(page.ready.is_empty(), "undo restores the unfinished run");
         assert_eq!(page.ended_count(), 0);
         assert_eq!(page.in_progress.len(), 1, "one row, not two");
 
         let brand_new = run(&templates[0], Standing::Ended);
-        let page = arrange(&templates, &[], Some(&brand_new), &[], &[]);
+        let page = arrange(&templates, &[], Some(&brand_new), &no_story());
         assert_eq!(ready_names(&page), ["Bridge"], "it ended while open");
         assert!(page.in_progress.is_empty());
         assert_eq!(page.ended_count(), 1);
         assert_eq!(page.history[0].runs[0].run.id, brand_new.id);
 
         let other = [run(&templates[0], Standing::Unfinished)];
-        let page = arrange(&templates, &other, Some(&brand_new), &[], &[]);
+        let page = arrange(&templates, &other, Some(&brand_new), &no_story());
         assert!(page.ready.is_empty(), "another run is still unfinished");
         assert_eq!(page.in_progress[0].id, other[0].id);
         assert_eq!(page.ended_count(), 1);
@@ -317,7 +416,7 @@ mod tests {
         let mut copy = live.clone();
         copy.path = live.path.with_file_name("copy.json");
         let on_disk = [there_before.clone(), copy.clone()];
-        let page = arrange(&templates, &on_disk, Some(&live), &[], &[]);
+        let page = arrange(&templates, &on_disk, Some(&live), &no_story());
         let ids = |page: &Arranged<'_>| {
             let mut ids: Vec<_> = page
                 .in_progress
@@ -341,7 +440,7 @@ mod tests {
         let mut own = live.clone();
         own.standing = Standing::Ended;
         let own = [own];
-        let page = arrange(&templates, &own, Some(&live), &[], &[]);
+        let page = arrange(&templates, &own, Some(&live), &no_story());
         assert_eq!(
             ids(&page),
             [(live.id, live.path.clone())],
@@ -353,9 +452,9 @@ mod tests {
         // "last closed first" would be false.
         let [a, b, c] = std::array::from_fn(|_| run(&templates[0], Standing::Unfinished));
         let on_disk = [a.clone(), b.clone()];
-        let page = arrange(&templates, &on_disk, None, &[], &[]);
+        let page = arrange(&templates, &on_disk, None, &no_story());
         assert_eq!(page.in_progress_order(), Some("last closed first"));
-        let page = arrange(&templates, &on_disk, Some(&b), &[], &[]);
+        let page = arrange(&templates, &on_disk, Some(&b), &no_story());
         assert_eq!(page.in_progress[0].id, b.id, "the open run leads");
         assert_eq!(
             page.in_progress_order(),
@@ -363,38 +462,38 @@ mod tests {
             "one closed row after the open run has no order"
         );
         let on_disk = [a.clone(), b.clone(), c];
-        let page = arrange(&templates, &on_disk, Some(&b), &[], &[]);
+        let page = arrange(&templates, &on_disk, Some(&b), &no_story());
         assert_eq!(page.in_progress.len(), 3);
         assert_eq!(
             page.in_progress_order(),
             Some("open run first, then last closed first")
         );
         let one = [a];
-        let page = arrange(&templates, &one, None, &[], &[]);
+        let page = arrange(&templates, &one, None, &no_story());
         assert_eq!(page.in_progress_order(), None, "one row has no order");
     }
 
     #[test]
     fn an_old_save_matches_by_name_only_when_one_encounter_has_it() {
-        let single = [template("Bridge")];
+        let single = Templates::new(vec![template("Bridge")]);
         let runs = [old_run("Bridge", Standing::Unfinished)];
-        let page = arrange(&single, &runs, None, &[], &[]);
+        let page = arrange(&single, &runs, None, &no_story());
         assert!(ready_names(&page).is_empty());
-        assert!(template_of(page.in_progress[0], &single).is_some());
+        assert!(single.of(page.in_progress[0]).is_some());
 
-        let twins = [template("New encounter"), template("New encounter")];
+        let twins = Templates::new(vec![template("New encounter"), template("New encounter")]);
         let runs = [old_run("New encounter", Standing::Unfinished)];
-        let page = arrange(&twins, &runs, None, &[], &[]);
+        let page = arrange(&twins, &runs, None, &no_story());
         assert_eq!(page.ready.len(), 2, "a shared name proves nothing");
-        assert!(template_of(page.in_progress[0], &twins).is_none());
+        assert!(twins.of(page.in_progress[0]).is_none());
     }
 
     #[test]
     fn a_run_whose_encounter_is_gone_does_not_borrow_another_by_name() {
         let gone = template("Bridge");
-        let templates = [template("Bridge")];
+        let templates = Templates::new(vec![template("Bridge")]);
         let runs = [run(&gone, Standing::Ended)];
-        let page = arrange(&templates, &runs, None, &[], &[]);
+        let page = arrange(&templates, &runs, None, &no_story());
         assert_eq!(ready_names(&page), ["Bridge"]);
         assert!(page.history[0].runs[0].template.is_none());
     }
@@ -405,7 +504,8 @@ mod tests {
             id: None,
             ..old_run("", Standing::Unreadable)
         }];
-        let page = arrange(&[], &runs, None, &[], &[]);
+        let none = Templates::default();
+        let page = arrange(&none, &runs, None, &no_story());
         assert_eq!(page.unreadable.len(), 1);
         assert!(page.in_progress.is_empty());
         assert_eq!(page.ended_count(), 0);
@@ -427,8 +527,11 @@ mod tests {
         // The list on disk has its own order, and the timeline's story decides.
         let runs = [first, later, second, no_event, no_session, lost_note];
         let sessions = [newer, older];
-        let templates = [t];
-        let page = arrange(&templates, &runs, None, &events, &sessions);
+        let templates = Templates::new(vec![t]);
+        let mut book = Book::default();
+        book.events_mut().extend(events);
+        let told = Told::new(book.run_events(), &sessions);
+        let page = arrange(&templates, &runs, None, &told);
         let words: Vec<_> = page
             .history
             .iter()

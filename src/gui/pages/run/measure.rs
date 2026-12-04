@@ -1,20 +1,14 @@
 //! Text widths in the theme's type, for the run's fitted words:
 //! the turn name's size, the panel's tabs, the Undo label's form, the roster's columns.
 use crate::gui::theme::{HAIRLINE_WIDTH, ICON_SLOT, M, Type};
-use gpui::{Font, FontFeatures, Pixels, SharedString, TextRun, Window, px};
+use gpui::{Pixels, SharedString, TextRun, Window, px};
 
 /// The width of `words` in `ty` at `size` (the role's own size when `None`), on one line.
 pub(super) fn width_at(window: &Window, ty: Type, size: Option<Pixels>, words: &str) -> Pixels {
     if words.is_empty() {
         return px(0.0);
     }
-    let font = Font {
-        family: SharedString::new_static(ty.family()),
-        features: FontFeatures::default(),
-        fallbacks: None,
-        weight: ty.weight(),
-        style: ty.style(),
-    };
+    let font = ty.font();
     let run = TextRun {
         len: words.len(),
         font,
@@ -36,13 +30,7 @@ pub(super) fn width_at(window: &Window, ty: Type, size: Option<Pixels>, words: &
 
 /// The width of an icon glyph (`gui::icons`) at `ty`'s size, in the icon font it is drawn in.
 pub(super) fn icon_width(window: &Window, ty: Type, glyph: &str) -> Pixels {
-    let font = Font {
-        family: SharedString::new_static(crate::gui::theme::family::ICONS),
-        features: FontFeatures::default(),
-        fallbacks: None,
-        weight: gpui::FontWeight::NORMAL,
-        style: gpui::FontStyle::Normal,
-    };
+    let font = Type::icons();
     let run = TextRun {
         len: glyph.len(),
         font,

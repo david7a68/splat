@@ -1066,6 +1066,89 @@ pub(super) fn load(
     groups
 }
 
+/// The campaign's groups in the list's order, with where each one is by the encounter it is
+/// for, made with them (issue #1048). A walk of the rows is counted (`walks::rows_walked`), and
+/// an encounter's groups are a look-up.
+#[derive(Default)]
+pub(super) struct GroupList {
+    rows: Arc<Vec<Arc<RunGroup>>>,
+    /// The groups for any encounter: they name none.
+    for_any: Vec<usize>,
+    /// The groups that name each encounter.
+    by_encounter: std::collections::HashMap<Uuid, Vec<usize>>,
+    /// The groups that name an encounter whose note is gone.
+    orphans: Vec<usize>,
+}
+
+impl GroupList {
+    pub fn new(rows: Vec<Arc<RunGroup>>) -> Self {
+        splat_session_records::walks::walked(rows.len());
+        let mut list = Self::default();
+        for (at, group) in rows.iter().enumerate() {
+            match group.encounter {
+                None => list.for_any.push(at),
+                Some(encounter) => {
+                    list.by_encounter.entry(encounter).or_default().push(at);
+                    if group.encounter_name.is_none() {
+                        list.orphans.push(at);
+                    }
+                }
+            }
+        }
+        list.rows = Arc::new(rows);
+        list
+    }
+
+    /// The groups as one shared list, for a run's reads.
+    pub fn shared(&self) -> &Arc<Vec<Arc<RunGroup>>> {
+        &self.rows
+    }
+
+    /// Every group, in the list's order: a walk, and each group it passes is counted.
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<RunGroup>> + '_ {
+        self.rows
+            .iter()
+            .inspect(|_| splat_session_records::walks::walked(1))
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The groups for any encounter, in the list's order.
+    pub fn for_any(&self) -> impl Iterator<Item = &Arc<RunGroup>> + '_ {
+        self.at_each(&self.for_any)
+    }
+
+    /// The groups that name the encounter `id`, in the list's order.
+    pub fn for_encounter(&self, id: Uuid) -> impl Iterator<Item = &Arc<RunGroup>> + '_ {
+        self.at_each(self.by_encounter.get(&id).map_or(&[][..], Vec::as_slice))
+    }
+
+    /// The groups that name an encounter whose note is gone, in the list's order.
+    pub fn orphans(&self) -> impl Iterator<Item = &Arc<RunGroup>> + '_ {
+        self.at_each(&self.orphans)
+    }
+
+    fn at_each<'a>(&'a self, positions: &'a [usize]) -> impl Iterator<Item = &'a Arc<RunGroup>> {
+        positions.iter().map(|&at| {
+            splat_session_records::walks::walked(1);
+            &self.rows[at]
+        })
+    }
+}
+
+impl std::ops::Index<usize> for GroupList {
+    type Output = Arc<RunGroup>;
+    fn index(&self, at: usize) -> &Arc<RunGroup> {
+        &self.rows[at]
+    }
+}
+
 /// What a Session plan can name of the campaign's groups (`Encounters::plan_groups`), worked
 /// out once per read: every file of each id is resolved first, over the campaign's groups and
 /// each claimed file (`claimed`), and only then does `offered` take what the plan may link. So
@@ -2699,7 +2782,7 @@ mod tests {
         let mut runs = Vec::new();
         for n in 0..200 {
             let id = Uuid::new_v4();
-            snapshot.templates.push(super::super::Template {
+            snapshot.templates.put(super::super::Template {
                 path: format!("Fight {n}.md"),
                 id,
                 name: format!("Fight {n}"),

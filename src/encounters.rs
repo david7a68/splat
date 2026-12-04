@@ -344,14 +344,14 @@ mod run_settings_view;
 #[path = "encounters/runs.rs"]
 mod runs;
 #[cfg(any(test, feature = "test-support"))]
-pub use runs::rows_walked;
+pub use runs::{ledger_rows_walked, rows_walked};
 pub use splat_session_records::saved_runs::SavedRuns;
 // The one member-fault form and its row, for Arrivals in the run (Contract B, R).
 use groups::GroupDraft;
 pub(crate) use groups::{
     EDIT_GROUP, ENCOUNTER_DELETED, NO_MAX_HP_CAUSE, PACKAGES_LINK, member_fault,
 };
-pub use history::{Template, template_of};
+pub use history::{Template, Templates};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Slot {
@@ -2423,7 +2423,7 @@ struct Snapshot {
     catalogue: Catalogue,
     known_creature_names: BTreeMap<String, String>,
     creatures: Vec<Creature>,
-    templates: Vec<Template>,
+    templates: Templates,
     issues: Vec<String>,
     options: crate::encounter_settings::Options,
     saved_options: crate::encounter_settings::Options,
@@ -2447,7 +2447,7 @@ struct Snapshot {
     /// The run folder is not there and nothing names a run, so it may never have been made. The
     /// page turns this into `runs_unread` when it has seen this campaign's folder hold runs.
     runs_missing: Option<crate::encounter_run::RunFolderFault>,
-    groups: Arc<Vec<Arc<crate::encounter_run::RunGroup>>>,
+    groups: groups::GroupList,
     /// Each file of a campaign group whose id two files claim (`groups::claimed`): only the
     /// plan lists them, so a line names the files; nothing can add or edit one.
     /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
@@ -2647,7 +2647,7 @@ impl Snapshot {
                 known_creature_names.insert(key.clone(), creature.name.clone());
             }
         }
-        let mut templates: Vec<_> = catalogue
+        let templates: Vec<_> = catalogue
             .entries
             .values()
             .filter(|e| e.private && e.owner == campaign.id && e.entry.kind == "encounter")
@@ -2681,7 +2681,7 @@ impl Snapshot {
                 }
             })
             .collect();
-        templates.sort_by_key(|template| template.name.to_lowercase());
+        let templates = Templates::new(templates);
         let issues: Vec<String> = catalogue
             .errors
             .iter()
@@ -2705,8 +2705,9 @@ impl Snapshot {
                     text.lines()
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
-        let groups = Arc::new(groups::load(&catalogue, &creatures, campaign.id));
+        let groups = groups::load(&catalogue, &creatures, campaign.id);
         let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
+        let groups = groups::GroupList::new(groups);
         let run_creatures = Arc::new(
             creatures
                 .iter()
@@ -3200,6 +3201,15 @@ pub struct Encounters {
     >,
     /// How often the plan's lists were listed again (a test counts them).
     plan_kept_builds: usize,
+    /// What the ledger's data was last made from (`model::LedgerInputs`): its revision is the
+    /// key `ledger` keeps the data by.
+    ledger_inputs: crate::design::memo::Revised<Option<model::LedgerInputs>>,
+    /// The ledger's data (`ledger_data`), made once for each change of its inputs. This page
+    /// owns it; a new revision of `ledger_inputs` ends it.
+    ledger: crate::design::memo::Memo<crate::design::memo::Revision, Arc<model::Body>>,
+    /// The clock the kept ledger's age words (`Saved 5 min ago`) were made at, and the time the
+    /// first of them changes: while the clock is between the two, it stays an unchanged input.
+    ledger_clock: crate::encounter_run::WordsClock,
     /// G118: the Ready rows' difficulty lines, by template id, each under its `Roster::key`,
     /// room, font and scale. The page owns them; a new key replaces an entry, and a template
     /// that leaves the snapshot loses its entry at the next snapshot revision.
@@ -3279,8 +3289,11 @@ pub struct Encounters {
     /// The encounter editor's last frame found that Save would refuse its changed draft, so
     /// Ctrl+S is blocked as Save is. The editor sets it each frame it draws.
     save_refused: bool,
-    /// History is a read-only snapshot and never owns the open-run slot.
-    history_read: Option<(std::path::PathBuf, crate::encounter_run::FightSummary)>,
+    /// History is a read-only snapshot and never owns the open-run slot. Its revision is one of
+    /// the ledger's inputs (`LedgerInputs`); `set_history_read` is its one writer.
+    history_read: crate::design::memo::Revised<
+        Option<(std::path::PathBuf, crate::encounter_run::FightSummary)>,
+    >,
     /// A run just opened in History: the list scrolls once, so its Final state is in view.
     history_reveal: bool,
     /// Why the fight read in History cannot go on (`continue_blocked`), when it cannot.
@@ -3360,7 +3373,8 @@ pub struct Encounters {
 pub use splat_session_records::encounters::PlanFight;
 /// What the page needs from the story: where each run's event is, and which sessions exist.
 pub struct Story<'a> {
-    pub events: &'a [crate::timeline::Event],
+    /// The Timeline's events, with each run's looked up (`Book::events_by_run`).
+    pub events: crate::timeline::RunEvents<'a>,
     pub sessions: &'a [crate::timeline::SessionLink],
     /// What the two say, as their sources' revisions: the Timeline's events
     /// (`Timeline::revision`) and the Sessions folder's listing (`Sessions::notes_revision`).
@@ -3591,6 +3605,73 @@ impl Encounters {
             .as_mut()
             .expect("an open run")
             .simulate_sync_conflict(name);
+    }
+
+    /// Issue #1048: `encounters` more encounters, each with a group of its own, and `runs` saved
+    /// runs of them (every other one ended), as if the last read found them: a test of the
+    /// ledger's cost at scale. Returns the new runs' ids.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_scale(&mut self, encounters: usize, runs: usize) -> Vec<Uuid> {
+        let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
+        let mut templates = std::mem::take(&mut snapshot.templates).into_rows();
+        let mut groups: Vec<_> = snapshot.groups.shared().iter().cloned().collect();
+        let mut rows: Vec<_> = snapshot.runs.iter().cloned().collect();
+        let mut ids = Vec::new();
+        for n in 0..encounters {
+            let (id, name) = (Uuid::new_v4(), format!("Scale fight {n}"));
+            groups.push(Arc::new(crate::encounter_run::RunGroup {
+                id: Uuid::new_v4(),
+                path: format!("Scale group {n}.md"),
+                name: format!("Scale group {n}"),
+                side: String::new(),
+                encounter: Some(id),
+                encounter_name: Some(name.clone()),
+                members: Vec::new(),
+                notes: String::new(),
+                xp: 0,
+                xp_unknown: Vec::new(),
+                unavailable: 0,
+                unavailable_members: Vec::new(),
+                problem: None,
+                warnings: Vec::new(),
+            }));
+            templates.push(Template {
+                path: format!("{name}.md"),
+                id,
+                name,
+                summary: None,
+                difficulty: Default::default(),
+                repeatable: false,
+                seen: None,
+            });
+        }
+        let now = crate::hermetic::now();
+        for n in 0..runs {
+            let template = &templates[templates.len() - 1 - n % encounters.max(1)];
+            let id = Uuid::new_v4();
+            ids.push(id);
+            rows.push(crate::encounter_run::SavedRunInfo {
+                path: format!("scale-{n}.json").into(),
+                id: Some(id),
+                source: Some(template.id),
+                encounter: template.name.clone(),
+                label: "Round 2".into(),
+                standing: if n % 2 == 0 {
+                    crate::encounter_run::Standing::Ended
+                } else {
+                    crate::encounter_run::Standing::Unfinished
+                },
+                setup: false,
+                saved_at: Some(now.saturating_sub(n as u64 * 60)),
+                unsent: Vec::new(),
+                seen: None,
+            });
+        }
+        snapshot.templates = Templates::new(templates);
+        snapshot.groups = groups::GroupList::new(groups);
+        snapshot.revision = Uuid::new_v4();
+        snapshot.take_run_list(Ok(rows), false);
+        ids
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -3869,7 +3950,7 @@ impl Encounters {
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
         match crate::encounter_run::fight_summary(path, active.id) {
             Ok(summary) if summary.ended => {
-                self.history_read = Some((path.to_path_buf(), summary));
+                self.set_history_read(Some((path.to_path_buf(), summary)));
                 self.history_reveal = true;
                 self.error = None;
             }
@@ -3918,7 +3999,7 @@ impl Encounters {
         {
             run.wants_unend = Some(crate::encounter_run::Unend::Continue);
         }
-        self.history_read = None;
+        self.set_history_read(None);
         self.go_to_run = true;
         self.error = None;
     }
@@ -3951,7 +4032,7 @@ impl Encounters {
                 return Some(crate::encounter_run::Run::UNSETTLED);
             }
             crate::encounter_run::continue_blocked(
-                &timeline.events,
+                timeline.events(),
                 timeline.unreadable.is_none(),
                 id,
             )
@@ -4433,7 +4514,7 @@ impl Encounters {
         // A reload is a disk event too: a separated copy changed by another program ends.
         self.refresh_separations();
         self.creature = None;
-        self.history_read = None;
+        self.set_history_read(None);
 
         // A discarded draft belongs to its campaign. Undo must not save it into another.
         if self.active.as_ref().is_none_or(|old| old.id != campaign.id) {
@@ -4645,7 +4726,6 @@ impl Encounters {
                 if let (Some(s), Ok(entry)) =
                     (&mut self.snapshot, Entry::parse(&draft.path, &draft.source))
                 {
-                    s.templates.retain(|template| template.path != draft.path);
                     // A saved encounter can have a new name: what is read from the list is new.
                     s.revision = Uuid::new_v4();
                     let difficulty = roster_difficulty(
@@ -4654,7 +4734,7 @@ impl Encounters {
                         &s.known_creature_names,
                         &s.scale,
                     );
-                    s.templates.push(Template {
+                    s.templates.put(Template {
                         path: draft.path.clone(),
                         id: entry.id,
                         name: draft.name.clone(),
@@ -4666,8 +4746,6 @@ impl Encounters {
                         repeatable: draft.setup.repeatable,
                         seen: Some(crate::file_batch::Print::of(draft.source.as_bytes())),
                     });
-                    s.templates
-                        .sort_by_key(|template| template.name.to_lowercase());
                 }
             }
             Err(e) => {
@@ -5047,7 +5125,7 @@ impl Encounters {
         };
         if let Some(snapshot) = &self.snapshot {
             run.set_roster_names(snapshot.revision, &snapshot.known_creature_names);
-            run.set_reads(snapshot.revision, &snapshot.groups, &snapshot.scale);
+            run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
             run.creatures = Some(snapshot.run_creatures.clone());
         }
         run.planned.clone_from(&self.planned_groups);
@@ -5874,7 +5952,7 @@ impl Encounters {
                     .as_ref()
                     .is_some_and(|(open, _)| *open == path)
                 {
-                    self.history_read = None;
+                    self.set_history_read(None);
                 } else {
                     self.open_saved_run(&path, active);
                 }

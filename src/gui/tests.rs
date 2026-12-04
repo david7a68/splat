@@ -733,7 +733,7 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
     assert!(undo(), "the Add's result keeps its Undo");
     // The keyboard's press: Space on the focused Add, which presses as the key comes up. The
     // pointer gives it the keyboard (down on Add, up away from it: no press).
-    let events = |shell: &mut Shell| shell.read(|root| root.app.timeline.events.len());
+    let events = |shell: &mut Shell| shell.read(|root| root.app.timeline.events().len());
     let before = events(&mut shell);
     let add = shell.scroll_into_view("Add Long rest");
     shell.hold_and_move(add, point(add.x, px(5.0)));

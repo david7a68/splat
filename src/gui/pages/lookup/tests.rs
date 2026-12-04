@@ -215,7 +215,7 @@ fn escape_in_the_field_closes() {
         let timeline = &mut root.app.timeline;
         for title in ["Watchfire road", "Watchfire crossing"] {
             timeline.add(crate::timeline::Kind::Travel, None);
-            let event = timeline.events.last_mut().expect("the new event");
+            let event = timeline.events_mut().last_mut().expect("the new event");
             event.title = title.to_owned();
             event.place = "Mill".to_owned();
         }
@@ -239,7 +239,7 @@ fn escape_in_the_field_closes() {
         let event = root
             .app
             .timeline
-            .events
+            .events_mut()
             .iter_mut()
             .find(|event| event.title == "Watchfire crossing")
             .expect("the second event");
@@ -289,6 +289,28 @@ fn nothing_found_offers_new_entries() {
         shell.read(|root| root.app.lookup.new_name()).is_none(),
         "an entry has the name"
     );
+    // In the narrowest window a long name wraps the line: a wrapped action starts its line at
+    // the text edge, as the first does (`kit::button::line`).
+    let mut shell = Shell::with_size(
+        "lookup-new",
+        Seed::Campaign,
+        gpui::size(gpui::px(960.0), gpui::px(1080.0)),
+    );
+    shell.press("ctrl-k");
+    wait_for_index(&mut shell);
+    let name = "Zzyzx Qwerty of the Long Grey Marches";
+    shell.type_text(name);
+    let npc = shell
+        .bounds(&format!("New NPC “{name}”"))
+        .expect("New NPC for the long name");
+    let place = shell
+        .bounds(&format!("New location “{name}”"))
+        .expect("New location for the long name");
+    assert!(
+        place.top() >= npc.bottom(),
+        "the line wraps at 960 px: {npc:?} {place:?}"
+    );
+    shell.capture("lookup-new__02-line-wraps__960x1080");
 }
 
 /// A World entry of `kind` at `path` in the open campaign.

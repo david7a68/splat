@@ -199,6 +199,18 @@ fn world_list_and_new_npc() {
         "Watchkeeper"
     );
     shell.capture("world__03-world-new-npc-form__1200x800");
+    // A field and the button beside it are one control high: one top, one bottom. The field's
+    // target is inside its hairline edge; a primary button has no edge.
+    let name = shell
+        .bounds("Name")
+        .expect("the Name field")
+        .dilate(crate::gui::theme::HAIRLINE_WIDTH);
+    let create = shell.bounds("Create NPC").expect("the Create NPC button");
+    assert_eq!(
+        (name.top(), name.bottom()),
+        (create.top(), create.bottom()),
+        "the Name field {name:?} and Create NPC {create:?} share a top and a bottom"
+    );
     shell.click("Create NPC");
     let file = root(&mut shell).join("NPCs/Watchkeeper.md");
     assert!(file.exists(), "Create NPC writes {file:?}");
@@ -1104,11 +1116,29 @@ fn world_escape_closes_a_picker() {
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.click("Change Stat block");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_some()));
+    // #1013 item 9: the picker's own actions are one line of quiet actions.
+    one_line_of_actions(&mut shell, "Clear value", "Cancel");
+    shell.capture("world-escape__01-picker-open__1200x800");
     shell.press("escape");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_none()));
     assert_eq!(
         shell.read(|root| root.app.world_page.selected()),
         Some(rook)
+    );
+}
+
+/// `first` and `second` are one line of quiet actions (`kit::button::line`, #1013 item 9): the
+/// second stands `S` after the first's frame, or starts its line where the first does.
+fn one_line_of_actions(shell: &mut Shell, first: &str, second: &str) {
+    let one = shell.bounds(first).expect(first);
+    let two = shell.bounds(second).expect(second);
+    assert!(
+        if two.top() > one.bottom() {
+            two.left() == one.left()
+        } else {
+            two.left() == one.right() + crate::gui::theme::S
+        },
+        "{first} and {second} are one line of actions: {one:?} {two:?}"
     );
 }
 

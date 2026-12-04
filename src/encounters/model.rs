@@ -53,6 +53,29 @@ pub enum Body {
 }
 
 /// In progress, Ready to run, Groups and History.
+/// What the ledger's data is made from (issue #1048). The page sets them each frame; their
+/// revision changes only when one of them does, and the data is made again only then.
+#[derive(PartialEq, Eq)]
+pub(super) struct LedgerInputs {
+    /// The read of the encounters, groups and their faults (a save of an encounter is a new
+    /// revision too).
+    snapshot: Option<Uuid>,
+    /// The read of the run folder (`take_run_list`).
+    runs: Option<crate::design::memo::Revision>,
+    /// The open run as it is now.
+    open: Option<SavedRunInfo>,
+    loading: bool,
+    start_blocked: Option<&'static str>,
+    group_blocked: Option<&'static str>,
+    history_blocked: Option<&'static str>,
+    /// The ended run read in History.
+    history_read: crate::design::memo::Revision,
+    /// The Timeline's events and the Sessions folder's listing.
+    story: Option<(crate::design::memo::Revision, u64)>,
+    /// The clock the age words were made at; it moves when the first of them changes.
+    clock: u64,
+}
+
 pub struct Ledger {
     pub issues: Vec<String>,
     pub in_progress: Vec<RunRow>,
@@ -246,6 +269,18 @@ impl Encounters {
         self.history_read.is_some()
     }
 
+    /// The one writer of the ended run read in History: each change is a new revision of it,
+    /// so the ledger is made again (`LedgerInputs::history_read`).
+    pub(super) fn set_history_read(
+        &mut self,
+        read: Option<(PathBuf, crate::encounter_run::FightSummary)>,
+    ) {
+        self.history_read.revise(|kept| {
+            *kept = read;
+            crate::design::memo::Changed::Yes
+        });
+    }
+
     /// The list's header: its context and why each action waits.
     pub fn list_header(&self) -> Header {
         let loading = self.reading.busy();
@@ -298,10 +333,47 @@ impl Encounters {
         }
     }
 
-    /// The list's body (`ledger_body`), as data.
-    pub fn ledger_data(&mut self, story: &Story<'_>) -> Body {
+    /// The list's body (`ledger_body`), as data: made once for each change of what it is made
+    /// from (`LedgerInputs`), and kept by this page until the next one (issue #1048). A frame
+    /// where none changed gets the kept data and walks no row.
+    pub fn ledger_data(&mut self, story: &Story<'_>) -> Arc<Body> {
+        let now = crate::hermetic::now();
+        let inputs = LedgerInputs {
+            snapshot: self.snapshot.as_ref().map(|snapshot| snapshot.revision),
+            runs: self
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.runs_read.revision()),
+            open: self.runs_now().open().cloned(),
+            loading: self.reading.busy(),
+            start_blocked: self.start_blocked(),
+            group_blocked: self.draft_dirty().then_some(BLOCKED_BY_DRAFT),
+            history_blocked: self.history_blocked,
+            history_read: self.history_read.revision(),
+            story: story.revision,
+            clock: self.ledger_clock.at(now),
+        };
+        let clock = inputs.clock;
+        if story.revision.is_none() {
+            // A story with no sources (a test's fixed lists): nothing can say it is unchanged.
+            return Arc::new(self.build_ledger(story, clock).0);
+        }
+        self.ledger_inputs.set(Some(inputs));
+        let key = self.ledger_inputs.revision();
+        if let Some(body) = self.ledger.get(key) {
+            return body.clone();
+        }
+        // Every age word is made at the input's clock, so the words are the ones it keys.
+        let (body, until) = self.build_ledger(story, clock);
+        self.ledger_clock = crate::encounter_run::WordsClock::new(clock, until);
+        self.ledger.get_or(key, || Arc::new(body)).clone()
+    }
+
+    /// The ledger's data, with its age words made at `now`, and the time the first of them
+    /// changes (`None`: none does).
+    fn build_ledger(&self, story: &Story<'_>, now: u64) -> (Body, Option<u64>) {
         if self.reading.busy() && self.snapshot.is_none() {
-            return Body::Reading;
+            return (Body::Reading, None);
         }
         let loading = self.reading.busy();
         let start_blocked = self.start_blocked();
@@ -310,28 +382,24 @@ impl Encounters {
         let runs = self.runs_now();
         let live = runs.open().cloned();
         let Some(snapshot) = &self.snapshot else {
-            return Body::Nothing;
+            return (Body::Nothing, None);
         };
         let issues = snapshot.issues.clone();
         if snapshot.templates.is_empty()
             && runs.all().next().is_none()
             && snapshot.groups.is_empty()
         {
-            return Body::Empty { issues };
+            return (Body::Empty { issues }, None);
         }
-        let mut page = history::arrange(
-            &snapshot.templates,
-            runs.rows(),
-            runs.open(),
-            story.events,
-            story.sessions,
-        );
+        let told = history::Told::new(story.events, story.sessions);
+        let mut page = history::arrange(&snapshot.templates, runs.rows(), runs.open(), &told);
         page.runs_unread = snapshot.runs_unread.as_ref();
+        let mut until = Soonest::default();
         let in_progress = in_progress_rows(
             &page,
             &snapshot.templates,
             live.as_ref(),
-            story,
+            (&told, now, &mut until),
             (start_blocked, loading),
         );
         let in_progress_reason = match page.runs_unread {
@@ -341,7 +409,13 @@ impl Encounters {
             }
             None => None,
         };
-        let ready = ready_rows(&page, live.as_ref(), start_blocked);
+        let ready = ready_rows(
+            &page,
+            &snapshot.templates,
+            &runs,
+            live.as_ref(),
+            start_blocked,
+        );
         let groups = group_sets(snapshot, group_blocked);
         let read = self
             .history_read
@@ -351,8 +425,14 @@ impl Encounters {
                 summary,
                 not_last: history_blocked,
             });
-        let history = history_view(&page, start_blocked, live.as_ref(), read.as_ref());
-        Body::Ledger(Box::new(Ledger {
+        let history = history_view(
+            &page,
+            start_blocked,
+            live.as_ref(),
+            read.as_ref(),
+            (now, &mut until),
+        );
+        let body = Body::Ledger(Box::new(Ledger {
             issues,
             in_progress_order: page.in_progress_order(),
             in_progress,
@@ -362,7 +442,8 @@ impl Encounters {
             group_count: snapshot.groups.len(),
             groups,
             history,
-        }))
+        }));
+        (body, until.0)
     }
 
     /// The list's footer lines (`list_lines`), in the footer's order.
@@ -390,23 +471,39 @@ impl Encounters {
     }
 }
 
+/// The soonest time an age word of the ledger changes (`None`: none does).
+#[derive(Default)]
+struct Soonest(Option<u64>);
+
+impl Soonest {
+    /// The words of `(words, until)` (`saved_time`'s pair), with their time noted.
+    fn note(&mut self, (words, until): (String, Option<u64>)) -> String {
+        self.0 = match (self.0, until) {
+            (Some(one), Some(other)) => Some(one.min(other)),
+            (one, other) => one.or(other),
+        };
+        words
+    }
+}
+
 fn in_progress_rows(
     page: &history::Arranged<'_>,
-    templates: &[Template],
+    templates: &Templates,
     live: Option<&SavedRunInfo>,
-    story: &Story<'_>,
+    (told, now, until): (&history::Told<'_>, u64, &mut Soonest),
     (blocked, loading): (Option<&'static str>, bool),
 ) -> Vec<RunRow> {
+    let twins = list::Twins::new(&page.in_progress, told);
     page.in_progress
         .iter()
         .enumerate()
         .map(|(index, run)| {
             let open = live.is_some_and(|live| live.id == run.id);
-            let template = history::template_of(run, templates);
+            let template = templates.of(run);
             RunRow {
                 path: run.path.clone(),
                 name: run.encounter.clone(),
-                detail: list::paused_run_detail(run, &page.in_progress, open, story),
+                detail: until.note(list::paused_run_detail(run, &twins, open, told, now)),
                 open: open.then(|| list::run_state_word(run, false)),
                 edit: template.map(|template| template.path.clone()),
                 resume_primary: index == 0 && live.is_none(),
@@ -420,6 +517,8 @@ fn in_progress_rows(
 
 fn ready_rows(
     page: &history::Arranged<'_>,
+    templates: &Templates,
+    runs: &super::runs::RunsNow<'_>,
     live: Option<&SavedRunInfo>,
     blocked: Option<&'static str>,
 ) -> Vec<ReadyRow> {
@@ -428,7 +527,7 @@ fn ready_rows(
         .enumerate()
         .map(|(index, row)| {
             let template = row.template;
-            let (open, short_reason) = list::ready_reason(page, row, live);
+            let (open, short_reason) = list::ready_reason(runs, row, live);
             let no_participants = template
                 .summary
                 .as_ref()
@@ -471,7 +570,7 @@ fn ready_rows(
                 start_blocked,
                 short_reason,
                 go_to_run: open && short_reason.is_some(),
-                removable: !list::has_saved_run(page, row),
+                removable: !list::has_saved_run(templates, runs, row),
             }
         })
         .collect()
@@ -500,12 +599,7 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
             .collect(),
     };
     let mut sets = Vec::new();
-    let any: Vec<_> = snapshot
-        .groups
-        .iter()
-        .filter(|group| group.encounter.is_none())
-        .map(|group| row(group))
-        .collect();
+    let any: Vec<_> = snapshot.groups.for_any().map(|group| row(group)).collect();
     if !any.is_empty() {
         sets.push(GroupSet {
             title: "For any encounter".to_owned(),
@@ -515,8 +609,7 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
     for (id, name) in snapshot.encounter_choices() {
         let own: Vec<_> = snapshot
             .groups
-            .iter()
-            .filter(|group| group.encounter == Some(id))
+            .for_encounter(id)
             .map(|group| row(group))
             .collect();
         if !own.is_empty() {
@@ -526,12 +619,7 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
             });
         }
     }
-    let orphans: Vec<_> = snapshot
-        .groups
-        .iter()
-        .filter(|group| group.encounter.is_some() && group.encounter_name.is_none())
-        .map(|group| row(group))
-        .collect();
+    let orphans: Vec<_> = snapshot.groups.orphans().map(|group| row(group)).collect();
     if !orphans.is_empty() {
         sets.push(GroupSet {
             title: groups::ENCOUNTER_DELETED.to_owned(),
@@ -546,6 +634,7 @@ fn history_view(
     blocked: Option<&'static str>,
     live: Option<&SavedRunInfo>,
     read: Option<&list::Reading<'_>>,
+    (now, until): (u64, &mut Soonest),
 ) -> History {
     if let Some(fault) = page.runs_unread {
         return History {
@@ -584,7 +673,7 @@ fn history_view(
                         path: run.path.clone(),
                         name: run.encounter.clone(),
                         label: run.label.clone(),
-                        detail: list::history_detail(past),
+                        detail: until.note(list::history_detail(past, now)),
                         delete_blocked: here.then_some("Close this run before deleting its save."),
                         template: past.template.map(|template| {
                             let start = blocked.or(template

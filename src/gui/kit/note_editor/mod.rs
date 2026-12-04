@@ -47,7 +47,7 @@
 use super::field::{self, LinkPress, Links};
 use super::markdown::{Markdown, SourceProbe};
 use super::{button::element_name, target};
-use crate::gui::theme::{Type, TypeExt, colors};
+use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, Type, TypeExt, XS, colors};
 use gpui::{
     Action, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity,
     EntityInputHandler as _, FocusHandle, Focusable as _, InteractiveElement, IntoElement,
@@ -343,9 +343,9 @@ impl RenderOnce for NoteEditor {
                 .aria_label(name.clone())
                 .with_size(gpui_component::Size::XSmall)
                 .w_full()
+                .font(ty.font())
                 .text_size(ty.size())
-                .line_height(ty.line())
-                .font_family(ty.family());
+                .line_height(ty.line());
             let side = gpui_component::Size::XSmall.input_px();
             let area = div()
                 .relative()
@@ -532,7 +532,10 @@ impl RenderOnce for NoteEditor {
         let mut frame = if in_page {
             page_frame(focused && !self.marked_by_caller)
         } else {
-            field::steady_frame(focused, Type::Prose.line())
+            // The open block's text area stays clear of the focus edge drawn over the frame's.
+            field::frame(focused, Type::Prose.line())
+                .px(XS + FOCUS_WIDTH - HAIRLINE_WIDTH)
+                .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         }
         .key_context("NoteEditor")
         .track_focus(&focus.clone().tab_stop(at_rest))
@@ -567,7 +570,7 @@ impl RenderOnce for NoteEditor {
 /// The frame of a note that is part of the caller's page: nothing at rest, so its words keep the
 /// page's text edge; with the keyboard, a focus ring around the words that takes no room.
 fn page_frame(focused: bool) -> Div {
-    use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, XS};
+    use crate::gui::theme::RADIUS_CONTROL;
     div()
         .relative()
         .flex()

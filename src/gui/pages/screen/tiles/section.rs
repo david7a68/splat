@@ -944,12 +944,14 @@ pub(super) fn view(
                 ),
                 (false, _) => None,
             };
+            // The note is there and the heading is not: a wrong reference, so the title line
+            // has its warning mark; the body keeps its way to mend it.
+            let words: gpui::SharedString =
+                format!("No “{}” heading in {place}.", section.heading).into();
             View {
                 actions: named(name, window),
-                body: Body::Empty {
-                    words: format!("No “{}” heading in {place}.", section.heading).into(),
-                    action,
-                },
+                warning: Some(words.clone()),
+                body: Body::Empty { words, action },
             }
         }
         BodyState::Empty { draft, name } => {
@@ -968,6 +970,7 @@ pub(super) fn view(
             });
             View {
                 actions: named(name, window),
+                warning: None,
                 body: Body::Empty {
                     words: format!("Nothing under “{}” yet.", section.heading).into(),
                     action,
@@ -996,6 +999,7 @@ pub(super) fn view(
                 ));
             View {
                 actions: named(Some(name), window),
+                warning: None,
                 body: Body::Content(text.into_any_element()),
             }
         }
@@ -1092,6 +1096,7 @@ fn editing(
     };
     View {
         actions,
+        warning: None,
         body: Body::Content(
             div()
                 .relative()
