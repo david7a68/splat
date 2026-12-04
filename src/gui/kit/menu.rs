@@ -722,12 +722,18 @@ impl RenderOnce for Dropdown {
 
 /// Any content in a raised layer under a trigger (a form that opens from a button, a picker).
 /// `Popover::on_status` opens it from a status link instead (a count of faults whose list opens
-/// under it).
+/// under it), and makes its content only while it is open.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
     trigger: Trigger,
-    content: AnyElement,
+    content: Content,
+}
+
+/// What a popover's layer holds: made with the popover, or made only while the layer is open.
+enum Content {
+    Made(AnyElement),
+    WhenOpen(Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>),
 }
 
 /// What a popover opens from.
@@ -745,27 +751,28 @@ impl Popover {
         Self {
             id: id.into(),
             trigger: Trigger::Button(trigger),
-            content: content.into_any_element(),
+            content: Content::Made(content.into_any_element()),
         }
     }
 
     /// A popover under a status link (`kit::status_link`); its own `on_click` is replaced by the
-    /// toggle.
+    /// toggle. `make` makes the content only in a frame where the layer is open, so a closed
+    /// layer costs no row of a long list.
     pub fn on_status(
         id: impl Into<ElementId>,
         trigger: super::status::StatusLink,
-        content: impl IntoElement,
+        make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
         Self {
             id: id.into(),
             trigger: Trigger::Status(trigger),
-            content: content.into_any_element(),
+            content: Content::WhenOpen(Box::new(make)),
         }
     }
 }
 
 impl RenderOnce for Popover {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
         let id = self.id.clone();
         let toggle = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -777,7 +784,11 @@ impl RenderOnce for Popover {
         };
         let popover = div().flex().flex_col().child(trigger);
         if open {
-            open_from(popover, &self.id, false, self.content)
+            let content = match self.content {
+                Content::Made(content) => content,
+                Content::WhenOpen(make) => make(window, cx),
+            };
+            open_from(popover, &self.id, false, content)
         } else {
             popover
         }

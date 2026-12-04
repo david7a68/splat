@@ -257,10 +257,11 @@ pub enum LibraryPress {
     UseVital(&'static str, &'static str, i64),
     /// A broken manifest's recovery (`Write the manifest again`, `Replace with a basic …`).
     Repair,
-    /// `Make <file> a separate entry`: that file's note.
-    SeparateEntry(usize),
+    /// `Make <file> a separate entry`: that file's note, read at the press while its layout
+    /// lasts.
+    SeparateEntry(NoteAt),
     /// `Make all N files in <folder>/ separate entries`: a note of that folder's owner.
-    SeparateEntries(usize),
+    SeparateEntries(NoteAt),
     /// `Copy <entry> to <package>`: the campaign entry the open package entry links to.
     CopyDependency(Uuid),
 }
@@ -354,7 +355,7 @@ pub fn duplicate_notice(
     for (position, &at) in duplicate_indices.iter().enumerate() {
         let choice = locked(Choice::named(
             crate::world::separate_choice(crate::world::IdentityNoun::Entry, &in_folder(at)),
-            LibraryPress::SeparateEntry(at),
+            LibraryPress::SeparateEntry(loaded.note_at(at)),
         ));
         let remaining = duplicate_indices.iter().copied().find(|&other| other != at);
         notice = notice.choice(match remaining.filter(|_| !users.is_empty()) {
@@ -424,7 +425,7 @@ pub fn duplicate_notice(
                 paths.len(),
                 owner.folder()
             ),
-            LibraryPress::SeparateEntries(at),
+            LibraryPress::SeparateEntries(loaded.note_at(at)),
         ));
         let remaining = duplicate_indices
             .iter()
@@ -1015,13 +1016,15 @@ thread_local! {
 /// The header's issue rows for one link index generation and one set of problems
 /// ([`Loaded::issue_rows`]): made once, so a quiet frame reads them and makes none.
 pub struct IssueRows {
+    /// These rows: a press of one of their links acts only while they are the Library's rows.
+    made: crate::design::memo::Revision,
     /// Each listed note with broken links, and how many it has.
     pub notes: Vec<(usize, usize)>,
     /// The problems' words.
     pub lines: std::sync::Arc<[String]>,
-    /// Each note with broken links (kept by a press across frames, so typed by its layout),
-    /// and its row's words.
-    pub links: std::sync::Arc<[(NoteAt, String)]>,
+    /// Each note with broken links (kept by a press across frames, so typed by its rows and
+    /// its layout), and its row's words.
+    pub links: std::sync::Arc<[(IssueLink, String)]>,
     /// The files that need fixing: the problems', the broken links' and the duplicates'.
     files: std::collections::HashSet<FileId>,
 }
@@ -1031,6 +1034,15 @@ impl IssueRows {
     pub fn files_to_fix(&self, extra: Option<&FileId>) -> usize {
         self.files.len() + usize::from(extra.is_some_and(|file| !self.files.contains(file)))
     }
+}
+
+/// A broken-link row of the issues menu, as its press keeps it: the rows it was drawn from and
+/// its note. [`Loaded::issue_note`] reads it only while those rows stand, so a press on a row
+/// whose links a later change fixed (or a load moved) does nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct IssueLink {
+    rows: crate::design::memo::Revision,
+    note: NoteAt,
 }
 
 /// A problem the Library header counts, and the file it belongs to.
@@ -1090,6 +1102,17 @@ pub enum NoteChange {
     Remove(usize),
 }
 
+/// What a note's move, found on disk, asks of the page ([`Loaded::move_note`]).
+#[must_use]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Moved {
+    /// A move inside one owner to a path no other note has: the notes followed it.
+    Followed,
+    /// A move to another owner, or onto another note's path: that note's file may be gone and
+    /// the scopes change, so the notes are loaded again.
+    LoadAgain,
+}
+
 /// One layout of the notes: which note has which number. A load and each Remove (which moves
 /// the last note's number) start a new one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1110,10 +1133,10 @@ pub struct NoteAt {
     layout: Layout,
 }
 
-/// What [`Loaded::apply`] did: each change's note number (None for a removed note), and the
+/// What [`Loaded::apply`] did: the changed note's number (None for a removed note), and the
 /// numbers it moved.
 pub struct Applied {
-    notes: Vec<Option<usize>>,
+    note: Option<usize>,
     /// Each moved number, in order: where it went (None: the note left).
     moves: Vec<(usize, Option<usize>)>,
     from: Layout,
@@ -1121,9 +1144,9 @@ pub struct Applied {
 }
 
 impl Applied {
-    /// The first change's note, where it is now.
-    pub fn first(&self) -> Option<usize> {
-        self.notes.first().copied().flatten()
+    /// The changed note, where it is now (None: it left).
+    pub fn note(&self) -> Option<usize> {
+        self.note
     }
 
     /// `note` (of the layout before the change) in the layout after it: None when its note
@@ -1174,10 +1197,10 @@ pub struct Loaded {
     pub chosen: Option<std::collections::HashSet<Uuid>>,
     pub subtitles: std::sync::OnceLock<Vec<String>>,
     pub counts: std::sync::OnceLock<Vec<(Section, usize)>>,
-    pub duplicate_ids: std::sync::OnceLock<std::collections::HashSet<Uuid>>,
-    pub duplicates: std::sync::OnceLock<DuplicateIndex>,
+    duplicate_ids: std::sync::OnceLock<std::collections::HashSet<Uuid>>,
+    duplicates: std::sync::OnceLock<DuplicateIndex>,
     /// Each note's creature facts, for search and the creature filter.
-    pub facets: std::sync::OnceLock<Vec<Option<Facets>>>,
+    facets: std::sync::OnceLock<Vec<Option<Facets>>>,
     /// The list's index of these notes (`index::LibraryIndex`): made at its first read, and
     /// kept by [`Loaded::apply`].
     index: std::sync::OnceLock<index::LibraryIndex>,
@@ -1248,6 +1271,7 @@ impl Loaded {
         }
         #[cfg(any(test, feature = "test-support"))]
         ISSUE_ROWS_MADE.with(|made| made.set(made.get() + 1));
+        let made = crate::design::memo::Revised::new(()).revision();
         let notes: Vec<(usize, usize)> = index.map_or_else(Vec::new, |index| {
             self.notes
                 .iter()
@@ -1264,7 +1288,10 @@ impl Loaded {
             .iter()
             .map(|&(at, count)| {
                 (
-                    self.note_at(at),
+                    IssueLink {
+                        rows: made,
+                        note: self.note_at(at),
+                    },
                     format!(
                         "{}: {}",
                         self.file_label(&self.notes[at]),
@@ -1281,6 +1308,7 @@ impl Loaded {
             .chain(self.duplicate_files.iter().cloned())
             .collect();
         let rows = std::sync::Arc::new(IssueRows {
+            made,
             lines: self.diagnostics.iter().map(|d| d.text.clone()).collect(),
             links,
             files,
@@ -1288,6 +1316,18 @@ impl Loaded {
         });
         *cache = Some((generation, std::sync::Arc::clone(&rows)));
         rows
+    }
+
+    /// The note of an issues-menu row, while the rows it was drawn from are the rows for
+    /// `index` now.
+    pub fn issue_note(
+        &self,
+        link: IssueLink,
+        index: Option<&std::sync::Arc<crate::lookup::ContentIndex>>,
+    ) -> Option<usize> {
+        (self.issue_rows(index).made == link.rows)
+            .then(|| self.at(link.note))
+            .flatten()
     }
 
     /// The offer checked against the disk just before its write: the entry's own file still
@@ -1598,10 +1638,16 @@ impl Loaded {
             })
             .collect();
         for check in checks {
-            let note = match check.path.strip_prefix(SHARED_PATH_TAG) {
-                Some(at) => at.parse::<usize>().ok().and_then(|at| self.notes.get(at)),
-                None => self.notes.iter().find(|note| note.path == check.path),
+            // A path no other note shares has one note: the path index names it.
+            let at = match check.path.strip_prefix(SHARED_PATH_TAG) {
+                Some(at) => at.parse::<usize>().ok(),
+                None => self
+                    .duplicate_index()
+                    .paths
+                    .get(&check.path)
+                    .and_then(|notes| notes.first().copied()),
             };
+            let note = at.and_then(|at| self.notes.get(at));
             diagnostics.push(match note {
                 Some(note) => self.note_problem(note, &check.message),
                 None => Diagnostic {
@@ -1855,46 +1901,45 @@ impl Loaded {
             .find(|(s, _)| *s == section)
             .map_or(0, |(_, n)| *n)
     }
-    /// Applies `changes` to the notes, in order, and makes every part kept with the notes
-    /// follow them: the list's index (only the changed notes are read and split into words), the
-    /// facets, the duplicates and shared paths, and the problems. What is worked out the first
-    /// time a page asks (the row subtitles, broken links, dependents, spells) is dropped, to be
-    /// worked out again. Gives each change's note place.
-    pub fn apply(&mut self, changes: Vec<NoteChange>) -> Applied {
+    /// Applies one change to the notes, and makes every part kept with the notes follow it: the
+    /// list's index (only the changed notes are read and split into words), the facets, the
+    /// duplicates and shared paths, and the problems. What is worked out the first time a page
+    /// asks (the row subtitles, broken links, dependents, spells) is dropped, to be worked out
+    /// again. One change a call: each change moves the order and the scope lists once, so a
+    /// batch would pay that for each of its changes.
+    pub fn apply(&mut self, change: NoteChange) -> Applied {
         if self.index.get().is_some() {
             // The index's Uses scope reads the duplicates.
             let _ = self.duplicate_index();
         }
         let from = self.layout;
-        let (mut notes, mut moves) = (Vec::new(), Vec::new());
-        for change in changes {
-            match change {
-                NoteChange::Edit(at, note) => {
-                    let old = std::mem::replace(&mut self.notes.0[at], note);
-                    self.followed(at, Some(old));
-                    notes.push(Some(at));
-                }
-                NoteChange::Add(note) => {
-                    self.notes.0.push(note);
-                    self.followed(self.notes.len() - 1, None);
-                    notes.push(Some(self.notes.len() - 1));
-                }
-                NoteChange::Remove(at) => {
-                    let last = self.notes.len() - 1;
-                    self.remove_note(at);
-                    notes.push(None);
-                    moves.push((at, None));
-                    if at != last {
-                        moves.push((last, Some(at)));
-                    }
-                    self.layout = Layout::default();
-                }
+        let mut moves = Vec::new();
+        let note = match change {
+            NoteChange::Edit(at, note) => {
+                let old = std::mem::replace(&mut self.notes.0[at], note);
+                self.followed(at, Some(old));
+                Some(at)
             }
-        }
+            NoteChange::Add(note) => {
+                self.notes.0.push(note);
+                self.followed(self.notes.len() - 1, None);
+                Some(self.notes.len() - 1)
+            }
+            NoteChange::Remove(at) => {
+                let last = self.notes.len() - 1;
+                self.remove_note(at);
+                moves.push((at, None));
+                if at != last {
+                    moves.push((last, Some(at)));
+                }
+                self.layout = Layout::default();
+                None
+            }
+        };
         self.drop_asked();
         self.refresh_diagnostics();
         Applied {
-            notes,
+            note,
             moves,
             from,
             to: self.layout,
@@ -1966,9 +2011,18 @@ impl Loaded {
                 list_all(maps, &self.notes.0[last], at, &mut moved);
             }
         }
+        // Whose duplicate state can change: the note that left, the note that moves, and each
+        // note that shared an id or a key with the one that left. Read before the move, so a note
+        // that moves into the place that left is not lost.
+        let ids: Vec<Uuid> = also
+            .iter()
+            .chain([&at, &last])
+            .filter_map(|&note| self.notes.0[note].entry.as_ref().map(|e| e.id))
+            .collect();
         let removed = self.notes.0.swap_remove(at);
         let removed_facets = self.facets.get_mut().and_then(|kept| kept.swap_remove(at));
-        // The notes that shared an id or a key with the one that left, by their numbers now.
+        // The places the list's index looks at again: the notes that shared an id or a key with
+        // the one that left, by their numbers now (the moved note's place is the index's own).
         for note in &mut also {
             if *note == last {
                 *note = at;
@@ -1977,11 +2031,6 @@ impl Loaded {
         also.sort_unstable();
         also.dedup();
         also.retain(|&other| other < self.notes.len() && (other != at || at == last));
-        let mut ids: Vec<Uuid> = removed.entry.iter().map(|e| e.id).collect();
-        ids.extend(
-            also.iter()
-                .filter_map(|&note| self.notes[note].entry.as_ref().map(|e| e.id)),
-        );
         self.patch_duplicate_ids(ids);
         self.patch_shared_paths(vec![removed.path.clone()]);
         if let Some(mut index) = self.index.take() {
@@ -2068,11 +2117,31 @@ impl Loaded {
         }
     }
 
+    /// Note `at` is now at `path` of `owner`, as a search by its id found it. The notes follow a
+    /// move inside one owner to a free path; any other move asks for a load again.
+    pub fn move_note(&mut self, at: usize, owner: Owner, path: String) -> Moved {
+        let taken = self.duplicate_index().paths.get(&path).is_some_and(|notes| {
+            notes
+                .iter()
+                .any(|&other| other != at && self.notes[other].owner == owner)
+        });
+        let moved = if taken || owner != self.notes[at].owner {
+            Moved::LoadAgain
+        } else {
+            Moved::Followed
+        };
+        self.edit(at, |note| {
+            note.path = path;
+            note.owner = owner;
+        });
+        moved
+    }
+
     /// Note `at` changed by `change`, through [`Loaded::apply`].
     pub fn edit(&mut self, at: usize, change: impl FnOnce(&mut Note)) {
         let mut note = self.notes[at].clone();
         change(&mut note);
-        self.apply(vec![NoteChange::Edit(at, note)]);
+        self.apply(NoteChange::Edit(at, note));
     }
 
     /// Package `id` is now called `name`: each of its notes names it so. The list's index does

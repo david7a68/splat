@@ -262,7 +262,7 @@ pub struct Library {
     pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
     /// The open note, in the layout of the notes it was opened in: read through `selected`, so
     /// a number a Remove moved is never read as another note's (`Applied::follow` carries it).
-    open_note: Option<NoteAt>,
+    open_note: Option<model::OpenNote>,
     draft: crate::design::text_draft::TextDraft,
     /// The last answers of the draft's compares (layout PR 9b-C): with its note's saved text, and
     /// with the heading and stat fixes' words. Each by the two revisions it compared.
@@ -526,6 +526,15 @@ impl Library {
         results: &ReaderResults,
         campaigns: &Campaigns,
     ) {
+        // Remove's result: in the empty reader, and in the reader of an entry the list opened
+        // by itself after the removed one left (that is no act on it, so its Undo stays).
+        if !self.dirty()
+            && let Some(line) = self.kept.outcome(frame, KeptKind::Removed, || {
+                self.outcome_of(KeptKind::Removed, results)
+            })
+        {
+            messages.kept(line);
+        }
         if let Some((name, _)) = self.kept.scope_notice() {
             // It wrote nothing: the scope only widened to show the entry.
             messages.outcome(Notice::new(scope_notice_words(name)));
@@ -1208,7 +1217,7 @@ impl Library {
             note.text = crate::design::memo::Revised::default();
             self.stale = true;
             if let Some(loaded) = &mut self.loaded {
-                loaded.apply(vec![NoteChange::Edit(index, note)]);
+                loaded.apply(NoteChange::Edit(index, note));
             }
             self.matches = None;
             return;
@@ -1244,7 +1253,7 @@ impl Library {
             }
         };
         if let Some(loaded) = &mut self.loaded {
-            let applied = loaded.apply(vec![change]);
+            let applied = loaded.apply(change);
             self.follow(&applied);
         }
         self.matches = None;
@@ -1266,7 +1275,9 @@ impl Library {
             self.kept
                 .set_scope_notice((note.name().to_owned(), Scope::All));
         }
-        self.open_note = Some(self.loaded.as_ref().unwrap().note_at(index));
+        self.open_note = Some(model::OpenNote::new(
+            self.loaded.as_ref().unwrap().note_at(index),
+        ));
         let _ = self.draft.replace(note.text.as_str());
         self.disk_change = None;
         self.section = if note.is_manifest() {
@@ -1329,11 +1340,16 @@ impl Library {
         self.kept.note_removed_campaign(campaign);
     }
 
-    /// Remove's Undo also ends when any entry is selected, however the selection was made: the
-    /// list, the About row, `reveal` (Lookup and other pages), Back or Forward, or `open_entry`.
-    /// Its own Undo selects the entry it gives back after taking it.
+    /// Remove's Undo also ends when the DM selects an entry, however the selection was made: a
+    /// list press, the About row, `reveal` (Lookup and other pages), Back or Forward, or
+    /// `open_entry`. An entry the list opens by itself (the first match, after the removed one
+    /// left) is no act of the DM's, and the Undo stays. Its own Undo selects the entry it gives
+    /// back after taking it.
     fn end_remove_on_selection(&mut self) {
-        if self.kept.removed().is_some() && self.selected().is_some() {
+        if self.kept.removed().is_some()
+            && self.open_note.is_some_and(model::OpenNote::by_dm)
+            && self.selected().is_some()
+        {
             let _ = self.kept.take_removed();
             let _ = self.kept.take_discarded();
         }
@@ -1692,7 +1708,7 @@ impl Library {
                                 .disk_changed(|offer| l.offer_holds(offer));
                             self.loaded = Some(l);
                             // The open note, in the new notes' layout.
-                            self.set_open(reselected);
+                            self.reopen(reselected);
                             self.invalidate();
                         }
                         Err(e) => self.error = Some(e.into()),
@@ -2085,11 +2101,11 @@ impl Library {
                 Ok(Some(Some((owner, path, text)))) => {
                     let loaded = self.loaded.as_mut().unwrap();
                     let (same, moved_to) = (*loaded.notes[i].text == text, path.clone());
-                    // The note has a new place: the list's index and the rest follow it.
-                    loaded.edit(i, |note| {
-                        note.path = path;
-                        note.owner = owner;
-                    });
+                    // The note has a new place: the notes follow it, or load again when it went
+                    // to another owner or onto another note's path.
+                    if loaded.move_note(i, owner, path) == Moved::LoadAgain {
+                        self.stale = true;
+                    }
                     if !same {
                         self.disk_change = Some(DiskChange {
                             text: Some(text),
@@ -2099,7 +2115,6 @@ impl Library {
                         self.error = Some(PageError::Own(NOTE_CHANGED.clone()));
                         return;
                     }
-                    // The list follows the move (`edit`): no load again.
                     file_gone = false;
                 }
                 Err(error) => {
@@ -2171,8 +2186,7 @@ impl Library {
             }
             None => {}
         }
-        // The write check reads the identity index from the notes as they are now.
-        self.loaded.as_mut().unwrap().duplicates.take();
+        // The write check reads the identity index, which `Loaded::apply` keeps.
         let loaded = self.loaded.as_ref().unwrap();
         let note = &loaded.notes[i];
         let root = note.owner.root().expect("an editable note").to_path_buf();
@@ -2580,7 +2594,7 @@ mod tests {
         );
         assert_eq!(loaded.broken_link_notes(&other).len(), 2);
 
-        let library = Library {
+        let mut library = Library {
             loaded: Some(loaded),
             ..Default::default()
         };
@@ -2607,6 +2621,22 @@ mod tests {
             "a quiet frame makes no issue row ({} made)",
             made() - before
         );
+        // A row's press acts only while its rows stand: after a change of the notes (here, an
+        // edit that could fix its links), a press drawn before it opens nothing.
+        let (link, _) = first.links[0].clone();
+        drop((first, second));
+        let edited = library.loaded.as_ref().unwrap().notes.len() - 1;
+        library.loaded.as_mut().unwrap().edit(edited, |_| {});
+        library.open_broken(link, Some(&other));
+        assert_eq!(library.selected(), None, "a press on old rows opens nothing");
+        let (link, _) = library
+            .header(&Campaigns::default(), Some(&other), true)
+            .issues
+            .expect("the header has issues")
+            .links[0]
+            .clone();
+        library.open_broken(link, Some(&other));
+        assert!(library.selected().is_some(), "a press on the rows now opens its note");
     }
 
     /// The header's issues count (`Library::header`), as the page's title line shows it.
@@ -3047,6 +3077,16 @@ mod tests {
         assert_eq!(marks(&mut library), (about, true, false));
         library.choose_section(Section::All, None);
         assert_eq!(marks(&mut library), (about, false, true));
+
+        // A load lands after the frame that drew the rows and before their press: the press
+        // names no note now, and opens nothing.
+        let row = library.entry_row(0, None).expect("a row").note;
+        library.set_open(None);
+        let notes = library.loaded.as_ref().unwrap().notes.to_vec();
+        library.loaded = Some(Loaded::fixture(notes));
+        library.open_about(about);
+        library.press_entry(row);
+        assert_eq!(library.selected(), None, "a press drawn before a load opens nothing");
     }
 
     #[test]
@@ -3113,6 +3153,38 @@ mod tests {
             fs::read_to_string(second.path.join("Moved.md")).unwrap(),
             library.draft.as_str()
         );
+        // The scopes change with the owner: the notes are loaded again.
+        assert!(library.stale, "a move to another owner loads again");
+
+        // Inside one owner: a move to a free path is followed; a move onto another note's
+        // path (that note's file is gone) loads again, so the list shows no file that is gone.
+        fs::remove_file(second.path.join("Moved.md")).unwrap();
+        let bear = note_text("Bear", "creature", None);
+        for (to, load_again) in [("Free.md", false), ("Bear.md", true)] {
+            fs::write(first.path.join("Wolf.md"), &text).unwrap();
+            fs::write(first.path.join("Bear.md"), &bear).unwrap();
+            let loaded = load_all(&[first.clone(), second.clone()], None).unwrap();
+            let selected = loaded
+                .notes
+                .iter()
+                .position(|note| note.path == "Wolf.md")
+                .unwrap();
+            let mut library = Library {
+                loaded: Some(loaded),
+                draft: (format!("{text}\nMy draft.\n")).into(),
+                ..Default::default()
+            };
+            library.set_open(Some(selected));
+            fs::rename(first.path.join("Wolf.md"), first.path.join(to)).unwrap();
+            library.save_selected(false);
+            assert!(library.error.is_none(), "{to}: {:?}", library.error);
+            assert_eq!(library.stale, load_again, "{to}");
+            let open = library.selected().expect("the note stays open");
+            assert_eq!(library.loaded.as_ref().unwrap().notes[open].path, to);
+            for file in ["Wolf.md", "Free.md", "Bear.md"] {
+                let _ = fs::remove_file(first.path.join(file));
+            }
+        }
     }
 
     #[test]

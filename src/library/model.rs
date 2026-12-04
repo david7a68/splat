@@ -133,7 +133,7 @@ pub struct Issues {
     /// A stopped read's words, after the faults'.
     pub stopped: Option<String>,
     /// Each file with broken links: its note and its words, shared with the kept rows.
-    pub links: Arc<[(NoteAt, String)]>,
+    pub links: Arc<[(IssueLink, String)]>,
     /// While a draft holds the open entry, no other entry opens: why.
     pub open_lock: Option<String>,
 }
@@ -181,7 +181,7 @@ pub enum EmptyList {
 
 /// The list column's state this frame.
 pub struct ListView {
-    pub about: Option<(usize, String, bool)>,
+    pub about: Option<(NoteAt, String, bool)>,
     pub groups: Vec<SectionGroup>,
     /// The section drop-down of a compact page: each section with a count, its full and short
     /// label, and the chosen one.
@@ -202,11 +202,37 @@ pub struct ListView {
 
 /// An entry row: the note, its name, its second line and its hover.
 pub struct EntryRow {
-    pub note: usize,
+    /// The row's note, read at the press while its layout lasts.
+    pub note: NoteAt,
+    /// The note's number in this frame, for the row's element id only.
+    pub id: usize,
     pub name: String,
     pub subtitle: String,
     pub hover: String,
     pub selected: bool,
+}
+
+/// The open note, and who opened it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct OpenNote {
+    note: NoteAt,
+    /// The list opened it by itself (its first match), not the DM.
+    by_list: bool,
+}
+
+impl OpenNote {
+    /// Whether the DM opened it (not the list, by itself).
+    pub(crate) fn by_dm(self) -> bool {
+        !self.by_list
+    }
+
+    /// `note`, opened by the DM.
+    pub(crate) fn new(note: NoteAt) -> Self {
+        Self {
+            note,
+            by_list: false,
+        }
+    }
 }
 
 /// What the reader's toolbar holds.
@@ -395,17 +421,34 @@ impl Library {
 
     /// The open note, while the notes keep the layout it was opened in.
     pub fn selected(&self) -> Option<usize> {
-        self.loaded.as_ref()?.at(self.open_note?)
+        self.loaded.as_ref()?.at(self.open_note?.note)
     }
 
     /// Note `at` of the notes as they are now is the open note (None: no note is open).
     pub(crate) fn set_open(&mut self, at: Option<usize>) {
-        self.open_note = at.zip(self.loaded.as_ref()).map(|(at, l)| l.note_at(at));
+        self.open_note = at
+            .zip(self.loaded.as_ref())
+            .map(|(at, l)| OpenNote::new(l.note_at(at)));
+    }
+
+    /// A load: the open note is note `at` of the new notes (None: its file is gone). Who opened
+    /// it stays.
+    pub(crate) fn reopen(&mut self, at: Option<usize>) {
+        let by_list = self.open_note.is_some_and(|open| open.by_list);
+        self.set_open(at);
+        if let Some(open) = &mut self.open_note {
+            open.by_list = by_list;
+        }
     }
 
     /// The notes changed (`applied`): the open note goes where the change moved it.
     pub(crate) fn follow(&mut self, applied: &Applied) {
-        self.open_note = self.open_note.and_then(|note| applied.follow(note));
+        self.open_note = self.open_note.and_then(|open| {
+            Some(OpenNote {
+                note: applied.follow(open.note)?,
+                ..open
+            })
+        });
     }
 
     /// The open entry's draft.
@@ -589,10 +632,19 @@ impl Library {
         self.focus_package_name = self.form;
     }
 
-    /// A file of the issues menu.
-    pub fn open_broken(&mut self, note: NoteAt) {
-        // A row drawn before a load or a Remove names no note now: the press does nothing.
-        let Some(at) = self.loaded.as_ref().and_then(|loaded| loaded.at(note)) else {
+    /// A file of the issues menu, against the link index `index`.
+    pub fn open_broken(
+        &mut self,
+        link: IssueLink,
+        index: Option<&Arc<crate::lookup::ContentIndex>>,
+    ) {
+        // A row drawn before a change of the rows (a load, a Remove, a fix) names no note now:
+        // the press does nothing.
+        let Some(at) = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.issue_note(link, index))
+        else {
             return;
         };
         self.open_entry(at);
@@ -638,7 +690,11 @@ impl Library {
         let about = match scope {
             Scope::Package(package) => notes.about(package).map(|at| {
                 let note = &loaded.notes[at];
-                (at, note.about_label(loaded.has_problem(note)), about_open)
+                (
+                    loaded.note_at(at),
+                    note.about_label(loaded.has_problem(note)),
+                    about_open,
+                )
             }),
             _ => None,
         };
@@ -788,6 +844,10 @@ impl Library {
         let creatures_or_search = self.section == Section::Creatures || searching;
         if let Some(i) = select {
             self.select(i);
+            // The list opened it by itself: no act of the DM's (`end_remove_on_selection`).
+            if let Some(open) = &mut self.open_note {
+                open.by_list = true;
+            }
         }
         let selected = self.selected();
         let selected_row = selected.and_then(|selected| {
@@ -834,7 +894,8 @@ impl Library {
         let note = &loaded.notes[i];
         let subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
         Some(EntryRow {
-            note: i,
+            note: loaded.note_at(i),
+            id: i,
             name: note.name().to_owned(),
             hover: format!("{}\n{}\n{}", note.name(), subtitle, note.path),
             subtitle,
@@ -859,7 +920,11 @@ impl Library {
 
     /// A press on an entry row: it opens, or, while a draft is open, it opens beside the draft
     /// in Lookup.
-    pub fn press_entry(&mut self, i: usize) {
+    pub fn press_entry(&mut self, note: NoteAt) {
+        // A row drawn before a load or a Remove names no note now: the press does nothing.
+        let Some(i) = self.loaded.as_ref().and_then(|loaded| loaded.at(note)) else {
+            return;
+        };
         if self.dirty() {
             self.peek = self
                 .loaded
@@ -940,11 +1005,15 @@ impl Library {
     }
 
     /// The About row: the package's manifest opens.
-    pub fn open_about(&mut self, index: usize) {
+    pub fn open_about(&mut self, note: NoteAt) {
         if self.dirty() {
             return;
         }
         let Some(loaded) = &self.loaded else {
+            return;
+        };
+        // A row drawn before a load or a Remove names no note now: the press does nothing.
+        let Some(index) = loaded.at(note) else {
             return;
         };
         // Round 26 SB1: a list click records the trail, as a link does.
@@ -1073,13 +1142,6 @@ impl Library {
         let frame = PaneFrame::new();
         let results = self.reader_results(campaigns);
         let mut messages = Messages::new();
-        if !self.dirty()
-            && let Some(line) = self.kept.outcome(&frame, KeptKind::Removed, || {
-                self.outcome_of(KeptKind::Removed, &results)
-            })
-        {
-            messages.kept(line);
-        }
         self.page_messages(&frame, &mut messages, &results, campaigns);
         page_faults(&mut messages, &[self.error.as_ref()]);
         messages.into_plain()
@@ -1160,17 +1222,19 @@ impl Library {
                 self.use_vital(key, label, value);
             }
             (LibraryPress::Repair, _) => self.repair(),
-            (LibraryPress::SeparateEntry(at), _) => {
-                let at = *at;
+            (LibraryPress::SeparateEntry(note), _) => {
+                // A load or a Remove since the line was drawn: the press names no file now.
+                let Some(at) = self.loaded.as_ref().and_then(|loaded| loaded.at(*note)) else {
+                    return;
+                };
                 self.open_entry(at);
                 if let Err(error) = self.give_new_identity() {
                     self.error = Some(error.into());
                 }
             }
-            (LibraryPress::SeparateEntries(at), _) => {
-                let at = *at;
+            (LibraryPress::SeparateEntries(note), _) => {
                 let paths = self.loaded.as_ref().and_then(|loaded| {
-                    let owner = &loaded.notes.get(at)?.owner;
+                    let owner = &loaded.notes[loaded.at(*note)?].owner;
                     loaded
                         .duplicate_folder_paths(owner)
                         .zip(owner.root().map(Path::to_path_buf))
@@ -1208,7 +1272,7 @@ impl Library {
             {
                 set.insert(entry.id);
             }
-            let back = loaded.apply(vec![NoteChange::Add(note)]).first();
+            let back = loaded.apply(NoteChange::Add(note)).note();
             self.set_open(back);
             let _ = self.draft.replace(draft);
             self.draft_revision += 1;
@@ -2802,7 +2866,7 @@ impl Library {
                     uses.insert(entry.id);
                     chosen.insert(entry.id);
                 }
-                let at = l.apply(vec![NoteChange::Add(Note {
+                let at = l.apply(NoteChange::Add(Note {
                     path,
                     text: crate::design::memo::Revised::new(text.clone()),
                     entry: Some(entry),
@@ -2810,10 +2874,10 @@ impl Library {
                     fault: None,
                     manifest_gone: false,
                     owner,
-                })]);
-                let opened = at.first();
+                }));
+                let opened = at.note();
                 self.matches = None;
-                self.open_note = opened.map(|i| l.note_at(i));
+                self.open_note = opened.map(|i| OpenNote::new(l.note_at(i)));
                 if opened.is_some() {
                     self.trail.leave(left);
                 }

@@ -835,6 +835,7 @@ mod tests {
                 let mut entry = templates[seed.next(templates.len())].clone();
                 entry.name = name.clone();
                 entry.id = Uuid::new_v4();
+                entry.key = (seed.next(3) != 0).then(|| format!("key {at}"));
                 entry.path = path.clone();
                 (Some(entry), None, String::new())
             };
@@ -1048,9 +1049,15 @@ mod tests {
     /// The followed `loaded`, held to a new build of its notes: the list's answers (matches,
     /// order, typos, rows), the counts, the filter choices, the Abouts, and the parts kept with
     /// the notes (facts, duplicates, shared paths, problems).
-    fn same_as_new(loaded: &Loaded, scopes: &[Scope], filters: &[Filter]) {
+    fn same_as_new(
+        loaded: &Loaded,
+        uses: &Option<std::collections::HashSet<Uuid>>,
+        scopes: &[Scope],
+        filters: &[Filter],
+    ) {
         let mut fresh = Loaded::fixture(loaded.notes.to_vec());
-        fresh.uses = loaded.uses.clone();
+        assert_eq!(&loaded.uses, uses, "a change keeps the campaign's uses");
+        fresh.uses = uses.clone();
         fresh.chosen = loaded.chosen.clone();
         fresh.refresh_diagnostics();
         assert_eq!(loaded.facets(), fresh.facets());
@@ -1129,11 +1136,13 @@ mod tests {
     #[test]
     fn a_followed_index_is_a_new_index() {
         // A run of edits, renames, moves, new notes and notes taken out, with notes that stop
-        // parsing and two files with one id: after each, the index that followed the changes
+        // parsing and two files with one id or one key: after each, the index that followed the
+        // changes
         // answers as a new build of the notes does. A kept note number (the open note) follows
         // each change through `Applied::follow`, and one that did not follow is not read.
         let mut seed = Seed(5);
         let (mut loaded, packages) = notes(240, &mut seed);
+        let uses = loaded.uses.clone();
         let _ = loaded.index();
         let _ = (loaded.duplicate_ids(), loaded.shared_paths());
         loaded.refresh_diagnostics();
@@ -1147,7 +1156,7 @@ mod tests {
         let mut templates: Vec<Entry> = FACTS.iter().map(|facts| creature("x", facts)).collect();
         templates.extend(["spell", "rule"].map(|kind| entry("x", kind)));
         let words = ["zephyr", "wolf", "winter", "ash", "Wolf"];
-        let mut seen = [0; 8];
+        let (mut seen, mut twins) = ([0; 8], 0);
         for step in 0..160 {
             let at = seed.next(loaded.notes.len());
             let file = |note: &Note| (note.owner.key(), note.path.clone());
@@ -1163,13 +1172,20 @@ mod tests {
                 words[seed.next(words.len())],
                 words[seed.next(words.len())]
             );
-            // Take out the last note now and then, so both kinds of Remove are made.
-            let at = if step % 9 == 0 {
-                loaded.notes.len() - 1
-            } else {
-                at
+            // Take out the last note now and then, so both kinds of Remove are made; and a note
+            // that shares an id or a key with the last note, which then moves into its place.
+            let last = loaded.notes.len() - 1;
+            let (at, kind) = match step % 9 {
+                0 => (last, 7),
+                4 => match loaded.duplicates(last).first() {
+                    Some(&twin) => {
+                        twins += 1;
+                        (twin, 7)
+                    }
+                    None => (at, seed.next(8)),
+                },
+                _ => (at, seed.next(8)),
             };
-            let kind = if step % 9 == 0 { 7 } else { seed.next(8) };
             seen[kind] += 1;
             match kind {
                 // A rename, with the file's new name.
@@ -1196,14 +1212,22 @@ mod tests {
                         ["spell", "creature", "rule"][seed.next(3)]
                     ));
                 }
-                // A second file with another note's id (a sync conflict's copy).
+                // A second file with another note's id (a sync conflict's copy), or another
+                // entry with another note's key; half the time the last note's.
                 4 => {
-                    let other = loaded.notes[seed.next(loaded.notes.len())]
-                        .entry
-                        .as_ref()
-                        .map(|entry| entry.id);
-                    if let (Some(entry), Some(id)) = (&mut note.entry, other) {
-                        entry.id = id;
+                    let other = if seed.next(2) == 0 {
+                        seed.next(loaded.notes.len())
+                    } else {
+                        last
+                    };
+                    let other = loaded.notes[other].entry.as_ref();
+                    let same_key = seed.next(2) == 0;
+                    if let (Some(entry), Some(other)) = (&mut note.entry, other) {
+                        if same_key && other.key.is_some() {
+                            entry.key = other.key.clone();
+                        } else {
+                            entry.id = other.id;
+                        }
                     }
                 }
                 // Other words: a readable note again, with other facts.
@@ -1229,7 +1253,7 @@ mod tests {
                 7 => NoteChange::Remove(at),
                 _ => NoteChange::Edit(at, note),
             };
-            let applied = loaded.apply(vec![change]);
+            let applied = loaded.apply(change);
             for (kept, held, held_file) in held {
                 let followed = applied.follow(held);
                 if kind == 7 {
@@ -1248,8 +1272,8 @@ mod tests {
                     );
                 }
             }
-            if step % 20 == 19 {
-                same_as_new(&loaded, &scopes, &filters);
+            if step % 20 == 19 || (kind == 7 && step % 9 == 4) {
+                same_as_new(&loaded, &uses, &scopes, &filters);
             }
         }
         assert!(
@@ -1260,14 +1284,7 @@ mod tests {
             !loaded.duplicate_ids().is_empty(),
             "the run leaves two files with one id"
         );
-        // Two changes in one apply.
-        let (a, b) = (loaded.notes[3].clone(), loaded.notes[4].clone());
-        let mut renamed = a.clone();
-        if let Some(entry) = &mut renamed.entry {
-            entry.name = "zephyr pair".into();
-        }
-        loaded.apply(vec![NoteChange::Edit(3, renamed), NoteChange::Add(b)]);
-        same_as_new(&loaded, &scopes, &filters);
+        assert!(twins > 2, "a note that shares the last note's id or key leaves: {twins}");
     }
 
     #[test]
@@ -1430,7 +1447,7 @@ mod tests {
             // its number; the moved note is still found, under its new number.
             let last = loaded.notes.len() - 1;
             let moved = loaded.notes[last].name().to_owned();
-            loaded.apply(vec![NoteChange::Remove(0)]);
+            loaded.apply(NoteChange::Remove(0));
             let found = loaded.index().find(
                 &loaded,
                 (Scope::All, Section::All, None),

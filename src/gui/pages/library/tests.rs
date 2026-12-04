@@ -485,7 +485,13 @@ fn package_manifest_broken() {
     assert!(shell.bounds("1 file needs fixing").is_some());
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     shell.capture("package-manifest-broken__01-manifest-invalid-library-keeps-entries__1200x800");
+    // The closed menu's rows are not made: frames (`settle` draws several) draw the count only.
+    let drawn = || super::header::ISSUE_ROWS_DRAWN.with(std::cell::Cell::get);
+    let before = drawn();
+    shell.settle();
+    assert_eq!(drawn(), before, "a closed issues menu makes no row");
     shell.click("1 file needs fixing");
+    assert!(drawn() > before, "the open menu makes its rows");
     shell.capture("package-manifest-broken__01b-issues-menu__1200x800");
     shell.press("escape");
     // Fixed outside Splat: Reload from disk reads it, and the count goes.
@@ -1932,13 +1938,39 @@ fn package_delete_entry() {
     shell.click("Read");
     shell.click("Edit Markdown");
     append(&mut shell, "A draft to let go.\n");
+    // A second match of the search, in the campaign (which the scope `Can use` holds), so the
+    // list opens it by itself after the Remove.
+    let saved = std::fs::read_to_string(&rules).unwrap();
+    let id = crate::content_workspace::note_id(&saved).unwrap().to_string();
+    let second: String = saved
+        .replace("Ash Exposure", "Ash Exposure Aftermath")
+        .replace(&id, "4b1f7c2e-8d3a-4e6b-9f05-2c7d1a8e3b94")
+        .lines()
+        .filter(|line| !line.starts_with("splat_key:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(
+        campaign_folder(&mut shell).join("Ash Exposure Aftermath.md"),
+        second,
+    )
+    .unwrap();
     std::fs::remove_file(&rules).unwrap();
     shell.focus_window_again();
     loaded(&mut shell);
     shell.click("Remove entry and lose draft");
     loaded(&mut shell);
-    assert_eq!(open_name(&mut shell), None, "no entry open");
-    assert!(names_starting("Ash Exposure · ").is_empty());
+    shell.settle();
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Ash Exposure Aftermath"),
+        "the list opens the other match by itself"
+    );
+    assert_eq!(
+        names_starting("Ash Exposure · "),
+        Vec::<String>::new(),
+        "the removed entry leaves the list"
+    );
+    // That is no act of the DM's on the removed entry: its Undo and draft stay.
     let undo = names_starting("Undo remove");
     assert!(!undo.is_empty(), "{:?}", names_starting("Undo"));
     shell.capture("package-delete-entry__11-deleted-draft-let-go__1200x800");

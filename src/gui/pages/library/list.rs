@@ -63,7 +63,12 @@ fn section_row(
 }
 
 /// The package's About row.
-fn about_row(index: usize, label: String, selected: bool, cx: &mut Context<SplatRoot>) -> kit::Row {
+fn about_row(
+    note: crate::library::NoteAt,
+    label: String,
+    selected: bool,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Row {
     let c = colors();
     // The mark has the fault's tone (`about_label`): an unreadable manifest is an error, a
     // deleted one or another problem a warning, as on an entry row.
@@ -93,7 +98,7 @@ fn about_row(index: usize, label: String, selected: bool, cx: &mut Context<Splat
                 .child(words),
         )
         .on_click(cx.listener(move |root, _, _, cx| {
-            root.app.library.open_about(index);
+            root.app.library.open_about(note);
             cx.notify();
         }))
 }
@@ -392,13 +397,13 @@ pub(super) fn entries_column(
                 range
                     .filter_map(|row| {
                         let entry = root.app.library.entry_row(row, index.as_deref())?;
-                        let note = entry.note;
+                        let (note, id) = (entry.note, entry.id);
                         let c = colors();
                         let name: SharedString = entry.name.clone().into();
                         let keyboard = keyboard_row == Some(row);
                         Some(
                             div()
-                                .id(ElementId::Name(format!("library-entry-{note}").into()))
+                                .id(ElementId::Name(format!("library-entry-{id}").into()))
                                 .w_full()
                                 .rounded(crate::gui::theme::RADIUS_CONTROL)
                                 .when(keyboard, |cell| {
@@ -410,7 +415,7 @@ pub(super) fn entries_column(
                                 .with_tooltip(entry.hover.clone())
                                 .child(
                                     kit::Row::new(
-                                        ElementId::Name(format!("library-row-{note}").into()),
+                                        ElementId::Name(format!("library-row-{id}").into()),
                                         format!("{} · {}", entry.name, entry.subtitle),
                                     )
                                     .height(px(crate::design::ENTRY_ROW_HEIGHT))

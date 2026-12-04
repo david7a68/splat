@@ -9,6 +9,12 @@ use gpui::{
 };
 use std::sync::Arc;
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the issues menu's rows made by a render, on this thread.
+    pub(super) static ISSUE_ROWS_DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     index: &Option<Arc<ContentIndex>>,
@@ -65,41 +71,59 @@ pub(super) fn render(
         } else {
             (icons::WARN, c.result.warning)
         };
-        let mut content = div()
-            .id("library-issues-list")
-            .flex()
-            .flex_col()
-            .gap(XS)
-            .max_w(READER_MEASURE)
-            .max_h(XL * 6.0 + px(32.0))
-            .overflow_y_scroll();
-        for line in issues.lines.iter().chain(&issues.stopped) {
-            content = content.child(kit::text(Type::Small, c.muted, line.clone()));
-        }
-        if !issues.links.is_empty()
-            && let Some(lock) = &issues.open_lock
-        {
-            content = content.child(kit::text(Type::Small, c.muted, lock.clone()));
-        }
-        for (row, (note, words)) in issues.links.iter().enumerate() {
-            let note = *note;
-            content = if issues.open_lock.is_some() {
-                content.child(kit::text(Type::Small, c.muted, words.clone()))
-            } else {
-                content.child(
-                    kit::link(
-                        ElementId::Name(format!("library-issue-{row}").into()),
-                        words.clone(),
+        // The menu's rows are made only in a frame where it is open.
+        let entity = cx.entity();
+        let index = index.clone();
+        let menu = move |window: &mut gpui::Window, _: &mut gpui::App| {
+            let c = colors();
+            let mut content = div()
+                .id("library-issues-list")
+                .flex()
+                .flex_col()
+                .gap(XS)
+                .max_w(READER_MEASURE)
+                .max_h(XL * 6.0 + px(32.0))
+                .overflow_y_scroll();
+            // The rows this render makes, for the count test.
+            let mut drawn = 0;
+            for line in issues.lines.iter().chain(&issues.stopped) {
+                content = content.child(kit::text(Type::Small, c.muted, line.clone()));
+                drawn += 1;
+            }
+            if !issues.links.is_empty()
+                && let Some(lock) = &issues.open_lock
+            {
+                content = content.child(kit::text(Type::Small, c.muted, lock.clone()));
+            }
+            for (row, (link, words)) in issues.links.iter().enumerate() {
+                let link = *link;
+                let index = index.clone();
+                drawn += 1;
+                content = if issues.open_lock.is_some() {
+                    content.child(kit::text(Type::Small, c.muted, words.clone()))
+                } else {
+                    content.child(
+                        kit::link(
+                            ElementId::Name(format!("library-issue-{row}").into()),
+                            words.clone(),
+                        )
+                        .small()
+                        .on_click(window.listener_for(
+                            &entity,
+                            move |root: &mut SplatRoot, _, window, cx| {
+                                root.app.library.open_broken(link, index.as_ref());
+                                kit::menu::close_open_popup(window, cx);
+                                cx.notify();
+                            },
+                        )),
                     )
-                    .small()
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        root.app.library.open_broken(note);
-                        kit::menu::close_open_popup(window, cx);
-                        cx.notify();
-                    })),
-                )
-            };
-        }
+                };
+            }
+            #[cfg(test)]
+            ISSUE_ROWS_DRAWN.with(|made| made.set(made.get() + drawn));
+            let _ = drawn;
+            content.into_any_element()
+        };
         actions.push(
             kit::Popover::on_status(
                 "library-issues",
@@ -107,7 +131,7 @@ pub(super) fn render(
                     "library-issues-link",
                     kit::Status::new(icon, issues.word.clone(), color),
                 ),
-                content,
+                menu,
             )
             .into_any_element(),
         );
