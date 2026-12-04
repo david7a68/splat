@@ -3626,16 +3626,20 @@ line below that heading. The editor holds the whole note and keeps its caret in 
 window only says where the shown part starts. Nothing stores or moves the window. Each time the words or the
 caret change, it is read again from them:
 
-- The part starts at the first heading of any level whose text is `What happened`. Marks and blanks around the
-  text do not count, and neither does case, as Obsidian resolves a heading link: `## What happened `,
-  `### what happened` and `## WHAT HAPPENED` match and `## What happened later` does not. With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
+- The part starts at the first heading of any level whose words are `What happened`: its text as the Reader
+  shows it (`headings::heading_words`). Marks and blanks around the text do not count, inline marks are no
+  words, a run of blanks (a no-break space too) is one space, and case does not count, as Obsidian resolves a
+  heading link: `## What happened `, `### what happened`, `## **What happened**` and `## WHAT HAPPENED` match
+  and `## What happened later` does not. A Reader jump to a heading names it by the same rule. With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
   the note itself, so a `#` line in a code block, a quote, a list item or an HTML block is not one, and a
   setext heading (`What happened` over `---`) is. Its section ends at the next such heading of its level or
   higher. One function (`sessions::section`, on `sessions::headings`) gives a section's heading and its words
   together, for every feature that finds a section by its heading: the panel, the fresh line, the recap,
   carry-over and its embed, the plan's lines and inserts, Read's plan summary and `Add rewards`. A feature
-  takes both ranges from that one call and does not search the words again. A draft reads its headings once
-  per change of its words (`NoteBody::headings`).
+  takes both ranges from that one call and does not search the words again. Every reader of a session note's
+  lines (the plan, the recap's fallback, carry-over, Read's embeds) takes them from the same parse
+  (`Headings::blocks`): a line in a code block is never a heading, a task, a link or an embed, and carry-over
+  copies a code block whole. A draft reads its headings once per change of its words (`NoteBody::headings`).
 - The window starts at the part, or at the caret's block when that is higher. So the caret is never outside
   the window, and a change of the window never moves the caret.
 - While the DM types in the heading and it stops matching, the panel shows the whole note, and the letters
