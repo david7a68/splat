@@ -17,31 +17,54 @@ src/world/lines.rs fact-owner 1
 # Suppressions of the Clippy bans in clippy.toml (`ban-allow`): each is one reviewed call of a
 # banned owner path on its function. A file, module, `impl` or trait may hold none
 # (`ban-allow-wide`).
+# The file write bans (#1028): `file_batch.rs` holds the one conditional write and its moves (9),
+# `file_batch/owned.rs` the files that hold no words of a person (2), `file_batch/wav.rs` a WAV
+# header's lengths written through the handle that measured the file (1); the character cache, the
+# device id, the UI state and the processing settings are outside every campaign folder.
+# Texts::write: the one World write of a note with no draft. write_note is write_note_bytes with its
+# bytes dropped (one guarded write, its Undo record unused). Each allow of the Library writers'
+# ban stands on the one statement that calls them (#1028): `ContentEdits::apply_checked` and the
+# Library's `undo_dependency` each write and, on a fault, write back, so each has two.
+crates/campaign/src/file_batch.rs ban-allow 9
+crates/campaign/src/file_batch/owned.rs ban-allow 2
+crates/campaign/src/file_batch/wav.rs ban-allow 1
+crates/character/src/character/cache.rs ban-allow 3
 src/campaign_content.rs ban-allow 5
 src/campaigns.rs ban-allow 2
 src/combat_sync.rs ban-allow 1
 src/content_ui/src/roster.rs ban-allow 1
 src/content_ui/src/session_notes.rs ban-allow 1
-src/content_workspace.rs ban-allow 5
+src/content_workspace.rs ban-allow 6
 src/encounter_run/view.rs ban-allow 1
 src/encounters.rs ban-allow 4
 src/encounters/groups.rs ban-allow 1
+src/hermetic.rs ban-allow 1
 src/library.rs ban-allow 5
-# write_note is write_note_bytes with its bytes dropped (one guarded write, its Undo record unused).
 src/library/catalogue.rs ban-allow 3
-src/library/model.rs ban-allow 2
+src/library/model.rs ban-allow 3
 src/party.rs ban-allow 1
-src/processing/settings.rs ban-allow 1
+src/processing/settings.rs ban-allow 2
 src/sessions.rs ban-allow 1
 src/sessions/page.rs ban-allow 1
 src/sessions/plan.rs ban-allow 1
 src/test_support.rs ban-allow 1
-src/timeline/page.rs ban-allow 2
+src/timeline/page.rs ban-allow 1
 src/trackers.rs ban-allow 2
+src/ui_state.rs ban-allow 2
 src/world.rs ban-allow 2
 src/world/repair.rs ban-allow 1
-# Texts::write and Texts::undo_write: the one World write and the one World Undo of a note with no draft.
-src/world/texts.rs ban-allow 2
+src/world/texts.rs ban-allow 1
+# Raw file writes by their spelling (`raw-write`, #1028): only the files of `file_batch` (its
+# swaps, moves, creations and the test builds' outside write; the owned list; the WAV lengths) and
+# the writers outside every campaign folder (the character cache, the device id, the UI state and
+# its lock, the processing settings).
+crates/campaign/src/file_batch.rs raw-write 12
+crates/campaign/src/file_batch/owned.rs raw-write 2
+crates/campaign/src/file_batch/wav.rs raw-write 1
+crates/character/src/character/cache.rs raw-write 4
+src/hermetic.rs raw-write 1
+src/processing/settings.rs raw-write 1
+src/ui_state.rs raw-write 2
 # Focus places inside a page (`page-focus`): none is around a page's content; each is a control's
 # own place of the keyboard, so the keyboard there is with that control, not with the page.
 # A handle's or an element's `.tab_stop(true)` counts as well: in these files each is on a handle

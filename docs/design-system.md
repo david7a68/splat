@@ -4456,8 +4456,11 @@ count of effects and the notice line's reminders.
   (`raw-colour`, `raw-size`), raw icon text (`raw-symbol`), a straight apostrophe inside a word of a UI string
   (`straight-apostrophe`), a phrase, fact, HP fraction or sheet label written outside its owner
   (`phrase-owner`, `fact-owner`, `hp-fraction-owner`, `sheet-label-owner`), a control whose label is only an
-  arrow (`arrow-label`), an alias of a `clippy.toml` ban (`banned-alias`), and a suppression of a ban (`ban-allow`, counted for
-  each file; `ban-allow-wide`, on a file, a module, an `impl` or a trait, never allowed). The shrink-only allowlist is
+  arrow (`arrow-label`), an alias of a `clippy.toml` ban (`banned-alias`), a suppression of a ban (`ban-allow`, counted for
+  each file; `ban-allow-wide`, on a file, a module, an `impl` or a trait, never allowed), and a raw file write by its
+  spelling (`raw-write`: `fs::write(`, `fs::rename(`, `File::create`, `OpenOptions`, `.persist(`, a `libc`, `rustix`
+  or `nix` rename, link or unlink, `set_len(`, and an import that hides one), whatever `allow` stands over it. Only
+  the files of `file_batch` and the writers outside every campaign folder have a `raw-write` count. The shrink-only allowlist is
   `src/design/lint_allowlist.txt`: a count above it fails, and a count below it asks you to lower it.
 - `design::results::STAGED` counts the calls that a part replaces (`Outcome::Refused(`, an Undo with no
   object, a `Ctrl+S` binding outside the root, …) for each file. The counts can only go down
@@ -4466,7 +4469,16 @@ count of effects and the notice line's reminders.
   unchecked sentences and words). `check` runs Clippy with `-D warnings`, so a new call outside
   its owner fails. A function that still calls one carries its own
   `#[allow(clippy::disallowed_methods, reason = "...")]` on the innermost function, and the design lint
-  counts each file's (`ban-allow`): a new one fails until its count is raised on purpose.
+  counts each file's (`ban-allow`): a new one fails until its count is raised on purpose. In a function that
+  writes files, the allow stands on the one statement that calls the banned path, not on the function.
+- `clippy.toml` also bans the raw file writes (`std::fs::write`, `remove_file`, `rename`, `File::create`,
+  `OpenOptions::open`, `tempfile`'s `persist`, …). A write or remove of a file in a campaign folder goes
+  through `splat_campaign::file_batch` (with the bytes Splat read; a WAV header's lengths through
+  `file_batch::wav`), or through its short list of files that hold no person's words
+  (`file_batch::owned`). The bans list the `libc`, `rustix` and `nix` calls that rename, link, unlink,
+  open or cut a file too. A function that writes outside a campaign folder
+  (the config and cache folders, Cargo's `OUT_DIR`) allows the ban with its reason. A test module that
+  writes fixtures and outside changes allows it once, as the first line inside `mod tests`.
 - The GUI tests (`devenv shell -- gui-test`, [Development](development.md#gui-tests)) drive each page
   through the harness and write captures. The kit gallery shows every kit part, its menu and its dialog. No
   test compares the captures: look at each capture that a change can affect, at each size it is taken.

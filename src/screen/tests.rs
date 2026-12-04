@@ -1,5 +1,9 @@
 //! The DM screen's model: the grid rule over sequences of changes, the mode's moves, the file's
 //! lenient load and the built-in DM screen.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use super::file::{built_in, read};
 use super::grid::Refused;
 use super::resolved::Resolved;

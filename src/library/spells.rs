@@ -713,6 +713,10 @@ pub fn ordered_actions(entry: &Entry, links: Option<&dyn Links>) -> Vec<Chip> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     /// Writes what Splat makes of every creature, one JSON file each, for
