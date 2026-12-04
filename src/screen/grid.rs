@@ -103,8 +103,9 @@ pub struct Tile {
     pub place: Place,
     pub kind: Kind,
     pub extra: serde_json::Map<String, serde_json::Value>,
-    /// What the file said for this tile, when it was read from one; `None` for a tile Splat
-    /// made. Only the read sets it (`file::read`).
+    /// What the file said for this tile, when it said other words than this Splat writes for
+    /// it; `None` when it said just those, or for a tile Splat made. Only the read sets it
+    /// (`file::read`, and `file::carry_read_as` through Splat's own write).
     pub(super) read_as: Option<AsRead>,
 }
 
@@ -112,9 +113,12 @@ pub struct Tile {
 /// The lenient load repairs a place, an id or a kind's settings, so two objects can load as one
 /// tile (a row of `-1` and a row of `0` both load at row 0); a hold compares this with the rest
 /// of the tile (`DmScreen::commit`), so a hand edit that the load repairs is still a change.
-/// The order of its keys is not words.
+/// The order of its keys is not words. A tile that the file holds in this Splat's own form has
+/// no record; a new read keeps the earlier record when the file now holds that form of the same
+/// values (`file::carry_read_as`), so Splat's own write is not a change of a tile it did not act
+/// on.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AsRead(pub(super) serde_json::Map<String, serde_json::Value>);
+pub struct AsRead(pub(super) Box<serde_json::Map<String, serde_json::Value>>);
 
 impl Tile {
     /// A new tile, with no fields this Splat does not know.
@@ -179,6 +183,21 @@ impl Grid {
     /// Its tiles, in the order they were added.
     pub fn tiles(&self) -> &[Tile] {
         &self.tiles
+    }
+
+    /// Keep `before`'s record of what the file said for each tile whose values are the same and
+    /// that has no record now: the file holds this Splat's own form of it
+    /// (`file::carry_read_as`, its one caller).
+    pub(super) fn carry_read_as(&mut self, before: &Grid) {
+        for tile in &mut self.tiles {
+            let Some(old) = before.tile(&tile.id) else {
+                continue;
+            };
+            let same = old.place == tile.place && old.kind == tile.kind && old.extra == tile.extra;
+            if same && tile.read_as.is_none() {
+                tile.read_as = old.read_as.clone();
+            }
+        }
     }
 
     /// Its tiles in reading order: by row, then by column. The keys (F6, Alt+1 to Alt+9) and the

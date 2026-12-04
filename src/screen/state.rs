@@ -304,10 +304,14 @@ impl DmScreen {
 
     /// Take `bytes` as what the file holds: the DM screen they give, or why they cannot be read.
     pub(super) fn take(&mut self, bytes: Option<Vec<u8>>) {
-        self.read = match &bytes {
+        let mut read = match &bytes {
             None => Ok(file::built_in()),
             Some(bytes) => file::read(bytes),
         };
+        if let (Ok(before), Ok(now)) = (&self.read, &mut read) {
+            file::carry_read_as(before, now);
+        }
+        self.read = read;
         self.bytes = Some(bytes);
         // What Splat took is what the file holds now: the next look is a second away.
         self.follow.read_now();

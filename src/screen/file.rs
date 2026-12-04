@@ -120,7 +120,7 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
         let mut laid = Grid::new(GridId(id), grid.name);
         laid.extra = grid.extra;
         for (number, (tile, whole)) in grid.tiles.into_iter().zip(raw.tiles).enumerate() {
-            let read_as = super::grid::AsRead(whole.clone());
+            let said = whole.clone();
             let (mut kind, mut extra) = Kind::read(whole.clone());
             if kind.is_lookup() && laid.has_lookup() {
                 (kind, extra) = (
@@ -133,14 +133,19 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
             let id = unique(tile.id, number, |id| {
                 laid.tile(&TileId(id.to_owned())).is_some()
             });
-            laid.apply(Change::Add(Tile {
+            let mut tile = Tile {
                 id: TileId(id),
                 place,
                 kind,
                 extra,
-                read_as: Some(read_as),
-            }))
-            .expect("the first free rows under a place are free, and its id is new");
+                read_as: None,
+            };
+            // Words of the file's own only: this Splat's form of the tile needs no record.
+            if tile_fields(&tile) != said {
+                tile.read_as = Some(super::grid::AsRead(Box::new(said)));
+            }
+            laid.apply(Change::Add(tile))
+                .expect("the first free rows under a place are free, and its id is new");
         }
         grids.push(laid);
     }
@@ -196,6 +201,11 @@ pub fn write(screen: &Screen) -> Vec<u8> {
 /// its id and place written anew; a known tile is its id and place, its kind and settings, then
 /// the fields this Splat does not know.
 fn tile_text(tile: &Tile) -> Box<RawValue> {
+    serde_json::value::to_raw_value(&tile_fields(tile)).expect("plain data serializes")
+}
+
+/// One tile's fields, as [`tile_text`] writes them.
+fn tile_fields(tile: &Tile) -> Map<String, Value> {
     let place = tile.place;
     let mut fields = match &tile.kind {
         Kind::Unknown(unknown) => unknown.raw().clone(),
@@ -212,7 +222,20 @@ fn tile_text(tile: &Tile) -> Box<RawValue> {
             fields.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
-    serde_json::value::to_raw_value(&fields).expect("plain data serializes")
+    fields
+}
+
+/// What the file said for each tile, carried through a new read of it (`now`, read after
+/// `before`): a tile whose values did not change, and whose object in the file is now this
+/// Splat's own form of them (no record), keeps the record of the words it had before. So Splat's
+/// write of the whole file changes no hold of a tile it did not act on; any other words are a
+/// change.
+pub(super) fn carry_read_as(before: &Screen, now: &mut Screen) {
+    for grid in now.grids_mut() {
+        if let Some(old) = before.grids().iter().find(|old| old.id == grid.id) {
+            grid.carry_read_as(old);
+        }
+    }
 }
 
 /// `id`, or, when it is blank or `taken`, a new one from it and its place in the file.

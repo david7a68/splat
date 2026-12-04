@@ -1765,6 +1765,22 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         edited,
         "and the edit stays"
     );
+    // Splat's own write of the whole file puts the repaired tile in its own form: a draft of it
+    // begun before is not refused for that.
+    let mut draft = screen
+        .pending(fight.clone(), |_| Some(()))
+        .expect("a draft");
+    let party = screen.hold(tile_key(&screen, "party")).expect("the party");
+    assert_eq!(
+        screen.commit(party, OnTile::Move { col: 0, row: 4 }).ok(),
+        Some(Committed::Written)
+    );
+    assert!(!fs::read_to_string(&path).unwrap().contains(r#""row": -1"#));
+    assert_eq!(
+        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        Ok(Committed::Unchanged),
+        "a draft is not refused for Splat's own write of its tile"
+    );
     // Settings of another kind are refused; a tile that is gone ends the draft's hold.
     let mut draft = screen
         .pending(fight.clone(), |_| Some(()))
