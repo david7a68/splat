@@ -33,7 +33,7 @@ pub(super) fn view(
         actions.push(
             kit::IconButton::new("lookup-tile-back", icons::HISTORY_BACK, "Back")
                 .hint("Back (Alt+Left)")
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(super::super::tile::on(&room.key, cx, |root, _, _, cx| {
                     root.app.lookup.go(crate::history::Step::Back);
                     cx.notify();
                 }))

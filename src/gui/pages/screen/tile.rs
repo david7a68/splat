@@ -28,10 +28,16 @@
 //! - **Arrange.** The contract draws the tile: its title line with `Settings` and `Remove`, and a
 //!   stand-in of one line from the kind's data (`Kind::summary`). The kind's view is not built,
 //!   so nothing of it can act while the tile can move.
+//! - **Handlers.** A kind's control gets its handler only from the contract ([`on`], [`on_act`];
+//!   a row's act runs through [`rows`] and [`picker`]; a settings form's through
+//!   `settings::on_draft`), and it acts only while the page plays the tile's grid at the event
+//!   ([`plays_on`]): a control painted before Arrange began, or before another grid showed, does
+//!   nothing until the next frame takes it away. A kind makes no handler of its own; a source
+//!   check holds the kinds to it.
 use super::tiles;
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{Rect, Tile, TileKey};
+use crate::screen::{GridId, Rect, Tile, TileKey};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px,
@@ -419,6 +425,8 @@ enum Follow {
 pub(super) struct RowControls {
     /// `<tile>-<row id>`: the part of every element id of the row.
     name: String,
+    /// The tile's grid: the row's link acts only while the page plays it ([`gated`]).
+    grid: GridId,
     parts: RowParts,
     link: gpui::FocusHandle,
     /// Whether the kind made the row's link this frame; when it did not, the contract puts an
@@ -447,7 +455,7 @@ impl RowControls {
                 )
                 .cut()
                 .keyboard(self.link.clone(), None, None),
-                act,
+                gated(&self.grid, act),
                 cx,
             )
             .into_any_element()
@@ -925,8 +933,63 @@ pub(super) struct Aside {
     pub act: RowAct,
 }
 
-/// What a row's press and Enter do.
+/// What a row's press and Enter do. The contract runs it only through [`gated`].
 pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>)>;
+
+/// Whether a kind's control painted for grid `grid` may act at this event: the page plays (it is
+/// not in Arrange, and not waiting for its file) and `grid` is the grid shown now
+/// (`super::ground`, then `PageMode::at`). The Play twin of `arrange::acts_on`: a control keeps
+/// the handler of the frame that painted it, so a press that comes after Arrange began, or after
+/// another grid showed, and before the next frame, does nothing.
+pub(super) fn plays_on(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+    grid: &GridId,
+) -> bool {
+    let ground = super::ground(root, window, cx);
+    let shown = ground.grid() == Some(grid);
+    let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
+    shown && matches!(mode, crate::screen::Mode::Play)
+}
+
+/// The one way a kind's control gets a handler: `act` runs only while the page plays tile
+/// `key`'s grid at the event ([`plays_on`]). A kind makes no listener of its own.
+pub(super) fn on<E: ?Sized + 'static>(
+    key: &TileKey,
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut SplatRoot, &E, &mut Window, &mut Context<SplatRoot>) + 'static,
+) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
+    let grid = key.grid().clone();
+    cx.listener(move |root, event: &E, window, cx| {
+        if plays_on(root, window, cx, &grid) {
+            act(root, event, window, cx);
+        }
+    })
+}
+
+/// [`on`] for a handler with no event (a field's Enter, Escape or leaving).
+pub(super) fn on_act(
+    key: &TileKey,
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
+) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
+    let handler = on(key, cx, move |root, (): &(), window, cx| {
+        act(root, window, cx)
+    });
+    move |window, cx| handler(&(), window, cx)
+}
+
+/// A row's act as the contract runs it: only while the page plays grid `grid` at the event
+/// ([`plays_on`]).
+fn gated(grid: &GridId, act: RowAct) -> RowAct {
+    let grid = grid.clone();
+    std::rc::Rc::new(move |root, window, cx| {
+        if plays_on(root, window, cx, &grid) {
+            act(root, window, cx);
+        }
+    })
+}
 
 /// The tile's rows, one for each row of `list`, each made from what `row` gives (by its place)
 /// only while it is in view. Every row has one height: `height`, and in a narrow tile where any
@@ -1031,11 +1094,16 @@ pub(super) fn rows(
                                     // Every element id of the row is named by its item.
                                     let controls = RowControls {
                                         name: format!("{name}-{}", list.ids.get(at)?.words()),
+                                        grid: key.grid().clone(),
                                         parts: *list.parts.get(at)?,
                                         link: handles.link.clone(),
                                         linked: std::cell::Cell::new(false),
                                     };
-                                    let given = row(root, at, &controls, window, cx);
+                                    let mut given = row(root, at, &controls, window, cx);
+                                    given.act = gated(key.grid(), given.act);
+                                    if let Some(aside) = &mut given.aside {
+                                        aside.act = gated(key.grid(), aside.act.clone());
+                                    }
                                     Some(row_element(
                                         &controls.name,
                                         (controls.parts, controls.linked.get()),
@@ -1072,6 +1140,7 @@ pub(super) fn picker(
 ) -> AnyElement {
     let scroll = root.pages.screen.tile(key, cx).rows.clone();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
+    let grid = key.grid().clone();
     kit::uniform_column(
         ElementId::Name(format!("screen-rows-{name}").into()),
         &scroll,
@@ -1080,7 +1149,7 @@ pub(super) fn picker(
             range
                 .map(|at| {
                     let given = row(root, at, window, cx);
-                    let act = given.act.clone();
+                    let act = gated(&grid, given.act.clone());
                     let content = div()
                         .id(ElementId::Name(format!("screen-row-{name}-{at}").into()))
                         .size_full()

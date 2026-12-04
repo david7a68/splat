@@ -158,14 +158,14 @@ pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Contex
 
 /// Once per frame, before anything draws: the window's state follows what was read, and a drag
 /// whose tile changed or went drops (`Move::Read`).
-pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, _cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.pages.screen.follow(&root.app.screen) {
-        let ground = ground(root, window);
+        let ground = ground(root, window, cx);
         let _ = root
             .pages
             .screen
             .mode
-            .at(ground.as_ref(), &root.app.screen)
+            .at(&ground, &root.app.screen)
             .go(screen::Move::Read, &root.app.screen);
     }
 }
@@ -181,31 +181,39 @@ pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
 }
 
 /// What the page stands on now (`screen::Ground`): the grid it shows and whether its room
-/// stacks it, or `None` while it shows no grid. A handler passes it to `PageMode::at` before it
-/// reads the mode for an act, so the mode is the page's as it is at the event.
-pub(crate) fn ground(root: &mut SplatRoot, window: &Window) -> Option<screen::Ground> {
+/// stacks it, a file that cannot be read, or no grid. A handler passes it to `PageMode::at`
+/// before it reads the mode for an act, so the mode is the page's as it is at the event.
+pub(crate) fn ground(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> screen::Ground {
     let view = view(root);
-    ground_of(root, view.as_ref(), window)
+    ground_of(root, view.as_ref(), window, cx)
 }
 
+/// The ground of `view`: its room's width is worked out now ([`room_width`]), from the panels'
+/// state at this event, by the one function the draw lays the grid out by.
 pub(super) fn ground_of(
     root: &SplatRoot,
     view: Option<&View>,
     window: &Window,
-) -> Option<screen::Ground> {
+    cx: &gpui::App,
+) -> screen::Ground {
     match view {
-        Some(View::Grid(shown)) => Some(screen::Ground {
+        Some(View::Grid(shown)) => screen::Ground::Grid {
             grid: shown.grid.id.clone(),
-            stacked: stacked(room_width(root, window)),
-        }),
-        _ => None,
+            stacked: stacked(room_width(root, window, cx)),
+        },
+        Some(View::Fault(_)) => screen::Ground::Unreadable,
+        Some(View::NotPlayed) | None => screen::Ground::NoGrid,
     }
 }
 
 /// The page's mode at this event, brought up to date with its ground (`PageMode::at`).
-pub(crate) fn mode<'r>(root: &'r mut SplatRoot, window: &Window) -> &'r mut screen::Mode<Form> {
-    let ground = ground(root, window);
-    root.pages.screen.mode.at(ground.as_ref(), &root.app.screen)
+pub(crate) fn mode<'r>(
+    root: &'r mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+) -> &'r mut screen::Mode<Form> {
+    let ground = ground(root, window, cx);
+    root.pages.screen.mode.at(&ground, &root.app.screen)
 }
 
 /// Show grid `grid` of `campaign`'s DM screen, with the page's mode (`Kept::show`).
@@ -216,9 +224,11 @@ pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &scree
 }
 
 /// The width the grid lays out in: the page less the scroll bar's lane, and the grid's gap
-/// before the lane, so the last column is as clear of the lane as of another column.
-fn room_width(root: &SplatRoot, window: &Window) -> Pixels {
-    root.page_width(window) - theme::SCROLL_BAR_WIDTH - L
+/// before the lane, so the last column is as clear of the lane as of another column. Worked out
+/// at each call from the window and the panels as they are (`SplatRoot::page_width`): the draw
+/// and every event read one width, and no event reads the last frame's.
+fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
+    root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
 }
 
 /// Whether the grid shows as one column in a room `width` wide.
@@ -245,7 +255,7 @@ pub(super) fn undo(root: &mut SplatRoot, ticket: crate::design::results::Ticket)
 /// closes), before the shell's Escape closes another panel. True when a tile took it.
 pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
     // A tile's own view, and so its search, is drawn only in Play.
-    if root.app.page != crate::Page::Screen || mode(root, window).arranging() {
+    if root.app.page != crate::Page::Screen || mode(root, window, cx).arranging() {
         return false;
     }
     let Some(View::Grid(shown)) = view(root) else {
@@ -261,14 +271,18 @@ pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gp
 /// tile, in Play (Lookup is drawn there) or in Arrange (Lookup is drawn nowhere and its keys do
 /// nothing), else the side panel. It reads the page's one [`View`] and its mode at this event,
 /// so the draw, the side panel and every key that opens Lookup take one decision.
-pub(crate) fn lookup_host(root: &mut SplatRoot, window: &Window) -> crate::lookup::Host {
+pub(crate) fn lookup_host(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+) -> crate::lookup::Host {
     use crate::lookup::Host;
     if root.app.page != crate::Page::Screen
         || !matches!(view(root), Some(View::Grid(shown)) if shown.grid.has_lookup())
     {
         return Host::Free;
     }
-    if mode(root, window).arranging() {
+    if mode(root, window, cx).arranging() {
         Host::Arranged
     } else {
         Host::Tile
@@ -282,19 +296,18 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let view = view(root);
-    // The mode first takes the page's ground: with no grid to arrange (no session played, a
-    // file that cannot be read) or a stacked grid, Arrange ends; a drag on another grid drops.
-    let ground = ground_of(root, view.as_ref(), window);
+    // The mode first takes the page's ground: with no grid to arrange (no session played) or a
+    // stacked grid, Arrange ends; while the file cannot be read it waits with its form; a drag
+    // on another grid drops.
+    let ground = ground_of(root, view.as_ref(), window, cx);
     let arranging = root
         .pages
         .screen
         .mode
-        .at(ground.as_ref(), &root.app.screen)
+        .at(&ground, &root.app.screen)
         .arranging();
     // A tile's refusal ends with the grid it was said in, and in Arrange.
-    root.app
-        .screen
-        .refusal_stands(ground.as_ref().map(|ground| &ground.grid), arranging);
+    root.app.screen.refusal_stands(ground.grid(), arranging);
     let (body, band, tiles) = match view {
         None => (div().into_any_element(), None, Footed::default()),
         Some(View::NotPlayed) => (not_played(cx), None, Footed::default()),
@@ -468,7 +481,7 @@ fn grid(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, AnyElement, Footed) {
-    let width = room_width(root, window);
+    let width = room_width(root, window, cx);
     let stacked = stacked(width);
     // `render` brought the mode up to date with this grid and room.
     let arranging = root.pages.screen.mode.last().arranging();

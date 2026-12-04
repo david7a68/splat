@@ -129,10 +129,15 @@ pub(super) fn occupied(root: &mut SplatRoot, shown: &ShownGrid) -> Rc<Occupied> 
 /// `grid` is the grid shown now (`super::ground`, then `PageMode::at`). A control carries its
 /// key from the frame that painted it; when a key showed another grid before the next frame,
 /// the act is refused and writes nothing.
-pub(super) fn acts_on(root: &mut SplatRoot, window: &Window, grid: &GridId) -> bool {
-    let ground = super::ground(root, window);
-    let shown = ground.as_ref().is_some_and(|ground| ground.grid == *grid);
-    let mode = root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+pub(super) fn acts_on(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+    grid: &GridId,
+) -> bool {
+    let ground = super::ground(root, window, cx);
+    let shown = ground.grid() == Some(grid);
+    let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
     shown && mode.arranging()
 }
 
@@ -145,7 +150,7 @@ fn on_tile(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if acts_on(root, window, key.grid())
+    if acts_on(root, window, cx, key.grid())
         && let Some(held) = root.app.screen.hold(key.clone())
     {
         let _ = root.app.screen.commit(held, act);
@@ -156,12 +161,12 @@ fn on_tile(
 /// A move of the mode at this event (`super::mode`); the act a release gives goes to the one
 /// commit.
 pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Context<SplatRoot>) {
-    let ground = super::ground(root, window);
+    let ground = super::ground(root, window, cx);
     // `Arrange` starts only on a grid that is not stacked at this event, whatever the control
     // painted.
     let to = match to {
         Move::Arrange { .. } => Move::Arrange {
-            stacked: ground.as_ref().is_none_or(|ground| ground.stacked),
+            stacked: !matches!(ground, screen::Ground::Grid { stacked: false, .. }),
         },
         other => other,
     };
@@ -170,13 +175,13 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
         .pages
         .screen
         .mode
-        .at(ground.as_ref(), &app.screen)
+        .at(&ground, &app.screen)
         .go(to, &app.screen);
     if let Some(release) = released {
         let _ = root.app.screen.commit(release.held, release.act);
     }
     // The move into Arrange ends the Play view: what lives only in it ends here.
-    if super::mode(root, window).arranging() {
+    if super::mode(root, window, cx).arranging() {
         root.pages.screen.end_play();
     }
     cx.notify();
@@ -224,7 +229,7 @@ pub(super) fn band(
         .density(Density::Read)
         .on_click(cx.listener(move |root, _, window, cx| {
             let id = GridId(crate::hermetic::new_uuid().to_string());
-            if super::mode(root, window).arranging()
+            if super::mode(root, window, cx).arranging()
                 && let Some(held) = root.app.screen.hold(whole.clone())
                 && root
                     .app
@@ -250,7 +255,7 @@ pub(super) fn band(
     )
     .item(
         kit::MenuItem::new("Rename").on_click(cx.listener(move |root, _, window, cx| {
-            open_rename(root, rename_grid.clone(), window);
+            open_rename(root, rename_grid.clone(), window, cx);
             cx.notify();
         })),
     )
@@ -260,7 +265,7 @@ pub(super) fn band(
             .destructive()
             .blocked(last.then_some("A DM screen has at least one grid."))
             .on_click(cx.listener(move |root, _, window, cx| {
-                if acts_on(root, window, grid.grid())
+                if acts_on(root, window, cx, grid.grid())
                     && let Some(held) = root.app.screen.hold(grid.clone())
                 {
                     let _ = root.app.screen.commit(held, OnGrid::Remove);
@@ -349,7 +354,7 @@ fn add(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if !acts_on(root, window, grid.grid()) {
+    if !acts_on(root, window, cx, grid.grid()) {
         return;
     }
     let Some(held) = root.app.screen.hold(grid.clone()) else {
@@ -364,7 +369,7 @@ fn add(
         if let Some(crate::screen::View::Grid(shown)) = super::view(root)
             && let Some(key) = shown.tile_key(&id)
         {
-            settings::open(root, &key, title, window);
+            settings::open(root, &key, title, window, cx);
         }
     }
     cx.notify();
@@ -527,7 +532,7 @@ pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opti
                         let _ = moved.update(cx, |root, cx| {
                             // The mode at this event (a press before the next frame has its
                             // drag): with no drag the pointer's moves change and draw nothing.
-                            if super::mode(root, window).drag().is_some() {
+                            if super::mode(root, window, cx).drag().is_some() {
                                 go(root, Move::Over { cell }, window, cx);
                             }
                         });
@@ -680,7 +685,7 @@ pub(super) fn tile_actions(
                 format!("Settings of “{title}”"),
             )
             .on_click(cx.listener(move |root, _, window, cx| {
-                settings::open(root, &key, title.clone(), window);
+                settings::open(root, &key, title.clone(), window, cx);
                 cx.notify();
             }))
             .into_any_element(),
@@ -763,15 +768,15 @@ pub(super) fn key(
 
 /// Open `Rename` for the grid `grid` names, in Arrange mode: its hold, with its name as the
 /// words.
-fn open_rename(root: &mut SplatRoot, grid: GridKey, window: &Window) {
-    if !acts_on(root, window, grid.grid()) {
+fn open_rename(root: &mut SplatRoot, grid: GridKey, window: &Window, cx: &gpui::App) {
+    if !acts_on(root, window, cx, grid.grid()) {
         return;
     }
     if let Some(pending) = root
         .app
         .screen
         .pending(grid, |grid| Some(grid.name.clone()))
-        && super::mode(root, window).open(Form::Rename(RenameOpen {
+        && super::mode(root, window, cx).open(Form::Rename(RenameOpen {
             pending,
             refused: None,
         }))
@@ -783,9 +788,9 @@ fn open_rename(root: &mut SplatRoot, grid: GridKey, window: &Window) {
 /// `Rename`: the words go to the one commit; the dialog closes when they were written (or
 /// changed nothing), and stays open with why when they were refused (a blank name, a grid that
 /// changed or went). With Arrange ended there is no dialog and nothing to write.
-fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
-    let ground = super::ground(root, window);
-    let mode = root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+pub(super) fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    let ground = super::ground(root, window, cx);
+    let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
     let Some(Form::Rename(open)) = mode.form_mut() else {
         return;
     };
@@ -805,7 +810,7 @@ fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
 
 /// Close the form open (`Cancel`, Escape, `Discard`), with no write.
 pub(super) fn close(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
-    super::mode(root, window).close();
+    super::mode(root, window, cx).close();
     cx.notify();
 }
 
@@ -833,7 +838,7 @@ pub(super) fn rename_dialog(
             .name("Name")
             .focus_selected(focus)
             .on_change(cx.listener(|root, words: &str, window, cx| {
-                if let Some(Form::Rename(open)) = super::mode(root, window).form_mut() {
+                if let Some(Form::Rename(open)) = super::mode(root, window, cx).form_mut() {
                     *open.pending.draft_mut() = words.to_owned();
                     open.refused = None;
                 }

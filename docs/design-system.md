@@ -3714,10 +3714,13 @@ separate tiles.
 
 One enum holds the page's mode (`screen::Mode`), and one function makes each move between its states.
 Every act on `DM screen.json` holds its target first (a tile, a grid, or the whole screen, as it is in the
-file) and is written by one commit, which checks that the target is still as held; so an act never writes
-over a change it did not see.
+file) and is written by one commit, which checks that the target is still as held, as the file said it (a
+hand edit that the lenient load repairs to the same place is still a change); so an act never writes over
+a change it did not see.
 
-- **Play.** Tiles act. Nothing can move, resize or remove a tile.
+- **Play.** Tiles act. Nothing can move, resize or remove a tile. A tile's control acts only while the
+  page plays its grid at the press (`tile::on`): a control the last frame painted before Arrange began, or
+  before another grid showed, does nothing.
 - **Arrange.** `Arrange` in the band turns it on, and `Done` (primary, Enter, Escape) ends it; Enter is
   `Done` while the keyboard is on a tile itself or on no control (a focused `Remove` or the row height's
   field takes its own Enter). No tile acts. In Arrange a tile shows a stand-in in place of its content: its
@@ -3731,13 +3734,18 @@ over a change it did not see.
   rows that fill the room, whichever is more; only the rows in view are painted.
   A small form opened in Arrange (a tile's settings, `Rename`) is Arrange's: when Arrange ends (`Done`, a
   room that turns stacked, the session no longer played), it closes and its words go, with no write.
+  While `DM screen.json` cannot be read, Arrange waits (`Mode::Waiting`): the page shows the file's fault,
+  and the form open is kept with its words, not drawn, and nothing writes it; when the file reads again,
+  Arrange comes back with the form as it was. A room is stacked or not as the panels are at each press and
+  key, by the width the grid lays out in, not as the last frame drew them.
   - **Move.** A drag on a tile moves it. An outline at whole cells follows the pointer, drawn as the tile's
     frame is and holding the tile's title in `Label` at its text edge: in the accent colour where the tile
     can go, and in the warning colour where another tile is, with `Taken by “Party”` under the title in
     plain warning-colour `Small` (`Taken` when more than one tile is in the way). The tile being dragged is
     faded until the drag ends. A release
     over taken cells puts the tile back. Escape drops a drag with no write; so does a change of the grid
-    shown, a change of the tile from outside, a room that turns stacked, and the session no longer played.
+    shown, a change of the tile from outside, a room that turns stacked, a file that cannot be read, and
+    the session no longer played.
   - **Resize.** A 24 px handle at the tile's bottom right corner changes its spans; its grip is drawn
     12 px, muted, and in the text colour on hover. It stops at the tile kind's least span, at column 12, and
     at another tile: the outline (with the title, as for a move) shows the span the tile reaches, the tile is

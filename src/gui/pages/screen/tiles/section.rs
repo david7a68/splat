@@ -807,10 +807,14 @@ pub(super) fn view(
                     let (id, heading) = (room.key.clone(), section.clone());
                     Some(
                         kit::Link::new(at("add-heading"), "Add the heading")
-                            .on_click(cx.listener(move |root, _, window, cx| {
-                                open(root, &id, &heading, window, cx);
-                                cx.notify();
-                            }))
+                            .on_click(super::super::tile::on(
+                                &room.key,
+                                cx,
+                                move |root, _, window, cx| {
+                                    open(root, &id, &heading, window, cx);
+                                    cx.notify();
+                                },
+                            ))
                             .into_any_element(),
                     )
                 }
@@ -838,10 +842,14 @@ pub(super) fn view(
             let action = draft.then(|| {
                 let (id, heading) = (room.key.clone(), section.clone());
                 kit::Link::new(at("write-here"), "Write here")
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        open(root, &id, &heading, window, cx);
-                        cx.notify();
-                    }))
+                    .on_click(super::super::tile::on(
+                        &room.key,
+                        cx,
+                        move |root, _, window, cx| {
+                            open(root, &id, &heading, window, cx);
+                            cx.notify();
+                        },
+                    ))
                     .into_any_element()
             });
             View {
@@ -864,10 +872,14 @@ pub(super) fn view(
                 .start(range.start)
                 .end(range.end)
                 .jump_in(&scroll)
-                .on_note(cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
-                    root.app.lookup.open_note_link(note, Some(id), &root.ctx);
-                    cx.notify();
-                }));
+                .on_note(super::super::tile::on(
+                    &room.key,
+                    cx,
+                    move |root: &mut SplatRoot, note: &str, _, cx| {
+                        root.app.lookup.open_note_link(note, Some(id), &root.ctx);
+                        cx.notify();
+                    },
+                ));
             View {
                 actions: named(Some(name), window),
                 body: Body::Content(text.into_any_element()),
@@ -923,14 +935,18 @@ fn editing(
         .name(tile.kind.title().to_string())
         .scroll_in(&scroll)
         .marked_by_caller()
-        .on_note_link(cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
-            let from = match draft {
-                NoteDraft::World { id, .. } => Some(id),
-                NoteDraft::Session(_) => None,
-            };
-            root.app.lookup.open_note_link(note, from, &root.ctx);
-            cx.notify();
-        }))
+        .on_note_link(super::super::tile::on(
+            &room.key,
+            cx,
+            move |root: &mut SplatRoot, note: &str, _, cx| {
+                let from = match draft {
+                    NoteDraft::World { id, .. } => Some(id),
+                    NoteDraft::Session(_) => None,
+                };
+                root.app.lookup.open_note_link(note, from, &root.ctx);
+                cx.notify();
+            },
+        ))
         .on_edit(move |edit, base, _, cx| {
             on_edit
                 .update(cx, |root, cx| draft.edited(root, &edits, base, edit, cx))
@@ -1035,7 +1051,7 @@ fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoo
             words: "The note open on Sessions has words that are not saved yet.".into(),
             action: Some(
                 kit::Link::new(at("open-sessions"), "Open Sessions")
-                    .on_click(cx.listener(|root, _, _, cx| {
+                    .on_click(super::super::tile::on(id, cx, |root, _, _, cx| {
                         root.show_page(crate::Page::Sessions, cx);
                     }))
                     .into_any_element(),
@@ -1047,7 +1063,7 @@ fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoo
             let action = match choice {
                 Choice::Sessions if notes_panel_shown(root) => {
                     kit::Link::new(at("choose"), "Choose in Notes")
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(super::super::tile::on(id, cx, |root, _, _, cx| {
                             root.app.lookup.open = false;
                             root.app.sessions.notes_open = true;
                             cx.notify();
@@ -1055,14 +1071,14 @@ fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoo
                         .into_any_element()
                 }
                 Choice::Sessions => kit::Link::new(at("choose"), "Choose on Sessions")
-                    .on_click(cx.listener(|root, _, _, cx| {
+                    .on_click(super::super::tile::on(id, cx, |root, _, _, cx| {
                         root.show_page(crate::Page::Sessions, cx);
                     }))
                     .into_any_element(),
                 Choice::Lookup => {
                     let target = name.clone();
                     kit::Link::new(at("choose"), "Choose in Lookup")
-                        .on_click(cx.listener(move |root, _, _, cx| {
+                        .on_click(super::super::tile::on(id, cx, move |root, _, _, cx| {
                             root.app.lookup.open_note_link(&target, None, &root.ctx);
                             cx.notify();
                         }))
@@ -1306,14 +1322,6 @@ fn settings(root: &SplatRoot) -> Option<&Settings> {
     }
 }
 
-/// The section settings open in the page's dialog at this event, for a field to change.
-fn settings_mut<'r>(root: &'r mut SplatRoot, window: &Window) -> Option<&'r mut Settings> {
-    match super::super::settings::draft_mut(root, window)? {
-        super::Draft::Section(settings) => Some(settings),
-        super::Draft::QuickActions(_) => None,
-    }
-}
-
 /// The note `target` names, as a tile on it would show it ([`source`]), and its headings'
 /// words: the window's kept value while the target and the note's words are as they were read,
 /// else read once and kept.
@@ -1380,11 +1388,10 @@ pub(super) fn settings_form(
             ["This session", "A note"],
             usize::from(on == On::Note),
         )
-        .on_select(cx.listener(|root: &mut SplatRoot, at: &usize, window, cx| {
-            if let Some(settings) = settings_mut(root, window) {
+        .on_select(super::super::settings::on_draft(cx, |draft, at: &usize| {
+            if let super::Draft::Section(settings) = draft {
                 settings.on = if *at == 1 { On::Note } else { On::ThisSession };
             }
-            cx.notify();
         })),
     ));
     if on == On::Note {
@@ -1399,14 +1406,14 @@ pub(super) fn settings_form(
             kit::TextField::new("screen-section-note", path)
                 .name("Note")
                 .placeholder("Folder/Note.md")
-                .on_change(
-                    cx.listener(|root: &mut SplatRoot, words: &str, window, cx| {
-                        if let Some(settings) = settings_mut(root, window) {
+                .on_change(super::super::settings::on_draft(
+                    cx,
+                    |draft, words: &str| {
+                        if let super::Draft::Section(settings) = draft {
                             words.clone_into(&mut settings.path);
                         }
-                        cx.notify();
-                    }),
-                ),
+                    },
+                )),
         ));
     }
     // One field for the heading: typed, or chosen from the note's headings in its menu, which
@@ -1428,11 +1435,10 @@ pub(super) fn settings_form(
     for name in offered {
         let checked = name.trim().eq_ignore_ascii_case(heading.trim());
         choices = choices.item(kit::MenuItem::new(name.clone()).checked(checked).on_click(
-            cx.listener(move |root: &mut SplatRoot, _, window, cx| {
-                if let Some(settings) = settings_mut(root, window) {
+            super::super::settings::on_draft(cx, move |draft, _| {
+                if let super::Draft::Section(settings) = draft {
                     settings.heading.clone_from(&name);
                 }
-                cx.notify();
             }),
         ));
     }
@@ -1442,14 +1448,14 @@ pub(super) fn settings_form(
         None,
         kit::TextField::new("screen-section-heading", heading)
             .name("Heading")
-            .on_change(
-                cx.listener(|root: &mut SplatRoot, words: &str, window, cx| {
-                    if let Some(settings) = settings_mut(root, window) {
+            .on_change(super::super::settings::on_draft(
+                cx,
+                |draft, words: &str| {
+                    if let super::Draft::Section(settings) = draft {
                         words.clone_into(&mut settings.heading);
                     }
-                    cx.notify();
-                }),
-            )
+                },
+            ))
             .trailing(choices),
     ));
     Some(form.into_any_element())

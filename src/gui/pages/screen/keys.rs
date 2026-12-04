@@ -25,12 +25,12 @@ pub(crate) fn key_down(
     }
     // The mode as the page is at this key (`PageMode::at`), not as the last frame left it.
     let view = super::view(root);
-    let ground = super::ground_of(root, view.as_ref(), window);
+    let ground = super::ground_of(root, view.as_ref(), window, cx);
     let arranging = root
         .pages
         .screen
         .mode
-        .at(ground.as_ref(), &root.app.screen)
+        .at(&ground, &root.app.screen)
         .arranging();
     let Some(View::Grid(shown)) = view else {
         return;
@@ -85,7 +85,7 @@ pub(crate) fn notes_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if root.app.page != crate::Page::Screen || super::mode(root, window).arranging() {
+    if root.app.page != crate::Page::Screen || super::mode(root, window, cx).arranging() {
         return false;
     }
     let Some(View::Grid(shown)) = super::view(root) else {
