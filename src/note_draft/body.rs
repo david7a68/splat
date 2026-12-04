@@ -33,7 +33,7 @@
 //! A copy keeps the revision and the history.
 use crate::design::text_draft::TextDraft;
 use crate::note_editor::history::{
-    Applied, BodyRevision, Change, Edit, Place, Snapshot, Stepped, Versions,
+    Applied, BodyRevision, Edit, Place, Snapshot, Stepped, Versions,
 };
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -146,20 +146,20 @@ impl NoteBody {
     }
 
     /// The app's own write of the whole words, `after` the selection it leaves (bytes of the new
-    /// words; `None`: each view keeps its place against the change). `None`, and nothing
+    /// words; `None`: each view keeps its place against the changes). False, and nothing
     /// changes, when the words are the same.
     pub fn own_words(
         &mut self,
         words: impl Into<String>,
         after: Option<(Range<usize>, bool)>,
-    ) -> Option<Change> {
+    ) -> bool {
         let words = words.into();
         let versions = &mut self.versions;
-        let change = self.text.edit(|text| versions.own(text, &words, after));
-        if change.is_some() {
+        let changed = self.text.edit(|text| versions.own(text, &words, after));
+        if changed {
             self.wrote();
         }
-        change
+        changed
     }
 
     /// A write that ends the typing history (an act, its Undo, words from the file: `load`).
@@ -168,7 +168,7 @@ impl NoteBody {
         let result = write(&mut scratch);
         let words = scratch.into_string();
         let versions = &mut self.versions;
-        let _ = self.text.edit(|text| {
+        self.text.edit(|text| {
             if load {
                 versions.loaded(text, &words)
             } else {

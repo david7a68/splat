@@ -3475,6 +3475,38 @@ fn a_section_tile_is_a_window_with_two_edges() {
         shell.read(|root| root.app.sessions.notes_open),
         "Ctrl+J opens the Notes panel on a grid without a section tile"
     );
+    // Issue 988: the DM composes after `cut.` under the heading, with the Notes panel open on
+    // the same draft. One sync changes a line above it in the section and a line under the next
+    // heading, and leaves the composed sentence as it is: the tile keeps its editor, the
+    // composed letters are saved after `cut.`, and every other word of the note is the sync's.
+    shell.press("ctrl-pageup");
+    assert_eq!(grid_shown(&mut shell), "Notes");
+    load_session(&mut shell, SESSION_WORDS);
+    shell.update(|root, _, cx| {
+        root.app.sessions.notes_open = true;
+        cx.notify();
+    });
+    shell.settle();
+    let note = section_note(&mut shell, "happened");
+    let after = SESSION_WORDS.find("ropes were cut.").unwrap() + "ropes were cut.".len();
+    let handle = note.clone();
+    shell.update(move |_, window, cx| {
+        handle.set_caret(after, window, cx);
+        handle.focus(window, cx);
+        handle.compose("か", window, cx);
+    });
+    let synced = SESSION_WORDS
+        .replace("Wolves at the ford.", "Crows at the ford.")
+        .replace("- Who cut the ropes?", "- Who paid Hobb?");
+    load_session(&mut shell, &synced);
+    shell.update(move |_, window, cx| note.commit("楓", window, cx));
+    shell.update(|root, _, _| root.app.sessions.save_pending());
+    let file = fs::read_to_string(session_file(&mut shell)).unwrap();
+    let expected = synced.replace("ropes were cut.", "ropes were cut.楓");
+    assert!(
+        file.ends_with(&expected),
+        "the composed letters are saved in their sentence: {file:?}"
+    );
 }
 
 /// Two section tiles on one section and one on another, with the Notes panel: an edit in one
