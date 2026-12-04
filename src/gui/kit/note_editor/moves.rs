@@ -1760,7 +1760,9 @@ impl NoteState {
     fn task(&mut self, at: Stamped<NoteByte>, window: &mut Window, cx: &mut Context<Self>) {
         // The drawn words are the ones `Controls::task` found the box in, in the state the DM
         // saw: the box flips, at its byte carried into the words now.
-        let edit = self.note.dm(window, cx, |model, _, _| model.toggle_task(model.carry(&at)?));
+        let edit = self.note.dm(window, cx, |model, _, _| {
+            model.toggle_task(model.carry(&at)?)
+        });
         if let Some(edit) = edit {
             self.note.edited(edit);
         }

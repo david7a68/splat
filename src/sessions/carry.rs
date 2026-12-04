@@ -1133,9 +1133,14 @@ impl Mark {
     /// they hold every one: then Read shows the words with no embed or summary of its own.
     fn absent_from(words: &str) -> Option<Self> {
         const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
-        let held: std::collections::HashSet<char> =
-            words.chars().filter(|letter| PRIVATE.contains(letter)).collect();
-        PRIVATE.clone().find(|letter| !held.contains(letter)).map(Self)
+        let held: std::collections::HashSet<char> = words
+            .chars()
+            .filter(|letter| PRIVATE.contains(letter))
+            .collect();
+        PRIVATE
+            .clone()
+            .find(|letter| !held.contains(letter))
+            .map(Self)
     }
 
     /// The line that stands for the embed with this place in the list.
@@ -1436,22 +1441,22 @@ impl Sessions {
         };
         let marked = match mark {
             Some(mark) if !embeds.is_empty() => {
-            // The same blocks as `embeds` read: a line in a code block stays as it is.
-            found
-                .blocks(&body, 0..body.len())
-                .map(|block| {
-                    let embed = match block.kind {
-                        Kind::Words(line) => embeds
-                            .iter()
-                            .position(|embed| embed.line == line.trim_end()),
-                        Kind::Heading | Kind::Code { .. } => None,
-                    };
-                    match embed {
-                        Some(at) => mark.embed(at),
-                        None => body[block.lines].to_owned(),
-                    }
-                })
-                .collect()
+                // The same blocks as `embeds` read: a line in a code block stays as it is.
+                found
+                    .blocks(&body, 0..body.len())
+                    .map(|block| {
+                        let embed = match block.kind {
+                            Kind::Words(line) => embeds
+                                .iter()
+                                .position(|embed| embed.line == line.trim_end()),
+                            Kind::Heading | Kind::Code { .. } => None,
+                        };
+                        match embed {
+                            Some(at) => mark.embed(at),
+                            None => body[block.lines].to_owned(),
+                        }
+                    })
+                    .collect()
             }
             _ => body,
         };

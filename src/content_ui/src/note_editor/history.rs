@@ -76,7 +76,6 @@ impl Change {
         let reversed = selection.reversed() && covered.len() == range.len();
         Selection::of(covered, reversed)
     }
-
 }
 
 /// The changes a write of whole words made, from `old` to `new`, in order, each in the words the

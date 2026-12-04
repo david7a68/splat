@@ -229,7 +229,10 @@ fn a_view_behind_catches_up_by_changes() {
     let base = synced.at;
     synced.reset("reAd");
     synced.versions.edit(&mut synced.words, base, edit);
-    assert_eq!(synced.words, "reAdd", "the synced words, and the typed letter");
+    assert_eq!(
+        synced.words, "reAdd",
+        "the synced words, and the typed letter"
+    );
     // Further behind than the log: no way, so the words come whole.
     let old = doc.at;
     for _ in 0..=LOG {
@@ -305,10 +308,13 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     let at = doc.at;
     doc.own(&renamed, None);
     let changes = path(&doc.snapshot(), at, None).unwrap();
-    assert_eq!(changes.len(), 2, "one change for each renamed line: {changes:?}");
+    assert_eq!(
+        changes.len(),
+        2,
+        "one change for each renamed line: {changes:?}"
+    );
     assert!(
-        changes[0].0.at + changes[0].0.new < at_heading(&doc)
-            && changes[1].0.at > at_heading(&doc),
+        changes[0].0.at + changes[0].0.new < at_heading(&doc) && changes[1].0.at > at_heading(&doc),
         "neither change takes in the heading: {changes:?}"
     );
     assert_eq!(

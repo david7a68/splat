@@ -624,7 +624,9 @@ fn document(
             });
         })
         .on_task_press(move |act, window, cx| {
-            ticked.update(cx, |state, cx| state.input(moves::Input::Task(act), window, cx));
+            ticked.update(cx, |state, cx| {
+                state.input(moves::Input::Task(act), window, cx)
+            });
         });
     if let Some(entry) = entry {
         reader = reader.entry(entry);

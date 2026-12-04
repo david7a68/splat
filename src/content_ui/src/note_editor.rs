@@ -1305,7 +1305,8 @@ impl NoteModel {
             reported.is_some(),
             "a changed view comes with the range its input replaced: {replaced:?}"
         );
-        let (prefix, suffix) = reported.map_or((0, 0), |range| (range.start, old.len() - range.end));
+        let (prefix, suffix) =
+            reported.map_or((0, 0), |range| (range.start, old.len() - range.end));
         let at = seat.start.0 + prefix;
         let old_part = old[prefix..old.len() - suffix].to_owned();
         // A seat of no bytes at the place of a part with no line (`PartAt::Empty`): the words

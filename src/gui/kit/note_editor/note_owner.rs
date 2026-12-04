@@ -376,7 +376,9 @@ impl Note {
         let was = std::mem::replace(&mut self.typing, Typing::Plain(None));
         let (next, took) = match (was, step) {
             // A composition reports nothing until it ends: its start says what it replaced.
-            (Typing::Composing(began), TypingStep::Reported(_)) => (Typing::Composing(began), false),
+            (Typing::Composing(began), TypingStep::Reported(_)) => {
+                (Typing::Composing(began), false)
+            }
             (Typing::Plain(replaced), TypingStep::Reported(event)) => {
                 let replaced = event.edits().iter().fold(replaced, |replaced, (edit, _)| {
                     let (start, old_end, new_end) =
@@ -413,13 +415,19 @@ impl Note {
             }
             (Typing::Plain(replaced), TypingStep::Notified) => {
                 let (text, _) = self.view_of(cx);
-                let changed = self.model.view().is_some_and(|view| view.text != text.as_ref());
+                let changed = self
+                    .model
+                    .view()
+                    .is_some_and(|view| view.text != text.as_ref());
                 // A change waits for its report, which comes next.
                 let ready = !changed || replaced.is_some();
                 (Typing::Plain(replaced), ready)
             }
             (Typing::Plain(replaced), TypingStep::Take) => {
-                self.take_text(replaced.map(|replaced| replaced.start..replaced.old_end), cx);
+                self.take_text(
+                    replaced.map(|replaced| replaced.start..replaced.old_end),
+                    cx,
+                );
                 (Typing::Plain(None), true)
             }
         };
@@ -433,7 +441,10 @@ impl Note {
     fn began(&self, marked: Range<usize>, cx: &mut Context<NoteState>) -> Stamped<Range<usize>> {
         let (text, _) = self.view_of(cx);
         let old = self.model.view().map_or("", |view| view.text);
-        let (start, end) = (byte_of_unit(&text, marked.start), byte_of_unit(&text, marked.end));
+        let (start, end) = (
+            byte_of_unit(&text, marked.start),
+            byte_of_unit(&text, marked.end),
+        );
         let after = text.len() - end;
         let range = (after <= old.len()
             && start <= old.len() - after

@@ -148,7 +148,11 @@ impl NoteBody {
     /// The app's own write of the whole words, `after` the selection it leaves (bytes of the new
     /// words; `None`: each view keeps its place against the changes). False, and nothing
     /// changes, when the words are the same.
-    pub fn own_words(&mut self, words: impl Into<String>, after: Option<(Range<usize>, bool)>) -> bool {
+    pub fn own_words(
+        &mut self,
+        words: impl Into<String>,
+        after: Option<(Range<usize>, bool)>,
+    ) -> bool {
         let words = words.into();
         let versions = &mut self.versions;
         let changed = self.text.edit(|text| versions.own(text, &words, after));

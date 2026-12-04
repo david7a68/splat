@@ -1401,10 +1401,7 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        if draft
-            .body
-            .own_words(words, Some((caret..caret, false)))
-        {
+        if draft.body.own_words(words, Some((caret..caret, false))) {
             draft.edited();
             if let Some(session) = self.selected {
                 self.mentions
@@ -1491,10 +1488,7 @@ impl Sessions {
             .char_indices()
             .nth(caret)
             .map_or(words.len(), |(byte, _)| byte);
-        if draft
-            .body
-            .own_words(words, Some((byte..byte, false)))
-        {
+        if draft.body.own_words(words, Some((byte..byte, false))) {
             draft.edited();
         }
         Some(byte)
@@ -1537,10 +1531,7 @@ impl Sessions {
         let mut text = words.to_owned();
         text.insert_str(at, &added);
         let caret = at + added.len();
-        if draft
-            .body
-            .own_words(text, Some((caret..caret, false)))
-        {
+        if draft.body.own_words(text, Some((caret..caret, false))) {
             draft.edited();
             if let Some(session) = self.selected {
                 self.mentions
