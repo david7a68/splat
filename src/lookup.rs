@@ -2799,6 +2799,13 @@ mod tests {
                 },
             ]
         };
+        // A found note is named by where it lives, never by its place among the results: the
+        // notes are read again in another order below.
+        let tonight = WrittenIn::Session(Uuid::from_u128(1));
+        let note_on_screen = |lookup: &Lookup| match lookup.on_screen() {
+            OnScreen::Written(at) => Some(lookup.written[at].place.clone()),
+            _ => None,
+        };
         lookup.set_written(notes());
         lookup.navigate(3);
         lookup.navigate(4);
@@ -2811,8 +2818,8 @@ mod tests {
         );
         lookup.step(Step::Forward);
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Written(0),
+            note_on_screen(&lookup),
+            Some(tonight.clone()),
             "Forward returns to the found note"
         );
         // The notes are read again in another order: the trail finds its note by identity.
@@ -2822,16 +2829,16 @@ mod tests {
         lookup.set_written(reordered);
         lookup.step(Step::Back);
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Written(1),
+            note_on_screen(&lookup),
+            Some(tonight.clone()),
             "the same note, by identity"
         );
         // Lookup moves between its tile and the side panel and reads the notes again: the note
         // on screen stays on screen, by where it lives (C4 of the step-3 review).
         lookup.set_written(notes());
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Written(0),
+            note_on_screen(&lookup),
+            Some(tonight.clone()),
             "the note read stays open when the notes are read again"
         );
 
@@ -2845,8 +2852,8 @@ mod tests {
         assert_eq!(lookup.on_screen(), OnScreen::Generated);
         lookup.step(Step::Back);
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Written(1),
+            note_on_screen(&lookup),
+            Some(tonight.clone()),
             "Back from the card returns to the found note"
         );
         lookup.step(Step::Forward);
