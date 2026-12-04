@@ -171,12 +171,7 @@ impl Source {
         let body = body_of(&text);
         let mut played: BTreeMap<String, usize> = BTreeMap::new();
         // A fight whose run is still unfinished (paused) is still to come; it keeps `Resume`.
-        let paused = |run: Uuid| {
-            plan.saved_runs.iter().any(|saved| {
-                saved.id == Some(run)
-                    && saved.standing == crate::encounter_run::Standing::Unfinished
-            })
-        };
+        let paused = |run: Uuid| plan.saved_runs.unfinished_with_id(run).is_some();
         for event in &book.events {
             if event.is_in(Some(note.id)) && event.run.is_some_and(|run| !paused(run)) {
                 *played.entry(event.title.to_lowercase()).or_default() += 1;
@@ -1507,6 +1502,7 @@ mod tests {
 
     fn fight(name: &str) -> PlanFight {
         PlanFight {
+            unsourced: None,
             saved: None,
             id: uuid::Uuid::nil(),
             name: name.into(),
@@ -1575,8 +1571,10 @@ mod tests {
                 crate::design::memo::Revised::new(()).revision();
         }
         let still = STILL.with(|still| *still);
+        let saved_runs = &crate::saved_runs::SavedRuns::new(saved_runs.to_vec());
         let plan = Plan {
             fights,
+            fight_of_run: &crate::encounters::fight_of_run(fights),
             saved_runs,
             saved_runs_revision: still,
             fights_revision: still,

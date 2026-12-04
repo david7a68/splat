@@ -344,7 +344,7 @@ pub struct TimelinePage {
     pub open_run: Option<Uuid>,
     /// Saved runs from the same campaign snapshot used by the Session plan, and the revision of
     /// their facts (`Encounters::saved_runs_revision`): `set_saved_runs`.
-    pub saved_runs: Vec<crate::encounter_run::SavedRunInfo>,
+    pub saved_runs: crate::saved_runs::SavedRuns,
     pub saved_runs_revision: Option<design::memo::Revision>,
     /// The DM followed an open fight's status back to the run.
     pub wants_back_to_run: bool,
@@ -691,7 +691,7 @@ impl TimelinePage {
     pub fn set_saved_runs(
         &mut self,
         revision: design::memo::Revision,
-        runs: impl FnOnce() -> Vec<crate::encounter_run::SavedRunInfo>,
+        runs: impl FnOnce() -> crate::saved_runs::SavedRuns,
     ) {
         if self.saved_runs_revision != Some(revision) {
             self.saved_runs = runs();

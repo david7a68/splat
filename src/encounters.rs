@@ -345,6 +345,7 @@ mod run_settings_view;
 mod runs;
 #[cfg(any(test, feature = "test-support"))]
 pub use runs::rows_walked;
+pub use splat_session_records::saved_runs::SavedRuns;
 // The one member-fault form and its row, for Arrivals in the run (Contract B, R).
 use groups::GroupDraft;
 pub(crate) use groups::{
@@ -2762,7 +2763,7 @@ impl Snapshot {
         self.runs_unread = None;
         self.runs_read.revise(|_| crate::design::memo::Changed::Yes);
         match read {
-            Ok(runs) => self.runs = runs::Rows::read(runs),
+            Ok(runs) => self.runs = runs::Rows::new(runs),
             Err(error) => {
                 self.runs = runs::Rows::default();
                 if missing {
@@ -3168,6 +3169,9 @@ impl Default for RunFactsRevised {
 pub struct PlanKept {
     pub fights: Arc<[PlanFight]>,
     pub groups: Arc<[Arc<crate::encounter_run::RunGroup>]>,
+    /// Each fight by its saved run's id, as its position in `fights` (the first fight with it):
+    /// a played event's row looks its fight up (issue #1041).
+    pub fight_of_run: Arc<std::collections::HashMap<Uuid, usize>>,
 }
 
 /// The token that makes a run the window's open run (`Run::hold_file`). Its field is private, so
@@ -3740,10 +3744,10 @@ impl Encounters {
             .map(|d| d.name.clone())
             .or_else(|| self.group_draft.as_ref().map(GroupDraft::name))
     }
-    /// The saved runs used by the Session plan and Timeline.
-    pub fn saved_runs(&self) -> Vec<crate::encounter_run::SavedRunInfo> {
-        let runs = self.runs_now();
-        runs.beside().chain(runs.open()).cloned().collect()
+    /// The saved runs as they stand, with their index, for the Session plan and the Timeline:
+    /// each holds it until the saved runs change, and looks runs up in it (issue #1041).
+    pub fn saved_runs(&self) -> splat_session_records::saved_runs::SavedRuns {
+        self.runs_now().as_they_stand()
     }
 
     /// Every encounter the campaign has, for a session's plan.
@@ -3788,9 +3792,12 @@ impl Encounters {
         let revision = (self.plan_fights_revision(), self.saved_runs_revision());
         if self.plan_kept.get(revision).is_none() {
             self.plan_kept_builds += 1;
+            let fights = self.plan_fights();
+            let fight_of_run = splat_session_records::encounters::fight_of_run(&fights);
             let built = PlanKept {
-                fights: self.plan_fights().into(),
+                fights: fights.into(),
                 groups: self.plan_groups().into(),
+                fight_of_run: fight_of_run.into(),
             };
             let _ = self.plan_kept.get_or(revision, || built);
         }
@@ -3802,12 +3809,13 @@ impl Encounters {
 
     pub fn plan_fights(&self) -> Vec<PlanFight> {
         let runs = self.runs_now();
-        self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
+        let mut fights: Vec<PlanFight> = self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
                 .templates
                 .iter()
                 .map(|template| PlanFight {
                     saved: runs.unfinished_of(template.id).cloned(),
+                    unsourced: None,
                     id: template.id,
                     name: template.name.clone(),
                     path: template.path.clone(),
@@ -3827,6 +3835,7 @@ impl Encounters {
                         .claimed(&["encounter"])
                         .map(|duplicate| PlanFight {
                             saved: None,
+                            unsourced: None,
                             id: duplicate.entry.id,
                             name: duplicate.entry.name.clone(),
                             path: duplicate.entry.path.clone(),
@@ -3836,7 +3845,9 @@ impl Encounters {
                         }),
                 )
                 .collect()
-        })
+        });
+        splat_session_records::encounters::resolve_unsourced(&mut fights, &runs);
+        fights
     }
     /// The folder that holds this campaign's saved runs.
     pub fn run_directory(&self, active: &Campaign) -> Option<std::path::PathBuf> {
@@ -4325,24 +4336,26 @@ impl Encounters {
         let wanted = roster(&draft.setup);
         let base = format!("Fight with {}", fight.name);
         let mut existing = None;
+        // The names taken, and each one's runs, looked up: one pass of the templates for the
+        // press, none of the runs (issue #1041).
+        let mut taken = std::collections::HashMap::new();
+        for template in &snapshot.templates {
+            taken
+                .entry(template.name.to_ascii_lowercase())
+                .or_insert(template);
+        }
+        let runs = self.runs_now();
         for number in 1.. {
             let name = if number == 1 {
                 base.clone()
             } else {
                 format!("{base} {number}")
             };
-            let Some(template) = snapshot
-                .templates
-                .iter()
-                .find(|template| template.name.eq_ignore_ascii_case(&name))
-            else {
+            let Some(template) = taken.get(&name.to_ascii_lowercase()) else {
                 draft.name = name;
                 break;
             };
-            let run = self.runs_now().all().any(|run| {
-                run.source == Some(template.id)
-                    || (run.source.is_none() && run.encounter.eq_ignore_ascii_case(&template.name))
-            });
+            let run = runs.any_of(template.id, &template.name);
             if !run
                 && Draft::open(&active.path, &template.path)
                     .is_ok_and(|other| roster(&other.setup) == wanted)
@@ -6308,7 +6321,7 @@ mod tests {
         fn standing(&self, id: Uuid) -> Option<crate::encounter_run::Standing> {
             self.page
                 .saved_runs()
-                .into_iter()
+                .iter()
                 .find(|run| run.id == Some(id))
                 .map(|run| run.standing)
         }
@@ -6699,7 +6712,7 @@ mod tests {
         let at_path: Vec<_> = held
             .page
             .saved_runs()
-            .into_iter()
+            .iter()
             .filter(|run| run.path == path)
             .map(|run| run.id)
             .collect();
@@ -8770,6 +8783,45 @@ mod tests {
         let path = run.path().unwrap().to_path_buf();
         editor.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
         assert_eq!(editor.paused_run().unwrap().path, path);
+        // Issue #1041: the editor's head (`editor_frame`, each draw) finds the draft's run by its
+        // encounter, and by name only among saves that name no encounter: 50 paused runs of
+        // this encounter (Start another) and one ended run of no encounter under its name are
+        // never visited for the name.
+        let (id, name) = {
+            let draft = editor.draft.as_ref().unwrap();
+            (draft.id, draft.saved_name.clone())
+        };
+        let paused = |n: usize, source, standing| crate::encounter_run::SavedRunInfo {
+            path: format!("copy-{n}.json").into(),
+            id: Some(Uuid::new_v4()),
+            source,
+            encounter: name.clone(),
+            label: "Round 2 · Paused".into(),
+            standing,
+            setup: false,
+            saved_at: None,
+            unsent: vec![],
+            seen: None,
+        };
+        let mut copies: Vec<_> = (0..50)
+            .map(|n| paused(n, Some(id), crate::encounter_run::Standing::Unfinished))
+            .collect();
+        copies.push(paused(50, None, crate::encounter_run::Standing::Ended));
+        let first = copies[0].path.clone();
+        let read = editor.snapshot.take();
+        editor.snapshot = Some(Snapshot {
+            runs: runs::Rows::new(copies),
+            ..Snapshot::load(&campaign, &[]).unwrap()
+        });
+        let before = rows_walked();
+        let found = editor.unfinished_run().map(|run| run.path);
+        let walked = rows_walked() - before;
+        assert_eq!(found, Some(first), "the newest run of this encounter");
+        assert!(
+            walked <= 1,
+            "the editor's head walks one run row, not every run of its name: {walked}"
+        );
+        editor.snapshot = read;
         let _ = editor
             .draft
             .as_mut()
