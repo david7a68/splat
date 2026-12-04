@@ -1528,7 +1528,7 @@ impl Splat {
     /// back (an edit in another app, a sync): Lookup's index and the open session note.
     pub fn check_files(&mut self) {
         self.lookup.check_files();
-        self.sessions.check_disk_now();
+        self.sessions.check_files();
     }
 
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
