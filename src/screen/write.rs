@@ -105,7 +105,27 @@ pub(super) enum Said {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileRefusal {
     key: super::TileKey,
-    words: FreeWords,
+    said: TileAnswer,
+}
+
+/// What a tile's refusal says: a typed `Refusal` (the thing, the cause and a next step), or the
+/// words of a source that has no typed cause yet ([`FreeWords`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TileAnswer {
+    Typed(crate::design::results::Refusal),
+    Free(FreeWords),
+}
+
+impl From<crate::design::results::Refusal> for TileAnswer {
+    fn from(refusal: crate::design::results::Refusal) -> Self {
+        Self::Typed(refusal)
+    }
+}
+
+impl From<FreeWords> for TileAnswer {
+    fn from(words: FreeWords) -> Self {
+        Self::Free(words)
+    }
 }
 
 /// The words of a tile's refused act whose owner has no typed cause for it yet (a plan's
@@ -113,7 +133,7 @@ pub struct TileRefusal {
 /// [`FreeWords::of`] makes one, at the place the words come from, so each such source is one
 /// call that `design::results::STAGED` counts: a new source fails that count, and the count
 /// shrinks as a source gets a typed `Refusal`. A plain string never reaches
-/// [`DmScreen::refused`].
+/// [`DmScreen::refused`]: it takes a typed `Refusal` or these words ([`TileAnswer`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FreeWords(String);
 
@@ -124,15 +144,23 @@ impl FreeWords {
     }
 }
 
-/// A refusal's words, as a fault of the act.
-struct RefusalFault<'a>(&'a str);
+/// A refusal's words, as a fault of the act: a typed one in the tone of its diagnosis.
+struct RefusalFault<'a>(&'a TileAnswer);
 
 impl crate::design::outcome::Fault for RefusalFault<'_> {
     fn severity(&self) -> Severity {
-        Severity::NeedsFixing
+        match self.0 {
+            TileAnswer::Typed(refusal) if refusal.tone() == crate::design::Tone::Error => {
+                Severity::CannotRead
+            }
+            TileAnswer::Typed(_) | TileAnswer::Free(_) => Severity::NeedsFixing,
+        }
     }
     fn cause(&self) -> Sentence {
-        crate::timeline::page::as_sentence(self.0)
+        match self.0 {
+            TileAnswer::Typed(refusal) => refusal.words(),
+            TileAnswer::Free(words) => crate::timeline::page::as_sentence(&words.0),
+        }
     }
 }
 
@@ -332,12 +360,12 @@ impl DmScreen {
         self.take(Some(after));
     }
 
-    /// The owner's refusal of the act pressed in tile `key`, in its words: said in that tile's
-    /// footer, and in no other, until it ends (`end_refusal`).
-    pub fn refused(&mut self, key: &super::TileKey, words: FreeWords) {
+    /// The owner's refusal of the act pressed in tile `key`, typed or in its words: said in
+    /// that tile's footer, and in no other, until it ends (`end_refusal`).
+    pub fn refused(&mut self, key: &super::TileKey, said: impl Into<TileAnswer>) {
         self.refusal = Some(TileRefusal {
             key: key.clone(),
-            words,
+            said: said.into(),
         });
     }
 
@@ -456,7 +484,7 @@ impl DmScreen {
             && refusal.key.tile() == tile
             && drawn(grid, tile)
         {
-            messages.outcome(FaultMessage::new(&RefusalFault(&refusal.words.0)));
+            messages.outcome(FaultMessage::new(&RefusalFault(&refusal.said)));
         }
     }
 }

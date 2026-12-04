@@ -627,6 +627,17 @@ impl Run {
                 )),
             );
         }
+        // #1020: a refused Undo of a step says what was not undone, why and the next step,
+        // until its attempt ends. A changed file also stops saving, so it stands beside that
+        // fault, whose choices are its next step.
+        if let Some(refusal) = &self.undo_refused {
+            messages.outcome(
+                FaultMessage::new(&RunFault::Refused(refusal.clone())).choice(Choice::new(
+                    MessageChoice::Dismiss(Lost::Nothing),
+                    RunPress::DismissRefusal,
+                )),
+            );
+        }
         // Said once: the Log keeps the line, and the next save leaves the steps out.
         if !disk && self.undo_unread {
             messages.outcome(FaultMessage::new(&RunFault::UndoUnread).choice(Choice::new(
@@ -683,19 +694,14 @@ impl Run {
                     return;
                 };
                 // Review of PR 338: the stack's Undo takes back the newest step only, so the
-                // press of an older step's line (the body added a step in the same frame) is
-                // refused, and its line stays. Only the newest step's line is undone.
+                // press of an older step's line (the body added a step in the same frame) does
+                // nothing, and its line stays. The newest step's line goes by the run's one
+                // Undo, which ends it once the step is gone (#1020).
                 let newest = self.history_steps.last().copied();
                 if self
                     .step_results
-                    .undo_by(ticket, |result| {
-                        if Some(result.owner.step) == newest {
-                            Ok(())
-                        } else {
-                            Err(())
-                        }
-                    })
-                    .is_ok()
+                    .get_by(&ticket)
+                    .is_some_and(|result| Some(result.value().owner.step) == newest)
                 {
                     self.undo();
                 }

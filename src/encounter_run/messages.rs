@@ -31,6 +31,7 @@ impl Run {
             }
             RunPress::DismissRefusal => {
                 self.unend_refused = None;
+                self.undo_refused = None;
                 None
             }
             RunPress::ToPackages => {

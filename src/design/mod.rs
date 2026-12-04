@@ -9,6 +9,7 @@ pub mod layout;
 pub mod memo;
 pub mod outcome;
 pub mod reader;
+pub mod resolved;
 pub mod results;
 pub mod save_row;
 pub mod status;
