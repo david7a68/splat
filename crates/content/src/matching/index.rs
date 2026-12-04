@@ -20,8 +20,8 @@
 use super::{Typed, typos_allowed, words};
 use std::collections::HashMap;
 
-/// See the module's words.
-#[derive(Default)]
+/// See the module's words. The one way to make one is [`WordIndex::new`]: an empty index is
+/// the index of no documents (`Default`), with the same parts as any other.
 pub struct WordIndex {
     /// How many documents the index was made for.
     len: usize,
@@ -37,6 +37,15 @@ pub struct WordIndex {
     suffixes: Vec<(u32, u32)>,
     /// The documents that have each character that is not a letter or a digit.
     marks: HashMap<char, Box<[u32]>>,
+    /// The letters of the longest word: a typed word longer than it by more than the typo limit
+    /// is within the limit of no word.
+    longest: usize,
+}
+
+impl Default for WordIndex {
+    fn default() -> Self {
+        Self::new(0, |_, _| {})
+    }
 }
 
 impl WordIndex {
@@ -92,7 +101,13 @@ impl WordIndex {
             .map(|(word, docs)| (word, docs.into_boxed_slice()))
             .unzip();
         suffixes.sort_unstable_by(|a, b| suffix(&words, *a).cmp(suffix(&words, *b)));
+        let longest = words
+            .iter()
+            .map(|word| word.chars().count())
+            .max()
+            .unwrap_or(0);
         Self {
+            longest,
             len,
             words,
             docs,
@@ -211,12 +226,18 @@ impl WordIndex {
     /// Every word within `limit` changes of `typed` (`within(word, typed, limit)`), by one walk
     /// of the sorted words: words that share a start share the rows of the edit table for it,
     /// and once a start is more than `limit` changes from every start of `typed`, every word
-    /// with that start is passed over.
+    /// with that start is passed over. A row holds only the cells within `limit` of its
+    /// diagonal ([`Band`]): any other cell is more than `limit` changes, so the walk's memory is
+    /// O(word length × limit) whatever the words' length.
     fn typo_words(&self, typed: &str, limit: usize, found: &mut Vec<u32>) {
+        assert!(limit <= MOST_TYPOS, "a typo limit is at most {MOST_TYPOS}");
         let typed: Vec<char> = typed.chars().collect();
-        // `rows[d]`: the edit row for the first `d` letters of the word (row 0 is 0, 1, 2, …),
-        // and `letters`: those letters.
-        let mut rows: Vec<Vec<usize>> = vec![(0..=typed.len()).collect()];
+        if typed.len() > self.longest + limit {
+            return;
+        }
+        // `rows[d]`: the band of the edit row for the first `d` letters of the word, and
+        // `letters`: those letters.
+        let mut rows: Vec<Band> = vec![Band::first(typed.len(), limit)];
         let mut letters: Vec<char> = Vec::new();
         let mut at = 0;
         while at < self.words.len() {
@@ -231,9 +252,11 @@ impl WordIndex {
             let mut too_far = None;
             for (byte, letter) in word.char_indices().skip(shared) {
                 letters.push(letter);
-                let row = next_row(&rows, &letters, &typed);
-                let least = row.iter().copied().min().unwrap_or(0);
+                let row = Band::next(&rows, &letters, &typed, limit);
+                let least = row.least();
                 rows.push(row);
+                #[cfg(test)]
+                ROWS_HELD.with(|most| most.set(most.get().max(rows.len())));
                 if least > limit {
                     too_far = Some(byte + letter.len_utf8());
                     break;
@@ -245,7 +268,8 @@ impl WordIndex {
                     at += self.words[at..].partition_point(|word| word.starts_with(start));
                 }
                 None => {
-                    if rows.last().is_some_and(|row| row[typed.len()] <= limit) {
+                    let last = rows.last().expect("row 0 at least");
+                    if last.at(letters.len(), typed.len(), limit) <= limit {
                         found.push(u32::try_from(at).expect("fewer than 2^32 words"));
                     }
                     at += 1;
@@ -260,22 +284,90 @@ fn suffix(words: &[Box<str>], (word, start): (u32, u32)) -> &str {
     &words[word as usize][start as usize..]
 }
 
-/// The edit row after the last of `letters`, from the rows before it, as `within` works it
-/// out: a change adds, removes or replaces one letter, or swaps two letters beside each other.
-fn next_row(rows: &[Vec<usize>], letters: &[char], typed: &[char]) -> Vec<usize> {
-    let i = letters.len();
-    let last = &rows[i - 1];
-    let mut row = vec![0; typed.len() + 1];
-    row[0] = i;
-    for j in 1..=typed.len() {
-        let cost = usize::from(letters[i - 1] != typed[j - 1]);
-        let mut value = (last[j] + 1).min(row[j - 1] + 1).min(last[j - 1] + cost);
-        if i > 1 && j > 1 && letters[i - 1] == typed[j - 2] && letters[i - 2] == typed[j - 1] {
-            value = value.min(rows[i - 2][j - 2] + 1);
+/// The most typos a typed word is allowed (`typos_allowed`).
+const MOST_TYPOS: usize = 2;
+
+/// The cells of one edit row within `limit` of its diagonal: cell `k` of row `i` is column
+/// `i + k - limit`. A cell outside the band, or outside the table, counts as `limit + 1`, more
+/// than any cell that matters; a value is kept no larger than that.
+#[derive(Clone, Copy)]
+struct Band([u8; 2 * MOST_TYPOS + 1]);
+
+// The longest edit rows a walk held on this thread, for a test of the walk's memory.
+#[cfg(test)]
+thread_local! {
+    static ROWS_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Band {
+    const FAR: u8 = u8::MAX;
+
+    /// Row 0: column `j` costs `j`.
+    fn first(columns: usize, limit: usize) -> Self {
+        let mut cells = [Self::FAR; 2 * MOST_TYPOS + 1];
+        for (k, cell) in cells.iter_mut().enumerate().take(2 * limit + 1) {
+            if let Some(j) = k.checked_sub(limit).filter(|j| *j <= columns) {
+                *cell = Self::capped(j, limit);
+            }
         }
-        row[j] = value;
+        Self(cells)
     }
-    row
+
+    /// The row after the last of `letters`, from the rows before it, as `within` works it out:
+    /// a change adds, removes or replaces one letter, or swaps two letters beside each other.
+    fn next(rows: &[Band], letters: &[char], typed: &[char], limit: usize) -> Self {
+        let i = letters.len();
+        let last = &rows[i - 1];
+        let mut cells = [Self::FAR; 2 * MOST_TYPOS + 1];
+        let far = limit + 1;
+        for k in 0..=2 * limit {
+            let Some(j) = (i + k).checked_sub(limit).filter(|j| *j <= typed.len()) else {
+                continue;
+            };
+            if j == 0 {
+                cells[k] = Self::capped(i, limit);
+                continue;
+            }
+            // Row i - 1 holds column j at k + 1 and column j - 1 at k; this row holds j - 1 at
+            // k - 1. Row i - 2 holds column j - 2 at k.
+            let removed = if k < 2 * limit {
+                usize::from(last.0[k + 1])
+            } else {
+                far
+            };
+            let added = if k > 0 {
+                usize::from(cells[k - 1])
+            } else {
+                far
+            };
+            let cost = usize::from(letters[i - 1] != typed[j - 1]);
+            let mut value = (removed.min(far) + 1)
+                .min(added.min(far) + 1)
+                .min(usize::from(last.0[k]).min(far) + cost);
+            if i > 1 && j > 1 && letters[i - 1] == typed[j - 2] && letters[i - 2] == typed[j - 1] {
+                value = value.min(usize::from(rows[i - 2].0[k]).min(far) + 1);
+            }
+            cells[k] = Self::capped(value, limit);
+        }
+        Self(cells)
+    }
+
+    /// The least cell of the row.
+    fn least(&self) -> usize {
+        usize::from(self.0.iter().copied().min().unwrap_or(Self::FAR))
+    }
+
+    /// Row `i`'s cell of column `j`.
+    fn at(&self, i: usize, j: usize, limit: usize) -> usize {
+        (j + limit)
+            .checked_sub(i)
+            .filter(|k| *k <= 2 * limit)
+            .map_or(limit + 1, |k| usize::from(self.0[k]))
+    }
+
+    fn capped(value: usize, limit: usize) -> u8 {
+        u8::try_from(value.min(limit + 1)).expect("a limit of at most 2")
+    }
 }
 
 #[cfg(test)]
@@ -306,21 +398,66 @@ mod tests {
     #[test]
     fn the_walk_finds_exactly_the_words_within_the_limit() {
         let mut seed = Seed(7);
-        let texts: Vec<String> = (0..400)
+        let mut texts: Vec<String> = (0..400)
             .map(|_| (0..3).map(|_| seed.word()).collect::<Vec<_>>().join(" "))
             .collect();
+        // Long runs, as an encoded handout pasted in a note: a few long words, and some of
+        // them a change or two away from each other.
+        let long = |seed: &mut Seed, length: usize| -> String {
+            (0..length).map(|_| ['a', 'b', 'é'][seed.next(3)]).collect()
+        };
+        let mut longs: Vec<String> = [40, 300, 2_000]
+            .into_iter()
+            .map(|length| long(&mut seed, length))
+            .collect();
+        let changed = |seed: &mut Seed, word: &str| -> String {
+            let mut letters: Vec<char> = word.chars().collect();
+            match seed.next(3) {
+                0 => {
+                    letters.remove(seed.next(letters.len()));
+                }
+                1 => letters.insert(seed.next(letters.len()), 'o'),
+                _ => {
+                    let at = seed.next(letters.len() - 1);
+                    letters.swap(at, at + 1);
+                }
+            }
+            letters.into_iter().collect()
+        };
+        for at in 0..longs.len() {
+            let near = changed(&mut seed, &longs[at]);
+            longs.push(near);
+        }
+        texts.extend(longs.iter().cloned());
         let index = WordIndex::new(texts.len(), |doc, add| add(&texts[doc]));
-        for _ in 0..300 {
-            let typed = seed.word();
+        let mut typed_words: Vec<String> = (0..300).map(|_| seed.word()).collect();
+        for word in &longs {
+            let once = changed(&mut seed, word);
+            let twice = changed(&mut seed, &once);
+            typed_words.extend([word.clone(), once, twice]);
+        }
+        typed_words.push(long(&mut seed, 16_384));
+        for typed in typed_words {
             for limit in 1..=2 {
+                ROWS_HELD.with(|most| most.set(0));
                 let mut walked = Vec::new();
                 index.typo_words(&typed, limit, &mut walked);
                 let every: Vec<u32> = (0..index.words.len() as u32)
                     .filter(|&at| within(&index.words[at as usize], &typed, limit))
                     .collect();
-                assert_eq!(walked, every, "{typed} within {limit}");
+                let short: String = typed.chars().take(12).collect();
+                assert_eq!(walked, every, "{short}… within {limit}");
+                // A row is a band of 2 × limit + 1 cells, and a walk holds a row for each
+                // letter of a word start that is still within the limit: never more rows than
+                // the typed word's letters and the limit, whatever the words' length.
+                let rows = ROWS_HELD.with(std::cell::Cell::get);
+                assert!(
+                    rows <= typed.chars().count() + limit + 2,
+                    "{short}…: the walk held {rows} rows"
+                );
             }
         }
+        assert_eq!(std::mem::size_of::<Band>(), 2 * MOST_TYPOS + 1);
     }
 
     #[test]
