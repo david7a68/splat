@@ -940,6 +940,10 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 ///   cannot change (`design::results::Limit`: a tracker's `min`, every name rolled, the run rule
 ///   after the fight's encounter was deleted). Each production use is a reviewed raise of its
 ///   file's row; the part's own doc test and test hold the rest.
+/// - `screen.refused(`: a DM screen tile's refusal in its owner's free words
+///   (`DmScreen::refused`), not a typed `Refusal`. Its sources (the plan's blocked reason, the
+///   run's add and its Undo, the group editor's refusal, a start that did not happen) give words,
+///   not causes; each moves to a typed `Refusal` as its owner types its causes.
 #[cfg(test)]
 pub(crate) type Staged = (&'static str, &'static str, &'static [(&'static str, usize)]);
 
@@ -954,6 +958,14 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/sessions/plan.rs", 1),
             ("src/timeline/page.rs", 1),
             ("src/world.rs", 1),
+        ],
+    ),
+    (
+        "screen.refused(",
+        "Answer a tile's refused act with a typed `Refusal` (`design::results::refusal`): it names the thing, the cause and a next step. `DmScreen::refused` takes free words and only shrinks.",
+        &[
+            ("src/gui/pages/screen/tiles/encounters.rs", 2),
+            ("src/lib.rs", 1),
         ],
     ),
     (
