@@ -13,7 +13,7 @@
 //! and the run's players, the connection, the minute and the room (`Inputs`, compared as a
 //! value: the run's players are the creatures of one fight). A frame with no change measures
 //! nothing, and only the rows in view are built.
-use super::super::tile::{self, Body, Room, RowContent, RowId, View};
+use super::super::tile::{self, Body, Room, RowContent, RowList, RowParts, View};
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::pages::party::bar;
 use crate::gui::theme::{Density, S, Type, XS};
@@ -51,7 +51,7 @@ struct Inputs {
 struct Projection {
     glances: Vec<Glance>,
     /// Each row's identity: its player's id.
-    ids: Arc<[RowId]>,
+    rows: RowList,
     source: party_bar::Source,
     step: Step,
     /// The table's columns, for rows.
@@ -144,11 +144,11 @@ pub(super) fn view(
     } else {
         Density::Scan.row() * 3.0
     };
-    let ids = projection.ids.clone();
+    let list = projection.rows.clone();
     let body = tile::rows(
         root,
         room,
-        ids,
+        list,
         height,
         move |_, at, _, window, _| item(&projection, &name, wide, at, window),
         window,
@@ -219,7 +219,7 @@ fn project(
                 .expect("at least one step");
             Arc::new(Projection {
                 columns: Columns::of(&measured, step),
-                ids: glances.iter().map(|g| RowId::new(g.id.clone())).collect(),
+                rows: RowList::new(glances.iter().map(|g| (g.id.clone(), RowParts::default()))),
                 glances,
                 source,
                 step,

@@ -274,6 +274,19 @@ impl DmScreen {
         self.take(Some(after));
     }
 
+    /// A tile's own act, for a test of where its result shows: `bytes` written by the checked
+    /// write, and its result with Undo kept in `footer`.
+    #[cfg(test)]
+    pub(crate) fn test_tile_act(&mut self, footer: Footer, name: &str, bytes: Vec<u8>) {
+        let path = self.path().expect("a campaign is open");
+        let read = self.bytes.clone().expect("the file was read");
+        assert!(matches!(
+            write_checked(&path, read.clone(), Some(bytes.clone())),
+            Checked::Written
+        ));
+        self.wrote(path, footer, Told::of(Verb::Change, name), read, bytes);
+    }
+
     /// The Undo its line's press names, in this DM screen's file only (a campaign switch drops
     /// the store with the DM screen it belonged to): the file's bytes from before the act go
     /// back by the checked write, only while the file holds the bytes the act wrote.

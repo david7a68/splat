@@ -11,7 +11,7 @@
 //! **Cost.** The list, its rows' identities and the result's owner are worked out once for each
 //! trackers revision (`Kept`); a frame with no change works out nothing, and only the rows in
 //! view are built.
-use super::super::tile::{self, Aside, Body, Room, RowContent, RowId, View};
+use super::super::tile::{self, Aside, Body, Room, RowContent, RowList, RowParts, View};
 use crate::design::memo::{Memo, Revision};
 use crate::gui::theme::{S, Type, colors};
 use crate::gui::{SplatRoot, kit};
@@ -33,21 +33,28 @@ pub(crate) struct Kept {
     list: Memo<Revision, Arc<DueList>>,
 }
 
-/// The Due list as the tile shows it: its rows, each row's identity (its notice's reference),
-/// and whether the trackers' newest act is on a notice (then its result is in this tile).
+/// The Due list as the tile shows it: its rows, the contract's list of them (each by its
+/// notice's reference, with an act and a second act), and whether the trackers' newest act is on a notice (then its result is in this tile).
 pub(crate) struct DueList {
     rows: Vec<DueRow>,
-    ids: Arc<[RowId]>,
+    list: RowList,
     owns_newest: bool,
 }
 
-/// A notice's reference as a row's identity.
-fn row_id(notice: &NoticeRef) -> RowId {
-    RowId::new(match notice {
+/// A notice's reference as a row's key.
+fn row_key(notice: &NoticeRef) -> String {
+    match notice {
         NoticeRef::Value { change, at } => format!("value:{change}:{at}"),
         NoticeRef::Day { mark, day } => format!("day:{mark}:{day}"),
-    })
+    }
 }
+
+/// Each notice's row has `Done` as its act and `Dismiss` as its second act.
+const PARTS: RowParts = RowParts {
+    act: true,
+    link: false,
+    aside: true,
+};
 
 /// The Due list, from the tile's kept work while the trackers did not change.
 fn list(
@@ -66,7 +73,7 @@ fn list(
         .get_or(revision, || {
             let rows = crate::trackers::view::due_rows(trackers);
             Arc::new(DueList {
-                ids: rows.iter().map(|row| row_id(&row.notice.id)).collect(),
+                list: RowList::new(rows.iter().map(|row| (row_key(&row.notice.id), PARTS))),
                 rows,
                 owns_newest: trackers.newest_on() == Some(ActOn::Notice),
             })
@@ -108,11 +115,11 @@ pub(super) fn view(
             action: None,
         });
     }
-    let ids = list.ids.clone();
+    let rows = list.list.clone();
     View::body(tile::rows(
         root,
         room,
-        ids,
+        rows,
         row_height(),
         move |_, at, _, _, _| row(&list.rows, at),
         window,

@@ -3818,10 +3818,11 @@ over a change it did not see.
   The footer never takes the body's last row: it takes at most the room under the title line less one
   of the body's rows (a `Read` row, or one row of the tile's list at its height, with its second act's
   line in a narrow tile; `Pane::footer_room`), and a taller footer is cut at its end. A tile with no room
-  for one whole footer line beside that row shows no footer: its results show on their owner's own page
-  and in its taller tiles. In a short tile (less than three `Read` rows of footer room) the footer is its
-  first line only, on one line: the words cut with `…`, whole in
-  their hover and accessible name, and its Undo and choices after them (`kit::messages::one_line`). Every
+  for one whole footer line beside that row shows no footer: its lines show in the page's footer, with
+  their Undo, which works there. One function says which footer a tile draws (`tile::FooterShape`: all
+  its lines, its first line only, or none), and both the tile and the page's footer read it. In a short
+  tile (less than three `Read` rows of footer room) the footer is its first line only, on one line: the
+  words cut with `…`, whole in their hover and accessible name, and its Undo and choices after them (`kit::messages::one_line`). Every
   kind gets it from the contract.
 - **A wrong reference stops only its tile.** A note that is gone, a heading that is gone, an entry that no
   package gives, a quick action that is no longer in play: that tile says what is missing by name, at the
@@ -3834,28 +3835,35 @@ over a change it did not see.
   the keyboard; no key hint is drawn.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
-- **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper: a kind gives each row's
-  identity (`tile::RowId`: a value that names the row's item, a player's id, a notice's reference), content,
-  name and act, and the contract makes the row (its focus, its chosen look, its press). A row a kind builds
-  by hand is a review fault. Only the rows in view are built, and the chosen row is the row with the
-  keyboard. The keyboard goes with the row's identity, not its place: when rows before it come or go it
-  stays on its item, wherever it moved (its row comes into view), and when its item is gone the tile takes
-  it, also from a control in the row. A control in a row keeps the keyboard only while its row draws it (a
-  link that became plain words gives it to the tile): the contract decides this (`tile::part_drawn`), not
-  the kind. A frame where nothing changed does no work that grows with the rows, and a tile that gives no
-  rows lets their state go once. The
-  contract makes the focus of every control in a row (its act's button, its one link,
-  `RowControls::link`, and its second act) and names each element of the row by the row's identity, never
-  its place, so a hover, a tooltip or a press in progress stays with its item. A kind never makes a focus
-  handle for something in a row. A kind whose items can be equal puts the count of the equal items in their
-  identities: when a change leaves the item uncertain, its identity is new, the tile takes the keyboard and
-  Enter acts on nothing. Up and Down move the keyboard to the next
-  or the previous row and bring it into view; Enter and a press run that row's act. A row may show its act
-  as words, a quiet button inside its ring (a Due notice's `Done`). A row may have one second act
-  (`tile::Aside`): the contract draws it as a quiet button outside the row's ring, so each ring holds one
-  act, at the row's end, or under the row's words at their edge in a tile narrower than 320 px; Tab reaches
-  it, its press is its own, and it has a key while the row has the keyboard. A row's words start at the
-  tile's text edge: the row hangs its padding left of it. No tile keeps a chosen index of its own.
+- **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper. A kind declares its
+  rows before they are drawn, as one `tile::RowList` made from each item's key (a player's id, a notice's
+  reference) and the row's parts (`tile::RowParts`: its act as words, a link, a second act); it keeps the
+  list while what it shows does not change. The list makes each row's identity (`tile::RowId`): equal keys
+  get their place among their equals and their count, so no two rows share one, and when the count changes
+  all of them are new. No kind writes a count into a key. The kind gives each row's content, name and act
+  when it is drawn, and the contract makes the row (its focus, its chosen look, its press) and draws only
+  the parts the row declared. A row a kind builds by hand is a review fault. Only the rows in view are
+  built, and the chosen row is the row with the keyboard.
+  - **The keyboard goes with the item.** At a change of the list, before it is drawn
+    (`RowFocus::follow`), the keyboard stays on its part of its item wherever the item moved, and the
+    row comes into view. When the item is gone, or no longer has that part (a link that became plain
+    words), the tile takes it, and Up and Down go on in the tile; after a change that leaves an item
+    uncertain (one of two equal items went), Enter acts on nothing. When the kind gives no rows, the
+    rows' state goes once.
+  - **Controls in a row.** The contract makes the focus of every control in a row (its act's button, its
+    one link, `RowControls::link`, which takes the link's act, and its second act) and names each element
+    of the row by the row's identity, never its place, so a hover, a tooltip or a press in progress stays
+    with its item. A press on the link runs the link's act only, never the row's. A kind never makes a
+    focus handle for something in a row.
+  - **Look.** Up and Down move the keyboard to the next or the previous row and bring it into view; Enter
+    and a press run that row's act. A row may show its act as words, a quiet button inside its ring (a Due
+    notice's `Done`). A row may have one second act (`tile::Aside`): the contract draws it as a quiet
+    button outside the row's ring, so each ring holds one act, at the row's end, or under the row's words
+    at their edge in a tile narrower than 320 px; Tab reaches it, its press is its own, and it has a key
+    while the row has the keyboard. Every row of a tile has one height: in a narrow tile where any row has
+    a second act, every row keeps that act's line, so none draws over the next. A row's words start at the
+    tile's text edge: the row hangs its padding left of it. No tile keeps a chosen index of its own.
+  - **Cost.** A frame where nothing changed does no work that grows with the rows.
 - **Kept state.** A tile kind keeps no act state: a result, an Undo, a refusal or a draft belongs to its
   data's owner (the DM screen's file, a note's draft, the run, the trackers), and the tile's footer takes
   only lines that owner issued (a kept result of its store, or its typed answer; `tile::TileMessages`). The

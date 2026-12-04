@@ -89,14 +89,7 @@ fn row_ids(shell: &mut Shell, grid: &str, tile: &str) -> Vec<String> {
                     .iter()
                     .find(|(key, _)| key.grid().0 == grid && key.tile().0 == tile)
             })
-            .map(|(_, state)| {
-                state
-                    .row_focus
-                    .ids()
-                    .iter()
-                    .map(|id| id.words().to_owned())
-                    .collect()
-            })
+            .map(|(_, state)| state.row_focus.words())
             .unwrap_or_default()
     })
 }
@@ -1498,17 +1491,13 @@ fn section_tile_states() {
         shell.outside_change_of(
             "Gate Mechanics.md",
             format!("{words}\n## Lore\n\n{lore}").as_bytes(),
-        );
-        shell.wait_for_index();
-        assert!(
-            shell.read(|root| {
+            |root| {
                 root.app.lookup.index().is_some_and(|index| {
                     index
                         .at_path("Gate Mechanics.md")
                         .is_some_and(|at| index.items[at].entry.body.contains("Lore line 400"))
                 })
-            }),
-            "the index reads the long note"
+            },
         );
         // The grid, with the headings of the tiles `happened` and `plan`.
         let screen = |happened: &str, plan: &str| {
@@ -2393,6 +2382,15 @@ fn trackers_screen(name: &str, window: (f32, f32)) -> Shell {
     shell
 }
 
+/// An outside edit of the Tournament's house rule note, read through the app's own check of the
+/// files: it waits until the trackers' definitions are the note's new ones.
+fn tournament_changed(shell: &mut Shell, bytes: &[u8]) {
+    let before = shell.read(|root| format!("{:?}", root.app.trackers.rules.trackers));
+    shell.outside_change_of("Tournament.md", bytes, move |root| {
+        format!("{:?}", root.app.trackers.rules.trackers) != before
+    });
+}
+
 /// The tile `id`'s box on the grid `Table`.
 fn tile_box(shell: &mut Shell, id: &str) -> Bounds<Pixels> {
     shell
@@ -2440,9 +2438,10 @@ fn newest_change(shell: &mut Shell) -> Vec<(Option<String>, Option<i64>, Option<
     })
 }
 
-/// Whether the tile `id` itself holds the keyboard (not a row or a control in it).
+/// Whether tile `id` itself has the keyboard (not a row or a control in it).
 fn tile_has_keyboard(shell: &mut Shell, id: &str) -> bool {
-    shell.update(|root, window, _| {
+    let id = id.to_owned();
+    shell.update(move |root, window, _| {
         root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
             loaded
                 .tiles
@@ -2473,7 +2472,7 @@ fn the_due_tile_is_the_trackers_due_list() {
         let at = text.find(bell).expect("the first Bell") + bell.len();
         let mut proposes = text.clone();
         proposes.insert_str(at, ">       changes:\n>       - {tracker: favor, add: 1}\n");
-        shell.outside_change_of("Tournament.md", proposes.as_bytes());
+        tournament_changed(&mut shell, proposes.as_bytes());
         assert!(
             words_in(&mut shell, "due").contains(super::tiles::NOTHING_DUE),
             "nothing is due yet"
@@ -2858,7 +2857,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         // digits.
         let without = text.replace(">     - label: Cistern or Sands\n>       add: 20\n", "");
         assert_ne!(without, text);
-        shell.outside_change_of("Tournament.md", without.as_bytes());
+        tournament_changed(&mut shell, without.as_bytes());
         let missing = "Cistern or Sands (not in play)";
         assert!(
             shell.bounds("id:screen-quick-table-quick-1").is_none(),
@@ -2978,7 +2977,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         // Two actions with one label: an edit names `Cistern or Sands` (+20) `Enter room` too.
         // The tile's `Enter room` names both now: it says so, and presses neither.
         let twice = text.replace("label: Cistern or Sands", "label: Enter room");
-        shell.outside_change_of("Tournament.md", twice.as_bytes());
+        tournament_changed(&mut shell, twice.as_bytes());
         assert!(
             words_in(&mut shell, "quick")
                 .contains("Enter room (more than one action has this name)"),
@@ -3051,4 +3050,160 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "the digit is the note's"
         );
     }
+}
+
+/// The test tile's rows from now, drawn and settled.
+fn set_rows(shell: &mut Shell, rows: &[(&str, super::tile::RowParts)]) {
+    super::tiles::test_rows::set(rows);
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+}
+
+const ROWS_SCREEN: &str = r#"{
+  "version": 1,
+  "grids": [
+    { "id": "table", "name": "Table", "tiles": [
+      { "id": "narrow", "col": 0, "row": 0, "cols": 3, "rows": 4, "kind": "test-rows" },
+      { "id": "wide", "col": 3, "row": 0, "cols": 7, "rows": 4, "kind": "test-rows" },
+      { "id": "fight", "col": 10, "row": 0, "cols": 2, "rows": 1, "kind": "run" }
+    ] }
+  ]
+}"#;
+
+/// The rows contract through the renderer (`tile::rows`, with a test kind's rows): a press on a
+/// row's link runs only the link; the keyboard on a control that goes away, on an item that goes,
+/// and on a row when the rows go goes to the tile, and Down then moves in the tile; it follows its
+/// item when the order changes; of two equal items, when one goes the other is new, and Enter
+/// acts on nothing; a narrow tile's rows all keep the second act's line, so none draws over the
+/// next; a result for a tile that has no room for a footer line shows in the page's footer, and
+/// its Undo works there.
+#[test]
+fn rows_follow_their_items_in_a_tile() {
+    use super::tile::RowParts;
+    use super::tiles::test_rows::pressed;
+    let parts = |act: bool, link: bool, aside: bool| RowParts { act, link, aside };
+    let window = SIZES[0];
+    let mut shell = at(&sized("screen-rows", window), window);
+    playing(&mut shell);
+    super::tiles::test_rows::set(&[
+        ("a", parts(true, true, false)),
+        ("b", parts(false, true, true)),
+        ("c", parts(true, false, false)),
+    ]);
+    write_screen(&mut shell, ROWS_SCREEN);
+    let link_b = "id:screen-row-link-table-wide-b";
+    // A press on a row's link runs the link only.
+    shell.click("id:screen-row-link-table-wide-a");
+    assert_eq!(pressed(), ["link a"], "only the link's act");
+    // The keyboard on b's link; b's name stops being a link: the tile takes the keyboard, and
+    // Down moves in the tile.
+    shell.press("alt-2 down down tab");
+    assert!(
+        row_with_keyboard(&mut shell) == Some(1) && !tile_has_keyboard(&mut shell, "wide"),
+        "b's link has the keyboard"
+    );
+    assert!(shell.bounds(link_b).is_some());
+    set_rows(
+        &mut shell,
+        &[
+            ("a", parts(true, true, false)),
+            ("b", parts(false, false, true)),
+            ("c", parts(true, false, false)),
+        ],
+    );
+    assert!(shell.bounds(link_b).is_none(), "b's name is plain words");
+    assert!(
+        tile_has_keyboard(&mut shell, "wide"),
+        "the control went: the tile has the keyboard"
+    );
+    shell.press("down");
+    assert_eq!(
+        row_with_keyboard(&mut shell),
+        Some(0),
+        "Down moves in the tile"
+    );
+    // The order changes: the keyboard stays on its item, `a`, now the third row.
+    set_rows(
+        &mut shell,
+        &[
+            ("c", parts(true, false, false)),
+            ("b", parts(false, false, true)),
+            ("a", parts(true, true, false)),
+        ],
+    );
+    assert_eq!(row_with_keyboard(&mut shell), Some(2), "with its item");
+    shell.press("enter");
+    assert_eq!(pressed(), ["act a"], "Enter acts on its item");
+    // Its item goes: the tile takes the keyboard.
+    set_rows(
+        &mut shell,
+        &[
+            ("c", parts(true, false, false)),
+            ("b", parts(false, false, true)),
+        ],
+    );
+    assert!(tile_has_keyboard(&mut shell, "wide"), "the item went");
+    // The rows go while a row has the keyboard: the tile takes it, and their state goes.
+    shell.press("down");
+    assert_eq!(row_with_keyboard(&mut shell), Some(0));
+    set_rows(&mut shell, &[]);
+    assert!(tile_has_keyboard(&mut shell, "wide"), "the rows went");
+    assert!(row_ids(&mut shell, "table", "wide").is_empty());
+    // Two equal items, the keyboard on the second; the first goes: the one left is new.
+    let x = parts(true, false, false);
+    set_rows(&mut shell, &[("x", x), ("x", x)]);
+    assert_eq!(row_ids(&mut shell, "table", "wide"), ["x~1of2", "x~2of2"]);
+    shell.press("down down");
+    assert_eq!(row_with_keyboard(&mut shell), Some(1));
+    set_rows(&mut shell, &[("x", x)]);
+    assert!(
+        tile_has_keyboard(&mut shell, "wide"),
+        "which is left is not known"
+    );
+    shell.press("enter");
+    assert!(pressed().is_empty(), "Enter acts on nothing");
+    // A narrow tile whose first row has no second act: every row keeps that act's line.
+    set_rows(
+        &mut shell,
+        &[
+            ("a", parts(false, false, false)),
+            ("d", parts(false, false, true)),
+            ("e", parts(false, false, false)),
+        ],
+    );
+    let drop_d = shell
+        .bounds("id:screen-row-aside-table-narrow-d")
+        .expect("d's second act");
+    let e = row_press(&mut shell, "table", "narrow", 2);
+    let e = shell.bounds(&e).expect("row e");
+    assert!(
+        drop_d.bottom() <= e.top(),
+        "d's second act stays above the next row: {drop_d:?} {e:?}"
+    );
+    shell.capture(&format!("screen-rows__01-narrow__{}", dims(window)));
+    // A result of the fight tile, which has no room for a footer line: on the page's footer.
+    let renamed = ROWS_SCREEN.replace("\"Table\"", "\"Night\"");
+    shell.update(move |root, _, cx| {
+        let grid = root.app.screen.screen().unwrap().grids()[0].id.clone();
+        root.app.screen.test_tile_act(
+            crate::screen::Footer::Tile {
+                grid,
+                tile: crate::screen::TileId("fight".into()),
+            },
+            "Fight",
+            renamed.into_bytes(),
+        );
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(grid_shown(&mut shell), "Night");
+    let fight = tile_box(&mut shell, "fight");
+    let undo = crate::gui::kit::probe::find_all("Undo change to “Fight”")
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("its Undo on the page's footer: {}", painted(&mut shell)));
+    assert!(!fight.contains(&undo.center()), "not in the tile");
+    shell.capture(&format!("screen-rows__02-page-footer__{}", dims(window)));
+    shell.click_at(undo.center());
+    assert_eq!(grid_shown(&mut shell), "Table", "its Undo works there");
 }
