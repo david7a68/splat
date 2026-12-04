@@ -136,7 +136,7 @@ fn row(rows: &[DueRow], at: usize) -> RowContent {
             name: String::new(),
             hover: None,
             content: div().into_any_element(),
-            act: Rc::new(|_, _| {}),
+            act: Rc::new(|_, _, _| {}),
             act_words: None,
             aside: None,
         };
@@ -163,7 +163,7 @@ fn row(rows: &[DueRow], at: usize) -> RowContent {
         name: parts.done_name.clone(),
         hover: Some(parts.words.clone()),
         content: content.into_any_element(),
-        act: Rc::new(move |root, cx| {
+        act: Rc::new(move |root, _, cx| {
             root.app.trackers.press_done(&done, &ticks);
             cx.notify();
         }),
@@ -172,7 +172,7 @@ fn row(rows: &[DueRow], at: usize) -> RowContent {
             label: "Dismiss",
             name: format!("Dismiss: {}", parts.short),
             key: "delete",
-            act: Rc::new(move |root, cx| {
+            act: Rc::new(move |root, _, cx| {
                 root.app.trackers.press_dismiss(&dismissed);
                 cx.notify();
             }),

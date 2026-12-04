@@ -368,9 +368,7 @@ impl MenuItem {
                     .pl(S + if icon_slot { ICON_SLOT } else { px(0.0) })
                     .pr(S)
                     .pb(XS)
-                    .ty(Type::Small)
-                    .text_color(c.muted)
-                    .child(reason),
+                    .child(super::text::text(Type::Small, c.muted, reason)),
             );
         }
         // Tests: the checked value the mark and the accessible state are made from, by the

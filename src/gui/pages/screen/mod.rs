@@ -26,6 +26,7 @@ pub(crate) use tiles::session_editor;
 mod settings;
 mod tile;
 mod tiles;
+pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 
 #[cfg(test)]
 mod tests;
@@ -38,9 +39,6 @@ pub(crate) struct TileState {
     pub(crate) body: ScrollHandle,
     pub(crate) rows: UniformListScrollHandle,
     pub(crate) row_focus: tile::RowFocus,
-    /// The footer it drew in the last frame (`tile::FooterShape`), which the page's footer reads
-    /// to show the lines of a tile that draws none.
-    pub(crate) footer: tile::FooterShape,
     pub(crate) kind: tiles::Kept,
 }
 
@@ -134,9 +132,19 @@ impl State {
                 body: ScrollHandle::new(),
                 rows: UniformListScrollHandle::new(),
                 row_focus: tile::RowFocus::default(),
-                footer: tile::FooterShape::default(),
                 kind: tiles::Kept::default(),
             })
+    }
+
+    /// The Play view ends (Arrange starts): each tile's view state that lives only in Play.
+    fn end_play(&mut self) {
+        for tile in self
+            .loaded
+            .iter_mut()
+            .flat_map(|loaded| loaded.tiles.values_mut())
+        {
+            tile.kind.end_play();
+        }
     }
 
     /// The state of the tile `key` names, when it has shown.
@@ -207,14 +215,64 @@ pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &scree
         .show(campaign, grid, &mut root.pages.screen.mode, &app.screen);
 }
 
-/// The width the grid lays out in.
+/// The width the grid lays out in: the page less the scroll bar's lane, and the grid's gap
+/// before the lane, so the last column is as clear of the lane as of another column.
 fn room_width(root: &SplatRoot, window: &Window) -> Pixels {
-    root.page_width(window) - theme::SCROLL_BAR_WIDTH
+    root.page_width(window) - theme::SCROLL_BAR_WIDTH - L
 }
 
 /// Whether the grid shows as one column in a room `width` wide.
 pub(crate) fn stacked(width: Pixels) -> bool {
     f32::from(width) < screen::STACK_BELOW
+}
+
+/// The Undo a footer line's press names (the page's footer or a tile's): the bytes go back,
+/// and the screen shows again what the act's Undo names (a closed tab comes back shown).
+pub(super) fn undo(root: &mut SplatRoot, ticket: crate::design::results::Ticket) {
+    match root.app.screen.undo(ticket) {
+        screen::Undone::PutBack(screen::Shows::Tab { tile, pin }) => {
+            tiles::show_tab(root, &tile, pin);
+        }
+        screen::Undone::PutBack(screen::Shows::Nothing)
+        | screen::Undone::NothingPutBack
+        | screen::Undone::NotSaved
+        | screen::Undone::NotRead
+        | screen::Undone::Gone => {}
+    }
+}
+
+/// Escape for a tile on the grid drawn that holds the keyboard (an entry tile's open `+` search
+/// closes), before the shell's Escape closes another panel. True when a tile took it.
+pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
+    // A tile's own view, and so its search, is drawn only in Play.
+    if root.app.page != crate::Page::Screen || mode(root, window).arranging() {
+        return false;
+    }
+    let Some(View::Grid(shown)) = view(root) else {
+        return false;
+    };
+    shown
+        .tiles()
+        .into_iter()
+        .any(|(key, tile)| tiles::take_escape(root, &key, tile, window, cx))
+}
+
+/// What the page leaves Lookup now (`SplatRoot::place_lookup`): the grid drawn has the Lookup
+/// tile, in Play (Lookup is drawn there) or in Arrange (Lookup is drawn nowhere and its keys do
+/// nothing), else the side panel. It reads the page's one [`View`] and its mode at this event,
+/// so the draw, the side panel and every key that opens Lookup take one decision.
+pub(crate) fn lookup_host(root: &mut SplatRoot, window: &Window) -> crate::lookup::Host {
+    use crate::lookup::Host;
+    if root.app.page != crate::Page::Screen
+        || !matches!(view(root), Some(View::Grid(shown)) if shown.grid.has_lookup())
+    {
+        return Host::Free;
+    }
+    if mode(root, window).arranging() {
+        Host::Arranged
+    } else {
+        Host::Tile
+    }
 }
 
 /// The page.
@@ -227,48 +285,23 @@ pub(crate) fn render(
     // The mode first takes the page's ground: with no grid to arrange (no session played, a
     // file that cannot be read) or a stacked grid, Arrange ends; a drag on another grid drops.
     let ground = ground_of(root, view.as_ref(), window);
-    let arranging = root
-        .pages
-        .screen
-        .mode
-        .at(ground.as_ref(), &root.app.screen)
-        .arranging();
-    // The tiles of the grid shown in Play, which may draw their own footers.
-    let shown_tiles: Vec<(screen::GridId, screen::TileId)> = match &view {
-        Some(View::Grid(shown)) if !arranging => shown
-            .grid
-            .tiles()
-            .iter()
-            .map(|tile| (shown.grid.id.clone(), tile.id.clone()))
-            .collect(),
-        _ => Vec::new(),
-    };
-    let (body, band) = match view {
-        None => (div().into_any_element(), None),
-        Some(View::NotPlayed) => (not_played(cx), None),
-        Some(View::Fault(unreadable)) => (self::unreadable(root, &unreadable), None),
+    root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+    let (body, band, tiles) = match view {
+        None => (div().into_any_element(), None, Footed::default()),
+        Some(View::NotPlayed) => (not_played(cx), None, Footed::default()),
+        Some(View::Fault(unreadable)) => {
+            (self::unreadable(root, &unreadable), None, Footed::default())
+        }
         Some(View::Grid(shown)) => {
-            let (area, band) = grid(root, shown, window, cx);
-            (area, Some(band))
+            let (area, band, tiles) = grid(root, shown, window, cx);
+            (area, Some(band), tiles)
         }
     };
     // The page's result area is the shell's, drawn in every view: the answer to an act never
-    // goes unseen because the view changed under it (a file that became unreadable), and a line
-    // of a tile that does not draw its footer now shows here. Which tiles drew one is what each
-    // tile's room said in this frame (`tile::FooterShape`), as the tiles were drawn above.
-    let drawn: Vec<(screen::GridId, screen::TileId)> = shown_tiles
-        .into_iter()
-        .filter(|(grid, tile)| {
-            root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
-                loaded.tiles.iter().any(|(key, state)| {
-                    key.grid() == grid
-                        && key.tile() == tile
-                        && state.footer != tile::FooterShape::None
-                })
-            })
-        })
-        .collect();
-    let results = footer(root, &drawn, cx);
+    // goes unseen because the view changed under it (a file that became unreadable). A tile drawn
+    // this frame split its own lines (`tile::FooterShape::split`) and gave the rest here; a
+    // line of a tile not drawn now shows here too.
+    let results = footer(root, tiles, cx);
     let dialog = settings::dialog(root, window, cx).or_else(|| arrange::rename_dialog(root, cx));
     div()
         .id("screen-page")
@@ -348,14 +381,19 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
         .into_any_element()
 }
 
-/// The page's footer of the DM screen (`DmScreen::footer`): the last write's result with its
-/// Undo, and a write that did not land, unless a tile of `drawn` shows them in its own footer.
-/// `None` while it holds nothing.
-fn footer(
-    root: &SplatRoot,
-    drawn: &[(screen::GridId, screen::TileId)],
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+/// The tiles drawn this frame, and the footer lines their rooms gave to the page's footer, in
+/// the tiles' order, each with its tile's press handler (`tile::Drawn`).
+#[derive(Default)]
+struct Footed {
+    drawn: Vec<TileKey>,
+    to_page: Vec<AnyElement>,
+}
+
+/// The page's footer of the DM screen: the last write's result with its Undo, and a write that
+/// did not land, when no tile drawn this frame owns them (a tile owns its own lines and split
+/// them, `tile::FooterShape::split`); then the lines the drawn tiles gave the page. `None` while
+/// it holds nothing.
+fn footer(root: &SplatRoot, tiles: Footed, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     use crate::design::outcome::{Messages, PaneFrame};
     let frame = PaneFrame::new();
     let mut messages = Messages::new();
@@ -363,11 +401,16 @@ fn footer(
         &frame,
         &mut messages,
         &screen::Footer::Page,
-        |grid, tile| drawn.iter().any(|(g, t)| g == grid && t == tile),
+        |grid, tile| {
+            tiles
+                .drawn
+                .iter()
+                .any(|key| key.grid() == grid && key.tile() == tile)
+        },
         screen::FooterAct::Undo,
     );
     let lines = messages.into_plain();
-    if lines.is_empty() {
+    if lines.is_empty() && tiles.to_page.is_empty() {
         return None;
     }
     let lines = kit::messages::lines(
@@ -379,9 +422,7 @@ fn footer(
                     && let Some(ticket) = press.ticket
                 {
                     match press.id {
-                        screen::FooterAct::Undo => {
-                            let _ = root.app.screen.undo(ticket);
-                        }
+                        screen::FooterAct::Undo => undo(root, ticket),
                     }
                     cx.notify();
                 }
@@ -398,18 +439,19 @@ fn footer(
             .border_t(theme::HAIRLINE_WIDTH)
             .border_color(colors().hairline)
             .children(lines)
+            .children(tiles.to_page)
             .into_any_element(),
     )
 }
 
 /// The grid shown (its scrolling area) and the band under it, apart: the page's result area
-/// goes between them (`render`).
+/// goes between them (`render`); and the tiles drawn, with their lines for the page's footer.
 fn grid(
     root: &mut SplatRoot,
     shown: ShownGrid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, AnyElement) {
+) -> (AnyElement, AnyElement, Footed) {
     let width = room_width(root, window);
     let stacked = stacked(width);
     // `render` brought the mode up to date with this grid and room.
@@ -441,7 +483,11 @@ fn grid(
         }
     }
     let mut tiles = Vec::with_capacity(laid.len());
+    let mut footed = Footed::default();
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
+        let drawn = tile::render(root, key, tile, rect, number + 1, window, cx);
+        footed.drawn.push(key.clone());
+        footed.to_page.extend(drawn.to_page);
         tiles.push(
             div()
                 .absolute()
@@ -449,7 +495,7 @@ fn grid(
                 .top(px(rect.y))
                 .w(px(rect.width))
                 .h(px(rect.height))
-                .child(tile::render(root, key, tile, rect, number + 1, window, cx))
+                .child(drawn.element)
                 .into_any_element(),
         );
     }
@@ -530,5 +576,9 @@ fn grid(
         "screen-grid",
     )
     .into_any_element();
-    (area, band::render(root, &shown, width, stacked, window, cx))
+    (
+        area,
+        band::render(root, &shown, width, stacked, window, cx),
+        footed,
+    )
 }

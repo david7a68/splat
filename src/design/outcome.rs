@@ -395,6 +395,8 @@ pub enum Verb {
     CarryOver,
     Change,
     Clear,
+    /// An entry tile's tab: `Closed “Goblin”.`, `Undo close “Goblin”`.
+    Close,
     Copy,
     Delete,
     Discard,
@@ -402,6 +404,8 @@ pub enum Verb {
     Link,
     Mark,
     Move,
+    /// An entry pinned in an entry tile: `Pinned “Goblin”.`, `Undo pin “Goblin”`.
+    Pin,
     Recover,
     Register,
     Reload,
@@ -428,6 +432,7 @@ impl Verb {
             Self::CarryOver => "carry over",
             Self::Change => "change",
             Self::Clear => "clear",
+            Self::Close => "close",
             Self::Copy => "copy",
             Self::Delete => "delete",
             Self::Discard => "discard",
@@ -435,6 +440,7 @@ impl Verb {
             Self::Link => "link",
             Self::Mark => "mark",
             Self::Move => "move",
+            Self::Pin => "pin",
             Self::Recover => "recover",
             Self::Register => "register",
             Self::Reload => "reload",
@@ -459,6 +465,7 @@ impl Verb {
             Self::CarryOver => "Carried over",
             Self::Change => "Changed",
             Self::Clear => "Cleared",
+            Self::Close => "Closed",
             Self::Copy => "Copied",
             Self::Delete => "Deleted",
             Self::Discard => "Discarded",
@@ -466,6 +473,7 @@ impl Verb {
             Self::Link => "Linked",
             Self::Mark => "Marked",
             Self::Move => "Moved",
+            Self::Pin => "Pinned",
             Self::Recover => "Recovered",
             Self::Register => "Registered",
             Self::Reload => "Reloaded",
@@ -494,12 +502,14 @@ impl Verb {
             Self::Add
             | Self::CarryOver
             | Self::Clear
+            | Self::Close
             | Self::Copy
             | Self::Delete
             | Self::Dismiss
             | Self::Link
             | Self::Mark
             | Self::Move
+            | Self::Pin
             | Self::Recover
             | Self::Register
             | Self::Reload

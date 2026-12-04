@@ -171,6 +171,16 @@ mod tests {
                     &crate::screen::GridId("notes".to_owned()),
                 );
                 kept.keep_row_height(crate::screen::RowHeight::new(96));
+                // The tab shown in an entry tile, by its pin's reference.
+                kept.tabs = BTreeMap::from([(
+                    Uuid::from_u128(7),
+                    vec![
+                        serde_json::from_value(serde_json::json!({
+                            "grid": "notes", "tile": "pins", "pin": "srd:creature/goblin"
+                        }))
+                        .unwrap(),
+                    ],
+                )]);
                 kept
             },
         };
