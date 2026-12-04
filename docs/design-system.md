@@ -1036,14 +1036,28 @@ button does: on a click (down and up on it), or on Enter or Space with the keybo
 A Markdown view's links and figures are Tab stops only where the view knows its scroll column (`jump_in`):
 there each comes into the column's view as it takes the keyboard. Without one they are pressed with the
 mouse only (a focus the DM cannot see is worse than none).
-Each link has its own target over its words. The paragraph's words element places it from its own layout,
-in the same frame (`kit::markdown::words`), so no frame draws a link without its target. A press held on a
+Each link has its own target over its words. The paragraph's words element places it from its own layout
+(`kit::markdown::words`), so no frame draws a link without its target: while the paragraph keeps the size its
+link boxes were measured at, the targets are built from the kept boxes and laid out with the words in the
+window's one layout pass; only a frame that measures them (after new words, a new index or art, or a resize)
+lays them out as a layout root of their own. A press held on a
 link acts at its release while the words stay the same: a new link index or new art between the press and
 the release (a saved note, a sync) does not end it, and the link goes where the index at the release says.
 A held press names its link, figure, task box or Roll button by the source byte it starts at (`parse::Control`;
 two controls never share one), not by its count among the others. The release is a mouse up on the control
 under the pointer, which keeps nothing from the press under an element id: it acts when that control and the
 words are the held ones, even when a new index or new art adds or takes away other controls; else nothing acts.
+What a control keeps (its element ids, its keyboard focus, a roll table's typed roll, result and pending roll)
+follows the control, never a count: one function (`controls::Controls::carry`) carries it through each new
+preparation. A control is the same one only when both hold: its place is certain (the change did not touch
+its own words, no equal text around the change could put the change on its other side, and no other old
+control comes to the same place), and it acts on the same thing (a link's resolved target, a figure's file, a
+task box's line without its mark, a roll table's marker and rows). A task box's own words are its `[`, so its
+own tick keeps its keyboard. Any other control starts again with nothing: no control keeps the keyboard, and
+its result and pending roll go. A new index or new art keeps the words, so a control keeps its state while
+it acts on the same thing. A roll table's kept state is keyed by its place and its act, so a table that a
+sync replaced while its note was closed finds none of the old one's state. Every element id of the view
+comes from one maker (`part_id`), from the control's identity and, for a link, its wrapped line.
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note
