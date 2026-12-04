@@ -992,6 +992,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 "ban-allow-wide" => {
                     "Put the suppression on the one function that calls the banned path: on a file, a module, an `impl` or a trait, or as `clippy::all` or `warnings`, it frees calls that no one reviewed"
                 }
+                "font-without-fallbacks" => {
+                    "Make the font with `theme::font` or `Type::font`: it has the fallbacks, Source Serif 4 then Phosphor"
+                }
                 _ => "Use design tokens",
             };
             problems.push(format!("{key}: {count} found, {limit} allowed. {fix}."));
