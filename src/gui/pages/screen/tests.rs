@@ -2717,14 +2717,14 @@ fn entry_tile_links_open_in_lookup() {
             .find(|name| name.starts_with(&format!("{}: ", crate::gui::kit::markdown::ROLL_RESULT)))
     };
     shell.click("tab Trip A");
-    shell.click("Typed roll for Trip");
+    shell.click("Your roll for Trip");
     shell.type_text("17");
     shell.click("tab Trip B");
-    shell.click("Typed roll for Trip");
+    shell.click("Your roll for Trip");
     shell.press("enter");
     assert_eq!(result(), None, "Trip B's field has none of Trip A's roll");
     shell.click("tab Trip A");
-    shell.click("Typed roll for Trip");
+    shell.click("Your roll for Trip");
     shell.press("enter");
     let rolled = result().expect("Trip A keeps its own typed roll");
     assert!(rolled.contains("17"), "{rolled}");
@@ -4083,6 +4083,33 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
         2,
         "two tiles on one table keep two results"
     );
+    // Roll and the field for the DM's own dice share a top and a bottom, and the result line
+    // starts the paragraph gap `S` under them.
+    let field = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with(&format!("{} for ", crate::gui::kit::markdown::YOUR_ROLL)))
+        .expect("the field for the DM's own roll");
+    let fields = crate::gui::kit::probe::find_all(&field);
+    let results = crate::gui::kit::probe::find_all(crate::gui::kit::markdown::ROLL_RESULT);
+    for trip in &trips {
+        let within = |all: &[Bounds<Pixels>]| {
+            *all.iter()
+                .find(|bounds| trip.contains(&bounds.center()))
+                .expect("one in each tile")
+        };
+        let (roll, typed, result) = (within(&rolls), within(&fields), within(&results));
+        assert!(
+            (roll.top() - typed.top()).abs() < px(0.5)
+                && (roll.bottom() - typed.bottom()).abs() < px(0.5),
+            "Roll {roll:?} and the field {typed:?} share a top and a bottom"
+        );
+        // A control's name is on its frame's inside: its edge is a hairline further out.
+        let below = roll.bottom() + crate::gui::theme::HAIRLINE_WIDTH;
+        assert!(
+            (result.top() - below - crate::gui::theme::S).abs() < px(0.5),
+            "the result {result:?} is `S` under Roll {roll:?}"
+        );
+    }
     shell.update(|root, _, _| root.app.world_page.reader.texts().save_pending());
     assert_eq!(
         fs::read_to_string(&gate).unwrap(),

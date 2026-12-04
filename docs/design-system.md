@@ -2144,9 +2144,10 @@ typed choices' shared gap after it (a `PagePlaceholder`; ruling M23: round 18's 
 still broken opens its repair, and a file moved or deleted outside Splat ends the pane. Splat never writes that file.
 Every other World message about a file that the system will not read or write, away from that file's pane, names the
 file and the recovery, never the system's words. A rolled table selects the matching row, marks it with dice and
-states the result below in UI sans, on one line reserved under the Roll row from the start, so a roll moves nothing
-below the table. A longer result ends in `…`; its hover keeps it whole. Typed rolls use well fill, a centred placeholder and dice as the column
-heading. A marker's optional `per` word (`day`, `watch`, or hours such as `4h`) says how often a journey's
+states the result below in UI sans, on one line reserved under the Roll row from the start, the paragraph gap `S`
+under the row, so a roll moves nothing below the table. A longer result ends in `…`; its hover keeps it whole.
+**Roll** and the field for the DM's own dice (`Your roll`, named `Your roll for <table>`) are one control high,
+side by side. Typed rolls use well fill, a centred placeholder and dice as the column heading. A marker's optional `per` word (`day`, `watch`, or hours such as `4h`) says how often a journey's
 encounter checks roll the table; a word that Splat cannot read adds the warning `Splat cannot read how often to
 check (“per fortnight”). It rolls one check each day. Use day, watch or hours such as 4h.` under that table, which
 still rolls. Every warning under a table is a `Body` message, the interval warning and a fault in the rows alike.

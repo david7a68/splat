@@ -2585,7 +2585,6 @@ impl Draw {
                             )
                             .track(&roll_focus)
                             .icon(icons::DICE)
-                            .density(crate::gui::theme::Density::Read)
                             .on_click(move |event, window, _| {
                                 if not_by_mouse(event) {
                                     ask(None, window);
@@ -2597,9 +2596,11 @@ impl Draw {
                     .child(
                         super::TextField::new(self.part(Part::Typed(id)), typed)
                             .on_focused(typed_focused)
-                            .placeholder("Typed roll")
+                            // The DM's own dice: the words say whose roll it is, and the field
+                            // shows the row it lands on.
+                            .placeholder(YOUR_ROLL)
                             .name(format!(
-                                "Typed roll for {}",
+                                "{YOUR_ROLL} for {}",
                                 crate::design::reader::human_label(&marker.key)
                             ))
                             .width(crate::gui::theme::XXL * 3.0)
@@ -2607,9 +2608,11 @@ impl Draw {
                             .on_enter(on_enter),
                     ),
             )
-            // One line under the Roll row is kept for the result, so a roll moves nothing.
+            // One line under the Roll row, the paragraph gap `S` under it, is kept for the
+            // result, so a roll moves nothing.
             .child(
                 div()
+                    .mt(S)
                     .h(Type::Body.line())
                     .w_full()
                     .overflow_hidden()
@@ -2708,6 +2711,10 @@ thread_local! {
 
 /// The harness's name before a link's words while it shows the focus ring.
 pub(crate) const FOCUSED: &str = "Focus: ";
+
+/// The words of a roll table's field for a roll the DM made with their own dice, and the start
+/// of its accessible name (`Your roll for <table>`).
+pub(crate) const YOUR_ROLL: &str = "Your roll";
 
 /// The harness's name for a roll table's result line.
 pub(crate) const ROLL_RESULT: &str = "Roll result";
