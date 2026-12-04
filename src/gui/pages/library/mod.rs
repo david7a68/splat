@@ -139,16 +139,6 @@ pub(crate) fn render(
         let app = &mut root.app;
         app.library.begin(&ctx, &mut app.campaigns);
     }
-    // The page takes the keyboard while nothing else holds it, so its keys reach it.
-    let focus = root
-        .page_focus
-        .of(crate::Page::Library)
-        .expect("the Library takes the keyboard")
-        .clone();
-    let unheld = window.focused(cx).is_none() || root.focus.is_focused(window);
-    if unheld && !root.modal_open(cx) {
-        window.focus(&focus, cx);
-    }
     let width = page_width(root, window, cx);
     let index = link_index(root);
     let header = header::render(root, &index, width, window, cx);
@@ -156,8 +146,40 @@ pub(crate) fn render(
     let unregister = forms::unregister_dialog(root, cx);
     div()
         .id("library-page")
-        .key_context("Library")
-        .track_focus(&focus)
+        .on_mouse_down(
+            gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
+            cx.listener(|root, _, _, cx| {
+                if !root.modal_open(cx) {
+                    root.app.library.back();
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_down(
+            gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+            cx.listener(|root, _, _, cx| {
+                if !root.modal_open(cx) {
+                    root.app.library.forward();
+                    cx.notify();
+                }
+            }),
+        )
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(header)
+        .child(div().flex_1().min_h_0().child(body))
+        .children(unregister)
+        .into_any_element()
+}
+
+/// The Library's keys, on the shell's page area (`pages::keys`): they hear a key while the page
+/// area, a list row or a field of the page holds the keyboard.
+pub(crate) fn page_keys(
+    area: gpui::Stateful<gpui::Div>,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Stateful<gpui::Div> {
+    area.key_context("Library")
         .on_action(cx.listener(|root, _: &Back, _, cx| {
             if root.modal_open(cx) {
                 return;
@@ -185,32 +207,7 @@ pub(crate) fn render(
             root.app.library.forward();
             cx.notify();
         }))
-        .on_mouse_down(
-            gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
-            cx.listener(|root, _, _, cx| {
-                if !root.modal_open(cx) {
-                    root.app.library.back();
-                    cx.notify();
-                }
-            }),
-        )
-        .on_mouse_down(
-            gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
-            cx.listener(|root, _, _, cx| {
-                if !root.modal_open(cx) {
-                    root.app.library.forward();
-                    cx.notify();
-                }
-            }),
-        )
         .on_action(cx.listener(dismiss))
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(header)
-        .child(div().flex_1().min_h_0().child(body))
-        .children(unregister)
-        .into_any_element()
 }
 
 /// Whether Up and Down move in the entry list now: the page or a list row holds the keyboard
@@ -218,9 +215,8 @@ pub(crate) fn render(
 fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
     let library = &root.pages.library;
     let held = |focus: Option<&FocusHandle>| focus.is_some_and(|f| f.is_focused(window));
-    let ours = window.focused(cx).is_none()
-        || held(root.page_focus.of(crate::Page::Library))
-        || held(library.row_focus.as_ref());
+    let ours =
+        window.focused(cx).is_none() || held(Some(&root.focus)) || held(library.row_focus.as_ref());
     if ours && !root.modal_open(cx) {
         true
     } else {

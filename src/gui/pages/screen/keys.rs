@@ -194,7 +194,7 @@ fn arrange_key(
     });
     let on_no_control = window
         .focused(cx)
-        .is_none_or(|focused| root.page_focus.holds_no_control(&focused));
+        .is_none_or(|focused| focused == root.focus);
     if key == "enter" && !own && !on_no_control {
         return false;
     }

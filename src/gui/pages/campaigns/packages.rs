@@ -142,21 +142,11 @@ pub(super) fn render(
     for line in footer {
         pane = pane.footer(line);
     }
-    // Ctrl+S saves the open repair that can save, else the package choices (`save_shortcut`).
-    // The tab takes the keyboard while nothing else holds it, so the key reaches it.
-    let focus = root
-        .page_focus
-        .of(crate::Page::Campaign)
-        .expect("Campaign takes the keyboard")
-        .clone();
-    let unheld = window.focused(cx).is_none() || root.focus.is_focused(window);
-    if unheld && !root.modal_open(cx) {
-        window.focus(&focus, cx);
-    }
+    // Ctrl+S saves the open repair that can save, else the package choices (`save_shortcut`):
+    // the root's one owner calls it wherever the keyboard is (`SplatRoot::save`).
     gpui::div()
         .id("campaign-content-keys")
         .key_context("CampaignPackages")
-        .track_focus(&focus)
         .size_full()
         .child(pane)
         .into_any_element()
