@@ -91,7 +91,7 @@ const CACHE_LOCK: &str = "owner.lock";
 /// so no folder under that name is ever unlocked while its process runs (issue 1043).
 #[allow(
     clippy::disallowed_methods,
-    reason = "a test process's cache folder in the temp folder, outside every campaign"
+    reason = "the cache folder of a test process, in the temp folder, outside every campaign"
 )]
 fn owned_cache(temp: &std::path::Path) -> (PathBuf, std::fs::File) {
     let staging = tempfile::Builder::new()
@@ -120,7 +120,7 @@ fn owned_cache(temp: &std::path::Path) -> (PathBuf, std::fs::File) {
 /// so the first shell of the next one does. A folder with no lock file is not removed.
 #[allow(
     clippy::disallowed_methods,
-    reason = "a test process's cache folder in the temp folder, outside every campaign"
+    reason = "the cache folder of a test process, in the temp folder, outside every campaign"
 )]
 fn remove_ended_caches(temp: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(temp) else {
