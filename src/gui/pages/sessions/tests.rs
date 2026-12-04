@@ -1682,7 +1682,18 @@ fn plan_scene_add_and_tick() {
         "- [ ] Meet the ferryman\n- [ ] Pay the toll\n",
     );
     assert_ne!(outside, read(), "the outside edit changes the file");
-    std::fs::write(&path, &outside).expect("the outside edit");
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let name = path
+        .strip_prefix(&campaign)
+        .expect("the note is in the campaign")
+        .to_string_lossy()
+        .into_owned();
+    shell.outside_change_of(&name, outside.as_bytes(), |root| {
+        root.app
+            .sessions
+            .gv_note_snapshot()
+            .is_some_and(|note| note.words.contains("- [ ] Pay the toll"))
+    });
     // The scene's box, as the DM presses it: found by its name at the press, open or done.
     let tick = |shell: &mut Shell| {
         let name = crate::gui::kit::probe::names()
@@ -1699,19 +1710,12 @@ fn plan_scene_add_and_tick() {
     tick(&mut shell);
     assert_eq!(read(), outside, "a second tick takes the first back");
     // B9: a press on the box in the drawn note changes the same byte, saves as any edit does, the
-    // plan shows it, and Ctrl+Z puts the byte back.
-    // Both boxes are named Open: press the one on the scene's line.
-    let line = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words.contains("Meet the ferryman"))
-        .map(|(_, bounds)| bounds)
-        .expect("the scene's line, drawn");
-    let column = shell.bounds("Open").expect("a drawn box");
-    shell.click_at(gpui::point(
-        column.center().x,
-        line.top() + column.size.height / 2.0,
-    ));
+    // plan shows it, and Ctrl+Z puts the byte back. Each box's name says its line.
+    assert!(
+        shell.bounds("Open task: Pay the toll").is_some(),
+        "the drawn note shows the outside line's box"
+    );
+    shell.click("Open task: Meet the ferryman");
     assert!(note_words(&mut shell).contains("- [x] Meet the ferryman"));
     assert!(
         crate::gui::kit::probe::names()
@@ -2523,7 +2527,9 @@ fn notes_panel_beside_another_page() {
     assert!(shell.bounds("Generate NPC").is_some());
     shell.press("escape");
     assert_eq!(note_words(&mut shell), format!("{sample} /"));
-    let task_box = shell.bounds("Open").expect("the unchecked task");
+    let task_box = shell
+        .bounds("Open task: Fetch rope.")
+        .expect("the unchecked task");
     shell.click_at(task_box.center());
     assert_eq!(
         note_words(&mut shell),
@@ -3140,7 +3146,7 @@ fn slash_menu_in_the_note() {
         handle.focus(window, cx);
     });
     shell.update(move |_, window, cx| note.compose("か", window, cx));
-    shell.click("Open");
+    shell.click("Open task: Shut the gate");
     shell.update(|root, _, _| root.app.sessions.save_pending());
     let composed = words.replacen("Birch", "Biかrch", 1);
     assert_eq!(
@@ -3148,7 +3154,7 @@ fn slash_menu_in_the_note() {
         composed,
         "the press kept the marked letters and the save has them"
     );
-    shell.click("Open");
+    shell.click("Open task: Shut the gate");
     shell.press("ctrl-s");
     assert_eq!(
         review_saved_body(&mut shell),

@@ -1813,7 +1813,7 @@ impl Draw {
         let id = self.id_of(task);
         let focus = self.focus_of(id, window, cx);
         self.report_stop_row(at);
-        let name = if done { "Done" } else { "Open" };
+        let name = task_name(done, &paragraph.words.text);
         let control = div()
             .id(self.child_id(format!("task-{id}")))
             .absolute()
@@ -1825,7 +1825,7 @@ impl Draw {
             .track_focus(&focus)
             .focusable()
             .role(gpui::Role::CheckBox)
-            .aria_label(name)
+            .aria_label(name.clone())
             .aria_toggled(gpui::accesskit::Toggled::from(done))
             .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
             .map(|control| source::control(control, self.presses.as_ref()));
@@ -2447,6 +2447,30 @@ impl Draw {
             )
             .children(marker.per.warning().map(|words| warning(&words)))
             .into_any_element()
+    }
+}
+
+/// A task box's name, for a screen reader and the harness: its state and the words of its own
+/// line, cut to a short name, so two boxes of one note have two names.
+pub(crate) fn task_name(done: bool, words: &str) -> String {
+    /// How long the line's words in the name may be.
+    const LONGEST: usize = 48;
+    let state = if done { "Done task" } else { "Open task" };
+    let mut name = String::new();
+    for word in words.split_whitespace() {
+        if !name.is_empty() && name.len() + 1 + word.len() > LONGEST {
+            name.push('…');
+            break;
+        }
+        if !name.is_empty() {
+            name.push(' ');
+        }
+        name.push_str(word);
+    }
+    if name.is_empty() {
+        state.to_owned()
+    } else {
+        format!("{state}: {name}")
     }
 }
 

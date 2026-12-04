@@ -665,7 +665,7 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
     let pos = probe.point(last_at + 2).unwrap();
     shell.click_at(gpui::point(pos.x, pos.y + Type::Prose.line() / 2.0));
     assert_eq!(press.get(), Some(last_at + 2));
-    shell.click("Open");
+    shell.click("Open task: Land");
     assert_eq!(task.get(), PARTS.rfind("[ ]"));
     assert_eq!(
         (plain_last_visible, plain_prefix_hidden, prefix_hole_hidden),
@@ -810,7 +810,9 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
             })
             .into_any_element()
     });
-    let open = shell.bounds("Open").expect("the open task is a control");
+    let open = shell
+        .bounds("Open task: Count the rook.")
+        .expect("the open task is a control");
     assert!(open.size.width >= MIN_TARGET && open.size.height >= MIN_TARGET);
     shell.click_at(open.center());
     assert_eq!(
@@ -877,7 +879,7 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                 document.into_any_element()
             }
         });
-        const TASK: &str = "Open";
+        const TASK: &str = "Open task: Shut the gate";
         for (name, other) in [(TASK, "Map"), ("Map", TASK)] {
             for case in [
                 "new art",
