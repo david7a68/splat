@@ -7,6 +7,9 @@
 #[cfg(any(test, feature = "test-support"))]
 pub use splat_session_records::saved_runs::rows_walked;
 pub(super) use splat_session_records::saved_runs::{RunsNow, SavedRuns as Rows, covers};
+/// The encounters, groups and Timeline events walked (issue #1048).
+#[cfg(any(test, feature = "test-support"))]
+pub use splat_session_records::walks::rows_walked as ledger_rows_walked;
 
 impl super::Encounters {
     /// The saved runs as they stand now: the open run over its own row.
