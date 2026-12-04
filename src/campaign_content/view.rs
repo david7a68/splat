@@ -304,13 +304,11 @@ impl CampaignContent {
         let snapshot = self.snapshot.as_mut()?;
         let document = &snapshot.document;
         if snapshot.closure.0 != document.selections {
-            snapshot.closure = (
-                document.selections.clone(),
-                snapshot
-                    .catalogue
-                    .closure(&document.selections, document.campaign.id),
-            );
-            snapshot.issues = None;
+            let selections = document.selections.clone();
+            let closure = snapshot
+                .catalogue
+                .closure(&selections, document.campaign.id);
+            snapshot.close(selections, closure);
         }
         let document = &snapshot.document;
         let changed = document.selections != self.saved_selections;
@@ -610,45 +608,42 @@ impl CampaignContent {
         self.search = words.to_owned();
     }
 
-    /// `Needed by your entries`, filtered by the search.
-    pub fn needed_rows(&self) -> Vec<NeededRow> {
-        let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
-        };
+    /// `Needed by your entries` that hold the search's words, in name order: worked out once
+    /// for the closure and the words (`Needed::holding`), so the list draws only the rows in
+    /// view (`needed_row`).
+    pub fn needed_found(&mut self) -> splat_content::matching::Shown {
+        let words = self.search.to_lowercase();
+        match self.snapshot.as_mut() {
+            Some(snapshot) => snapshot.needed.holding(words),
+            None => splat_content::matching::NameList::default().holding(""),
+        }
+    }
+
+    /// Row `row` of `found` (`needed_found`).
+    pub fn needed_row(
+        &self,
+        found: &splat_content::matching::Shown,
+        row: usize,
+    ) -> Option<NeededRow> {
+        let snapshot = self.snapshot.as_ref()?;
+        let id = *snapshot.needed.ids.get(found.at(row)?)?;
         let catalogue = &snapshot.catalogue;
-        let query = self.search.to_lowercase();
-        let mut rows: Vec<NeededRow> = snapshot
-            .closure
-            .1
-            .required
-            .iter()
-            .filter(|(id, _)| {
-                catalogue.entries[id]
-                    .entry
-                    .name
-                    .to_lowercase()
-                    .contains(&query)
-            })
-            .map(|(id, reasons)| {
-                let entry = &catalogue.entries[id];
-                let owner = if entry.private {
-                    "Campaign".to_owned()
-                } else {
-                    catalogue.package_name(entry.owner)
-                };
-                NeededRow {
-                    id: *id,
-                    name: entry.entry.name.clone(),
-                    detail: format!(
-                        "{} · {owner} · {}",
-                        crate::design::reader::human_label(&entry.entry.kind),
-                        needed_by(reasons.iter().cloned())
-                    ),
-                }
-            })
-            .collect();
-        rows.sort_by_key(|row| row.name.to_lowercase());
-        rows
+        let reasons = snapshot.closure.1.required.get(&id)?;
+        let entry = catalogue.entries.get(&id)?;
+        let owner = if entry.private {
+            "Campaign".to_owned()
+        } else {
+            catalogue.package_name(entry.owner)
+        };
+        Some(NeededRow {
+            id,
+            name: entry.entry.name.clone(),
+            detail: format!(
+                "{} · {owner} · {}",
+                crate::design::reader::human_label(&entry.entry.kind),
+                needed_by(reasons.iter().cloned())
+            ),
+        })
     }
 
     /// The package on the right (the chosen one, else the first).

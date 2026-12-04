@@ -26,8 +26,11 @@ const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 pub struct Snapshot {
     document: CampaignDocument,
     catalogue: Catalogue,
-    /// The closure of these selections. It is too slow to calculate on every frame.
+    /// The closure of these selections. It is too slow to calculate on every frame. Only
+    /// `Snapshot::close` sets it, and the needed entries' index with it.
     closure: (Vec<PackageSelection>, Closure),
+    /// The entries the closure needs, by name, with their words (`Needed`).
+    needed: Needed,
     subtitles: std::collections::HashMap<Uuid, String>,
     /// The issue list's error lines (`issue_errors`), worked out once for this catalogue and
     /// closure: a reload makes a new snapshot, and a new closure drops them (`selection_bar`).
@@ -46,21 +49,74 @@ impl Snapshot {
     /// The one way to make a snapshot: the closure of the document's selections, the
     /// subtitles, and each package's name index, worked out from `catalogue` once.
     fn new(document: CampaignDocument, catalogue: Catalogue) -> Self {
-        let closure = catalogue.closure(&document.selections, document.campaign.id);
         let entry_words = catalogue
             .modules
             .iter()
             .map(|package| (package.id, entry_words(&catalogue, package)))
             .collect();
-        Self {
-            closure: (document.selections.clone(), closure),
-            document,
+        let mut snapshot = Self {
+            closure: (Vec::new(), Closure::default()),
+            needed: Needed::default(),
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             catalogue,
             issues: None,
             entry_ids: None,
             entry_words,
+            document,
+        };
+        let selections = snapshot.document.selections.clone();
+        let closure = snapshot
+            .catalogue
+            .closure(&selections, snapshot.document.campaign.id);
+        snapshot.close(selections, closure);
+        snapshot
+    }
+
+    /// `closure` is the closure of `selections`: the one place the closure changes, and the
+    /// needed entries' index and the issue lines with it.
+    fn close(&mut self, selections: Vec<PackageSelection>, closure: Closure) {
+        self.needed = Needed::new(&self.catalogue, &closure);
+        self.closure = (selections, closure);
+        self.issues = None;
+    }
+}
+
+/// `Needed by your entries`: the entries the closure needs, sorted by name, with their names'
+/// words (`matching::NameList`). Made with each closure (`Snapshot::close`), so `Find a needed
+/// entry` reads only the names its words can be in, and keeps its matches for one search.
+#[derive(Default)]
+struct Needed {
+    ids: Vec<Uuid>,
+    names: splat_content::matching::NameList,
+    /// The matches of the last search words (in lower case).
+    kept: Option<(String, splat_content::matching::Shown)>,
+}
+
+impl Needed {
+    fn new(catalogue: &Catalogue, closure: &Closure) -> Self {
+        let mut ids: Vec<Uuid> = closure.required.keys().copied().collect();
+        ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
+        let names = splat_content::matching::NameList::new(
+            ids.iter().map(|id| catalogue.entries[id].entry.name.as_str()),
+        );
+        Self {
+            ids,
+            names,
+            kept: None,
         }
+    }
+
+    /// The needed entries whose names hold `words` (in lower case), in name order: kept for
+    /// these words.
+    fn holding(&mut self, words: String) -> splat_content::matching::Shown {
+        if let Some((kept, shown)) = &self.kept
+            && *kept == words
+        {
+            return shown.clone();
+        }
+        let shown = self.names.holding(&words);
+        self.kept = Some((words, shown.clone()));
+        shown
     }
 }
 

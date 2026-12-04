@@ -806,7 +806,6 @@ fn needed_column(
     active: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let mut column = div()
         .flex()
         .flex_col()
@@ -824,28 +823,44 @@ fn needed_column(
             "Find a needed entry",
             cx,
         ));
-    for row in root.app.campaign_content.needed_rows() {
-        let entry = row.id;
-        column = column.child(
-            Row::new(
-                id("content-needed-row", entry),
-                format!("{} · {}", row.name, row.detail),
-            )
-            .height(Density::Glance.row() + XS)
-            .on_click(cx.listener(move |root, _, _, cx| {
-                root.app.campaign_content.open_in_lookup(entry);
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(kit::text::one_line(Type::Body, c.text, row.name))
-                    .child(kit::text::one_line(Type::Small, c.muted, row.detail)),
-            ),
-        );
-    }
+    // The needed entries that hold the search's words, as a window of rows: a frame makes only
+    // the rows in view (`needed_found` keeps the matches for the words).
+    let found = root.app.campaign_content.needed_found();
+    let count = found.len();
+    let row_height = Density::Glance.row() + XS;
+    let list = gpui::uniform_list(
+        ElementId::Name(SharedString::from(format!("needed_entries-{}", active.id))),
+        count,
+        cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
+            let c = colors();
+            range
+                .filter_map(|at| root.app.campaign_content.needed_row(&found, at))
+                .map(|row| {
+                    let entry = row.id;
+                    Row::new(
+                        id("content-needed-row", entry),
+                        format!("{} · {}", row.name, row.detail),
+                    )
+                    .height(row_height)
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        root.app.campaign_content.open_in_lookup(entry);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(kit::text::one_line(Type::Body, c.text, row.name))
+                            .child(kit::text::one_line(Type::Small, c.muted, row.detail)),
+                    )
+                    .into_any_element()
+                })
+                .collect()
+        }),
+    )
+    .h(row_height * count.min(14) as f32);
+    column = column.child(list);
     column.into_any_element()
 }
 

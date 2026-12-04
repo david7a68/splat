@@ -377,6 +377,7 @@ fn closure_follows_a_selection_change() {
         .map(|id| catalogue.entries[id].clone())
         .expect("an entry to copy");
     let names_read = || view::NAMES_READ.with(std::cell::Cell::get);
+    let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
     let mut counts = Vec::new();
     for size in [1_000_u128, 100_000] {
         let Snapshot {
@@ -404,7 +405,49 @@ fn closure_follows_a_selection_change() {
         // A reload: the snapshot, and its index of each package, made once in the load.
         content.snapshot = Some(Snapshot::new(document, catalogue));
         content.module = Some(package);
+        // Every entry of the package is needed by the campaign's entries: "Find a needed entry"
+        // reads the needed names' index, made with the closure (`Snapshot::close`).
+        let snapshot = content.snapshot.as_mut().unwrap();
+        let mut closure = std::mem::take(&mut snapshot.closure.1);
+        for id in &snapshot.catalogue.modules[0].entries {
+            closure
+                .required
+                .insert(*id, ["Harbour Watch".to_owned()].into());
+        }
+        let selections = snapshot.closure.0.clone();
+        tested();
+        snapshot.close(selections, closure);
+        assert_eq!(
+            tested(),
+            size as usize + 3,
+            "the needed names are read once, with the closure"
+        );
         let mut row = Vec::new();
+        for words in ["mill", "MILL P", "smugglers d", "stone", "ill", "Mile"] {
+            content.set_search(words);
+            let found = content.needed_found();
+            let read = tested();
+            let _ = content.needed_found();
+            assert_eq!(tested(), 0, "{words:?}: a frame keeps the needed matches");
+            let names: Vec<String> = (0..found.len())
+                .map(|at| content.needed_row(&found, at).unwrap().name)
+                .collect();
+            let snapshot = content.snapshot.as_ref().unwrap();
+            let mut every: Vec<&str> = snapshot
+                .closure
+                .1
+                .required
+                .keys()
+                .map(|id| snapshot.catalogue.entries[id].entry.name.as_str())
+                .filter(|name| name.to_lowercase().contains(&words.to_lowercase()))
+                .collect();
+            every.sort_by_key(|name| name.to_lowercase());
+            assert_eq!(names, every, "{words:?} finds what every needed name finds");
+            if words != "stone" {
+                row.push((words, read, names.len()));
+                assert!(read <= 2, "{words:?} reads its needed matches only: {read}");
+            }
+        }
         for words in ["mill", "MILL P", "smugglers d", "stone", "ill", "Mile"] {
             content.set_search(words);
             let before = names_read();
