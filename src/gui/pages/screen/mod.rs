@@ -155,14 +155,14 @@ impl State {
             })
     }
 
-    /// The Play view ends (Arrange starts): each tile's view state that lives only in Play.
-    fn end_play(&mut self) {
+    /// The tiles left the screen: each tile's view state that lives only while it shows.
+    fn tiles_hidden(&mut self) {
         for tile in self
             .loaded
             .iter_mut()
             .flat_map(|loaded| loaded.tiles.values_mut())
         {
-            tile.kind.end_play();
+            tile.kind.hidden();
         }
     }
 
@@ -236,8 +236,7 @@ pub(crate) fn mode<'r>(
 }
 
 /// Show grid `grid` of `campaign`'s DM screen, with the page's mode (`Kept::show`).
-/// A change of grid hides the tiles of the grid shown before: an amount field open in one ends
-/// (`Trackers::tiles_hidden`).
+/// A change of grid hides the tiles of the grid shown before ([`tiles_hidden`]).
 pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &screen::GridId) {
     let was = match view(root) {
         Some(View::Grid(shown)) => Some(shown.grid.id.clone()),
@@ -247,8 +246,22 @@ pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &scree
     app.screen_kept
         .show(campaign, grid, &mut root.pages.screen.mode, &app.screen);
     if was.as_ref() != Some(grid) {
-        root.app.trackers.tiles_hidden();
+        tiles_hidden(root);
     }
+}
+
+/// The DM screen's tiles leave the screen: another grid shows (`show_grid`), Arrange begins
+/// (`arrange::go`), or another page shows (`SplatRoot::frame_logic`). The one event for every
+/// state a tile holds that lives only while the tile shows, at the event that hides it, so no
+/// later key of the same batch reaches it and none shows again when the tile does: each kind's
+/// own (`tiles::Kept::hidden`, the entry tile's `+` search), the `/` menu opened in a section
+/// tile (its owner, the Sessions note's menu), and an amount field opened in a tile and why a
+/// tile's act recorded nothing (their owner, `Trackers::tiles_hidden`). A section tile's editor,
+/// caret and scroll place stay: they are the grid's.
+pub(crate) fn tiles_hidden(root: &mut SplatRoot) {
+    root.pages.screen.tiles_hidden();
+    crate::gui::pages::sessions::tiles_hidden(root);
+    root.app.trackers.tiles_hidden();
 }
 
 /// The width the grid lays out in: the page less the scroll bar's lane, and the grid's gap

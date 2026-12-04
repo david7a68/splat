@@ -16,7 +16,7 @@ use crate::design::memo::{Memo, Revision};
 use crate::gui::theme::{S, Type, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::ledger::NoticeRef;
-use crate::trackers::view::{ActOn, DueRow};
+use crate::trackers::view::{ActOn, AskedIn, DueRow};
 use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window, div};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -116,20 +116,21 @@ pub(super) fn view(
         });
     }
     let rows = list.list.clone();
+    let from = super::asked_in(&room.key);
     View::body(tile::rows(
         root,
         room,
         rows,
         row_height(),
-        move |_, at, _, _, _| row(&list.rows, at),
+        move |_, at, _, _, _| row(&list.rows, at, &from),
         window,
         cx,
     ))
 }
 
 /// One notice: its words over its proposed changes, `Done` as the row's act and `Dismiss` as its
-/// second.
-fn row(rows: &[DueRow], at: usize) -> RowContent {
+/// second, each pressed in this tile (`from`).
+fn row(rows: &[DueRow], at: usize, from: &AskedIn) -> RowContent {
     let c = colors();
     let Some(due) = rows.get(at) else {
         return RowContent {
@@ -159,12 +160,13 @@ fn row(rows: &[DueRow], at: usize) -> RowContent {
         });
     let (done, ticks) = (due.notice.clone(), parts.ticks.clone());
     let dismissed = due.notice.clone();
+    let (done_in, dismissed_in) = (from.clone(), from.clone());
     RowContent {
         name: parts.done_name.clone(),
         hover: Some(parts.words.clone()),
         content: content.into_any_element(),
         act: Rc::new(move |root, _, cx| {
-            root.app.trackers.press_done(&done, &ticks);
+            root.app.trackers.press_done(&done, &ticks, done_in.clone());
             cx.notify();
         }),
         act_words: Some(parts.finish.clone().into()),
@@ -173,7 +175,9 @@ fn row(rows: &[DueRow], at: usize) -> RowContent {
             name: format!("Dismiss: {}", parts.short),
             key: "delete",
             act: Rc::new(move |root, _, cx| {
-                root.app.trackers.press_dismiss(&dismissed);
+                root.app
+                    .trackers
+                    .press_dismiss(&dismissed, dismissed_in.clone());
                 cx.notify();
             }),
         }),

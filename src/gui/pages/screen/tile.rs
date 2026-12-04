@@ -38,9 +38,10 @@
 //!   kind's control gets its handler from the contract too ([`on`], [`on_act`]; a row's act runs
 //!   through [`rows`] and [`picker`]; a settings form's through `settings::on_draft`), which
 //!   checks [`plays_on`] at the event; a kind makes no handler of its own, and a source check
-//!   holds the kinds to it. A draft that outlives its tile's Play view ends with it, in its
-//!   owner: a tile's amount field in the trackers (`Trackers::tiles_hidden`), at a change of
-//!   grid, at Arrange and at another page.
+//!   holds the kinds to it. What lives only while a tile shows (a menu, a search, a draft, an
+//!   answer) ends in its owner at one event, `screen::tiles_hidden`, at a change of grid, at
+//!   Arrange and at another page: a kind's own (`tiles::Kept::hidden`), the `/` menu opened in a
+//!   section tile, and a tile's amount field and answer in the trackers.
 use super::tiles;
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -237,8 +238,9 @@ pub(super) struct Drawn {
 }
 
 /// A line a tile gives the page's footer: its element, and what it says (`PageKey`). Two tiles
-/// that offer one owner's acts give the same lines (two quick-action tiles: the trackers' one
-/// result, their one reason): the page shows each once (`super::footer`).
+/// that offer one owner's acts can give the same kept line (two quick-action tiles with one
+/// action: the trackers' one result): the page shows each once (`super::footer`). An owner's
+/// answer comes from the one tile that asked (`trackers::view::AskedIn`).
 pub(super) struct PageLine {
     pub key: PageKey,
     pub element: AnyElement,

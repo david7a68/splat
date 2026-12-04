@@ -1463,7 +1463,7 @@ under a hairline while the scroll area fills the panel: the last act of the sess
 Guard: Moves one room on.`), then `Undo: <label>` (`line_start`: its words at the message's words, its icon in the
 message's icon column), which names the act, and `Add to Timeline` (a bordered `MessageChoice::Choice`) `L` after it,
 or on its own line under it, at the words, when both do not fit. `Add to Timeline` makes a Major event
-whose title is the act's label with the line it changed (`Take seal: Old Guard`). After `Add to Timeline` it says `Added to the Timeline.` with `Undo add` for 30 seconds; while the Timeline cannot save that event, it says the Timeline's own words as an error (`The timeline was not saved. <reason>`) with `Undo add`, and the event waits in the Timeline's draft. Why an act recorded nothing shows on
+whose title is the act's label with the line it changed (`Take seal: Old Guard`). After `Add to Timeline` it says `Added to the Timeline.` with `Undo add` for 30 seconds; while the Timeline cannot save that event, it says the Timeline's own words as an error (`The timeline was not saved. <reason>`) with `Undo add`, and the event waits in the Timeline's draft. Why an act pressed in Trackers recorded nothing shows on
 the result line too, above the last act, until the next act or until the ledger is read again: a refusal as a
 warning, and a failed save as the error `Trackers.md was not saved: <reason>. Nothing was recorded.` The result line
 is drawn before anything else of the view, so these words stay in view when the row pressed went away. Nothing
@@ -3979,7 +3979,10 @@ Each kind has a least span, below which a resize stops, and a default span for a
   under it, the editor, or a read note. What the heading finds in the words is read once per change of
   the words or the heading. While the DM writes in the tile (the keyboard in its editor or in the editor's
   `/` menu), the editor stays, whatever the words now give the heading, until the keyboard leaves the tile
-  or the heading is gone.
+  or the heading is gone. An input method's composition open in the editor keeps it until the
+  composition ends, also when a sync took the heading away: the editor is the composition's one owner (a
+  reload keeps it, by its note and heading), so the composed letters land in the note's one draft where the
+  DM composed them, never in another view, and are saved.
 - With no such heading, the tile says `No “NPCs” heading in this session’s note` (or the note's name), with
   `Add the heading`, which appends it to the note as a text step, only when the note's own reading then
   finds it there; else the tile says `Splat cannot add it at the note’s end. Add it in the note by hand.`
@@ -3994,7 +3997,10 @@ Each kind has a least span, below which a resize stops, and a default span for a
   unsaved words stop only the tile, each with its words. A wrong path says `No note at “World/Gone.md”.`
   with `Choose another note in Arrange.` under it. A change on disk says `“Session 3” changed on disk.` in
   one line, and its link names where the choice is: `Choose in Notes` while the Notes panel is beside the
-  page, else `Choose on Sessions`; `Choose in Lookup` for a world note.
+  page, else `Choose on Sessions`; `Choose in Lookup` for a world note. A session's note that Sessions
+  could not open (its properties cannot be read, its file holds another session) says `“Session 3” could
+  not be opened.` with `Check its file, then open it on Sessions.` under it, also in a tile that names its
+  file by path: Sessions owns that file, so no tile makes or reads another copy of its words.
 - While the shown grid has a section tile on this session's note, Ctrl+J gives the keyboard to the first of
   them in reading order, with the caret where it was (at the window's end the first time), and the Notes
   panel does not open on that grid. On a grid without one, Notes is the side panel, as on every page.
@@ -4137,8 +4143,11 @@ Each kind has a least span, below which a resize stops, and a default span for a
   actions, by the action pressed, or by the one its entries name after a restart), with `Undo` and without
   `Add to Timeline`, which stays on Trackers so the body keeps its room. Trackers shows it always. A press on
   it carries the ticket of the line it was pressed on, in every view (`Trackers::press_footer`): a line
-  that is no longer the newest act's does nothing. Why the trackers' last act recorded nothing shows in each
-  of their tiles. The tile works out its actions and the result's owner once for each change of the
+  that is no longer the newest act's does nothing. Why the trackers' last act recorded nothing shows only
+  in the view the DM pressed it in (`trackers::view::AskedIn`, named at the press: the tile, by its grid
+  and tile, or Trackers), so one tile's reason is never in another tile, in Trackers, or twice in the
+  page's footer. It ends at the next act in any view, when `Trackers.md` changes on disk, and, for a tile's,
+  when the tiles are hidden (another grid, Arrange, another page: `Trackers::tiles_hidden`). The tile works out its actions and the result's owner once for each change of the
   trackers or of `DM screen.json`.
 
 ### Order of work

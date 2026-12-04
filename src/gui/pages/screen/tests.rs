@@ -3308,6 +3308,116 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     );
 }
 
+/// Two risk states of a tile on this session's note. A sync that takes the tile's heading away
+/// while the input method composes in the tile: the tile's editor stays until the composition
+/// ends, the letters land in the note's one draft, and then the tile says the heading is gone.
+/// A sync that breaks the note's file before Sessions opens it: each tile on the note (this
+/// session's, and by the file's path) names the file and has no editor, so no second copy of
+/// the session's words is made.
+#[test]
+fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
+    let mut shell = Shell::with_size(
+        "screen-section-sync",
+        Seed::Plain,
+        size(px(1920.0), px(1080.0)),
+    );
+    shell.click("DM screen");
+    load_session(&mut shell, SESSION_WORDS);
+    let path = session_file(&mut shell);
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let relative = path
+        .strip_prefix(&campaign)
+        .expect("the note is in the campaign")
+        .to_string_lossy()
+        .into_owned();
+    write_screen(
+        &mut shell,
+        &sections_file(&[
+            ("a", 0, 0, 4, 5, r#""heading": "What happened""#),
+            (
+                "c",
+                4,
+                0,
+                4,
+                5,
+                &format!(r#""note": "{relative}", "heading": "Open threads""#),
+            ),
+        ]),
+    );
+    shell.wait_for_index();
+    shell.press("ctrl-j");
+    assert_eq!(focused_tile(&mut shell).as_deref(), Some("a"));
+    shell.type_text("Rain");
+    shell.update(|root, _, _| root.app.sessions.save_pending());
+    let note = section_note(&mut shell, "a");
+    shell.update(move |_, window, cx| note.compose("か", window, cx));
+    // The sync renames the heading, and the app's next check of the note reads it.
+    let file = fs::read_to_string(&path).unwrap();
+    shell.update(|root, _, cx| {
+        fs::write(&path, file.replace("## What happened", "## What we saw")).unwrap();
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    assert!(session_words(&mut shell).contains("## What we saw"));
+    assert!(
+        section_editor(&mut shell, "a").is_some(),
+        "the composition keeps the tile's editor"
+    );
+    let note = section_note(&mut shell, "a");
+    shell.update(move |_, window, cx| note.commit("楓", window, cx));
+    shell.settle();
+    let words = session_words(&mut shell);
+    assert_eq!(
+        words.matches("Rain楓").count(),
+        1,
+        "the letters land where they were composed, once: {words:?}"
+    );
+    shell.update(|root, _, _| root.app.sessions.save_pending());
+    assert!(
+        fs::read_to_string(&path).unwrap().contains("Rain楓"),
+        "and are saved"
+    );
+    assert!(
+        painted_in(&mut shell, "What happened")
+            .contains("No “What happened” heading in this session’s note."),
+        "after the composition, the tile says the heading is gone"
+    );
+    // A sync breaks the note's file while Sessions shows no note; the DM screen opens it.
+    let played = shell.read(|root| root.app.sessions.gv_selected().expect("the note"));
+    let label = shell.update(move |root, _, _| {
+        let label = root
+            .app
+            .sessions
+            .gv_note_of(played)
+            .map(crate::sessions::Note::label)
+            .expect("the note");
+        root.app.sessions.select(None);
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.extend_from_slice(b"\xff\xfe");
+        fs::write(&path, bytes).unwrap();
+        label
+    });
+    shell.settle();
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_selected()),
+        Some(played),
+        "the DM screen asked Sessions for the note"
+    );
+    for (id, title) in [("a", "What happened"), ("c", "Open threads")] {
+        let words = painted_in(&mut shell, title);
+        assert!(
+            words.contains(&format!("“{label}” could not be opened.")),
+            "{id} names the file: {words}"
+        );
+        assert!(
+            section_editor(&mut shell, id).is_none(),
+            "{id} makes no copy of the note"
+        );
+    }
+    shell.capture("screen-section-sync__01-not-opened__1920x1080");
+}
+
 /// A, an unrelated B, and Undo of A across two tiles on two notes (this session's, and a world
 /// note of the DM's): B's words stay, and A's go back on screen with its data. A note Splat does
 /// not write (a plain note) is read in the tile: two tiles on one roll table keep two results,
@@ -3786,6 +3896,24 @@ fn section_tile_states() {
         // heading starts at the top.
         shell.type_text(" /");
         assert!(shell.bounds("Generate NPC").is_some(), "the menu opens");
+        // The menu ends when its tile leaves the screen: after a change of grid and back it does
+        // not show again without a key. A new `/` in the tile opens it again.
+        shell.press("ctrl-2");
+        assert_eq!(grid_shown(&mut shell), "Party");
+        shell.press("ctrl-1");
+        assert_eq!(grid_shown(&mut shell), "Notes");
+        assert!(
+            shell.bounds("Generate NPC").is_none(),
+            "a change of grid and back ended the menu"
+        );
+        shell.press("alt-3");
+        shell.press("enter");
+        assert_eq!(focused_tile(&mut shell).as_deref(), Some("plan"));
+        shell.type_text(" /");
+        assert!(
+            shell.bounds("Generate NPC").is_some(),
+            "a new / opens it again"
+        );
         let scrolled = tile_state(&mut shell, "happened", |state| state.body.offset().y);
         assert!(
             scrolled < px(0.0),
@@ -5210,7 +5338,11 @@ fn the_due_tile_is_the_trackers_due_list() {
             let first = crate::trackers::view::due_rows(&root.app.trackers).remove(0);
             root.app
                 .trackers
-                .press_done(&first.notice, &first.parts.ticks);
+                .press_done(
+                    &first.notice,
+                    &first.parts.ticks,
+                    crate::trackers::view::AskedIn::Trackers,
+                );
             cx.notify();
         });
         assert_eq!(notices(&mut shell), both[1..], "the first is done");
@@ -5230,7 +5362,11 @@ fn the_due_tile_is_the_trackers_due_list() {
             let last = crate::trackers::view::due_rows(&root.app.trackers).remove(0);
             root.app
                 .trackers
-                .press_done(&last.notice, &last.parts.ticks);
+                .press_done(
+                    &last.notice,
+                    &last.parts.ticks,
+                    crate::trackers::view::AskedIn::Trackers,
+                );
             cx.notify();
         });
         assert!(notices(&mut shell).is_empty(), "its own is done");
@@ -5398,7 +5534,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.press("enter");
         assert_eq!(race_clock(&mut shell), 22, "it recorded nothing");
         assert!(
-            shell.read(|root| root.app.trackers.reason.is_some()),
+            shell.read(|root| root.app.trackers.unrecorded().is_some()),
             "and says why"
         );
         assert_eq!(
@@ -5431,22 +5567,40 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert_eq!(
             (
                 race_clock(&mut shell),
-                shell.read(|root| root.app.trackers.reason.is_some()),
+                shell.read(|root| root.app.trackers.unrecorded().is_some()),
                 shell.read(|root| root.app.trackers.test_typed().map(str::to_owned)),
             ),
             (clock, true, Some("4".to_owned())),
             "a changed action records nothing, says why, and keeps the number"
         );
-        // Two tiles with no room for it give the page the trackers' one reason: it shows once.
+        // The reason is the answer of the tile that asked, and of no other view: not the Due
+        // tiles, not the narrow tile with the same action (which has no room for a footer, and
+        // would give it to the page's footer), not the page.
+        let reason = "That action changed in its note.";
         assert_eq!(
+            painted(&mut shell).matches(reason).count(),
+            1,
+            "the reason shows once: {}",
             painted(&mut shell)
-                .matches("That action changed in its note.")
-                .count(),
-            3,
-            "the reason in the quick tile, in the Due tile, and once on the page"
+        );
+        assert!(
+            words_in(&mut shell, "quick").contains(reason),
+            "in the tile that asked"
         );
         shell.capture(&format!("screen-quick__08-action-changed__{suffix}"));
         shell.press("escape");
+        // Trackers did not ask: beside the page, it does not show it either.
+        shell.press("ctrl-t");
+        assert!(
+            side_panel(&mut shell),
+            "Trackers is open beside the page"
+        );
+        assert_eq!(
+            painted(&mut shell).matches(reason).count(),
+            1,
+            "Trackers shows no reason of a tile's act"
+        );
+        shell.press("ctrl-t");
         // An outside edit of the house rule note takes the second action out of play, read as
         // the app reads it: its slot names it, muted, and the later actions keep their slots and
         // digits.

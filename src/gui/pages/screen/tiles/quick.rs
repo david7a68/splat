@@ -30,7 +30,7 @@ use crate::gui::{SplatRoot, kit};
 use crate::screen::resolved::Resolved;
 use crate::screen::{Kind, QuickActions, TileKey};
 use crate::trackers::ActionRef;
-use crate::trackers::view::{ActOn, AskedIn, QuickAction};
+use crate::trackers::view::{ActOn, QuickAction};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
 use std::sync::Arc;
 
@@ -86,14 +86,6 @@ impl Draft {
             }
             None => self.chosen.push(action.clone()),
         }
-    }
-}
-
-/// The view a tile's amount field belongs to.
-fn asked_in(key: &TileKey) -> AskedIn {
-    AskedIn::Tile {
-        grid: key.grid().0.clone(),
-        tile: key.tile().0.clone(),
     }
 }
 
@@ -232,7 +224,7 @@ pub(super) fn view(
         });
     }
     let chosen = chosen(root, quick, &room.key, cx);
-    let from = asked_in(&room.key);
+    let from = super::asked_in(&room.key);
     let tile_focus = root.pages.screen.tile(&room.key, cx).focus.clone();
     // The digits press while the tile holds the keyboard: then each button shows its own.
     let digits = tile_focus.contains_focused(window, cx);
@@ -369,7 +361,7 @@ pub(super) fn key(
     {
         root.app
             .trackers
-            .press_quick(&slot.reference, asked_in(held));
+            .press_quick(&slot.reference, super::asked_in(held));
     }
     true
 }

@@ -362,7 +362,9 @@ impl SplatRoot {
         // A pressed dice number: the run rolls it, or it is a preview.
         app.route_rolls(ctx);
         app.route(ctx);
-        app.follow_page_change();
+        if app.follow_page_change() == Some(Page::Screen) {
+            pages::screen::tiles_hidden(self);
+        }
         // After the routing above, which can change what a reader shows.
         pages::end_heading_asks(self);
         let Self { app, ctx, .. } = self;

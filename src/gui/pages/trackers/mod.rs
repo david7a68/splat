@@ -437,7 +437,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
                 if let Some(press) = pressed.take()
                     && let Some(ticket) = &press.ticket
                 {
-                    root.app.trackers.press_footer(press.id, ticket);
+                    root.app.trackers.press_footer(press.id, ticket, AskedIn::Trackers);
                     cx.notify();
                 }
             },
@@ -467,7 +467,7 @@ fn body(
             kit::Button::quiet("trackers-read-again", "Try again")
                 .density(Density::Read)
                 .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.trackers.read_again();
+                    root.app.trackers.read_again(AskedIn::Trackers);
                     cx.notify();
                 })),
         );
@@ -635,7 +635,8 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
             .name(parts.done_name.clone())
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, _, cx| {
-                root.app.trackers.press_done(&done_notice, &ticks);
+                root.app.trackers
+                    .press_done(&done_notice, &ticks, AskedIn::Trackers);
                 cx.notify();
             }));
         let dismiss_notice = row.notice.clone();
@@ -648,7 +649,9 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
         )
         .item(kit::MenuItem::new("Dismiss").on_click(cx.listener(
             move |root, _, _, cx| {
-                root.app.trackers.press_dismiss(&dismiss_notice);
+                root.app
+                    .trackers
+                    .press_dismiss(&dismiss_notice, AskedIn::Trackers);
                 cx.notify();
             },
         )));
@@ -658,7 +661,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
                 move |root, _, _, cx| {
                     root.app
                         .trackers
-                        .press_in_view(Act::DismissAll(all.clone()));
+                        .press_in_view(Act::DismissAll(all.clone()), AskedIn::Trackers);
                     cx.notify();
                 },
             )));
@@ -704,7 +707,10 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
                         .on_click(cx.listener(move |root, _, _, cx| {
                             root.app
                                 .trackers
-                                .press_in_view(Act::Roll(notice.clone(), table.clone()));
+                                .press_in_view(
+                                    Act::Roll(notice.clone(), table.clone()),
+                                    AskedIn::Trackers,
+                                );
                             cx.notify();
                         })),
                 )

@@ -547,8 +547,11 @@ pub struct Trackers {
     /// so the store issues its order then and never at a draw.
     pub(crate) results: crate::design::Results<Played, NewestAct>,
     last_check: Option<Instant>,
-    /// Why the last act wrote nothing.
-    pub reason: Option<Unrecorded>,
+    /// Why the last act wrote nothing, with the view that asked for that act: only that view
+    /// shows it (`view::reason`). The next act replaces it, a change of `Trackers.md` read from
+    /// disk ends it, and a tile's answer ends when the DM screen's tiles are hidden
+    /// (`Trackers::tiles_hidden`).
+    reason: Option<(view::AskedIn, Unrecorded)>,
     pub added: Option<Added>,
     /// The session being played, for the stamp and for Undo.
     pub played: Option<Uuid>,
@@ -774,9 +777,9 @@ impl Trackers {
         })
     }
 
-    /// An act built from the values and notices of the file on disk. Why it wrote nothing
-    /// shows on the view's result line.
-    fn act(&mut self, act: Act<'_>) {
+    /// An act built from the values and notices of the file on disk, asked for in view `from`.
+    /// Why it wrote nothing shows on that view's result line, and on no other.
+    fn act(&mut self, act: Act<'_>, from: &view::AskedIn) {
         let today = self.today.clone();
         let session = self.played;
         let next_id = self.next_id.unwrap_or(Uuid::new_v4);
@@ -797,7 +800,7 @@ impl Trackers {
         if let Err(Some(reason)) = self.commit(failed, |rules, ledger| {
             act.build(rules, ledger, &today, session, next_id)
         }) {
-            self.reason = Some(reason);
+            self.reason = Some((from.clone(), reason));
         }
     }
 
@@ -887,7 +890,8 @@ impl Trackers {
     /// amount is typed on Trackers, so a failed act opens Trackers' field again with it.
     #[cfg(feature = "test-support")]
     pub fn press(&mut self, key: &str, instance: Option<&str>, label: &str, asked: Option<i64>) {
-        self.press_at(key, instance, label.into(), asked);
+        let from = view::AskedIn::Trackers;
+        self.press_at(key, instance, label.into(), asked, &from);
         if let Some(amount) = asked
             && self.reason.is_some()
             && let Some(quick) = self
@@ -896,56 +900,56 @@ impl Trackers {
                 .and_then(|def| def.quick.iter().find(|quick| quick.label == label))
         {
             let action = ActionRef::of(key, instance, quick);
-            let asked = view::Asked {
-                amount,
-                from: view::AskedIn::Trackers,
-            };
-            self.view.ask_again(action, &asked);
+            self.view.ask_again(action, amount, from);
         }
     }
 
-    /// A quick action, named by its label and, from a reference, what it does. A view's
-    /// press comes here through `view::Act::Press`, which opens its amount field again when the
-    /// act recorded nothing.
+    /// A quick action, named by its label and, from a reference, what it does, asked for in
+    /// view `from`. A view's press comes here through `view::Act::Press`, which opens its amount
+    /// field again when the act recorded nothing.
     pub fn press_at(
         &mut self,
         key: &str,
         instance: Option<&str>,
         action: QuickRef<'_>,
         asked: Option<i64>,
+        from: &view::AskedIn,
     ) {
-        self.act(Act::Press {
-            key,
-            instance,
-            action,
-            asked,
-        });
+        self.act(
+            Act::Press {
+                key,
+                instance,
+                action,
+                asked,
+            },
+            from,
+        );
     }
 
     /// A notice's `Roll <table>`: for the next name when the table names its rolls.
-    pub fn roll_notice(&mut self, drawn: &Notice, table: &str) {
-        self.act(Act::Roll { drawn, table });
+    pub fn roll_notice(&mut self, drawn: &Notice, table: &str, from: &view::AskedIn) {
+        self.act(Act::Roll { drawn, table }, from);
     }
 
     /// `Done`: the ticked proposed changes and the notice's end, as one act.
-    pub fn done(&mut self, drawn: &Notice, ticked: &[bool]) {
-        self.act(Act::Done { drawn, ticked });
+    pub fn done(&mut self, drawn: &Notice, ticked: &[bool], from: &view::AskedIn) {
+        self.act(Act::Done { drawn, ticked }, from);
     }
 
     /// `Dismiss`: the notice ends, and nothing is applied.
-    pub fn dismiss(&mut self, drawn: &Notice) {
-        self.act(Act::Dismiss { drawn });
+    pub fn dismiss(&mut self, drawn: &Notice, from: &view::AskedIn) {
+        self.act(Act::Dismiss { drawn }, from);
     }
 
     /// `Dismiss all` on a day mark's row: each of its open days ends, as one act, and nothing is
     /// applied. The days must be the ones the row showed.
-    pub fn dismiss_all(&mut self, drawn: &Notice) {
-        self.act(Act::DismissAll { drawn });
+    pub fn dismiss_all(&mut self, drawn: &Notice, from: &view::AskedIn) {
+        self.act(Act::DismissAll { drawn }, from);
     }
 
     /// `Undo: <label>`: these entries, exactly as the line named them, leave the ledger. When a
     /// later entry about a notice would then count for nothing, it writes nothing and names it.
-    pub fn undo(&mut self, expected: &[Entry]) {
+    pub fn undo(&mut self, expected: &[Entry], from: &view::AskedIn) {
         let session = self.played;
         let today = self.today.clone();
         let failed = crate::design::results::FailedAct::NotUndone {
@@ -954,7 +958,7 @@ impl Trackers {
         if let Err(Some(reason)) = self.commit(failed, |rules, ledger| {
             undo_op(rules, &today, ledger, session, expected)
         }) {
-            self.reason = Some(reason);
+            self.reason = Some((from.clone(), reason));
         }
     }
 }
