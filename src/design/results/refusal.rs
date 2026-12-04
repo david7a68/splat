@@ -258,6 +258,8 @@ pub enum Kind {
     Scene,
     /// A creature from a stat block: `creature Cinder Wolf`.
     Creature,
+    /// An encounter group: `group Goblin Wave`.
+    Group,
     /// An NPC: `NPC Rook Ambry`.
     Npc,
     /// An entry of a tracker's history in `Trackers.md`, by its label: `entry “Take seal”`.
@@ -275,6 +277,7 @@ impl Kind {
             Self::Recording => format!("recording for {name}"),
             Self::Scene => format!("scene “{name}”"),
             Self::Creature => format!("creature {name}"),
+            Self::Group => format!("group {name}"),
             Self::Npc => format!("NPC {name}"),
             Self::Entry => format!("entry “{name}”"),
             Self::Run => format!("run of {name}"),
@@ -1712,6 +1715,20 @@ mod tests {
                 ),
                 "The entry “Take seal” was not put back into Trackers.md. The entry before it \
                  changed on disk. Check Trackers.md first.",
+                Tone::Warning,
+            ),
+            // The encounter tile's Add to fight of a planned group (#1021 review).
+            (
+                Refusal::new(
+                    FailedAct::NotAdded {
+                        what: Thing::new(Kind::Group, name("Goblin Wave")),
+                        to: name("Bridge Ambush"),
+                    },
+                    Cause::Changed(File::RunFile),
+                    Recovery::First(Step::KeepRun),
+                ),
+                "The group Goblin Wave was not added to Bridge Ambush. The run file changed on \
+                 disk. Choose how to keep this run first.",
                 Tone::Warning,
             ),
             // World's and Lookup's Add to fight (W0).

@@ -1563,6 +1563,7 @@ impl Run {
     /// (`plan_join_result`). A refusal is the caller's to say, where the DM pressed (`Err` with
     /// the run's words): the run keeps nothing of it.
     pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), String> {
+        use crate::design::results::{FailedAct, Fallback, Kind, Name, Thing};
         // The file holds the run as it stands before the add, so its bytes are the ones the
         // Undo puts back.
         if self.storage.is_some() && self.dirty {
@@ -1579,26 +1580,24 @@ impl Run {
             None => None,
         };
         let name = group.name.clone();
-        self.apply(Command::AddGroup(group, None))?;
-        let Some(&step) = self.history_steps.last() else {
-            return Ok(());
+        let act = FailedAct::NotAdded {
+            what: Thing::new(
+                Kind::Group,
+                Name::new(name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
+            ),
+            to: Name::new(self.name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
         };
-        let Some((path, before)) = file else {
+        // The add is worked out, written with the run, and only then is it the run's: a file
+        // that changed on disk refuses it, and the roster and the tile show no group.
+        let staged = self.stage_step(Command::AddGroup(group, None))?;
+        let saved = self
+            .on_disk_first(act, staged, Self::with_step, |run, staged| {
+                run.commit_step(staged);
+                run.reroll = None;
+            })
+            .map_err(|refusal| refusal.words().as_str().to_owned())?;
+        let (Some(&step), Some((path, before))) = (self.history_steps.last(), file) else {
             return Ok(());
-        };
-        // The add's own save first, so no other change reaches the file in its place; the join
-        // then holds what that save wrote, or nothing when it failed (the run says why, as for
-        // any save, and only the run page's own Undo takes the step back).
-        let saved = match self.save() {
-            Ok(()) => self
-                .storage
-                .as_ref()
-                .filter(|storage| storage.path == path)
-                .and_then(|storage| storage.baseline().cloned()),
-            Err(error) => {
-                self.error = Some(error);
-                None
-            }
         };
         self.plan_join = Some(PlanJoin {
             step,
@@ -1608,6 +1607,27 @@ impl Run {
             saved,
         });
         Ok(())
+    }
+    /// The run file's bytes with `staged` as its newest step: the Undo stack as `keep_step`
+    /// leaves it (its oldest step gone at the limit), and the staged state.
+    fn with_step(&self, campaign: Uuid, staged: &Staged) -> Result<Vec<u8>, String> {
+        let extra = (self.history.len() + 1).saturating_sub(undo::LIMIT);
+        let from = |len: usize| extra.min(len);
+        let mut history = self.history[from(self.history.len())..].to_vec();
+        history.push(self.before_step(staged));
+        let mut labels = self.history_labels[from(self.history_labels.len())..].to_vec();
+        labels.push(staged.named.0.clone());
+        let mut from_sheet = self.history_from_sheet[from(self.history_from_sheet.len())..].to_vec();
+        from_sheet.push(false);
+        file_bytes(self.saved_form_of(
+            campaign,
+            &staged.next,
+            Stack {
+                history: &history,
+                labels: &labels,
+                from_sheet: &from_sheet,
+            },
+        ))
     }
     /// The run file's baseline moves (`Storage::set_baseline`), with this run's join and
     /// newest step.
@@ -1818,6 +1838,15 @@ impl Run {
     }
 
     pub fn apply_step(&mut self, command: Command) -> Result<(), String> {
+        let staged = self.stage_step(command)?;
+        self.commit_step(staged);
+        Ok(())
+    }
+    /// A step worked out on a copy of the state, with what its commit needs: nothing of the run
+    /// shows it yet (`commit_step` makes it the run's). A failed command changes nothing but
+    /// the roster's read on Begin and the merge of typed initiative digits, neither a step of
+    /// the DM's.
+    fn stage_step(&mut self, command: Command) -> Result<Staged, String> {
         if matches!(command, Command::Begin) {
             self.roster_stamp = None;
             self.refresh_roster_faults();
@@ -2072,6 +2101,37 @@ impl Run {
             &undo_label,
             target.as_deref(),
         ));
+        Ok(Staged {
+            next,
+            cast,
+            named: (undo_label, target),
+            recharged,
+            began,
+            follow_turn,
+            roster_ties,
+            live_initiative,
+            initiative_edit,
+        })
+    }
+    /// The state before a staged step, as the Undo stack keeps it: the save as it stood.
+    fn before_step(&self, staged: &Staged) -> State {
+        let mut before = self.state.clone();
+        before.cast = staged.cast.clone();
+        before
+    }
+    /// A staged step becomes the run's: its state, its Undo step and its result.
+    fn commit_step(&mut self, staged: Staged) {
+        let Staged {
+            next,
+            cast,
+            named: (undo_label, target),
+            recharged,
+            began,
+            follow_turn,
+            roster_ties,
+            live_initiative,
+            initiative_edit,
+        } = staged;
         self.notice = None;
         // The step keeps the save as it stood, and the save is finished: its tile disarms.
         let finished = cast.is_some();
@@ -2116,7 +2176,6 @@ impl Run {
         }
         self.dirty = true;
         self.error = None;
-        Ok(())
     }
     pub fn participant_command(
         state: &mut State,
@@ -2367,9 +2426,7 @@ impl Run {
     /// refusal, and nothing changes: the roster, the Undo steps and the file stay as they were.
     /// A run with no file only takes the step back.
     fn undo_newest(&mut self) -> Result<(), crate::design::results::Refusal> {
-        use crate::design::results::{
-            Cause, FailedAct, Fallback, File, Folder, Name, Recovery, Refusal, Step,
-        };
+        use crate::design::results::{FailedAct, Fallback, Name};
         let Some(label) = self
             .history_labels
             .last()
@@ -2386,28 +2443,60 @@ impl Run {
                 act: Name::new(label.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
             }
         };
-        let Some(storage) = &self.storage else {
-            self.take_back();
-            return Ok(());
+        self.on_disk_first(
+            act,
+            (),
+            |run, campaign, ()| {
+                let newest = run.history_steps.last().copied();
+                let path = run.storage.as_ref().map(|storage| &storage.path);
+                // A planned group's add puts back the file's own bytes from before it.
+                if let Some(join) = run
+                    .plan_join
+                    .as_ref()
+                    .filter(|join| Some(join.step) == newest && Some(&join.path) == path)
+                {
+                    return Ok(join.before.clone());
+                }
+                let (after, _) = run.taken_back().expect("the run has a step to take back");
+                let kept = |len: usize| len.saturating_sub(1);
+                let stack = Stack {
+                    history: &run.history[..kept(run.history.len())],
+                    labels: &run.history_labels[..kept(run.history_labels.len())],
+                    from_sheet: &run.history_from_sheet[..kept(run.history_from_sheet.len())],
+                };
+                file_bytes(run.saved_form_of(campaign, &after, stack))
+            },
+            |run, ()| run.take_back(),
+        )
+        .map(|_| ())
+    }
+    /// A change of the run that must be on disk before it shows (#1020, #1021 review): every
+    /// Undo of a step (`undo_newest`) and the encounter tile's join of a planned group
+    /// (`join_from_plan`). `bytes` gives the run file as it holds the change (from `staged`,
+    /// the change worked out, and the run's campaign); the one run-file write puts them on disk
+    /// while the file holds the bytes the run last wrote or read; only then does `publish` make
+    /// the change the run's, in memory, and the baseline moves to the written bytes. A file that
+    /// changed on disk, a folder that is gone or a write the system refused gives a refusal of
+    /// `act`, and nothing of the run changes. A run with no file publishes at once. It gives the
+    /// bytes written, if any.
+    fn on_disk_first<S>(
+        &mut self,
+        act: crate::design::results::FailedAct,
+        staged: S,
+        bytes: impl FnOnce(&Self, Uuid, &S) -> Result<Vec<u8>, String>,
+        publish: impl FnOnce(&mut Self, S),
+    ) -> Result<Option<Vec<u8>>, crate::design::results::Refusal> {
+        use crate::design::results::{Cause, File, Folder, Recovery, Refusal, Step};
+        let Some(campaign) = self.storage.as_ref().map(|storage| storage.campaign) else {
+            publish(self, staged);
+            return Ok(None);
         };
-        let newest = self.history_steps.last().copied();
-        let bytes = match self
-            .plan_join
-            .as_ref()
-            .filter(|join| Some(join.step) == newest && join.path == storage.path)
-        {
-            Some(join) => Ok(join.before.clone()),
-            None => {
-                let campaign = storage.campaign;
-                let (after, _) = self.taken_back().expect("the run has a step to take back");
-                self.saved_form_of(campaign, &after, 1)
-                    .and_then(|saved| serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string()))
-            }
-        };
-        let written = bytes.map_err(WriteFault::Failed).and_then(|bytes| {
-            self.write_run_file(&bytes)?;
-            Ok(bytes)
-        });
+        let written = bytes(self, campaign, &staged)
+            .map_err(WriteFault::Failed)
+            .and_then(|bytes| {
+                self.write_run_file(&bytes)?;
+                Ok(bytes)
+            });
         let bytes = match written {
             Ok(bytes) => bytes,
             Err(fault) => {
@@ -2428,12 +2517,12 @@ impl Run {
                 return Err(Refusal::new(act, cause, Recovery::First(recovery)));
             }
         };
-        self.take_back();
+        publish(self, staged);
         self.baseline_moved(Some(bytes.clone()));
         // Saved only when the run in memory is what the file holds now: a change with no step
         // of its own (a sync setting, a carried note, a revised Prep) stays to be saved.
         self.dirty = !self.is_held_in(&bytes);
-        Ok(())
+        Ok(Some(bytes))
     }
     /// The state the run holds once its newest step goes, and the save's cast that step held:
     /// the state from before the step, with what D&D Beyond last confirmed kept, and with no
@@ -3695,6 +3784,33 @@ struct PlanJoin {
     saved: Option<Vec<u8>>,
 }
 
+/// A step worked out but not yet the run's (`Run::stage_step`): its next state, the save it
+/// finished, its Undo name, and what its commit shows (`Run::commit_step`).
+struct Staged {
+    next: State,
+    cast: Option<rolling::Cast>,
+    named: Named,
+    recharged: Option<effect::RechargeRoll>,
+    began: bool,
+    follow_turn: bool,
+    roster_ties: bool,
+    live_initiative: Option<(usize, i64, bool, bool)>,
+    initiative_edit: Option<usize>,
+}
+
+/// The run's Undo stack as a file holds it (`Run::saved_form_of`): the states before each step,
+/// their names, and whether a sheet made each.
+struct Stack<'a> {
+    history: &'a [State],
+    labels: &'a [String],
+    from_sheet: &'a [bool],
+}
+
+/// A run's file form as the bytes Splat writes.
+fn file_bytes(saved: Result<SavedRun, String>) -> Result<Vec<u8>, String> {
+    saved.and_then(|saved| serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string()))
+}
+
 /// Why a write of the run file did not happen (`Run::write_run_file`).
 enum WriteFault {
     /// The campaign's or the run's folder is gone.
@@ -4002,17 +4118,25 @@ impl Run {
     }
     /// The run in memory as its file holds it.
     fn saved_form(&self, campaign: Uuid) -> Result<SavedRun, String> {
-        self.saved_form_of(campaign, &self.state, 0)
+        self.saved_form_of(
+            campaign,
+            &self.state,
+            Stack {
+                history: &self.history,
+                labels: &self.history_labels,
+                from_sheet: &self.history_from_sheet,
+            },
+        )
     }
-    /// The run as its file would hold it with `state` in place of its own and its newest
-    /// `taken` Undo steps gone (`undo_newest` writes the run without its newest step).
+    /// The run as its file would hold it with `state` and `stack` in place of its own: the one
+    /// file form of a save, of an Undo (the stack without its newest step) and of a step that
+    /// must be on disk before it shows (the stack with the staged step).
     fn saved_form_of(
         &self,
         campaign: Uuid,
         state: &State,
-        taken: usize,
+        stack: Stack<'_>,
     ) -> Result<SavedRun, String> {
-        let kept = |len: usize| len.saturating_sub(taken);
         Ok(SavedRun {
             rest_order: self.rest_order,
             version: 1,
@@ -4029,9 +4153,9 @@ impl Run {
             stopped_players: self.stopped_players_in(state),
             spent_inspiration: self.spent_inspiration.clone(),
             undo: Some(undo::save(
-                &self.history[..kept(self.history.len())],
-                &self.history_labels[..kept(self.history_labels.len())],
-                &self.history_from_sheet[..kept(self.history_from_sheet.len())],
+                stack.history,
+                stack.labels,
+                stack.from_sheet,
                 state,
                 UNDO_FILE_BYTES,
             )?),
@@ -4057,8 +4181,7 @@ impl Run {
             return Ok(());
         }
         let campaign = self.storage.as_ref().map(|storage| storage.campaign);
-        let saved = self.saved_form(campaign.expect("checked above"))?;
-        let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
+        let bytes = file_bytes(self.saved_form(campaign.expect("checked above")))?;
         match self.write_run_file(&bytes) {
             Ok(()) => {}
             Err(WriteFault::Changed) => {
@@ -6354,6 +6477,31 @@ mod tests {
         run.baseline_moved(Some(compact.clone()));
         let roster = run.state.participants.len();
         let ticket = |run: &Run| run.newest_step_result().unwrap().ticket_for_caller_test();
+
+        // A sync changes the clean run file, then the tile adds a group: the add is written
+        // first, so the changed file refuses it, with its reason, and neither the roster, the
+        // Undo steps, the file nor the tile's result shows the group.
+        let synced = b"{\"changed\": \"by a sync tool before the add\"}".to_vec();
+        fs::write(&path, &synced).unwrap();
+        let steps = run.history.len();
+        assert_eq!(
+            run.join_from_plan(guard_group("Reserve", 2)).unwrap_err(),
+            format!(
+                "The group Reserve was not added to {}. The run file changed on disk. Choose how \
+                 to keep this run first.",
+                run.name
+            )
+        );
+        assert_eq!(
+            (run.state.participants.len(), run.history.len()),
+            (roster, steps),
+            "the refused add left the roster and the Undo steps"
+        );
+        assert_eq!(fs::read(&path).unwrap(), synced, "the file keeps the sync's bytes");
+        assert!(run.plan_join_result().is_none(), "no result says Added");
+        // The sync's change goes back: the file holds the run's own bytes again.
+        fs::write(&path, &compact).unwrap();
+        run.disk_conflict = false;
 
         run.join_from_plan(guard_group("Reserve", 2)).unwrap();
         run.save().unwrap();
