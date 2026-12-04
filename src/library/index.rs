@@ -1015,11 +1015,16 @@ mod tests {
         assert_eq!(said(loaded), said(&fresh));
         let (followed, new) = (loaded.index(), fresh.index());
         for &scope in scopes {
-            assert_eq!(followed.total(scope), new.total(scope));
-            assert_eq!(followed.section_counts(scope), new.section_counts(scope));
+            assert_eq!(followed.total(scope), new.total(scope), "{scope:?} total");
+            assert_eq!(
+                followed.section_counts(scope),
+                new.section_counts(scope),
+                "{scope:?} section counts"
+            );
             assert_eq!(
                 followed.unreadable_counts(scope),
-                new.unreadable_counts(scope)
+                new.unreadable_counts(scope),
+                "{scope:?} unreadable counts"
             );
             assert_eq!(
                 followed.choices(loaded, scope),
