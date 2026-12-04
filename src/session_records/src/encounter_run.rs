@@ -179,6 +179,9 @@ pub struct SavedRunInfo {
     pub saved_at: Option<u64>,
     /// Who holds values not sent to D&D Beyond.
     pub unsent: Vec<String>,
+    /// The print of the bytes the row was drawn from (`None`: the list could not read them). A
+    /// delete from the row removes only that file (`DeletedRun::delete`).
+    pub seen: Option<splat_campaign::file_batch::Print>,
 }
 
 /// A run file the DM deleted, kept in memory for one step of undo.
@@ -188,43 +191,52 @@ pub struct DeletedRun {
     saved_at: Option<std::time::SystemTime>,
     pub encounter: String,
     pub unsent: Vec<String>,
+    /// The file is gone, but the system did not confirm it: the DM's words.
+    unsynced: Option<String>,
 }
 
 impl DeletedRun {
     /// One deletion warning on every page, including the way to keep unsent changes.
     pub fn message(&self) -> String {
         let name = &self.encounter;
-        if self.unsent.is_empty() {
+        let mut words = if self.unsent.is_empty() {
             format!("Deleted the saved run of “{name}”.")
         } else {
             format!(
                 "Deleted the saved run of “{name}”. It held changes for {} that D&D Beyond does not have. Undo to keep them.",
                 self.unsent.join(", ")
             )
+        };
+        if let Some(unsynced) = &self.unsynced {
+            words.push(' ');
+            words.push_str(unsynced);
         }
+        words
     }
 
-    /// Remove the run's file.
+    /// Remove the run's file: only the file the row was drawn from (`info.seen`). The Undo keeps
+    /// the exact bytes the remove took; nothing here reads the file to make its own baseline.
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
-        let bytes = fs::read(&info.path).map_err(|e| e.to_string())?;
+        const CHANGED: &str = "The saved run changed on disk. Nothing was deleted.";
+        let seen = info.seen.as_ref().ok_or(CHANGED)?;
         let saved_at = fs::metadata(&info.path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        // The one conditional write: the file goes only while it holds the bytes read here.
-        use splat_campaign::file_batch::{Refusal, write};
-        match write(&info.path, Some(&bytes), None) {
-            Ok(()) => {}
-            Err(Refusal::Changed | Refusal::Exists) => {
-                return Err("The saved run changed on disk. Nothing was deleted.".to_owned());
-            }
-            Err(refusal) => return Err(refusal.words(&info.path)),
-        }
+        use splat_campaign::file_batch::{Outcome, Refusal, remove_seen, unsynced_words};
+        let (bytes, unsynced) = match remove_seen(&info.path, seen) {
+            Outcome::Done(bytes) => (bytes, None),
+            // Gone: the Undo is made, and the fault shows in the deletion's message.
+            Outcome::Unsynced(bytes, error) => (bytes, Some(unsynced_words(&info.path, &error))),
+            Outcome::Refused(Refusal::Changed | Refusal::Exists) => return Err(CHANGED.into()),
+            outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
+        };
         Ok(Self {
             path: info.path.clone(),
             bytes,
             saved_at,
             encounter: info.encounter.clone(),
             unsent: info.unsent.clone(),
+            unsynced,
         })
     }
     /// Put the file back as it was. A file that has since appeared there stays.

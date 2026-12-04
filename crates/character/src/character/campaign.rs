@@ -677,11 +677,17 @@ fn put(
     after: Option<&str>,
     words: &'static str,
 ) -> Result<bool, CampaignCopyError> {
-    use splat_campaign::file_batch::Refusal;
+    use splat_campaign::file_batch::{Outcome, Refusal};
     match disk::write(path, expected.map(str::as_bytes), after.map(str::as_bytes)) {
-        Ok(()) => Ok(true),
-        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
-        Err(Refusal::Io(_)) => Err(words.into()),
+        // The change is on disk. A failed folder sync is not shown: a save of the campaign
+        // copy has no notice for a done write (a gap the PR names).
+        Outcome::Done(()) | Outcome::Unsynced((), _) => Ok(true),
+        Outcome::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
+        Outcome::Refused(Refusal::Io(_)) => Err(words.into()),
+        // An outside file is kept beside: its words name both files, and the save stops.
+        outcome @ Outcome::NotRestored { .. } => {
+            Err(outcome.words(path).unwrap_or_default().into())
+        }
     }
 }
 /// A temporary file beside `path`, holding `bytes` on disk, ready to persist.

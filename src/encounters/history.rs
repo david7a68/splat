@@ -193,6 +193,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: Vec::new(),
+            seen: None,
         }
     }
     fn event(run: &SavedRunInfo, session: Option<Uuid>) -> Event {

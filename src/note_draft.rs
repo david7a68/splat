@@ -544,9 +544,14 @@ impl<F: NoteFile> FileDraft<F> {
         let written = write_guarded(self.root.as_deref(), &self.path, Some(&expected.0), &text);
         match written {
             Ok(wrote) => {
+                // On disk: the baseline moves. A folder the system did not confirm says so in
+                // the draft's status, and the next save writes the same bytes again.
+                self.state = match wrote.unsynced() {
+                    Some(words) => DraftState::Failed(words.to_owned()),
+                    None => DraftState::Saved,
+                };
                 self.wrote = Some(wrote);
                 self.baseline = Some(Own(text));
-                self.state = DraftState::Saved;
                 self.disk = None;
                 self.first_edit = None;
                 self.waiting = None;
@@ -566,6 +571,8 @@ impl<F: NoteFile> FileDraft<F> {
                 self.state = DraftState::Failed(not_saved(&error));
             }
             Err(Refusal::Exists) => self.state = DraftState::Conflict,
+            // The next write meets the file as it is now (`Changed`) and shows it.
+            Err(Refusal::NotRestored(words)) => self.state = DraftState::Failed(words),
         }
         // Not written: a recorded act's write waits with its exact bytes, as that act (not
         // after another note took the path: nothing of this note's waits then).
@@ -761,9 +768,16 @@ impl<F: NoteFile> FileDraft<F> {
 pub struct Wrote {
     replaced: Option<String>,
     written: String,
+    /// The write is on disk, but the system did not confirm its folder: the DM's words.
+    unsynced: Option<String>,
 }
 
 impl Wrote {
+    /// The write is on disk, but the system did not confirm it: what to tell the DM.
+    pub fn unsynced(&self) -> Option<&str> {
+        self.unsynced.as_deref()
+    }
+
     /// The bytes the write replaced; `None` when it made the file.
     pub fn replaced(&self) -> Option<&str> {
         self.replaced.as_deref()
@@ -867,6 +881,9 @@ pub enum Refusal {
     Unreadable(std::io::Error),
     /// The system refused: its error, for the DM's words (`not_saved`, `FileFault`).
     Io(std::io::Error),
+    /// The file changed while Splat wrote it, and the other file could not go back: it is kept
+    /// beside, and these words name both files. Read the file again before the next write.
+    NotRestored(String),
 }
 
 /// The one way Splat puts a note's bytes on disk (a world note, a Library note, the session
@@ -894,20 +911,32 @@ pub fn write_guarded(
         return Err(Refusal::ReadOnly(read_only.reason()));
     }
     // The one conditional write: it checks the very file it replaces (`file_batch`).
-    use splat_campaign::file_batch;
-    file_batch::write(path, expected.map(str::as_bytes), Some(text.as_bytes())).map_err(
-        |refusal| match refusal {
-            file_batch::Refusal::Changed => Refusal::Changed,
-            file_batch::Refusal::Exists => Refusal::Exists,
-            file_batch::Refusal::Unreadable(error) => Refusal::Unreadable(error),
-            file_batch::Refusal::Io(error) => Refusal::Io(error),
-        },
-    )?;
+    use splat_campaign::file_batch::{self, Outcome};
+    let outcome = file_batch::write(path, expected.map(str::as_bytes), Some(text.as_bytes()));
+    let unsynced = match outcome {
+        Outcome::Done(()) => None,
+        // The bytes are on disk: the write is done, and its fault rides with it.
+        Outcome::Unsynced((), error) => Some(not_saved_for_sure(&error)),
+        Outcome::Refused(refusal) => {
+            return Err(match refusal {
+                file_batch::Refusal::Changed => Refusal::Changed,
+                file_batch::Refusal::Exists => Refusal::Exists,
+                file_batch::Refusal::Unreadable(error) => Refusal::Unreadable(error),
+                file_batch::Refusal::Io(error) => Refusal::Io(error),
+            });
+        }
+        Outcome::NotRestored { kept, error } => {
+            return Err(Refusal::NotRestored(file_batch::not_restored_words(
+                path, &kept, &error,
+            )));
+        }
+    };
     #[cfg(any(test, feature = "test-support"))]
     WRITES.with(|writes| writes.set(writes.get() + 1));
     Ok(Wrote {
         replaced: expected.map(str::to_owned),
         written: text.to_owned(),
+        unsynced,
     })
 }
 
@@ -929,6 +958,16 @@ pub fn replace_file_io(path: &Path, text: &str) -> std::io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
     WRITES.with(|writes| writes.set(writes.get() + 1));
     splat_campaign::file_batch::sync_folder(parent)
+}
+
+/// A write that is on disk but whose folder the system did not confirm, in the DM's words.
+pub fn not_saved_for_sure(error: &std::io::Error) -> String {
+    let fault = crate::world::file_fault::FileFault::write("", error);
+    format!(
+        "Saved, but the system did not confirm it. {}. {}",
+        fault.cause(),
+        fault.recovery()
+    )
 }
 
 /// Round 30 B7d: a note's failed save in plain words from the error's KIND, never the system's

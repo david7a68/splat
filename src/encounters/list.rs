@@ -204,6 +204,7 @@ mod iter_2_c_tests {
             setup: false,
             saved_at: None,
             unsent: vec![],
+            seen: None,
         };
         let mut unreadable = run(3, Standing::Unreadable);
         unreadable.source = None;
@@ -234,6 +235,7 @@ mod iter_2_c_tests {
             setup: true,
             saved_at: Some(1_767_229_200 + n as u64 * 60),
             unsent: vec![],
+            seen: None,
         });
         let refs = runs.iter().collect::<Vec<_>>();
         let sessions = [1, 2].map(|n| SessionLink {

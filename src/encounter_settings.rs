@@ -274,24 +274,32 @@ impl Options {
         })();
         // Each copy and each source goes only while it holds the bytes this move read
         // (`file_batch::write`, the one conditional write).
-        use crate::file_batch::{Refusal, write};
+        use crate::file_batch::{Outcome, Refusal, write};
         if let Err(error) = result {
+            let mut words = vec![error];
             for (_, destination, bytes) in &copied {
-                let _ = write(destination, Some(bytes), None);
+                // A copy that changed since this move made it stays, with its words.
+                match write(destination, Some(bytes), None) {
+                    Outcome::Done(()) | Outcome::Refused(_) => {}
+                    outcome => words.extend(outcome.words(destination)),
+                }
             }
-            return Err(error);
+            return Err(words.join(" "));
         }
         let mut warnings = Vec::new();
         for (source, _, bytes) in copied {
             match write(&source, Some(&bytes), None) {
-                Ok(()) => {}
-                Err(Refusal::Io(e) | Refusal::Unreadable(e)) => {
+                Outcome::Done(()) => {}
+                Outcome::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => {
                     warnings.push(format!("Could not remove {}: {e}", source.display()));
                 }
-                Err(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
+                Outcome::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
                     "{} changed during the move and stays in the old folder.",
                     source.display()
                 )),
+                outcome @ (Outcome::Unsynced(..) | Outcome::NotRestored { .. }) => {
+                    warnings.extend(outcome.words(&source));
+                }
             }
         }
         Ok((!warnings.is_empty())
@@ -420,8 +428,9 @@ impl Options {
                 document.baseline.as_deref(),
                 Some(&text),
             ),
-        ])?;
-        Ok(())
+        ])
+        .done()?
+        .map_or(Ok(()), Err)
     }
 }
 

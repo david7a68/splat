@@ -739,15 +739,21 @@ impl Book {
             ));
         }
         // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Refusal, write};
-        match write(path, current.as_deref(), Some(text.as_bytes())) {
-            Ok(()) => {}
-            Err(Refusal::Changed | Refusal::Exists) => {
+        use splat_campaign::file_batch::{Outcome, Refusal, write};
+        let unsynced = match write(path, current.as_deref(), Some(text.as_bytes())) {
+            Outcome::Done(()) => None,
+            // On disk: the baseline below moves, then the fault is shown.
+            outcome @ Outcome::Unsynced(..) => outcome.words(path),
+            Outcome::Refused(Refusal::Changed | Refusal::Exists) => {
                 self.conflict = true;
                 return Err("Timeline.md changed again on disk. Compare it before saving.".into());
             }
-            Err(refusal) => return Err(refusal.words(path)),
-        }
+            outcome @ Outcome::NotRestored { .. } => {
+                self.conflict = true;
+                return Err(outcome.words(path).unwrap_or_default());
+            }
+            outcome @ Outcome::Refused(_) => return Err(outcome.words(path).unwrap_or_default()),
+        };
         self.flags = formats::parse_with_sessions(&text, &self.session_links).1;
         self.baseline = Some(text.into_bytes());
         self.revision.advance();
@@ -759,7 +765,9 @@ impl Book {
         self.reordered.clear();
         self.conflict = false;
         self.moved_under_edit = None;
-        self.error = None;
+        // A folder the system did not confirm shows as the book's error, and waits for a retry,
+        // which writes the same bytes again.
+        self.error = unsynced;
         Ok(())
     }
 
@@ -2098,6 +2106,7 @@ mod tests {
             setup: label.split(" · ").any(|part| part == "Setup"),
             saved_at: None,
             unsent: Vec::new(),
+            seen: None,
         };
         (fight, run)
     }

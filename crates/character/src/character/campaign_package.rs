@@ -2516,7 +2516,7 @@ fn finish_holding(note: &PackagePath) -> Result<PathBuf, String> {
     let held = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let archive =
         super::campaign::archive_copy(note.as_path(), &held).map_err(|e| e.to_string())?;
-    disk::remove(&path).map_err(|e| e.to_string())?;
+    drop_holding(&path, &held)?;
     Ok(archive)
 }
 
@@ -2556,11 +2556,11 @@ enum Retired {
 fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
     let path = note.as_path();
     let holding = note.holding();
-    // An interrupted retire can leave bytes here. They go to an archive, not under this rename.
+    // An interrupted retire can leave bytes here. They go to an archive first.
     match fs::read_to_string(&holding) {
         Ok(left) => {
             super::campaign::archive_copy(path, &left).map_err(|e| e.to_string())?;
-            disk::remove(&holding).map_err(|e| e.to_string())?;
+            drop_holding(&holding, &left)?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.to_string()),
@@ -2581,23 +2581,51 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
         return Ok(Retired::Kept("Another note is at its path.".into()));
     }
     let archive = super::campaign::archive_copy(path, &text).map_err(|e| e.to_string())?;
-    disk::rename(path, &holding).map_err(|e| e.to_string())?;
-    let held = fs::read_to_string(&holding).map_err(|e| e.to_string())?;
-    if held == text {
-        // A left-over holding file shows as its own row of the review.
-        let _ = disk::remove(&holding);
-        return Ok(Retired::Archived(archive));
-    }
-    // An editor saved between the read and the rename: those bytes go back.
-    match disk::hard_link(&holding, path) {
+    // The holding name becomes a second name of the note, never over a file there: a holding
+    // file that appeared since the clean-up above is finished by the next review, not replaced.
+    match disk::hard_link(path, &holding) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            super::campaign::archive_copy(path, &held).map_err(|e| e.to_string())?;
+            return Ok(Retired::Kept(
+                "A file from an earlier removal is in the way. Review again.".into(),
+            ));
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Retired::Gone),
         Err(e) => return Err(e.to_string()),
     }
-    disk::remove(&holding).map_err(|e| e.to_string())?;
-    Ok(Retired::Kept("It changed during the removal.".into()))
+    // The note's own name goes only while it holds the words read and archived above; an
+    // editor's save in between stays at the path (`file_batch`). Until the holding name goes, a
+    // kill leaves it, and the next review archives it (`finish_holding`).
+    use splat_campaign::file_batch::Outcome as Written;
+    let retired = match disk::write(path, Some(text.as_bytes()), None) {
+        // A failed folder sync is not shown: the review's row has no notice for it (a gap the
+        // PR names).
+        Written::Done(()) | Written::Unsynced((), _) => Retired::Archived(archive),
+        Written::Refused(splat_campaign::file_batch::Refusal::Io(error)) => {
+            return Err(error.to_string());
+        }
+        Written::Refused(_) => Retired::Kept("It changed during the removal.".into()),
+        outcome @ Written::NotRestored { .. } => {
+            return Err(outcome.words(path).unwrap_or_default());
+        }
+    };
+    // The holding name is the same file as the note was: its bytes are archived, or still at
+    // the path. It goes only while it holds the bytes read now.
+    let held = fs::read_to_string(&holding).map_err(|e| e.to_string())?;
+    drop_holding(&holding, &held)?;
+    Ok(retired)
+}
+
+/// Removes a holding file only while it holds `held`, the bytes its caller read (and archived,
+/// or left at the note's path).
+fn drop_holding(holding: &Path, held: &str) -> Result<(), String> {
+    use splat_campaign::file_batch::Outcome as Written;
+    match disk::write(holding, Some(held.as_bytes()), None) {
+        // A failed folder sync is not shown (a gap the PR names); the next review sees a
+        // holding file that came back.
+        Written::Done(()) | Written::Unsynced((), _) => Ok(()),
+        outcome => Err(outcome.words(holding).unwrap_or_default()),
+    }
 }
 
 /// Replaces a file only if it still holds `previous`.
@@ -2607,13 +2635,16 @@ pub(super) fn replace(
     previous: Option<&str>,
     text: &str,
 ) -> Result<(), String> {
-    use splat_campaign::file_batch::Refusal;
+    use splat_campaign::file_batch::{Outcome as Written, Refusal};
     match disk::write(path, previous.map(str::as_bytes), Some(text.as_bytes())) {
-        Ok(()) => Ok(()),
-        Err(Refusal::Changed | Refusal::Exists) => {
+        // A failed folder sync is not shown: the manifest save has no notice for a done write
+        // (a gap the PR names).
+        Written::Done(()) | Written::Unsynced((), _) => Ok(()),
+        Written::Refused(Refusal::Changed | Refusal::Exists) => {
             Err(format!("{} changed during the save.", path.display()))
         }
-        Err(Refusal::Unreadable(e) | Refusal::Io(e)) => Err(e.to_string()),
+        Written::Refused(Refusal::Unreadable(e) | Refusal::Io(e)) => Err(e.to_string()),
+        outcome @ Written::NotRestored { .. } => Err(outcome.words(path).unwrap_or_default()),
     }
 }
 

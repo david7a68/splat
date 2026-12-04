@@ -893,16 +893,18 @@ impl GroupDraft {
         // Create the manifest first so a new campaign keeps its package selections.
         let document = CampaignDocument::load(campaign)?;
         if document.baseline.is_none() {
-            crate::file_batch::apply(&[
+            let unsynced = crate::file_batch::apply(&[
                 crate::file_batch::Change::text(
                     note_path(&campaign.path, &document.path)?,
                     None,
                     Some(&document.text),
                 ),
                 self.change(campaign, Some(&text))?,
-            ])?;
+            ])
+            .done()?;
+            // On disk: the baseline moves; a folder the system did not confirm shows after.
             self.saved_text(&text);
-            return Ok(());
+            return unsynced.map_or(Ok(()), Err);
         }
         self.write(campaign, &text)
     }
@@ -1237,19 +1239,56 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
     )
 }
 
+/// A group or encounter note as the list shows it: the path of its row and a print of the text
+/// the page's own read gave (the snapshot's catalogue). Only `Shown::of` makes one, from the
+/// snapshot, so a removal checks the file against the revision the DM saw and never against a
+/// read made at the click.
+pub(super) struct Shown {
+    path: String,
+    text: String,
+    print: splat_campaign::file_batch::Print,
+}
+impl Shown {
+    /// The row at `path` in the snapshot's groups or fights, with the text the snapshot read for
+    /// it. `None` when the list holds no such row or no text for it.
+    pub(super) fn of(snapshot: &Snapshot, path: &str) -> Option<Self> {
+        let id = snapshot
+            .groups
+            .iter()
+            .find(|group| group.path == path)
+            .map(|group| group.id)
+            .or_else(|| {
+                snapshot
+                    .templates
+                    .iter()
+                    .find(|template| template.path == path)
+                    .map(|template| template.id)
+            })?;
+        let text = snapshot.catalogue.text_of(id)?;
+        Some(Self {
+            path: path.to_owned(),
+            print: splat_campaign::file_batch::Print::of(text.as_bytes()),
+            text,
+        })
+    }
+}
+
 /// A removed note stays in memory until the DM leaves this campaign or removes another. A saved
 /// group and an encounter are removed alike.
 pub(super) struct RemovedNote {
     path: std::path::PathBuf,
-    text: String,
+    /// The exact bytes removed, for Undo.
+    bytes: Vec<u8>,
     pub(super) name: String,
+    /// The folder's fault, when the system did not confirm the removal.
+    pub(super) unsynced: Option<String>,
 }
 impl RemovedNote {
-    /// Remove the note at `path`, when it is of `kind`: `encounter_group` or `encounter`.
-    pub(super) fn remove(campaign: &Campaign, path: &str, kind: &str) -> Result<Self, String> {
-        let path = note_path(&campaign.path, path)?;
-        let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let entry = Entry::parse(path.to_str().ok_or("Invalid note path")?, &text)?;
+    /// Remove the note the list shows, when it is of `kind`: `encounter_group` or `encounter`.
+    /// The file goes only while it holds the text the list read (`file_batch::remove_seen`).
+    pub(super) fn remove(campaign: &Campaign, shown: &Shown, kind: &str) -> Result<Self, String> {
+        let path = note_path(&campaign.path, &shown.path)?;
+        let entry = Entry::parse(path.to_str().ok_or("Invalid note path")?, &shown.text)?;
         if entry.kind != kind {
             return Err(if kind == "encounter" {
                 "This note is not an encounter.".to_owned()
@@ -1257,19 +1296,23 @@ impl RemovedNote {
                 "This note is not a group.".to_owned()
             });
         }
-        // The one conditional write: the note goes only while it holds the text read here.
-        use splat_campaign::file_batch::{Refusal, write};
-        match write(&path, Some(text.as_bytes()), None) {
-            Ok(()) => {}
-            Err(Refusal::Changed | Refusal::Exists) => {
+        use splat_campaign::file_batch::{Outcome, Refusal, remove_seen};
+        let (bytes, unsynced) = match remove_seen(&path, &shown.print) {
+            Outcome::Done(bytes) => (bytes, None),
+            Outcome::Unsynced(bytes, error) => (
+                bytes,
+                Some(splat_campaign::file_batch::unsynced_words(&path, &error)),
+            ),
+            Outcome::Refused(Refusal::Changed | Refusal::Exists) => {
                 return Err("The note changed on disk. Nothing was removed.".to_owned());
             }
-            Err(refusal) => return Err(refusal.words(&path)),
-        }
+            outcome => return Err(outcome.words(&path).unwrap_or_default()),
+        };
         Ok(Self {
             path,
-            text,
+            bytes,
             name: entry.name,
+            unsynced,
         })
     }
     /// Write the note back, only where no file has its path now.
@@ -1278,7 +1321,7 @@ impl RemovedNote {
         let mut copy =
             tempfile::NamedTempFile::new_in(self.path.parent().ok_or("Invalid note folder")?)
                 .map_err(|error| error.to_string())?;
-        copy.write_all(self.text.as_bytes())
+        copy.write_all(&self.bytes)
             .and_then(|_| copy.as_file().sync_all())
             .map_err(|error| error.to_string())?;
         copy.persist_noclobber(&self.path)
@@ -2295,10 +2338,26 @@ mod tests {
         group.save(&active, &[]).unwrap();
         let path = note_path(dir.path(), &group.path).unwrap();
         let text = fs::read_to_string(&path).unwrap();
+        // The list's read: the revision the DM sees and removes.
+        let shown = |path: &str| {
+            let snapshot = Snapshot::load(&active, &[]).unwrap();
+            Shown::of(&snapshot, path).unwrap()
+        };
         // A group is not an encounter, so an encounter's Remove leaves it.
-        assert!(RemovedNote::remove(&active, &group.path, "encounter").is_err());
+        let group_shown = shown(&group.path);
+        assert!(RemovedNote::remove(&active, &group_shown, "encounter").is_err());
         assert!(path.exists());
-        let removed = RemovedNote::remove(&active, &group.path, "encounter_group").unwrap();
+        // A sync after the list's read: Remove refuses and the synced words stay, although a
+        // read at the click would hold the same bytes as the file (#1007, R1).
+        let synced = text.replace("Scout", "Scout and a synced line");
+        fs::write(&path, &synced).unwrap();
+        assert_eq!(
+            RemovedNote::remove(&active, &group_shown, "encounter_group").err(),
+            Some("The note changed on disk. Nothing was removed.".to_owned())
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), synced);
+        fs::write(&path, &text).unwrap();
+        let removed = RemovedNote::remove(&active, &group_shown, "encounter_group").unwrap();
         assert!(!path.exists());
         removed.restore().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
@@ -2313,8 +2372,9 @@ mod tests {
         fight.save(&active, &[]).unwrap();
         let fight_path = note_path(dir.path(), &fight.path).unwrap();
         let fight_text = fs::read_to_string(&fight_path).unwrap();
-        assert!(RemovedNote::remove(&active, &fight.path, "encounter_group").is_err());
-        let removed = RemovedNote::remove(&active, &fight.path, "encounter").unwrap();
+        let fight_shown = shown(&fight.path);
+        assert!(RemovedNote::remove(&active, &fight_shown, "encounter_group").is_err());
+        let removed = RemovedNote::remove(&active, &fight_shown, "encounter").unwrap();
         assert_eq!(removed.name, "Fight with Scout");
         assert!(!fight_path.exists());
         removed.restore().unwrap();
@@ -2545,6 +2605,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: vec![],
+            seen: None,
         };
         encounters
             .snapshot

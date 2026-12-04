@@ -241,13 +241,17 @@ pub(super) fn write_checked(
     expected: Option<Vec<u8>>,
     bytes: Option<Vec<u8>>,
 ) -> Checked {
-    let written = splat_campaign::file_batch::apply(&[splat_campaign::file_batch::Change {
-        path: path.to_path_buf(),
-        before: expected.clone(),
-        after: bytes,
-    }]);
-    let Err(error) = written else {
-        return Checked::Written;
+    use splat_campaign::file_batch::{Outcome, write};
+    let error = match write(path, expected.as_deref(), bytes.as_deref()) {
+        // On disk: the screen moves on. A folder the system did not confirm is not shown here
+        // (a gap the PR names); the next write meets the same folder.
+        Outcome::Done(()) | Outcome::Unsynced((), _) => return Checked::Written,
+        // Splat's bytes are at the path and the outside file is kept beside: both paths, and
+        // the screen keeps its old baseline, so its next write asks again.
+        outcome @ Outcome::NotRestored { .. } => {
+            return Checked::NotSaved(outcome.words(path).unwrap_or_default());
+        }
+        outcome => outcome.words(path).unwrap_or_default(),
     };
     match on_disk(path, expected.as_deref()) {
         OnDisk::Same => Checked::NotSaved(error),

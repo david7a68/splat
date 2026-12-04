@@ -14,8 +14,11 @@ pub(super) fn write(
     path: &Path,
     expected: Option<&[u8]>,
     after: Option<&[u8]>,
-) -> Result<(), splat_campaign::file_batch::Refusal> {
-    point().map_err(splat_campaign::file_batch::Refusal::Io)?;
+) -> splat_campaign::file_batch::Outcome {
+    use splat_campaign::file_batch::{Outcome, Refusal};
+    if let Err(error) = point() {
+        return Outcome::Refused(Refusal::Io(error));
+    }
     splat_campaign::file_batch::write(path, expected, after)
 }
 
@@ -35,16 +38,6 @@ pub(super) fn persist_new(
         return Err(tempfile::PersistError { error, file: temp });
     }
     temp.persist_noclobber(path).map(drop)
-}
-
-pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    point()?;
-    std::fs::rename(from, to)
-}
-
-pub(super) fn remove(path: &Path) -> io::Result<()> {
-    point()?;
-    std::fs::remove_file(path)
 }
 
 /// A second name for `from`. Fails when `to` exists, so it never overwrites.

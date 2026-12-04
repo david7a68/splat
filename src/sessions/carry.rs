@@ -1316,6 +1316,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: Vec::new(),
+            seen: None,
         }
     }
 

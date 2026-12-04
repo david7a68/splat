@@ -668,11 +668,11 @@ fn transfer_file(
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
-    use splat_campaign::file_batch::{Refusal, write};
+    use splat_campaign::file_batch::{Outcome, Refusal, write};
     let removed = {
         #[cfg(test)]
         if let Some(error) = failing_transfer("remove") {
-            Err(Refusal::Io(error))
+            Outcome::Refused(Refusal::Io(error))
         } else {
             write(source, Some(&bytes), None)
         }
@@ -680,20 +680,29 @@ fn transfer_file(
         write(source, Some(&bytes), None)
     };
     match removed {
-        Ok(()) => {}
-        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) if !source.exists() => {
+        Outcome::Done(()) => {}
+        // The source is gone; the folder syncs below report their own fault.
+        Outcome::Unsynced((), error) => return Err(moved()(error)),
+        Outcome::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_))
+            if !source.exists() =>
+        {
             return Err(gone_after_copy());
         }
-        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
+        Outcome::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
             return Err(TransferFault::Changed {
                 source: source.to_owned(),
                 target: target.to_owned(),
             });
         }
-        Err(Refusal::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+        Outcome::Refused(Refusal::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(gone_after_copy());
         }
-        Err(Refusal::Io(error)) => return Err(both(error)),
+        Outcome::Refused(Refusal::Io(error)) => return Err(both(error)),
+        Outcome::NotRestored { kept, error } => {
+            return Err(both(std::io::Error::other(
+                splat_campaign::file_batch::not_restored_words(source, &kept, &error),
+            )));
+        }
     }
     sync(source_folder).map_err(moved())?;
     sync(target_folder).map_err(moved())
@@ -814,6 +823,7 @@ fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option
             Refusal::Changed | Refusal::Exists => None,
             Refusal::ReadOnly(reason) => Some(reason.to_owned()),
             Refusal::Io(error) | Refusal::Unreadable(error) => Some(not_saved(&error)),
+            Refusal::NotRestored(words) => Some(words),
         })
 }
 
@@ -1700,6 +1710,7 @@ impl Draft {
             Err(refusal) => self.refuse_save_again(match refusal {
                 Refusal::ReadOnly(reason) => reason.to_owned(),
                 Refusal::Io(error) | Refusal::Unreadable(error) => not_saved(&error),
+                Refusal::NotRestored(words) => words,
                 Refusal::Changed | Refusal::Exists => {
                     not_saved(&std::io::Error::from(std::io::ErrorKind::AlreadyExists))
                 }

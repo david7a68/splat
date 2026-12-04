@@ -3769,6 +3769,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: vec![],
+            seen: None,
         }
     }
 
@@ -4279,6 +4280,7 @@ mod tests {
                 setup: false,
                 saved_at: None,
                 unsent: Vec::new(),
+                seen: Some(splat_campaign::file_batch::Print::of(b"{}")),
             };
             let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
             sessions.record_deleted_run(book, deleted, id);
@@ -5368,6 +5370,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: Vec::new(),
+            seen: None,
         };
         let mut page = Sessions {
             selected: Some(session),
@@ -5461,6 +5464,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: vec!["Kestrel".into()],
+            seen: None,
         };
         let mut other = saved.clone();
         other.id = Some(Uuid::new_v4());

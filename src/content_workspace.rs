@@ -310,7 +310,13 @@ impl PackageCopy {
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        crate::file_batch::apply(&changes)
+        use crate::file_batch::Applied;
+        match crate::file_batch::apply(&changes) {
+            // On disk: the copy (and its Undo) stands. A folder the system did not confirm is
+            // not shown here: the copy has no notice for a done write (a gap the PR names).
+            Applied::Done | Applied::Unsynced(_) => Ok(()),
+            Applied::Refused(words) | Applied::NeedsRepair(words) => Err(words),
+        }
     }
 
     pub fn undo(&self) -> Result<(), String> {
@@ -620,15 +626,17 @@ impl ManifestWrite {
         // A broken manifest cannot pass write_note's parse check.
         let path = note_path(&self.root, &self.path)?;
         // The one conditional write: it checks the very file it replaces or removes.
-        use crate::file_batch::{Refusal, write};
+        use crate::file_batch::{Outcome, Refusal, write};
         let before = self.before.as_deref().map(str::as_bytes);
         match write(&path, Some(self.after.as_bytes()), before) {
-            Ok(()) => Ok(self.root.clone()),
-            Err(Refusal::Changed | Refusal::Exists) => Err(format!(
+            // Undone either way; the caller drops this write's result. A folder the system did
+            // not confirm is not shown (a gap the PR names).
+            Outcome::Done(()) | Outcome::Unsynced((), _) => Ok(self.root.clone()),
+            Outcome::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
                 "{} changed on disk. Reload before undoing.",
                 self.path
             )),
-            Err(refusal) => Err(refusal.words(&path)),
+            outcome => Err(outcome.words(&path).unwrap_or_default()),
         }
     }
 }
@@ -1969,7 +1977,11 @@ impl CampaignDocument {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn save_metadata(campaign: &Campaign, previous: Option<&Campaign>) -> Result<(), String> {
-        crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?])
+        use crate::file_batch::Applied;
+        match crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?]) {
+            Applied::Done | Applied::Unsynced(_) => Ok(()),
+            Applied::Refused(words) | Applied::NeedsRepair(words) => Err(words),
+        }
     }
 
     pub(crate) fn metadata_change(
@@ -2632,10 +2644,19 @@ impl CopyPlan {
         self.validate()?;
         // A failure takes back the notes this save made, each only while it still holds the
         // words this save wrote (`file_batch::write`).
-        let take_back = |written: Vec<(PathBuf, &str)>| {
+        let take_back = |written: Vec<(PathBuf, &str)>, error: String| {
+            let mut words = vec![error];
             for (path, text) in written {
-                let _ = crate::file_batch::write(&path, Some(text.as_bytes()), None);
+                // A note that changed since this save made it stays, and so do its words.
+                let outcome = crate::file_batch::write(&path, Some(text.as_bytes()), None);
+                if let crate::file_batch::Outcome::Refused(_)
+                | crate::file_batch::Outcome::Done(()) = outcome
+                {
+                    continue;
+                }
+                words.extend(outcome.words(&path));
             }
+            words.join(" ")
         };
         let mut written = Vec::new();
         for dependency in &self.shared {
@@ -2644,17 +2665,10 @@ impl CopyPlan {
                     note_path(&dependency.root, &dependency.relative)?,
                     dependency.text.as_str(),
                 )),
-                Err(error) => {
-                    take_back(written);
-                    return Err(error);
-                }
+                Err(error) => return Err(take_back(written, error)),
             }
         }
-        let result = self.save_one();
-        if result.is_err() {
-            take_back(written);
-        }
-        result
+        self.save_one().map_err(|error| take_back(written, error))
     }
     #[allow(
         clippy::disallowed_methods,

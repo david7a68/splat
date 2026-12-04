@@ -323,12 +323,16 @@ pub fn commit(
         Ok(text) => text,
         Err(error) => return Err(Fault::NotSaved(error)),
     };
-    if let Err(error) = crate::file_batch::apply(&[crate::file_batch::Change {
-        path: path.to_path_buf(),
-        before: before.clone(),
-        after: Some(text.clone().into_bytes()),
-    }]) {
-        return Err(Fault::NotSaved(error));
+    use crate::file_batch::{Outcome, write};
+    match write(path, before.as_deref(), Some(text.as_bytes())) {
+        // The act is on disk either way. A folder sync that failed is not shown here: the
+        // ledger has no notice for a done act (a gap the PR names).
+        Outcome::Done(()) | Outcome::Unsynced((), _) => {}
+        // Each act reads the file again (`read_bytes` above), so a refusal or a file kept
+        // beside needs no baseline here.
+        outcome @ (Outcome::Refused(_) | Outcome::NotRestored { .. }) => {
+            return Err(Fault::NotSaved(outcome.words(path).unwrap_or_default()));
+        }
     }
     Ok((text.into_bytes(), next, op))
 }
