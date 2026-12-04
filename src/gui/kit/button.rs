@@ -436,11 +436,7 @@ pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
     // The line reaches `reach` into the gutter, and each action takes it back less its own
     // hang: at a line's start the action stands where `line_start` puts it, and after another
     // it stands `reach - hang` (at least `S`) after that one's frame.
-    let reach = actions
-        .iter()
-        .map(Button::hang)
-        .fold(px(0.0), Pixels::max)
-        + S;
+    let reach = actions.iter().map(Button::hang).fold(px(0.0), Pixels::max) + S;
     div()
         .flex()
         .flex_row()

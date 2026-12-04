@@ -1418,9 +1418,7 @@ pub(super) fn picker(
         kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
             .on_click(pick(cx, PickAct::Cancel)),
     );
-    column
-        .child(kit::button::line(actions))
-        .into_any_element()
+    column.child(kit::button::line(actions)).into_any_element()
 }
 
 /// The Status field while it is open: its words, and while they differ from the note's, the

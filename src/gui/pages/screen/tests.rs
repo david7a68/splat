@@ -6916,7 +6916,11 @@ fn wrong_reference(shell: &mut Shell, tile: Bounds<Pixels>, words: &str, actions
         .find(|(text, bounds)| text == words && tile.contains(&bounds.center()))
         .map(|(_, bounds)| bounds)
         .unwrap_or_else(|| panic!("the words {words} in the tile"));
-    assert_eq!(line.left(), tile.left(), "{words}: the words at the text edge");
+    assert_eq!(
+        line.left(),
+        tile.left(),
+        "{words}: the words at the text edge"
+    );
     assert!(
         mark.left() >= tile.left()
             && mark.top() >= tile.top()
