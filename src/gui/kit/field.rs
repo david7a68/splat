@@ -373,15 +373,12 @@ impl RenderOnce for TextField {
             _ => (Type::Body, Density::Read.control()),
         };
         // gpui-component sets a smaller size of its own; the field's words and placeholder are
-        // the field's type. The words' room is the frame's inside at either edge (`frame`), so
-        // the field is `height` high with or without the keyboard.
+        // the field's type.
         let mut element = Input::new(&input)
             .appearance(false)
             .aria_label(name.clone())
             .disabled(self.disabled)
-            .text_size(ty.size())
-            .h(height - FOCUS_WIDTH * 2.0)
-            .py_0();
+            .text_size(ty.size());
         if self.tight {
             element = element.px_0();
         }
@@ -389,7 +386,10 @@ impl RenderOnce for TextField {
             element = element.mask_toggle();
         }
         let enter = self.on_enter.clone();
+        // One line: the frame is `height` high with or without the keyboard (`frame` keeps the
+        // focus edge's room at rest); the input's own box is centred in it.
         let mut frame = frame(focused, height)
+            .h(height)
             .ty(ty)
             .text_color(colors().text)
             .when(self.search, |frame| {

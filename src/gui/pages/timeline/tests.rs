@@ -745,7 +745,13 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         "a field's placeholder is faint"
     );
     let kind = shell.bounds("Kind of event").expect("the form’s Kind");
-    let field = shell.bounds("Search the timeline").expect("the search field");
+    // A target lies inside its element's edge: the frame is the target and the edge around it
+    // (a hairline at rest, the focus width with the keyboard).
+    use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
+    let field = shell
+        .bounds("Search the timeline")
+        .expect("the search field")
+        .dilate(HAIRLINE_WIDTH);
     assert_eq!(
         field.size.height,
         crate::gui::theme::Density::Read.control(),
@@ -755,7 +761,9 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     shell.click("Search the timeline");
     shell.capture("timeline-long__02-search-focused__1200x640");
     assert_eq!(
-        shell.bounds("Search the timeline"),
+        shell
+            .bounds("Search the timeline")
+            .map(|focused| focused.dilate(FOCUS_WIDTH)),
         Some(field),
         "the focused search field keeps its frame"
     );
