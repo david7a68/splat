@@ -245,7 +245,9 @@ fn a_place_stays_inside_the_columns() {
 /// shown changes, when its tile changed or went, and on Escape, Done or a stacked grid; a move
 /// keeps the grabbed cell (any cell of the tile, modelled apart from the mode) under the
 /// pointer, a resize keeps its corner; a release whose span the grid can reach (`Grid::reach`),
-/// or whose move is free, is written.
+/// or whose move is free, is written. The steps aim at drags (a grab in Arrange, the pointer and
+/// the release during a drag), and the pointer goes over another tile's cells half the time, so
+/// a quarter of the resizes at least are released into a tile that the reach stops at.
 #[test]
 fn a_commit_changes_only_its_target_as_it_was_held() {
     use super::hold::Target;
@@ -297,6 +299,9 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
     let mut written = 0;
     let mut refused_changed = 0;
     let mut ended_with_a_drag = 0;
+    // Releases of a resize that moved, and of those the ones whose pointer was over another
+    // tile (the reach stopped them before it).
+    let (mut resized, mut resized_into_a_tile) = (0, 0);
     for seed in 1..=60_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (dir, mut screen) = following();
@@ -315,6 +320,8 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         // The model of the drag: whether it resizes, and the grabbed cell from the tile's top
         // left cell.
         let mut grabbed: Option<(bool, (u16, u32))> = None;
+        // Whether the pointer's last cell lay in another tile.
+        let mut over_taken = false;
         let mut at = 0_usize;
         // An outside change Splat has not read yet: a commit then finds other bytes.
         let mut unread = false;
@@ -333,7 +340,14 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
             let grid_count = screen.screen().map_or(1, |screen| screen.grids().len());
             at = at.min(grid_count - 1);
             let shown = shown_at(&screen, at);
-            match dice.roll(12) {
+            // A drag is aimed at: in Arrange a grab comes often, and during a drag the pointer
+            // and the release do; else any step.
+            let roll = match (grabbed.is_some(), mode.arranging()) {
+                (true, _) if dice.roll(2) == 0 => 10 + dice.roll(2),
+                (false, true) if dice.roll(3) == 0 => 9,
+                _ => dice.roll(12),
+            };
+            match roll {
                 // Hold a tile or a grid of the grid shown.
                 0 | 1 => {
                     let order = shown.tiles();
@@ -486,14 +500,38 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                             );
                             assert!(mode.drag().is_some(), "seed {seed}: a grab in Arrange");
                             grabbed = Some((resize, off));
+                            over_taken = false;
                         }
                     }
                 }
                 10 => {
-                    let cell = Cell {
-                        col: dice.roll(12) as u16,
-                        row: dice.roll(8) as u32,
+                    // Half the time over a cell of another tile of the grid shown: a resize meets
+                    // a tile in its way there (`Grid::reach` stops it), a move meets taken cells.
+                    let others: Vec<Place> = mode.drag().map_or_else(Vec::new, |drag| {
+                        shown
+                            .tiles()
+                            .into_iter()
+                            .filter(|(key, _)| key.tile() != drag.key().tile())
+                            .map(|(_, tile)| tile.place)
+                            .collect()
+                    });
+                    let cell = if !others.is_empty() && dice.roll(2) == 0 {
+                        let place = others[dice.roll(others.len() as u64) as usize];
+                        let span = place.span();
+                        Cell {
+                            col: place.col() + dice.roll(u64::from(span.cols)) as u16,
+                            row: place.row() + dice.roll(u64::from(span.rows)) as u32,
+                        }
+                    } else {
+                        Cell {
+                            col: dice.roll(12) as u16,
+                            row: dice.roll(8) as u32,
+                        }
                     };
+                    over_taken = others.iter().any(|place| {
+                        (place.col()..place.col() + place.span().cols).contains(&cell.col)
+                            && (place.row()..place.row() + place.span().rows).contains(&cell.row)
+                    });
                     mode.go(Move::Over { cell }, &screen);
                     if let (Some(drag), Some((resize, off))) = (mode.drag(), grabbed) {
                         let (to, from) = (drag.to(), drag.from());
@@ -551,6 +589,12 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                     match (release, drag) {
                         (Some(Release { held, act }), Some((true, free))) => {
                             let resize = matches!(act, OnTile::Resize(_));
+                            if resize {
+                                resized += 1;
+                                if over_taken {
+                                    resized_into_a_tile += 1;
+                                }
+                            }
                             let made = checked(&mut screen, &path, held, act, seed);
                             if !unread && (resize || free) {
                                 assert_eq!(
@@ -592,6 +636,11 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
     assert!(
         refused_changed > 10,
         "and meet changed targets: {refused_changed}"
+    );
+    assert!(
+        resized_into_a_tile >= 10 && resized_into_a_tile * 4 >= resized,
+        "a quarter of the resizes are released into another tile: \
+         {resized_into_a_tile} of {resized}"
     );
 }
 
