@@ -992,4 +992,3 @@ fn a_key_leaves_its_selection_on_characters() {
         }
     }
 }
-
