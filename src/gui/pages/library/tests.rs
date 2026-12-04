@@ -2221,6 +2221,11 @@ fn package_file_changed() {
     // A new file the search finds comes with it: the list under the search follows, and the
     // open note stays open.
     let pup = path.with_file_name("Cinder Wolf Pup.md");
+    let package_key = before
+        .lines()
+        .find_map(|line| line.strip_prefix("splat_key: ")?.split_once(':'))
+        .map(|(package, _)| package)
+        .expect("fixture: Cinder Wolf has a key");
     let pup_text = crate::content_workspace::patch_fields(
         &before,
         &[
@@ -2228,6 +2233,10 @@ fn package_file_changed() {
             (
                 "splat_id",
                 Some("5d2c8e61-0a4f-4b7e-9c13-7e2f4a9b6d01".into()),
+            ),
+            (
+                "splat_key",
+                Some(format!("{package_key}:5d2c8e610a4f4b7e9c137e2f4a9b6d01").into()),
             ),
         ],
     )
@@ -2245,6 +2254,13 @@ fn package_file_changed() {
             .iter()
             .any(|row| row.starts_with("Cinder Wolf Pup · ")),
         "the list under the search shows the new file: {:?}",
+        rows()
+    );
+    assert!(
+        !rows()
+            .iter()
+            .any(|row| row.contains("Same entry in two files")),
+        "fixture: the new file is an entry of its own: {:?}",
         rows()
     );
     assert_eq!(

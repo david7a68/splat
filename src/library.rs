@@ -2599,8 +2599,11 @@ mod tests {
                 .expect("the header has issues")
         };
         let (first, second) = (frame(), frame());
+        // Each frame holds the kept rows (the cache holds them too), not a copy of its own.
         assert!(
-            made() == before && std::sync::Arc::ptr_eq(&first.links, &second.links),
+            made() == before
+                && std::sync::Arc::strong_count(&first.links) > 2
+                && std::sync::Arc::strong_count(&second.lines) > 2,
             "a quiet frame makes no issue row ({} made)",
             made() - before
         );

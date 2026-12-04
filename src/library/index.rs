@@ -396,7 +396,7 @@ impl LibraryIndex {
             self.facts.apply(number(at), removed_facets, moved_facets);
             self.facts.apply(number(last), moved_facets, None);
         }
-        self.words.set_len(last);
+        self.words.keep_first(last);
         let (one, two) = (self.rank[at] as usize, self.rank[last] as usize);
         self.order.remove(one.max(two));
         if one != two {

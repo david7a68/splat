@@ -181,7 +181,7 @@ impl WordIndex {
 
     /// The index has `len` documents: the documents from `len` on were taken out (each `apply`d
     /// to no texts first).
-    pub fn set_len(&mut self, len: usize) {
+    pub fn keep_first(&mut self, len: usize) {
         self.len = len;
     }
 
@@ -682,7 +682,7 @@ mod tests {
         // The last document taken out.
         let last = texts.pop().expect("a document");
         index.apply(texts.len(), |add| add(&last), |_| {});
-        index.set_len(texts.len());
+        index.keep_first(texts.len());
         same_answers(&index, &build(&texts), &typed);
         // A change reads that document only: its old texts and its new.
         DOCUMENTS_TOKENISED.with(|count| count.set(0));
