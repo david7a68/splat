@@ -310,7 +310,13 @@ impl PackageCopy {
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        crate::file_batch::apply(&changes)
+        use crate::file_batch::Applied;
+        match crate::file_batch::apply(&changes) {
+            // On disk: the copy (and its Undo) stands. A folder the system did not confirm is
+            // not shown here: the copy has no notice for a done write (a gap the PR names).
+            Applied::Done | Applied::Unsynced(_) => Ok(()),
+            Applied::Refused(words) | Applied::NeedsRepair(words) => Err(words),
+        }
     }
 
     pub fn undo(&self) -> Result<(), String> {
@@ -619,23 +625,19 @@ impl ManifestWrite {
     pub fn undo(&self) -> Result<PathBuf, String> {
         // A broken manifest cannot pass write_note's parse check.
         let path = note_path(&self.root, &self.path)?;
-        if fs::read_to_string(&path).map_err(|e| e.to_string())? != self.after {
-            return Err(format!(
+        // The one conditional write: it checks the very file it replaces or removes.
+        use crate::file_batch::{Refusal, Written, write};
+        let before = self.before.as_deref().map(str::as_bytes);
+        match write(&path, Some(self.after.as_bytes()), before) {
+            // Undone either way; the caller drops this write's result. A folder the system did
+            // not confirm is not shown (a gap the PR names).
+            Written::Done(()) | Written::Unsynced((), _) => Ok(self.root.clone()),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
                 "{} changed on disk. Reload before undoing.",
                 self.path
-            ));
+            )),
+            outcome => Err(outcome.words(&path).unwrap_or_default()),
         }
-        let Some(before) = self.before.as_deref() else {
-            fs::remove_file(path).map_err(|e| e.to_string())?;
-            return Ok(self.root.clone());
-        };
-        use std::io::Write;
-        let mut temp = tempfile::NamedTempFile::new_in(&self.root).map_err(|e| e.to_string())?;
-        temp.write_all(before.as_bytes())
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        temp.persist(path).map_err(|e| e.to_string())?;
-        Ok(self.root.clone())
     }
 }
 
@@ -1981,7 +1983,11 @@ impl CampaignDocument {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn save_metadata(campaign: &Campaign, previous: Option<&Campaign>) -> Result<(), String> {
-        crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?])
+        use crate::file_batch::Applied;
+        match crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?]) {
+            Applied::Done | Applied::Unsynced(_) => Ok(()),
+            Applied::Refused(words) | Applied::NeedsRepair(words) => Err(words),
+        }
     }
 
     pub(crate) fn metadata_change(
@@ -2642,25 +2648,33 @@ impl CopyPlan {
     }
     pub fn save(&self) -> Result<Entry, String> {
         self.validate()?;
+        // A failure takes back the notes this save made, each only while it still holds the
+        // words this save wrote (`file_batch::write`).
+        let take_back = |written: Vec<(PathBuf, &str)>, error: String| {
+            let mut words = vec![error];
+            for (path, text) in written {
+                // A note that changed since this save made it stays, and so do its words.
+                let outcome = crate::file_batch::write(&path, Some(text.as_bytes()), None);
+                if let crate::file_batch::Written::Refused(_)
+                | crate::file_batch::Written::Done(()) = outcome
+                {
+                    continue;
+                }
+                words.extend(outcome.words(&path));
+            }
+            words.join(" ")
+        };
         let mut written = Vec::new();
         for dependency in &self.shared {
             match dependency.save() {
-                Ok(_) => written.push(note_path(&dependency.root, &dependency.relative)?),
-                Err(error) => {
-                    for path in written {
-                        let _ = fs::remove_file(path);
-                    }
-                    return Err(error);
-                }
+                Ok(_) => written.push((
+                    note_path(&dependency.root, &dependency.relative)?,
+                    dependency.text.as_str(),
+                )),
+                Err(error) => return Err(take_back(written, error)),
             }
         }
-        let result = self.save_one();
-        if result.is_err() {
-            for path in written {
-                let _ = fs::remove_file(path);
-            }
-        }
-        result
+        self.save_one().map_err(|error| take_back(written, error))
     }
     #[allow(
         clippy::disallowed_methods,

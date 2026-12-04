@@ -26,6 +26,9 @@ pub struct Template {
     pub difficulty: crate::difficulty::Difficulty,
     /// It stays in Ready while a run is unfinished, with Start fight blocked.
     pub repeatable: bool,
+    /// A print of the text this row was drawn from (the page's read, or the text its own save
+    /// wrote). Remove checks the file against it, never against a read at the click.
+    pub seen: Option<splat_campaign::file_batch::Print>,
 }
 
 /// G118: an encounter's roster summary as the list holds it. The typed parts go to its

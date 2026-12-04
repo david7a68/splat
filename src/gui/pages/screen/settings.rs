@@ -32,14 +32,30 @@ pub(super) fn draft(root: &SplatRoot) -> Option<&tiles::Draft> {
 pub(super) fn draft_mut<'r>(
     root: &'r mut SplatRoot,
     window: &Window,
+    cx: &gpui::App,
 ) -> Option<&'r mut tiles::Draft> {
-    match super::mode(root, window).form_mut()? {
+    match super::mode(root, window, cx).form_mut()? {
         Form::Settings(open) => {
             open.refused = None;
             Some(open.draft.draft_mut())
         }
         Form::Rename(_) => None,
     }
+}
+
+/// The one way a kind's settings form gets a handler: `change` takes the draft of the settings
+/// dialog open at the event (`draft_mut`), and nothing else of the app; with no dialog open
+/// (Arrange ended, or waits for its file) nothing changes. Then the window draws again.
+pub(super) fn on_draft<E: ?Sized + 'static>(
+    cx: &Context<SplatRoot>,
+    change: impl Fn(&mut tiles::Draft, &E) + 'static,
+) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root, event: &E, window, cx| {
+        if let Some(draft) = draft_mut(root, window, cx) {
+            change(draft, event);
+        }
+        cx.notify();
+    })
 }
 
 /// A settings dialog that is open: the draft with its hold, and why its last Save was refused,
@@ -50,9 +66,24 @@ pub(crate) struct Open {
     refused: Option<Reason>,
 }
 
+impl Open {
+    /// The file reads again: a refusal for a file that could not be read ends with that fault.
+    pub(super) fn read_again(&mut self) {
+        if self.refused == Some(Reason::Unreadable) {
+            self.refused = None;
+        }
+    }
+}
+
 /// Open the settings of the tile `key` names, in Arrange mode: true when its kind has any.
-pub(super) fn open(root: &mut SplatRoot, key: &TileKey, title: String, window: &Window) -> bool {
-    if !arrange::acts_on(root, window, key.grid()) {
+pub(super) fn open(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    title: String,
+    window: &Window,
+    cx: &gpui::App,
+) -> bool {
+    if !arrange::acts_on(root, window, cx, key.grid()) {
         return false;
     }
     let Some(draft) = root
@@ -62,7 +93,7 @@ pub(super) fn open(root: &mut SplatRoot, key: &TileKey, title: String, window: &
     else {
         return false;
     };
-    super::mode(root, window).open(Form::Settings(Open {
+    super::mode(root, window, cx).open(Form::Settings(Open {
         title,
         draft,
         refused: None,
@@ -128,7 +159,7 @@ pub(super) fn dialog(
             let keep = kit::Button::secondary("screen-settings-keep", "Keep editing")
                 .density(crate::gui::theme::Density::Read)
                 .on_click(cx.listener(|root, _, window, cx| {
-                    if let Some(Form::Settings(open)) = super::mode(root, window).form_mut() {
+                    if let Some(Form::Settings(open)) = super::mode(root, window, cx).form_mut() {
                         open.refused = None;
                     }
                     cx.notify();
@@ -178,8 +209,8 @@ pub(super) fn dialog(
 /// Commit the draft: the dialog closes when it was written (or changed nothing), and stays open
 /// with why when it was refused. With Arrange ended there is no dialog and nothing to write.
 fn save(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
-    let ground = super::ground(root, window);
-    let mode = root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+    let ground = super::ground(root, window, cx);
+    let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
     let Some(Form::Settings(open)) = mode.form_mut() else {
         return;
     };

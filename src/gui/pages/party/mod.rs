@@ -214,7 +214,7 @@ fn body(
     let tonight = splat_party_page::tonight_words(&root.app.party).map(kit::help);
     // The list takes about half the page beside its portraits: the page's own width, which
     // the side panel and the rail's drag change.
-    let room = root.page_width(window);
+    let room = root.page_width(window, cx);
     let list_width = (room * 0.46 + px(54.0)).clamp(px(384.0), px(624.0));
     let list = list::list(root, list_width, cx);
     // The sheet's room: the page less the list at its drawn width (the DM's, when dragged)

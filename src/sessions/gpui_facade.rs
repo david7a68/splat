@@ -726,13 +726,7 @@ impl Sessions {
             return true;
         }
         let model = self.plan_model(index, plan);
-        super::has_written_text(&super::compact_plan_for_reading(
-            &self.note_body(),
-            plan.fights,
-            plan.groups,
-            &model.scene_lines(),
-            beside,
-        ))
+        self.offers_read(index, &model, plan, beside)
     }
 
     /// A group is being assembled in this session's plan: it takes the plan's place.
@@ -2222,16 +2216,10 @@ impl Sessions {
                 }));
             }
         };
-        let road = self
-            .draft
-            .as_ref()
-            .map(|draft| {
-                super::plan::road_days(draft.body.as_str(), &book.events, session, plan.fights)
-            })
-            .unwrap_or_default();
+        // Each row's day is the projection's (`Planned::day`): a redraw reads no words.
         for (position, planned) in projection.planned.iter().enumerate() {
             scene_rows(&mut rows, position);
-            rows.extend(self.planned_line(position, planned, plan, &road, session));
+            rows.extend(self.planned_line(position, planned, plan, session));
         }
         scene_rows(&mut rows, projection.planned.len());
         for (position, planned) in projection.planned_groups.iter().enumerate() {
@@ -2283,7 +2271,6 @@ impl Sessions {
         position: usize,
         planned: &super::plan::Planned,
         plan: &Plan<'_>,
-        road: &[(String, Option<String>)],
         session: Option<Uuid>,
     ) -> Option<PlanRow> {
         match &planned.found {
@@ -2291,7 +2278,7 @@ impl Sessions {
                 position,
                 &plan.fights[*at],
                 plan,
-                road,
+                planned.day.clone(),
                 session,
             ))),
             Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, false))),
@@ -2308,7 +2295,7 @@ impl Sessions {
         position: usize,
         fight: &crate::encounters::PlanFight,
         plan: &Plan<'_>,
-        road: &[(String, Option<String>)],
+        day: Option<String>,
         session: Option<Uuid>,
     ) -> FightRow {
         let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
@@ -2329,10 +2316,7 @@ impl Sessions {
             running,
             saved,
             open: session == self.selected && self.open_planned.as_ref() == Some(&fight.path),
-            day: road
-                .iter()
-                .find(|(name, _)| *name == fight.name.to_lowercase())
-                .and_then(|(_, day)| day.clone()),
+            day,
         }
     }
 
@@ -2406,7 +2390,7 @@ impl Sessions {
         book: &mut Book,
         plan: &Plan<'_>,
         index: Option<&crate::lookup::ContentIndex>,
-    ) -> std::sync::Arc<Coming> {
+    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
         let session = Some(played);
         let selected = self.selected == session && self.draft.is_some();
         if !selected {
@@ -2529,18 +2513,10 @@ impl Sessions {
                 });
             }
         }
-        // The note's words: the selected draft's, or the played note's file.
-        let body = if selected {
-            self.draft.as_ref().map(|draft| draft.body.as_str())
-        } else {
-            self.played_plan.as_ref().and_then(|read| read.body().ok())
-        };
-        let road = body
-            .map(|body| super::plan::road_days(body, &book.events, session, plan.fights))
-            .unwrap_or_default();
-        // Each plan line as the projection resolved it, by the plan's own row builders.
+        // Each plan line as the projection resolved it, by the plan's own row builders; each
+        // row's day is the projection's (`Planned::day`).
         for (position, planned) in projection.planned.iter().enumerate() {
-            let Some(row) = self.planned_line(position, planned, plan, &road, session) else {
+            let Some(row) = self.planned_line(position, planned, plan, session) else {
                 continue;
             };
             rows.push(ComingItem {
@@ -2572,9 +2548,13 @@ impl Sessions {
         self.keep_coming(key, Coming { rows, fault: None })
     }
 
-    /// `coming` kept for `key`, the inputs it was worked out from.
-    fn keep_coming(&mut self, key: ComingKey, coming: Coming) -> std::sync::Arc<Coming> {
-        let coming = std::sync::Arc::new(coming);
+    /// `coming` kept for `key`, the inputs it was worked out from, with a new revision.
+    fn keep_coming(
+        &mut self,
+        key: ComingKey,
+        coming: Coming,
+    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
+        let coming = crate::design::memo::Revised::new(std::sync::Arc::new(coming));
         self.coming = Some((key, coming.clone()));
         coming
     }

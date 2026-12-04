@@ -30,7 +30,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     // The search field's room: the panel's width less its sides.
-    let width = root.side_width().unwrap_or(PANEL_MIN_WIDTH) - M * 2.0;
+    let width = root.side_width(window, cx).unwrap_or(PANEL_MIN_WIDTH) - M * 2.0;
     view(root, Host::Panel, width, window, cx)
 }
 

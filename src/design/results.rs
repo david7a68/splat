@@ -940,6 +940,14 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 ///   cannot change (`design::results::Limit`: a tracker's `min`, every name rolled, the run rule
 ///   after the fight's encounter was deleted). Each production use is a reviewed raise of its
 ///   file's row; the part's own doc test and test hold the rest.
+/// - `FreeWords::of(`: the SOURCES of a DM screen tile's refusal in free words, not the calls of
+///   `DmScreen::refused`. `DmScreen::refused` takes a typed `Refusal` or `screen::FreeWords`,
+///   whose one constructor is this call, made where the words come from: the plan's blocked
+///   reason, the group's blocked reason, the run's add when the fight or the group refuses it
+///   (its write and its Undo are typed), `PlanOpen::Refused`, no fight or no
+///   campaign open (the encounter tile), and a start that did not happen (`src/lib.rs`). A new
+///   free-word source is a new call, with any receiver spelling; each source moves to a typed
+///   `Refusal` as its owner types its causes, and its count shrinks.
 #[cfg(test)]
 pub(crate) type Staged = (&'static str, &'static str, &'static [(&'static str, usize)]);
 
@@ -954,6 +962,14 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/sessions/plan.rs", 1),
             ("src/timeline/page.rs", 1),
             ("src/world.rs", 1),
+        ],
+    ),
+    (
+        "FreeWords::of(",
+        "Answer a tile's refused act with a typed `Refusal` (`design::results::refusal`): it names the thing, the cause and a next step. A free-word source of `DmScreen::refused` (`screen::FreeWords`) is one of a list that only shrinks.",
+        &[
+            ("src/gui/pages/screen/tiles/encounters.rs", 6),
+            ("src/lib.rs", 1),
         ],
     ),
     (

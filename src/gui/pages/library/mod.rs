@@ -124,8 +124,8 @@ pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<crate::lookup::ContentI
 }
 
 /// The page's width: the window less the rail, the page's padding and a side panel.
-pub(crate) fn page_width(root: &SplatRoot, window: &Window) -> f32 {
-    f32::from(root.page_width(window))
+pub(crate) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> f32 {
+    f32::from(root.page_width(window, cx))
 }
 
 /// The page.
@@ -149,7 +149,7 @@ pub(crate) fn render(
     if unheld && !root.modal_open(cx) {
         window.focus(&focus, cx);
     }
-    let width = page_width(root, window);
+    let width = page_width(root, window, cx);
     let index = link_index(root);
     let header = header::render(root, &index, width, window, cx);
     let body = body(root, &index, width, window, cx);

@@ -60,7 +60,6 @@ use std::{
 };
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -978,6 +977,22 @@ impl Run {
             && !self.reopened
             && !self.undo_stopped
     }
+    /// Removes the file of a setup nobody touched, only while it holds the bytes this run last
+    /// read or saved (`file_batch::write`, the one conditional write). A file that changed
+    /// stays, which is right for a file that holds nothing of the run. `Some(words)`: a fault
+    /// the page shows (the system did not confirm the folder, or a file it could not put back).
+    pub fn remove_untouched_setup(&self) -> Option<String> {
+        use splat_campaign::file_batch::{Refusal, Written, write};
+        if !self.untouched_setup() {
+            return None;
+        }
+        let storage = self.storage.as_ref()?;
+        let bytes = storage.baseline()?;
+        match write(&storage.path, Some(bytes), None) {
+            Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => None,
+            outcome => outcome.words(&storage.path),
+        }
+    }
     /// HP came from the last fight, not from the sheets, and the log says so.
     pub fn note_carry(&mut self, carry: &Carry, sheets: SheetValues) {
         self.rest_order = carry.rest_order;
@@ -1560,25 +1575,10 @@ impl Run {
     /// A planned group joins the fight from the DM screen's encounter tile, by the run's own
     /// add: one step, saved at once, with the run file's bytes from before it and from its own
     /// save, which its Undo needs (`undo_plan_join`). Its result is the step's
-    /// (`plan_join_result`). A refusal is the caller's to say, where the DM pressed (`Err` with
-    /// the run's words): the run keeps nothing of it.
-    pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), String> {
+    /// (`plan_join_result`). A refusal is the caller's to say, where the DM pressed
+    /// ([`JoinRefused`]): the run keeps nothing of it.
+    pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), JoinRefused> {
         use crate::design::results::{FailedAct, Fallback, Kind, Name, Thing};
-        // The file holds the run as it stands before the add, so its bytes are the ones the
-        // Undo puts back.
-        if self.storage.is_some() && self.dirty {
-            self.save()?;
-        }
-        let file = match &self.storage {
-            Some(storage) => Some((
-                storage.path.clone(),
-                storage
-                    .baseline()
-                    .cloned()
-                    .ok_or("The run has not been saved yet, so the group cannot join.")?,
-            )),
-            None => None,
-        };
         let name = group.name.clone();
         let act = FailedAct::NotAdded {
             what: Thing::new(
@@ -1587,15 +1587,37 @@ impl Run {
             ),
             to: Name::new(self.name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
         };
+        // The file holds the run as it stands before the add, so its bytes are the ones the
+        // Undo puts back: a run with changes not yet on disk, or with no file yet, is written
+        // first, by the same write.
+        if self
+            .storage
+            .as_ref()
+            .is_some_and(|storage| self.dirty || storage.baseline().is_none())
+        {
+            self.on_disk_first(
+                act.clone(),
+                (),
+                |run, campaign, ()| file_bytes(run.saved_form(campaign)),
+                |_, ()| {},
+            )
+            .map_err(JoinRefused::Typed)?;
+        }
+        let file = self
+            .storage
+            .as_ref()
+            .and_then(|storage| Some((storage.path.clone(), storage.baseline()?.clone())));
         // The add is worked out, written with the run, and only then is it the run's: a file
         // that changed on disk refuses it, and the roster and the tile show no group.
-        let staged = self.stage_step(Command::AddGroup(group, None))?;
+        let staged = self
+            .stage_step(Command::AddGroup(group, None))
+            .map_err(JoinRefused::Words)?;
         let saved = self
             .on_disk_first(act, staged, Self::with_step, |run, staged| {
                 run.commit_step(staged);
                 run.reroll = None;
             })
-            .map_err(|refusal| refusal.words().as_str().to_owned())?;
+            .map_err(JoinRefused::Typed)?;
         let (Some(&step), Some((path, before))) = (self.history_steps.last(), file) else {
             return Ok(());
         };
@@ -2477,9 +2499,11 @@ impl Run {
     /// the change worked out, and the run's campaign); the one run-file write puts them on disk
     /// while the file holds the bytes the run last wrote or read; only then does `publish` make
     /// the change the run's, in memory, and the baseline moves to the written bytes. A file that
-    /// changed on disk, a folder that is gone or a write the system refused gives a refusal of
-    /// `act`, and nothing of the run changes. A run with no file publishes at once. It gives the
-    /// bytes written, if any.
+    /// changed on disk (or one that could not go back, whose files the run's line names), a
+    /// folder that is gone or a write the system refused gives a refusal of `act`, and nothing
+    /// of the run changes. A write on disk whose folder the system did not confirm publishes,
+    /// and the run's line says so. A run with no file publishes at once. It gives the bytes
+    /// written, if any.
     fn on_disk_first<S>(
         &mut self,
         act: crate::design::results::FailedAct,
@@ -2495,15 +2519,17 @@ impl Run {
         let written = bytes(self, campaign, &staged)
             .map_err(WriteFault::Failed)
             .and_then(|bytes| {
-                self.write_run_file(&bytes)?;
-                Ok(bytes)
+                let unsynced = self.write_run_file(&bytes)?;
+                Ok((bytes, unsynced))
             });
-        let bytes = match written {
-            Ok(bytes) => bytes,
+        let (bytes, unsynced) = match written {
+            Ok(written) => written,
             Err(fault) => {
                 let (cause, recovery) = match fault {
-                    WriteFault::Changed => {
-                        self.disk_conflict = true;
+                    WriteFault::Changed => (Cause::Changed(File::RunFile), Step::KeepRun),
+                    // The run's line names both files; the run meets the file as it is now.
+                    WriteFault::NotRestored(words) => {
+                        self.error = Some(words);
                         (Cause::Changed(File::RunFile), Step::KeepRun)
                     }
                     WriteFault::FolderGone => (
@@ -2523,6 +2549,11 @@ impl Run {
         // Saved only when the run in memory is what the file holds now: a change with no step
         // of its own (a sync setting, a carried note, a revised Prep) stays to be saved.
         self.dirty = !self.is_held_in(&bytes);
+        // On disk, but the folder was not confirmed: the run's own line says so, as after a
+        // save.
+        if unsynced.is_some() {
+            self.error = unsynced;
+        }
         Ok(Some(bytes))
     }
     /// The state the run holds once its newest step goes, and the save's cast that step held:
@@ -3799,6 +3830,18 @@ struct Staged {
     initiative_edit: Option<usize>,
 }
 
+/// Why the encounter tile's join of a planned group did not happen (`Run::join_from_plan`).
+/// Nothing of the run changed.
+#[derive(Debug)]
+pub enum JoinRefused {
+    /// The run file's write refused it: the file changed on disk, its folder is gone, or the
+    /// system refused.
+    Typed(crate::design::results::Refusal),
+    /// The fight or the group refused the add, in the run's words (the fight has ended, the
+    /// group has no members or no initiative).
+    Words(String),
+}
+
 /// The run's Undo stack as a file holds it (`Run::saved_form_of`): the states before each step,
 /// their names, and whether a sheet made each.
 struct Stack<'a> {
@@ -3820,6 +3863,9 @@ enum WriteFault {
     Changed,
     /// The system refused the read or the write, in its words.
     Failed(String),
+    /// The file changed while Splat wrote it, and the other file could not go back: the words
+    /// name both paths.
+    NotRestored(String),
 }
 
 pub use storage::Storage;
@@ -4183,12 +4229,9 @@ impl Run {
         }
         let campaign = self.storage.as_ref().map(|storage| storage.campaign);
         let bytes = file_bytes(self.saved_form(campaign.expect("checked above")))?;
-        match self.write_run_file(&bytes) {
-            Ok(()) => {}
-            Err(WriteFault::Changed) => {
-                self.disk_conflict = true;
-                return Err(DISK_CONFLICT.into());
-            }
+        let unsynced = match self.write_run_file(&bytes) {
+            Ok(unsynced) => unsynced,
+            Err(WriteFault::Changed) => return Err(DISK_CONFLICT.into()),
             Err(WriteFault::FolderGone) => {
                 let root = self.storage.as_ref().map(|storage| storage.root.display());
                 return Err(format!(
@@ -4196,16 +4239,20 @@ impl Run {
                     root.map(|root| root.to_string()).unwrap_or_default()
                 ));
             }
-            Err(WriteFault::Failed(error)) => return Err(error),
-        }
+            Err(WriteFault::Failed(words) | WriteFault::NotRestored(words)) => return Err(words),
+        };
         self.baseline_moved(Some(bytes));
         self.dirty = false;
-        Ok(())
+        unsynced.map_or(Ok(()), Err)
     }
-    /// The one write of the run file, whole: only while the file holds the bytes the run last
-    /// wrote or read (its baseline; no file while it has none), checked before the write and
-    /// again just before the rename. The caller moves the baseline.
-    fn write_run_file(&self, bytes: &[u8]) -> Result<(), WriteFault> {
+    /// The one write of the run file, whole, through the one conditional write
+    /// (`file_batch::write`): only while the file holds the bytes the run last wrote or read (its
+    /// baseline; no file while it has none). `Ok(Some(words))`: on disk, but the system did not
+    /// confirm the folder. A changed file, or one that could not go back, marks the conflict.
+    /// The caller moves the baseline.
+    fn write_run_file(&mut self, bytes: &[u8]) -> Result<Option<String>, WriteFault> {
+        // The one conditional write: it checks the very file it replaces (`file_batch`).
+        use splat_campaign::file_batch::{Refusal, Written, write};
         let storage = self
             .storage
             .as_ref()
@@ -4219,31 +4266,27 @@ impl Run {
         }
         fs::create_dir_all(parent)
             .map_err(|e| WriteFault::Failed(format!("Could not create run folder: {e}")))?;
-        let current = match fs::read(&storage.path) {
-            Ok(b) => Some(b),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(WriteFault::Failed(e.to_string())),
+        let path = &storage.path;
+        let written = match write(path, storage.baseline().map(Vec::as_slice), Some(bytes)) {
+            Written::Done(()) => Ok(None),
+            // On disk: the caller moves the baseline, then shows the folder's fault.
+            outcome @ Written::Unsynced(..) => Ok(outcome.words(path)),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(WriteFault::Changed),
+            Written::Refused(Refusal::Unreadable(error) | Refusal::Io(error)) => {
+                Err(WriteFault::Failed(error.to_string()))
+            }
+            // Another file is kept beside; the run meets the file as it is now.
+            outcome @ Written::NotRestored { .. } => Err(WriteFault::NotRestored(
+                outcome.words(path).unwrap_or_default(),
+            )),
         };
-        if current.as_ref() != storage.baseline() {
-            return Err(WriteFault::Changed);
+        if matches!(
+            written,
+            Err(WriteFault::Changed | WriteFault::NotRestored(_))
+        ) {
+            self.disk_conflict = true;
         }
-        let failed = |e: std::io::Error| WriteFault::Failed(e.to_string());
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
-        temp.write_all(bytes)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(failed)?;
-        // Recheck after staging, just before atomic replacement.
-        if fs::read(&storage.path).ok().as_ref() != storage.baseline() {
-            return Err(WriteFault::Changed);
-        }
-        if storage.baseline().is_some() {
-            temp.persist(&storage.path)
-                .map_err(|e| WriteFault::Failed(e.to_string()))?;
-        } else {
-            temp.persist_noclobber(&storage.path)
-                .map_err(|e| WriteFault::Failed(e.to_string()))?;
-        }
-        Ok(())
+        written
     }
     /// The file changed under this run, and the DM keeps this run: it replaces the file.
     pub fn keep_this_run(&mut self) -> Result<(), String> {
@@ -4578,6 +4621,10 @@ impl Run {
                             setup: false,
                             saved_at: modified,
                             unsent: Vec::new(),
+                            // The bytes this read found, so a delete from this row checks them.
+                            seen: fs::read(&path)
+                                .ok()
+                                .map(|bytes| splat_campaign::file_batch::Print::of(&bytes)),
                             path,
                         });
                     }
@@ -4701,6 +4748,12 @@ impl Run {
             setup: matches!(self.state.phase, Phase::Setup),
             saved_at,
             unsent: self.unsent_in_save(),
+            // The bytes this run last read or saved: what the row shows.
+            seen: self
+                .storage
+                .as_ref()
+                .and_then(|storage| storage.baseline())
+                .map(|bytes| splat_campaign::file_batch::Print::of(bytes)),
             path,
         }
     }
@@ -6486,7 +6539,10 @@ mod tests {
         fs::write(&path, &synced).unwrap();
         let steps = run.history.len();
         assert_eq!(
-            run.join_from_plan(guard_group("Reserve", 2)).unwrap_err(),
+            match run.join_from_plan(guard_group("Reserve", 2)).unwrap_err() {
+                JoinRefused::Typed(refusal) => refusal.words().as_str().to_owned(),
+                JoinRefused::Words(words) => panic!("the write refuses, typed: {words}"),
+            },
             format!(
                 "The group Reserve was not added to {}. The run file changed on disk. Choose how \
                  to keep this run first.",
@@ -7229,6 +7285,34 @@ mod tests {
             deleted.restore().is_err(),
             "a file now in its place stays as it is"
         );
+
+        // R1: the delete checks the file against the row the list drew, not a read at the click.
+        // A sync after the list's read stays, although its bytes are on disk at the click.
+        let listed = Run::list(dir.path(), campaign).unwrap();
+        fs::write(&path, b"A synced line").unwrap();
+        assert_eq!(
+            DeletedRun::delete(&listed[0]).err().as_deref(),
+            Some("The saved run changed on disk. Nothing was deleted."),
+            "r1-refused"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"A synced line", "r1-synced-kept");
+
+        // R3: the file is gone but the system did not confirm the folder. That is a delete with
+        // its Undo, and its message says the fault; it is never a refusal.
+        fs::write(&path, &before).unwrap();
+        let listed = Run::list(dir.path(), campaign).unwrap();
+        splat_campaign::file_batch::fail_folder_sync(true);
+        let deleted = DeletedRun::delete(&listed[0]);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        let deleted = deleted.expect("r3-unsynced-is-done");
+        assert!(!path.exists(), "r3-gone");
+        assert!(
+            deleted.message().contains("the system did not confirm it"),
+            "r3-said: {}",
+            deleted.message()
+        );
+        deleted.restore().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before, "r3-undo");
     }
 
     fn started_run_in(directory: &Path, campaign: Uuid) -> Run {

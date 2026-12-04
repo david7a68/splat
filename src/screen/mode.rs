@@ -5,9 +5,44 @@
 //! Arrange mode, and a drag writes only over its tile as it was held.
 //!
 //! The page reads its mode only through [`PageMode::at`], which first brings it up to date with
-//! the page's [`Ground`] (the grid shown, a stacked room, no grid at all), so a handler never
-//! acts on a mode that the page's last frame left behind.
+//! the page's [`Ground`] (the grid shown, a stacked room, a file that cannot be read, no grid at
+//! all), so a handler never acts on a mode that the page's last frame left behind. While the
+//! file cannot be read, Arrange waits ([`Mode::Waiting`]) with its form and its words: nothing
+//! can write them then, and they come back with Arrange when the file reads again, on the grid
+//! they belong to.
+//!
+//! A drag holds the grid's measures that made its cells ([`Gauge`]); every move of the pointer
+//! brings the measures at its event, and a drag whose measures changed (the side panel opened, the
+//! window was resized) drops with no write, so no cell of an older layout reaches a commit.
 use super::{Cell, DmScreen, GridId, Held, OnTile, Place, TileKey};
+
+/// The grid's measures at an event, from the function that lays the grid out: the width of a
+/// column, the height of a row and the gap between them, in pixels. A drag's cells are cells of
+/// these measures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gauge {
+    pub column: f32,
+    pub row_height: f32,
+    pub gap: f32,
+}
+
+/// What the mode needs of the page's small form: the grid it belongs to, and the end of what it
+/// says about a file that could not be read.
+pub trait ArrangeForm {
+    /// The grid the form acts on, while it holds one.
+    fn grid(&self) -> Option<&GridId>;
+    /// The file reads again: what the form said about the fault ends with it.
+    fn read_again(&mut self);
+}
+
+/// The model's form, which acts on no grid.
+impl ArrangeForm for () {
+    fn grid(&self) -> Option<&GridId> {
+        None
+    }
+
+    fn read_again(&mut self) {}
+}
 
 /// The DM screen's mode; `F` is the page's small form.
 #[derive(Default)]
@@ -17,6 +52,10 @@ pub enum Mode<F> {
     Play,
     /// Tiles can move; none acts. A drag in progress and the form open are held here.
     Arrange(Arranging<F>),
+    /// Arrange, while `DM screen.json` cannot be read: no grid shows, so nothing moves, and the
+    /// form that was open is kept here with its words, where no draw, field or save reaches it.
+    /// When the file reads again, Arrange comes back with it ([`Move::Shown`]).
+    Waiting { form: Option<F> },
 }
 
 /// What Arrange mode holds: a drag in progress, or one small form open (never both).
@@ -44,6 +83,8 @@ pub struct Dragging {
     /// The cell of the tile the pointer grabbed, from its top left cell (a move keeps it under
     /// the pointer).
     grab: (u16, u32),
+    /// The measures that made its cells.
+    gauge: Gauge,
 }
 
 impl Dragging {
@@ -73,23 +114,29 @@ pub enum Move {
     Escape,
     /// The grid became stacked (a room narrower than `STACK_BELOW`): Arrange ends.
     Stacked,
-    /// The page shows no grid (no session is being played, the file cannot be read): Arrange
-    /// ends.
+    /// The page shows no grid, as no session is being played: Arrange ends.
     NotPlayed,
-    /// The page shows grid `0`: a drag on another grid drops.
+    /// `DM screen.json` cannot be read: Arrange waits with its form ([`Mode::Waiting`]); a drag
+    /// drops.
+    Unreadable,
+    /// The page shows grid `0`: a drag on another grid drops; a form that waited comes back
+    /// only on its own grid.
     Shown(GridId),
     /// The file was read again: a drag whose tile changed or went drops.
     Read,
-    /// The pointer went down on a tile (`resize`: on its corner handle) at `cell`.
+    /// The pointer went down on a tile (`resize`: on its corner handle) at `cell`, a cell of
+    /// `gauge`.
     Grab {
         held: Box<Held<TileKey>>,
         resize: bool,
         cell: Cell,
+        gauge: Gauge,
     },
-    /// The pointer is over `cell`.
-    Over { cell: Cell },
-    /// The pointer came up: the drag ends.
-    Release,
+    /// The pointer is over `cell`, a cell of `gauge`: a drag of other measures drops.
+    Over { cell: Cell, gauge: Gauge },
+    /// The pointer came up, with the measures at that event: the drag ends, and gives its act
+    /// only when its measures are these.
+    Release { gauge: Gauge },
 }
 
 /// What a drag's release gives the one commit: its hold and its act.
@@ -108,7 +155,7 @@ impl<F> Mode<F> {
     pub fn drag(&self) -> Option<&Dragging> {
         match self {
             Self::Arrange(arranging) => arranging.drag.as_deref(),
-            Self::Play => None,
+            Self::Play | Self::Waiting { .. } => None,
         }
     }
 
@@ -116,7 +163,7 @@ impl<F> Mode<F> {
     pub fn form(&self) -> Option<&F> {
         match self {
             Self::Arrange(arranging) => arranging.form.as_ref(),
-            Self::Play => None,
+            Self::Play | Self::Waiting { .. } => None,
         }
     }
 
@@ -124,12 +171,12 @@ impl<F> Mode<F> {
     pub fn form_mut(&mut self) -> Option<&mut F> {
         match self {
             Self::Arrange(arranging) => arranging.form.as_mut(),
-            Self::Play => None,
+            Self::Play | Self::Waiting { .. } => None,
         }
     }
 
-    /// Open `form` in Arrange mode, in place of the form open; a drag in progress drops. In Play
-    /// nothing opens (false): a form exists only in Arrange.
+    /// Open `form` in Arrange mode, in place of the form open; a drag in progress drops. In Play,
+    /// or while Arrange waits, nothing opens (false): a form opens only in Arrange.
     pub fn open(&mut self, form: F) -> bool {
         match self {
             Self::Arrange(arranging) => {
@@ -137,24 +184,39 @@ impl<F> Mode<F> {
                 arranging.form = Some(form);
                 true
             }
-            Self::Play => false,
+            Self::Play | Self::Waiting { .. } => false,
         }
     }
 
-    /// Close the form open, with no write.
+    /// Close the form open, with no write. A form that waits stays.
     pub fn close(&mut self) -> Option<F> {
         match self {
             Self::Arrange(arranging) => arranging.form.take(),
-            Self::Play => None,
+            Self::Play | Self::Waiting { .. } => None,
         }
     }
 
+    /// Whether Arrange waits for the file to read again, with the form that was open (`None`
+    /// when none was).
+    #[cfg(test)]
+    pub fn waiting(&self) -> Option<Option<&F>> {
+        match self {
+            Self::Waiting { form } => Some(form.as_ref()),
+            Self::Play | Self::Arrange(_) => None,
+        }
+    }
+}
+
+impl<F: ArrangeForm> Mode<F> {
     /// The one function for the mode's moves, over `screen` (the DM screen as read). A drag
     /// exists only in Arrange, and drops with no write when its ground goes (the grid shown
-    /// changed, its tile changed or went, the room stacked, the session stopped, Escape). The
-    /// end of Arrange drops the form open with its words, and writes nothing. A release gives
-    /// the hold and the act for the one commit (`DmScreen::commit`), or nothing when the tile
-    /// is where it was. A move that does not apply leaves the mode as it is.
+    /// changed, its tile changed or went, the room stacked, the file cannot be read, the session
+    /// stopped, Escape). The end of Arrange drops the form open with its words, and writes
+    /// nothing. A file that cannot be read does not end Arrange: it waits with its form, and
+    /// comes back with it on the next grid shown; a stacked room or a stopped session then ends
+    /// it. A release gives the hold and the act for the one commit (`DmScreen::commit`), or
+    /// nothing when the tile is where it was. A move that does not apply leaves the mode as it
+    /// is.
     pub fn go(&mut self, to: Move, screen: &DmScreen) -> Option<Release> {
         match (&mut *self, to) {
             (Self::Play, Move::Arrange { stacked: false }) => {
@@ -165,6 +227,27 @@ impl<F> Mode<F> {
                 arranging.drag = None;
             }
             (Self::Arrange(_), Move::Done | Move::Stacked | Move::NotPlayed | Move::Escape) => {
+                *self = Self::Play;
+            }
+            // The file cannot be read: the drag drops, the form waits.
+            (Self::Arrange(arranging), Move::Unreadable) => {
+                let form = arranging.form.take();
+                *self = Self::Waiting { form };
+            }
+            // It reads again: Arrange comes back on the grid shown, with its form when the form
+            // belongs to that grid (a sync can take the form's grid away), and what the form
+            // said about the fault ends with it.
+            (Self::Waiting { form }, Move::Shown(grid)) => {
+                let form = form
+                    .take()
+                    .filter(|form| form.grid().is_none_or(|own| *own == grid))
+                    .map(|mut form| {
+                        form.read_again();
+                        form
+                    });
+                *self = Self::Arrange(Arranging { drag: None, form });
+            }
+            (Self::Waiting { .. }, Move::Stacked | Move::NotPlayed) => {
                 *self = Self::Play;
             }
             (Self::Arrange(arranging), Move::Shown(grid))
@@ -184,9 +267,15 @@ impl<F> Mode<F> {
                 arranging.drag = None;
             }
             // A form open takes the pointer: no drag starts under it.
-            (Self::Arrange(arranging), Move::Grab { held, resize, cell })
-                if arranging.form.is_none() =>
-            {
+            (
+                Self::Arrange(arranging),
+                Move::Grab {
+                    held,
+                    resize,
+                    cell,
+                    gauge,
+                },
+            ) if arranging.form.is_none() => {
                 let from = held.was().place;
                 let grab = (
                     cell.col.saturating_sub(from.col()),
@@ -197,14 +286,25 @@ impl<F> Mode<F> {
                     to: from,
                     resize,
                     grab,
+                    gauge,
                 }));
             }
-            (Self::Arrange(arranging), Move::Over { cell }) => {
+            // The measures changed since the drag began: its cells are of another layout, and it
+            // drops with no write.
+            (Self::Arrange(arranging), Move::Over { gauge, .. } | Move::Release { gauge })
+                if arranging
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.gauge != gauge) =>
+            {
+                arranging.drag = None;
+            }
+            (Self::Arrange(arranging), Move::Over { cell, .. }) => {
                 if let Some(drag) = arranging.drag.as_deref_mut() {
                     drag.to = over(drag, cell, screen);
                 }
             }
-            (Self::Arrange(arranging), Move::Release) => {
+            (Self::Arrange(arranging), Move::Release { .. }) => {
                 let ended = arranging.drag.take()?;
                 if ended.to == ended.from() {
                     return None;
@@ -260,12 +360,26 @@ fn over(drag: &Dragging, cell: Cell, screen: &DmScreen) -> Place {
     }
 }
 
-/// What the page stands on at an event: the grid it shows and whether that grid is stacked.
-/// The page has none (`Option::None`) while it shows no grid.
+/// What the page stands on at an event: a grid (and whether its room stacks it), a file that
+/// cannot be read, or no grid at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Ground {
-    pub grid: GridId,
-    pub stacked: bool,
+pub enum Ground {
+    /// No grid: no campaign is open, or no session is being played.
+    NoGrid,
+    /// `DM screen.json` cannot be read: the page shows its fault.
+    Unreadable,
+    /// The grid shown, and whether its room stacks it.
+    Grid { grid: GridId, stacked: bool },
+}
+
+impl Ground {
+    /// The grid shown, if any.
+    pub fn grid(&self) -> Option<&GridId> {
+        match self {
+            Self::Grid { grid, .. } => Some(grid),
+            Self::NoGrid | Self::Unreadable => None,
+        }
+    }
 }
 
 /// The mode as a frame draws it ([`PageMode::last`]): whether it arranges, the drag's tile and
@@ -289,6 +403,12 @@ impl<'m, F> Drawn<'m, F> {
     pub fn form(&self) -> Option<&'m F> {
         self.0.form()
     }
+
+    /// Whether Arrange waits for its file to read again, with the form that was open.
+    #[cfg(test)]
+    pub fn waiting(&self) -> Option<Option<&'m F>> {
+        self.0.waiting()
+    }
 }
 
 /// The page's mode, kept with the window. A handler reads it only through [`Self::at`], which
@@ -297,29 +417,45 @@ impl<'m, F> Drawn<'m, F> {
 /// left it.
 pub struct PageMode<F> {
     mode: Mode<F>,
+    /// Arrange came back with the form that waited, and the page has not given it the keyboard
+    /// yet ([`Self::take_form_back`]).
+    form_back: bool,
 }
 
 impl<F> Default for PageMode<F> {
     fn default() -> Self {
         Self {
             mode: Mode::default(),
+            form_back: false,
         }
     }
 }
 
-impl<F> PageMode<F> {
-    /// The mode on `ground` (`None`: the page shows no grid): the ground's moves go first
-    /// (`Move::NotPlayed`, `Move::Stacked`, `Move::Shown`), so Arrange ends with its drag and
-    /// its form when the grid went or stacked, and a drag on another grid drops.
-    pub fn at(&mut self, ground: Option<&Ground>, screen: &DmScreen) -> &mut Mode<F> {
+impl<F: ArrangeForm> PageMode<F> {
+    /// The mode on `ground`: the ground's moves go first (`Move::NotPlayed`, `Move::Unreadable`,
+    /// `Move::Stacked`, `Move::Shown`), so Arrange ends with its drag and its form when the
+    /// session stopped or the grid stacked, waits with its form while the file cannot be read,
+    /// and a drag on another grid drops.
+    pub fn at(&mut self, ground: &Ground, screen: &DmScreen) -> &mut Mode<F> {
         let to = match ground {
-            None => Move::NotPlayed,
-            Some(ground) if ground.stacked => Move::Stacked,
-            Some(ground) => Move::Shown(ground.grid.clone()),
+            Ground::NoGrid => Move::NotPlayed,
+            Ground::Unreadable => Move::Unreadable,
+            Ground::Grid { stacked: true, .. } => Move::Stacked,
+            Ground::Grid { grid, .. } => Move::Shown(grid.clone()),
         };
+        let waited = matches!(self.mode, Mode::Waiting { form: Some(_) });
         // The ground's moves never release a drag.
         let _ = self.mode.go(to, screen);
+        if waited && self.mode.form().is_some() {
+            self.form_back = true;
+        }
         &mut self.mode
+    }
+
+    /// Whether the form open came back from waiting since the last call: the page gives it the
+    /// keyboard again, as when it opened (its field lost the focus while it was not drawn).
+    pub fn take_form_back(&mut self) -> bool {
+        std::mem::take(&mut self.form_back)
     }
 
     /// What the frame draws, as the last [`Self::at`] left the mode (the render calls `at`

@@ -24,7 +24,7 @@
 //! the trackers or of the DM screen file (`Kept`); a frame with no change reads them.
 use super::super::tile::{Body, Room, View};
 use crate::design::memo::{Memo, Revision};
-use crate::gui::pages::trackers::{act, measure};
+use crate::gui::pages::trackers::measure;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::resolved::Resolved;
@@ -262,19 +262,38 @@ pub(super) fn view(
                 .tight()
                 .width(measure::amount_width(window))
                 .focus(focus)
-                .on_change(cx.listener(move |root, words: &str, _, cx| {
-                    root.app.trackers.set_typed(&typed_in, words);
-                    cx.notify();
-                }))
-                .on_enter(act(cx, move |root| {
-                    root.app.trackers.end_asking(&entered, true)
-                }))
-                .on_escape(act(cx, move |root| {
-                    root.app.trackers.end_asking(&escaped, false)
-                }))
-                .on_blur(act(cx, move |root| {
-                    root.app.trackers.end_asking(&blurred, false)
-                }));
+                .on_change(super::super::tile::on(
+                    &room.key,
+                    cx,
+                    move |root, words: &str, _, cx| {
+                        root.app.trackers.set_typed(&typed_in, words);
+                        cx.notify();
+                    },
+                ))
+                .on_enter(super::super::tile::on_act(
+                    &room.key,
+                    cx,
+                    move |root, _, cx| {
+                        root.app.trackers.end_asking(&entered, true);
+                        cx.notify();
+                    },
+                ))
+                .on_escape(super::super::tile::on_act(
+                    &room.key,
+                    cx,
+                    move |root, _, cx| {
+                        root.app.trackers.end_asking(&escaped, false);
+                        cx.notify();
+                    },
+                ))
+                .on_blur(super::super::tile::on_act(
+                    &room.key,
+                    cx,
+                    move |root, _, cx| {
+                        root.app.trackers.end_asking(&blurred, false);
+                        cx.notify();
+                    },
+                ));
             buttons.push(crate::gui::pages::trackers::amount_in_place(&words, field));
             continue;
         }
@@ -302,10 +321,14 @@ pub(super) fn view(
                 .key_before(digit, digits)
                 .hint(hint)
                 .density(Density::Read)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    root.app.trackers.press_quick(&pressed, from.clone());
-                    cx.notify();
-                }))
+                .on_click(super::super::tile::on(
+                    &room.key,
+                    cx,
+                    move |root, _, _, cx| {
+                        root.app.trackers.press_quick(&pressed, from.clone());
+                        cx.notify();
+                    },
+                ))
                 .into_any_element(),
         );
     }
@@ -407,13 +430,10 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
             words,
             place.is_some(),
         )
-        .on_click(cx.listener(move |root, _, window, cx| {
-            if let Some(super::Draft::QuickActions(draft)) =
-                super::super::settings::draft_mut(root, window)
-            {
+        .on_click(super::super::settings::on_draft(cx, move |draft, _| {
+            if let super::Draft::QuickActions(draft) = draft {
                 draft.toggle(&toggled);
             }
-            cx.notify();
         }));
         column = column.child(
             div()
