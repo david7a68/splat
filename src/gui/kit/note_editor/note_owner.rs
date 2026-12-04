@@ -446,12 +446,15 @@ impl Note {
             byte_of_unit(&text, marked.end),
         );
         let after = text.len() - end;
-        let range = (after <= old.len()
+        let around_kept = after <= old.len()
             && start <= old.len() - after
             && text.as_bytes()[..start] == old.as_bytes()[..start]
-            && text.as_bytes()[end..] == old.as_bytes()[old.len() - after..])
-            .then(|| start..old.len() - after)
-            .unwrap_or(0..old.len());
+            && text.as_bytes()[end..] == old.as_bytes()[old.len() - after..];
+        let range = if around_kept {
+            start..old.len() - after
+        } else {
+            0..old.len()
+        };
         self.model.stamp(range)
     }
 
