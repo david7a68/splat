@@ -4831,8 +4831,9 @@ fn a_tile_kind_makes_no_handler_of_its_own() {
 }
 
 /// A test lands a change of `DM screen.json` only through the harness, as a source check: a
-/// file write (`fs::write`) in the GUI's code whose path is the DM screen's file (an expression
-/// with `screen.path()` or `screen::FILE` in it, or a binding made from one) is in one of the
+/// file write (`fs::write`, or `file_batch::outside::write`, the write of test support) in the
+/// GUI's code whose path is the DM screen's file (an expression with `screen.path()` or
+/// `screen::FILE` in it, or a binding made from one) is in one of the
 /// harness's two ways, `Shell::outside_change` (read at the page's own wake) and
 /// `Shell::unread_screen_change` (read by a commit, an Undo or the window's return). A third
 /// direct write fails here.
@@ -4930,7 +4931,8 @@ fn only_the_harness_writes_the_dm_screen_file() {
                     .iter()
                     .map(|segment| segment.ident.to_string())
                     .collect();
-                if called.ends_with(&["fs".to_owned(), "write".to_owned()])
+                if (called.ends_with(&["fs".to_owned(), "write".to_owned()])
+                    || called.ends_with(&["outside".to_owned(), "write".to_owned()]))
                     && let Some(to) = call.args.first()
                     && let Some((_, bound, writes)) = self.within.last_mut()
                 {
