@@ -65,6 +65,23 @@ fn state_or_new(ctx: &StateContext, table: TableKey, key: &str) -> RollState {
     })
 }
 
+/// One table's typed roll, while the DM types it.
+fn typed_slot(table: TableKey) -> Slot<String> {
+    Slot::new("roll_table_typed").with(table.0)
+}
+
+/// One table's typed roll in one reader.
+pub fn typed_in(ctx: &StateContext, table: TableKey) -> String {
+    ctx.get(typed_slot(table)).unwrap_or_default()
+}
+
+/// Keep one table's typed roll in one reader; give the one it had.
+pub fn set_typed_in(ctx: &StateContext, table: TableKey, typed: String) -> String {
+    let old = typed_in(ctx, table);
+    ctx.put(typed_slot(table), (!typed.is_empty()).then_some(typed));
+    old
+}
+
 /// The pending roll.
 const REQUEST: Slot<TableRoll> = Slot::new("roll_table_request");
 
@@ -91,18 +108,22 @@ pub fn settle_roll(ctx: &StateContext, result: String) {
 }
 
 /// The roll state of one reader's tables through a change of its words: each move takes the
-/// table at its old control to its new one (its result, and the pending roll it asked for), or
-/// clears both (none) when the change left the table's control uncertain. All states are taken
-/// before any is put, so two tables that move past each other keep their own.
+/// table at its old control to its new one (its typed roll, its result, and the pending roll it
+/// asked for), or clears them (none) when the change left the table's control uncertain. All
+/// states are taken before any is put, so two tables that move past each other keep their own.
 pub fn carry_in(ctx: &StateContext, moves: impl IntoIterator<Item = (TableKey, Option<TableKey>)>) {
     let requester = ctx.get(REQUESTER);
     let moves: Vec<_> = moves
         .into_iter()
-        .map(|(from, to)| (ctx.take(roll_state(from)), from, to))
+        .map(|(from, to)| {
+            let kept = (ctx.take(roll_state(from)), ctx.take(typed_slot(from)));
+            (kept, from, to)
+        })
         .collect();
-    for (state, from, to) in moves {
-        if let (Some(state), Some(to)) = (state, to) {
-            ctx.set(roll_state(to), state);
+    for ((state, typed), from, to) in moves {
+        if let Some(to) = to {
+            ctx.put(roll_state(to), state);
+            ctx.put(typed_slot(to), typed);
         }
         if let Some((asked, key)) = &requester
             && *asked == from
@@ -239,6 +260,11 @@ mod tests {
             result_in(&ctx, moved, "toll").as_deref(),
             Some(TYPED_NOT_A_NUMBER)
         );
+        // A typed roll moves with its table.
+        set_typed_in(&ctx, moved, "12".to_owned());
+        carry_in(&ctx, [(moved, Some(at))]);
+        assert_eq!(typed_in(&ctx, at), "12");
+        assert_eq!(typed_in(&ctx, moved), "");
         // A rewritten table: its result and its pending roll go.
         ask_in(&ctx, other, &marker, &table, Some(1)).unwrap();
         carry_in(&ctx, [(other, None)]);

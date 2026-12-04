@@ -1613,10 +1613,16 @@ impl Draw {
         focus
     }
 
-    /// Whether a control's ring was shown in the last frame, keeping whether it is now.
-    fn shown(&self, id: ControlId, ring: bool, cx: &mut App) -> bool {
-        self.kept
-            .update(cx, |kept, _| kept.controls.shown(id, ring))
+    /// Whether a control's ring was shown in the last frame it was drawn in, keeping whether it
+    /// is now. Kept under the control's element while it is drawn: a control that was not
+    /// drawn shows its ring anew, and comes into view as it takes the keyboard.
+    fn shown(&self, id: ControlId, ring: bool, window: &mut Window, cx: &mut App) -> bool {
+        let shown = window.use_keyed_state(self.child_id(format!("shown-{id}")), cx, |_, _| false);
+        let was = *shown.read(cx);
+        if was != ring {
+            shown.update(cx, |shown, _| *shown = ring);
+        }
+        was
     }
 
     /// One row: its blocks, in the block quotes that hold it, or nothing when none of its blocks
@@ -2013,7 +2019,7 @@ impl Draw {
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         // A link that takes the keyboard (Tab) comes into its column's view, in the frame it
         // takes it: only then, so a wheel scroll while it keeps the keyboard is the DM's.
-        let reveal = (ring && !self.shown(id, ring, cx))
+        let reveal = (ring && !self.shown(id, ring, window, cx))
             .then(|| self.column.clone())
             .flatten();
         let kept = self.kept.read(cx).words.get(&(at, index)).cloned();
@@ -2173,7 +2179,7 @@ impl Draw {
                 let focus = self.focus_of(id, window, cx);
                 // On Tab it comes into its column's view, in the frame it takes the keyboard.
                 let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-                let reveal = (ring && !self.shown(id, ring, cx))
+                let reveal = (ring && !self.shown(id, ring, window, cx))
                     .then(|| self.column.clone())
                     .flatten()
                     .map(|column| {
@@ -2331,22 +2337,29 @@ impl Draw {
             }
         };
         let ask = Rc::new(ask);
-        let typed = self.kept.read(cx).controls.typed(id);
+        // The typed roll is the table's in its document, with its result (`roll_table`).
+        let typed = self
+            .ctx
+            .as_ref()
+            .map(|ctx| crate::roll_table::typed_in(ctx, reader))
+            .unwrap_or_default();
         let on_change = {
-            let kept = self.kept.clone();
-            move |words: &str, _: &mut Window, cx: &mut App| {
-                kept.update(cx, |kept, _| {
-                    kept.controls.set_typed(id, words.to_owned());
-                });
+            let ctx = self.ctx.clone();
+            move |words: &str, _: &mut Window, _: &mut App| {
+                if let Some(ctx) = &ctx {
+                    crate::roll_table::set_typed_in(ctx, reader, words.to_owned());
+                }
             }
         };
         let on_enter = {
-            let kept = self.kept.clone();
             let ask = ask.clone();
             let ctx = self.ctx.clone();
             let key = marker.key.clone();
-            move |window: &mut Window, cx: &mut App| {
-                let typed = kept.update(cx, |kept, _| kept.controls.set_typed(id, String::new()));
+            move |window: &mut Window, _: &mut App| {
+                let typed = ctx
+                    .as_ref()
+                    .map(|ctx| crate::roll_table::set_typed_in(ctx, reader, String::new()))
+                    .unwrap_or_default();
                 match crate::design::parse_signed(&typed) {
                     Some(value) => ask(Some(value), window),
                     None if typed.trim().is_empty() => {}

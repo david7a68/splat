@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 /// A control's identity in its document, kept through changes of the words while the control
-/// is the same one (`Controls::carry`). Its element ids, its focus and its typed words are kept
+/// is the same one (`Controls::carry`). Its element ids and its focus are kept
 /// under it, so they follow the control, not a count of blocks or controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ControlId(u64);
@@ -111,24 +111,16 @@ struct Placed {
     table: bool,
 }
 
-/// What a control keeps from frame to frame.
-#[derive(Default)]
-struct State {
-    focus: Option<FocusHandle>,
-    /// Its ring was shown in the last frame (a link or a figure comes into view once, as it
-    /// takes the keyboard).
-    shown: bool,
-    /// A roll table's typed roll.
-    typed: String,
-}
-
 /// The current preparation's controls and their state: one owner, made again only by `carry`.
 #[derive(Default)]
 pub(super) struct Controls {
     next: u64,
     ids: Rc<HashMap<Control, ControlId>>,
     placed: HashMap<ControlId, Placed>,
-    state: HashMap<ControlId, State>,
+    /// Each control's focus handle, made the first time it is asked for. (A roll table's typed
+    /// roll, result and pending roll outlive the view: they are in the state context, keyed by
+    /// the table's control, and `carry` moves them.)
+    focus: HashMap<ControlId, FocusHandle>,
 }
 
 impl Controls {
@@ -178,7 +170,7 @@ impl Controls {
         for (id, old) in std::mem::replace(&mut self.placed, placed) {
             let new = self.placed.get(&id);
             if new.is_none() {
-                self.state.remove(&id);
+                self.focus.remove(&id);
             }
             let new = new.map(|new| new.control);
             if old.table && new != Some(old.control) {
@@ -209,30 +201,10 @@ impl Controls {
 
     /// The control's focus handle, made the first time it is asked for: a Tab stop.
     pub fn focus(&mut self, id: ControlId, cx: &mut App) -> FocusHandle {
-        let state = self.state.entry(id).or_default();
-        state
-            .focus
-            .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+        self.focus
+            .entry(id)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone()
-    }
-
-    /// Whether the control's ring was shown in the last frame; and keep whether it is now.
-    pub fn shown(&mut self, id: ControlId, now: bool) -> bool {
-        let state = self.state.entry(id).or_default();
-        std::mem::replace(&mut state.shown, now)
-    }
-
-    /// A roll table's typed roll.
-    pub fn typed(&self, id: ControlId) -> String {
-        self.state
-            .get(&id)
-            .map(|state| state.typed.clone())
-            .unwrap_or_default()
-    }
-
-    /// Keep a roll table's typed roll; give the one it had.
-    pub fn set_typed(&mut self, id: ControlId, typed: String) -> String {
-        std::mem::replace(&mut self.state.entry(id).or_default().typed, typed)
     }
 }
 
