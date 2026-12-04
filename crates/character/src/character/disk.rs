@@ -37,39 +37,37 @@ pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) 
     written
 }
 
-/// Puts a staged file at `path`, over what is there: only for a file Splat owns and no person
-/// edits (a path record), never a note.
-pub(super) fn persist(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+/// Puts `bytes` in a file Splat owns and no person edits (a path record, `file_batch::owned`),
+/// over what is there; never a note.
+pub(super) fn owned(
+    file: splat_campaign::file_batch::owned::Owned<'_>,
+    bytes: &[u8],
+) -> io::Result<()> {
     point()?;
-    // The record's bytes, read only while a record is open: before, what is there now.
-    let bytes = recording_open().then(|| (Before::read(path), std::fs::read(temp.path()).ok()));
-    temp.persist(path).map(drop).map_err(|e| e.error)?;
-    if let Some((before, after)) = bytes {
-        record(|writes| writes.note(path, before, after.as_deref(), Made::File));
+    let path = file.path();
+    // The record's bytes before, read only while a record is open: what is there now.
+    let before = recording_open().then(|| Before::read(&path));
+    splat_campaign::file_batch::owned::write(file, bytes)?;
+    if let Some(before) = before {
+        record(|writes| writes.note(&path, before, Some(bytes), Made::File));
     }
     Ok(())
 }
 
-/// Puts a staged file at `path` only if nothing is there. On failure the staged file comes back.
-pub(super) fn persist_new(
-    temp: tempfile::NamedTempFile,
-    path: &Path,
-) -> Result<(), tempfile::PersistError> {
-    if let Err(error) = point() {
-        return Err(tempfile::PersistError { error, file: temp });
-    }
-    let after = recording_open().then(|| std::fs::read(temp.path()).ok());
-    temp.persist_noclobber(path).map(drop)?;
-    if let Some(after) = after {
-        record(|writes| writes.note(path, Before::Absent, after.as_deref(), Made::Archive));
-    }
+/// A new file at `path` holding `bytes`, only if nothing is there (`AlreadyExists`): it never
+/// replaces a file (`file_batch::create`).
+pub(super) fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    point()?;
+    splat_campaign::file_batch::create(path, bytes)?;
+    record(|writes| writes.note(path, Before::Absent, Some(bytes), Made::Archive));
     Ok(())
 }
 
-/// A second name for `from`. Fails when `to` exists, so it never overwrites.
+/// A second name for `from`. Fails when `to` exists, so it never overwrites
+/// (`file_batch::link_new`).
 pub(super) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
     point()?;
-    std::fs::hard_link(from, to)?;
+    splat_campaign::file_batch::link_new(from, to)?;
     if recording_open() {
         let after = std::fs::read(to).ok();
         record(|writes| writes.note(to, Before::Absent, after.as_deref(), Made::File));
@@ -462,6 +460,10 @@ pub(super) mod faults {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     /// The calls that write a file. Only this module may make them.
     const RAW: [&str; 6] = [
         ".persist(",
@@ -498,34 +500,34 @@ mod tests {
     /// program wrote it between two writes, or it could not be read) has no Undo that writes.
     #[test]
     fn a_record_holds_each_file_from_before_its_first_write_to_after_its_last() {
-        use super::{NotKnown, Undone, Written, persist, persist_new, recording, write};
-        use std::io::Write as _;
+        use super::{NotKnown, Undone, Written, create, owned, recording, write};
+        use splat_campaign::file_batch::owned::Owned;
         let dir = tempfile::tempdir().unwrap();
+        let path_record = || Owned::PathRecord {
+            campaign: dir.path(),
+            sheet: uuid::Uuid::from_u128(7),
+        };
         let (one, two, gone) = (
             dir.path().join("one.md"),
             dir.path().join("two.md"),
             dir.path().join("gone.md"),
         );
         let (record, archive) = (
-            dir.path().join(".path"),
+            path_record().path(),
             dir.path().join("one.md.splat-archive"),
         );
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
         std::fs::write(&one, "A").unwrap();
         std::fs::write(&two, "B").unwrap();
         std::fs::write(&record, "old place").unwrap();
-        let staged = |bytes: &str| {
-            let mut temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-            temp.write_all(bytes.as_bytes()).unwrap();
-            temp
-        };
         let done = |written: Written| assert!(matches!(written, Written::Done(())));
         let ((), outer) = recording(|| {
             done(write(&one, Some(b"A"), Some(b"X")));
             done(write(&one, Some(b"X"), Some(b"Y")));
             done(write(&gone, None, Some(b"held")));
             done(write(&gone, Some(b"held"), None));
-            persist(staged("new place"), &record).unwrap();
-            persist_new(staged("A"), &archive).unwrap();
+            owned(path_record(), b"new place").unwrap();
+            create(&archive, b"A").unwrap();
             let ((), inner) = recording(|| done(write(&two, Some(b"B"), Some(b"P"))));
             assert_eq!(
                 inner.paths().collect::<Vec<_>>(),
@@ -609,7 +611,7 @@ mod tests {
         // never taken for no file.
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let ((), unread) = recording(|| persist(staged("third place"), &record).unwrap());
+        let ((), unread) = recording(|| owned(path_record(), b"third place").unwrap());
         assert_eq!(
             unread.not_known(),
             Some((record.as_path(), NotKnown::Unreadable)),

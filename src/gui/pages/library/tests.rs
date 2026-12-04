@@ -1,5 +1,9 @@
 //! Screenshots and interaction tests of the Library page. Captures are named after the
 //! scenarios' steps (`<scenario>__<step>__<w>x<h>`), so they pair with the references.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;

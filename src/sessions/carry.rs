@@ -1487,6 +1487,10 @@ impl Sessions {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     use crate::{
         sessions::{Draft, NewNote, create_note},

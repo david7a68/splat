@@ -89,6 +89,10 @@ pub fn local_stamp() -> String {
 
 /// This computer's lasting identity and its name, for `sheet_writer`. The identity lives in the
 /// user's config folder, outside the vault, so each computer keeps its own.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the device id is in the user config folder, outside every campaign"
+)]
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn device() -> (Uuid, String) {
     static DEVICE: std::sync::OnceLock<(Uuid, String)> = std::sync::OnceLock::new();

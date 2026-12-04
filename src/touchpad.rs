@@ -56,6 +56,10 @@ impl<'de> Deserialize<'de> for TouchpadSpeed {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     /// The saved speed returns before the first frame, with the rest of the saved state

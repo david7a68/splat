@@ -269,6 +269,10 @@ impl Store {
 }
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     fn campaign(id: Uuid, path: PathBuf, remote: Option<&str>) -> Campaign {

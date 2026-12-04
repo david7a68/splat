@@ -1,5 +1,9 @@
 //! The World page's screenshots and interaction tests. Captures pair with the references by
 //! name (`<scenario>__<step>__<w>x<h>`), in `artifacts/screenshots/gpui/`.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::{Page, world::page::View};

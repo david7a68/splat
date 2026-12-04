@@ -1,5 +1,9 @@
 //! The Timeline page: add, name, rule, remove and their Undos, the filters, Ctrl+S, a journey's
 //! encounter checks, and the captures (`<scenario>__<step>`, paired with the references).
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::timeline::Kind;
