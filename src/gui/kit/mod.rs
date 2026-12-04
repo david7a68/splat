@@ -71,7 +71,7 @@ pub use section::Section;
 pub use status::{Status, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
-pub use text::{Heading, gap, heading, icon, label, rule, text};
+pub use text::{Heading, gap, heading, icon, label, rule, ruled_heading, text};
 pub use title::{page_header, page_header_with};
 pub use tooltip::WithTooltip;
 pub use value_block::{HeadingNote, HeadingRow, ValueBlock};

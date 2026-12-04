@@ -482,6 +482,7 @@ mod tests {
                 from: None,
                 art,
                 managed: None,
+                sections: None,
                 source: parse::Source::Tracked,
             },
         )

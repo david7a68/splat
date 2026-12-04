@@ -24,27 +24,17 @@ use splat::content::dice_text::{self, D20, RollLink};
 /// The ability table's row height: a pointer target, as its numbers roll.
 const ABILITY_ROW: Pixels = px(24.0);
 
-/// A styled stat block: its head, then each section's rules prose.
-pub(super) fn show(
-    out: &mut Out<'_>,
+/// A styled stat block's sections, worked out once (`text::EntryText`): each one's heading (none
+/// for its intro and its source text) and its rules prose.
+pub(super) fn plan(
     entry: &Entry,
     sections: &[ReadingSection<'_>],
-    values: Option<&RunValues>,
-    spells: &mut SpellLinks<'_>,
-) {
-    stat_head(out, entry, values);
-    // A styled stat block's first heading is Markdown's after this gap.
-    out.push(kit::gap(S));
+) -> Vec<(Option<gpui::SharedString>, Prose)> {
+    let mut planned = Vec::new();
     for section in sections {
         if section.title == "Source text" {
-            prose(
-                out,
-                &entry.name,
-                &entry.body,
-                &creature::rules_prose(entry, section.body),
-                values,
-                Some(spells),
-            );
+            let text = creature::rules_prose(entry, section.body);
+            planned.push((None, Prose::new(&entry.body, &text, true)));
         } else {
             let body = if section.body.contains("<!-- splat:") {
                 creature::authored_prose(section.body)
@@ -54,134 +44,229 @@ pub(super) fn show(
             if body.trim().is_empty() {
                 continue;
             }
-            if section.title != "Overview" {
-                out.heading(section.title.clone());
-            }
-            prose(out, &entry.name, &entry.body, &body, values, Some(spells));
+            let heading = (section.title != "Overview").then(|| section.title.clone().into());
+            planned.push((heading, Prose::new(&entry.body, &body, true)));
         }
+    }
+    planned
+}
+
+/// A styled stat block: its head, then each section's rules prose.
+pub(super) fn show(
+    out: &mut Out<'_>,
+    entry: &Entry,
+    sections: &[(Option<gpui::SharedString>, Prose)],
+    values: Option<&RunValues>,
+    spells: &mut SpellLinks<'_>,
+) {
+    stat_head(out, entry, values);
+    // A styled stat block's first heading is Markdown's after this gap.
+    out.push(kit::gap(S));
+    for (heading, prose) in sections {
+        if let Some(heading) = heading {
+            out.heading(heading.clone());
+        }
+        draw_prose(out, prose, values, Some(spells));
     }
 }
 
-/// Rules text written by hand: its actions as tiles, the rest as prose.
-pub(super) fn rules_text(out: &mut Out<'_>, name: &str, body: &str, text: &str) {
-    prose(out, name, body, text, None, None);
+/// Rules text, read once: its paragraphs and its action tiles, in the order they are drawn.
+/// `text` is one part of the entry's `body`. A tile's number is its action's place in the whole
+/// body's list, which is the list Ctrl+number arms from.
+pub(super) struct Prose {
+    steps: Vec<Step>,
 }
 
-/// `text` is one part of the entry's `body`. A tile's number is its action's place in the whole
-/// body's list, which is the list Ctrl+number arms from. With no `spells`, a list of spells is
-/// prose.
-fn prose(
+/// One step of drawing rules text.
+enum Step {
+    /// Action tiles, one row.
+    Tiles(Vec<(Option<usize>, crate::rolls::Chip)>),
+    /// A paragraph as prose (`Out::prose`); its lines one by one when one is a Speed line, so a
+    /// run's own speed can stand in its place.
+    Paragraph {
+        prose: gpui::SharedString,
+        speed: Option<Vec<SpeedLine>>,
+    },
+    /// A list of spells after its Spellcasting paragraph's `words` (`SpellLinks::list`).
+    List { words: String, paragraph: String },
+    /// A paragraph that casts spells by name (`SpellLinks::casts`).
+    Casts(String),
+    /// The end of a Spellcasting paragraph and its lists (`SpellLinks::rest`).
+    Rest(String),
+}
+
+/// One line of a paragraph that has a Speed line.
+enum SpeedLine {
+    /// The printed speed, after `Speed `.
+    Printed(String),
+    Prose(gpui::SharedString),
+}
+
+impl Prose {
+    /// The rules text `text` of an entry whose whole rules are `body`. With no `spells`, a list
+    /// of spells is prose.
+    pub(super) fn new(body: &str, text: &str, spells: bool) -> Self {
+        let all = plain::actions_of(body);
+        let here = plain::actions_of(text);
+        let mut steps = Vec::new();
+        let mut tiles: Vec<(Option<usize>, crate::rolls::Chip)> = Vec::new();
+        let mut spellcasting: Option<String> = None;
+        let flush = |steps: &mut Vec<Step>,
+                     tiles: &mut Vec<(Option<usize>, crate::rolls::Chip)>| {
+            if !tiles.is_empty() {
+                steps.push(Step::Tiles(std::mem::take(tiles)));
+            }
+        };
+        for (at, paragraph) in text
+            .split("\n\n")
+            .map(str::trim)
+            .enumerate()
+            .filter(|(_, s)| !s.is_empty())
+        {
+            // A Spellcasting paragraph's lists follow it, each spell a link.
+            if let Some(mut group) = spellcasting.take() {
+                if crate::library::spells::aside(paragraph) {
+                    spellcasting = Some(group);
+                    continue;
+                }
+                if paragraph.lines().all(crate::library::spells::list_line) {
+                    let words = group.split("\n\n").next().unwrap_or_default().to_owned();
+                    steps.push(if spells {
+                        Step::List {
+                            words,
+                            paragraph: paragraph.to_owned(),
+                        }
+                    } else {
+                        Step::Paragraph {
+                            prose: super::prose_text(paragraph),
+                            speed: None,
+                        }
+                    });
+                    group.push_str("\n\n");
+                    group.push_str(paragraph);
+                    spellcasting = Some(group);
+                    continue;
+                }
+                if spells {
+                    steps.push(Step::Rest(group));
+                }
+            }
+            // A paragraph with an attack, a save or damage is an action tile; its text is in
+            // hover.
+            if let Some((_, chip)) = here.iter().find(|(place, _)| *place == at) {
+                tiles.push((plain::place_of(&all, chip), chip.clone()));
+                continue;
+            }
+            flush(&mut steps, &mut tiles);
+            let speed = paragraph
+                .lines()
+                .any(|line| line.starts_with("Speed "))
+                .then(|| {
+                    paragraph
+                        .lines()
+                        .map(|line| match line.strip_prefix("Speed ") {
+                            Some(printed) => SpeedLine::Printed(printed.to_owned()),
+                            None => SpeedLine::Prose(super::prose_text(line)),
+                        })
+                        .collect()
+                });
+            steps.push(Step::Paragraph {
+                prose: super::prose_text(paragraph),
+                speed,
+            });
+            if crate::library::spells::spellcasting(paragraph) {
+                spellcasting = Some(paragraph.to_owned());
+            } else if spells && crate::library::spells::cast_names(paragraph).is_some() {
+                steps.push(Step::Casts(paragraph.to_owned()));
+            }
+        }
+        if let Some(group) = spellcasting
+            && spells
+        {
+            steps.push(Step::Rest(group));
+        }
+        flush(&mut steps, &mut tiles);
+        Self { steps }
+    }
+}
+
+/// Draw rules text read by [`Prose::new`]: with `spells` exactly when it was read with them.
+pub(super) fn draw_prose(
     out: &mut Out<'_>,
-    name: &str,
-    body: &str,
-    text: &str,
+    prose: &Prose,
     values: Option<&RunValues>,
     mut spells: Option<&mut SpellLinks<'_>>,
 ) {
-    let all = plain::actions_of(body);
-    let here = plain::actions_of(text);
-    let mut tiles: Vec<(Option<usize>, crate::rolls::Chip)> = Vec::new();
-    let mut spellcasting: Option<String> = None;
-    let flush = |out: &mut Out<'_>, tiles: &mut Vec<(Option<usize>, crate::rolls::Chip)>| {
-        if tiles.is_empty() {
-            return;
-        }
-        let views = out
-            .ctx
-            .as_ref()
-            .map(|ctx| plain::roll_tiles(ctx, name, tiles))
-            .unwrap_or_default();
-        let presses: Vec<_> = views
-            .into_iter()
-            .zip(tiles.iter())
-            .map(|(view, (_, chip))| {
-                (
-                    view,
-                    Press::Roll {
-                        link: chip.link.clone(),
-                        occurrence: chip.spell_occurrence,
-                    },
-                )
-            })
-            .collect();
-        let chips: Vec<_> = tiles.iter().map(|(_, chip)| chip.clone()).collect();
-        let id = out.next_id("tiles");
-        let keys = (0..presses.len())
-            .map(|at| out.keyboard(&format!("{id}-tile-{at}")))
-            .collect();
-        let row = tiles::tile_row(
-            &id,
-            out.ctx.as_ref(),
-            name,
-            (presses, keys),
-            &chips,
-            out.on_open.clone(),
-        );
-        out.push(row);
-        tiles.clear();
-    };
-    for (at, paragraph) in text
-        .split("\n\n")
-        .map(str::trim)
-        .enumerate()
-        .filter(|(_, s)| !s.is_empty())
-    {
-        // A Spellcasting paragraph's lists follow it, each spell a link.
-        if let Some(mut group) = spellcasting.take() {
-            if crate::library::spells::aside(paragraph) {
-                spellcasting = Some(group);
-                continue;
-            }
-            if paragraph.lines().all(crate::library::spells::list_line) {
-                let words = group.split("\n\n").next().unwrap_or_default().to_owned();
-                match spells.as_deref_mut() {
-                    Some(spells) => spells.list(out, &words, paragraph),
-                    None => {
-                        out.prose(paragraph);
+    let name = out.name.clone();
+    for step in &prose.steps {
+        match step {
+            Step::Tiles(tiles) => draw_tiles(out, &name, tiles),
+            Step::Paragraph { prose, speed } => {
+                match (values.and_then(|values| values.speed.as_ref()), speed) {
+                    (Some(run), Some(lines)) => {
+                        for line in lines {
+                            match line {
+                                SpeedLine::Printed(printed) => changed_speed(out, printed, run),
+                                SpeedLine::Prose(line) => out.prose(line),
+                            }
+                        }
                     }
-                }
-                group.push_str("\n\n");
-                group.push_str(paragraph);
-                spellcasting = Some(group);
-                continue;
-            }
-            if let Some(spells) = spells.as_deref_mut() {
-                spells.rest(out, &group);
-            }
-        }
-        // A paragraph with an attack, a save or damage is an action tile; its text is in hover.
-        if let Some((_, chip)) = here.iter().find(|(place, _)| *place == at) {
-            tiles.push((plain::place_of(&all, chip), chip.clone()));
-            continue;
-        }
-        flush(out, &mut tiles);
-        if let Some(speed) = values.and_then(|values| values.speed.as_ref())
-            && paragraph.lines().any(|line| line.starts_with("Speed "))
-        {
-            for line in paragraph.lines() {
-                if let Some(printed) = line.strip_prefix("Speed ") {
-                    changed_speed(out, printed, speed);
-                } else {
-                    out.prose(line);
+                    _ => out.prose(prose),
                 }
             }
-        } else {
-            out.prose(paragraph);
-        }
-        if crate::library::spells::spellcasting(paragraph) {
-            spellcasting = Some(paragraph.to_owned());
-        } else if crate::library::spells::cast_names(paragraph).is_some()
-            && let Some(spells) = spells.as_deref_mut()
-        {
-            spells.casts(out, paragraph);
+            Step::List { words, paragraph } => {
+                if let Some(spells) = spells.as_deref_mut() {
+                    spells.list(out, words, paragraph);
+                }
+            }
+            Step::Casts(paragraph) => {
+                if let Some(spells) = spells.as_deref_mut() {
+                    spells.casts(out, paragraph);
+                }
+            }
+            Step::Rest(group) => {
+                if let Some(spells) = spells.as_deref_mut() {
+                    spells.rest(out, group);
+                }
+            }
         }
     }
-    if let Some(group) = spellcasting
-        && let Some(spells) = spells
-    {
-        spells.rest(out, &group);
-    }
-    flush(out, &mut tiles);
+}
+
+/// One row of action tiles, each a roll the run can arm.
+fn draw_tiles(out: &mut Out<'_>, name: &str, tiles: &[(Option<usize>, crate::rolls::Chip)]) {
+    let views = out
+        .ctx
+        .as_ref()
+        .map(|ctx| plain::roll_tiles(ctx, name, tiles))
+        .unwrap_or_default();
+    let presses: Vec<_> = views
+        .into_iter()
+        .zip(tiles.iter())
+        .map(|(view, (_, chip))| {
+            (
+                view,
+                Press::Roll {
+                    link: chip.link.clone(),
+                    occurrence: chip.spell_occurrence,
+                },
+            )
+        })
+        .collect();
+    let chips: Vec<_> = tiles.iter().map(|(_, chip)| chip.clone()).collect();
+    let id = out.next_id("tiles");
+    let keys = (0..presses.len())
+        .map(|at| out.keyboard(&format!("{id}-tile-{at}")))
+        .collect();
+    let row = tiles::tile_row(
+        &id,
+        out.ctx.as_ref(),
+        name,
+        (presses, keys),
+        &chips,
+        out.on_open.clone(),
+    );
+    out.push(row);
 }
 
 /// A Speed row whose run value differs from the printed one, in the changed colour.
@@ -479,7 +564,8 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunVal
 
 /// The Skills row, each bonus a dice link whose target covers its skill's name.
 fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
-    match creature::skills_markdown(text) {
+    // Made once with the entry's words (`text::EntryText::skills`).
+    match out.text.skills.clone() {
         Some(markdown) => {
             let id = out.next_id("skills");
             detail_row(
@@ -492,6 +578,9 @@ fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
                     .entry(out.name.clone())
                     .when_some(out.jump.as_ref(), |markdown, column| {
                         markdown.jump_in(column)
+                    })
+                    .when_some(out.landing.as_ref(), |markdown, landing| {
+                        markdown.lands(landing)
                     }),
                 out.window,
             )

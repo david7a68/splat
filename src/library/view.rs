@@ -25,7 +25,14 @@ pub trait Links {
     fn spell_cache(&self) -> Option<&super::spells::SpellCache> {
         None
     }
+    /// The version of what the links find: a new one whenever that changes, so a reader keeps
+    /// what it worked out through the links (an entry's resolved Spellcasting) by it.
+    fn revision(&self) -> crate::design::memo::Revision;
 }
+
+/// Tests: work over an entry's words, counted where it is done (`splat::content::work`).
+#[cfg(any(test, feature = "test-support"))]
+pub use splat::content::work::{EntryWork, entry_work, entry_work_done};
 
 /// For an entry shown with nothing to link to.
 pub struct NoLinks;
@@ -44,6 +51,12 @@ impl Links for NoLinks {
     }
     fn entry(&self, _: usize) -> Option<&Entry> {
         None
+    }
+    fn revision(&self) -> crate::design::memo::Revision {
+        // Nothing to find, and that never changes.
+        static NONE: std::sync::LazyLock<crate::design::memo::Revision> =
+            std::sync::LazyLock::new(|| crate::design::memo::Revised::new(()).revision());
+        *NONE
     }
 }
 

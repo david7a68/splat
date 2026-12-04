@@ -168,6 +168,7 @@ pub(crate) fn accepts_by(
                 art: &art,
                 managed,
                 source: Source::Written,
+                sections: None,
             },
         )
     };
@@ -776,6 +777,7 @@ fn stream(
             Block::Hidden { comment: true } => Other::Drawn("comment".into()),
             Block::Managed(name) => Other::Drawn(format!("managed {name}")),
             Block::Heading(words) => Other::Drawn(format!("heading {words}")),
+            Block::Section { title, .. } => Other::Drawn(format!("section {title}")),
             Block::Figures(figures, caption) => Other::Drawn(format!(
                 "figures {:?} {caption}",
                 figures

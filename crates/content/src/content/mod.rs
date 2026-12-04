@@ -29,6 +29,8 @@ pub mod encounter_group;
 pub mod inspiration;
 pub mod overrides;
 mod reading;
+#[cfg(any(test, feature = "test-support"))]
+pub mod work;
 pub use reading::Reading;
 pub mod formats;
 pub mod layout;
@@ -301,6 +303,8 @@ pub fn note_id(text: &str) -> Option<Uuid> {
 
 impl Entry {
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        work::entry_work(work::EntryWork::Parse);
         let Front {
             text,
             mut fields,
