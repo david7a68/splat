@@ -181,8 +181,27 @@ window (`gui::touchpad`), so a page does nothing for it.
 
 **Keys.** The global keys are actions in `gui/mod.rs`: Ctrl+K Lookup, Ctrl+J notes, Ctrl+T Trackers,
 Ctrl+\ the session list, Ctrl+S, and Escape (an open menu, then the notes panel, then Lookup). A page binds
-its own keys with `actions!` and `KeyBinding` in its `init` (`cx.bind_keys`), and
-`.on_action(cx.listener(..))` on its element, with its own `key_context`.
+its own keys with `actions!` and `KeyBinding` in its `init` (`cx.bind_keys`).
+
+- The page area is the shell's one focusable wrapper around the page shown (`SplatRoot::page_area`). Its
+  handle (`SplatRoot::focus`, one per window) holds the keyboard while no control has it: after a press on
+  blank page or rail room, Escape out of a field, or a closed panel or menu. A page draws only its content
+  into it and makes no focusable element around that content (the design lint's `page-focus` rule counts
+  every focus handle in `src/gui/pages/`; each allowed one is a control's own: a field, a list row, a menu,
+  a tile). So "no control has the keyboard" is one test on every page: the focused handle is the page
+  area's. The Notes panel's typed words and the DM screen's keys ask exactly that.
+- Words that come while the keyboard is with the page and the Notes panel shows an editable note go one way:
+  `sessions::note::NoteText`, made only from the editor the panel drew in this frame. The page area gives it
+  to GPUI as its text input (`window.handle_input`), so an input method's composition and its commit reach
+  it; the root's interceptor (`note::keys`) gives it a key's character and a paste, before the page's keys
+  (the Library's Space, the run's letters). Each write first gives the note's editor the keyboard, then goes
+  through the editor's own text input, so the editor owns the composition. With no editable note, no
+  `NoteText` exists and the words go nowhere. Words from the run's Amount wait for the note shown when they
+  were typed (`WaitingWords`, by session and load) and end with it.
+- Keys that act while the keyboard is with the page (the run's letters, the Library's arrows and Alt+Left)
+  hang on the page area through the page's arm of `pages::keys`: its `key_context` and its
+  `.on_key_down` or `.on_action(cx.listener(..))`. They hear a key there and from every control inside the
+  page. A part's own keys (a form's Escape, a field's Enter) go on that part's element.
 
 - Ctrl+S has one owner, the root (`SplatRoot::save`). It saves nothing while a modal layer is open
   (`modal_open`). Else it saves the Notes panel's note when that note had the keyboard. Else it saves the

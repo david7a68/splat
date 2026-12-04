@@ -1006,7 +1006,9 @@ impl Splat {
             // Beside a panel, a letter is the next word typed, never a command. A click
             // on Next turn moves the caret, so stray typing must not change the run.
             run.lookup_open = panel;
-            run.notes_open = self.sessions.notes_open;
+            // The run hands Amount's letters to the note only while the Notes panel shows a
+            // note that takes them: no words wait for a note that is not there.
+            run.notes_open = self.sessions.notes_open && self.sessions.gv_panel_takes_words();
             // A wide window has room for both, so the stat block stays.
             // The roster comes first. The stat block stays only with room for both.
             let stat_block = design::side_panel_width(window);
@@ -1662,8 +1664,10 @@ impl Splat {
     }
 
     /// What follows a change of page: a length typed on the page left is settled, notices end,
-    /// and the keyboard goes back to the open note.
-    fn follow_page_change(&mut self) {
+    /// and the keyboard goes back to the open note. The page left, when the page changed: the
+    /// window ends what its own state holds for it (the DM screen's tiles,
+    /// `gui::pages::screen::tiles_hidden`).
+    fn follow_page_change(&mut self) -> Option<Page> {
         // Coming back to a page beside the open note, the keyboard goes back to the note.
         if self.page != self.shown_page {
             // A length typed on the page the DM left is the journey's now, as at focus loss.
@@ -1672,11 +1676,8 @@ impl Splat {
             self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();
-            if self.shown_page == Page::Screen {
-                // The DM screen's tiles are hidden: an amount field open in one ends.
-                self.trackers.tiles_hidden();
-            }
-            let from_sessions = self.shown_page == Page::Sessions;
+            let left = self.shown_page;
+            let from_sessions = left == Page::Sessions;
             self.shown_page = self.page;
             if from_sessions {
                 // The note can have changed there, so an old caret could land inside a line.
@@ -1684,7 +1685,9 @@ impl Splat {
             } else if self.page != Page::Sessions {
                 self.sessions.return_focus_to_note();
             }
+            return Some(left);
         }
+        None
     }
 }
 
