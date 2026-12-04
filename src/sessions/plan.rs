@@ -595,59 +595,80 @@ pub(super) enum Target {
 }
 
 /// The one way from a plan line's linked name to what it names (Obsidian links match in any
-/// case): every encounter of that name, and each encounter that shares an id with one of them
-/// (a sync conflict's copy, which `Encounters::plan_fights` lists too); every group of that
-/// name. Indexed once per change, so a line costs its own matches.
+/// case), over both kinds at once: every encounter and every group of that name, each with
+/// the items that share an id with it (a sync conflict's copy, which `Encounters::plan_fights`
+/// and `Encounters::plan_groups` list too). Indexed once per change, so a line costs its own
+/// matches.
 struct Lines {
-    fights: HashMap<String, Vec<usize>>,
-    fight_ids: HashMap<Uuid, Vec<usize>>,
-    groups: HashMap<String, Vec<usize>>,
+    fights: Named,
+    groups: Named,
+}
+
+/// One kind's items by lower-case name and by id (`Lines`): the one rule for what a name names,
+/// so no kind can name one copy of an id that two files claim.
+struct Named {
+    names: HashMap<String, Vec<usize>>,
+    ids: HashMap<Uuid, Vec<usize>>,
+}
+
+impl Named {
+    fn new<'a>(items: impl Iterator<Item = (&'a str, Uuid)>) -> Self {
+        let mut names: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut ids: HashMap<Uuid, Vec<usize>> = HashMap::new();
+        for (at, (name, id)) in items.enumerate() {
+            names.entry(name.to_lowercase()).or_default().push(at);
+            ids.entry(id).or_default().push(at);
+        }
+        Self { names, ids }
+    }
+
+    /// Whether an item has this lower-case name.
+    fn has(&self, name: &str) -> bool {
+        self.names.contains_key(name)
+    }
+
+    /// Every item of this lower-case name, and each item that shares an id with one of them,
+    /// in their order. `id` is an item's id by its place.
+    fn named(&self, name: &str, id: impl Fn(usize) -> Uuid) -> Vec<usize> {
+        let mut found: Vec<usize> = self
+            .names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .flat_map(|&at| self.ids[&id(at)].iter().copied())
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
 }
 
 impl Lines {
     fn new(plan: &Plan<'_>) -> Self {
-        let mut fights: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut fight_ids: HashMap<Uuid, Vec<usize>> = HashMap::new();
-        for (at, fight) in plan.fights.iter().enumerate() {
-            fights
-                .entry(fight.name.to_lowercase())
-                .or_default()
-                .push(at);
-            fight_ids.entry(fight.id).or_default().push(at);
-        }
-        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
-        for (at, group) in plan.groups.iter().enumerate() {
-            groups
-                .entry(group.name.to_lowercase())
-                .or_default()
-                .push(at);
-        }
         Self {
-            fights,
-            fight_ids,
-            groups,
+            fights: Named::new(
+                plan.fights
+                    .iter()
+                    .map(|fight| (fight.name.as_str(), fight.id)),
+            ),
+            groups: Named::new(
+                plan.groups
+                    .iter()
+                    .map(|group| (group.name.as_str(), group.id)),
+            ),
         }
     }
 
-    /// Everything a line's linked name names, of both kinds: every encounter of that name with
-    /// each encounter that shares an id with one of them, and every group of that name.
+    /// Everything a line's linked name names, of both kinds (`Named::named`).
     fn resolve(&self, name: &str, plan: &Plan<'_>) -> Resolved<Target> {
         let name = name.to_lowercase();
-        let mut fights: Vec<usize> = self
-            .fights
-            .get(&name)
-            .into_iter()
-            .flatten()
-            .flat_map(|&at| self.fight_ids[&plan.fights[at].id].iter().copied())
-            .collect();
-        fights.sort_unstable();
-        fights.dedup();
-        let groups = self.groups.get(&name).into_iter().flatten().copied();
+        let fights = self.fights.named(&name, |at| plan.fights[at].id);
+        let groups = self.groups.named(&name, |at| plan.groups[at].id);
         Resolved::from_matches(
             fights
                 .into_iter()
                 .map(Target::Fight)
-                .chain(groups.map(Target::Group)),
+                .chain(groups.into_iter().map(Target::Group)),
         )
     }
 }
@@ -697,7 +718,7 @@ impl PlanProjection {
         }
         let planned_groups = linked_names(body)
             .iter()
-            .filter(|name| !lines.fights.contains_key(&name.to_lowercase()))
+            .filter(|name| !lines.fights.has(&name.to_lowercase()))
             .map(|name| Planned {
                 name: name.clone(),
                 found: lines.resolve(name, plan),

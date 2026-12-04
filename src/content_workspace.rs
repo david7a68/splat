@@ -876,10 +876,11 @@ pub struct Catalogue {
     pub errors: Vec<String>,
     pub manifest_problems: BTreeMap<Uuid, String>,
     pub unreadable: BTreeMap<Uuid, UnreadableNote>,
-    pub duplicate_world: Vec<IndexedEntry>,
-    /// The campaign's encounters whose id two files claim (a sync conflict's copy): each file,
-    /// so the Session plan names them in place of a row that would vanish.
-    pub duplicate_encounters: Vec<IndexedEntry>,
+    /// Each file of a campaign entry whose id two files claim (a sync conflict's copy), of
+    /// every kind: kept apart from `entries`, which holds no entry of that id. The one keeper
+    /// of such files: each reader takes its kinds (`claimed`), so a list of encounters, groups
+    /// or world notes names both files in place of an entry that would vanish or of one copy.
+    claimed: Vec<IndexedEntry>,
     duplicate_ids: BTreeSet<Uuid>,
     files: BTreeMap<Uuid, (PathBuf, String)>,
     namespaces: BTreeSet<String>,
@@ -1070,6 +1071,21 @@ fn missing_reference_context(
 }
 
 impl Catalogue {
+    /// Each file of a campaign entry of one of `kinds` whose id two files claim (`claimed`).
+    pub fn claimed<'a>(
+        &'a self,
+        kinds: &'a [&'a str],
+    ) -> impl Iterator<Item = &'a IndexedEntry> + 'a {
+        self.claimed
+            .iter()
+            .filter(move |claimed| kinds.contains(&claimed.entry.kind.as_str()))
+    }
+
+    /// The world notes and creatures whose id two files claim: World and Lookup list each file.
+    pub fn duplicate_world(&self) -> impl Iterator<Item = &IndexedEntry> {
+        self.claimed(&["world", "creature"])
+    }
+
     /// Run copies keep enough provenance to distinguish a removed package from a deleted file.
     pub fn run_entry(&self, id: Uuid) -> Entry {
         let indexed = &self.entries[&id];
@@ -1124,21 +1140,11 @@ impl Catalogue {
                 .collect();
             names.sort();
             let path = duplicate_repair_path(first.cloned().into_iter().chain([path])).unwrap();
-            if private && ["world", "creature"].contains(&entry.kind.as_str()) {
-                if let Some(original) = self.entries.remove(&entry.id) {
-                    self.duplicate_world.push(original);
-                }
-                self.duplicate_world.push(IndexedEntry {
-                    entry: entry.clone(),
-                    owner,
-                    private,
-                });
-            }
-            if private && entry.kind == "encounter" {
+            if private {
                 if let Some(original) = self.entries.get(&entry.id) {
-                    self.duplicate_encounters.push(original.clone());
+                    self.claimed.push(original.clone());
                 }
-                self.duplicate_encounters.push(IndexedEntry {
+                self.claimed.push(IndexedEntry {
                     entry: entry.clone(),
                     owner,
                     private,

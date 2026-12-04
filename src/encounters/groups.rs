@@ -1063,6 +1063,41 @@ pub(super) fn load(
     groups
 }
 
+/// Each file of a campaign group whose id two files claim (a sync conflict's copy,
+/// `Catalogue::claimed`), as a group that names its file and cannot join a fight: its problem is
+/// the catalogue's words for the two files. The plan lists them beside the campaign's groups, so
+/// a line that names one of them resolves to every file (`Resolved::Many`) and acts on none.
+pub(super) fn claimed(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<RunGroup>> {
+    catalogue
+        .claimed(&["encounter_group"])
+        .filter(|e| e.owner == campaign)
+        .map(|e| {
+            let problem = catalogue.unreadable.get(&e.entry.id).map_or_else(
+                || "Two files claim this group.".to_owned(),
+                |note| note.word.clone(),
+            );
+            Arc::new(RunGroup {
+                id: e.entry.id,
+                path: e.entry.path.clone(),
+                name: e.entry.name.clone(),
+                side: String::new(),
+                encounter: EncounterGroup::of(&e.entry)
+                    .ok()
+                    .and_then(|group| group.encounter),
+                encounter_name: None,
+                members: Vec::new(),
+                notes: String::new(),
+                xp: 0,
+                xp_unknown: Vec::new(),
+                unavailable: 0,
+                unavailable_members: Vec::new(),
+                problem: Some(problem),
+                warnings: Vec::new(),
+            })
+        })
+        .collect()
+}
+
 /// `source` is the note as it was read, for each member's line; without it, faults name no line.
 fn resolve_group(
     entry: &Entry,

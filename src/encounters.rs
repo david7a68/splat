@@ -2431,6 +2431,9 @@ struct Snapshot {
     /// page turns this into `runs_unread` when it has seen this campaign's folder hold runs.
     runs_missing: Option<crate::encounter_run::RunFolderFault>,
     groups: Arc<Vec<Arc<crate::encounter_run::RunGroup>>>,
+    /// Each file of a campaign group whose id two files claim (`groups::claimed`): only the
+    /// plan lists them, so a line names the files; nothing can add or edit one.
+    claimed_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
     run_creatures: Arc<Vec<Arc<crate::encounter_run::RunCreature>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
@@ -2496,7 +2499,7 @@ impl Snapshot {
         self.catalogue
             .entries
             .values()
-            .chain(&self.catalogue.duplicate_world)
+            .chain(self.catalogue.duplicate_world())
             .find_map(|candidate| {
                 let npc = &candidate.entry;
                 if npc.kind != "world" || npc.name != name {
@@ -2677,6 +2680,7 @@ impl Snapshot {
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
         let groups = Arc::new(groups::load(&catalogue, &creatures, campaign.id));
+        let claimed_groups = groups::claimed(&catalogue, campaign.id);
         let run_creatures = Arc::new(
             creatures
                 .iter()
@@ -2698,6 +2702,7 @@ impl Snapshot {
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
             groups,
+            claimed_groups,
             known_creature_names,
             run_creatures,
             scale: Arc::new(scale),
@@ -3816,9 +3821,7 @@ impl Encounters {
                 .chain(
                     snapshot
                         .catalogue
-                        .duplicate_encounters
-                        .iter()
-                        .filter(|duplicate| duplicate.entry.kind == "encounter")
+                        .claimed(&["encounter"])
                         .map(|duplicate| PlanFight {
                             saved: None,
                             id: duplicate.entry.id,
@@ -4096,8 +4099,11 @@ impl Encounters {
             snapshot
                 .groups
                 .iter()
-                .filter(|group| group.encounter.is_none())
                 .cloned()
+                // Each file of a group whose id two files claim: the plan resolves a line that
+                // names one of them to every file, and names the files (no row vanishes).
+                .chain(snapshot.claimed_groups.iter().cloned())
+                .filter(|group| group.encounter.is_none())
                 .collect()
         })
     }
@@ -7033,7 +7039,7 @@ mod tests {
                 .unwrap();
             assert_eq!(snapshot.npc_name_for(&other_stat.entry, &overrides), None);
             if copies > 0 {
-                assert!(!snapshot.catalogue.duplicate_world.is_empty());
+                assert!(snapshot.catalogue.duplicate_world().next().is_some());
             }
         }
     }

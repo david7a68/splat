@@ -1545,6 +1545,54 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the encounter and the group: {paths:?}"
         );
         shell.capture(&format!("screen-encounters__09-fight-and-group__{suffix}"));
+        // #1021: a sync conflict's copy of a group, renamed, with the group's id: the group's
+        // line names both files, on the tile and in the plan, and acts on neither.
+        shell.update(|root, _, cx| {
+            root.app.sessions.add_to_plan(GROUP_GOBLINS);
+            cx.notify();
+        });
+        shell.settle();
+        assert!(
+            bare(&encounter_rows(&mut shell)).contains(&GROUP_GOBLINS.to_owned()),
+            "one group file: its own row"
+        );
+        let copy = groups
+            .join(format!("{GROUP_GOBLINS} (conflict).md"))
+            .to_string_lossy()
+            .into_owned();
+        shell.outside_change_of(
+            &copy,
+            text.replace(
+                &format!("splat_name: {GROUP_GOBLINS}\n"),
+                &format!("splat_name: {GROUP_GOBLINS} at the ford\n"),
+            )
+            .as_bytes(),
+            |root| {
+                root.app
+                    .encounters
+                    .plan_groups()
+                    .iter()
+                    .any(|group| group.path.ends_with("(conflict).md"))
+            },
+        );
+        let rows = encounter_rows(&mut shell);
+        assert!(
+            rows.contains(&format!("{GROUP_GOBLINS}: 2 files match:")),
+            "the same group id in two files: {rows:?}"
+        );
+        assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        let paths = plan_many(&mut shell, GROUP_GOBLINS).expect("the plan's two-files row");
+        assert!(
+            paths.len() == 2
+                && paths
+                    .iter()
+                    .any(|path| path.ends_with(&format!("{GROUP_GOBLINS} (conflict).md")))
+                && paths
+                    .iter()
+                    .any(|path| path.ends_with(&format!("{GROUP_GOBLINS}.md"))),
+            "the copy and the first file: {paths:?}"
+        );
+        shell.capture(&format!("screen-encounters__09b-two-group-files__{suffix}"));
         // A group's name shows its target where the DM looks: the Sessions page with that
         // group's editor open, as the plan's own link does; while another draft is unsaved,
         // the DM screen stays and this tile's footer says why.

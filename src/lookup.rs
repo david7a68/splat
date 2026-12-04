@@ -522,8 +522,7 @@ impl ContentIndex {
             }
             usable.extend(
                 catalogue
-                    .duplicate_world
-                    .iter()
+                    .duplicate_world()
                     .map(|entry| world::note_id(&entry.entry.path)),
             );
             usable
@@ -572,12 +571,11 @@ impl ContentIndex {
         let mut items: Vec<Item> = catalogue
             .entries
             .values()
-            .chain(catalogue.duplicate_world.iter())
+            .chain(catalogue.duplicate_world())
             .filter(|e| !["package", "campaign", "reference"].contains(&e.entry.kind.as_str()))
             .map(|e| {
                 let duplicate_identity = catalogue
-                    .duplicate_world
-                    .iter()
+                    .duplicate_world()
                     .any(|other| other.entry.id == e.entry.id);
                 Item {
                     duplicate_identity,
@@ -622,8 +620,7 @@ impl ContentIndex {
                         if e.private
                             && entry.kind == "world"
                             && catalogue
-                                .duplicate_world
-                                .iter()
+                                .duplicate_world()
                                 .any(|other| other.entry.path == entry.path)
                         {
                             entry.id = world::note_id(&entry.path);
@@ -686,14 +683,12 @@ impl ContentIndex {
                 .map(|(id, entry)| (*id, entry.owner))
                 .collect(),
             duplicate_world: catalogue
-                .duplicate_world
-                .iter()
+                .duplicate_world()
                 .map(|entry| {
                     (
                         entry.entry.path.clone(),
                         catalogue
-                            .duplicate_world
-                            .iter()
+                            .duplicate_world()
                             .filter(|other| other.entry.id == entry.entry.id)
                             .map(|other| other.entry.path.clone())
                             .collect(),
