@@ -1099,29 +1099,6 @@ fn entry_tile_shows_its_pins_as_tabs() {
             Some("Goblin Boss"),
             "Ctrl+Shift+Tab at the first goes round to the last"
         );
-        // The Reader's scroll place is the shown tab's: another tab starts at its top.
-        let line = |shell: &mut Shell, words: &str| {
-            shell
-                .texts()
-                .into_iter()
-                .find(|(drawn, _)| drawn == words)
-                .map(|(_, at)| at.top())
-        };
-        shell.click("tab Gate Mechanics");
-        let top = line(&mut shell, "Every forced trip rolls here.").expect("Gate Mechanics");
-        shell.click("tab Goblin Boss");
-        let body = tile(&mut shell, "Entries").center();
-        shell.scroll(
-            body,
-            gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
-            Modifiers::default(),
-        );
-        shell.click("tab Gate Mechanics");
-        assert_eq!(
-            line(&mut shell, "Every forced trip rolls here."),
-            Some(top),
-            "Goblin Boss's scroll place stays Goblin Boss's"
-        );
         shell.click("tab Goblin Boss");
         shell.press("alt-1");
         shell.press("ctrl-shift-tab");
@@ -1468,6 +1445,36 @@ fn entry_tile_tabs_scroll_sideways() {
     assert!(whole(&mut shell, &names[4]), "the middle tab is whole");
     none_cut(&mut shell, "at a middle tab");
     shell.capture("screen-entries-narrow__03-middle__960x1080");
+    // The Reader's scroll place is the shown tab's: another tab starts at its top. Two
+    // creatures, each taller than the tile: a shorter body would bring any scroll back to 0.
+    // Where the first stat line (`ARMOR CLASS`, drawn with hair spaces) is in the body, if it is.
+    let strip = shell.bounds("tabs pins").expect("the tabs' line");
+    let first_line = |shell: &mut Shell| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(words, at)| {
+                words.replace('\u{200a}', "") == "ARMOR CLASS" && at.top() > strip.bottom()
+            })
+            .map(|(_, at)| at.top())
+    };
+    shell.press("ctrl-tab");
+    let top = first_line(&mut shell).expect("the next creature's first stat line");
+    shell.press("ctrl-shift-tab");
+    let shown = first_line(&mut shell);
+    let body = tile(&mut shell, "Entries").center();
+    shell.scroll(
+        body,
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
+        Modifiers::default(),
+    );
+    assert_ne!(first_line(&mut shell), shown, "the shown creature scrolled");
+    shell.press("ctrl-tab");
+    assert_eq!(
+        first_line(&mut shell),
+        Some(top),
+        "another tab starts at its top"
+    );
     // The `+` search at the least span and the narrowest window: the field and its results fit
     // the tile.
     write_screen(&mut shell, &entries_screen(&pins, 3, 3));
