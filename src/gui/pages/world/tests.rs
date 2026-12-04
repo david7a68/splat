@@ -1451,7 +1451,8 @@ fn links_to_a_heading(level: &str) {
 /// One placement for all of a plain note's sections (issue 1003): World and Lookup draw the
 /// note as one document with its headings in it, so a note of many short linked sections builds
 /// the rows near the view, as many at 180 sections as at 60, and a quiet frame makes no text.
-/// Tab goes from one section's link to the next section's, and Shift+Tab back.
+/// Tab goes through every section's link in order, from the first to the last and out of the
+/// note, and Shift+Tab back.
 #[test]
 fn plain_sections_build_their_tab_rows() {
     use crate::gui::kit::markdown::rows_built;
@@ -1478,27 +1479,51 @@ fn plain_sections_build_their_tab_rows() {
             let built = rows_built(shell);
             counts.push((built.documents, built.built, built.rows));
             crate::gui::pages::reader::entry::assert_quiet_frame(shell, host);
-            if sections == 180 {
-                // Tab reaches the first section's link, then the next section's, and Shift+Tab
-                // goes back across the section's edge.
-                let focused = || {
-                    crate::gui::kit::probe::names()
-                        .into_iter()
-                        .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED))
-                };
-                let mut first = None;
-                for _ in 0..40 {
-                    shell.press("tab");
-                    if let Some(name) = focused().filter(|name| name.contains("the ford")) {
-                        first = Some(name);
-                        break;
-                    }
+            // Tab reaches the first section's link. At 60 sections it walks every link in order to
+            // the last, one more Tab leaves the note, and Shift+Tab comes back to the last link.
+            // At 180, Tab crosses one section's edge and Shift+Tab goes back across it.
+            let focused = || {
+                crate::gui::kit::probe::names()
+                    .into_iter()
+                    .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED))
+            };
+            let mut first = None;
+            for _ in 0..40 {
+                shell.press("tab");
+                if let Some(name) = focused().filter(|name| name.contains("the ford")) {
+                    first = Some(name);
+                    break;
                 }
-                let first = first.unwrap_or_else(|| panic!("{host}: Tab reaches a link"));
+            }
+            let first = first.unwrap_or_else(|| panic!("{host}: Tab reaches a link"));
+            assert!(
+                first.ends_with("the ford 0"),
+                "{host}: the first link: {first}"
+            );
+            if sections == 60 {
+                for n in 1..sections {
+                    shell.press("tab");
+                    let now = focused().unwrap_or_default();
+                    assert!(
+                        now.ends_with(&format!("the ford {n}")),
+                        "{host}: Tab to Room {n}: {now}"
+                    );
+                }
+                shell.press("tab");
+                let after = focused();
                 assert!(
-                    first.ends_with("the ford 0"),
-                    "{host}: the first link: {first}"
+                    after
+                        .as_deref()
+                        .is_none_or(|name| !name.contains("the ford")),
+                    "{host}: Tab after the last link leaves the note: {after:?}"
                 );
+                shell.press("shift-tab");
+                let back = focused().unwrap_or_default();
+                assert!(
+                    back.ends_with("the ford 59"),
+                    "{host}: Shift+Tab back to the last link: {back}"
+                );
+            } else {
                 shell.press("tab");
                 let next = focused().unwrap_or_default();
                 assert!(
