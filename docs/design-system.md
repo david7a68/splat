@@ -1227,10 +1227,18 @@ Every reader resolves `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]` against
 campaign can use. Duplicate names open a chooser. Missing names keep their words, a dotted underline and `Not
 found in this campaign` on hover. Broken campaign and package links also have a warning icon before the dotted
 text and a list-row warning. The page header counts each file with a broken link once in its `N files need
-fixing` (Library) or `N notes need fixing` (World) link, and its menu opens that file. Reference keys still work. Markdown readers call `reader_markdown` through
-`ContentIndex::resolve_link`; it records each replacement it makes, and the Reader maps a drawn word to its
-source byte from those records. In `[old](splat-note:Gone) and [[Lost]]` both links are marked missing (each
-wiki link is marked by its own target). Hidden SRD provenance does not count as broken links; SRD page targets count as
+fixing` (Library) or `N notes need fixing` (World) link, and its menu opens that file. Reference keys still work. There is one parse of
+a note's words (`note_editor::parse`, with `[[links]]` read as links), and the Reader draws its blocks from
+it: the note model's segments, the headings and the Markdown keys read the same parse, so they cannot
+disagree with what is drawn. The Reader resolves each wiki link at its own link in that parse
+(`ContentIndex::wiki_link`), never by a rewrite of the words, so the index cannot change a block: a `|`
+inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). The read views
+(World, Lookup, a session's Read) get the words with links the index wrote when it loaded
+(`world::with_named_links`): it writes only the links that parse finds, and keeps a link whose `|` holds its
+line apart from a table's head, so every view draws the blocks and cells the note editor draws. A link that
+runs over a line break, and every link in a reader with no campaign, shows its source. In
+`[old](splat-note:Gone) and [[Lost]]` both links are marked missing (each wiki link is marked by its own
+target). Hidden SRD provenance does not count as broken links; SRD page targets count as
 found.
 
 Readers hide reserved Splat data and any heading or rule whose filtered body is empty. Hidden source headings
@@ -3004,7 +3012,7 @@ moves the blocks below it.
   rows and every drawn block's rows. Every drawn block gives at least one row (`block_rows`, with no
   wildcard arm): words and a table give their own rows, a blank run, a hidden block and a rule give one
   row per source line, and a figure gives one row. V3: on that row the caret takes the stop nearest the
-  run's x (a row shorter than it takes its end). A row's stops are the bytes the caret is drawn at on
+  run's x (a row shorter than it takes its end), but where V6 brings it back. A row's stops are the bytes the caret is drawn at on
   it, and the row's end is one of them. On a drawn row they are the bytes
   the Reader draws a caret at (`DrawnRow`): a byte on a soft wrap is a stop of both rows, a byte the
   Reader does not draw (a line's hidden blanks, a list item's mark) is none, and a row with no words has
@@ -3015,7 +3023,10 @@ moves the blocks below it.
   Up then Down) with no clamp between returns to the same byte when the run started on a stop of its
   drawn row; otherwise it returns to the stop of that row nearest the run's x (a byte inside an open
   block's hidden marks, such as a list item's `- [ ] ` or a heading's `# `, is no stop once that block
-  is drawn again). A plain Up or Down with a selection
+  is drawn again). V6 wins over V3 when a block that opened or closed between the two keys drew that
+  row anew and put another stop nearer the run's x: the caret comes back to the byte the DM left. One
+  function picks the stop on every row, the open block's and a drawn one (`moves::pick`); the run
+  keeps the byte its last step started from until the run ends. A plain Up or Down with a selection
   starts from its head too, and leaves a caret. A run keeps the x of its first key
   until another input, an edit or a press. No move waits for a paint: when the frame on screen is not of
   the current words, seat, selection and window (another key or a write since the paint), the move takes
@@ -3029,34 +3040,44 @@ moves the blocks below it.
   composition ends first, its text kept where it was typed, and the model takes the text area's words.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
 - Markdown keys, in the session note and in a template alike: each rule is one function of the words
-  and the selection (`markdown_keys`), and both editors call it. The one claim: **a Markdown key
-  changes the Reader's outline by the delta it declares and by nothing else, or it does not act.**
-  The outline comes from the parse (the Reader's options, with `[[links]]` read as links): every
-  block, table part, link and image with its target, code span, inline HTML, hard break, task box
-  and link definition, and every word with its emphasis and the element it is in. A tight list and
-  a loose one have the same outline. The parse decides what a line's marks are, never a text
-  pattern. Enter with the caret after the marks of a list item or quote, on a line with words,
-  splits the line at the caret (a selection on the line goes first), and the new line starts with
-  the same blanks and marks: the same bullet, the next number, an empty task box; its delta is one
-  new item in the same list, with the words after the caret (a quote: no new element). On a line
-  with marks and no words, Enter takes the marks away (delta: that item goes), or a nested item
-  moves out one level, to its parent item's marker (delta: the item is now in the parent's list).
-  Everywhere else Enter is a plain line break, as Shift+Enter always is: in code (a fence not
-  closed yet runs to the end of the note), a table, HTML or a comment, and wherever its result
-  would change more than its delta (a paragraph below that would become code, words above that
-  would become a heading, a quote paragraph that would split in two). Ctrl+B puts `**` around the
-  selection and Ctrl+I puts `*`; when those marks are already there, the key takes them away. The
-  delta: every word in the selection gains (or loses) the one emphasis, and nothing else changes,
-  so marks that would change a link's target, end a heading or touch words the Reader does not
-  show do nothing. `*` and `**` are not confused: Ctrl+I on `**word**` gives `***word***`. Blanks
-  at the selection's ends and a line's marks stay outside the marks, and the selection stays on
-  its words. With no selection the key puts in a pair, the caret between; between an empty pair,
-  it takes the pair away. The pair is no element of the parse: its own stars, and a rule or a
-  paragraph of stars alone that it makes on a blank line, are its own; anything else it would
-  change makes the key do nothing. The same key again gives back the words. Each key is one Undo
-  step, and Undo gives back the words and the selection from before it. While the input method
-  holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition goes
-  on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
+  and the selection (`markdown_keys`), and both editors call it. The rule proposes its edit and
+  declares what it changes; the editor's guard (`kit::markdown::keys`) prepares the Reader's own
+  blocks before and after the edit, with the campaign's index and art, and the key acts only where
+  **what the Reader draws changes by what the rule declares, the declared change happens, and
+  nothing else changes**: every link and image keeps its destination as written; every block that
+  does not hold the edit is drawn the same (the next items of the list may count one more or one
+  less); the links of the blocks that hold it go to the same targets, and their figures, captions,
+  tables, headings and rules are the same; their words, with their looks, are the same but for the
+  declared change. A figure written in the words (`[image](url)`) is a figure to the guard while its
+  art loads. The guard runs on a key press, never on a frame: the one parse of the words before and
+  after says that the top-level blocks outside the edit are the same, and the Reader prepares only
+  the blocks that hold the edit and one on each side (the whole note where the note has reference
+  definitions or a block outside changed), so a press stays within a frame on a note of 100 KB. The
+  parse decides what a line's marks are, never a text pattern. Enter with the
+  caret after the marks of a list item or quote, on a line with words, splits the line at the caret
+  (a selection on the line goes first), and the new line starts with the same blanks and marks: the
+  same bullet, the next number, an empty task box; it declares one new item in the same list at the
+  same level, with the words after the caret (a quote: a new line of the quote). On a line with
+  marks and no words, Enter takes the marks away (the item goes, or the quote ends before the line),
+  or a nested item moves out one level, to its parent item's marker (the item is one level out).
+  Everywhere else Enter is a plain line break, as Shift+Enter always is: in code (a fence not closed
+  yet runs to the end of the note), a table, HTML or a comment, and wherever the Reader would show
+  more than the declared change (a paragraph below that would become code, a list that would start
+  at another number, a link split over two lines). Ctrl+B puts `**` around the selection and Ctrl+I
+  puts `*`; when those marks are already there, the key takes them away. It declares the selected
+  words with the one style on or off, and a bold name the campaign knows may become or stop being a
+  link to Lookup; marks that would change a link's target, a figure's caption, a heading, or words
+  the Reader shows another way (`&amp;`) do nothing. `*` and `**` are not confused: Ctrl+I on
+  `**word**` gives `***word***`. The style must happen on words the Reader shows: every selected word has
+  the mark after the key (or loses it, but where a mark of its own holds it), so marks in a link's
+  destination or title do nothing. Blanks at the selection's ends and a line's marks stay outside the
+  marks, and the selection stays on its words. With no selection the key puts in a pair, the caret
+  between; between an empty pair, it takes the pair away. The pair's own stars, and a rule or a
+  paragraph of stars alone that it makes on a blank line, are its declared change; anything else it
+  would change makes the key do nothing. The same key again gives back the words. Each key is one
+  Undo step, and Undo gives back the words and the selection from before it. While the input
+  method holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition
+  goes on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - While the left button is held, no block opens or closes: the rows under the pointer stay where they are
   from the press to the release (the hold). The note's frame keeps its words in place when it takes the
@@ -4435,8 +4456,11 @@ count of effects and the notice line's reminders.
   (`raw-colour`, `raw-size`), raw icon text (`raw-symbol`), a straight apostrophe inside a word of a UI string
   (`straight-apostrophe`), a phrase, fact, HP fraction or sheet label written outside its owner
   (`phrase-owner`, `fact-owner`, `hp-fraction-owner`, `sheet-label-owner`), a control whose label is only an
-  arrow (`arrow-label`), an alias of a `clippy.toml` ban (`banned-alias`), and a suppression of a ban (`ban-allow`, counted for
-  each file; `ban-allow-wide`, on a file, a module, an `impl` or a trait, never allowed). The shrink-only allowlist is
+  arrow (`arrow-label`), an alias of a `clippy.toml` ban (`banned-alias`), a suppression of a ban (`ban-allow`, counted for
+  each file; `ban-allow-wide`, on a file, a module, an `impl` or a trait, never allowed), and a raw file write by its
+  spelling (`raw-write`: `fs::write(`, `fs::rename(`, `File::create`, `OpenOptions`, `.persist(`, a `libc`, `rustix`
+  or `nix` rename, link or unlink, `set_len(`, and an import that hides one), whatever `allow` stands over it. Only
+  the files of `file_batch` and the writers outside every campaign folder have a `raw-write` count. The shrink-only allowlist is
   `src/design/lint_allowlist.txt`: a count above it fails, and a count below it asks you to lower it.
 - `design::results::STAGED` counts the calls that a part replaces (`Outcome::Refused(`, an Undo with no
   object, a `Ctrl+S` binding outside the root, …) for each file. The counts can only go down
@@ -4445,7 +4469,16 @@ count of effects and the notice line's reminders.
   unchecked sentences and words). `check` runs Clippy with `-D warnings`, so a new call outside
   its owner fails. A function that still calls one carries its own
   `#[allow(clippy::disallowed_methods, reason = "...")]` on the innermost function, and the design lint
-  counts each file's (`ban-allow`): a new one fails until its count is raised on purpose.
+  counts each file's (`ban-allow`): a new one fails until its count is raised on purpose. In a function that
+  writes files, the allow stands on the one statement that calls the banned path, not on the function.
+- `clippy.toml` also bans the raw file writes (`std::fs::write`, `remove_file`, `rename`, `File::create`,
+  `OpenOptions::open`, `tempfile`'s `persist`, …). A write or remove of a file in a campaign folder goes
+  through `splat_campaign::file_batch` (with the bytes Splat read; a WAV header's lengths through
+  `file_batch::wav`), or through its short list of files that hold no person's words
+  (`file_batch::owned`). The bans list the `libc`, `rustix` and `nix` calls that rename, link, unlink,
+  open or cut a file too. A function that writes outside a campaign folder
+  (the config and cache folders, Cargo's `OUT_DIR`) allows the ban with its reason. A test module that
+  writes fixtures and outside changes allows it once, as the first line inside `mod tests`.
 - The GUI tests (`devenv shell -- gui-test`, [Development](development.md#gui-tests)) drive each page
   through the harness and write captures. The kit gallery shows every kit part, its menu and its dialog. No
   test compares the captures: look at each capture that a change can affect, at each size it is taken.

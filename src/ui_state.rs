@@ -14,6 +14,10 @@ use uuid::Uuid;
 pub struct InstanceLock(std::fs::File);
 
 impl InstanceLock {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the instance lock is in the user config folder, outside every campaign; it holds no bytes"
+    )]
     pub fn acquire(path: &Path) -> Result<Self, String> {
         let parent = path.parent().ok_or("Invalid lock location.")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -123,6 +127,10 @@ impl Store {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the UI state is beside the settings file in the user config folder, outside every campaign"
+)]
 fn write(path: &Path, state: &UiState) -> Result<(), String> {
     let parent = path.parent().ok_or("No parent folder")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -135,6 +143,10 @@ fn write(path: &Path, state: &UiState) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     #[test]

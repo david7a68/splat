@@ -1,6 +1,10 @@
 //! Lookup: screenshots of the panel beside a page, and its flows: Ctrl+K
 //! opens it with the field focused, typing finds and opens the best match, the arrows move
 //! through the results, Back returns, Escape closes.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 

@@ -1,5 +1,9 @@
 //! The Encounters page's screenshots and interaction tests. Captures are named
 //! `<scenario>__<step>__<w>x<h>` so they pair with the reference captures.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;

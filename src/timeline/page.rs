@@ -1071,10 +1071,6 @@ impl TimelinePage {
     /// What the open event's form did in one frame, applied after it drew: the edit, the
     /// length its field gave the event, a journey's checks act, its Undo, the rest ruling, the
     /// new place, and Remove.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "staged: raw calls that a design part replaces (design::results::STAGED)"
-    )]
     pub fn apply_detail(
         &mut self,
         book: &mut Book,

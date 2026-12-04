@@ -171,6 +171,10 @@ impl Store {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the processing settings are in the user config folder, outside every campaign"
+)]
 fn write(path: &Path, config: &Config) -> Result<(), String> {
     let parent = path.parent().ok_or("No parent folder")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;

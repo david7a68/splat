@@ -1,7 +1,17 @@
 //! The one way Splat replaces or removes a file it read: [`write`] for one file, [`remove_seen`]
-//! for a file a list showed, [`apply`] for several. Every caller gives what it read (the bytes,
-//! or the [`Print`] of the bytes a row was drawn from; `None`: no file), and only this module
-//! checks it, at the one moment that counts.
+//! and [`replace_seen`] for a file a list or a dialog showed, [`remove_identified`] for a large
+//! file Splat looked at but did not read, [`apply`] for several. Every caller gives what it read
+//! (the bytes, the [`Print`] of the bytes a row or a dialog was drawn from, or a large file's
+//! [`Identity`]; `None`: no file), and only this module checks it, at the one moment that counts.
+//!
+//! **Every other change to a file in a campaign folder is here too.** A new file that never
+//! replaces one ([`create`]), a move or a second name that never replaces one ([`move_new`],
+//! [`link_new`]), a WAV header's lengths written in place through the handle that measured the
+//! file ([`wav`]), and the short list of files that hold no words of a person ([`owned`]). Clippy
+//! bans the raw calls
+//! (`std::fs::write`, `remove_file`, `rename`, `tempfile`'s `persist` and their like) everywhere
+//! else (`clippy.toml`); a function that writes outside a campaign folder (the config and cache
+//! folders, a test's fixtures) allows the ban with its reason.
 //!
 //! **How a write keeps outside words (Linux).** The new bytes go whole into a temporary file
 //! beside the destination. A replace then swaps that file in (`renameat2(RENAME_EXCHANGE)`), so
@@ -30,7 +40,10 @@
 //! `EOPNOTSUPP`: some network and FUSE mounts), the write compares and then renames by path
 //! (`compare_then_move`). A sync that lands in the microseconds between the two loses its words
 //! there. That decision is made in one place, `swap::take`.
+use crate::changes::Side;
 use sha2::{Digest, Sha256};
+pub mod owned;
+pub mod wav;
 use std::{
     fs,
     io::{self, Write},
@@ -85,19 +98,79 @@ impl Print {
     }
 }
 
-/// What Splat read of a file: its exact bytes, or a row's print of them.
+/// What Splat saw of a large file (a recording) without reading its bytes: the file's identity
+/// on the file system (its device and inode: a rename keeps them, and a file that a sync puts at
+/// the path is a new inode), its length and its time of change (an editor that writes the file in
+/// place changes them). Taking one costs one `stat`, whatever the file's size, so a frame can take
+/// it; the remove checks it with one more `stat` of the very file it moved aside. Two different
+/// files with one identity are not a path one DM, an editor and a sync tool can take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    /// Device and inode; elsewhere than on Unix, length and time only.
+    node: Option<(u64, u64)>,
+}
+
+impl Identity {
+    /// The identity of the file at `path` now (a symbolic link itself, not its target).
+    pub fn of(path: &Path) -> io::Result<Self> {
+        let meta = fs::symlink_metadata(path)?;
+        #[cfg(unix)]
+        let node = {
+            use std::os::unix::fs::MetadataExt;
+            Some((meta.dev(), meta.ino()))
+        };
+        #[cfg(not(unix))]
+        let node = None;
+        Ok(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            node,
+        })
+    }
+}
+
+/// What Splat read of a file: its exact bytes, a row's print of them, or a large file's identity.
 #[derive(Clone, Copy)]
 enum Seen<'a> {
     Bytes(&'a [u8]),
     Print(&'a Print),
+    Identity(&'a Identity),
+}
+
+/// What a check of a file on disk found.
+enum Found {
+    /// The file holds what Splat saw: the bytes it holds (none for an identity, which reads none).
+    Holds(Option<Vec<u8>>),
+    /// The file holds something else.
+    Other,
 }
 
 impl Seen<'_> {
-    fn holds(self, bytes: &[u8]) -> bool {
-        match self {
-            Self::Bytes(seen) => seen == bytes,
-            Self::Print(seen) => *seen == Print::of(bytes),
-        }
+    /// Whether the file at `at` holds what Splat saw. A large file's identity is checked with one
+    /// `stat`; the others read the file.
+    fn found(self, at: &Path) -> io::Result<Found> {
+        let held = match self {
+            Self::Identity(seen) => {
+                return Ok(if Identity::of(at)? == *seen {
+                    Found::Holds(None)
+                } else {
+                    Found::Other
+                });
+            }
+            Self::Bytes(_) | Self::Print(_) => fs::read(at)?,
+        };
+        let holds = match self {
+            Self::Bytes(seen) => seen == held,
+            Self::Print(seen) => *seen == Print::of(&held),
+            Self::Identity(_) => false,
+        };
+        Ok(if holds {
+            Found::Holds(Some(held))
+        } else {
+            Found::Other
+        })
     }
 }
 
@@ -197,6 +270,98 @@ pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
         Written::Refused(refusal) => Written::Refused(refusal),
         Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
     }
+}
+
+/// Puts `after` at `path` (`None`: removes the file) only while the file holds the words `seen`
+/// was made from (what a dialog showed the DM before the DM agreed to replace it). It never reads
+/// the file to make its own baseline.
+pub fn replace_seen(path: &Path, seen: &Print, after: Option<&[u8]>) -> Written {
+    match write_seen(path, Some(Seen::Print(seen)), after) {
+        Written::Done(_) => Written::Done(()),
+        Written::Unsynced(_, error) => Written::Unsynced((), error),
+        Written::Refused(refusal) => Written::Refused(refusal),
+        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
+    }
+}
+
+/// Removes the large file at `path` (a recording) only while it is the file Splat looked at
+/// (`seen`, taken when the DM was shown it): the same file, length and time. It reads none of the
+/// file's bytes. A file that a sync put there since stays, and the remove is refused.
+pub fn remove_identified(path: &Path, seen: &Identity) -> Written {
+    match write_seen(path, Some(Seen::Identity(seen)), None) {
+        Written::Done(_) => Written::Done(()),
+        Written::Unsynced(_, error) => Written::Unsynced((), error),
+        Written::Refused(refusal) => Written::Refused(refusal),
+        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
+    }
+}
+
+/// A new file at `path` holding `bytes`, whole: a temporary file beside it, synced, then a rename
+/// that refuses a file that is there (`AlreadyExists`), even one that arrives at the last moment.
+/// It never replaces a file. The caller syncs the folder when it needs to.
+pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_dated(path, bytes, None)
+}
+
+/// [`create`], with the file's time of change set to `modified` (an Undo that puts a file back
+/// as it was).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the one creation of a new campaign file: a no-clobber rename"
+)]
+pub fn create_dated(
+    path: &Path,
+    bytes: &[u8],
+    modified: Option<std::time::SystemTime>,
+) -> io::Result<()> {
+    let mut temp = swap_name().tempfile_in(parent(path)?)?;
+    temp.write_all(bytes)
+        .and_then(|()| temp.as_file().sync_all())?;
+    if let Some(at) = modified {
+        temp.as_file().set_modified(at)?;
+    }
+    temp.persist_noclobber(path).map_err(|e| e.error)?;
+    counted(path, Side::Absent, Side::Bytes(bytes));
+    Ok(())
+}
+
+/// Moves the file at `from` to `to` in one step, and never replaces a file at `to`: Linux's
+/// `RENAME_NOREPLACE` refuses with `AlreadyExists`, even for a file that arrives at the last
+/// moment. A move takes the file's bytes with it, so no words are lost. A move across file
+/// systems fails with `EXDEV`. Elsewhere than on Linux, and on a file system without the flag,
+/// it fails as `Unsupported` (or the system's `EINVAL`), and the caller copies or links.
+pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let moved = swap::rename_noreplace(from, to);
+    #[cfg(not(target_os = "linux"))]
+    let moved: io::Result<()> = Err(io::ErrorKind::Unsupported.into());
+    moved?;
+    counted(from, Side::Unknown, Side::Absent);
+    counted(to, Side::Absent, Side::Unknown);
+    Ok(())
+}
+
+/// A second name `to` for the file at `from` (a hard link). It fails when `to` exists, so it never
+/// replaces a file.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a hard link never replaces a file: it fails when the name is taken"
+)]
+pub fn link_new(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    counted(to, Side::Absent, Side::Unknown);
+    Ok(())
+}
+
+/// Hands `changes` a change that did not go through [`commit`] (a creation, a move, a link, an
+/// owned file, a WAV's lengths): every operation of this module that changed a file counts it
+/// once, here or in `commit`. `Unknown`: the operation did not read the bytes.
+fn counted(path: &Path, before: Side<'_>, after: Side<'_>) {
+    crate::changes::changed(&crate::changes::Change {
+        path,
+        before,
+        after,
+    });
 }
 
 fn write_seen(
@@ -312,6 +477,22 @@ pub fn apply(changes: &[Change]) -> Applied {
     }
 }
 
+/// Test builds: a file written the way a person, an editor or a sync tool writes it (a test
+/// campaign's fixtures, an outside change), with no check. The one write of test-support code.
+#[cfg(any(test, feature = "test-support"))]
+pub mod outside {
+    use std::{io, path::Path};
+
+    /// `bytes` into the file at `path`, as `std::fs::write` puts them.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test builds only: a fixture or an outside change, never a write of Splat"
+    )]
+    pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+        std::fs::write(path, bytes)
+    }
+}
+
 /// Flush a directory entry after writing or moving a file.
 pub fn sync_folder(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
@@ -350,17 +531,18 @@ fn parent(path: &Path) -> Result<&Path, io::Error> {
 /// A read that says whether `path` holds `expected` now. It only looks: the write's own check
 /// is the one in `commit`.
 fn holds(path: &Path, expected: Option<Seen<'_>>) -> Result<(), Refusal> {
-    let current = match fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(Refusal::Unreadable(error)),
+    let Some(seen) = expected else {
+        return match fs::read(path) {
+            Ok(_) => Err(Refusal::Exists),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(Refusal::Unreadable(error)),
+        };
     };
-    match (current, expected) {
-        (None, None) => Ok(()),
-        (Some(_), None) => Err(Refusal::Exists),
-        (None, Some(_)) => Err(Refusal::Changed),
-        (Some(current), Some(seen)) if seen.holds(&current) => Ok(()),
-        (Some(_), Some(_)) => Err(Refusal::Changed),
+    match seen.found(path) {
+        Ok(Found::Holds(_)) => Ok(()),
+        Ok(Found::Other) => Err(Refusal::Changed),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Refusal::Changed),
+        Err(error) => Err(Refusal::Unreadable(error)),
     }
 }
 
@@ -422,7 +604,7 @@ enum Committed {
 /// when the file may hold other bytes than before: the change landed, or a restore did not
 /// finish. A refusal leaves the file as it was, so it hands over nothing.
 fn commit(pending: Pending<'_>) -> Committed {
-    use crate::changes::{Change, Side, changed};
+    use crate::changes::{Change, changed};
     let (path, creates) = (pending.path, pending.expected.is_none());
     let after = match &pending.staged {
         Some((_, bytes)) => Side::Bytes(bytes),
@@ -450,6 +632,10 @@ fn commit(pending: Pending<'_>) -> Committed {
     committed
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a first creation: the no-clobber rename refuses a file that is there"
+)]
 fn commit_once(pending: Pending<'_>) -> Committed {
     let Pending {
         path,
@@ -508,14 +694,18 @@ struct Displaced<'a> {
 /// The present compare-then-rename form, for a file system without the swap (the stated
 /// limit in the module's text). A sync that lands between the compare and the rename loses its
 /// words.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the stated limit: compare, then rename, where the swap is missing"
+)]
 fn compare_then_move(
     path: &Path,
     expected: Seen<'_>,
     staged: Option<(tempfile::NamedTempFile, &[u8])>,
 ) -> Committed {
-    let held = match fs::read(path) {
-        Ok(held) if expected.holds(&held) => held,
-        Ok(_) => return Committed::Refused(Refusal::Changed),
+    let held = match expected.found(path) {
+        Ok(Found::Holds(held)) => held,
+        Ok(Found::Other) => return Committed::Refused(Refusal::Changed),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Committed::Refused(Refusal::Changed);
         }
@@ -528,20 +718,24 @@ fn compare_then_move(
         None => fs::remove_file(path),
     };
     match moved {
-        Ok(()) => Committed::Done(Some(held)),
+        Ok(()) => Committed::Done(held),
         Err(error) => Committed::Refused(Refusal::Io(error)),
     }
 }
 
 #[cfg(target_os = "linux")]
 mod swap {
-    use super::{Committed, Displaced, Refusal, Seen, Taken, swap_name};
+    use super::{Committed, Displaced, Found, Refusal, Seen, Taken, swap_name};
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use rustix::io::Errno;
     use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
 
     /// Swaps the staged file in at `path` (a replace), or moves `path` aside (a remove; `staged`
     /// is `None`). The one place that decides between the swap and `compare_then_move`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the swap: only this module moves a file it checks"
+    )]
     pub(super) fn take<'a>(
         path: &'a Path,
         staged: Option<(tempfile::NamedTempFile, &'a [u8])>,
@@ -598,7 +792,11 @@ mod swap {
         [Errno::INVAL, Errno::NOSYS, Errno::OPNOTSUPP].contains(&errno)
     }
 
-    fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the no-clobber rename of the moves of this module"
+    )]
+    pub(super) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
         renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
     }
 
@@ -617,18 +815,22 @@ mod swap {
     impl Displaced<'_> {
         /// Compares the displaced file with `expected`. A file that holds it goes, and the write
         /// is done. Other bytes go back to the destination, and the write is refused.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the displaced file goes only after its compare said it holds what Splat read"
+        )]
         pub(super) fn settle(self, expected: Seen<'_>) -> Committed {
             #[cfg(test)]
             super::tests::at(super::tests::Moment::Displaced, self.path);
-            let refusal = match fs::read(&self.aside) {
-                Ok(held) if expected.holds(&held) => {
+            let refusal = match expected.found(&self.aside) {
+                Ok(Found::Holds(held)) => {
                     // The write is done. The displaced file goes only now, after the compare
                     // said it holds what Splat read; a spare copy left by a failed removal holds
                     // those same words and loses nothing.
                     let _ = fs::remove_file(&self.aside);
-                    return Committed::Done(Some(held));
+                    return Committed::Done(held);
                 }
-                Ok(_) => Refusal::Changed,
+                Ok(Found::Other) => Refusal::Changed,
                 Err(error) => Refusal::Unreadable(error),
             };
             match self.put_back() {
@@ -638,6 +840,10 @@ mod swap {
         }
 
         /// The displaced file back at `path`, over nothing but Splat's own new file.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the swap back: only this module moves a file it checked"
+        )]
         fn put_back(self) -> Result<(), Committed> {
             let Some((ours, written)) = &self.ours else {
                 return self.restore();
@@ -728,6 +934,10 @@ mod swap {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     use std::cell::RefCell;
 
@@ -865,6 +1075,72 @@ mod tests {
             );
             assert_eq!(names(dir.path()), ["Note.md"], "{after:?}");
         }
+
+        // A large file removed by the identity Splat took when the DM was shown it: a sync that
+        // installs another file at that moment keeps its words.
+        let dir = tempfile::tempdir().unwrap();
+        let audio = dir.path().join("night.wav");
+        fs::write(&audio, "the recording").unwrap();
+        let seen = Identity::of(&audio).unwrap();
+        let refusal = refused(with_hook(
+            |moment, path| {
+                if moment == Moment::BeforeMove {
+                    sync_installs(path, "another recording");
+                }
+            },
+            || remove_identified(&audio, &seen),
+        ));
+        assert!(matches!(refusal, Refusal::Changed), "{refusal:?}");
+        assert_eq!(fs::read_to_string(&audio).unwrap(), "another recording");
+        assert_eq!(names(dir.path()), ["night.wav"]);
+        // The file the DM was shown goes, and a file with the same bytes is another file.
+        let seen = Identity::of(&audio).unwrap();
+        sync_installs(&audio, "another recording");
+        assert!(matches!(
+            refused(remove_identified(&audio, &seen)),
+            Refusal::Changed
+        ));
+        let seen = Identity::of(&audio).unwrap();
+        done(remove_identified(&audio, &seen));
+        assert!(names(dir.path()).is_empty());
+
+        // Lengths measured on one file never reach a file a sync installs before the write.
+        const LENGTHS: wav::Lengths = wav::Lengths {
+            riff: u32::from_le_bytes(*b"AAAA"),
+            data_at: 16,
+            data: u32::from_le_bytes(*b"BBBB"),
+        };
+        let wav = dir.path().join("crash.wav");
+        fs::write(&wav, "RIFF0000WAVEdata0000").unwrap();
+        let patched = with_hook(
+            |moment, path| {
+                if moment == Moment::BeforeMove {
+                    sync_installs(path, "synced bytes");
+                }
+            },
+            || {
+                wav::repair_lengths(&wav, |file| {
+                    let mut held = String::new();
+                    io::Read::read_to_string(file, &mut held).map_err(|e| e.to_string())?;
+                    Ok((held, Some(LENGTHS)))
+                })
+            },
+        );
+        assert_eq!(patched.as_deref(), Ok("RIFF0000WAVEdata0000"));
+        assert_eq!(fs::read_to_string(&wav).unwrap(), "synced bytes");
+        // Without a sync, the lengths land at their places in the file it measured.
+        fs::write(&wav, "RIFF0000WAVEdata0000").unwrap();
+        let patched = wav::repair_lengths(&wav, |_| Ok(((), Some(LENGTHS))));
+        assert_eq!(patched, Ok(()));
+        assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFFAAAAWAVEdataBBBB");
+        // A length outside the file is refused, and nothing is written.
+        fs::write(&wav, "RIFF0000WAVE").unwrap();
+        let outside = wav::Lengths {
+            data_at: 12,
+            ..LENGTHS
+        };
+        assert!(wav::repair_lengths(&wav, |_| Ok(((), Some(outside)))).is_err());
+        assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFF0000WAVE");
     }
 
     /// A second outside change that lands after the swap, before the displaced file goes back:
@@ -945,6 +1221,25 @@ mod tests {
         fs::write(&run, "A\n").unwrap();
         assert_eq!(done(remove_seen(&run, &row)), b"A\n");
         assert!(names(dir.path()).is_empty());
+
+        // A new file never replaces one, and neither does a move or a second name.
+        let new = dir.path().join("new.md");
+        create(&new, b"first").unwrap();
+        let taken = create(&new, b"again").unwrap_err();
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        let other = dir.path().join("other.md");
+        fs::write(&other, "other words").unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            let taken = move_new(&new, &other).unwrap_err();
+            assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        }
+        let taken = link_new(&new, &other).unwrap_err();
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&new).unwrap(), "first");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "other words");
+        fs::remove_file(&new).unwrap();
+        fs::remove_file(&other).unwrap();
 
         fail_folder_sync(true);
         let outcome = write(&run, None, Some(b"new"));

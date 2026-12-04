@@ -5150,6 +5150,10 @@ fn display(value: Option<i64>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     #[test]
@@ -7307,7 +7311,11 @@ mod tests {
 
         deleted.restore().unwrap();
         assert_eq!(fs::read(&path).unwrap(), before);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
+        assert_eq!(
+            fs::metadata(&path).unwrap().modified().unwrap(),
+            time,
+            "the Undo keeps the run's saved time"
+        );
         assert!(
             deleted.restore().is_err(),
             "a file now in its place stays as it is"

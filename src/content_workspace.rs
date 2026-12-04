@@ -457,10 +457,6 @@ impl ContentEdits {
     fn apply(&self, undo: bool) -> Result<(), String> {
         self.apply_checked(undo, || Ok(()))
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-    )]
     fn apply_checked(
         &self,
         undo: bool,
@@ -487,7 +483,12 @@ impl ContentEdits {
             } else {
                 (before, after)
             };
-            if let Err(error) = write_note(root, path, Some(from), to) {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+            )]
+            let result = write_note(root, path, Some(from), to);
+            if let Err(error) = result {
                 let mut errors = vec![error];
                 for (root, path, before, after) in self.files[..written].iter().rev() {
                     let (from, to) = if undo {
@@ -495,7 +496,12 @@ impl ContentEdits {
                     } else {
                         (after, before)
                     };
-                    if let Err(error) = write_note(root, path, Some(from), to) {
+                    #[allow(
+                        clippy::disallowed_methods,
+                        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+                    )]
+                    let result = write_note(root, path, Some(from), to);
+                    if let Err(error) = result {
                         errors.push(format!("Could not restore {path}: {error}"));
                     }
                 }
@@ -517,11 +523,11 @@ pub struct ManifestWrite {
     after: String,
 }
 impl ManifestWrite {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-    )]
     pub fn restore_campaign(campaign: &Campaign, path: &str, text: &str) -> Result<Self, String> {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+        )]
         write_note(&campaign.path, path, None, text)?;
         Ok(Self {
             root: campaign.path.clone(),
@@ -538,10 +544,6 @@ impl ManifestWrite {
         Self::write_as(module, &path, replace)
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-    )]
     pub fn write_as(module: &Module, expected_path: &str, replace: bool) -> Result<Self, String> {
         let catalogue = Catalogue::load(std::slice::from_ref(module), None)?;
         if !catalogue.manifest_problems.contains_key(&module.id) {
@@ -580,6 +582,10 @@ impl ManifestWrite {
         if before.is_some() != replace {
             return Err("The package files changed. Reload before writing the manifest.".into());
         }
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+        )]
         write_note(&module.path, &relative, before.as_deref(), &after)?;
         Ok(Self {
             root: module.path.clone(),
@@ -2181,12 +2187,12 @@ impl CampaignDocument {
         content::list_formats::write_references(&text, &entries)
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-    )]
     pub fn save(&mut self) -> Result<(), String> {
         let text = self.text_with(&self.selections)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+        )]
         write_note(
             &self.campaign.path,
             &self.path,
@@ -2700,15 +2706,16 @@ impl CopyPlan {
         }
         self.save_one().map_err(|error| take_back(written, error))
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-    )]
     fn save_one(&self) -> Result<Entry, String> {
         let path = note_path(&self.root, &self.relative)?;
         fs::create_dir_all(path.parent().ok_or("Missing destination folder")?)
             .map_err(|e| e.to_string())?;
-        write_note(&self.root, &self.relative, None, &self.text)
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+        )]
+        let result = write_note(&self.root, &self.relative, None, &self.text);
+        result
     }
 }
 
@@ -2720,6 +2727,10 @@ pub use workflow_tests::package_copy_keeps_original_entries_encounters_and_byte_
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     use splat::content::formats::patch_model as patch_fields;
 

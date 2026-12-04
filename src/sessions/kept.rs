@@ -246,25 +246,40 @@ impl Kept for Moved {
     }
 }
 
-/// `Deleted “<template>”.` and `Undo delete`: the template's name and its words, which the Undo
-/// writes back to a file of that name.
+/// One campaign template, by its file: the object of a template's delete and its Undo. A delete
+/// of one template keeps the Undo of another; the scope is the session folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Template {
+    pub root: PathBuf,
+    pub path: PathBuf,
+}
+
+impl Owner for Template {
+    type Scope = Path;
+    fn scope(&self) -> &Path {
+        &self.root
+    }
+}
+
+/// `Deleted “<template>”.` and `Undo delete`: the template's file, name and the exact words it
+/// held, which the Undo puts back at that same path.
 pub(super) struct DeletedTemplate {
-    pub page: Page,
+    pub template: Template,
     pub name: String,
     pub body: String,
 }
 
 impl Kept for DeletedTemplate {
-    type Owner = Page;
+    type Owner = Template;
     const ENDS: Ends = Ends {
-        // An edit in the template editor ends it.
+        // The next action on the same template (a new file of that name, edited) ends it.
         owner_changed: OwnerChanged::Ends,
-        // Its Undo refuses an existing file of that name, and says why.
+        // Its Undo refuses an existing file at the path, and says why.
         disk_changed: DiskChanged::Stays,
         press: Press::Undo,
     };
-    fn owner(&self) -> Page {
-        self.page.clone()
+    fn owner(&self) -> Template {
+        self.template.clone()
     }
 }
 

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
     fmt, fs,
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 const MARKER: &str = "\n<!-- splat-generated-sha256:";
@@ -175,9 +175,18 @@ impl EntitySnapshot {
         }
     }
     fn path_record(&self, campaign: &Path) -> PathBuf {
-        campaign
-            .join("Characters/D&D Beyond")
-            .join(format!(".splat-path-{}", self.definition.splat_id))
+        self.path_record_file(campaign).path()
+    }
+
+    /// The sheet's hidden path record: a file Splat owns (`Owned::PathRecord`).
+    fn path_record_file<'a>(
+        &self,
+        campaign: &'a Path,
+    ) -> splat_campaign::file_batch::owned::Owned<'a> {
+        splat_campaign::file_batch::owned::Owned::PathRecord {
+            campaign,
+            sheet: self.definition.splat_id,
+        }
     }
     /// Saves this copy over local edits, with the same checks and order as any save. The bytes
     /// it replaces go to an archive, and readable personal notes carry over. Returns the
@@ -446,8 +455,8 @@ impl EntitySnapshot {
             .strip_prefix(campaign)
             .map_err(|e| e.to_string())?
             .to_string_lossy();
-        let record = self.path_record(campaign);
-        disk::persist(stage(&record, relative.as_bytes())?, &record).map_err(|e| e.to_string())?;
+        disk::owned(self.path_record_file(campaign), relative.as_bytes())
+            .map_err(|e| e.to_string())?;
         // A save after an Apply's commit pays what this sheet owes its moves. A failure here
         // does not fail the save: the record stays, and the next save pays.
         if routed.owing.contains(&self.definition.splat_id) {
@@ -691,24 +700,12 @@ fn put(
     }
 }
 /// A temporary file beside `path`, holding `bytes` on disk, ready to persist.
-pub(super) fn stage(
-    path: &Path,
-    bytes: &[u8],
-) -> Result<tempfile::NamedTempFile, CampaignCopyError> {
-    let parent = path.parent().ok_or("Invalid campaign copy path")?;
-    fs::create_dir_all(parent).map_err(|_| "Could not create campaign character folder.")?;
-    let mut temp =
-        tempfile::NamedTempFile::new_in(parent).map_err(|_| "Could not stage campaign copy.")?;
-    temp.write_all(bytes)
-        .and_then(|_| temp.as_file().sync_all())
-        .map_err(|_| "Could not write campaign copy.")?;
-    Ok(temp)
-}
 /// Keeps `text` in the first archive name that holds it or is unused, and never overwrites an
 /// archive. These names do not end in `.md`, so the content reader skips them.
 pub(super) fn archive_copy(path: &Path, text: &str) -> Result<PathBuf, CampaignCopyError> {
     let base = path.with_extension("md.splat-archive");
-    let mut temp = None;
+    let parent = path.parent().ok_or("Invalid campaign copy path")?;
+    fs::create_dir_all(parent).map_err(|_| "Could not create campaign character folder.")?;
     for archive in std::iter::once(base.clone())
         .chain((1u32..).map(|n| PathBuf::from(format!("{}.{n}", base.display()))))
     {
@@ -718,13 +715,9 @@ pub(super) fn archive_copy(path: &Path, text: &str) -> Result<PathBuf, CampaignC
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e.to_string().into()),
         }
-        let staged = match temp.take() {
-            Some(staged) => staged,
-            None => stage(path, text.as_bytes())?,
-        };
-        match disk::persist_new(staged, &archive) {
+        match disk::create(&archive, text.as_bytes()) {
             Ok(()) => return Ok(archive),
-            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => temp = Some(e.file),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.to_string().into()),
         }
     }
@@ -738,6 +731,10 @@ fn report(archived: &mut Vec<PathBuf>, archive: PathBuf) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::super::content::reference_id;
     use super::*;
     fn old_copy(
