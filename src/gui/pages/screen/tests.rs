@@ -4479,10 +4479,10 @@ fn a_tile_kind_keeps_only_view_state() {
 /// The Tournament's quick actions as a quick-action tile chooses them: two from the race clock,
 /// the one that asks for an amount, and one on a line of the seals.
 const RACE_ACTIONS: &str = r#"[
-          { "tracker": "race_clock", "label": "Enter room" },
-          { "tracker": "race_clock", "label": "Cistern or Sands" },
-          { "tracker": "race_clock", "label": "Fight minute" },
-          { "tracker": "seals", "for": "Party", "label": "Take seal" }
+          { "tracker": "race_clock", "label": "Enter room", "does": { "add": 10 } },
+          { "tracker": "race_clock", "label": "Cistern or Sands", "does": { "add": 20 } },
+          { "tracker": "race_clock", "label": "Fight minute", "does": { "add": "ask" } },
+          { "tracker": "seals", "for": "Party", "label": "Take seal", "does": { "add": 1 } }
         ]"#;
 
 /// A grid of the trackers' tiles: a quick-action tile with the race's actions (3 rows, so its
@@ -4989,6 +4989,32 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         shell.capture(&format!("screen-quick__06-amount-refused__{suffix}"));
         shell.press("escape");
+        // The rule changes while the amount field is open: Enter presses the action the field
+        // was opened for, so the write finds no such action, says why in the tile's footer, and
+        // the number stays in the field.
+        shell.press("alt-1 3");
+        shell.type_text("4");
+        let minus = fs::read_to_string(&note).unwrap().replace(
+            ">     - label: Fight minute\n>       add: ask",
+            ">     - label: Fight minute\n>       add: -ask",
+        );
+        let before = shell.read(|root| format!("{:?}", root.app.trackers.rules.trackers));
+        shell.synced_change_of("Tournament.md", minus.as_bytes(), move |root| {
+            format!("{:?}", root.app.trackers.rules.trackers) != before
+        });
+        let clock = race_clock(&mut shell);
+        shell.press("enter");
+        assert_eq!(
+            (
+                race_clock(&mut shell),
+                shell.read(|root| root.app.trackers.reason.is_some()),
+                shell.read(|root| root.app.trackers.test_typed().map(str::to_owned)),
+            ),
+            (clock, true, Some("4".to_owned())),
+            "a changed action records nothing, says why, and keeps the number"
+        );
+        shell.capture(&format!("screen-quick__08-action-changed__{suffix}"));
+        shell.press("escape");
         // An outside edit of the house rule note takes the second action out of play, read as
         // the app reads it: its slot names it, muted, and the later actions keep their slots and
         // digits.
@@ -5046,7 +5072,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             .clone();
         assert_eq!(
             quick["actions"][1],
-            serde_json::json!({ "tracker": "race_clock", "label": "Cistern or Sands" }),
+            serde_json::json!({ "tracker": "race_clock", "label": "Cistern or Sands", "does": { "add": 20 } }),
             "the file keeps the reference in its slot"
         );
         shell.capture(&format!("screen-quick__03-missing__{suffix}"));
@@ -5070,8 +5096,8 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert_eq!(
             none["actions"],
             serde_json::json!([
-                { "tracker": "race_clock", "label": "Reach Kitchens seal" },
-                { "tracker": "race_clock", "label": "Enter room" },
+                { "tracker": "race_clock", "label": "Reach Kitchens seal", "does": { "add": 10 } },
+                { "tracker": "race_clock", "label": "Enter room", "does": { "add": 10 } },
             ]),
             "the actions in the order they were ticked"
         );
@@ -5111,13 +5137,15 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         }
         shell.click("Done");
         write_screen(&mut shell, &tracker_tiles());
-        // Two actions with one label: an edit names `Cistern or Sands` (+20) `Enter room` too.
-        // The tile's `Enter room` names both now: it says so, and presses neither.
-        let twice = text.replace("label: Cistern or Sands", "label: Enter room");
-        tournament_changed(&mut shell, twice.as_bytes());
+        // Two equal actions: an edit makes `Cistern or Sands` an `Enter room` that adds 10 too.
+        // The tile's `Enter room` names both: it says so, and presses neither.
+        let cistern = ">     - label: Cistern or Sands\n>       add: 20";
+        let equal = text.replace(cistern, ">     - label: Enter room\n>       add: 10");
+        assert_ne!(equal, text);
+        tournament_changed(&mut shell, equal.as_bytes());
         assert!(
             words_in(&mut shell, "quick")
-                .contains("Enter room (more than one action has this name)"),
+                .contains("Enter room (+10) (more than one action has this name)"),
             "{}",
             words_in(&mut shell, "quick")
         );
@@ -5125,12 +5153,42 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         let clock = race_clock(&mut shell);
         shell.press("alt-1 1");
         assert_eq!(race_clock(&mut shell), clock, "1 presses neither");
+        // An `Enter room` that asks beside it, which Trackers leaves out, and a sync that puts
+        // it first: the tile's `Enter room` is still the one that adds 10, and its digit opens
+        // no amount field.
+        let asks = text.replace(cistern, ">     - label: Enter room\n>       add: ask");
+        let asks_first = asks.replacen(
+            ">     - label: Enter room\n>       add: 10\n>     - label: Enter room\n>       add: ask",
+            ">     - label: Enter room\n>       add: ask\n>     - label: Enter room\n>       add: 10",
+            1,
+        );
+        assert_ne!(asks_first, asks, "the edit puts the asking one first");
+        tournament_changed(&mut shell, asks_first.as_bytes());
+        shell.press("alt-1 1");
+        assert_eq!(
+            (
+                race_clock(&mut shell),
+                shell.read(|root| root.app.trackers.asking_open())
+            ),
+            (clock + 10, false),
+            "1 is still the Enter room that adds 10, and asks for nothing"
+        );
+        // Two actions with one label that do different things: `Cistern or Sands` (+20) is an
+        // `Enter room` too. The tile's `Enter room` still names the one that adds 10.
+        let twice = text.replace("label: Cistern or Sands", "label: Enter room");
+        tournament_changed(&mut shell, twice.as_bytes());
+        assert!(
+            shell.bounds("Enter room (+10)").is_some(),
+            "the tile's button says which: {}",
+            painted(&mut shell)
+        );
+        let clock = race_clock(&mut shell);
         // The settings tell them apart: the tile with none takes the second.
         shell.click("Arrange");
-        // In Arrange each tile gives its lines to the page: two tiles that offer `Take seal`
-        // give the trackers' one result, and the page shows it once.
+        // In Arrange each tile gives its lines to the page: two tiles that offer `Enter room`
+        // (+10) give the trackers' one result, and the page shows it once.
         assert_eq!(
-            crate::gui::kit::probe::find_all("Undo: Take seal").len(),
+            crate::gui::kit::probe::find_all("Undo: Enter room").len(),
             1,
             "the trackers' one result, once: {}",
             painted(&mut shell)
@@ -5182,6 +5240,17 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert!(
             !in_tile(&mut shell, "none", "Undo: Enter room"),
             "the tile shows no result of the first"
+        );
+        assert!(
+            in_tile(&mut shell, "quick", "Undo: Enter room"),
+            "the tile that offers it shows it"
+        );
+        // A sync swaps the two back: the result stays with the action it was made on.
+        tournament_changed(&mut shell, twice.as_bytes());
+        assert!(
+            in_tile(&mut shell, "quick", "Undo: Enter room")
+                && !in_tile(&mut shell, "none", "Undo: Enter room"),
+            "after a swap the result stays in the tile of its action"
         );
         shell.press("ctrl-t");
         // A digit typed in a section tile's note editor is the note's: no quick action presses.

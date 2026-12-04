@@ -123,6 +123,12 @@ pub(crate) fn button_width(window: &Window, words: &str, icon: bool) -> Pixels {
         + if icon { ICON_SLOT } else { px(0.0) }
 }
 
+/// The width of an amount field (`super::amount_in_place`): a signed five-digit number and the
+/// field's padding, at least 64 px.
+pub(crate) fn amount_width(window: &Window) -> Pixels {
+    (width(window, Type::Body, "-00000") + M * 2.0 + HAIRLINE_WIDTH * 2.0).max(px(64.0))
+}
+
 /// `words` as a column of `room` shows them: whole, or cut at a whole word with `…` (`…` alone
 /// when the first word does not fit).
 pub(crate) fn fit_words(window: &Window, ty: Type, words: &str, room: Pixels) -> String {

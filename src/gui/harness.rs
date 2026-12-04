@@ -272,6 +272,33 @@ impl Shell {
         bytes: &[u8],
         took: impl Fn(&SplatRoot) -> bool,
     ) {
+        self.changed_on_disk(name, bytes, took, Self::focus_window_again);
+    }
+
+    /// `outside_change_of`, for a change the app reads while the DM stays in its window (a sync
+    /// that lands during play, found at the app's next check of the files): the window keeps
+    /// the focus, so what is open in it (a field, a menu) stays open. The check is the one the
+    /// window's return asks for (`Lookup::check_files`).
+    pub(crate) fn synced_change_of(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        took: impl Fn(&SplatRoot) -> bool,
+    ) {
+        self.changed_on_disk(name, bytes, took, |shell| {
+            shell.update(|root, _, _| root.app.lookup.check_files());
+        });
+    }
+
+    /// The one body of an outside change: write `bytes`, let `check` ask for the app's check of
+    /// the files, then wait for the background loads until `took`.
+    fn changed_on_disk(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        took: impl Fn(&SplatRoot) -> bool,
+        check: impl FnOnce(&mut Self),
+    ) {
         let folder = self.read(|root| {
             root.app
                 .campaigns
@@ -285,7 +312,7 @@ impl Shell {
             "the app does not hold {name}'s new bytes before they are written"
         );
         std::fs::write(folder.join(name), bytes).expect("the campaign's file");
-        self.focus_window_again();
+        check(self);
         // The check of the files, then the loads it starts (Lookup's, then the content that
         // follows it, as Encounters): each a background thread.
         for _ in 0..4 {

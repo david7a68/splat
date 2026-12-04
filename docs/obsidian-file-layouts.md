@@ -82,11 +82,10 @@ file at your first arrange act.
 - Each tile has an `id`, its place in whole cells (`col` from 0 to 11, `row` from 0, `cols` and `rows`), and
   its `kind` (`party`, `encounters`, `run`, `quick-actions`, `due`) with that kind's settings as more fields. A
   `quick-actions` tile has `actions`: the quick actions it shows, in order, each by its `tracker`, the
-  line `for` a tracker with `per`, and its `label`
-  (`{ "tracker": "seals", "for": "Party", "label": "Take seal" }`). When the tracker has two actions with
-  that label, `does` says which, by what it does, in the note's own fields (`add`, `set`, `changes`,
-  `table`): `{ "tracker": "purses", "label": "Tip", "does": { "add": 1 } }`. A reference that names
-  two actions presses neither, and one whose action was removed or changed shows it as missing. An
+  line `for` a tracker with `per`, its `label`, and what it `does`, in the note's own fields (`add`,
+  `set`, `changes`, `table`): `{ "tracker": "seals", "for": "Party", "label": "Take seal", "does": {
+  "add": 1 } }`. So two actions with one label are two references. A reference that names two equal
+  actions presses neither, and one whose action was removed or changed shows it as missing. An
   action that is no longer in play stays in the list. A list that does not read keeps the whole tile,
   which shows `This tile needs a newer Splat.` A kind this Splat does not know keeps
   all its fields and shows `This tile needs a newer Splat.`

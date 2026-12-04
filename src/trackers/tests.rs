@@ -891,7 +891,7 @@ fn a_linked_change_names_a_line_its_tracker_has() {
         repeat(&def(pay_twice)).as_ref().map(repeat_words),
         Some("Two actions are named “Pay”, and one asks for an amount. Give each action its own name.".into())
     );
-    // Of two actions with one label, a press from the second button makes its own change.
+    // Of two actions with one label, a press of the second's reference makes its own change.
     let tips = Rules {
         notes: vec!["Rules".into()],
         trackers: vec![Tracker {
@@ -903,9 +903,13 @@ fn a_linked_change_names_a_line_its_tracker_has() {
         }],
         ..Rules::default()
     };
+    let adds_one = crate::trackers::Does {
+        add: Some(crate::trackers::Amount::Number(1)),
+        ..Default::default()
+    };
     let second = QuickRef {
         label: "Tip",
-        at: Some(1),
+        does: Some(&adds_one),
     };
     let Ok(Op::Append(entries)) = Act::Press {
         key: "purses",

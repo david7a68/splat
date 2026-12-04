@@ -2,20 +2,21 @@
 use super::*;
 use splat_content::dice::Random;
 
-/// A quick action as a press names it: its label, and its place in `quick` when the press came
-/// from a drawn button, so of two actions with one label each press makes its own changes.
+/// A quick action as a press names it: its label, and what it does when the press came from an
+/// action's reference (`ActionRef`), so of two actions with one label each press makes its own
+/// changes, and a press never takes an action by its place (`find_quick`).
 #[derive(Clone, Copy, Debug)]
 pub struct QuickRef<'a> {
     pub label: &'a str,
-    pub at: Option<usize>,
+    pub does: Option<&'a Does>,
 }
 
-/// A quick action as a view outside the trackers keeps it (a DM screen tile's choice): the
-/// tracker, the line of a tracker with `per`, the action's label, with the ledger's own field
-/// names, and, when the tracker has two actions of that label, what it does (`Does`). It names
-/// the action, not its place in `quick` or among its label's actions, so an edit of the house
-/// rule note that moves the action keeps it chosen, and one that removes or changes it leaves it
-/// missing: it never names another action.
+/// A quick action by what it is, never by its place: the tracker, the line of a tracker with
+/// `per`, the action's label, with the ledger's own field names, and what it does (`Does`). A view
+/// keeps it from a frame to a press, in the amount field and with the newest act, and a DM screen
+/// tile keeps it in its file. An edit of the house rule note that moves the action keeps it; one
+/// that removes or changes it leaves it naming nothing: it never names another action. Only
+/// [`ActionRef::of`] makes one from an action, so no field of it depends on what the view showed.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionRef {
@@ -23,19 +24,35 @@ pub struct ActionRef {
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
     pub label: String,
-    /// What the action does: only when the tracker has two or more actions with this label.
-    /// Without it, a label that a later edit gives a second action names both.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub does: Option<Does>,
+    pub does: Does,
 }
 
 impl ActionRef {
-    /// Its name: `Take seal: Party` on a line of a tracker with `per`, else the label alone;
-    /// `Tip (+2)` for the one of two `Tip`s that adds 2.
-    pub fn words(&self) -> String {
-        let label = match &self.does {
-            Some(does) => format!("{} ({})", self.label, does.words()),
-            None => self.label.clone(),
+    /// The reference of `quick`, an action of tracker `tracker`, on its line `line`.
+    pub fn of(tracker: &str, line: Option<&str>, quick: &Quick) -> Self {
+        Self {
+            tracker: tracker.to_owned(),
+            line: line.map(str::to_owned),
+            label: quick.label.clone(),
+            does: quick.does(),
+        }
+    }
+
+    /// How a press names it (`find_quick`).
+    pub fn quick(&self) -> QuickRef<'_> {
+        QuickRef {
+            label: &self.label,
+            does: Some(&self.does),
+        }
+    }
+
+    /// Its name: `Take seal: Party` on a line of a tracker with `per`, else the label alone.
+    /// `marked`: `Tip (+2)`, what it does after the label, for a label that names two actions.
+    pub fn words(&self, marked: bool) -> String {
+        let label = if marked {
+            format!("{} ({})", self.label, self.does.words())
+        } else {
+            self.label.clone()
         };
         match &self.line {
             Some(line) => format!("{label}: {line}"),
@@ -46,7 +63,19 @@ impl ActionRef {
 
 impl<'a> From<&'a str> for QuickRef<'a> {
     fn from(label: &'a str) -> Self {
-        Self { label, at: None }
+        Self { label, does: None }
+    }
+}
+
+/// The one action of `def` that `action` names: its label, and what it does when it says. None,
+/// or two that match, is `Changed(Action)`: a press never guesses and never takes a place.
+pub fn find_quick<'d>(def: &'d Definition, action: QuickRef<'_>) -> Result<&'d Quick, Refused> {
+    let mut matches = def.quick.iter().filter(|quick| {
+        quick.label == action.label && action.does.is_none_or(|does| *does == quick.does())
+    });
+    match (matches.next(), matches.next()) {
+        (Some(quick), None) => Ok(quick),
+        _ => Err(Refused::Changed(Part::Action)),
     }
 }
 
@@ -349,18 +378,14 @@ fn press_op(
         new_id,
         ..
     } = context;
-    let QuickRef { label, at } = action;
+    let label = action.label;
     let def = rules
         .def(key)
         .ok_or_else(|| Refused::UnknownTracker(key.to_owned()))?;
     if instance.is_some_and(|name| !def.per.iter().any(|word| word == name)) {
         return Err(Refused::Changed(Part::Name));
     }
-    let quick = match at {
-        Some(at) => def.quick.get(at).filter(|quick| quick.label == label),
-        None => def.quick.iter().find(|quick| quick.label == label),
-    }
-    .ok_or(Refused::Changed(Part::Action))?;
+    let quick = find_quick(def, action)?;
     let changes = if quick.changes.is_empty() {
         vec![Change {
             tracker: None,

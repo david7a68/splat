@@ -18,9 +18,7 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::trackers::view::{
-    Act, ActionKey, AskedIn, DueRow, LineWords, RULES_ROUTE, TrackerPress,
-};
+use crate::trackers::view::{Act, AskedIn, DueRow, LineWords, RULES_ROUTE, TrackerPress};
 use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -30,6 +28,24 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+/// The placeholder of an amount field (`amount_in_place`).
+pub(crate) const AMOUNT: &str = "Amount";
+
+/// An action's amount field in its button's place, in every view that offers it (Trackers, a DM
+/// screen tile): the action's name, then the field, at a button's height. The name stays while
+/// the DM types, so the DM sees which action gets the amount.
+pub(crate) fn amount_in_place(words: &str, field: kit::TextField) -> gpui::AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(S)
+        .h(Density::Read.control())
+        .child(kit::text(Type::Strong, colors().text, words.to_owned()))
+        .child(field)
+        .into_any_element()
+}
 /// This area's GPUI-only state, kept in `root.pages.trackers`.
 #[derive(Default)]
 pub struct State {
@@ -727,7 +743,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
 fn tracker_lines(
     laid: &Laid,
     tracker: &TrackerView,
-    asking: &Option<(ActionKey, String)>,
+    asking: &Option<(crate::trackers::ActionRef, String)>,
     focus: bool,
     held: (&Rc<Hold>, &ScrollHandle),
     window: &Window,
@@ -771,13 +787,9 @@ fn tracker_lines(
             .flex()
             .justify_end()
             .child(words.value.clone());
-        let actions = words.actions.iter().map(|(at, named)| {
+        let actions = words.actions.iter().map(|(at, named, action)| {
             let label = tracker.labels.get(*at).cloned().unwrap_or_default();
-            let action = ActionKey {
-                tracker: key.clone(),
-                line: words.instance.clone(),
-                at: *at,
-            };
+            let action = action.clone();
             // A line that `per` names twice draws the field once, on its first line.
             let here =
                 words.twin == 0 && asking.as_ref().is_some_and(|(asked, _)| *asked == action);
@@ -795,10 +807,11 @@ fn tracker_lines(
             };
             if here {
                 let typed = asking.as_ref().map_or(String::new(), |(_, t)| t.clone());
-                return kit::TextField::new(id, typed)
-                    .placeholder(label.clone())
+                let field = kit::TextField::new(id, typed)
+                    .placeholder(AMOUNT)
                     .name(label.clone())
-                    .width(measure::button_width(window, &label, false).max(px(64.0)))
+                    .tight()
+                    .width(measure::amount_width(window))
                     .focus(focus)
                     .on_change(cx.listener(|root, words: &str, _, cx| {
                         root.app.trackers.set_typed(&AskedIn::Trackers, words);
@@ -817,8 +830,8 @@ fn tracker_lines(
                     }))
                     .on_blur(act(cx, |root| {
                         root.app.trackers.end_asking(&AskedIn::Trackers, false)
-                    }))
-                    .into_any_element();
+                    }));
+                return amount_in_place(&label, field);
             }
             let pressed = held_name.clone();
             let button = kit::Button::secondary(id, label)

@@ -890,26 +890,21 @@ impl Trackers {
         self.press_at(key, instance, label.into(), asked);
         if let Some(amount) = asked
             && self.reason.is_some()
-        {
-            let at = self
+            && let Some(quick) = self
                 .rules
                 .def(key)
-                .and_then(|def| def.quick.iter().position(|quick| quick.label == label))
-                .unwrap_or(0);
-            let action = view::ActionKey {
-                tracker: key.to_owned(),
-                line: instance.map(str::to_owned),
-                at,
-            };
+                .and_then(|def| def.quick.iter().find(|quick| quick.label == label))
+        {
+            let action = ActionRef::of(key, instance, quick);
             let asked = view::Asked {
                 amount,
                 from: view::AskedIn::Trackers,
             };
-            self.view.ask_again(action, label, &asked);
+            self.view.ask_again(action, &asked);
         }
     }
 
-    /// A quick action, named by its label and, from a drawn button, its place in `quick`. A view's
+    /// A quick action, named by its label and, from a reference, what it does. A view's
     /// press comes here through `view::Act::Press`, which opens its amount field again when the
     /// act recorded nothing.
     pub fn press_at(

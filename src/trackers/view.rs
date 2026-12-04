@@ -21,13 +21,17 @@ pub(crate) struct ViewState {
     focus_asking: bool,
     /// The quick action of the newest act, by the ids of the entries that act made: it reads as
     /// nothing once the newest act is another (`Trackers::newest_on`).
-    last_press: Option<(Vec<String>, ActionKey)>,
+    last_press: Option<(Vec<String>, super::ActionRef)>,
     /// Proposed changes the DM unticked, by notice and the change's own key. Ticked is the
     /// default.
     unticked: HashSet<Tick>,
     /// The act pressed in this frame. The shell applies it after Lookup drew, once it has read
     /// the day count again, so an act uses the day at the click.
     pressed: Option<Act>,
+    /// Every quick action, worked out once for each revision of the trackers
+    /// (`Trackers::quick_actions`).
+    quick:
+        std::cell::RefCell<Option<(crate::design::memo::Revision, std::sync::Arc<[QuickAction]>)>>,
 }
 
 /// The fewest digits a value slot holds, so a value that gains a digit moves no action.
@@ -55,11 +59,11 @@ pub enum AskedIn {
     Tile { grid: String, tile: String },
 }
 
-/// The amount field open: its action (`ActionKey`), its label, the words typed so far, and the
-/// view it is open in.
+/// The amount field open: its action by its reference (`ActionRef`, never its place), the words
+/// typed so far, and the view it is open in. Enter presses that reference, so the write finds
+/// the action again (`find_quick`) and refuses one that changed since.
 struct Asking {
-    action: ActionKey,
-    label: String,
+    action: super::ActionRef,
     typed: String,
     from: AskedIn,
 }
@@ -74,17 +78,15 @@ pub struct Asked {
 
 /// The amount field as its own view draws it (`Trackers::asking`).
 pub struct AskingView<'a> {
-    pub action: &'a ActionKey,
-    pub label: &'a str,
+    pub action: &'a super::ActionRef,
     pub typed: &'a str,
 }
 
 impl ViewState {
     /// The amount field again, with the number typed for an act that recorded nothing.
-    pub(super) fn ask_again(&mut self, action: ActionKey, label: &str, asked: &Asked) {
+    pub(super) fn ask_again(&mut self, action: super::ActionRef, asked: &Asked) {
         self.asking = Some(Asking {
             action,
-            label: label.to_owned(),
             typed: asked.amount.to_string(),
             from: asked.from.clone(),
         });
@@ -134,9 +136,9 @@ pub(crate) const DAY_MARKS_WAIT: Sentence =
 /// One act the DM asked for in this frame.
 #[derive(Clone)]
 pub enum Act {
+    /// A quick action by its reference: the write finds it again (`find_quick`).
     Press {
-        action: ActionKey,
-        label: String,
+        action: super::ActionRef,
         asked: Option<Asked>,
     },
     Roll(super::Notice, String),
@@ -190,17 +192,15 @@ impl Trackers {
             .filter(|asking| asking.from == *from)
             .map(|asking| AskingView {
                 action: &asking.action,
-                label: &asking.label,
                 typed: &asking.typed,
             })
     }
 
     /// An action that asks for an amount was pressed in view `from`: its field opens in its
     /// place there, with focus.
-    fn ask(&mut self, action: ActionKey, label: &str, from: AskedIn) {
+    fn ask(&mut self, action: super::ActionRef, from: AskedIn) {
         self.view.asking = Some(Asking {
             action,
-            label: label.to_owned(),
             typed: String::new(),
             from,
         });
@@ -237,7 +237,6 @@ impl Trackers {
         };
         self.view.pressed = Some(Act::Press {
             action: asking.action,
-            label: asking.label,
             asked: Some(Asked {
                 amount,
                 from: asking.from,
@@ -321,25 +320,17 @@ impl TrackerPress {
 
 fn apply(trackers: &mut Trackers, act: Act) {
     match act {
-        Act::Press {
-            action,
-            label,
-            asked,
-        } => {
-            let quick = super::QuickRef {
-                label: &label,
-                at: Some(action.at),
-            };
+        Act::Press { action, asked } => {
             trackers.press_at(
                 &action.tracker,
                 action.line.as_deref(),
-                quick,
+                action.quick(),
                 asked.as_ref().map(|asked| asked.amount),
             );
             match &asked {
                 // A typed number of an act that recorded nothing stays in its field.
                 Some(asked) if trackers.reason.is_some() => {
-                    trackers.view.ask_again(action, &label, asked);
+                    trackers.view.ask_again(action, asked);
                 }
                 _ if trackers.reason.is_none() => {
                     let made = trackers.newest.iter().map(|e| e.id.clone()).collect();
@@ -483,34 +474,23 @@ pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
         .collect()
 }
 
-/// A quick action in play by its place: the tracker, the line (of a tracker with `per`) and its
-/// place in `quick`. Two actions with one label have two keys. A press, the amount field and the
-/// newest act's owner name the action by it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ActionKey {
-    pub tracker: String,
-    pub line: Option<String>,
-    pub at: usize,
-}
-
-/// One quick action in play, as a view outside a tracker's line offers it: its key, its reference
-/// (what a DM screen tile keeps; `does` tells two of one label apart), whether it asks for an
-/// amount, and the tracker's name.
+/// One quick action, as a view outside a tracker's line offers it: its reference (what a DM
+/// screen tile keeps and presses), whether it asks for an amount, the tracker's name, and whether
+/// its tracker and line have another action of its label (`marked`: its words then say what it
+/// does, `ActionRef::words`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickAction {
-    pub key: ActionKey,
     pub reference: super::ActionRef,
-    /// What it does, also when its label is its own (`ActionRef::does` keeps it only then).
-    pub does: crate::trackers::Does,
     pub asks: bool,
     pub tracker: String,
+    pub marked: bool,
 }
 
-/// Every quick action in play, in the trackers' order: each tracker in the notes' order, each of
-/// its lines, each action the line shows (`line_words`, so an action a line leaves out is not
-/// here either). A line that `per` names twice shows its actions once: both act on one line.
-/// None while the ledger or the definitions cannot be read.
-pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
+/// Every quick action of the trackers, in their order: each tracker in the notes' order, each of
+/// its lines once (a line that `per` names twice acts on one line), and each of its actions,
+/// also one the Trackers view leaves out of a line (`line_words`): what a reference names does
+/// not hang on what a view shows. None while the ledger or the definitions cannot be read.
+fn work_out_quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
     let rules = &trackers.rules;
     if !trackers.in_play() || trackers.unreadable.is_some() || rules.unreadable.is_some() {
         return Vec::new();
@@ -518,34 +498,23 @@ pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
     let mut actions = Vec::new();
     for tracker in &rules.trackers {
         let Ok(def) = &tracker.def else { continue };
-        for line in line_words(rules, &trackers.state, &tracker.key, def) {
-            if line.twin > 0 {
+        let instances = def.instances();
+        for (at, &line) in instances.iter().enumerate() {
+            if instances[..at].contains(&line) {
                 continue;
             }
-            for (at, _) in &line.actions {
-                let quick = &def.quick[*at];
-                let twice = line
-                    .actions
+            for quick in &def.quick {
+                let marked = def
+                    .quick
                     .iter()
-                    .filter(|(other, _)| def.quick[*other].label == quick.label)
+                    .filter(|other| other.label == quick.label)
                     .nth(1)
                     .is_some();
-                let does = quick.does();
                 actions.push(QuickAction {
-                    key: ActionKey {
-                        tracker: tracker.key.clone(),
-                        line: line.instance.clone(),
-                        at: *at,
-                    },
-                    reference: super::ActionRef {
-                        tracker: tracker.key.clone(),
-                        line: line.instance.clone(),
-                        label: quick.label.clone(),
-                        does: twice.then(|| does.clone()),
-                    },
-                    does,
+                    reference: super::ActionRef::of(&tracker.key, line, quick),
                     asks: quick.asks(),
                     tracker: def.name.clone(),
+                    marked,
                 });
             }
         }
@@ -554,18 +523,37 @@ pub fn quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
 }
 
 /// What the newest act of the session being played was made on: a quick action pressed in a
-/// view (its key), a quick action read from the ledger (by its tracker, line and label, as its
-/// entries keep it: after a restart, or an act made by another view of this file), or a notice
-/// of the Due list (its `Done`, `Dismiss` or a roll). A view that offers only some acts (a DM
-/// screen tile) shows the act's result only when it is its own.
+/// view (its reference), a quick action read from the ledger (by its tracker, line and label, as
+/// its entries keep it: after a restart, or an act made by another view of this file), or a
+/// notice of the Due list (its `Done`, `Dismiss` or a roll). A view that offers only some acts (a
+/// DM screen tile) shows the act's result only when it is its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActOn {
-    Pressed(ActionKey),
-    Named(super::ActionRef),
+    Pressed(super::ActionRef),
+    Named {
+        tracker: String,
+        line: Option<String>,
+        label: String,
+    },
     Notice,
 }
 
 impl Trackers {
+    /// Every quick action (`work_out_quick_actions`), from the list kept for this revision of the
+    /// trackers: a frame where they did not change works out nothing.
+    pub fn quick_actions(&self) -> std::sync::Arc<[QuickAction]> {
+        let revision = self.revision();
+        let mut kept = self.view.quick.borrow_mut();
+        match kept.as_ref() {
+            Some((made, actions)) if *made == revision => actions.clone(),
+            _ => {
+                let actions: std::sync::Arc<[QuickAction]> = work_out_quick_actions(self).into();
+                *kept = Some((revision, actions.clone()));
+                actions
+            }
+        }
+    }
+
     /// What the newest act was made on, while there is one.
     pub fn newest_on(&self) -> Option<ActOn> {
         let entries = self.newest();
@@ -579,32 +567,29 @@ impl Trackers {
         {
             return Some(ActOn::Pressed(key.clone()));
         }
-        Some(ActOn::Named(super::ActionRef {
+        Some(ActOn::Named {
             tracker: first.tracker.clone()?,
             line: first.instance.clone(),
             label: first.why.clone()?,
-            does: None,
-        }))
+        })
     }
 
-    /// A quick action pressed in view `from`, by its key: an action that asks opens its amount
-    /// field there, any other is pressed (`press_in_view`). Every view's press passes here.
-    pub fn press_quick(&mut self, action: &ActionKey, from: AskedIn) {
-        let Some(quick) = self
+    /// A quick action pressed in view `from`, by its reference: an action that asks opens its
+    /// amount field there, any other is pressed (`press_in_view`); one the reference no longer
+    /// names is pressed too, and the write refuses it with its reason. Every view's press passes
+    /// here.
+    pub fn press_quick(&mut self, action: &super::ActionRef, from: AskedIn) {
+        let asks = self
             .rules
             .def(&action.tracker)
-            .and_then(|def| def.quick.get(action.at))
-        else {
-            return;
-        };
-        let label = quick.label.clone();
-        // Read on the press only: a dice amount is parsed to tell it from `ask`.
-        if quick.asks() {
-            self.ask(action.clone(), &label, from);
+            .and_then(|def| super::find_quick(def, action.quick()).ok())
+            // Read on the press only: a dice amount is parsed to tell it from `ask`.
+            .is_some_and(super::Quick::asks);
+        if asks {
+            self.ask(action.clone(), from);
         } else {
             self.press_in_view(Act::Press {
                 action: action.clone(),
-                label,
                 asked: None,
             });
         }
@@ -681,7 +666,9 @@ fn finish_label(notice: &super::Notice) -> String {
 pub struct LineWords {
     pub name: String,
     pub value: String,
-    pub actions: Vec<(usize, String)>,
+    /// Each action the line shows: its place in `quick` (for its element's id only), its
+    /// accessible name, and its reference, which its press and its amount field take.
+    pub actions: Vec<(usize, String, super::ActionRef)>,
     pub instance: Option<String>,
     pub twin: usize,
     pub fault: Option<TrackerFault>,
@@ -726,15 +713,16 @@ pub fn line_words(
             .filter(|_| leaves_out && !said)
             .map(|repeat| TrackerFault::Problem(super::repeat_words(repeat)));
         said |= fault.is_some();
-        let actions: Vec<(usize, String)> = (0..def.quick.len())
+        let actions: Vec<(usize, String, super::ActionRef)> = (0..def.quick.len())
             .filter(|at| !left_out(*at))
             .map(|at| {
-                let label = &def.quick[at].label;
+                let quick = &def.quick[at];
+                let label = &quick.label;
                 let named = match instance {
                     Some(name) => format!("{label}: {name}"),
                     None => label.clone(),
                 };
-                (at, named)
+                (at, named, super::ActionRef::of(key, instance, quick))
             })
             .collect();
         let value = match def.goal {

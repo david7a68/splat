@@ -115,24 +115,19 @@ pub struct QuickActions {
 }
 
 impl QuickActions {
-    /// What the chosen action `reference` names among the quick actions in play
-    /// (`trackers::view::quick_actions`): those of its tracker and line with its label, and of
-    /// them those that do what it `does`, when it says. Two that match name both (`Many`), and
-    /// the tile presses neither: it never guesses, and never takes an action by its place.
+    /// What the chosen action `reference` names among all the trackers' quick actions
+    /// (`Trackers::quick_actions`, before any view leaves one out): those whose reference is
+    /// its own, by tracker, line, label and what it does. Two equal actions are `Many`, and the
+    /// tile presses neither: it never guesses, and never takes an action by its place.
     pub fn resolve<'a>(
         reference: &crate::trackers::ActionRef,
-        in_play: &'a [crate::trackers::view::QuickAction],
+        actions: &'a [crate::trackers::view::QuickAction],
     ) -> super::resolved::Resolved<&'a crate::trackers::view::QuickAction> {
-        use super::resolved::Resolved;
-        Resolved::from_matches(in_play.iter().filter(|action| {
-            action.reference.tracker == reference.tracker
-                && action.reference.line == reference.line
-                && action.reference.label == reference.label
-                && reference
-                    .does
-                    .as_ref()
-                    .is_none_or(|does| *does == action.does)
-        }))
+        super::resolved::Resolved::from_matches(
+            actions
+                .iter()
+                .filter(|action| action.reference == *reference),
+        )
     }
 }
 

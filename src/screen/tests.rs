@@ -1524,8 +1524,8 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
                     tile["actions"] = match dice.roll(4) {
                         0 => json!([{ "tracker": 3 }]),
                         _ => json!([
-                            { "tracker": "seals", "for": format!("G{g}"), "label": "Take seal" },
-                            { "tracker": "race_clock", "label": format!("Enter room {t}") },
+                            { "tracker": "seals", "for": format!("G{g}"), "label": "Take seal", "does": { "add": 1 } },
+                            { "tracker": "race_clock", "label": format!("Enter room {t}"), "does": { "add": t } },
                         ]),
                     };
                 }
