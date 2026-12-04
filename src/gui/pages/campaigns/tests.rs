@@ -808,8 +808,8 @@ fn packages_review_and_apply() {
     checked(&mut shell);
     content_loaded(&mut shell);
     assert_eq!(
-        std::fs::read(active.path.join(OLD)).unwrap(),
-        old_words,
+        std::fs::read(active.path.join(OLD)).ok(),
+        Some(old_words),
         "the note's exact bytes"
     );
     assert!(!archive.exists(), "the archive the Apply made goes");
