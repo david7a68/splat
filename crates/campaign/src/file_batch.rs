@@ -895,7 +895,7 @@ mod tests {
             ));
             done(write(&note, Some(b"first"), Some(b"second")));
             assert_eq!(fs::read_to_string(&note).unwrap(), "second");
-            assert_eq!(names(dir.path()), [name.clone()]);
+            assert_eq!(names(dir.path()), std::slice::from_ref(&name));
             done(write(&note, Some(b"second"), None));
             assert!(names(dir.path()).is_empty());
             assert!(matches!(
