@@ -4867,7 +4867,7 @@ mod tests {
         let undone = applied.undo();
         assert!(
             matches!(&undone, Undone::Changed { path, refusal: splat_campaign::file_batch::Refusal::Exists } if path == &note),
-            "{undone:?}"
+            "the Undo refuses by the note's path: {undone:?}"
         );
         assert_eq!(
             tree(campaign.path()),
@@ -4881,7 +4881,7 @@ mod tests {
         let undone = applied.undo();
         assert!(
             matches!(&undone, Undone::Done { kept, faults } if kept == std::slice::from_ref(&archive) && faults.is_empty()),
-            "{undone:?}"
+            "the changed archive stays, and the Undo says so: {undone:?}"
         );
         assert_eq!(fs::read(&note).unwrap(), words, "the note's exact bytes");
         assert_eq!(fs::read_to_string(&archive).unwrap(), "The DM's words.\n");
