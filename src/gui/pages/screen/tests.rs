@@ -1434,9 +1434,14 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             name.right() <= tile.right() && name.size.width >= px(super::tiles::NAME_LEAST),
             "the name is cut inside the tile at its least width or more: {name:?} {tile:?}"
         );
+        // The link as laid out, not its seen part: the tile's clip hides a name that runs past
+        // the tile's edge, and that name pushes the row's act out of the tile.
+        let link = link_of(&mut shell, &format!("fight-{}", LONG.to_lowercase()));
+        let link = shell.bounds(&link).expect("the long name's link");
         assert!(
-            name.size.height < Type::Body.line() * 2.0,
-            "the linked name is on one line (a row has one height): {name:?}"
+            link.right() <= tile.right() && link.size.height < Type::Body.line() * 2.0,
+            "the linked name is cut on one line inside the tile (a row has one height): \
+             {link:?} {tile:?}"
         );
         shell.capture(&format!("screen-encounters__08-long-name__{suffix}"));
         // A refusal is its tile's own: it ends with the grid it was said in and in Arrange,
