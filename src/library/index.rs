@@ -667,7 +667,7 @@ impl LibraryIndex {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{NoteChange, Owner, Scope, Section};
+    use super::super::{NoteAt, NoteChange, Owner, Scope, Section};
     use super::*;
     use crate::persistence::{Campaign, Module};
     use splat::content::Entry;
@@ -1150,10 +1150,13 @@ mod tests {
         let mut seen = [0; 8];
         for step in 0..160 {
             let at = seed.next(loaded.notes.len());
-            let kept = seed.next(loaded.notes.len());
-            let held = loaded.note_at(kept);
             let file = |note: &Note| (note.owner.key(), note.path.clone());
-            let held_file = file(&loaded.notes[kept]);
+            // Two kept numbers: one at random, and the last note's, which a Remove moves.
+            let held: Vec<(usize, NoteAt, _)> =
+                [seed.next(loaded.notes.len()), loaded.notes.len() - 1]
+                    .into_iter()
+                    .map(|kept| (kept, loaded.note_at(kept), file(&loaded.notes[kept])))
+                    .collect();
             let mut note = loaded.notes[at].clone();
             let name = format!(
                 "{} {}",
@@ -1227,21 +1230,23 @@ mod tests {
                 _ => NoteChange::Edit(at, note),
             };
             let applied = loaded.apply(vec![change]);
-            let followed = applied.follow(held);
-            if kind == 7 {
-                assert_eq!(loaded.at(held), None, "a number a Remove moved is not read");
-            }
-            if kind == 7 && kept == at {
-                assert_eq!(followed, None, "the open note left");
-            } else if kept != at || kind == 6 {
-                let now = followed
-                    .and_then(|note| loaded.at(note))
-                    .expect("it follows");
-                assert_eq!(
-                    file(&loaded.notes[now]),
-                    held_file,
-                    "the open note stays its file"
-                );
+            for (kept, held, held_file) in held {
+                let followed = applied.follow(held);
+                if kind == 7 {
+                    assert_eq!(loaded.at(held), None, "a number a Remove moved is not read");
+                }
+                if kind == 7 && kept == at {
+                    assert_eq!(followed, None, "the open note left");
+                } else if kept != at || kind == 6 {
+                    let now = followed
+                        .and_then(|note| loaded.at(note))
+                        .expect("the open note follows the change");
+                    assert_eq!(
+                        file(&loaded.notes[now]),
+                        held_file,
+                        "the open note stays its file"
+                    );
+                }
             }
             if step % 20 == 19 {
                 same_as_new(&loaded, &scopes, &filters);
