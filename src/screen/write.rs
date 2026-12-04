@@ -98,6 +98,28 @@ pub(super) enum Said {
     NotRead(String),
 }
 
+/// A tile's act that its data's owner refused (a plan whose fights cannot start now, a run that
+/// could not take a group), in the owner's words. Its owner is the tile that was pressed: it is
+/// said in that tile's footer only, never in the page's, and it ends by
+/// [`DmScreen::end_refusal`] alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TileRefusal {
+    key: super::TileKey,
+    words: String,
+}
+
+/// A refusal's words, as a fault of the act.
+struct RefusalFault<'a>(&'a str);
+
+impl crate::design::outcome::Fault for RefusalFault<'_> {
+    fn severity(&self) -> Severity {
+        Severity::NeedsFixing
+    }
+    fn cause(&self) -> Sentence {
+        crate::timeline::page::as_sentence(self.0)
+    }
+}
+
 /// The file of one campaign's DM screen: the owner of its Undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreenFile(pub PathBuf);
@@ -290,6 +312,34 @@ impl DmScreen {
         self.take(Some(after));
     }
 
+    /// The owner's refusal of the act pressed in tile `key`, in its words: said in that tile's
+    /// footer, and in no other, until it ends (`end_refusal`).
+    pub fn refused(&mut self, key: &super::TileKey, words: impl Into<String>) {
+        self.refusal = Some(TileRefusal {
+            key: key.clone(),
+            words: words.into(),
+        });
+    }
+
+    /// The one end of a tile's refusal: the next act in any tile that acts on data, a change of
+    /// the grid shown, the move into Arrange ([`Self::refusal_stands`]), and a campaign switch
+    /// (`follow` makes a new DM screen).
+    pub fn end_refusal(&mut self) {
+        self.refusal = None;
+    }
+
+    /// Once a frame, before the page draws: a refusal stands only in Play on the grid it was
+    /// said in (`shown`).
+    pub fn refusal_stands(&mut self, shown: Option<&GridId>, arranging: bool) {
+        if self
+            .refusal
+            .as_ref()
+            .is_some_and(|refusal| arranging || shown != Some(refusal.key.grid()))
+        {
+            self.end_refusal();
+        }
+    }
+
     /// A tile's own act, for a test of where its result shows: `bytes` written by the checked
     /// write, and its result with Undo kept in `footer`.
     #[cfg(test)]
@@ -378,6 +428,15 @@ impl DmScreen {
             && Self::place_of(&answer.footer, &drawn) == *footer
         {
             messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
+        }
+        // A refusal is its tile's only: drawn there, and nowhere else.
+        if let Some(refusal) = &self.refusal
+            && let Footer::Tile { grid, tile } = footer
+            && refusal.key.grid() == grid
+            && refusal.key.tile() == tile
+            && drawn(grid, tile)
+        {
+            messages.outcome(FaultMessage::new(&RefusalFault(&refusal.words)));
         }
     }
 }

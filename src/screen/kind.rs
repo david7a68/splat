@@ -36,6 +36,8 @@ use serde_json::{Map, Value};
 pub enum Kind {
     /// The party, one item for each player.
     Party,
+    /// The fights and groups of the plan that are still to come.
+    Encounters,
     /// The open fight: its round, whose turn it is and its sides.
     Run,
     /// The words under one heading of a note (`Section`).
@@ -209,6 +211,11 @@ impl Kind {
                 least: span(2, 2),
                 default: span(4, 3),
             },
+            Self::Encounters => Spec {
+                title: "Fights and groups",
+                least: span(3, 2),
+                default: span(4, 4),
+            },
             Self::Run => Spec {
                 title: "Fight",
                 least: span(2, 1),
@@ -252,9 +259,12 @@ impl Kind {
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| self.spec().title.to_owned()),
             ),
-            Self::Section(_) | Self::Party | Self::Run | Self::Lookup | Self::Entries(_) => {
-                Title::Kind(self.spec().title.to_owned())
-            }
+            Self::Section(_)
+            | Self::Party
+            | Self::Encounters
+            | Self::Run
+            | Self::Lookup
+            | Self::Entries(_) => Title::Kind(self.spec().title.to_owned()),
         }
     }
 
@@ -264,7 +274,7 @@ impl Kind {
     /// (`Party`): its stand-in is its title line only. It never repeats the title.
     pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party | Self::Run | Self::Lookup => None,
+            Self::Party | Self::Encounters | Self::Run | Self::Lookup => None,
             Self::Section(section) => Some(section.summary()),
             Self::Entries(pins) => Some(match pins.len() {
                 0 => "No entries".to_owned(),
@@ -290,6 +300,7 @@ impl Kind {
     pub fn read(mut tile: Map<String, Value>) -> (Self, Map<String, Value>) {
         let known = match tile.get("kind").and_then(Value::as_str) {
             Some("party") => Self::Party,
+            Some("encounters") => Self::Encounters,
             Some("run") => Self::Run,
             Some("lookup") => Self::Lookup,
             Some("entries") => match Pins::read(tile.get("pins")) {
@@ -330,6 +341,7 @@ impl Kind {
         let word = |word: &str| Map::from_iter([("kind".to_owned(), Value::from(word))]);
         match self {
             Self::Party => word("party"),
+            Self::Encounters => word("encounters"),
             Self::Run => word("run"),
             Self::Section(section) => section.fields(),
             Self::Lookup => word("lookup"),

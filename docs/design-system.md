@@ -244,7 +244,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.on_click(f)` | One primary in a view. `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).disabled(bool).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. `disabled` draws it at the disabled opacity and ignores its press |
-| Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there |
+| Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row) |
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor (one `Scan` control high). Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a menu at a character (the note's `/` menu) |
@@ -4033,12 +4033,38 @@ Each kind has a least span, below which a resize stops, and a default span for a
 ### Encounter tile
 
 - It lists the session plan's fights and groups that are still to come, in the plan's order, as two-line
-  rows: the name, then the plan row's second line.
-- A fight's row has `Start fight`, or `Continue fight` for the fight that is last in the order of play.
-  Both open the Run page, as the plan's own actions do. A group's row has `Add to fight` while a run is
-  open: it adds the group to the run, stays here, and leaves `Added “Wolf pack” to the fight.` with `Undo`
-  in the tile's footer.
-- Up and Down move between rows, and Enter is the row's action. The name is a link to the encounter.
+  rows: the name, then the plan row's second line. A group's second line starts with `Group ·`, on the tile
+  and on the Sessions plan alike (one function makes it). A fight that may still go on does not say `Ended`
+  on either: its line reads like `Party won · Round 3`.
+- A fight's row has `Start fight`, `Resume` for its paused run, or `Open the fight` while its run is open;
+  the fight played last that may still go on has a row of its own with `Continue fight`. Each is the plan's
+  own action and opens the Run page. While the plan cannot start a fight, these words are in the disabled
+  colour with no play icon, and hover gives the plan's reason; Enter or a press on such a row puts the
+  reason in this tile's footer, and the next action clears it. `Open the fight` stays. A group's row has
+  `Add to fight` while a run is open: it adds the group to the run, stays here, and leaves `Added “Wolf
+  pack” to the fight.` with `Undo` in the tile's footer. That Undo first checks the run's file: when it
+  holds the add's own save, the bytes from before the add go back, and only then does the group go out;
+  when it holds anything else, Undo changes nothing and says why in the footer. A later save of the run
+  (a later step, a revised Prep, `Save as a new run`) ends the add's line and its Undo.
+- A refusal goes to the footer of the tile the DM pressed, and to no other tile and never to the page's
+  footer. It ends at the next action in any encounter tile, a change of grid, the move into Arrange and
+  a campaign switch.
+- Every action of the tile, its name links too, shows its target or says why not where the DM looks: an
+  encounter's name opens it in Lookup; a group's name shows the Sessions page with that group's editor
+  open, as the plan's own link does.
+- The chosen row's action is in the text colour; other rows' actions are muted. When the tile is narrow,
+  an action gives way first: its icon only, with its words in hover and in its accessible name. A name
+  that does not fit is cut with `…` and keeps a least width.
+- Up and Down move between rows, and Enter is the row's action. The name is a link to the encounter or
+  group. The row with the keyboard is its plan line's, not a place in the list: when a change from outside
+  adds or removes lines before it, the keyboard stays on its line; when its line goes, or its line can no
+  longer be told apart from another of one name, the keyboard goes back to the tile. The link keeps the
+  keyboard by its line in the same way, and when its name stops being a link (its line now names two
+  files), the tile takes the keyboard. The rows contract owns all of this (Tiles, `tile::rows`).
+- A plan line that names two files (two encounters or groups of one name, an encounter and a group of one
+  name, or two encounter files with one id, as a sync conflict leaves them) shows a warning mark, the name without a link and `2 files match:`
+  with their paths (whole in hover), and has no action. The Sessions plan shows the same line in the same
+  state.
 - With nothing to come: `Nothing left in the plan`.
 
 ### Run tile

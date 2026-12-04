@@ -32,6 +32,8 @@ use crate::sessions::page::{Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use theme::{L, M, S, Type, colors};
+// The DM screen's encounter tile reads the plan as the plan does and acts through its acts.
+pub(crate) use plan::act as plan_act;
 
 /// The list's default width and the widths the DM can drag it to (`LIST_WIDTH`, `LIST_WIDTHS`).
 const LIST_WIDTH: Pixels = px(216.0);
@@ -124,7 +126,7 @@ pub(super) fn page_width(root: &SplatRoot, window: &Window) -> Pixels {
 /// (`sessions::page::Plan`). `None` without a campaign. A frame calls it from each part that
 /// reads the plan, so the inputs are cheap to make: the saved runs are copied only when their
 /// list or the open run changes.
-pub(super) fn with_plan<R>(
+pub(crate) fn with_plan<R>(
     root: &mut SplatRoot,
     act: impl FnOnce(&mut Sessions, &ProcessingSettings, &mut Book, &Plan<'_>) -> R,
 ) -> Option<R> {

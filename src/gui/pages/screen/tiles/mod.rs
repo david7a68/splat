@@ -7,6 +7,7 @@ use crate::gui::SplatRoot;
 use crate::screen::{Kind, Tile, TileKey};
 use gpui::{Context, Window};
 
+mod encounters;
 pub(super) mod entries;
 pub(super) mod lookup;
 mod party;
@@ -21,12 +22,15 @@ pub(crate) use section::{Offered, session_editor};
 pub(super) use section::{save_key, take_keyboard};
 
 #[cfg(test)]
+pub(crate) use encounters::{NAME_LEAST, NOTHING_LEFT};
+#[cfg(test)]
 pub(crate) use party::PARTY_WORK;
 
 /// What each kind keeps from frame to frame, in its tile's window state (`TileState`).
 #[derive(Default)]
 pub(crate) struct Kept {
     pub(crate) party: party::Kept,
+    pub(crate) encounters: encounters::Kept,
     pub(crate) section: section::Kept,
     /// The entry tile's tabs' scroll, its Reader's scroll place and its `+` search.
     pub(crate) entries: entries::Kept,
@@ -38,6 +42,7 @@ impl Kept {
     pub(crate) fn end_play(&mut self) {
         let Self {
             party: _,
+            encounters: _,
             section: _,
             entries,
         } = self;
@@ -57,7 +62,12 @@ impl Draft {
     pub(super) fn of(kind: &Kind) -> Option<Self> {
         match kind {
             Kind::Section(section) => Some(Self::Section(section::Settings::of(section))),
-            Kind::Party | Kind::Run | Kind::Lookup | Kind::Entries(_) | Kind::Unknown(_) => None,
+            Kind::Party
+            | Kind::Encounters
+            | Kind::Run
+            | Kind::Lookup
+            | Kind::Entries(_)
+            | Kind::Unknown(_) => None,
         }
     }
 
@@ -85,19 +95,20 @@ pub(super) fn settings_form(
 }
 
 /// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
-/// of the owner's store, or its typed answer). The kinds built so far have none: a section
-/// tile's stops are its body, and its note's draft answers in the note.
+/// of the owner's store, or its typed answer). A section tile has none: its stops are its body,
+/// and its note's draft answers in the note.
 pub(super) fn footer<'f>(
-    _root: &SplatRoot,
+    root: &SplatRoot,
     _key: &crate::screen::TileKey,
     tile: &Tile,
-    _frame: &'f crate::design::outcome::PaneFrame,
-    _lines: &mut super::tile::TileMessages<'f>,
+    frame: &'f crate::design::outcome::PaneFrame,
+    lines: &mut super::tile::TileMessages<'f>,
 ) {
     match &tile.kind {
+        Kind::Encounters => encounters::footer(root, frame, lines),
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
-            test_rows::footer(&_key.tile().0, _frame, _lines);
+            test_rows::footer(&_key.tile().0, frame, lines);
         }
         // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
         Kind::Party
@@ -111,16 +122,17 @@ pub(super) fn footer<'f>(
 
 /// A press of a footer line the kind's owner issued: back to that owner, by its ticket.
 pub(super) fn press(
-    _root: &mut SplatRoot,
-    _key: &crate::screen::TileKey,
+    root: &mut SplatRoot,
+    key: &crate::screen::TileKey,
     tile: &Tile,
-    _press: crate::design::outcome::Press<super::tile::TileAct>,
+    press: crate::design::outcome::Press<super::tile::TileAct>,
     _cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
+        Kind::Encounters => encounters::press(root, key, press),
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
-            test_rows::footer_press(_press);
+            test_rows::footer_press(press);
         }
         // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
         Kind::Party
@@ -142,6 +154,7 @@ pub(super) fn view(
 ) -> View {
     match &tile.kind {
         Kind::Party => party::view(root, room, window, cx),
+        Kind::Encounters => encounters::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
         Kind::Section(section) => section::view(root, tile, section, room, window, cx),
         Kind::Lookup => lookup::view(root, room, window, cx),
@@ -173,7 +186,12 @@ pub(super) fn take_escape(
 ) -> bool {
     match &tile.kind {
         Kind::Entries(_) => entries::take_escape(root, held, window, cx),
-        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Lookup | Kind::Unknown(_) => false,
+        Kind::Party
+        | Kind::Encounters
+        | Kind::Run
+        | Kind::Section(_)
+        | Kind::Lookup
+        | Kind::Unknown(_) => false,
     }
 }
 
@@ -195,6 +213,6 @@ pub(super) fn key(
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
         Kind::Entries(_) => entries::key(root, held, key, cx),
         // Lookup's own controls take their keys.
-        Kind::Party | Kind::Lookup | Kind::Unknown(_) => false,
+        Kind::Party | Kind::Encounters | Kind::Lookup | Kind::Unknown(_) => false,
     }
 }

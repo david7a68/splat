@@ -48,7 +48,7 @@ fn free_in(cells: &std::collections::HashMap<(u16, u32), usize>, place: Place) -
 /// leaves the 12 columns, and no grid holds two Lookup tiles.
 #[test]
 fn a_grid_never_holds_two_tiles_on_one_cell() {
-    let kinds = [Kind::Party, Kind::Run, Kind::Lookup];
+    let kinds = [Kind::Party, Kind::Encounters, Kind::Run, Kind::Lookup];
     for seed in 1..=40_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut grid = Grid::new(GridId("g".into()), "Grid");
@@ -205,13 +205,7 @@ fn a_place_stays_inside_the_columns() {
     // A resize stops at the tile in its way: the party (4 by 3 at 0, 0) drawn out to the right
     // and down past the fight (3 by 2 at 4, 0) takes the free span short of it with the most
     // cells; it never goes under the least, past the columns, or onto another tile.
-    // The built-in grid less its section and Lookup tiles, so the fight has the columns to its
-    // right and the party the rows under it.
-    let mut grid = built_in().grids()[0].clone();
-    for id in ["what-happened", "lookup"] {
-        grid.apply(Change::Remove(TileId(id.into())))
-            .expect("a built-in tile");
-    }
+    let grid = two_tiles().grids()[0].clone();
     let party = TileId("party".into());
     assert_eq!(
         grid.reach(&party, 8, 5),
@@ -752,8 +746,8 @@ fn the_built_in_screen() {
         tiles,
         [
             ("party", 0, 0),
-            ("fight", 4, 0),
-            ("what-happened", 7, 0),
+            ("fights-and-groups", 4, 0),
+            ("what-happened", 8, 0),
             ("lookup", 0, 3)
         ],
         "the built-in kinds at their first free places"
@@ -761,6 +755,31 @@ fn the_built_in_screen() {
     for tile in grid.tiles() {
         assert_eq!(tile.place.span(), tile.kind.spec().default);
     }
+    // The design's list (`docs/design-system.md`, The file), made from the built-in kinds in
+    // their order: a kind added to or taken from the built-in screen, or a change of the
+    // design's list alone, fails here.
+    let named: Vec<&str> = grid
+        .reading_order()
+        .into_iter()
+        .map(|tile| match &tile.kind {
+            Kind::Party => "a party tile",
+            Kind::Encounters => "an encounter tile",
+            Kind::Section(section)
+                if *section == Section::this_session(crate::sessions::WHAT_HAPPENED) =>
+            {
+                "a section tile on this session's `What happened`"
+            }
+            Kind::Lookup => "the Lookup tile",
+            other => panic!("a built-in kind the design does not list: {other:?}"),
+        })
+        .collect();
+    let (last, first) = named.split_last().expect("built-in tiles");
+    let list = format!("{}, and {last}", first.join(", "));
+    let design = include_str!("../../docs/design-system.md").replace("\n  ", " ");
+    assert!(
+        design.contains(&format!("one grid, `Table`, with {list}.")),
+        "the design lists the built-in screen as: {list}"
+    );
 }
 
 /// The row height: 72 px by default, 48 to 120 px in steps of 4; the grid shown is the one kept
@@ -796,7 +815,7 @@ fn settings_come_from_one_place() {
 /// the full width and its own height, in reading order.
 #[test]
 fn tiles_lay_out_on_the_columns_or_stacked() {
-    let screen = built_in();
+    let screen = three_tiles();
     let grid = &screen.grids()[0];
     // 12 columns of 50 and 11 gaps of 16.
     let width = 12.0 * 50.0 + 11.0 * 16.0;
@@ -819,8 +838,8 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
     );
     let fight = laid.iter().find(|(id, _)| id.0 == "fight").unwrap().1;
     assert_eq!(fight.x, 4.0 * 66.0);
-    // The grid is as tall as its lowest tile: the Lookup tile, 8 rows from row 3.
-    assert_eq!(height, 11.0 * 72.0 + 10.0 * 16.0);
+    // The grid is as tall as its tallest tile: the section tile, 5 rows.
+    assert_eq!(height, 5.0 * 72.0 + 4.0 * 16.0);
     let (stacked, height) = lay(tiles(), 400.0, 72.0, 16.0, true);
     assert_eq!(
         stacked[0].1.width, 400.0,
@@ -832,10 +851,9 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
         .find(|(id, _)| id.0 == "what-happened")
         .unwrap()
         .1;
-    let lookup = laid.iter().find(|(id, _)| id.0 == "lookup").unwrap().1;
     assert_eq!(
         height,
-        party.height + 16.0 + fight.height + 16.0 + section.height + 16.0 + lookup.height
+        party.height + 16.0 + fight.height + 16.0 + section.height
     );
     // The cells the page draws are not places: a cell under the last row a place may start on
     // is still a cell, and the index of taken cells answers for it.
@@ -1075,6 +1093,32 @@ fn pins_keep_their_order_and_the_tab_shown() {
 }
 
 /// A DM screen following a campaign root of its own.
+/// The party (4 by 3 at 0, 0) and the fight (3 by 2 at 4, 0): a fixed grid for the layout's
+/// rules, apart from what the built-in DM screen holds.
+fn two_tiles() -> Screen {
+    read(
+        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+] } ] }"#,
+    )
+    .expect("the two tiles")
+}
+
+/// The party, the fight beside it and a section tile at the fight's right, 5 rows tall: a
+/// fixed grid, so a new built-in kind does not move these tests' tiles.
+fn three_tiles() -> Screen {
+    read(
+        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" },
+  { "id": "what-happened", "col": 7, "row": 0, "cols": 4, "rows": 5, "kind": "section",
+    "heading": "What happened" }
+] } ] }"#,
+    )
+    .expect("the three tiles")
+}
+
 fn following() -> (tempfile::TempDir, DmScreen) {
     let dir = tempfile::tempdir().expect("a folder");
     let mut screen = DmScreen::default();
@@ -1169,15 +1213,19 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     assert_eq!(disk(), None, "the built-in DM screen writes no file");
     let mut tickets = Vec::new();
     let mut befores = Vec::new();
-    // A: remove the fight. B: move the party. C: add a grid.
+    // A: remove the encounter tile. B: move the party. C: add a grid.
     for step in 0..3 {
         befores.push(disk());
         let made = match step {
-            0 => act(&mut screen, |s| tile_key(s, "fight"), OnTile::Remove),
+            0 => act(
+                &mut screen,
+                |s| tile_key(s, "fights-and-groups"),
+                OnTile::Remove,
+            ),
             1 => act(
                 &mut screen,
                 |s| tile_key(s, "party"),
-                // Two columns right, where the fight was (the Lookup tile is under the party).
+                // Two columns right, where the encounter tile was (the Lookup tile is under the party).
                 OnTile::Move { col: 2, row: 0 },
             ),
             _ => act(
@@ -1252,7 +1300,12 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     );
     // The first act's Undo takes the file away again.
     let (dir2, mut fresh) = following();
-    act(&mut fresh, |s| tile_key(s, "fight"), OnTile::Remove).unwrap();
+    act(
+        &mut fresh,
+        |s| tile_key(s, "fights-and-groups"),
+        OnTile::Remove,
+    )
+    .unwrap();
     let file = dir2.path().join(FILE);
     assert!(file.exists());
     let ticket = footer_of(&fresh, &Footer::Page).1.unwrap();
@@ -1567,13 +1620,13 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
 fn a_settings_draft_writes_only_over_what_it_saw() {
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
-    let fight = tile_key(&screen, "fight");
+    let fight = tile_key(&screen, "fights-and-groups");
     let mut draft = screen
         .pending(fight.clone(), |_| Some(()))
         .expect("a draft");
     // Unchanged: the same settings write nothing and the draft is done.
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Run)),
+        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
         Ok(Committed::Unchanged)
     );
     assert!(!path.exists(), "the same settings write nothing");
@@ -1585,7 +1638,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         &path,
         br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
           { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run", "later": 1 }
+          { "id": "fights-and-groups", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "encounters", "later": 1 }
         ] } ] }"#,
     )
     .unwrap();
@@ -1597,7 +1650,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     );
     let held = fs::read(&path).unwrap();
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Run)),
+        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
         Err(Reason::Changed),
         "a draft over a change it did not see is refused, and says so"
     );
@@ -1606,7 +1659,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     assert!(draft.target_here());
     assert!(
         screen
-            .commit_pending(&mut draft, OnTile::Settings(Kind::Run))
+            .commit_pending(&mut draft, OnTile::Settings(Kind::Encounters))
             .is_ok()
     );
     // Settings of another kind are refused; a tile that is gone ends the draft's hold.
@@ -1629,7 +1682,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         &crate::state_context::StateContext::new(),
     );
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Run)),
+        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
         Err(Reason::Gone)
     );
     assert!(!draft.target_here(), "only Discard is left");

@@ -627,19 +627,24 @@ pub enum ContinueFault {
     LaterPlay,
 }
 
-/// Only the last fight played may continue. A later long rest counts even if it restored no HP.
+/// The run of the fight played last, by the order of play, or `None` when a long rest came
+/// after it (even one that restored no HP) or nothing was played: the one run that may continue.
+pub fn last_play(events: &[Event]) -> Option<Uuid> {
+    events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| event.run.is_some() || event.kind == Kind::LongRest)
+        .max_by_key(|(at, event)| (event.played_order, *at))
+        .and_then(|(_, event)| event.run)
+}
+
+/// Only the last fight played may continue (`last_play`).
 pub fn can_continue(events: Option<&[Event]>, run: Uuid) -> Result<(), ContinueFault> {
     let events = events.ok_or(ContinueFault::Unreadable)?;
     if !events.iter().any(|event| event.run == Some(run)) {
         return Err(ContinueFault::MissingEvent);
     }
-    let last = events
-        .iter()
-        .enumerate()
-        .filter(|(_, event)| event.run.is_some() || event.kind == Kind::LongRest)
-        .max_by_key(|(at, event)| (event.played_order, *at))
-        .and_then(|(_, event)| event.run);
-    if last == Some(run) {
+    if last_play(events) == Some(run) {
         Ok(())
     } else {
         Err(ContinueFault::LaterPlay)
