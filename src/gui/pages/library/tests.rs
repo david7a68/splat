@@ -3428,12 +3428,12 @@ fn package_folder_copied() {
 fn package_to_table() {
     let mut shell = Shell::new("package-to-table", Seed::Campaign);
     shell.click("id:nav-Encounters");
+    shell.click("New encounter");
+    assert!(shell.read(|root| root.app.encounters.editor_open()));
     // #989: from here on each read of the campaign waits until a wait of the test's harness lets
     // it go, as a read does on a loaded computer. Each Library save below starts one; the
     // editor's Start fight waits while one is in flight, so `settle` must carry it to its end.
     shell.update(|root, _, _| root.app.encounters.gate_reads = true);
-    shell.click("New encounter");
-    assert!(shell.read(|root| root.app.encounters.editor_open()));
     library(&mut shell);
     shell.click("Packages");
     shell.click("Manage packages…");
