@@ -3962,7 +3962,8 @@ fn a_heading_added_on_disk_does_not_jump() {
 }
 
 /// A second file with the spell's id and the heading opens at its top: the request ended with
-/// the first file's complete frame.
+/// the first file's complete frame. A link in the copy to a heading of its own goes to the
+/// heading in the copy, though the index knows the spell by their id.
 fn a_second_copy_with_the_heading_does_not_jump() {
     let mut shell = Shell::new("library-navigation", Seed::Campaign);
     let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
@@ -3992,7 +3993,9 @@ fn a_second_copy_with_the_heading_does_not_jump() {
     .unwrap();
     std::fs::write(
         second,
-        format!("{renamed}\n\n{fill}### Lantern ford\n\n{fill}"),
+        format!(
+            "{renamed}\n\n[[#Lantern ford|Down to the ford]]\n\n{fill}### Lantern ford\n\n{fill}"
+        ),
     )
     .unwrap();
     reload(&mut shell);
@@ -4003,6 +4006,18 @@ fn a_second_copy_with_the_heading_does_not_jump() {
     assert!(
         end > px(-500.),
         "selecting a second file with the same id must not scroll to the first file's missing heading"
+    );
+    let at = crate::gui::kit::probe::find_all("Down to the ford")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .unwrap();
+    shell.click_at(at.center());
+    shell.settle();
+    let down = shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    assert_eq!(
+        (open_name(&mut shell).as_deref(), down < px(-500.)),
+        (Some("Ashfall Copy"), true),
+        "a link to a heading of the copy stays in the copy and goes to the heading: {down:?}"
     );
 }
 

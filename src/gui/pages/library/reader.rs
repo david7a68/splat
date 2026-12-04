@@ -576,6 +576,20 @@ fn follow_note(
     let link_index = index.clone();
     let from = view.entry().map(|entry| entry.id);
     cx.listener(move |root, note: &str, _, cx| {
+        // A link to a heading of this note stays in the file on screen: a sync copy of it has
+        // its id, and the index may know the copy by it.
+        if let Some(heading) = crate::lookup::own_heading(note)
+            && let Some(reading) = root.app.library.reading()
+        {
+            let id = reading.id();
+            let column = root.pages.library.reader_scroll.clone();
+            root.pages
+                .library
+                .asked
+                .ask(reading, id, Some(heading), &column);
+            cx.notify();
+            return;
+        }
         let target = match link_index
             .as_ref()
             .map(|index| index.resolve_link(note, from))

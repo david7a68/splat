@@ -190,6 +190,28 @@ enum Source {
     Heading(Uuid, String),
 }
 
+/// A link's target as its note name and its heading part (after `#`), each trimmed.
+fn link_parts(target: &str) -> (&str, Option<&str>) {
+    target
+        .split_once('#')
+        .map_or((target.trim(), None), |(name, heading)| {
+            (name.trim(), Some(heading.trim()))
+        })
+}
+
+/// A link to a heading of the note it is in (`[[#Ford]]`): the heading, as `resolve_link`
+/// reads it. The note on screen is the file it is in, also when a sync copy of it (another
+/// file with its id) is in the index.
+pub fn own_heading(target: &str) -> Option<String> {
+    let target = target.split('|').next().unwrap_or(target);
+    match link_parts(target) {
+        ("", Some(heading)) if !heading.starts_with('^') => {
+            Some(heading.rsplit('#').next().unwrap_or(heading).to_owned())
+        }
+        _ => None,
+    }
+}
+
 /// The World page's group for every dated entry.
 pub const HISTORY: &str = "History";
 
@@ -1364,11 +1386,7 @@ impl ContentIndex {
     /// this campaign can use are name targets. Explicit reference keys still work.
     pub fn resolve_link(&self, target: &str, from: Option<Uuid>) -> Go {
         let target = target.split('|').next().unwrap_or(target);
-        let (name, heading) = target
-            .split_once('#')
-            .map_or((target.trim(), None), |(name, heading)| {
-                (name.trim(), Some(heading.trim()))
-            });
+        let (name, heading) = link_parts(target);
         if name.eq_ignore_ascii_case("timeline")
             && let Some(id) = heading.and_then(|h| h.strip_prefix('^'))
         {
