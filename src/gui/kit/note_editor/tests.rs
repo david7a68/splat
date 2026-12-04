@@ -7209,6 +7209,25 @@ fn a_composition_ends_where_it_is_before_a_move() {
         shell.type_text("x");
         assert_eq!(*pair.note_words.borrow(), "Biかxrch grove");
     }
+    // Ctrl+V during a composition: the note ends it in its key (its report comes later, and is
+    // that end), then the text area pastes. Each report is taken with its own words, so the
+    // end is taken once and the paste lands after the composed letter.
+    {
+        let pair = show(&mut shell, "ab");
+        pair.reset(&mut shell, Which::Note, "ab", 1..1, false);
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            note.compose("か", window, cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("X".to_owned()));
+        });
+        shell.press("ctrl-v");
+        assert_eq!(
+            *pair.note_words.borrow(),
+            "aかXb",
+            "a paste during a composition: the composed letter, then the pasted one"
+        );
+        pair.consistent(&mut shell, "a paste during a composition");
+    }
     // T2: Tab during a composition: the blur is the DM's move, so the marked letters stay in the words.
     {
         let pair = show(&mut shell, "Moss");

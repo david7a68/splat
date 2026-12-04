@@ -471,6 +471,33 @@ impl Painted {
     }
 }
 
+/// The one order of a move of the DM's (`NoteState::dm`), alone in its module: only it makes a
+/// `Sent`, so no move reaches `Note::dm` another way.
+mod order {
+    use super::{Context, NoteModel, NoteState, Window};
+
+    /// The draft took what ended before a move of the DM's: made only by `NoteState::dm`, and
+    /// asked for by `Note::dm`.
+    pub(super) struct Sent(());
+
+    impl NoteState {
+        /// A move of the DM's, in the one order every move takes: a composition ends where it is and
+        /// the model takes the text area (`Note::end`); those edits go to the draft, and the model
+        /// takes its answer (`flush`: a carried edit, a sync that came meanwhile); then the move
+        /// acts, on the words the draft holds (`Note::dm`). Only from the window's input.
+        pub(super) fn dm<R>(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+            act: impl FnOnce(&mut NoteModel, &mut Window, &mut Context<Self>) -> R,
+        ) -> R {
+            self.note.end(window, cx);
+            self.flush(window, cx);
+            self.note.dm(Sent(()), window, cx, act)
+        }
+    }
+}
+
 pub(super) enum Input<'a> {
     /// A key of the note's key table.
     Key(Key),
@@ -703,7 +730,7 @@ impl NoteState {
                 } else {
                     // The text area's own menu: after the DM's move ended a composition and
                     // took its words.
-                    self.note.dm(window, cx, |_, _, _| ());
+                    self.dm(window, cx, |_, _, _| ());
                     false
                 }
             }
@@ -730,13 +757,13 @@ impl NoteState {
             Input::Blur => {
                 // The keyboard went elsewhere (Tab, a press on another control): a composition
                 // ends where it is, in the note's words.
-                self.note.dm(window, cx, |_, _, _| ());
+                self.dm(window, cx, |_, _, _| ());
                 self.press.update(cx, LinkPress::drop);
                 self.pointer(Step::Blur, window, cx);
                 false
             }
             Input::Leave => {
-                self.note.dm(window, cx, |_, _, _| ());
+                self.dm(window, cx, |_, _, _| ());
                 self.press.update(cx, LinkPress::drop);
                 self.pointer(Step::Leave, window, cx);
                 false
@@ -1045,7 +1072,7 @@ impl NoteState {
 
     /// Open at byte 0 when at rest, and give the text area the keyboard.
     fn open_with_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.note.dm(window, cx, |model, _, _| model.open());
+        self.dm(window, cx, |model, _, _| model.open());
         self.keyboard_to_note(window, cx);
     }
 
@@ -1401,7 +1428,7 @@ impl NoteState {
             Press::Control => {}
             // The DM's move ends a composition (the pressed byte is carried across it); the
             // selection stays until the release.
-            Press::At | Press::End => self.note.dm(window, cx, |_, _, _| ()),
+            Press::At | Press::End => self.dm(window, cx, |_, _, _| ()),
         }
         let Some((grip, at)) = press_grip(self.note.read(), pressed, (clicks, shift)) else {
             return Pointer::Idle;
@@ -1449,7 +1476,7 @@ impl NoteState {
             Press::Control => return Pointer::Released { record },
             Press::At | Press::End => {}
         }
-        let placed = self.note.dm(window, cx, |model, _, _| {
+        let placed = self.dm(window, cx, |model, _, _| {
             let selection = model.read(&grip)?.selection;
             let at = model.carry(&at)?;
             model.set_selection(selection);
@@ -1636,7 +1663,7 @@ impl NoteState {
         if !self.note.read().holding() {
             return false;
         }
-        self.note.dm(window, cx, |_, _, _| ());
+        self.dm(window, cx, |_, _, _| ());
         true
     }
 
@@ -1760,7 +1787,7 @@ impl NoteState {
     fn task(&mut self, at: Stamped<NoteByte>, window: &mut Window, cx: &mut Context<Self>) {
         // The drawn words are the ones `Controls::task` found the box in, in the state the DM
         // saw: the box flips, at its byte carried into the words now.
-        let edit = self.note.dm(window, cx, |model, _, _| {
+        let edit = self.dm(window, cx, |model, _, _| {
             model.toggle_task(model.carry(&at)?)
         });
         if let Some(edit) = edit {
@@ -1782,11 +1809,11 @@ impl NoteState {
                 true
             }
             Key::Native => {
-                self.note.dm(window, cx, |_, _, _| ());
+                self.dm(window, cx, |_, _, _| ());
                 false
             }
             Key::Edge(edge) => {
-                self.note.dm(window, cx, |model, _, _| {
+                self.dm(window, cx, |model, _, _| {
                     if at_edge(model, edge) {
                         match edge.reach {
                             Reach::Words => model.widen_to_words(edge.toward),
@@ -1799,8 +1826,7 @@ impl NoteState {
             Key::Vertical(toward, shift) => self.vertical(toward, shift, window, cx),
             Key::Step(back) => {
                 // The text area's change first, then the draft's one typing history.
-                self.note.dm(window, cx, |_, _, _| ());
-                self.flush(window, cx);
+                self.dm(window, cx, |_, _, _| ());
                 let now = self.on_step.clone().and_then(|step| step(back, window, cx));
                 if let Some(now) = now {
                     // This view asked: it shows the step's selection (`history::path`).
@@ -1810,7 +1836,7 @@ impl NoteState {
                 true
             }
             Key::Whole(to) => {
-                self.note.dm(window, cx, |model, _, _| {
+                self.dm(window, cx, |model, _, _| {
                     let len = model.source().len();
                     let anchor = model
                         .selection()
@@ -1833,15 +1859,13 @@ impl NoteState {
                 true
             }
             Key::Page(toward) => {
-                self.note.dm(window, cx, |_, _, _| ());
+                self.dm(window, cx, |_, _, _| ());
                 self.page(toward, cx);
                 true
             }
             Key::Swallow => true,
             Key::Markdown(key) => {
-                let edit = self
-                    .note
-                    .dm(window, cx, |model, _, _| model.markdown_key(key));
+                let edit = self.dm(window, cx, |model, _, _| model.markdown_key(key));
                 match edit {
                     Some(edit) => {
                         self.note.edited(edit);
@@ -1858,7 +1882,7 @@ impl NoteState {
     /// Ctrl+Enter: with the caret inside a link's source, follow it (as Ctrl+click does); else
     /// nothing, and no line is added. The link resolves against the whole note.
     fn follow_link_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.note.dm(window, cx, |model, _, _| {
+        let target = self.dm(window, cx, |model, _, _| {
             let head = model.selection()?.head.get();
             super::super::markdown_source::link_at(model.source(), head)
         });
@@ -1887,7 +1911,7 @@ impl NoteState {
         let input = self.note.input().clone();
         let (probe, painted, goal, inputs) =
             (self.probe.clone(), self.painted, self.goal, self.inputs);
-        let moved = self.note.dm(window, cx, |model, _, cx| {
+        let moved = self.dm(window, cx, |model, _, cx| {
             let (Some(selection), Some(seat), Some(view)) =
                 (model.selection(), model.seat(), model.view())
             else {

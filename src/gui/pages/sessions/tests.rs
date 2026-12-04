@@ -4799,6 +4799,26 @@ fn a_composition_lands_in_its_sentence_after_an_outside_change() {
             "{title}: the composed letters landed in their sentence"
         );
     }
+    // A move that ends the composition acts after the draft took it: Ctrl+Home goes to the start
+    // of the newer words, and the composed letter stays in its sentence.
+    new_session(&mut shell, "Heron");
+    load_note(&mut shell, original);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.focus(window, cx);
+        note.select(at + 4..at + 4, window, cx);
+        note.compose("か", window, cx);
+    });
+    let incoming = format!("North.\n{original}");
+    load_note(&mut shell, &incoming);
+    shell.press("ctrl-home");
+    shell.type_text("X");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        format!("X{}", incoming.replace("kite landed", "kiteか landed")),
+        "Heron: the move acted on the newer words, after the composed letter landed"
+    );
 }
 
 /// The session note in the note editor: Write puts the caret under `What happened`; a walk with

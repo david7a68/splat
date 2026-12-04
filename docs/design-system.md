@@ -3029,12 +3029,19 @@ moves the blocks below it.
   the note handles is one row of its key table, and each acts as the DM's move: an input method's
   composition ends first, its text kept where it was typed, and the model takes the text area's words.
   The DM's edit is what the text area's input reported, the bytes it replaced and the words in their place
-  (a letter typed over a selection is a replacement, not a deletion), never a comparison of the words
-  before and after. While the input method holds marked text the editor follows no outside change: the
-  composition ends as the DM's edit of the bytes it began over, and the draft carries that edit into the
-  newer words line by line. A write of the app's into the editor (a placed caret, a reset) ends a
-  composition first, as a move of the DM's does: its letters are kept. Where its place is not certain the synced words stay, and the composed letters
-  land at the nearest certain place, with the caret after them.
+  (a letter typed over a selection is a replacement, not a deletion; a paste of the selected word over
+  itself is still an edit, and goes to the draft), never a comparison of the words before and after. Each
+  report is taken with the words it came with, never with the text area's words at a later moment (a key
+  may change them before the report arrives). While the input method holds marked text the editor follows
+  no outside change: the composition ends as the DM's edit of the bytes it began over, and the draft
+  carries that edit into the newer words line by line (a comparison of lines with a step limit; past it,
+  the lines between the same first and last lines are one change). Whether a composition is open is the
+  text area's marked text (`NoteHandle::composing`, which the DM screen's tiles and Sessions read). Every
+  move of the DM's takes one order (`NoteState::dm`): a composition ends where it is, those letters go to
+  the draft and the editor takes the draft's answer, and only then the move acts, on those words. A write
+  of the app's into the editor (a placed caret, a reset) ends a composition first too: its letters are
+  kept. Where its place is not certain the synced words stay, and the composed letters land at the nearest
+  certain place, with the caret after them.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
 - Markdown keys, in the session note and in a template alike: each rule is one function of the words
   and the selection (`markdown_keys`), and both editors call it. The one claim: **a Markdown key
