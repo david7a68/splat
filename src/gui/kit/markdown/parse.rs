@@ -162,20 +162,41 @@ impl Control {
     }
 }
 
-/// The controls one preparation made, by their source bytes: the one maker of `Control`.
+/// The controls one preparation made, by their source bytes, and where each one's own source
+/// ends: the one maker of `Control`.
 #[derive(Default)]
-struct Controls(std::collections::HashSet<SourceByte>);
+struct Controls(std::collections::HashMap<SourceByte, SourceByte>);
 
 impl Controls {
-    /// The control that starts at byte `at` of the parsed words, or none when `map` does not
-    /// place the byte or another control holds it: those words are then not a control. Words
-    /// that the preparation rewrites into more than one control are a fault of the rewrite
-    /// (`world::with_links` gives its messages as plain words).
-    fn at(&mut self, map: &Map, at: usize) -> Option<Control> {
-        let byte = map.at(ShownByte(at), false)?;
-        let new = self.0.insert(byte);
+    /// The control whose own words are the bytes `at` of the parsed words, or none when `map`
+    /// does not place its start or another control starts there: those words are then not a
+    /// control. Words that the preparation rewrites into more than one control are a fault of
+    /// the rewrite (`world::with_links` gives its messages as plain words).
+    fn at(&mut self, map: &Map, at: Range<usize>) -> Option<Control> {
+        let byte = map.at(ShownByte(at.start), false)?;
+        let end = map
+            .at(ShownByte(at.end), true)
+            .filter(|end| end.0 >= byte.0)
+            .unwrap_or(byte);
+        let new = !self.0.contains_key(&byte);
         debug_assert!(new, "two controls start at source byte {}", byte.0);
-        new.then_some(Control(byte))
+        new.then(|| {
+            self.0.insert(byte, end);
+            Control(byte)
+        })
+    }
+}
+
+/// Where each control of one preparation starts and ends in the source: what a change of the
+/// words must leave whole for the control to stay the same one (`controls::Controls::carry`).
+#[derive(Default)]
+pub(super) struct Spans(std::collections::HashMap<SourceByte, SourceByte>);
+
+impl Spans {
+    /// The source bytes of `control`'s own words.
+    pub fn span(&self, control: Control) -> Range<usize> {
+        let start = control.source().0;
+        start..self.0.get(&control.source()).map_or(start, |end| end.0)
     }
 }
 
@@ -572,6 +593,8 @@ pub(super) struct PreparedBlocks {
     pub source: Option<Vec<Option<BlockSource>>>,
     /// The blocks by segment: what the document draws, one element each.
     pub rows: Vec<Row>,
+    /// Where the controls' own words are in the source.
+    pub spans: Spans,
 }
 
 /// The blocks as the parse makes them, before they are put in rows.
@@ -589,6 +612,7 @@ impl Parsed {
             blocks: self.blocks,
             source: self.source,
             rows,
+            spans: Spans::default(),
         }
     }
 }
@@ -608,8 +632,8 @@ struct Blocks {
 }
 
 impl Blocks {
-    /// The control that starts at byte `at` of the parsed words (`Controls::at`).
-    fn control(&mut self, at: usize) -> Option<Control> {
+    /// The control whose own words are the bytes `at` of the parsed words (`Controls::at`).
+    fn control(&mut self, at: Range<usize>) -> Option<Control> {
         self.controls.at(&self.anchors, at)
     }
 
@@ -888,7 +912,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 let local = (inputs.art)(&dest_url)
                     .or_else(|| dest_url.strip_prefix(FILE_LINK).map(Into::into));
                 if let Some(path) = local
-                    && let Some(control) = blocks.control(range.start)
+                    && let Some(control) = blocks.control(range.clone())
                 {
                     figures.push(Figure { path, control });
                     in_figure = true;
@@ -919,13 +943,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         target.lead = Some(words.text.len());
                     }
                     link = blocks
-                        .control(range.start)
+                        .control(range.clone())
                         .map(|control| (words.text.len(), LinkTarget::Missing, control));
                     continue;
                 }
                 if let Some(destination) = LinkTarget::from_destination(&dest_url) {
                     link = blocks
-                        .control(range.start)
+                        .control(range.clone())
                         .map(|control| (words.text.len(), destination, control));
                 }
             }
@@ -1002,7 +1026,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     }
                     let control = rolls
                         .is_some()
-                        .then(|| blocks.control(range.start))
+                        .then(|| blocks.control(range.clone()))
                         .flatten();
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {
@@ -1131,7 +1155,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                                 crate::world::Go::Item(..) | crate::world::Go::Many(_)
                             )
                         })
-                        && let Some(control) = blocks.control(from)
+                        && let Some(control) = blocks.control(from..range.end)
                     {
                         let named = named.to_owned();
                         for (stretch, look) in &mut words.looks {
@@ -1229,9 +1253,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 );
                 words.append(" ", mark_look, line);
                 if blocks.offsets.is_some() {
+                    // The box's control is its `[` alone: what is inside is its state, and the
+                    // box's own write (`[ ]` to `[x]`) keeps it the same control.
                     target.task_source = parsed[range.clone()]
                         .find('[')
-                        .and_then(|at| blocks.control(range.start + at));
+                        .map(|at| range.start + at)
+                        .and_then(|at| blocks.control(at..at + 1));
                 }
                 if let Some(offsets) = &blocks.offsets {
                     let mut map = Map::default();
@@ -1339,12 +1366,16 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     }
     figures_block(&mut blocks, &mut figures, &words, target.span.clone());
     paragraph(&mut blocks, &mut words, &mut target, size);
-    if inputs.source.written()
+    let spans = Spans(blocks.controls.0);
+    let mut prepared = if inputs.source.written()
         && let Some(lines) = blocks.lines
     {
-        return fill_source_lines(blocks.prepared, markdown, &lines, inputs.managed).rows();
-    }
-    blocks.prepared.rows()
+        fill_source_lines(blocks.prepared, markdown, &lines, inputs.managed).rows()
+    } else {
+        blocks.prepared.rows()
+    };
+    prepared.spans = spans;
+    prepared
 }
 
 /// Blank lines and source-only lines get the space their source takes. Quote markers delimit

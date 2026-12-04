@@ -47,6 +47,7 @@ use splat::content::{
     layout::{Field, FlagKind},
     overrides::Overrides,
 };
+use splat_campaign::file_batch as batch;
 use splat_campaign::timeline;
 use std::{
     collections::HashMap,
@@ -1678,11 +1679,12 @@ fn renamed_path(path: &str, name: &str) -> Option<String> {
 }
 
 /// How a note file moves. `rename` never replaces a file; `link` makes a second name and fails
-/// when the target exists. Tests give other ones to stand in for a file system.
+/// when the target exists; `remove` takes a name away only while its file holds the bytes
+/// printed (`file_batch::remove_seen`). Tests give other ones to stand in for a file system.
 struct Moves {
     rename: fn(&Path, &Path) -> std::io::Result<()>,
     link: fn(&Path, &Path) -> std::io::Result<()>,
-    remove: fn(&Path) -> std::io::Result<()>,
+    remove: fn(&Path, &batch::Print) -> batch::Written<Vec<u8>>,
 }
 
 const SYSTEM_MOVES: Moves = Moves {
@@ -1691,7 +1693,7 @@ const SYSTEM_MOVES: Moves = Moves {
     #[cfg(not(target_os = "linux"))]
     rename: |source, target| std::fs::rename(source, target),
     link: |source, target| std::fs::hard_link(source, target),
-    remove: |path| std::fs::remove_file(path),
+    remove: |path, seen| batch::remove_seen(path, seen),
 };
 
 /// The words when this folder's file system has no move that is safe for an existing file.
@@ -1757,18 +1759,33 @@ fn move_note_with(
     match (moves.rename)(&source, &target) {
         Ok(()) => Ok(()),
         Err(error) if move_unsupported(&error) => match (moves.link)(&source, &target) {
-            // Both names now hold one file. The old name goes; if it cannot, the new one goes,
-            // so nothing moved; if neither can, the DM is told both names and what to do.
-            Ok(()) => match (moves.remove)(&source) {
-                Ok(()) => Ok(()),
-                Err(error) => match (moves.remove)(&target) {
-                    Ok(()) => Err(format!(
+            // Both names now hold one file. The old name goes, only while it still holds the
+            // bytes read (a sync can put a new file there after the link); if it cannot, the new
+            // name goes the same way, so nothing moved; if neither can, the DM is told both
+            // names and what to do. A folder the system did not confirm counts as done: the
+            // rename above has no folder sync either.
+            Ok(()) => {
+                let seen = batch::Print::of(expected.as_bytes());
+                let why = match (moves.remove)(&source, &seen) {
+                    batch::Written::Done(_) | batch::Written::Unsynced(..) => return Ok(()),
+                    batch::Written::Refused(batch::Refusal::Changed | batch::Refusal::Exists) => {
+                        format!("{from} changed on disk. Nothing was renamed.")
+                    }
+                    batch::Written::Refused(
+                        batch::Refusal::Io(error) | batch::Refusal::Unreadable(error),
+                    ) => format!(
                         "{} Nothing was renamed.",
                         file_fault::FileFault::write(from, &error).headline()
-                    )),
-                    Err(_) => Err(two_names(from, to)),
-                },
-            },
+                    ),
+                    outcome @ batch::Written::NotRestored { .. } => {
+                        outcome.words(&source).unwrap_or_default()
+                    }
+                };
+                match (moves.remove)(&target, &seen) {
+                    batch::Written::Done(_) | batch::Written::Unsynced(..) => Err(why),
+                    _ => Err(two_names(from, to)),
+                }
+            }
             Err(error) if move_unsupported(&error) || error.raw_os_error() == Some(libc::EPERM) => {
                 Err(NO_SAFE_MOVE.into())
             }
@@ -3346,7 +3363,7 @@ mod tests {
         let link_moves = Moves {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
-            remove: |path| std::fs::remove_file(path),
+            remove: |path, seen| batch::remove_seen(path, seen),
         };
         move_note_with(
             &link_moves,
@@ -3388,12 +3405,43 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&from).unwrap(), text);
         std::fs::remove_file(&to).unwrap();
+        // A sync puts a new file at the old name between the link and the removal: the old name
+        // keeps the synced words, the new name goes, and nothing was renamed (R4a).
+        let synced_moves = Moves {
+            rename: einval,
+            link: |source, target| {
+                std::fs::hard_link(source, target)?;
+                let sync = source.with_extension("sync");
+                std::fs::write(&sync, "Synced during the move.")?;
+                std::fs::rename(&sync, source)
+            },
+            remove: |path, seen| batch::remove_seen(path, seen),
+        };
+        assert_eq!(
+            move_note_with(
+                &synced_moves,
+                root,
+                "Notes/Broken.md",
+                "Notes/Rook.md",
+                text,
+                || {}
+            ),
+            Err("Notes/Broken.md changed on disk. Nothing was renamed.".to_owned()),
+            "r4a-refused"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&from).unwrap(),
+            "Synced during the move.",
+            "r4a-synced-words-kept"
+        );
+        assert!(!to.exists(), "r4a-new-name-gone");
+        std::fs::write(&from, text).unwrap();
         // Neither move is offered (hard links refused with EPERM, as on FAT): a plain refusal,
         // and both names keep what they held.
         let no_moves = Moves {
             rename: einval,
             link: |_, _| Err(std::io::Error::from_raw_os_error(libc::EPERM)),
-            remove: |path| std::fs::remove_file(path),
+            remove: |path, seen| batch::remove_seen(path, seen),
         };
         assert_eq!(
             move_note_with(
@@ -3418,11 +3466,13 @@ mod tests {
         let keep_old = Moves {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
-            remove: |path| {
+            remove: |path, seen| {
                 if path.ends_with("Broken.md") {
-                    Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                    batch::Written::Refused(batch::Refusal::Io(std::io::Error::from(
+                        std::io::ErrorKind::PermissionDenied,
+                    )))
                 } else {
-                    std::fs::remove_file(path)
+                    batch::remove_seen(path, seen)
                 }
             },
         };
@@ -3447,7 +3497,11 @@ mod tests {
         let keep_both = Moves {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
-            remove: |_| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            remove: |_, _| {
+                batch::Written::Refused(batch::Refusal::Io(std::io::Error::from(
+                    std::io::ErrorKind::PermissionDenied,
+                )))
+            },
         };
         let refused = move_note_with(
             &keep_both,

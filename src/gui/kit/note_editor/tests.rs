@@ -737,7 +737,9 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     );
     // A press on a task box.
     let changes = pair.changes.get();
-    let tasks = shell.bounds("Open").expect("the open task box");
+    let tasks = shell
+        .bounds("Open task: Pay the ferryman")
+        .expect("the open task box");
     shell.click_at(tasks.center());
     assert_eq!(
         pair.state(&mut shell, Which::Note).0,
@@ -904,6 +906,9 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     );
 }
 
+/// The open task box of `DRAG_NOTE`, by its name.
+const DRAG_TASK: &str = "Open task: Pay the ferry";
+
 /// A note for drags that fits the column (invented words): a paragraph, a task list with a
 /// link, a table, a code block and a last line.
 const DRAG_NOTE: &str = "Ash and elm stand by the gate.
@@ -933,7 +938,7 @@ fn held_controls(shell: &mut Shell, pair: &Pair) {
     let ticked = DRAG_NOTE.replacen("- [ ]", "- [x]", 1);
     // A drag back onto the box, quicker than a frame: the release is the drag's.
     pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
-    let task = shell.bounds("Open").expect("the open task box");
+    let task = shell.bounds(DRAG_TASK).expect("the open task box");
     let to = gpui::point(task.center().x + px(5.0), task.center().y);
     assert!(task.contains(&to));
     shell.mouse(Down, task.center(), none);
@@ -969,7 +974,7 @@ fn held_controls(shell: &mut Shell, pair: &Pair) {
         // The caret where a load leaves it (its end), so no other block opens under the press.
         let end = DRAG_NOTE.len();
         pair.reset(shell, Which::Note, DRAG_NOTE, end..end, false);
-        let task = shell.bounds("Open").expect("the open task box");
+        let task = shell.bounds(DRAG_TASK).expect("the open task box");
         // Inside the box, near its right edge (its last pixel column is the words': a click
         // there misses the box).
         let at = gpui::point(task.right() - px(2.0), task.center().y);
@@ -1019,7 +1024,7 @@ fn held_controls(shell: &mut Shell, pair: &Pair) {
         );
     }
     pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
-    shell.click("Open");
+    shell.click(DRAG_TASK);
     let note = pair.note.clone();
     assert!(
         shell.update(move |_, window, cx| note.focused(window, cx)),
@@ -1100,7 +1105,7 @@ fn held_controls(shell: &mut Shell, pair: &Pair) {
     // R5: the same from a task box; the box does not change.
     let pair = show(shell, DRAG_NOTE);
     pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
-    let task = shell.bounds("Open").expect("the open task box").center();
+    let task = shell.bounds(DRAG_TASK).expect("the open task box").center();
     shell.mouse(Down, task, gpui::Modifiers::shift());
     let to = drawn(shell, "The end of the road").center();
     shell.mouse(Move, to, gpui::Modifiers::shift());
@@ -1161,7 +1166,7 @@ pub(crate) fn long_presses_act(shell: &mut Shell, note: &NoteHandle, rolls: bool
         shell.wait(std::time::Duration::from_millis(1300));
         shell.mouse(Up, at, none);
     };
-    hold(shell, "Open");
+    hold(shell, "Open task: Shut the gate");
     let ticked = {
         let note = note.clone();
         shell.update(move |_, _, cx| note.read(cx).words.contains("- [x] Shut the gate"))
@@ -1709,7 +1714,7 @@ fn stale_frames(shell: &mut Shell) {
         "S2: Shift+End during a press: the move does not drag"
     );
     pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
-    let task = shell.bounds("Open").expect("the open task box").center();
+    let task = shell.bounds(DRAG_TASK).expect("the open task box").center();
     shell.mouse(Down, task, none);
     shell.press("ctrl-a");
     let to = drawn(shell, "The end of the road").center();
@@ -1723,7 +1728,7 @@ fn stale_frames(shell: &mut Shell) {
     );
     // S4: the right button pressed and released over a held task box ends nothing of it.
     pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
-    let task = shell.bounds("Open").expect("the open task box").center();
+    let task = shell.bounds(DRAG_TASK).expect("the open task box").center();
     shell.mouse(Down, task, none);
     shell.pointer_batch(vec![
         pointer_event(Down, task, none, gpui::MouseButton::Right),
@@ -1740,7 +1745,7 @@ fn stale_frames(shell: &mut Shell) {
     // that comes back to it. The release the window still gets ticks nothing.
     for case in ["window", "load", "blur"] {
         pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
-        let task = shell.bounds("Open").expect("the open task box").center();
+        let task = shell.bounds(DRAG_TASK).expect("the open task box").center();
         shell.mouse(Down, task, none);
         match case {
             "window" => shell.focus_window_again(),
@@ -2421,7 +2426,7 @@ fn drags(shell: &mut Shell) {
         "D7: Left collapses to the start"
     );
     // R5: Shift+press on a control then a drag: the anchor is the selection's, as on words.
-    for (name, control) in [("task box", "Open"), ("link", "ferry")] {
+    for (name, control) in [("task box", DRAG_TASK), ("link", "ferry")] {
         pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
         let at = shell.bounds(control).expect("the control").center();
         shell.mouse(Down, at, gpui::Modifiers::shift());
@@ -2445,7 +2450,7 @@ fn drags(shell: &mut Shell) {
     // D5: a press on a task box that moves past the slop is a drag: it selects, and the box does
     // not change. A press and release with no move ticks it (A1).
     pair.reset(shell, Which::Note, DRAG_NOTE, 0..0, false);
-    let task = shell.bounds("Open").expect("the open task box");
+    let task = shell.bounds(DRAG_TASK).expect("the open task box");
     // The box is drawn before its words: a drag from it starts at its words.
     let anchor = DRAG_NOTE.find("Pay the").expect("the task's words");
     shell.mouse(Down, task.center(), none);
@@ -6841,7 +6846,7 @@ fn undo_goes_back_across_blocks() {
     // note's, and Ctrl+Z takes the tick back.
     let words = "Birch\n\n- [ ] Count leaves";
     pair.reset(&mut shell, Which::Note, words, 2..2, false);
-    shell.click("Open");
+    shell.click("Open task: Count leaves");
     assert!(pair.note_words.borrow().contains("[x]"));
     shell.press("ctrl-z");
     assert_eq!(
@@ -6857,7 +6862,7 @@ fn undo_goes_back_across_blocks() {
         let TestDraft { words, versions } = &mut *draft;
         versions.reset(words, &synced);
     }
-    shell.click("Open");
+    shell.click("Open task: Count leaves");
     assert_eq!(
         pair.draft.borrow().words,
         synced,
@@ -7091,13 +7096,13 @@ fn a_composition_ends_where_it_is_before_a_move() {
     // document than the one the box was pressed in, so that release does nothing (a held control
     // acts only in the document it was pressed in); the next press changes the box.
     compose(&mut shell, end);
-    shell.click("Done");
+    shell.click("Done task: Feed the horses");
     assert_eq!(
         pair.state(&mut shell, Which::Note).0,
         ended(end),
         "a task box: the composition ended, and the box stayed"
     );
-    shell.click("Done");
+    shell.click("Done task: Feed the horses");
     assert_eq!(
         pair.state(&mut shell, Which::Note).0,
         ended(end).replacen("- [x] Feed", "- [ ] Feed", 1),
@@ -9892,7 +9897,7 @@ fn a_key_during_a_press_on_a_control_changes_no_word() {
     for key in ["escape", "ctrl-c", "ctrl-home", "ctrl-j", "right"] {
         let end = DRAG_NOTE.len();
         pair.reset(&mut shell, Which::Note, DRAG_NOTE, end..end, false);
-        let at = shell.bounds("Open").unwrap().center();
+        let at = shell.bounds(DRAG_TASK).unwrap().center();
         shell.mouse(Down, at, Default::default());
         shell.press(key);
         shell.mouse(Up, at, Default::default());

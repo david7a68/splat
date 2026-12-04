@@ -4061,7 +4061,8 @@ impl Sessions {
                     title: note.label(),
                     detail: format!("Session note · {}", note.date),
                     // Search shows found lines as they read: a travel check's mark is no word.
-                    text: words_to_read(&crate::timeline::checks::without_marks(&body), book),
+                    text: words_to_read(&crate::timeline::checks::without_marks(&body), book)
+                        .into(),
                     place: WrittenIn::Session(note.id),
                 })
             })
@@ -4084,7 +4085,8 @@ impl Sessions {
                 .into_iter()
                 .filter(|part| !part.trim().is_empty())
                 .collect::<Vec<_>>()
-                .join("\n\n"),
+                .join("\n\n")
+                .into(),
                 place: WrittenIn::Event(event.id.clone()),
             }
         }));
@@ -4790,6 +4792,14 @@ impl Sessions {
     }
 }
 
+impl Sessions {
+    /// The next poll looks at the disk, as when its interval has passed: the window came back
+    /// from another app, or a sync landed (`Splat::check_files`).
+    pub fn check_files(&mut self) {
+        self.last_check = None;
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 impl Sessions {
     pub fn busy(&self) -> bool {
@@ -4882,7 +4892,7 @@ impl Sessions {
 
     /// The next poll looks at the disk, as when its interval has passed.
     pub fn check_disk_now(&mut self) {
-        self.last_check = None;
+        self.check_files();
     }
 
     /// The open note changes outside Splat, as when Obsidian edits the same file.

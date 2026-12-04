@@ -171,6 +171,9 @@ pub const APPLY_HINT: &str = "Sheets follow the change. Package notes get the D&
 thread_local! {
     /// How often `entry_ids` filtered and sorted a package's entries (tests).
     pub static ENTRY_SORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Entry names read on this thread: by a package search with words, counted as the index
+    /// gives them (only those its words can match), and by the making of a package's index.
+    pub static NAMES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The issues above the package list.
@@ -711,10 +714,19 @@ impl CampaignContent {
         let catalogue = &snapshot.catalogue;
         let ids = match catalogue.modules.iter().find(|m| m.id == module) {
             Some(package) => {
-                let mut ids: Vec<Uuid> = package
-                    .entries
-                    .iter()
-                    .copied()
+                // The entries whose names the words can be in, in the package's order (the
+                // snapshot's index of this package); with no words, all of them: the list.
+                let candidates: Vec<usize> = match snapshot.entry_words.get(&module) {
+                    Some(names) if !key.1.is_empty() => names.holding_phrase(&key.1),
+                    _ => (0..package.entries.len()).collect(),
+                };
+                #[cfg(any(test, feature = "test-support"))]
+                if !key.1.is_empty() {
+                    NAMES_READ.with(|read| read.set(read.get() + candidates.len()));
+                }
+                let mut ids: Vec<Uuid> = candidates
+                    .into_iter()
+                    .map(|at| package.entries[at])
                     .filter(|id| catalogue.selectable(*id))
                     .filter(|id| {
                         catalogue.entries[id]

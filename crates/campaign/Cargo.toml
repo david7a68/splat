@@ -18,3 +18,7 @@ sha2 = "0.10"
 splat-content = { path = "../content" }
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
+
+# The swap of a conditional write (`file_batch`): `renameat2` with RENAME_EXCHANGE and NOREPLACE.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
