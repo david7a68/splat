@@ -306,6 +306,12 @@ pub(crate) fn render(
         .mode
         .at(&ground, &root.app.screen)
         .arranging();
+    // A form that waited while the file could not be read takes the keyboard again.
+    if root.pages.screen.mode.take_form_back()
+        && matches!(root.pages.screen.mode.last().form(), Some(Form::Rename(_)))
+    {
+        root.pages.screen.arrange.rename_focus = true;
+    }
     // A tile's refusal ends with the grid it was said in, and in Arrange.
     root.app.screen.refusal_stands(ground.grid(), arranging);
     let (body, band, tiles) = match view {

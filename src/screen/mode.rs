@@ -159,6 +159,7 @@ impl<F> Mode<F> {
 
     /// Whether Arrange waits for the file to read again, with the form that was open (`None`
     /// when none was).
+    #[cfg(test)]
     pub fn waiting(&self) -> Option<Option<&F>> {
         match self {
             Self::Waiting { form } => Some(form.as_ref()),
@@ -338,6 +339,7 @@ impl<'m, F> Drawn<'m, F> {
     }
 
     /// Whether Arrange waits for its file to read again, with the form that was open.
+    #[cfg(test)]
     pub fn waiting(&self) -> Option<Option<&'m F>> {
         self.0.waiting()
     }
@@ -349,12 +351,16 @@ impl<'m, F> Drawn<'m, F> {
 /// left it.
 pub struct PageMode<F> {
     mode: Mode<F>,
+    /// Arrange came back with the form that waited, and the page has not given it the keyboard
+    /// yet ([`Self::take_form_back`]).
+    form_back: bool,
 }
 
 impl<F> Default for PageMode<F> {
     fn default() -> Self {
         Self {
             mode: Mode::default(),
+            form_back: false,
         }
     }
 }
@@ -371,9 +377,19 @@ impl<F> PageMode<F> {
             Ground::Grid { stacked: true, .. } => Move::Stacked,
             Ground::Grid { grid, .. } => Move::Shown(grid.clone()),
         };
+        let waited = matches!(self.mode, Mode::Waiting { form: Some(_) });
         // The ground's moves never release a drag.
         let _ = self.mode.go(to, screen);
+        if waited && self.mode.form().is_some() {
+            self.form_back = true;
+        }
         &mut self.mode
+    }
+
+    /// Whether the form open came back from waiting since the last call: the page gives it the
+    /// keyboard again, as when it opened (its field lost the focus while it was not drawn).
+    pub fn take_form_back(&mut self) -> bool {
+        std::mem::take(&mut self.form_back)
     }
 
     /// What the frame draws, as the last [`Self::at`] left the mode (the render calls `at`

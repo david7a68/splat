@@ -4234,7 +4234,7 @@ fn arrange_mode_by_the_keys() {
     );
     shell.press("enter");
     assert!(
-        shell.bounds("screen-rename-name").is_none(),
+        shell.bounds("id:screen-rename-name").is_none(),
         "the form is not drawn while it waits"
     );
     assert_eq!(
@@ -4248,7 +4248,7 @@ fn arrange_mode_by_the_keys() {
         "Arrange comes back as the file reads again"
     );
     assert!(
-        shell.bounds("screen-rename-name").is_some(),
+        shell.bounds("id:screen-rename-name").is_some(),
         "with the rename dialog"
     );
     shell.press("enter");
@@ -4344,7 +4344,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     shell.type_text(" ");
     shell.press("enter");
     assert!(
-        shell.bounds("screen-rename-name").is_some()
+        shell.bounds("id:screen-rename-name").is_some()
             || painted(&mut shell).contains("Give it a name."),
         "a blank name is refused, and the dialog stays open"
     );
@@ -4482,7 +4482,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     assert!(!arranging(&mut narrow), "a stacked grid ends Arrange mode");
     narrow.press("enter");
     assert!(
-        narrow.bounds("screen-rename-name").is_none(),
+        narrow.bounds("id:screen-rename-name").is_none(),
         "the rename dialog went with Arrange"
     );
     assert_eq!(
@@ -4648,38 +4648,74 @@ fn a_tile_kind_makes_no_handler_of_its_own() {
 }
 
 /// A test lands a change of `DM screen.json` only through the harness, as a source check: a
-/// function of the GUI's code that writes a file (`fs::write`) and names the DM screen's file
-/// (`screen.path()`, `screen::FILE`) is one of the harness's two ways, `Shell::outside_change`
-/// (read at the page's own wake) and `Shell::unread_screen_change` (read by a commit, an Undo or
-/// the window's return). A third direct write fails here.
+/// file write (`fs::write`) in the GUI's code whose path is the DM screen's file (an expression
+/// with `screen.path()` or `screen::FILE` in it, or a binding made from one) is in one of the
+/// harness's two ways, `Shell::outside_change` (read at the page's own wake) and
+/// `Shell::unread_screen_change` (read by a commit, an Undo or the window's return). A third
+/// direct write fails here.
 #[test]
 fn only_the_harness_writes_the_dm_screen_file() {
+    use std::collections::HashSet;
     use syn::visit::{self, Visit};
     const WRITERS: &[&str] = &[
         "src/gui/harness.rs: outside_change",
         "src/gui/harness.rs: unread_screen_change",
     ];
-    /// Each function by its name, with whether it writes a file and names the DM screen's.
+    /// What an expression names: whether it has the DM screen's file in it, and its plain
+    /// names (bindings).
+    #[derive(Default)]
+    struct Names {
+        screen_file: bool,
+        idents: HashSet<String>,
+    }
+    impl<'ast> Visit<'ast> for Names {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            // `root.app.screen.path()`, or `screen.path()` on a binding of it.
+            let screen = match &*call.receiver {
+                syn::Expr::Field(field) => {
+                    matches!(&field.member, syn::Member::Named(name) if name == "screen")
+                }
+                syn::Expr::Path(path) => path.path.is_ident("screen"),
+                _ => false,
+            };
+            self.screen_file |= call.method == "path" && screen;
+            visit::visit_expr_method_call(self, call);
+        }
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            let names: Vec<String> = path
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect();
+            self.screen_file |= names.ends_with(&["screen".to_owned(), "FILE".to_owned()]);
+            if let Some(ident) = path.get_ident() {
+                self.idents.insert(ident.to_string());
+            }
+            visit::visit_path(self, path);
+        }
+        fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+            self.idents.insert(pat.ident.to_string());
+            visit::visit_pat_ident(self, pat);
+        }
+    }
+    fn names(visit: impl FnOnce(&mut Names)) -> Names {
+        let mut names = Names::default();
+        visit(&mut names);
+        names
+    }
+    /// Each function by its name, with the bindings in it made from the DM screen's file and
+    /// whether it writes to one of them.
     #[derive(Default)]
     struct Scan {
-        within: Vec<(String, bool, bool)>,
+        within: Vec<(String, HashSet<String>, bool)>,
         found: Vec<String>,
     }
     impl Scan {
         fn function(&mut self, name: String, visit: impl FnOnce(&mut Self)) {
-            self.within.push((name, false, false));
+            self.within.push((name, HashSet::new(), false));
             visit(self);
-            if let Some((name, true, true)) = self.within.pop() {
+            if let Some((name, _, true)) = self.within.pop() {
                 self.found.push(name);
-            }
-        }
-        fn mark(&mut self, writes: bool) {
-            if let Some((_, write, names)) = self.within.last_mut() {
-                if writes {
-                    *write = true;
-                } else {
-                    *names = true;
-                }
             }
         }
     }
@@ -4694,44 +4730,32 @@ fn only_the_harness_writes_the_dm_screen_file() {
                 visit::visit_impl_item_fn(scan, item);
             });
         }
+        fn visit_local(&mut self, local: &'ast syn::Local) {
+            if let Some(init) = &local.init
+                && names(|names| names.visit_expr(&init.expr)).screen_file
+                && let Some((_, bound, _)) = self.within.last_mut()
+            {
+                bound.extend(names(|names| names.visit_pat(&local.pat)).idents);
+            }
+            visit::visit_local(self, local);
+        }
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
             if let syn::Expr::Path(called) = &*call.func {
-                let names: Vec<String> = called
+                let called: Vec<String> = called
                     .path
                     .segments
                     .iter()
                     .map(|segment| segment.ident.to_string())
                     .collect();
-                if names.ends_with(&["fs".to_owned(), "write".to_owned()]) {
-                    self.mark(true);
+                if called.ends_with(&["fs".to_owned(), "write".to_owned()])
+                    && let Some(to) = call.args.first()
+                    && let Some((_, bound, writes)) = self.within.last_mut()
+                {
+                    let to = names(|names| names.visit_expr(to));
+                    *writes |= to.screen_file || !to.idents.is_disjoint(bound);
                 }
             }
             visit::visit_expr_call(self, call);
-        }
-        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            // `root.app.screen.path()`, or `screen.path()` on a binding of it.
-            let screen = match &*call.receiver {
-                syn::Expr::Field(field) => {
-                    matches!(&field.member, syn::Member::Named(name) if name == "screen")
-                }
-                syn::Expr::Path(path) => path.path.is_ident("screen"),
-                _ => false,
-            };
-            if call.method == "path" && screen {
-                self.mark(false);
-            }
-            visit::visit_expr_method_call(self, call);
-        }
-        fn visit_path(&mut self, path: &'ast syn::Path) {
-            let names: Vec<String> = path
-                .segments
-                .iter()
-                .map(|segment| segment.ident.to_string())
-                .collect();
-            if names.ends_with(&["screen".to_owned(), "FILE".to_owned()]) {
-                self.mark(false);
-            }
-            visit::visit_path(self, path);
         }
     }
     let gui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui");
