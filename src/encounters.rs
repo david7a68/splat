@@ -2433,7 +2433,8 @@ struct Snapshot {
     groups: Arc<Vec<Arc<crate::encounter_run::RunGroup>>>,
     /// Each file of a campaign group whose id two files claim (`groups::claimed`): only the
     /// plan lists them, so a line names the files; nothing can add or edit one.
-    claimed_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
+    /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
+    plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
     run_creatures: Arc<Vec<Arc<crate::encounter_run::RunCreature>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
@@ -2680,7 +2681,7 @@ impl Snapshot {
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
         let groups = Arc::new(groups::load(&catalogue, &creatures, campaign.id));
-        let claimed_groups = groups::claimed(&catalogue, campaign.id);
+        let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
         let run_creatures = Arc::new(
             creatures
                 .iter()
@@ -2702,7 +2703,7 @@ impl Snapshot {
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
             groups,
-            claimed_groups,
+            plan_groups,
             known_creature_names,
             run_creatures,
             scale: Arc::new(scale),
@@ -3756,9 +3757,8 @@ impl Encounters {
                         .map(|template| template.name.clone())
                         .collect(),
                     snapshot
-                        .groups
+                        .plan_groups
                         .iter()
-                        .filter(|group| group.encounter.is_none())
                         .map(|group| group.name.clone())
                         .collect(),
                 )
@@ -4096,15 +4096,9 @@ impl Encounters {
     /// belongs to one encounter comes with that encounter.
     pub fn plan_groups(&self) -> Vec<Arc<crate::encounter_run::RunGroup>> {
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-            snapshot
-                .groups
-                .iter()
-                .cloned()
-                // Each file of a group whose id two files claim: the plan resolves a line that
-                // names one of them to every file, and names the files (no row vanishes).
-                .chain(snapshot.claimed_groups.iter().cloned())
-                .filter(|group| group.encounter.is_none())
-                .collect()
+            // Resolved by id before any filter (`groups::plan_offer`): a group whose id two
+            // files claim gives every file, so the plan names them and opens none.
+            snapshot.plan_groups.clone()
         })
     }
     /// B4c: whether the plan's refusal for `group` still stands: a draft is unsaved and the

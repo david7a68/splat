@@ -22,8 +22,9 @@ pub mod credentials;
 pub mod processing;
 #[path = "../../recording.rs"]
 pub mod recording;
-/// What a saved reference names now: the one type of a resolved reference, which the app
-/// re-exports as `crate::screen::resolved` for the DM screen's tiles.
-pub mod resolved;
+/// What a saved reference names now: the one type of a resolved reference (the design crate's,
+/// which the encounters' plan offer uses too), which the app re-exports as
+/// `crate::screen::resolved` for the DM screen's tiles.
+pub use splat_design::design::resolved;
 #[path = "../../sessions.rs"]
 pub mod sessions;

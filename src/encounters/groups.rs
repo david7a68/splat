@@ -819,10 +819,11 @@ impl GroupDraft {
         // A group that belongs to an encounter is not linked, and each can have "Reinforcements".
         // A blank name has nothing to compare: it is a missing part, above.
         let linkable = self.setup.encounter.is_none() && !name.is_empty();
+        // A copy of this group (a second file with its id) is not another group.
         if linkable
-            && snapshot.groups.iter().any(|group| {
-                group.encounter.is_none()
-                    && group.path != self.path
+            && snapshot.plan_groups.iter().any(|group| {
+                group.path != self.path
+                    && group.id != self.id
                     && group.name.eq_ignore_ascii_case(name)
             })
         {
@@ -1063,10 +1064,44 @@ pub(super) fn load(
     groups
 }
 
+/// What a Session plan can name of the campaign's groups (`Encounters::plan_groups`), worked
+/// out once per read: every file of each id is resolved first, over the campaign's groups and
+/// each claimed file (`claimed`), and only then does `offered` take what the plan may link. So
+/// a filter can never leave one copy of an id that two files claim: it sees resolved values only.
+pub(super) fn plan_offer(groups: &[Arc<RunGroup>], claimed: &[Arc<RunGroup>]) -> Vec<Arc<RunGroup>> {
+    let mut at: std::collections::HashMap<Uuid, usize> = std::collections::HashMap::new();
+    let mut copies: Vec<Vec<Arc<RunGroup>>> = Vec::new();
+    for group in groups.iter().chain(claimed) {
+        let index = *at.entry(group.id).or_insert_with(|| {
+            copies.push(Vec::new());
+            copies.len() - 1
+        });
+        copies[index].push(group.clone());
+    }
+    copies
+        .into_iter()
+        .map(crate::design::resolved::Resolved::from_matches)
+        .flat_map(offered)
+        .collect()
+}
+
+/// What the plan may link of one id's files: a group for any encounter (one that belongs to an
+/// encounter comes with it), or, for an id that two files claim, every file, which the plan
+/// names and acts on none of.
+fn offered(resolved: crate::design::resolved::Resolved<Arc<RunGroup>>) -> Vec<Arc<RunGroup>> {
+    use crate::design::resolved::Resolved;
+    match resolved {
+        Resolved::One(group) if group.encounter.is_none() => vec![group],
+        Resolved::One(_) | Resolved::None => Vec::new(),
+        Resolved::Many(files) => files,
+    }
+}
+
 /// Each file of a campaign group whose id two files claim (a sync conflict's copy,
 /// `Catalogue::claimed`), as a group that names its file and cannot join a fight: its problem is
-/// the catalogue's words for the two files. The plan lists them beside the campaign's groups, so
-/// a line that names one of them resolves to every file (`Resolved::Many`) and acts on none.
+/// the catalogue's words for the two files. The plan's offer resolves them beside the campaign's
+/// groups (`plan_offer`), so a line that names one of them names every file (`Resolved::Many`)
+/// and acts on none.
 pub(super) fn claimed(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<RunGroup>> {
     catalogue
         .claimed(&["encounter_group"])
@@ -1621,11 +1656,10 @@ impl Encounters {
                 .templates
                 .iter()
                 .any(|template| template.name.eq_ignore_ascii_case(old))
-                || snapshot.groups.iter().any(|group| {
-                    group.encounter.is_none()
-                        && group.path != path
-                        && group.name.eq_ignore_ascii_case(old)
-                })
+                || snapshot
+                    .plan_groups
+                    .iter()
+                    .any(|group| group.path != path && group.name.eq_ignore_ascii_case(old))
         })
     }
 
