@@ -739,6 +739,46 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
         (quote + 2..quote + 12).contains(&caret),
         "the caret at the pressed word: {caret}"
     );
+    // Issue 988: a sync ticks the box, and a press lands on the frame still on screen, where
+    // the box is drawn open: the press acts only on the box as it was painted, so it does
+    // nothing, and the synced tick stays.
+    let tasks = shell
+        .bounds("Open task: Pay the ferryman")
+        .expect("the open task box");
+    let ticked = NOTE.replacen("- [ ] Pay", "- [x] Pay", 1);
+    let now = pair.write(|TestDraft { words, versions }| versions.reset(words, &ticked));
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| {
+        note.follow(&now, window, cx);
+        let at = tasks.center();
+        // After this update (the page's own listeners update it), before the next draw.
+        window.defer(cx, move |window, cx| {
+            for input in [
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position: at,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Left,
+                    position: at,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                }),
+            ] {
+                window.dispatch_event(input, cx);
+            }
+        });
+    });
+    shell.settle();
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).0,
+        ticked,
+        "a press on the box as painted before the sync leaves the synced tick"
+    );
+    pair.reset(&mut shell, Which::Note, NOTE, caret..caret, false);
     // A press on a task box.
     let changes = pair.changes.get();
     let tasks = shell
@@ -5897,9 +5937,13 @@ fn random_walk(
             // before it, and the letter ends it.
             let twice_vertical =
                 matches!(step, Walk::Twice(key, _) if *key == "down" || *key == "up");
-            // A width, a display scale or a link index that lands is no key of the DM's: a run
-            // of Up and Down goes on across it, as the note keeps its run's x.
-            let no_key = matches!(step, Walk::Width(_) | Walk::Scale(_) | Walk::LinkIndex);
+            // A width, a display scale, a link index that lands or a scroll is no input of the
+            // note: a run of Up and Down goes on across it, as the note keeps its run's x
+            // (issue 1001: Shift+Down, two scrolls, then Shift+Up comes back to the same byte).
+            let no_key = matches!(
+                step,
+                Walk::Width(_) | Walk::Scale(_) | Walk::LinkIndex | Walk::Scroll(_)
+            );
             if !vertical_key && !twice_vertical && !no_key {
                 run = None;
             }
@@ -6492,9 +6536,7 @@ fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
         &pair,
         &mut shell,
         &[long.clone(), long.clone()],
-        // Seed 103 fails on stage 1 as well (a Shift+Up after two scrolls takes its row's end,
-        // not the stop at the run's x): a fault of rule V that is not this change's, reported.
-        [100, 101, 102, 104, 105, 106].into_iter(),
+        [100, 101, 102, 103, 104, 105, 106].into_iter(),
         WalkOf::Long,
         |seed| long_walk_steps(seed, 120),
     );
@@ -7065,6 +7107,18 @@ fn a_composition_ends_where_it_is_before_a_move() {
     let start = NOTE.find("Pay").unwrap() - 6;
     let end = NOTE.find("ferryman").unwrap() + "ferryman".len();
     let compose = |shell: &mut Shell, at: usize| {
+        // A composition the step before left open ends empty first, as Esc ends it: a write
+        // during a composition keeps its letters (issue 988), and this reset is not the DM's.
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            use gpui::EntityInputHandler as _;
+            let input = note.input(cx);
+            if input.update(cx, |input, cx| {
+                input.marked_text_range(window, cx).is_some()
+            }) {
+                note.commit("", window, cx);
+            }
+        });
         pair.reset(shell, Which::Note, NOTE, at..at, false);
         let note = pair.note.clone();
         shell.update(move |_, window, cx| note.compose("か", window, cx));
@@ -7183,6 +7237,25 @@ fn a_composition_ends_where_it_is_before_a_move() {
         shell.press("pageup");
         shell.type_text("x");
         assert_eq!(*pair.note_words.borrow(), "Biかxrch grove");
+    }
+    // Ctrl+V during a composition: the note ends it in its key (its report comes later, and is
+    // that end), then the text area pastes. Each report is taken with its own words, so the
+    // end is taken once and the paste lands after the composed letter.
+    {
+        let pair = show(&mut shell, "ab");
+        pair.reset(&mut shell, Which::Note, "ab", 1..1, false);
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| {
+            note.compose("か", window, cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("X".to_owned()));
+        });
+        shell.press("ctrl-v");
+        assert_eq!(
+            *pair.note_words.borrow(),
+            "aかXb",
+            "a paste during a composition: the composed letter, then the pasted one"
+        );
+        pair.consistent(&mut shell, "a paste during a composition");
     }
     // T2: Tab during a composition: the blur is the DM's move, so the marked letters stay in the words.
     {

@@ -4906,6 +4906,79 @@ fn a_composition_stays_in_its_session_when_last_time_opens() {
     );
 }
 
+/// Issue 988: an outside change lands while the input method holds marked text. The editor
+/// keeps its words until the composition ends; then the composed letters replace what the
+/// composition began over, in the sentence they were composed in, in the newer words: over a
+/// selected word, with a line like it added above; and at a caret, with lines added above and
+/// below.
+#[test]
+fn a_composition_lands_in_its_sentence_after_an_outside_change() {
+    let mut shell = Shell::new("session-note-composition-load", Seed::Campaign);
+    shell.click("Session");
+    let original = "## What happened\n\nA kite landed.\n";
+    let at = original.find("kite").unwrap();
+    let cases = [
+        // The selected word, and a line above it with the same word.
+        (
+            "Pond",
+            at..at + 4,
+            original.replace("A kite landed.", "A kite rose.\nA kite landed."),
+            "楓 landed",
+        ),
+        // A caret after the word, and lines added before and after the note's words.
+        (
+            "Gull",
+            at + 4..at + 4,
+            format!("North.\n{original}South.\n"),
+            "kite楓 landed",
+        ),
+    ];
+    for (title, range, incoming, composed) in cases {
+        new_session(&mut shell, title);
+        load_note(&mut shell, original);
+        let note = note_handle(&mut shell);
+        let handle = note.clone();
+        shell.update(move |_, window, cx| {
+            handle.focus(window, cx);
+            handle.select(range, window, cx);
+            handle.compose("か", window, cx);
+        });
+        load_note(&mut shell, &incoming);
+        assert_eq!(
+            note_words(&mut shell),
+            incoming,
+            "{title}: the note holds the outside words"
+        );
+        shell.update(move |_, window, cx| note.commit("楓", window, cx));
+        shell.press("ctrl-s");
+        assert_eq!(
+            review_saved_body(&mut shell),
+            incoming.replace("kite landed", composed),
+            "{title}: the composed letters landed in their sentence"
+        );
+    }
+    // A move that ends the composition acts after the draft took it: Ctrl+Home goes to the start
+    // of the newer words, and the composed letter stays in its sentence.
+    new_session(&mut shell, "Heron");
+    load_note(&mut shell, original);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.focus(window, cx);
+        note.select(at + 4..at + 4, window, cx);
+        note.compose("か", window, cx);
+    });
+    let incoming = format!("North.\n{original}");
+    load_note(&mut shell, &incoming);
+    shell.press("ctrl-home");
+    shell.type_text("X");
+    shell.press("ctrl-s");
+    assert_eq!(
+        review_saved_body(&mut shell),
+        format!("X{}", incoming.replace("kite landed", "kiteか landed")),
+        "Heron: the move acted on the newer words, after the composed letter landed"
+    );
+}
+
 /// The session note in the note editor: Write puts the caret under `What happened`; a walk with
 /// Down and Up asks for no save and changes no byte of the file; a write into a block that is
 /// not open is drawn at once; Read and back keeps the caret and the open block; after `Reload`
