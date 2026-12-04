@@ -1,15 +1,20 @@
-//! The Library's notes as its list reads them, made once for each set of notes (`Loaded::index`;
-//! `Loaded::invalidate` drops it at a change), so a search, a filter, a count and a frame read
-//! postings (sorted note positions) and never walk every note.
+//! The Library's notes as its list reads them, made once for a load (`Loaded::index`) and kept
+//! with the notes after: `Loaded::apply` hands it each changed note, and it reads and splits into
+//! words only those notes. A search, a filter, a count and a frame read postings (sorted note
+//! numbers) and never walk every note.
 //!
 //! - the words of each note's name, path and creature facts ([`WordIndex`]), for the search;
-//! - each scope's notes, with its section counts and its unreadable counts, worked out in the one
-//!   pass that makes the index;
+//! - the notes in the list's order (by name), and each note's row in it;
+//! - each scope's notes, with its section counts and its unreadable counts;
 //! - each scope's notes of each section, and its notes that cannot be read by the kind they seem
 //!   to be: a list with no search and no filter is one of these postings as it is;
 //! - each section's notes, for a search that names a section;
 //! - the creatures by their facts ([`FactIndex`]), for the filter and a search's fact terms;
 //! - each package's About note, and the packages that have an entry.
+//!
+//! A note's number is its place in `Loaded::notes`. The word and fact postings are in number
+//! order; the scope, section and kind postings are in the list's order, made again at a change
+//! from each note's kept place in one flat pass that reads no note.
 //!
 //! [`LibraryIndex::find`] is the one search: it compares the sizes of the postings that can hold
 //! every match (the scope, the section, the filter's narrowest fact, the search's narrowest fact
@@ -17,12 +22,11 @@
 //! ([`Postings::read`]), and tests only its notes ([`note`]), with the list's one rule
 //! (`Note::search_rank` and the filters), so its matches and their order are the rule's. Its
 //! answer, [`Found`], is the only way the page gets the list's notes: a count, a row's note and a
-//! note's row. A note's position is its place in the notes, which are sorted by name, so a
-//! posting is in the list's order.
+//! note's row.
 use super::{Loaded, Note, Scope, Section};
 use crate::matching::Postings;
 use crate::matching::{Typed, WordIndex, words};
-use splat::content::creature_filter::{Choices, FactIndex, Filter, Query, choices};
+use splat::content::creature_filter::{Choices, Facets, FactIndex, Filter, Query, choices};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -66,9 +70,10 @@ fn every_section() -> impl Iterator<Item = Section> {
 
 /// One scope's notes, and its counts.
 struct ScopeNotes {
-    /// Shared with the list's [`Found`] when it shows the whole scope.
+    /// The scope's notes in the list's order (by name). Shared with the list's [`Found`] when it
+    /// shows the whole scope.
     notes: Arc<[u32]>,
-    /// The scope's notes of each section, shared the same way.
+    /// The scope's notes of each section, in the list's order, shared the same way.
     by_section: HashMap<Section, Arc<[u32]>>,
     /// The scope's notes that cannot be read, by the kind they seem to be, shared the same way.
     by_unread_kind: HashMap<Section, Arc<[u32]>>,
@@ -107,14 +112,99 @@ impl ScopeNotes {
     }
 }
 
+/// Where a note is listed, kept for each note so that a change makes the scopes' postings again
+/// from these with no note read.
+#[derive(Clone)]
+struct Place {
+    section: Section,
+    /// Its scopes: all, its owner's, and the campaign's uses when it can use it. None for a
+    /// manifest.
+    scopes: Vec<Scope>,
+    /// The kind it seems to be, when it cannot be read.
+    unread_kind: Option<Section>,
+    /// The kind it seems to be, when it has an error: counted under Cannot be read.
+    unreadable: Option<Section>,
+    /// Its package: whether it is the package's manifest (its About), and whether it is an
+    /// entry that is not the manifest.
+    package: Option<(Uuid, bool, bool)>,
+}
+
+impl Place {
+    fn of(loaded: &Loaded, note: &Note) -> Self {
+        let section = note.section();
+        let manifest = note.is_manifest();
+        let package = match &note.owner {
+            super::Owner::Package(module) => Some((
+                module.id,
+                manifest,
+                note.entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.kind != "package"),
+            )),
+            _ => None,
+        };
+        let scopes = if manifest {
+            Vec::new()
+        } else {
+            let mut scopes = vec![
+                Scope::All,
+                match &note.owner {
+                    super::Owner::Builtin => Scope::Builtin,
+                    super::Owner::Package(module) => Scope::Package(module.id),
+                    super::Owner::Campaign(_) => Scope::Campaign,
+                },
+            ];
+            if loaded.in_scope(note, Scope::Uses) {
+                scopes.push(Scope::Uses);
+            }
+            scopes
+        };
+        Self {
+            section,
+            scopes,
+            unread_kind: (section == Section::Unreadable).then(|| note.unreadable_kind()),
+            unreadable: note.error.is_some().then(|| note.unreadable_kind()),
+            package,
+        }
+    }
+}
+
+/// Where a note sorts in the list: by its name as people read numbers (`natural_key`); notes
+/// with one key keep the order of their numbers, as the load's stable sort leaves them.
+type OrderKey = Vec<(String, u64)>;
+
+fn order_key(note: &Note) -> OrderKey {
+    super::natural_key(note.name())
+}
+
+/// The texts of `note` the word index reads: its name, its path and its creature facts.
+fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
+    add(&note.name().to_lowercase());
+    add(&searched_path(&note.path));
+    if let Some(facets) = facets {
+        for value in facets.texts() {
+            add(&value.to_lowercase());
+        }
+    }
+}
+
 /// See the module's words.
 pub struct LibraryIndex {
     words: WordIndex,
-    scopes: HashMap<Scope, ScopeNotes>,
-    /// Each section's notes in every scope: a search for a section's name finds them.
-    sections: HashMap<Section, Vec<u32>>,
     facts: FactIndex,
-    /// Each package's About: its first manifest note.
+    /// Each note's place, by its number.
+    places: Vec<Place>,
+    /// Each note's sort key, by its number.
+    keys: Vec<OrderKey>,
+    /// The notes in the list's order.
+    order: Vec<u32>,
+    /// Each note's row in `order`, by its number; shared with the list's [`Found`].
+    rank: Arc<[u32]>,
+    scopes: HashMap<Scope, ScopeNotes>,
+    /// Each section's notes in every scope, in the list's order: a search for a section's name
+    /// finds them.
+    sections: HashMap<Section, Vec<u32>>,
+    /// Each package's About: its first manifest note in the list's order.
     abouts: HashMap<Uuid, usize>,
     /// The packages with an entry that is not their manifest.
     filled: HashSet<Uuid>,
@@ -127,8 +217,11 @@ pub struct LibraryIndex {
 pub struct Found {
     notes: Arc<[u32]>,
     typo_from: usize,
-    /// Each note's row, sorted by note: `row_of` in O(log n). None: the notes are in order.
+    /// Each note's row, sorted by note: `row_of` in O(log n). None: the notes are in the list's
+    /// order, so a note's row is found by its rank.
     rows: Option<Vec<(u32, u32)>>,
+    /// Each note's row in the list's order, by its number, as the index had it.
+    rank: Arc<[u32]>,
     /// The index it was found in.
     revision: crate::design::memo::Revision,
 }
@@ -151,7 +244,12 @@ impl Found {
     pub fn row_of(&self, note: usize) -> Option<usize> {
         let note = u32::try_from(note).ok()?;
         match &self.rows {
-            None => self.notes.binary_search(&note).ok(),
+            None => {
+                let rank = *self.rank.get(note as usize)?;
+                self.notes
+                    .binary_search_by_key(&rank, |&at| self.rank[at as usize])
+                    .ok()
+            }
             Some(rows) => rows
                 .binary_search_by_key(&note, |&(at, _)| at)
                 .ok()
@@ -176,75 +274,136 @@ impl Found {
     }
 }
 
+/// A note's number in the index.
+fn number(at: usize) -> u32 {
+    u32::try_from(at).expect("fewer than 2^32 notes")
+}
+
 impl LibraryIndex {
-    /// The index of `loaded`'s notes: one pass over them.
+    /// The index of `loaded`'s notes: one pass over them, and one sort of their numbers.
     pub fn new(loaded: &Loaded) -> Self {
         let notes = &loaded.notes;
         read(notes.len());
         let facets = loaded.facets();
-        let number = |at: usize| u32::try_from(at).expect("fewer than 2^32 notes");
         let words = WordIndex::new(notes.len(), |at, add| {
-            let note = &notes[at];
-            add(&note.name().to_lowercase());
-            add(&searched_path(&note.path));
-            if let Some(facets) = &facets[at] {
-                for value in facets.texts() {
-                    add(&value.to_lowercase());
-                }
-            }
+            texts(&notes[at], facets[at].as_ref(), add);
         });
-        let mut scopes: HashMap<Scope, ScopeNotes> = HashMap::new();
-        // Each scope's notes, its notes of each section, and its unreadable notes by kind.
+        let places: Vec<Place> = notes.iter().map(|note| Place::of(loaded, note)).collect();
+        let keys: Vec<OrderKey> = notes.iter().map(order_key).collect();
+        let mut order: Vec<u32> = (0..notes.len()).map(number).collect();
+        order.sort_by(|a, b| keys[*a as usize].cmp(&keys[*b as usize]).then(a.cmp(b)));
+        let facts = FactIndex::new(
+            facets
+                .iter()
+                .enumerate()
+                .filter_map(|(at, facets)| Some((number(at), facets.as_ref()?))),
+        );
+        let mut index = Self {
+            words,
+            facts,
+            places,
+            keys,
+            order,
+            rank: Arc::from([]),
+            scopes: HashMap::new(),
+            sections: HashMap::new(),
+            abouts: HashMap::new(),
+            filled: HashSet::new(),
+            revision: crate::design::memo::Revised::new(()).revision(),
+        };
+        index.list();
+        index
+    }
+
+    /// Note `at` of `loaded` changed: it was `old` (with its facts then; None: a new note), and
+    /// `also` are the notes whose place can change with it (those that share an id or a key with
+    /// it, in or out of the campaign's uses). Only these notes are read, and only note `at` is
+    /// split into words; the list's order takes the note at its new place (a move of the numbers
+    /// after it), and the scopes' postings are made again from the kept places, with no note read.
+    pub(super) fn apply(
+        &mut self,
+        loaded: &Loaded,
+        at: usize,
+        old: Option<(&Note, Option<&Facets>)>,
+        also: &[usize],
+    ) {
+        read(1 + also.len());
+        let note = &loaded.notes[at];
+        let facets = loaded.facets();
+        self.words.apply(
+            at,
+            |add| {
+                if let Some((old, old_facets)) = old {
+                    texts(old, old_facets, add);
+                }
+            },
+            |add| texts(note, facets[at].as_ref(), add),
+        );
+        self.facts.apply(
+            number(at),
+            old.and_then(|(_, facets)| facets),
+            facets[at].as_ref(),
+        );
+        let key = order_key(note);
+        if at < self.places.len() {
+            let row = self.rank[at] as usize;
+            self.order.remove(row);
+            self.places[at] = Place::of(loaded, note);
+            self.keys[at] = key;
+        } else {
+            self.places.push(Place::of(loaded, note));
+            self.keys.push(key);
+        }
+        let row = self.order.partition_point(|&other| {
+            (&self.keys[other as usize], other) < (&self.keys[at], number(at))
+        });
+        self.order.insert(row, number(at));
+        for &other in also {
+            self.places[other] = Place::of(loaded, &loaded.notes[other]);
+        }
+        self.list();
+    }
+
+    /// The rows, the scopes' postings and counts, the sections' notes, the Abouts and the filled
+    /// packages, made from the order and the kept places in one pass, with no note read; and a
+    /// new revision.
+    fn list(&mut self) {
+        let mut rank = vec![0; self.order.len()];
+        for (row, &at) in self.order.iter().enumerate() {
+            rank[at as usize] = number(row);
+        }
+        self.rank = rank.into();
         type Lists = (
             Vec<u32>,
             HashMap<Section, Vec<u32>>,
             HashMap<Section, Vec<u32>>,
         );
         let mut scope_notes: HashMap<Scope, Lists> = HashMap::new();
+        let mut scopes: HashMap<Scope, ScopeNotes> = HashMap::new();
         let mut sections: HashMap<Section, Vec<u32>> = HashMap::new();
-        let mut abouts = HashMap::new();
-        let mut filled = HashSet::new();
-        for (at, note) in notes.iter().enumerate() {
-            let position = number(at);
-            let section = note.section();
-            sections.entry(section).or_default().push(position);
-            let unread_kind = (section == Section::Unreadable).then(|| note.unreadable_kind());
-            if let super::Owner::Package(module) = &note.owner {
-                if note
-                    .entry
-                    .as_ref()
-                    .is_some_and(|entry| entry.kind != "package")
-                {
-                    filled.insert(module.id);
+        let (mut abouts, mut filled) = (HashMap::new(), HashSet::new());
+        for &at in &self.order {
+            let place = &self.places[at as usize];
+            sections.entry(place.section).or_default().push(at);
+            if let Some((package, manifest, entry)) = place.package {
+                if entry {
+                    filled.insert(package);
                 }
-                if note.is_manifest() {
-                    abouts.entry(module.id).or_insert(at);
+                if manifest {
+                    abouts.entry(package).or_insert(at as usize);
                 }
             }
-            if note.is_manifest() {
-                continue;
-            }
-            let unreadable = note.error.is_some().then(|| note.unreadable_kind());
-            let mut add = |scope: Scope| {
+            for &scope in &place.scopes {
                 let (all, by_section, by_unread_kind) = scope_notes.entry(scope).or_default();
-                all.push(position);
-                by_section.entry(section).or_default().push(position);
-                if let Some(kind) = unread_kind {
-                    by_unread_kind.entry(kind).or_default().push(position);
+                all.push(at);
+                by_section.entry(place.section).or_default().push(at);
+                if let Some(kind) = place.unread_kind {
+                    by_unread_kind.entry(kind).or_default().push(at);
                 }
                 scopes
                     .entry(scope)
                     .or_insert_with(ScopeNotes::new)
-                    .count(section, unreadable);
-            };
-            add(Scope::All);
-            add(match &note.owner {
-                super::Owner::Builtin => Scope::Builtin,
-                super::Owner::Package(module) => Scope::Package(module.id),
-                super::Owner::Campaign(_) => Scope::Campaign,
-            });
-            if loaded.in_scope(note, Scope::Uses) {
-                add(Scope::Uses);
+                    .count(place.section, place.unreadable);
             }
         }
         for (scope, (all, by_section, by_unread_kind)) in scope_notes {
@@ -260,21 +419,11 @@ impl LibraryIndex {
                     .collect();
             }
         }
-        let facts = FactIndex::new(
-            facets
-                .iter()
-                .enumerate()
-                .filter_map(|(at, facets)| Some((number(at), facets.as_ref()?))),
-        );
-        Self {
-            words,
-            scopes,
-            sections,
-            facts,
-            abouts,
-            filled,
-            revision: crate::design::memo::Revised::new(()).revision(),
-        }
+        self.scopes = scopes;
+        self.sections = sections;
+        self.abouts = abouts;
+        self.filled = filled;
+        self.revision = crate::design::memo::Revised::new(()).revision();
     }
 
     fn scope(&self, scope: Scope) -> Option<&ScopeNotes> {
@@ -354,6 +503,7 @@ impl LibraryIndex {
                 typo_from: place.len(),
                 notes: place,
                 rows: None,
+                rank: Arc::clone(&self.rank),
                 revision: self.revision,
             };
         }
@@ -393,12 +543,16 @@ impl LibraryIndex {
                 Some((rank.filter(|_| kept)?, origin, at))
             })
             .collect();
-        if !parsed.words.is_empty() {
+        let row = |at: u32| self.rank[at as usize];
+        if parsed.words.is_empty() {
+            // The list's order: by name.
+            found.sort_unstable_by_key(|&(.., at)| row(at));
+        } else {
             // Best first: the exact name, then a prefix, then a whole word, then each word in any
             // order (a creature's whole word and a word that only holds the search are one tier,
-            // M3). A path, section or fact match comes next, and a typo comes last. The sort is
-            // stable, so the list's order (by name) stays inside each rank and origin.
-            found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+            // M3). A path, section or fact match comes next, and a typo comes last. Inside each
+            // rank and origin, the list's order (by name).
+            found.sort_unstable_by(|a, b| (a.0, &a.1, row(a.2)).cmp(&(b.0, &b.1, row(b.2))));
         }
         let typo_from = found
             .iter()
@@ -415,6 +569,7 @@ impl LibraryIndex {
             notes: notes.into(),
             typo_from,
             rows: Some(rows),
+            rank: Arc::clone(&self.rank),
             revision: self.revision,
         }
     }
@@ -459,7 +614,7 @@ impl LibraryIndex {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Owner, Scope, Section};
+    use super::super::{NoteChange, Owner, Scope, Section};
     use super::*;
     use crate::persistence::{Campaign, Module};
     use splat::content::Entry;
@@ -653,7 +808,7 @@ mod tests {
                 owner: Owner::Package(package.clone()),
             });
         }
-        notes.sort_by_cached_key(|note| note.name().to_lowercase());
+        notes.sort_by_cached_key(|note| super::super::natural_key(note.name()));
         let mut loaded = Loaded::fixture(notes);
         // The campaign can use what one package gives and every builtin entry.
         loaded.uses = Some(
@@ -837,6 +992,194 @@ mod tests {
         }
     }
 
+    /// The followed `loaded`, held to a new build of its notes: the list's answers (matches,
+    /// order, typos, rows), the counts, the filter choices, the Abouts, and the parts kept with
+    /// the notes (facts, duplicates, shared paths, problems).
+    fn same_as_new(loaded: &Loaded, scopes: &[Scope], filters: &[Filter]) {
+        let mut fresh = Loaded::fixture(loaded.notes.to_vec());
+        fresh.uses = loaded.uses.clone();
+        fresh.chosen = loaded.chosen.clone();
+        fresh.refresh_diagnostics();
+        assert_eq!(loaded.facets(), fresh.facets());
+        assert_eq!(loaded.duplicate_ids(), fresh.duplicate_ids());
+        for at in 0..loaded.notes.len() {
+            assert_eq!(loaded.duplicates(at), fresh.duplicates(at), "note {at}");
+        }
+        assert_eq!(loaded.shared_paths(), fresh.shared_paths());
+        let said = |l: &Loaded| {
+            l.diagnostics
+                .iter()
+                .map(|d| (d.file.clone(), d.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said(loaded), said(&fresh));
+        let (followed, new) = (loaded.index(), fresh.index());
+        for &scope in scopes {
+            assert_eq!(followed.total(scope), new.total(scope));
+            assert_eq!(followed.section_counts(scope), new.section_counts(scope));
+            assert_eq!(
+                followed.unreadable_counts(scope),
+                new.unreadable_counts(scope)
+            );
+            assert_eq!(
+                followed.choices(loaded, scope),
+                new.choices(&fresh, scope),
+                "{scope:?}"
+            );
+            for section in every_section() {
+                let kinds: &[Option<Section>] = if section == Section::Unreadable {
+                    &[None, Some(Section::Spells), Some(Section::Creatures)]
+                } else {
+                    &[None]
+                };
+                for &kind in kinds {
+                    for query in [
+                        "",
+                        "wolf",
+                        "wlof",
+                        "zephyr",
+                        "winter wolf",
+                        "spells",
+                        "fire",
+                    ] {
+                        for filter in filters {
+                            let place = (scope, section, kind);
+                            let a = followed.find(loaded, place, query, filter);
+                            let b = new.find(&fresh, place, query, filter);
+                            let shown = (a.notes(), a.typo_from());
+                            assert_eq!(
+                                shown,
+                                (b.notes(), b.typo_from()),
+                                "{query:?} in {place:?} with {filter:?}"
+                            );
+                            for note in 0..loaded.notes.len() {
+                                assert_eq!(a.row_of(note), b.row_of(note));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for scope in scopes {
+            if let Scope::Package(package) = *scope {
+                assert_eq!(followed.about(package), new.about(package));
+                assert_eq!(followed.has_entries(package), new.has_entries(package));
+            }
+        }
+    }
+
+    #[test]
+    fn a_followed_index_is_a_new_index() {
+        // A run of edits, renames, moves and new notes, with notes that stop parsing and two
+        // files with one id: after each, the index that followed the changes answers as a new
+        // build of the notes does.
+        let mut seed = Seed(5);
+        let (mut loaded, packages) = notes(240, &mut seed);
+        let _ = loaded.index();
+        let _ = (loaded.duplicate_ids(), loaded.shared_paths());
+        loaded.refresh_diagnostics();
+        let mut scopes = vec![Scope::All, Scope::Uses, Scope::Builtin, Scope::Campaign];
+        scopes.extend(packages.iter().map(|&id| Scope::Package(id)));
+        let mut forest = Filter::default();
+        forest.toggle(Facet::Habitat, "Forest");
+        let mut huge = Filter::default();
+        huge.toggle(Facet::Size, "Huge");
+        let filters = [Filter::default(), forest, huge];
+        let mut templates: Vec<Entry> = FACTS.iter().map(|facts| creature("x", facts)).collect();
+        templates.extend(["spell", "rule"].map(|kind| entry("x", kind)));
+        let words = ["zephyr", "wolf", "winter", "ash", "Wolf"];
+        let mut seen = [0; 7];
+        for step in 0..140 {
+            let at = seed.next(loaded.notes.len());
+            let mut note = loaded.notes[at].clone();
+            let name = format!(
+                "{} {}",
+                words[seed.next(words.len())],
+                words[seed.next(words.len())]
+            );
+            let kind = seed.next(7);
+            seen[kind] += 1;
+            match kind {
+                // A rename, with the file's new name.
+                0 | 1 => {
+                    if let Some(entry) = &mut note.entry {
+                        entry.name = name.clone();
+                    }
+                    note.path = format!("Creatures/{name}.md");
+                }
+                // A move to another folder, or onto the path another note has.
+                2 => {
+                    note.path = if seed.next(2) == 0 {
+                        format!("Moved/{}", note.path)
+                    } else {
+                        loaded.notes[seed.next(loaded.notes.len())].path.clone()
+                    }
+                }
+                // The file stops parsing.
+                3 => {
+                    note.entry = None;
+                    note.error = Some("Cannot be read".into());
+                    note.text = crate::design::memo::Revised::new(format!(
+                        "splat_kind: {}\n",
+                        ["spell", "creature", "rule"][seed.next(3)]
+                    ));
+                }
+                // A second file with another note's id (a sync conflict's copy).
+                4 => {
+                    let other = loaded.notes[seed.next(loaded.notes.len())]
+                        .entry
+                        .as_ref()
+                        .map(|entry| entry.id);
+                    if let (Some(entry), Some(id)) = (&mut note.entry, other) {
+                        entry.id = id;
+                    }
+                }
+                // Other words: a readable note again, with other facts.
+                5 => {
+                    let mut entry = templates[seed.next(templates.len())].clone();
+                    entry.name = name.clone();
+                    entry.id = Uuid::new_v4();
+                    entry.path = note.path.clone();
+                    note.entry = Some(entry);
+                    note.error = None;
+                }
+                // A new note: a copy of this one, under a new name and id.
+                _ => {
+                    if let Some(entry) = &mut note.entry {
+                        entry.name = name.clone();
+                        entry.id = Uuid::new_v4();
+                    }
+                    note.path = format!("New/{name} {step}.md");
+                }
+            }
+            let change = if kind == 6 {
+                NoteChange::Add(note)
+            } else {
+                NoteChange::Edit(at, note)
+            };
+            loaded.apply(vec![change]);
+            if step % 20 == 19 {
+                same_as_new(&loaded, &scopes, &filters);
+            }
+        }
+        assert!(
+            seen.iter().all(|&count| count > 5),
+            "each change is made: {seen:?}"
+        );
+        assert!(
+            !loaded.duplicate_ids().is_empty(),
+            "the run leaves two files with one id"
+        );
+        // Two changes in one apply.
+        let (a, b) = (loaded.notes[3].clone(), loaded.notes[4].clone());
+        let mut renamed = a.clone();
+        if let Some(entry) = &mut renamed.entry {
+            entry.name = "zephyr pair".into();
+        }
+        loaded.apply(vec![NoteChange::Edit(3, renamed), NoteChange::Add(b)]);
+        same_as_new(&loaded, &scopes, &filters);
+    }
+
     #[test]
     fn a_search_reads_only_the_notes_its_words_or_facts_can_match() {
         // At the design size (100,000 Library notes) and at 1,000: the same search, filter and
@@ -858,7 +1201,7 @@ mod tests {
                 let mut entry = rare.clone();
                 entry.name = format!("Saltrunner {at}");
                 entry.id = Uuid::new_v4();
-                loaded.notes.push(Note {
+                loaded.notes.fixture_mut().push(Note {
                     path: format!("Creatures/Saltrunner {at}.md"),
                     text: crate::design::memo::Revised::new(String::new()),
                     entry: Some(entry),
@@ -869,6 +1212,7 @@ mod tests {
                 });
             }
             loaded.uses = None;
+            loaded.fixture_changed();
             NOTES_READ.with(|read| read.set(0));
             let index = loaded.index();
             let built = NOTES_READ.with(|read| read.replace(0));
@@ -965,6 +1309,31 @@ mod tests {
                 NOTES_READ.with(std::cell::Cell::get),
                 0,
                 "a count reads no note"
+            );
+            // A change of one note reads and splits into words only that note (its old and
+            // new words), and the list finds it under its new name.
+            let at = loaded.notes.len() - 1;
+            NOTES_READ.with(|read| read.set(0));
+            crate::matching::DOCUMENTS_TOKENISED.with(|count| count.set(0));
+            loaded.edit(at, |note| {
+                note.entry.as_mut().expect("a creature").name = "Zephyr Runner".into();
+            });
+            asked.push((
+                NOTES_READ.with(|read| read.replace(0)),
+                crate::matching::DOCUMENTS_TOKENISED.with(|count| count.replace(0)),
+                0,
+            ));
+            let found = loaded.index().find(
+                &loaded,
+                (Scope::All, Section::All, None),
+                "zephyr",
+                &Filter::default(),
+            );
+            assert_eq!(found.notes(), [at]);
+            assert_eq!(
+                asked.last().map(|&(read, tokenised, _)| (read, tokenised)),
+                Some((1, 2)),
+                "one change reads one note, and splits its old and new words"
             );
             reads.push(asked);
         }

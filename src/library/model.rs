@@ -1208,10 +1208,7 @@ impl Library {
             {
                 set.insert(entry.id);
             }
-            self.selected = Some(loaded.notes.len());
-            loaded.notes.push(note);
-            loaded.invalidate();
-            loaded.refresh_diagnostics();
+            self.selected = loaded.apply(vec![NoteChange::Add(note)]).first().copied();
             let _ = self.draft.replace(draft);
             self.draft_revision += 1;
             self.source = true;
@@ -2123,18 +2120,16 @@ impl Library {
         };
         let mut file_gone = false;
         if let Some(change) = self.disk_change.take() {
-            if let Some(path) = change.moved_to {
-                self.loaded.as_mut().unwrap().notes[i].path = path;
-                self.stale = true;
-            }
-            match change.text {
-                Some(text) => {
-                    self.loaded.as_mut().unwrap().notes[i].text =
-                        crate::design::memo::Revised::new(text)
+            self.stale |= change.moved_to.is_some();
+            file_gone = change.text.is_none();
+            self.loaded.as_mut().unwrap().edit(i, |note| {
+                if let Some(path) = change.moved_to {
+                    note.path = path;
                 }
-                None => file_gone = true,
-            }
-            self.loaded.as_mut().unwrap().invalidate();
+                if let Some(text) = change.text {
+                    note.text = crate::design::memo::Revised::new(text);
+                }
+            });
         }
         self.save_selected(file_gone);
     }
@@ -2806,9 +2801,7 @@ impl Library {
                     uses.insert(entry.id);
                     chosen.insert(entry.id);
                 }
-                let created_path = path.clone();
-                let created_owner = owner.key();
-                l.notes.push(Note {
+                let at = l.apply(vec![NoteChange::Add(Note {
                     path,
                     text: crate::design::memo::Revised::new(text.clone()),
                     entry: Some(entry),
@@ -2816,11 +2809,9 @@ impl Library {
                     fault: None,
                     manifest_gone: false,
                     owner,
-                });
-                l.notes.sort_by_cached_key(|n| natural_key(n.name()));
-                l.invalidate();
+                })]);
                 self.matches = None;
-                self.selected = file_at(&l.notes, (created_owner, &created_path));
+                self.selected = at.first().copied();
                 if self.selected.is_some() {
                     self.trail.leave(left);
                 }

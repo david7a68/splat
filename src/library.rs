@@ -1119,11 +1119,10 @@ impl Library {
             before,
             after: after.clone(),
         });
-        let loaded = self.loaded.as_mut().unwrap();
-        loaded.notes[index].entry = Some(updated);
-        loaded.notes[index].text = crate::design::memo::Revised::new(after.clone());
-        loaded.invalidate();
-        loaded.refresh_diagnostics();
+        self.loaded.as_mut().unwrap().edit(index, |note| {
+            note.entry = Some(updated);
+            note.text = crate::design::memo::Revised::new(after.clone());
+        });
         let _ = self.draft.replace(after);
         // The draft changed: a failed Save of the old words no longer owns it.
         self.draft_revision += 1;
@@ -1142,18 +1141,19 @@ impl Library {
         self.stale = true;
         self.content_changed = Some(undo.root.clone());
         if let Some(index) = self.selected {
-            let note = &mut self.loaded.as_mut().unwrap().notes[index];
+            let loaded = self.loaded.as_mut().unwrap();
+            let note = &loaded.notes[index];
             if note.path == undo.path && note.owner.root() == Some(undo.root.as_path()) {
-                note.text = crate::design::memo::Revised::new(undo.before.clone());
-                note.entry = Entry::parse(&note.path, &note.text).ok();
-                let _ = self.draft.replace(note.text.as_str());
+                loaded.edit(index, |note| {
+                    note.text = crate::design::memo::Revised::new(undo.before.clone());
+                    note.entry = Entry::parse(&note.path, &note.text).ok();
+                });
+                let _ = self.draft.replace(&undo.before);
                 // The draft changed: a failed Save of the old words no longer owns it.
                 self.draft_revision += 1;
             }
         }
         let _ = self.kept.take_identity();
-        self.loaded.as_mut().unwrap().invalidate();
-        self.loaded.as_mut().unwrap().refresh_diagnostics();
         Ok(())
     }
 
@@ -1184,7 +1184,11 @@ impl Library {
                 .get(index)
                 .is_some_and(|note| loaded.chose(note))
         });
-        let Some(note) = self.loaded.as_mut().and_then(|l| l.notes.get_mut(index)) else {
+        let Some(mut note) = self
+            .loaded
+            .as_ref()
+            .and_then(|l| l.notes.get(index).cloned())
+        else {
             return;
         };
         if let Some(path) = change.moved_to {
@@ -1202,7 +1206,7 @@ impl Library {
             note.text = crate::design::memo::Revised::default();
             self.stale = true;
             if let Some(loaded) = &mut self.loaded {
-                loaded.invalidate();
+                loaded.apply(vec![NoteChange::Edit(index, note)]);
             }
             self.matches = None;
             return;
@@ -1225,15 +1229,7 @@ impl Library {
             }
             None => {
                 self.kept.set_removed(LetGo {
-                    note: Note {
-                        path: note.path.clone(),
-                        text: note.text.clone(),
-                        entry: note.entry.clone(),
-                        error: note.error.clone(),
-                        fault: note.fault.clone(),
-                        manifest_gone: note.manifest_gone,
-                        owner: note.owner.clone(),
-                    },
+                    note: note.clone(),
                     used,
                     chosen,
                     campaign: None,
@@ -1244,7 +1240,7 @@ impl Library {
             }
         }
         if let Some(loaded) = &mut self.loaded {
-            loaded.invalidate();
+            loaded.apply(vec![NoteChange::Edit(index, note)]);
         }
         self.matches = None;
     }
@@ -2081,13 +2077,12 @@ impl Library {
             match moved {
                 Ok(Some(Some((owner, path, text)))) => {
                     let loaded = self.loaded.as_mut().unwrap();
-                    let note = &mut loaded.notes[i];
-                    note.path = path;
-                    note.owner = owner;
-                    let (same, moved_to) = (*note.text == text, note.path.clone());
-                    // The note has a new place: what was worked out from the notes (the list's
-                    // index too) is worked out again.
-                    loaded.invalidate();
+                    let (same, moved_to) = (*loaded.notes[i].text == text, path.clone());
+                    // The note has a new place: the list's index and the rest follow it.
+                    loaded.edit(i, |note| {
+                        note.path = path;
+                        note.owner = owner;
+                    });
                     if !same {
                         self.disk_change = Some(DiskChange {
                             text: Some(text),
@@ -2097,8 +2092,8 @@ impl Library {
                         self.error = Some(PageError::Own(NOTE_CHANGED.clone()));
                         return;
                     }
+                    // The list follows the move (`edit`): no load again.
                     file_gone = false;
-                    self.stale = true;
                 }
                 Err(error) => {
                     self.error = Some(error);
@@ -2220,29 +2215,24 @@ impl Library {
                 {
                     self.renamed = Some((module.id, entry.name.clone()));
                     let id = module.id;
-                    for note in &mut l.notes {
-                        if let Owner::Package(owner) = &mut note.owner
-                            && owner.id == id
-                        {
-                            owner.name = entry.name.clone();
-                        }
-                    }
+                    l.rename_package(id, &entry.name);
                 }
                 self.stale |= l.notes[i]
                     .entry
                     .as_ref()
                     .is_none_or(|old| old.id != entry.id);
-                l.notes[i].entry = Some(entry);
-                l.notes[i].text = crate::design::memo::Revised::new(self.draft.as_str().to_owned());
-                l.notes[i].error = None;
-                // A manifest written from its draft is on disk again.
-                l.notes[i].manifest_gone = false;
-                l.invalidate();
+                let text = self.draft.as_str().to_owned();
+                l.edit(i, |note| {
+                    note.entry = Some(entry);
+                    note.text = crate::design::memo::Revised::new(text);
+                    note.error = None;
+                    // A manifest written from its draft is on disk again.
+                    note.manifest_gone = false;
+                });
                 self.matches = None;
                 self.just_saved = true;
                 self.save_failure = None;
                 self.content_changed = Some(root);
-                l.refresh_diagnostics();
                 self.error = None;
                 // Written: the repair it was opened for is done. A failed Save keeps it.
                 self.repair_link = None;
@@ -2382,8 +2372,9 @@ mod tests {
             let mut entry = base.clone();
             entry.id = Uuid::from_u128(id);
             entry.key = key.map(str::to_owned);
-            loaded.notes.push(Note {
-                path: format!("{}.md", loaded.notes.len()),
+            let path = format!("{}.md", loaded.notes.len());
+            loaded.notes.fixture_mut().push(Note {
+                path,
                 text: crate::design::memo::Revised::default(),
                 entry: Some(entry),
                 error: None,
@@ -2392,7 +2383,7 @@ mod tests {
                 owner: Owner::Builtin,
             });
         }
-        loaded.notes.push(Note {
+        loaded.notes.fixture_mut().push(Note {
             path: "Broken.md".into(),
             text: crate::design::memo::Revised::default(),
             entry: None,
@@ -2425,13 +2416,13 @@ mod tests {
             assert_eq!(loaded.duplicate_ids(), &ids);
         };
         check(&loaded);
-        for (at, note) in loaded.notes.iter_mut().enumerate() {
+        for (at, note) in loaded.notes.fixture_mut().iter_mut().enumerate() {
             if let Some(entry) = &mut note.entry {
                 entry.id = Uuid::from_u128(at as u128 + 10);
                 entry.key = None;
             }
         }
-        loaded.invalidate();
+        loaded.fixture_changed();
         check(&loaded);
         assert!(loaded.duplicate_ids().is_empty());
     }
@@ -2551,10 +2542,13 @@ mod tests {
             .iter()
             .position(|n| n.name() == "Fine")
             .unwrap();
-        loaded.notes[fine].entry.as_mut().unwrap().body =
-            "See [[Nowhere]] and [[Nor Here]].\n".into();
+        loaded.notes.fixture_mut()[fine]
+            .entry
+            .as_mut()
+            .unwrap()
+            .body = "See [[Nowhere]] and [[Nor Here]].\n".into();
         assert_eq!(loaded.broken_link_notes(&index).len(), 2);
-        loaded.invalidate();
+        loaded.fixture_changed();
         assert_eq!(
             names(&loaded, loaded.broken_link_notes(&index)),
             ["Both", "Fine", "Linker"]
@@ -2569,7 +2563,11 @@ mod tests {
             [1, 2, 1]
         );
         // A new index finds them again, with the same notes.
-        loaded.notes[fine].entry.as_mut().unwrap().body = "See [[Linker]].\n".into();
+        loaded.notes.fixture_mut()[fine]
+            .entry
+            .as_mut()
+            .unwrap()
+            .body = "See [[Linker]].\n".into();
         let other = std::sync::Arc::new(
             crate::lookup::ContentIndex::load(std::slice::from_ref(&module), None).unwrap(),
         );
@@ -2881,7 +2879,7 @@ mod tests {
         }
         let copy_path = path(&copy);
         let mut loaded = library.loaded.take().unwrap();
-        loaded.notes.insert(0, copy);
+        loaded.notes.fixture_mut().insert(0, copy);
         library.loaded = Some(loaded);
         library.selected = None;
         library.open_link_to(gamma, &gamma_path, None);
@@ -2990,7 +2988,7 @@ mod tests {
         let owner = library.loaded.as_ref().unwrap().notes[0].owner.clone();
         let package = owner.id().unwrap();
         let text = note_text("First", "package", Some("first"));
-        library.loaded.as_mut().unwrap().notes[0] = Note {
+        library.loaded.as_mut().unwrap().notes.fixture_mut()[0] = Note {
             path: "Package.md".into(),
             entry: Some(Entry::parse("Package.md", &text).unwrap()),
             text: crate::design::memo::Revised::new(text),
@@ -2999,9 +2997,9 @@ mod tests {
             manifest_gone: false,
             owner,
         };
-        library.loaded.as_mut().unwrap().notes[1].owner =
+        library.loaded.as_mut().unwrap().notes.fixture_mut()[1].owner =
             library.loaded.as_ref().unwrap().notes[0].owner.clone();
-        library.loaded.as_mut().unwrap().invalidate();
+        library.loaded.as_mut().unwrap().fixture_changed();
         library.scope = Scope::Package(package);
         let campaigns = Campaigns::default();
         // The About row's and the All entries row's selected marks, as the list shows them.
@@ -3032,14 +3030,16 @@ mod tests {
         let loaded = library.loaded.as_mut().unwrap();
         assert!(loaded.can_rename_links(0, "First", "New name"));
         assert!(!loaded.can_rename_links(0, "First", "Second"));
-        loaded.notes[1].path = "Elsewhere/FIRST.md".into();
+        loaded.edit(1, |note| note.path = "Elsewhere/FIRST.md".into());
         assert!(!loaded.can_rename_links(0, "First", "New name"));
-        loaded.notes[1].path = "Second.md".into();
-        loaded.notes[1].entry.as_mut().unwrap().name = "First".into();
+        loaded.edit(1, |note| {
+            note.path = "Second.md".into();
+            note.entry.as_mut().unwrap().name = "First".into();
+        });
         assert!(!loaded.can_rename_links(0, "First", "New name"));
 
         // Round 24 FC4: the offer's count reads the notes once; an unchanged frame reads none,
-        // and an edited note (`invalidate`) is counted again.
+        // and an edited note (`Loaded::apply`) is counted again.
         let scans = || RENAME_LINK_SCANS.with(std::cell::Cell::get);
         let start = scans();
         let before = loaded.rename_link_count("Watch", "Ward");
@@ -3051,11 +3051,12 @@ mod tests {
             .iter()
             .position(|note| note.owner.root().is_some())
             .expect("fixture: a note in a folder");
-        loaded.notes[linker].text.revise(|text| {
-            text.push_str("\nSee [[Watch]].\n");
-            crate::design::memo::Changed::Yes
+        loaded.edit(linker, |note| {
+            note.text.revise(|text| {
+                text.push_str("\nSee [[Watch]].\n");
+                crate::design::memo::Changed::Yes
+            });
         });
-        loaded.invalidate();
         assert_eq!(loaded.rename_link_count("Watch", "Ward"), before + 1);
         assert_eq!(scans(), start + 2, "an edited note is counted again");
     }
@@ -3907,7 +3908,7 @@ mod tests {
         }]);
         assert_eq!(loaded.count(Section::All), 1);
         assert_eq!(loaded.subtitles().len(), 1);
-        loaded.notes.push(Note {
+        loaded.notes.fixture_mut().push(Note {
             path: "second.md".into(),
             text: crate::design::memo::Revised::default(),
             entry: None,
@@ -3916,7 +3917,7 @@ mod tests {
             manifest_gone: false,
             owner: Owner::Builtin,
         });
-        loaded.invalidate();
+        loaded.fixture_changed();
         assert_eq!(loaded.count(Section::All), 2);
         assert_eq!(loaded.subtitles().len(), 2);
     }
@@ -4279,8 +4280,8 @@ mod tests {
             fault: None,
             manifest_gone: false,
         };
-        loaded.notes.push(copy);
-        loaded.invalidate();
+        loaded.notes.fixture_mut().push(copy);
+        loaded.fixture_changed();
         library.open_entry(0);
         library.peek = None;
         let pressed = press_tile(&mut library, "Detect Magic");
@@ -4290,8 +4291,8 @@ mod tests {
             "a tile for two copies opens neither (pressed: {pressed})"
         );
         assert!(library.peek.is_none(), "nor in Lookup");
-        library.loaded.as_mut().unwrap().notes.pop();
-        library.loaded.as_mut().unwrap().invalidate();
+        library.loaded.as_mut().unwrap().notes.fixture_mut().pop();
+        library.loaded.as_mut().unwrap().fixture_changed();
         // The Druid's stat block lists end their lines with `\` and cast a spell no note has:
         // its spells resolve, and the same notes resolve them once.
         library.open_entry(8);
@@ -4312,15 +4313,15 @@ mod tests {
         let looked = SPELL_LOOKUPS.with(std::cell::Cell::get);
         spells::resolve(&dragon, &*loaded);
         assert_eq!(SPELL_LOOKUPS.with(std::cell::Cell::get), looked);
-        loaded.invalidate();
+        loaded.fixture_changed();
         spells::resolve(&dragon, &*loaded);
         assert!(
             SPELL_LOOKUPS.with(std::cell::Cell::get) > looked,
             "a change resolves again"
         );
         // Conflicting identities must not choose an arbitrary destination.
-        let duplicate = &loaded.notes[2];
-        loaded.notes.push(Note {
+        let duplicate = loaded.notes[2].clone();
+        loaded.notes.fixture_mut().push(Note {
             path: "duplicate.md".into(),
             text: duplicate.text.clone(),
             entry: duplicate.entry.clone(),

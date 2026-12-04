@@ -777,6 +777,7 @@ pub fn unregister_count(notes: &[Note], package: Uuid) -> usize {
         .count()
 }
 
+#[derive(Clone)]
 pub struct Note {
     pub path: String,
     /// The file's text, with its revision (layout PR 9b-C): set when the note loads, saves or
@@ -902,6 +903,43 @@ impl Note {
 pub struct DuplicateIndex {
     ids: std::collections::HashMap<Uuid, Vec<usize>>,
     pub keys: std::collections::HashMap<String, Vec<usize>>,
+    /// Each path's notes (two owners can each have a note at one path).
+    paths: std::collections::HashMap<String, Vec<usize>>,
+}
+
+/// `at` among the notes of `key` in `map` (sorted), after the notes there now go to `also`.
+fn list_note<K: std::hash::Hash + Eq>(
+    map: &mut std::collections::HashMap<K, Vec<usize>>,
+    key: K,
+    at: usize,
+    also: &mut Vec<usize>,
+) {
+    let notes = map.entry(key).or_default();
+    also.extend(notes.iter().copied());
+    if let Err(place) = notes.binary_search(&at) {
+        notes.insert(place, at);
+    }
+}
+
+/// `at` out of the notes of `key` in `map`; the notes left there go to `also`.
+fn unlist_note<K, Q>(
+    map: &mut std::collections::HashMap<K, Vec<usize>>,
+    key: &Q,
+    at: usize,
+    also: &mut Vec<usize>,
+) where
+    K: std::borrow::Borrow<Q> + std::hash::Hash + Eq,
+    Q: std::hash::Hash + Eq + ?Sized,
+{
+    if let Some(notes) = map.get_mut(key) {
+        if let Ok(place) = notes.binary_search(&at) {
+            notes.remove(place);
+        }
+        also.extend(notes.iter().copied());
+        if notes.is_empty() {
+            map.remove(key);
+        }
+    }
 }
 
 /// An entry as other entries name it: its id, and its key when it has one.
@@ -952,9 +990,58 @@ pub struct Diagnostic {
 /// Marks a checked entry whose path another owner shares, so its problems go back to its own note.
 const SHARED_PATH_TAG: &str = "\u{0}note:";
 
+/// The Library's notes, which every reader reads as a slice (`Deref`) and no reader can change:
+/// after a load, [`Loaded::apply`] is the one way they change, so every part kept with them (the
+/// list's index, the facets, the duplicates) follows each change.
+#[derive(Default)]
+pub struct Notes(Vec<Note>);
+
+impl std::ops::Deref for Notes {
+    type Target = [Note];
+    fn deref(&self) -> &[Note] {
+        &self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a Notes {
+    type Item = &'a Note;
+    type IntoIter = std::slice::Iter<'a, Note>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl From<Vec<Note>> for Notes {
+    fn from(notes: Vec<Note>) -> Self {
+        Self(notes)
+    }
+}
+
+impl Notes {
+    /// Tests only: the notes, to set a fixture up. Call [`Loaded::fixture_changed`] after, so
+    /// what was worked out from the old notes is worked out again.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture_mut(&mut self) -> &mut Vec<Note> {
+        &mut self.0
+    }
+}
+
+/// One applied change, as [`Loaded::apply`] hands it on: the note's place, the note before (None
+/// for a new one), its facts before, and the other notes whose duplicate state can change with it.
+type Applied = (usize, Option<Note>, Option<Facets>, Vec<usize>);
+
+/// A change of the Library's notes after a load: what [`Loaded::apply`] takes.
+pub enum NoteChange {
+    /// Note `at` is now this note: an edit, a move, a new identity, or the file's own words
+    /// again after a change outside Splat.
+    Edit(usize, Note),
+    /// A new note: it takes the place after the last.
+    Add(Note),
+}
+
 #[derive(Default)]
 pub struct Loaded {
-    pub notes: Vec<Note>,
+    pub notes: Notes,
     pub owners: Vec<Owner>,
     /// Problems that kept content from loading. The notes cannot show these again.
     /// Each keyed by its package or campaign id, so two packages with one name count twice.
@@ -970,7 +1057,7 @@ pub struct Loaded {
     pub unreadable_counted: bool,
     /// Paths that more than one note has, such as `Rules/Watch.md` in two packages, with the
     /// owner name of each note there. Rows that name one of these files name its owner too.
-    /// `invalidate` clears it.
+    /// [`Loaded::apply`] keeps it.
     shared_paths: std::sync::OnceLock<std::collections::HashMap<String, Vec<String>>>,
     /// What the active campaign can use: its selections and what they require.
     pub uses: Option<std::collections::HashSet<Uuid>>,
@@ -984,17 +1071,17 @@ pub struct Loaded {
     /// Each note's creature facts, for search and the creature filter.
     pub facets: std::sync::OnceLock<Vec<Option<Facets>>>,
     /// The list's index of these notes (`index::LibraryIndex`): made at its first read, and
-    /// again after `invalidate`.
+    /// kept by [`Loaded::apply`].
     index: std::sync::OnceLock<index::LibraryIndex>,
     /// Listed entries with a broken link, found against this link index. A new index, an edited
-    /// note (`invalidate`) or a reload (a new `Loaded`) finds them again.
+    /// note ([`Loaded::apply`]) or a reload (a new `Loaded`) finds them again.
     broken_links: std::sync::Mutex<Option<BrokenLinks>>,
     /// How many links a rename's offer would change, for its old and new names. A reload (a new
-    /// `Loaded`) or an edited note (`invalidate`) counts them again.
+    /// `Loaded`) or an edited note ([`Loaded::apply`]) counts them again.
     rename_links: std::sync::Mutex<Option<((String, String), usize)>>,
     /// The entries that need an entry (by its id and key), by name: Remove's result and a
     /// deleted draft's warning show them in every frame. A reload (a new `Loaded`) or an edited
-    /// note (`invalidate`) finds them again.
+    /// note ([`Loaded::apply`]) finds them again.
     pub dependents: std::sync::Mutex<std::collections::HashMap<EntryRef, DependentNames>>,
     /// Creatures' Spellcasting resolved through these notes, cleared with the other caches.
     pub spells: spells::SpellCache,
@@ -1003,13 +1090,14 @@ impl Loaded {
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture(notes: Vec<Note>) -> Self {
         Self {
-            notes,
+            notes: notes.into(),
             ..Self::default()
         }
     }
 
     /// The list's index of these notes: a search, a filter, a count and a frame read it, not
-    /// the notes. Made once for these notes; `invalidate` drops it at a change.
+    /// the notes. Made once for these notes at their first read; [`Loaded::apply`] makes it
+    /// follow each change.
     pub fn index(&self) -> &index::LibraryIndex {
         self.index.get_or_init(|| index::LibraryIndex::new(self))
     }
@@ -1123,7 +1211,7 @@ impl Loaded {
     }
 
     /// How many links in the notes name `old`, for the offer to change them to `new`. Counted
-    /// once per pair of names until `invalidate` or a reload.
+    /// once per pair of names until a change ([`Loaded::apply`]) or a reload.
     pub fn rename_link_count(&self, old: &str, new: &str) -> usize {
         let mut cache = self
             .rename_links
@@ -1255,13 +1343,14 @@ impl Loaded {
                         index.keys.entry(key.clone()).or_default().push(at);
                     }
                 }
+                index.paths.entry(note.path.clone()).or_default().push(at);
             }
             index
         })
     }
     /// Why Save would refuse this parse of note `index`'s draft, without writing anything. Save
     /// asks this before it writes, and a repair draft shows the same reason as its notice. It
-    /// reads the identity index, which `invalidate` clears.
+    /// reads the identity index, which [`Loaded::apply`] keeps.
     pub fn draft_refusal(&self, index: usize, draft: &Result<Entry, String>) -> Option<String> {
         let entry = match draft {
             Ok(entry) => entry,
@@ -1612,7 +1701,185 @@ impl Loaded {
             .find(|(s, _)| *s == section)
             .map_or(0, |(_, n)| *n)
     }
-    pub fn invalidate(&mut self) {
+    /// Applies `changes` to the notes, in order, and makes every part kept with the notes
+    /// follow them: the list's index (only the changed notes are read and split into words), the
+    /// facets, the duplicates and shared paths, and the problems. What is worked out the first
+    /// time a page asks (the row subtitles, broken links, dependents, spells) is dropped, to be
+    /// worked out again. Gives each change's note place.
+    pub fn apply(&mut self, changes: Vec<NoteChange>) -> Vec<usize> {
+        if self.index.get().is_some() {
+            // The index's Uses scope reads the duplicates.
+            let _ = self.duplicate_index();
+        }
+        let mut done = Vec::new();
+        for change in changes {
+            let (at, old) = match change {
+                NoteChange::Edit(at, note) => {
+                    (at, Some(std::mem::replace(&mut self.notes.0[at], note)))
+                }
+                NoteChange::Add(note) => {
+                    self.notes.0.push(note);
+                    (self.notes.len() - 1, None)
+                }
+            };
+            let also = self.patch_maps(at, old.as_ref());
+            let facets = self.notes[at].entry.as_ref().and_then(Facets::of);
+            let old_facets = match self.facets.get_mut() {
+                Some(kept) if at < kept.len() => std::mem::replace(&mut kept[at], facets),
+                Some(kept) => {
+                    kept.push(facets);
+                    None
+                }
+                None => None,
+            };
+            done.push((at, old, old_facets, also));
+        }
+        self.patch_duplicate_ids(&done);
+        self.patch_shared_paths(&done);
+        if let Some(mut index) = self.index.take() {
+            for (at, old, old_facets, also) in &done {
+                let old = old.as_ref().map(|note| (note, old_facets.as_ref()));
+                index.apply(self, *at, old, also);
+            }
+            let _ = self.index.set(index);
+        }
+        self.drop_asked();
+        self.refresh_diagnostics();
+        done.into_iter().map(|(at, ..)| at).collect()
+    }
+
+    /// Note `at`'s id, key and path in the duplicate index, from `old`'s (None: a new note) to
+    /// its own now. Gives the other notes with the old or the new id or key: their duplicate
+    /// state can change with it.
+    fn patch_maps(&mut self, at: usize, old: Option<&Note>) -> Vec<usize> {
+        let Some(maps) = self.duplicates.get_mut() else {
+            return Vec::new();
+        };
+        let (mut also, mut same_path) = (Vec::new(), Vec::new());
+        if let Some(old) = old {
+            if let Some(entry) = &old.entry {
+                unlist_note(&mut maps.ids, &entry.id, at, &mut also);
+                if let Some(key) = &entry.key {
+                    unlist_note(&mut maps.keys, key.as_str(), at, &mut also);
+                }
+            }
+            unlist_note(&mut maps.paths, old.path.as_str(), at, &mut same_path);
+        }
+        let note = &self.notes.0[at];
+        if let Some(entry) = &note.entry {
+            list_note(&mut maps.ids, entry.id, at, &mut also);
+            if let Some(key) = &entry.key {
+                list_note(&mut maps.keys, key.clone(), at, &mut also);
+            }
+        }
+        list_note(&mut maps.paths, note.path.clone(), at, &mut same_path);
+        also.sort_unstable();
+        also.dedup();
+        also.retain(|&other| other != at);
+        also
+    }
+
+    /// The duplicate ids (when worked out) after `done`: the ids of the changed notes and of
+    /// the notes that share an id or a key with them, looked at again.
+    fn patch_duplicate_ids(&mut self, done: &[Applied]) {
+        if self.duplicate_ids.get().is_none() {
+            return;
+        }
+        let mut ids: Vec<Uuid> = Vec::new();
+        for (at, old, _, also) in done {
+            ids.extend(
+                old.as_ref()
+                    .and_then(|old| old.entry.as_ref())
+                    .map(|e| e.id),
+            );
+            ids.extend(
+                std::iter::once(at)
+                    .chain(also)
+                    .filter_map(|&note| self.notes[note].entry.as_ref().map(|e| e.id)),
+            );
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let lookup = self.duplicate_index();
+        let answers: Vec<(Uuid, bool)> = ids
+            .into_iter()
+            .map(|id| {
+                let held = lookup.ids.get(&id).is_some_and(|notes| {
+                    notes.iter().any(|&note| !self.duplicates(note).is_empty())
+                });
+                (id, held)
+            })
+            .collect();
+        let set = self.duplicate_ids.get_mut().expect("worked out");
+        for (id, held) in answers {
+            if held {
+                set.insert(id);
+            } else {
+                set.remove(&id);
+            }
+        }
+    }
+
+    /// The shared paths (when worked out) after `done`: the old and new path of each change.
+    fn patch_shared_paths(&mut self, done: &[Applied]) {
+        if self.shared_paths.get().is_none() {
+            return;
+        }
+        let Some(maps) = self.duplicates.get() else {
+            self.shared_paths.take();
+            return;
+        };
+        let mut paths: Vec<String> = Vec::new();
+        for (at, old, ..) in done {
+            paths.extend(old.as_ref().map(|old| old.path.clone()));
+            paths.push(self.notes[*at].path.clone());
+        }
+        let owners: Vec<(String, Vec<String>)> = paths
+            .into_iter()
+            .map(|path| {
+                let names = maps.paths.get(&path).map_or_else(Vec::new, |notes| {
+                    notes
+                        .iter()
+                        .map(|&note| self.notes[note].owner.source().to_owned())
+                        .collect()
+                });
+                (path, names)
+            })
+            .collect();
+        let shared = self.shared_paths.get_mut().expect("worked out");
+        for (path, names) in owners {
+            if names.len() > 1 {
+                shared.insert(path, names);
+            } else {
+                shared.remove(&path);
+            }
+        }
+    }
+
+    /// Note `at` changed by `change`, through [`Loaded::apply`].
+    pub fn edit(&mut self, at: usize, change: impl FnOnce(&mut Note)) {
+        let mut note = self.notes[at].clone();
+        change(&mut note);
+        self.apply(vec![NoteChange::Edit(at, note)]);
+    }
+
+    /// Package `id` is now called `name`: each of its notes names it so. The list's index does
+    /// not read an owner's name; the shared paths and the subtitles name it, so they are worked
+    /// out again.
+    pub fn rename_package(&mut self, id: Uuid, name: &str) {
+        for note in &mut self.notes.0 {
+            if let Owner::Package(owner) = &mut note.owner
+                && owner.id == id
+            {
+                owner.name = name.to_owned();
+            }
+        }
+        self.shared_paths.take();
+        self.drop_asked();
+    }
+
+    /// Drops what is worked out the first time a page asks: the next ask works it out again.
+    fn drop_asked(&mut self) {
         *self
             .broken_links
             .get_mut()
@@ -1628,6 +1895,13 @@ impl Loaded {
         self.spells.clear();
         self.subtitles.take();
         self.counts.take();
+    }
+
+    /// Tests only: the notes were changed through [`Notes::fixture_mut`]; everything worked out
+    /// from them is worked out again.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture_changed(&mut self) {
+        self.drop_asked();
         self.duplicate_ids.take();
         self.duplicates.take();
         self.facets.take();
@@ -1802,7 +2076,7 @@ impl view::Links for Loaded {
         Some(&self.spells)
     }
     fn revision(&self) -> crate::design::memo::Revision {
-        // New with the notes and at each `invalidate`, with the spells they resolve.
+        // New with the notes and at each change ([`Loaded::apply`]), with the spells they resolve.
         self.spells.revision()
     }
     fn spells_named_in(&self, text: &str) -> Vec<(usize, String)> {
@@ -2805,7 +3079,7 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
     }
     notes.sort_by_cached_key(|n| natural_key(n.name()));
     Ok(Loaded {
-        notes,
+        notes: notes.into(),
         ..Default::default()
     })
 }
@@ -2834,7 +3108,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         }
         match load(Some(module)) {
             Ok(package) => {
-                all.notes.extend(package.notes);
+                all.notes.0.extend(package.notes.0);
             }
             Err(error) => all.load_errors.push((key, format!("{name}: {error}"))),
         }
@@ -2856,7 +3130,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
                     e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)
                 }) {
                     let text = text_of(&entry.path)?;
-                    all.notes.push(Note {
+                    all.notes.0.push(Note {
                         path: entry.path.clone(),
                         text: crate::design::memo::Revised::new(text),
                         entry: Some(entry),
@@ -2868,6 +3142,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
                 }
                 for error in errors {
                     all.notes
+                        .0
                         .push(problem_note(&campaign.path, &folder, error, owner.clone())?);
                 }
             }
@@ -2898,7 +3173,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
             )),
         }
     }
-    all.notes.sort_by_cached_key(|n| natural_key(n.name()));
+    all.notes.0.sort_by_cached_key(|n| natural_key(n.name()));
     all.refresh_diagnostics();
     Ok(all)
 }
@@ -2935,7 +3210,8 @@ pub fn catalogue_subtitles(
                 manifest_gone: false,
                 owner: Owner::Builtin,
             })
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
         ..Default::default()
     };
     loaded
