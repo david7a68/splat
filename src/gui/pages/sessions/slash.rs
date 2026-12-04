@@ -54,7 +54,13 @@ impl Menu {
     /// The DM screen's tiles left the screen (`screen::tiles_hidden`): a menu opened in a tile
     /// ends there, so it does not show again when the tile does. A menu of another view stays.
     pub(super) fn tiles_hidden(&mut self) {
-        if matches!(&self.0, Some(Open { view: NoteView::Tile(_), .. })) {
+        if matches!(
+            &self.0,
+            Some(Open {
+                view: NoteView::Tile(_),
+                ..
+            })
+        ) {
             self.0 = None;
         }
     }

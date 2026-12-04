@@ -5333,13 +5333,11 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.capture(&format!("screen-trackers__05-several-chosen__{suffix}"));
         shell.update(|root, _, cx| {
             let first = crate::trackers::view::due_rows(&root.app.trackers).remove(0);
-            root.app
-                .trackers
-                .press_done(
-                    &first.notice,
-                    &first.parts.ticks,
-                    crate::trackers::view::AskedIn::Trackers,
-                );
+            root.app.trackers.press_done(
+                &first.notice,
+                &first.parts.ticks,
+                crate::trackers::view::AskedIn::Trackers,
+            );
             cx.notify();
         });
         assert_eq!(notices(&mut shell), both[1..], "the first is done");
@@ -5357,13 +5355,11 @@ fn the_due_tile_is_the_trackers_due_list() {
         );
         shell.update(|root, _, cx| {
             let last = crate::trackers::view::due_rows(&root.app.trackers).remove(0);
-            root.app
-                .trackers
-                .press_done(
-                    &last.notice,
-                    &last.parts.ticks,
-                    crate::trackers::view::AskedIn::Trackers,
-                );
+            root.app.trackers.press_done(
+                &last.notice,
+                &last.parts.ticks,
+                crate::trackers::view::AskedIn::Trackers,
+            );
             cx.notify();
         });
         assert!(notices(&mut shell).is_empty(), "its own is done");
@@ -5588,10 +5584,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.press("escape");
         // Trackers did not ask: beside the page, it does not show it either.
         shell.press("ctrl-t");
-        assert!(
-            side_panel(&mut shell),
-            "Trackers is open beside the page"
-        );
+        assert!(side_panel(&mut shell), "Trackers is open beside the page");
         assert_eq!(
             painted(&mut shell).matches(reason).count(),
             1,

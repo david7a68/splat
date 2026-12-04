@@ -1578,7 +1578,11 @@ mod tests {
             }
             assert_eq!(reads() - before, 0, "no change: no row is read");
             window.focus(&rows.handles[7].act, cx);
-            assert_eq!(rows.held(window, cx), Some(7), "a move of the focus is seen");
+            assert_eq!(
+                rows.held(window, cx),
+                Some(7),
+                "a move of the focus is seen"
+            );
             // No rows, with a row holding the keyboard: the state goes once.
             window.focus(&rows.handles[0].row, cx);
             let before = CLEARED.with(|cleared| cleared.get());

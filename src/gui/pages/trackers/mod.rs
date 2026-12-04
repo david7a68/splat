@@ -437,7 +437,9 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
                 if let Some(press) = pressed.take()
                     && let Some(ticket) = &press.ticket
                 {
-                    root.app.trackers.press_footer(press.id, ticket, AskedIn::Trackers);
+                    root.app
+                        .trackers
+                        .press_footer(press.id, ticket, AskedIn::Trackers);
                     cx.notify();
                 }
             },
@@ -635,7 +637,8 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
             .name(parts.done_name.clone())
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, _, cx| {
-                root.app.trackers
+                root.app
+                    .trackers
                     .press_done(&done_notice, &ticks, AskedIn::Trackers);
                 cx.notify();
             }));
@@ -705,12 +708,10 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
                         .density(Density::Read)
                         .blocked(*reason)
                         .on_click(cx.listener(move |root, _, _, cx| {
-                            root.app
-                                .trackers
-                                .press_in_view(
-                                    Act::Roll(notice.clone(), table.clone()),
-                                    AskedIn::Trackers,
-                                );
+                            root.app.trackers.press_in_view(
+                                Act::Roll(notice.clone(), table.clone()),
+                                AskedIn::Trackers,
+                            );
                             cx.notify();
                         })),
                 )
