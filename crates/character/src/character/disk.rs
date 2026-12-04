@@ -26,12 +26,12 @@ pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) 
     let written = file_batch::write(path, expected, after);
     match &written {
         Written::Done(()) | Written::Unsynced((), _) => {
-            record(|writes| writes.note(path, expected, after, Made::File));
+            record(|writes| writes.note(path, Before::of(expected), after, Made::File));
         }
         // What is at the path now is not known: an Undo cannot say what it would put back.
-        Written::NotRestored { .. } => record(|writes| {
-            writes.unknown.get_or_insert_with(|| path.to_owned());
-        }),
+        Written::NotRestored { .. } => {
+            record(|writes| writes.mark_not_known(path, NotKnown::Changed))
+        }
         Written::Refused(_) => {}
     }
     written
@@ -42,10 +42,10 @@ pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) 
 pub(super) fn persist(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
     point()?;
     // The record's bytes, read only while a record is open: before, what is there now.
-    let bytes = recording_open().then(|| (read(path), read(temp.path())));
+    let bytes = recording_open().then(|| (Before::read(path), std::fs::read(temp.path()).ok()));
     temp.persist(path).map(drop).map_err(|e| e.error)?;
     if let Some((before, after)) = bytes {
-        record(|writes| writes.note(path, before.as_deref(), after.as_deref(), Made::File));
+        record(|writes| writes.note(path, before, after.as_deref(), Made::File));
     }
     Ok(())
 }
@@ -58,10 +58,10 @@ pub(super) fn persist_new(
     if let Err(error) = point() {
         return Err(tempfile::PersistError { error, file: temp });
     }
-    let after = recording_open().then(|| read(temp.path()));
+    let after = recording_open().then(|| std::fs::read(temp.path()).ok());
     temp.persist_noclobber(path).map(drop)?;
     if let Some(after) = after {
-        record(|writes| writes.note(path, None, after.as_deref(), Made::Archive));
+        record(|writes| writes.note(path, Before::Absent, after.as_deref(), Made::Archive));
     }
     Ok(())
 }
@@ -71,16 +71,10 @@ pub(super) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
     point()?;
     std::fs::hard_link(from, to)?;
     if recording_open() {
-        let after = read(to);
-        record(|writes| writes.note(to, None, after.as_deref(), Made::File));
+        let after = std::fs::read(to).ok();
+        record(|writes| writes.note(to, Before::Absent, after.as_deref(), Made::File));
     }
     Ok(())
-}
-
-/// The bytes at `path`; `None`: no file there, or none that can be read (an Undo then refuses
-/// at its own look).
-fn read(path: &Path) -> Option<Vec<u8>> {
-    std::fs::read(path).ok()
 }
 
 /// What a recorded write made at its path.
@@ -92,19 +86,72 @@ enum Made {
     Archive,
 }
 
-/// One file's change in a record: its bytes before the record's first write of it, and after
-/// the last (`None`: no file).
+/// What a file held before a record's first write of it. Only a read that found no file says
+/// `Absent`; a record that cannot say what a file held says so (`NotKnown`), and has no Undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Before {
+    Absent,
+    Bytes(Vec<u8>),
+    NotKnown(NotKnown),
+}
+
+impl Before {
+    /// What a conditional write confirmed the file held (`expected`).
+    fn of(expected: Option<&[u8]>) -> Self {
+        expected.map_or(Self::Absent, |bytes| Self::Bytes(bytes.to_vec()))
+    }
+
+    /// A read of the file before an unconditional write: only "not found" is `Absent`.
+    fn read(path: &Path) -> Self {
+        match std::fs::read(path) {
+            Ok(bytes) => Self::Bytes(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::Absent,
+            Err(_) => Self::NotKnown(NotKnown::Unreadable),
+        }
+    }
+
+    /// Whether this is the state `bytes` stand for (`None`: no file).
+    fn is(&self, bytes: Option<&[u8]>) -> bool {
+        match (self, bytes) {
+            (Self::Absent, None) => true,
+            (Self::Bytes(held), Some(bytes)) => held == bytes,
+            _ => false,
+        }
+    }
+
+    /// The file this state puts back: `Ok(None)` no file; `Err` not known.
+    fn file(&self) -> Result<Option<&[u8]>, NotKnown> {
+        match self {
+            Self::Absent => Ok(None),
+            Self::Bytes(bytes) => Ok(Some(bytes)),
+            Self::NotKnown(why) => Err(*why),
+        }
+    }
+}
+
+/// Why a record does not know what a file held before the Apply: then the Apply has no Undo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotKnown {
+    /// The file could not be read before Apply wrote it.
+    Unreadable,
+    /// Another program wrote the file while Apply wrote it: between two of its writes, or
+    /// during one (an outside file that could not go back).
+    Changed,
+}
+
+/// One file's change in a record: what it held before the record's first write of it, and
+/// after the last (`None`: no file).
 #[derive(Clone, PartialEq, Eq)]
 struct Net {
-    before: Option<Vec<u8>>,
+    before: Before,
     after: Option<Vec<u8>>,
     made: Made,
 }
 
-/// What one Apply wrote, file by file: each file's bytes before Apply first wrote it and after
-/// Apply last wrote it. Only the helpers of this module add to it (`recording`), as they write,
-/// so it holds every write of its Apply, whole or not, and nothing else. A file that ends with
-/// the bytes it had (a holding name made and dropped) is not in it.
+/// What one Apply wrote, file by file: what each file held before Apply first wrote it and its
+/// bytes after Apply last wrote it. Only the helpers of this module add to it (`recording`), as
+/// they write, so it holds every write of its Apply, whole or not, and nothing else. A file that
+/// ends as it was (a holding name made and dropped) is not in it.
 ///
 /// Cost: the bytes of each changed file twice (before and after), once for each file however
 /// often Apply wrote it. A page keeps one record (the last Apply's), and the next Apply's
@@ -113,24 +160,18 @@ struct Net {
 #[must_use = "an Apply’s record is its Undo"]
 pub struct Writes {
     files: BTreeMap<PathBuf, Net>,
-    /// A write whose outside file could not go back (`Written::NotRestored`): what is at that
-    /// path is not known, so the Undo refuses.
-    unknown: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Writes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Writes")
-            .field("files", &self.files.keys().collect::<Vec<_>>())
-            .field("unknown", &self.unknown)
-            .finish()
+        f.debug_list().entries(self.files.keys()).finish()
     }
 }
 
 impl Writes {
     /// Whether nothing was written: there is nothing to undo.
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.unknown.is_none()
+        self.files.is_empty()
     }
 
     /// The paths this record changed, in order (tests and words).
@@ -138,31 +179,38 @@ impl Writes {
         self.files.keys().map(PathBuf::as_path)
     }
 
-    /// Adds one write: the file held `before` and now holds `after`.
-    fn note(&mut self, path: &Path, before: Option<&[u8]>, after: Option<&[u8]>, made: Made) {
+    /// The first file whose state before the Apply is not known, and why: while there is one,
+    /// the Apply has no Undo.
+    pub fn not_known(&self) -> Option<(&Path, NotKnown)> {
+        self.files.iter().find_map(|(path, net)| match net.before {
+            Before::NotKnown(why) => Some((path.as_path(), why)),
+            _ => None,
+        })
+    }
+
+    /// Adds one write: the file held `before` and now holds `after`. A write whose `before` is
+    /// not what this record's last write of the file left means another program wrote it in
+    /// between: what the file held before the Apply is then not known.
+    fn note(&mut self, path: &Path, before: Before, after: Option<&[u8]>, made: Made) {
         let after = after.map(<[u8]>::to_vec);
         match self.files.get_mut(path) {
-            // The next write of a file this record wrote: its first bytes stay.
-            Some(net) if net.after.as_deref() == before => {
+            Some(net) => {
+                if !before.is(net.after.as_deref()) {
+                    net.before = match before {
+                        Before::NotKnown(why) => Before::NotKnown(why),
+                        _ => Before::NotKnown(NotKnown::Changed),
+                    };
+                }
                 net.after = after;
                 if made == Made::Archive {
                     net.made = made;
                 }
             }
-            // Another program wrote the file between two writes of this Apply: the Undo puts
-            // back that program's bytes, not the ones before it.
-            Some(net) => {
-                *net = Net {
-                    before: before.map(<[u8]>::to_vec),
-                    after,
-                    made,
-                };
-            }
             None => {
                 self.files.insert(
                     path.to_owned(),
                     Net {
-                        before: before.map(<[u8]>::to_vec),
+                        before,
                         after,
                         made,
                     },
@@ -171,42 +219,31 @@ impl Writes {
         }
     }
 
-    /// Puts back every file this record changed, as one batch (`file_batch::apply`): only while
-    /// each still holds the bytes this record left, else nothing changes and the Undo says
-    /// which file changed. Then each archive this record made goes, only while it still holds
-    /// the bytes written into it; one that changed since stays, and the Undo says so. The
-    /// caller holds the save lock.
-    pub(super) fn undo(&self) -> Undone {
-        if let Some(path) = &self.unknown {
-            return Undone::Changed {
-                path: path.clone(),
-                refusal: Refusal::Changed,
+    /// A write that could not put an outside file back: what is at `path` is not known.
+    pub(super) fn mark_not_known(&mut self, path: &Path, why: NotKnown) {
+        let net = self.files.entry(path.to_owned()).or_insert(Net {
+            before: Before::NotKnown(why),
+            after: None,
+            made: Made::File,
+        });
+        net.before = Before::NotKnown(why);
+    }
+
+    /// Puts back every file this record changed, as one batch (`file_batch::apply`), after a
+    /// look: every file must still hold the bytes this record left, in a folder that is still
+    /// there (an Undo makes no folder), and `needed` (the caller's question about the batch) must
+    /// not refuse. Else nothing changes, and the Undo says which file. Then each archive this
+    /// record made goes, only while it still holds the bytes written into it; one that changed
+    /// since stays, and the Undo says so. The caller holds the save lock.
+    pub(super) fn undo(&self, needed: impl FnOnce(&[Change]) -> Option<Undone>) -> Undone {
+        if let Some((path, why)) = self.not_known() {
+            return Undone::NotKnown {
+                path: path.to_owned(),
+                why,
             };
         }
-        // The look: a file that changed since the Apply stops the Undo before any write, by
-        // its typed reason. The batch checks each file again, at its own swap.
-        for (path, net) in self.files.iter().filter(|(_, net)| net.made == Made::File) {
-            let now = match std::fs::read(path) {
-                Ok(bytes) => Some(bytes),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => {
-                    return Undone::Changed {
-                        path: path.clone(),
-                        refusal: Refusal::Unreadable(error),
-                    };
-                }
-            };
-            if now != net.after {
-                let refusal = if net.after.is_none() {
-                    Refusal::Exists
-                } else {
-                    Refusal::Changed
-                };
-                return Undone::Changed {
-                    path: path.clone(),
-                    refusal,
-                };
-            }
+        if let Some(changed) = self.look() {
+            return changed;
         }
         let changes: Vec<Change> = self
             .files
@@ -215,14 +252,21 @@ impl Writes {
             .map(|(path, net)| Change {
                 path: path.clone(),
                 before: net.after.clone(),
-                after: net.before.clone(),
+                after: net.before.file().ok().flatten().map(<[u8]>::to_vec),
             })
             .collect();
+        if let Some(refused) = needed(&changes) {
+            return refused;
+        }
         let mut faults = Vec::new();
         match file_batch::apply(&changes) {
             file_batch::Applied::Done => {}
             file_batch::Applied::Unsynced(words) => faults.push(words),
-            file_batch::Applied::Refused(words) => return Undone::Refused(words),
+            // The batch found a file changed at its own swap, after the look: the same answer
+            // as the look's, by that file. Another refusal changed nothing, and the Undo stays.
+            file_batch::Applied::Refused(words) => {
+                return self.look().unwrap_or(Undone::Refused(words));
+            }
             file_batch::Applied::NeedsRepair(words) => return Undone::NeedsRepair(words),
         }
         let mut kept = Vec::new();
@@ -243,22 +287,57 @@ impl Writes {
         }
         Undone::Done { kept, faults }
     }
+
+    /// The look: the first file that does not hold the bytes this record left, or whose folder
+    /// is gone (the campaign folder moved: an Undo makes no folder).
+    fn look(&self) -> Option<Undone> {
+        let changed = |path: &Path, refusal| {
+            Some(Undone::Changed {
+                path: path.to_owned(),
+                refusal,
+            })
+        };
+        for (path, net) in self.files.iter().filter(|(_, net)| net.made == Made::File) {
+            if !path.parent().is_some_and(Path::is_dir) {
+                return changed(path, Refusal::Changed);
+            }
+            let now = match std::fs::read(path) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return changed(path, Refusal::Unreadable(error)),
+            };
+            if now != net.after {
+                let refusal = if net.after.is_none() {
+                    Refusal::Exists
+                } else {
+                    Refusal::Changed
+                };
+                return changed(path, refusal);
+            }
+        }
+        None
+    }
 }
 
 /// What the Undo of an Apply did.
 #[must_use]
 #[derive(Debug)]
 pub enum Undone {
-    /// Every file holds its bytes from before the Apply. `kept`: archives the Apply made that
+    /// Every file holds what it held before the Apply. `kept`: archives the Apply made that
     /// changed since, so they stay. `faults`: the words of a folder sync that failed, or of an
     /// archive that could not go.
     Done {
         kept: Vec<PathBuf>,
         faults: Vec<String>,
     },
-    /// Nothing changed: `path` changed since the Apply (or could not be read). The Undo would
-    /// only refuse again: it ends.
+    /// Nothing changed: `path` changed since the Apply, could not be read, or its folder is
+    /// gone. The Undo would only refuse again: it ends.
     Changed { path: PathBuf, refusal: Refusal },
+    /// Nothing changed: what `path` held before the Apply is not known. The Apply has no Undo.
+    NotKnown { path: PathBuf, why: NotKnown },
+    /// Nothing changed: the note at `note` would go, and `user` needs what it holds. The Undo
+    /// ends.
+    Needed { note: PathBuf, user: String },
     /// Nothing changed: the system refused a write. The Undo stays.
     Refused(String),
     /// A rollback did not finish: the words name each file. The files are not what the record
@@ -295,10 +374,7 @@ pub(super) fn recording<T>(body: impl FnOnce() -> T) -> (T, Writes) {
             let inner = OPEN.with(|open| open.replace(outer)).unwrap_or_default();
             record(|outer| {
                 for (path, net) in &inner.files {
-                    outer.note(path, net.before.as_deref(), net.after.as_deref(), net.made);
-                }
-                if outer.unknown.is_none() {
-                    outer.unknown.clone_from(&inner.unknown);
+                    outer.note(path, net.before.clone(), net.after.as_deref(), net.made);
                 }
             });
             inner
@@ -315,7 +391,9 @@ pub(super) fn recording<T>(body: impl FnOnce() -> T) -> (T, Writes) {
     let mut close = Close(Some(outer));
     let value = body();
     let mut writes = close.take();
-    writes.files.retain(|_, net| net.before != net.after);
+    writes
+        .files
+        .retain(|_, net| !net.before.is(net.after.as_deref()));
     (value, writes)
 }
 
@@ -413,14 +491,14 @@ mod tests {
         }
     }
 
-    /// #977: a record holds each file once, from its bytes before the first write to its bytes
-    /// after the last. A file made and removed in one record is not in it. A file that another
-    /// program wrote between two writes goes back to that program's bytes, not further. A
-    /// record inside another adds its writes to the outer one. Its Undo refuses a file that was
-    /// removed since; then it puts back every file.
+    /// #977: a record holds each file once, from what it held before the first write to its
+    /// bytes after the last. A file made and removed in one record is not in it. A record inside
+    /// another adds its writes to the outer one. Its Undo refuses a file that was removed since;
+    /// then it puts back every file. A record that cannot say what a file held before (another
+    /// program wrote it between two writes, or it could not be read) has no Undo that writes.
     #[test]
     fn a_record_holds_each_file_from_before_its_first_write_to_after_its_last() {
-        use super::{Undone, Written, persist, persist_new, recording, write};
+        use super::{NotKnown, Undone, Written, persist, persist_new, recording, write};
         use std::io::Write as _;
         let dir = tempfile::tempdir().unwrap();
         let (one, two, gone) = (
@@ -448,12 +526,7 @@ mod tests {
             done(write(&gone, Some(b"held"), None));
             persist(staged("new place"), &record).unwrap();
             persist_new(staged("A"), &archive).unwrap();
-            let ((), inner) = recording(|| {
-                done(write(&two, Some(b"B"), Some(b"P")));
-                // A sync writes two.md between two writes of the record.
-                std::fs::write(&two, "S").unwrap();
-                done(write(&two, Some(b"S"), Some(b"Q")));
-            });
+            let ((), inner) = recording(|| done(write(&two, Some(b"B"), Some(b"P"))));
             assert_eq!(
                 inner.paths().collect::<Vec<_>>(),
                 [two.as_path()],
@@ -471,30 +544,76 @@ mod tests {
             "every helper's write is in the record, a file made and removed is not, and the \
              inner record is in the outer"
         );
+        assert_eq!(outer.not_known(), None);
         std::fs::remove_file(&one).unwrap();
         assert!(matches!(
-            outer.undo(),
+            outer.undo(|_| None),
             Undone::Changed { path, refusal: splat_campaign::file_batch::Refusal::Changed } if path == one
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&two).unwrap(),
+            "P",
+            "nothing changed"
+        );
+        std::fs::write(&one, "Y").unwrap();
+        // R6: two.md changes after the look, before the swap. The batch refuses it, and the
+        // Undo ends as the look ends: by the file's name.
+        let undone = outer.undo(|_| {
+            std::fs::write(&two, "S").unwrap();
+            None
+        });
+        assert!(
+            matches!(&undone, Undone::Changed { path, refusal: splat_campaign::file_batch::Refusal::Changed } if path == &two),
+            "a refusal at the swap names the file: {undone:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&one).unwrap(),
+            "Y",
+            "nothing changed"
+        );
+        std::fs::write(&two, "P").unwrap();
+        assert!(matches!(
+            outer.undo(|_| None),
+            Undone::Done { kept, faults } if kept.is_empty() && faults.is_empty()
+        ));
+        assert_eq!(std::fs::read_to_string(&one).unwrap(), "A");
+        assert_eq!(std::fs::read_to_string(&two).unwrap(), "B");
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), "old place");
+        assert!(
+            !gone.exists() && !archive.exists(),
+            "the archive it made goes"
+        );
+
+        // R1: a sync writes two.md between two writes of one record. What two.md held before
+        // the record is not known, so the record has no Undo that writes.
+        let ((), synced) = recording(|| {
+            done(write(&two, Some(b"B"), Some(b"P")));
+            std::fs::write(&two, "S").unwrap();
+            done(write(&two, Some(b"S"), Some(b"Q")));
+        });
+        assert_eq!(
+            synced.not_known(),
+            Some((two.as_path(), NotKnown::Changed)),
+            "an outside write between two writes is not known"
+        );
+        assert!(matches!(
+            synced.undo(|_| None),
+            Undone::NotKnown { path, why: NotKnown::Changed } if path == two
         ));
         assert_eq!(
             std::fs::read_to_string(&two).unwrap(),
             "Q",
             "nothing changed"
         );
-        std::fs::write(&one, "Y").unwrap();
-        assert!(
-            matches!(outer.undo(), Undone::Done { kept, faults } if kept.is_empty() && faults.is_empty())
-        );
-        assert_eq!(std::fs::read_to_string(&one).unwrap(), "A");
+        // A file that is there and cannot be read before a write is not known either: it is
+        // never taken for no file.
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let ((), unread) = recording(|| persist(staged("third place"), &record).unwrap());
         assert_eq!(
-            std::fs::read_to_string(&two).unwrap(),
-            "S",
-            "the sync's words"
-        );
-        assert_eq!(std::fs::read_to_string(&record).unwrap(), "old place");
-        assert!(
-            !gone.exists() && !archive.exists(),
-            "the archive it made goes"
+            unread.not_known(),
+            Some((record.as_path(), NotKnown::Unreadable)),
+            "a file that cannot be read is not known"
         );
     }
 
