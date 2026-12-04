@@ -79,6 +79,7 @@ fn apply_inner(changes: &[Change], before_commit: impl Fn(usize)) -> Result<(), 
             } else {
                 fs::remove_file(&change.path).map_err(|e| e.to_string())?;
             }
+            crate::changes::changed(&change.path);
             Ok(())
         });
         if let Err(error) = result {
@@ -119,6 +120,7 @@ fn rollback(change: &Change) -> Result<(), String> {
     } else {
         fs::remove_file(&change.path).map_err(|e| e.to_string())?;
     }
+    crate::changes::changed(&change.path);
     Ok(())
 }
 

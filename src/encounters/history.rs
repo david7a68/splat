@@ -72,9 +72,10 @@ pub(super) fn arrange<'a>(
     events: &[Event],
     sessions: &'a [SessionLink],
 ) -> Arranged<'a> {
+    // The open run stands over its own row: its id, or its file (`runs::covers`).
     let on_disk = runs
         .iter()
-        .filter(|run| open.is_none_or(|open| run.id != open.id));
+        .filter(|run| open.is_none_or(|open| !super::runs::covers(open, run)));
     let mut page = Arranged::default();
     page.in_progress
         .extend(open.filter(|run| run.standing == Standing::Unfinished));
@@ -183,9 +184,11 @@ mod tests {
     }
     /// A save from before runs recorded their encounter.
     fn old_run(name: &str, standing: Standing) -> SavedRunInfo {
+        // Each run has its own file, named by its id, as `Run::configure_storage` names it.
+        let id = Uuid::new_v4();
         SavedRunInfo {
-            path: PathBuf::from(format!("{name}.json")),
-            id: Some(Uuid::new_v4()),
+            path: PathBuf::from(format!("{name}/{id}.json")),
+            id: Some(id),
             source: None,
             encounter: name.into(),
             label: String::new(),
@@ -301,6 +304,16 @@ mod tests {
         assert!(page.ready.is_empty(), "another run is still unfinished");
         assert_eq!(page.in_progress[0].id, other[0].id);
         assert_eq!(page.ended_count(), 1);
+
+        // #955 walk-through 7: the open run's file held another fight when it was read (a sync
+        // put it there), and the DM replaced it with the open run. The open run stands over its
+        // own file: one fight at that path, not two.
+        let mut there_before = run(&templates[0], Standing::Unfinished);
+        there_before.path = live.path.clone();
+        let on_disk = [there_before];
+        let page = arrange(&templates, &on_disk, Some(&live), &[], &[]);
+        assert_eq!(page.in_progress.len(), 1, "one fight at the open run's file");
+        assert_eq!(page.in_progress[0].id, live.id, "the open run's, as it is now");
 
         // Q-o (round 30 G181, review F1): the heading's order words follow the rows as
         // arranged. Close B, then A, and open B again: B leads as the open run, so

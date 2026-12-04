@@ -1501,7 +1501,7 @@ impl Encounters {
 
     pub(super) fn save_group_draft(
         &mut self,
-        ctx: &StateContext,
+        _ctx: &StateContext,
         active: &Campaign,
         modules: &[Module],
     ) {
@@ -1537,8 +1537,7 @@ impl Encounters {
                 self.stamp_kept(super::KeptResult::Saved);
 
                 // The list and an open run read groups from the snapshot.
-                self.refreshing = true;
-                self.start_load(ctx, active.clone(), modules.to_vec());
+                self.want_refresh();
                 match old_name {
                     None if self.group_in_plan && linkable => self.saved_for_plan = Some(name),
                     Some(old)

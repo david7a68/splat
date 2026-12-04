@@ -248,7 +248,7 @@ impl Encounters {
 
     /// The list's header: its context and why each action waits.
     pub fn list_header(&self) -> Header {
-        let loading = self.pending.is_some();
+        let loading = self.reading.busy();
         let blocked = self.draft_dirty().then_some(BLOCKED_BY_DRAFT);
         let reading = loading.then_some("Still reading this campaign.");
         let reload_blocked = blocked.or(reading).or(self
@@ -294,37 +294,32 @@ impl Encounters {
             self.error = None;
             self.refresh_content(ctx, campaigns, &active.path);
         } else {
-            self.reload(ctx, active.clone(), campaigns.modules().to_vec());
+            self.reload(active.clone());
         }
     }
 
     /// The list's body (`ledger_body`), as data.
     pub fn ledger_data(&mut self, story: &Story<'_>) -> Body {
-        if self.pending.is_some() && self.snapshot.is_none() {
+        if self.reading.busy() && self.snapshot.is_none() {
             return Body::Reading;
         }
-        let loading = self.pending.is_some();
+        let loading = self.reading.busy();
         let start_blocked = self.start_blocked();
         let group_blocked = self.draft_dirty().then_some(BLOCKED_BY_DRAFT);
         let history_blocked = self.history_blocked;
-        let live = self
-            .run
-            .as_ref()
-            .and_then(crate::encounter_run::Run::live_info);
+        let runs = self.runs_now();
+        let live = runs.open().cloned();
         let Some(snapshot) = &self.snapshot else {
             return Body::Nothing;
         };
         let issues = snapshot.issues.clone();
-        if snapshot.templates.is_empty() && snapshot.runs.is_empty() && snapshot.groups.is_empty() {
+        if snapshot.templates.is_empty()
+            && runs.all().next().is_none()
+            && snapshot.groups.is_empty()
+        {
             return Body::Empty { issues };
         }
-        let mut page = history::arrange(
-            &snapshot.templates,
-            &snapshot.runs,
-            live.as_ref(),
-            story.events,
-            story.sessions,
-        );
+        let mut page = runs.arrange(&snapshot.templates, story.events, story.sessions);
         page.runs_unread = snapshot.runs_unread.as_ref();
         let in_progress = in_progress_rows(
             &page,
@@ -880,14 +875,11 @@ impl Encounters {
     /// The open encounter's unfinished run, if it has one.
     fn unfinished_run(&self) -> Option<SavedRunInfo> {
         let draft = self.draft.as_ref()?;
-        self.snapshot
-            .as_ref()?
-            .runs
-            .iter()
+        self.runs_now()
+            .unfinished()
             .find(|run| {
-                run.standing == crate::encounter_run::Standing::Unfinished
-                    && (run.source == Some(draft.id)
-                        || (run.source.is_none() && run.encounter == draft.saved_name))
+                run.source == Some(draft.id)
+                    || (run.source.is_none() && run.encounter == draft.saved_name)
             })
             .cloned()
     }
@@ -948,7 +940,7 @@ impl Encounters {
     /// encounter's groups read once, and the last refusal checked again.
     pub fn editor_frame(&mut self, active: &Campaign) -> Option<EditorView> {
         // After a load in progress, so that a group just saved is among them.
-        if self.pending.is_none()
+        if !self.reading.busy()
             && let (Some(snapshot), Some(draft)) = (&self.snapshot, self.draft.as_mut())
             && !draft.groups_read
             && let Err(e) = draft.read_groups(&active.path, snapshot)
@@ -970,7 +962,7 @@ impl Encounters {
             .shows_validation_error()
             .then(|| self.error.clone())
             .flatten();
-        let loading = self.pending.is_some();
+        let loading = self.reading.busy();
         let unfinished = self.unfinished_run();
         let draft = self.draft.as_ref()?;
         let roster_reason = Entry::parse(&draft.path, &draft.source)

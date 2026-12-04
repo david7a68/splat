@@ -1563,7 +1563,7 @@ impl Run {
         }
         let file = match &self.storage {
             Some(storage) => Some((
-                storage.path.clone(),
+                storage.path.to_path_buf(),
                 storage
                     .baseline()
                     .cloned()
@@ -1586,7 +1586,7 @@ impl Run {
             Ok(()) => self
                 .storage
                 .as_ref()
-                .filter(|storage| storage.path == path)
+                .filter(|storage| *storage.path == *path)
                 .and_then(|storage| storage.baseline().cloned()),
             Err(error) => {
                 self.error = Some(error);
@@ -2850,7 +2850,7 @@ impl Run {
         self.sync_names(crate::combat_sync::CombatSync::stranded)
     }
     pub fn path(&self) -> Option<&Path> {
-        self.storage.as_ref().map(|storage| storage.path.as_path())
+        self.storage.as_ref().map(|storage| storage.path.path())
     }
     /// Participants with sync on, to restore after a restart. Sync reads first.
     pub fn synced_keys(&self) -> Vec<String> {
@@ -3633,7 +3633,10 @@ mod storage {
     use uuid::Uuid;
 
     pub struct Storage {
-        pub(super) path: PathBuf,
+        /// The run's file, held while the run is open: the run in memory is its truth, so its
+        /// own saves are no news to the Encounters list, and the list reads the file again when
+        /// the run lets it go (it closes, or saves to another file).
+        pub(super) path: splat_campaign::changes::Live,
         pub(super) root: PathBuf,
         pub(super) campaign: Uuid,
         baseline: Option<Vec<u8>>,
@@ -3647,7 +3650,7 @@ mod storage {
             baseline: Option<Vec<u8>>,
         ) -> Self {
             Self {
-                path,
+                path: splat_campaign::changes::Live::hold(path),
                 root,
                 campaign,
                 baseline,
@@ -3670,7 +3673,7 @@ mod storage {
             newest: Option<u64>,
         ) {
             if join.as_ref().is_some_and(|open| {
-                self.path != open.path
+                *self.path != *open.path
                     || newest != Some(open.step)
                     || open.saved.is_none()
                     || open.saved != bytes
@@ -4050,7 +4053,11 @@ impl Run {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        let old_path = std::mem::replace(&mut storage.path, path);
+        // The old file stays held until this ends: the list reads it again then (`Live`).
+        let old_path = std::mem::replace(
+            &mut storage.path,
+            splat_campaign::changes::Live::hold(path),
+        );
         let old_baseline = storage.baseline().cloned();
         self.baseline_moved(None);
         let old_id = std::mem::replace(&mut self.id, id);
@@ -5556,7 +5563,7 @@ mod tests {
             .unwrap();
         run.configure_storage(campaign, dir.path(), Initiative::default())
             .unwrap();
-        let path = run.storage.as_ref().unwrap().path.clone();
+        let path = run.storage.as_ref().unwrap().path.to_path_buf();
         let mut reopened = Run::open(&path, campaign).unwrap();
         let saved: Vec<_> = reopened.state.participants[0]
             .definition
@@ -6175,7 +6182,7 @@ mod tests {
         run.apply(Command::Next).unwrap();
         run.configure_storage(campaign, dir.path(), Initiative::default())
             .unwrap();
-        let path = run.storage.as_ref().unwrap().path.clone();
+        let path = run.storage.as_ref().unwrap().path.to_path_buf();
         assert!(Run::open(&path, campaign).is_ok());
         let mut copy: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -10173,7 +10180,7 @@ mod tests {
         run.configure_storage(campaign, dir.path(), Initiative::default())
             .unwrap();
         run.autosave();
-        let path = run.storage.as_ref().unwrap().path.clone();
+        let path = run.storage.as_ref().unwrap().path.to_path_buf();
         assert_eq!(Run::open(&path, campaign).unwrap().source, Some(encounter));
 
         let mut saved: serde_json::Value =
