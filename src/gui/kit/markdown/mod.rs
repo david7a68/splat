@@ -30,7 +30,7 @@ pub(crate) use parse::heading_type;
 pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, TINTED};
 mod words;
 #[cfg(test)]
-pub(crate) use words::{LAYOUTS, MEASURES};
+pub(crate) use words::{LAYOUTS, MEASURES, ROOTS};
 mod source;
 mod table;
 mod viewer;
@@ -1938,10 +1938,10 @@ impl Draw {
                 self.link_target((at, *index), &paragraph.links[*index], words, window, cx)
             })
             .collect::<Vec<_>>();
-        // The words place each link's target from their own layout, in this frame.
-        let place: words::PlaceLinks = Box::new(move |boxes| {
+        // The words place each link's target where they lay the link out (`words::Words`).
+        let place: words::PlaceLinks = Rc::new(move |boxes| {
             links
-                .into_iter()
+                .iter()
                 .zip(boxes.iter())
                 .flat_map(|(link, lines)| link(lines))
                 .collect()
@@ -2028,7 +2028,7 @@ impl Draw {
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
         let id = Arc::new(self.id.clone());
         let words = words.clone();
-        Box::new(move |lines: &[Bounds<Pixels>]| {
+        Rc::new(move |lines: &[Bounds<Pixels>]| {
             lines
                 .iter()
                 .enumerate()

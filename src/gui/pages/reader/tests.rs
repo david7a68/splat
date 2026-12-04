@@ -182,6 +182,9 @@ fn a_note_link_opens_its_note_in_lookup() {
             kit::markdown::TARGET_BUILDS.with(std::cell::Cell::get),
             kit::markdown::MEASURES.with(std::cell::Cell::get),
             kit::markdown::PREPARES.with(std::cell::Cell::get),
+            // Layout roots: the targets of an unchanged paragraph are laid out in the window's
+            // one layout pass.
+            kit::markdown::ROOTS.with(std::cell::Cell::get),
         )
     };
     let quiet = |shell: &mut Shell| {
