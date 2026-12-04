@@ -583,13 +583,22 @@ mod tests {
                 || write(&note, Some(b"read"), after.map(str::as_bytes)),
             )
             .unwrap_err();
-            assert!(matches!(refusal, Refusal::Changed), "{after:?}: {refusal:?}");
+            assert!(
+                matches!(refusal, Refusal::Changed),
+                "{after:?}: {refusal:?}"
+            );
             let names = names(dir.path());
             assert_eq!(names.len(), 2, "{after:?}: {names:?}");
             let kept = dir.path().join(&names[0]);
-            assert!(names[0].starts_with("Note (kept ") && names[0].ends_with(").md"), "{names:?}");
+            assert!(
+                names[0].starts_with("Note (kept ") && names[0].ends_with(").md"),
+                "{names:?}"
+            );
             assert_eq!(names[1], "Note.md");
-            let mut words = [fs::read_to_string(&note).unwrap(), fs::read_to_string(kept).unwrap()];
+            let mut words = [
+                fs::read_to_string(&note).unwrap(),
+                fs::read_to_string(kept).unwrap(),
+            ];
             words.sort();
             assert_eq!(words, ["later words", "synced words"], "{after:?}");
         }
