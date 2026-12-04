@@ -24,11 +24,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let room = root
-        .pages
-        .run
-        .width
-        .unwrap_or_else(|| super::page_width(root, window, cx));
+    let room = super::page_width(root, window, cx);
     let window_width = window.viewport_size().width;
     let height = window.viewport_size().height;
     let side = super::side_width(super::Side::Ended, room, window_width, cx);
