@@ -626,13 +626,13 @@ impl ManifestWrite {
         // A broken manifest cannot pass write_note's parse check.
         let path = note_path(&self.root, &self.path)?;
         // The one conditional write: it checks the very file it replaces or removes.
-        use crate::file_batch::{Outcome, Refusal, write};
+        use crate::file_batch::{Refusal, Written, write};
         let before = self.before.as_deref().map(str::as_bytes);
         match write(&path, Some(self.after.as_bytes()), before) {
             // Undone either way; the caller drops this write's result. A folder the system did
             // not confirm is not shown (a gap the PR names).
-            Outcome::Done(()) | Outcome::Unsynced((), _) => Ok(self.root.clone()),
-            Outcome::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
+            Written::Done(()) | Written::Unsynced((), _) => Ok(self.root.clone()),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
                 "{} changed on disk. Reload before undoing.",
                 self.path
             )),
@@ -2649,8 +2649,8 @@ impl CopyPlan {
             for (path, text) in written {
                 // A note that changed since this save made it stays, and so do its words.
                 let outcome = crate::file_batch::write(&path, Some(text.as_bytes()), None);
-                if let crate::file_batch::Outcome::Refused(_)
-                | crate::file_batch::Outcome::Done(()) = outcome
+                if let crate::file_batch::Written::Refused(_)
+                | crate::file_batch::Written::Done(()) = outcome
                 {
                     continue;
                 }

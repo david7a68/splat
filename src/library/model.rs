@@ -1476,14 +1476,14 @@ impl Library {
         }
         write_note(root, path, Some(after), before)?;
         // The one conditional write: the copy goes only while it holds the text it was given.
-        use splat_campaign::file_batch::{Outcome, Refusal, write};
+        use splat_campaign::file_batch::{Refusal, Written, write};
         let unsynced = match write(&copied, Some(copied_text.as_bytes()), None) {
-            Outcome::Done(()) => None,
+            Written::Done(()) => None,
             // The copy is gone: the Undo is done, and the fault shows after it.
-            outcome @ Outcome::Unsynced(..) => outcome.words(&copied),
+            outcome @ Written::Unsynced(..) => outcome.words(&copied),
             outcome => {
                 let mut words = match outcome {
-                    Outcome::Refused(Refusal::Changed | Refusal::Exists) => {
+                    Written::Refused(Refusal::Changed | Refusal::Exists) => {
                         "The copy changed on disk. Keep it, and change the link in Markdown."
                             .to_owned()
                     }

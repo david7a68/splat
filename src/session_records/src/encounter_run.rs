@@ -222,12 +222,12 @@ impl DeletedRun {
         let saved_at = fs::metadata(&info.path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        use splat_campaign::file_batch::{Outcome, Refusal, remove_seen, unsynced_words};
+        use splat_campaign::file_batch::{Refusal, Written, remove_seen, unsynced_words};
         let (bytes, unsynced) = match remove_seen(&info.path, seen) {
-            Outcome::Done(bytes) => (bytes, None),
+            Written::Done(bytes) => (bytes, None),
             // Gone: the Undo is made, and the fault shows in the deletion's message.
-            Outcome::Unsynced(bytes, error) => (bytes, Some(unsynced_words(&info.path, &error))),
-            Outcome::Refused(Refusal::Changed | Refusal::Exists) => return Err(CHANGED.into()),
+            Written::Unsynced(bytes, error) => (bytes, Some(unsynced_words(&info.path, &error))),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => return Err(CHANGED.into()),
             outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
         };
         Ok(Self {

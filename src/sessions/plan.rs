@@ -125,6 +125,7 @@ pub(super) fn planned_saved_run<'a>(
             summary: None,
             difficulty: Default::default(),
             repeatable: false,
+            seen: None,
         }];
         runs.iter().find(|run| {
             run.standing == crate::encounter_run::Standing::Unfinished

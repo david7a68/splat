@@ -192,6 +192,7 @@ mod iter_2_c_tests {
             )),
             difficulty: Default::default(),
             repeatable: true,
+            seen: None,
         };
         let templates = ["Fresh", "Paused", "Ended", "Unreadable"].map(template);
         let run = |at: usize, standing| SavedRunInfo {

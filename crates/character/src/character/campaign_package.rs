@@ -2596,7 +2596,7 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
     // The note's own name goes only while it holds the words read and archived above; an
     // editor's save in between stays at the path (`file_batch`). Until the holding name goes, a
     // kill leaves it, and the next review archives it (`finish_holding`).
-    use splat_campaign::file_batch::Outcome as Written;
+    use splat_campaign::file_batch::Written;
     let retired = match disk::write(path, Some(text.as_bytes()), None) {
         // A failed folder sync is not shown: the review's row has no notice for it (a gap the
         // PR names).
@@ -2619,7 +2619,7 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
 /// Removes a holding file only while it holds `held`, the bytes its caller read (and archived,
 /// or left at the note's path).
 fn drop_holding(holding: &Path, held: &str) -> Result<(), String> {
-    use splat_campaign::file_batch::Outcome as Written;
+    use splat_campaign::file_batch::Written;
     match disk::write(holding, Some(held.as_bytes()), None) {
         // A failed folder sync is not shown (a gap the PR names); the next review sees a
         // holding file that came back.
@@ -2635,7 +2635,7 @@ pub(super) fn replace(
     previous: Option<&str>,
     text: &str,
 ) -> Result<(), String> {
-    use splat_campaign::file_batch::{Outcome as Written, Refusal};
+    use splat_campaign::file_batch::{Refusal, Written};
     match disk::write(path, previous.map(str::as_bytes), Some(text.as_bytes())) {
         // A failed folder sync is not shown: the manifest save has no notice for a done write
         // (a gap the PR names).

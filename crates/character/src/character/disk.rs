@@ -14,10 +14,10 @@ pub(super) fn write(
     path: &Path,
     expected: Option<&[u8]>,
     after: Option<&[u8]>,
-) -> splat_campaign::file_batch::Outcome {
-    use splat_campaign::file_batch::{Outcome, Refusal};
+) -> splat_campaign::file_batch::Written {
+    use splat_campaign::file_batch::{Refusal, Written};
     if let Err(error) = point() {
-        return Outcome::Refused(Refusal::Io(error));
+        return Written::Refused(Refusal::Io(error));
     }
     splat_campaign::file_batch::write(path, expected, after)
 }

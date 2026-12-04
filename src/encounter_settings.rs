@@ -274,13 +274,13 @@ impl Options {
         })();
         // Each copy and each source goes only while it holds the bytes this move read
         // (`file_batch::write`, the one conditional write).
-        use crate::file_batch::{Outcome, Refusal, write};
+        use crate::file_batch::{Refusal, Written, write};
         if let Err(error) = result {
             let mut words = vec![error];
             for (_, destination, bytes) in &copied {
                 // A copy that changed since this move made it stays, with its words.
                 match write(destination, Some(bytes), None) {
-                    Outcome::Done(()) | Outcome::Refused(_) => {}
+                    Written::Done(()) | Written::Refused(_) => {}
                     outcome => words.extend(outcome.words(destination)),
                 }
             }
@@ -289,15 +289,15 @@ impl Options {
         let mut warnings = Vec::new();
         for (source, _, bytes) in copied {
             match write(&source, Some(&bytes), None) {
-                Outcome::Done(()) => {}
-                Outcome::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => {
+                Written::Done(()) => {}
+                Written::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => {
                     warnings.push(format!("Could not remove {}: {e}", source.display()));
                 }
-                Outcome::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
+                Written::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
                     "{} changed during the move and stays in the old folder.",
                     source.display()
                 )),
-                outcome @ (Outcome::Unsynced(..) | Outcome::NotRestored { .. }) => {
+                outcome @ (Written::Unsynced(..) | Written::NotRestored { .. }) => {
                     warnings.extend(outcome.words(&source));
                 }
             }

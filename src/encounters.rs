@@ -2656,6 +2656,9 @@ impl Snapshot {
                     }),
                     difficulty,
                     repeatable: setup.is_some_and(|setup| setup.repeatable),
+                    seen: catalogue
+                        .text_of(e.entry.id)
+                        .map(|text| crate::file_batch::Print::of(text.as_bytes())),
                 }
             })
             .collect();
@@ -4654,6 +4657,7 @@ impl Encounters {
                         )),
                         difficulty,
                         repeatable: draft.setup.repeatable,
+                        seen: Some(crate::file_batch::Print::of(draft.source.as_bytes())),
                     });
                     s.templates
                         .sort_by_key(|template| template.name.to_lowercase());

@@ -739,20 +739,20 @@ impl Book {
             ));
         }
         // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Outcome, Refusal, write};
+        use splat_campaign::file_batch::{Refusal, Written, write};
         let unsynced = match write(path, current.as_deref(), Some(text.as_bytes())) {
-            Outcome::Done(()) => None,
+            Written::Done(()) => None,
             // On disk: the baseline below moves, then the fault is shown.
-            outcome @ Outcome::Unsynced(..) => outcome.words(path),
-            Outcome::Refused(Refusal::Changed | Refusal::Exists) => {
+            outcome @ Written::Unsynced(..) => outcome.words(path),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => {
                 self.conflict = true;
                 return Err("Timeline.md changed again on disk. Compare it before saving.".into());
             }
-            outcome @ Outcome::NotRestored { .. } => {
+            outcome @ Written::NotRestored { .. } => {
                 self.conflict = true;
                 return Err(outcome.words(path).unwrap_or_default());
             }
-            outcome @ Outcome::Refused(_) => return Err(outcome.words(path).unwrap_or_default()),
+            outcome @ Written::Refused(_) => return Err(outcome.words(path).unwrap_or_default()),
         };
         self.flags = formats::parse_with_sessions(&text, &self.session_links).1;
         self.baseline = Some(text.into_bytes());

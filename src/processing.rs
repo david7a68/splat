@@ -419,13 +419,13 @@ impl Transcript {
             self.body
         );
         // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Outcome, Refusal, write};
+        use splat_campaign::file_batch::{Refusal, Written, write};
         match write(path, baseline, Some(text.as_bytes())) {
             // On disk: the next part's baseline is these bytes. A folder the system did not
             // confirm is not shown: a transcript part has no notice for a done write (a gap
             // the PR names), and the next part's write meets the same folder.
-            Outcome::Done(()) | Outcome::Unsynced((), _) => Ok(text.into_bytes()),
-            Outcome::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
+            Written::Done(()) | Written::Unsynced((), _) => Ok(text.into_bytes()),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
                 "{} changed on disk. Processing stopped and kept your edit.",
                 path.display()
             )),

@@ -173,6 +173,7 @@ mod tests {
             summary: None,
             difficulty: Default::default(),
             repeatable: false,
+            seen: None,
         }
     }
     fn run(from: &Template, standing: Standing) -> SavedRunInfo {

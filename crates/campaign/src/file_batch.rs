@@ -131,7 +131,7 @@ impl Refusal {
 /// a caller that treats `Unsynced` as a refusal, or `NotRestored` as either, is wrong.
 #[must_use]
 #[derive(Debug)]
-pub enum Outcome<T = ()> {
+pub enum Written<T = ()> {
     /// The change is on disk and its folder is synced. `T`: what the write gives back (the
     /// bytes a remove took).
     Done(T),
@@ -146,7 +146,7 @@ pub enum Outcome<T = ()> {
     NotRestored { kept: PathBuf, error: io::Error },
 }
 
-impl<T> Outcome<T> {
+impl<T> Written<T> {
     /// The words for a refusal or a fault, naming `path`; `None` when the write is done and
     /// synced.
     pub fn words(&self, path: &Path) -> Option<String> {
@@ -178,24 +178,24 @@ pub fn not_restored_words(path: &Path, kept: &Path, error: &io::Error) -> String
 
 /// Puts `after` at `path` (`None`: removes the file) only while the file holds `expected`
 /// (`None`: no file is there), then syncs the folder. See the module's text for how.
-pub fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) -> Outcome {
+pub fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) -> Written {
     match write_seen(path, expected.map(Seen::Bytes), after) {
-        Outcome::Done(_) => Outcome::Done(()),
-        Outcome::Unsynced(_, error) => Outcome::Unsynced((), error),
-        Outcome::Refused(refusal) => Outcome::Refused(refusal),
-        Outcome::NotRestored { kept, error } => Outcome::NotRestored { kept, error },
+        Written::Done(_) => Written::Done(()),
+        Written::Unsynced(_, error) => Written::Unsynced((), error),
+        Written::Refused(refusal) => Written::Refused(refusal),
+        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
     }
 }
 
 /// Removes the file at `path` only while it holds the words `seen` was made from (the read that
 /// drew a row), and gives back the exact bytes it removed (for an Undo). It never reads the
 /// file to make its own baseline.
-pub fn remove_seen(path: &Path, seen: &Print) -> Outcome<Vec<u8>> {
+pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
     match write_seen(path, Some(Seen::Print(seen)), None) {
-        Outcome::Done(bytes) => Outcome::Done(bytes.unwrap_or_default()),
-        Outcome::Unsynced(bytes, error) => Outcome::Unsynced(bytes.unwrap_or_default(), error),
-        Outcome::Refused(refusal) => Outcome::Refused(refusal),
-        Outcome::NotRestored { kept, error } => Outcome::NotRestored { kept, error },
+        Written::Done(bytes) => Written::Done(bytes.unwrap_or_default()),
+        Written::Unsynced(bytes, error) => Written::Unsynced(bytes.unwrap_or_default(), error),
+        Written::Refused(refusal) => Written::Refused(refusal),
+        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
     }
 }
 
@@ -203,18 +203,18 @@ fn write_seen(
     path: &Path,
     expected: Option<Seen<'_>>,
     after: Option<&[u8]>,
-) -> Outcome<Option<Vec<u8>>> {
+) -> Written<Option<Vec<u8>>> {
     let pending = match holds(path, expected).and_then(|()| stage(path, expected, after)) {
         Ok(pending) => pending,
-        Err(refusal) => return Outcome::Refused(refusal),
+        Err(refusal) => return Written::Refused(refusal),
     };
     match commit(pending) {
         Committed::Done(bytes) => match parent(path).and_then(synced) {
-            Ok(()) => Outcome::Done(bytes),
-            Err(error) => Outcome::Unsynced(bytes, error),
+            Ok(()) => Written::Done(bytes),
+            Err(error) => Written::Unsynced(bytes, error),
         },
-        Committed::Refused(refusal) => Outcome::Refused(refusal),
-        Committed::NotRestored { kept, error } => Outcome::NotRestored { kept, error },
+        Committed::Refused(refusal) => Written::Refused(refusal),
+        Committed::NotRestored { kept, error } => Written::NotRestored { kept, error },
     }
 }
 
@@ -761,16 +761,16 @@ mod tests {
         names
     }
 
-    fn refused<T: std::fmt::Debug>(outcome: Outcome<T>) -> Refusal {
+    fn refused<T: std::fmt::Debug>(outcome: Written<T>) -> Refusal {
         match outcome {
-            Outcome::Refused(refusal) => refusal,
+            Written::Refused(refusal) => refusal,
             other => panic!("not refused: {other:?}"),
         }
     }
 
-    fn done<T: std::fmt::Debug>(outcome: Outcome<T>) -> T {
+    fn done<T: std::fmt::Debug>(outcome: Written<T>) -> T {
         match outcome {
-            Outcome::Done(value) => value,
+            Written::Done(value) => value,
             other => panic!("not done: {other:?}"),
         }
     }
@@ -918,7 +918,7 @@ mod tests {
         fail_folder_sync(true);
         let outcome = write(&run, None, Some(b"new"));
         fail_folder_sync(false);
-        assert!(matches!(outcome, Outcome::Unsynced((), _)), "{outcome:?}");
+        assert!(matches!(outcome, Written::Unsynced((), _)), "{outcome:?}");
         assert_eq!(
             fs::read_to_string(&run).unwrap(),
             "new",

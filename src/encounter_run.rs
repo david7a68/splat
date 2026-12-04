@@ -976,14 +976,14 @@ impl Run {
     /// stays, which is right for a file that holds nothing of the run. `Some(words)`: a fault
     /// the page shows (the system did not confirm the folder, or a file it could not put back).
     pub fn remove_untouched_setup(&self) -> Option<String> {
-        use splat_campaign::file_batch::{Outcome, Refusal, write};
+        use splat_campaign::file_batch::{Refusal, Written, write};
         if !self.untouched_setup() {
             return None;
         }
         let storage = self.storage.as_ref()?;
         let bytes = storage.baseline()?;
         match write(&storage.path, Some(bytes), None) {
-            Outcome::Done(()) | Outcome::Refused(Refusal::Changed | Refusal::Exists) => None,
+            Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => None,
             outcome => outcome.words(&storage.path),
         }
     }
@@ -3626,11 +3626,11 @@ const JOIN_FILE_CHANGED: &str =
 /// not confirm the folder; the caller moves its baseline first, then shows the words.
 fn put_back(path: &Path, holds: &[u8], before: &[u8]) -> Result<Option<String>, String> {
     // The one conditional write: it checks the very file it replaces (`file_batch`).
-    use splat_campaign::file_batch::{Outcome, Refusal, write};
+    use splat_campaign::file_batch::{Refusal, Written, write};
     match write(path, Some(holds), Some(before)) {
-        Outcome::Done(()) => Ok(None),
-        outcome @ Outcome::Unsynced(..) => Ok(outcome.words(path)),
-        Outcome::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
+        Written::Done(()) => Ok(None),
+        outcome @ Written::Unsynced(..) => Ok(outcome.words(path)),
+        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
             Err(JOIN_FILE_CHANGED.into())
         }
         outcome => Err(outcome.words(path).unwrap_or_default()),
@@ -3992,24 +3992,24 @@ impl Run {
         }
         fs::create_dir_all(parent).map_err(|e| format!("Could not create run folder: {e}"))?;
         // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Outcome, Refusal, write};
+        use splat_campaign::file_batch::{Refusal, Written, write};
         let unsynced = match write(
             &storage.path,
             storage.baseline().map(Vec::as_slice),
             Some(&bytes),
         ) {
-            Outcome::Done(()) => None,
+            Written::Done(()) => None,
             // On disk: the baseline moves below, then the folder's fault shows.
-            outcome @ Outcome::Unsynced(..) => outcome.words(&storage.path),
-            Outcome::Refused(Refusal::Changed | Refusal::Exists) => {
+            outcome @ Written::Unsynced(..) => outcome.words(&storage.path),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => {
                 self.disk_conflict = true;
                 return Err(DISK_CONFLICT.into());
             }
-            Outcome::Refused(Refusal::Unreadable(error) | Refusal::Io(error)) => {
+            Written::Refused(Refusal::Unreadable(error) | Refusal::Io(error)) => {
                 return Err(error.to_string());
             }
             // Another file is kept beside; the run meets the file as it is now.
-            outcome @ Outcome::NotRestored { .. } => {
+            outcome @ Written::NotRestored { .. } => {
                 self.disk_conflict = true;
                 return Err(outcome.words(&storage.path).unwrap_or_default());
             }

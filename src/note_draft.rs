@@ -911,13 +911,13 @@ pub fn write_guarded(
         return Err(Refusal::ReadOnly(read_only.reason()));
     }
     // The one conditional write: it checks the very file it replaces (`file_batch`).
-    use splat_campaign::file_batch::{self, Outcome};
+    use splat_campaign::file_batch::{self, Written};
     let outcome = file_batch::write(path, expected.map(str::as_bytes), Some(text.as_bytes()));
     let unsynced = match outcome {
-        Outcome::Done(()) => None,
+        Written::Done(()) => None,
         // The bytes are on disk: the write is done, and its fault rides with it.
-        Outcome::Unsynced((), error) => Some(not_saved_for_sure(&error)),
-        Outcome::Refused(refusal) => {
+        Written::Unsynced((), error) => Some(not_saved_for_sure(&error)),
+        Written::Refused(refusal) => {
             return Err(match refusal {
                 file_batch::Refusal::Changed => Refusal::Changed,
                 file_batch::Refusal::Exists => Refusal::Exists,
@@ -925,7 +925,7 @@ pub fn write_guarded(
                 file_batch::Refusal::Io(error) => Refusal::Io(error),
             });
         }
-        Outcome::NotRestored { kept, error } => {
+        Written::NotRestored { kept, error } => {
             return Err(Refusal::NotRestored(file_batch::not_restored_words(
                 path, &kept, &error,
             )));

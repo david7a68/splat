@@ -1684,7 +1684,7 @@ fn renamed_path(path: &str, name: &str) -> Option<String> {
 struct Moves {
     rename: fn(&Path, &Path) -> std::io::Result<()>,
     link: fn(&Path, &Path) -> std::io::Result<()>,
-    remove: fn(&Path, &batch::Print) -> batch::Outcome<Vec<u8>>,
+    remove: fn(&Path, &batch::Print) -> batch::Written<Vec<u8>>,
 }
 
 const SYSTEM_MOVES: Moves = Moves {
@@ -1767,22 +1767,22 @@ fn move_note_with(
             Ok(()) => {
                 let seen = batch::Print::of(expected.as_bytes());
                 let why = match (moves.remove)(&source, &seen) {
-                    batch::Outcome::Done(_) | batch::Outcome::Unsynced(..) => return Ok(()),
-                    batch::Outcome::Refused(batch::Refusal::Changed | batch::Refusal::Exists) => {
+                    batch::Written::Done(_) | batch::Written::Unsynced(..) => return Ok(()),
+                    batch::Written::Refused(batch::Refusal::Changed | batch::Refusal::Exists) => {
                         format!("{from} changed on disk. Nothing was renamed.")
                     }
-                    batch::Outcome::Refused(
+                    batch::Written::Refused(
                         batch::Refusal::Io(error) | batch::Refusal::Unreadable(error),
                     ) => format!(
                         "{} Nothing was renamed.",
                         file_fault::FileFault::write(from, &error).headline()
                     ),
-                    outcome @ batch::Outcome::NotRestored { .. } => {
+                    outcome @ batch::Written::NotRestored { .. } => {
                         outcome.words(&source).unwrap_or_default()
                     }
                 };
                 match (moves.remove)(&target, &seen) {
-                    batch::Outcome::Done(_) | batch::Outcome::Unsynced(..) => Err(why),
+                    batch::Written::Done(_) | batch::Written::Unsynced(..) => Err(why),
                     _ => Err(two_names(from, to)),
                 }
             }
@@ -3468,7 +3468,7 @@ mod tests {
             link: |source, target| std::fs::hard_link(source, target),
             remove: |path, seen| {
                 if path.ends_with("Broken.md") {
-                    batch::Outcome::Refused(batch::Refusal::Io(std::io::Error::from(
+                    batch::Written::Refused(batch::Refusal::Io(std::io::Error::from(
                         std::io::ErrorKind::PermissionDenied,
                     )))
                 } else {
@@ -3498,7 +3498,7 @@ mod tests {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
             remove: |_, _| {
-                batch::Outcome::Refused(batch::Refusal::Io(std::io::Error::from(
+                batch::Written::Refused(batch::Refusal::Io(std::io::Error::from(
                     std::io::ErrorKind::PermissionDenied,
                 )))
             },

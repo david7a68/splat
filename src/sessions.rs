@@ -668,11 +668,11 @@ fn transfer_file(
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
-    use splat_campaign::file_batch::{Outcome, Refusal, write};
+    use splat_campaign::file_batch::{Refusal, Written, write};
     let removed = {
         #[cfg(test)]
         if let Some(error) = failing_transfer("remove") {
-            Outcome::Refused(Refusal::Io(error))
+            Written::Refused(Refusal::Io(error))
         } else {
             write(source, Some(&bytes), None)
         }
@@ -680,25 +680,25 @@ fn transfer_file(
         write(source, Some(&bytes), None)
     };
     match removed {
-        Outcome::Done(()) => {}
+        Written::Done(()) => {}
         // The source is gone; the folder syncs below report their own fault.
-        Outcome::Unsynced((), error) => return Err(moved()(error)),
-        Outcome::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_))
+        Written::Unsynced((), error) => return Err(moved()(error)),
+        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_))
             if !source.exists() =>
         {
             return Err(gone_after_copy());
         }
-        Outcome::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
+        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
             return Err(TransferFault::Changed {
                 source: source.to_owned(),
                 target: target.to_owned(),
             });
         }
-        Outcome::Refused(Refusal::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+        Written::Refused(Refusal::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(gone_after_copy());
         }
-        Outcome::Refused(Refusal::Io(error)) => return Err(both(error)),
-        Outcome::NotRestored { kept, error } => {
+        Written::Refused(Refusal::Io(error)) => return Err(both(error)),
+        Written::NotRestored { kept, error } => {
             return Err(both(std::io::Error::other(
                 splat_campaign::file_batch::not_restored_words(source, &kept, &error),
             )));

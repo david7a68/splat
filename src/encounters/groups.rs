@@ -1239,36 +1239,40 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
     )
 }
 
-/// A group or encounter note as the list shows it: the path of its row and a print of the text
-/// the page's own read gave (the snapshot's catalogue). Only `Shown::of` makes one, from the
-/// snapshot, so a removal checks the file against the revision the DM saw and never against a
-/// read made at the click.
+/// A group or encounter note as the list shows it: the path, kind and name of its row, and a
+/// print of the text the row was drawn from (a fight row's own print; for a group, the text the
+/// snapshot's catalogue read, since group rows change only by a reload). Only `Shown::of` makes
+/// one, from the snapshot, so a removal checks the file against the revision the DM saw and
+/// never against a read made at the click.
 pub(super) struct Shown {
     path: String,
-    text: String,
+    kind: &'static str,
+    name: String,
     print: splat_campaign::file_batch::Print,
 }
 impl Shown {
-    /// The row at `path` in the snapshot's groups or fights, with the text the snapshot read for
-    /// it. `None` when the list holds no such row or no text for it.
+    /// The row at `path` in the snapshot's groups or fights. `None` when the list holds no such
+    /// row or no print for it.
     pub(super) fn of(snapshot: &Snapshot, path: &str) -> Option<Self> {
-        let id = snapshot
-            .groups
+        if let Some(template) = snapshot
+            .templates
             .iter()
-            .find(|group| group.path == path)
-            .map(|group| group.id)
-            .or_else(|| {
-                snapshot
-                    .templates
-                    .iter()
-                    .find(|template| template.path == path)
-                    .map(|template| template.id)
-            })?;
-        let text = snapshot.catalogue.text_of(id)?;
+            .find(|template| template.path == path)
+        {
+            return Some(Self {
+                path: path.to_owned(),
+                kind: "encounter",
+                name: template.name.clone(),
+                print: template.seen?,
+            });
+        }
+        let group = snapshot.groups.iter().find(|group| group.path == path)?;
+        let text = snapshot.catalogue.text_of(group.id)?;
         Some(Self {
             path: path.to_owned(),
+            kind: "encounter_group",
+            name: group.name.clone(),
             print: splat_campaign::file_batch::Print::of(text.as_bytes()),
-            text,
         })
     }
 }
@@ -1288,22 +1292,21 @@ impl RemovedNote {
     /// The file goes only while it holds the text the list read (`file_batch::remove_seen`).
     pub(super) fn remove(campaign: &Campaign, shown: &Shown, kind: &str) -> Result<Self, String> {
         let path = note_path(&campaign.path, &shown.path)?;
-        let entry = Entry::parse(path.to_str().ok_or("Invalid note path")?, &shown.text)?;
-        if entry.kind != kind {
+        if shown.kind != kind {
             return Err(if kind == "encounter" {
                 "This note is not an encounter.".to_owned()
             } else {
                 "This note is not a group.".to_owned()
             });
         }
-        use splat_campaign::file_batch::{Outcome, Refusal, remove_seen};
+        use splat_campaign::file_batch::{Refusal, Written, remove_seen};
         let (bytes, unsynced) = match remove_seen(&path, &shown.print) {
-            Outcome::Done(bytes) => (bytes, None),
-            Outcome::Unsynced(bytes, error) => (
+            Written::Done(bytes) => (bytes, None),
+            Written::Unsynced(bytes, error) => (
                 bytes,
                 Some(splat_campaign::file_batch::unsynced_words(&path, &error)),
             ),
-            Outcome::Refused(Refusal::Changed | Refusal::Exists) => {
+            Written::Refused(Refusal::Changed | Refusal::Exists) => {
                 return Err("The note changed on disk. Nothing was removed.".to_owned());
             }
             outcome => return Err(outcome.words(&path).unwrap_or_default()),
@@ -1311,7 +1314,7 @@ impl RemovedNote {
         Ok(Self {
             path,
             bytes,
-            name: entry.name,
+            name: shown.name.clone(),
             unsynced,
         })
     }
