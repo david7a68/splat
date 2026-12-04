@@ -15,7 +15,9 @@
 //!   heading, ends it (`Ended(NotFound)`): the note does not have it.
 //! - **Waiting**: it landed while a size above the heading was not known yet (an image still
 //!   loading). Each frame that draws the heading lands it again, so when the image gets its size
-//!   the heading is back at the column's top.
+//!   the heading is back at the column's top. A complete frame of the note that draws no such
+//!   heading ends it (`Ended(NotFound)`): the heading is gone (a sync renamed it), so no later
+//!   heading of that name can take the column.
 //! - **Landed**: it landed with every size above the heading known. Over.
 //! - **Ended**: over without staying landed: the DM scrolled the column after it landed (the DM's
 //!   own scroll always wins over a late landing), or the note does not have the heading.
@@ -49,6 +51,18 @@ pub(crate) enum Ended {
     NotFound,
 }
 
+/// What a frame showed of the note, at its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameEnd {
+    /// No reader of the note was painted.
+    NotPainted,
+    /// A reader of the note was painted with heights that were not complete.
+    Incomplete,
+    /// Every reader of the note that was painted had complete heights; whether one drew the
+    /// heading.
+    Complete { found: bool },
+}
+
 /// What happens to a jump.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Move {
@@ -61,9 +75,8 @@ pub(crate) enum Move {
         offset: Pixels,
         to: Pixels,
     },
-    /// The frame's paints are over: whether a reader of the note was painted in it, and whether
-    /// one of them had heights that were not complete.
-    FrameEnd { painted: bool, incomplete: bool },
+    /// The frame's paints are over: what it showed of the note.
+    FrameEnd(FrameEnd),
 }
 
 /// What a move asks of the reader that made it.
@@ -109,14 +122,10 @@ impl State {
                 };
                 (state, act)
             }
-            (
-                Asked,
-                Move::FrameEnd {
-                    painted: true,
-                    incomplete: false,
-                },
-            ) => (Over(Ended::NotFound), Act::Nothing),
-            (Asked | Waiting { .. }, Move::FrameEnd { .. }) => (self, Act::Nothing),
+            (Asked | Waiting { .. }, Move::FrameEnd(FrameEnd::Complete { found: false })) => {
+                (Over(Ended::NotFound), Act::Nothing)
+            }
+            (Asked | Waiting { .. }, Move::FrameEnd(_)) => (self, Act::Nothing),
         }
     }
 
@@ -139,11 +148,23 @@ struct Jump {
 struct Frame {
     /// Its end is scheduled.
     scheduled: bool,
-    /// A reader of the note was painted; one of them was not complete.
+    /// A reader of the note was painted; one of them was not complete; one drew the heading.
     painted: bool,
     incomplete: bool,
+    found: bool,
     /// A reader painted so far had a size it did not know yet: what it holds can still grow.
     unsettled: bool,
+}
+
+impl Frame {
+    /// What the frame showed of the note, now that its paints are over.
+    fn end(&self) -> FrameEnd {
+        match (self.painted, self.incomplete) {
+            (false, _) => FrameEnd::NotPainted,
+            (true, true) => FrameEnd::Incomplete,
+            (true, false) => FrameEnd::Complete { found: self.found },
+        }
+    }
 }
 
 #[derive(Default)]
@@ -220,6 +241,10 @@ impl Landing {
         if Some(jump.document) != document || &jump.key != heading || jump.state.over() {
             return;
         }
+        pending.frame.found = true;
+        let Some(jump) = pending.jump.as_ref() else {
+            return;
+        };
         let column = jump.column.clone();
         let offset = column.offset();
         let to = offset.y - (top - column.bounds().top());
@@ -258,13 +283,7 @@ impl Landing {
         window.defer(cx, move |_, _| {
             let mut pending = landing.0.borrow_mut();
             let frame = std::mem::take(&mut pending.frame);
-            Self::step(
-                &mut pending,
-                Move::FrameEnd {
-                    painted: frame.painted,
-                    incomplete: frame.incomplete,
-                },
-            );
+            Self::step(&mut pending, Move::FrameEnd(frame.end()));
         });
     }
 }
@@ -338,7 +357,7 @@ impl<S: PartialEq> PaneJump<S> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Act, Ended, Move, State};
+    use super::{Act, Ended, FrameEnd, Move, State};
     use gpui::px;
 
     /// Every way through a jump's life, by its one move function.
@@ -350,10 +369,8 @@ mod tests {
             to: px(to),
         };
         let painted = |offset: f32| Move::Painted { offset: px(offset) };
-        let end = |painted, incomplete| Move::FrameEnd {
-            painted,
-            incomplete,
-        };
+        let end = Move::FrameEnd;
+        let complete = |found| Move::FrameEnd(FrameEnd::Complete { found });
         let waiting = |left: f32| State::Waiting { left: px(left) };
         for (state, step, next, act) in [
             // Found with every size above known: it lands, and is over.
@@ -396,19 +413,37 @@ mod tests {
                 Act::Nothing,
             ),
             (waiting(-800.), painted(-800.), waiting(-800.), Act::Nothing),
-            // A complete frame of the note without its heading ends an asked jump; an
-            // incomplete one, or one that drew no reader of the note, keeps it.
+            // A complete frame of the note without its heading ends an asked jump and a waiting
+            // one (a sync renamed the heading); an incomplete one, or one that drew no reader of
+            // the note, keeps it.
             (
                 State::Asked,
-                end(true, false),
+                complete(false),
                 State::Ended(Ended::NotFound),
                 Act::Nothing,
             ),
-            (State::Asked, end(true, true), State::Asked, Act::Nothing),
-            (State::Asked, end(false, false), State::Asked, Act::Nothing),
+            (
+                State::Asked,
+                end(FrameEnd::Incomplete),
+                State::Asked,
+                Act::Nothing,
+            ),
+            (
+                State::Asked,
+                end(FrameEnd::NotPainted),
+                State::Asked,
+                Act::Nothing,
+            ),
+            (waiting(-800.), complete(true), waiting(-800.), Act::Nothing),
             (
                 waiting(-800.),
-                end(true, false),
+                complete(false),
+                State::Ended(Ended::NotFound),
+                Act::Nothing,
+            ),
+            (
+                waiting(-800.),
+                end(FrameEnd::Incomplete),
                 waiting(-800.),
                 Act::Nothing,
             ),
