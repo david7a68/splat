@@ -1274,29 +1274,6 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                     .any(|path| path.ends_with(&format!("{RUN}.md"))),
             "the copy and the first file: {paths:?}"
         );
-        // Its removal edits only the session note: a fight's line, so the open run, which
-        // holds a fight's start, does not hold it.
-        let (fight_blocked, remove_blocked) = shell.update(|root, _, _| {
-            use crate::sessions::page::gpui_facade::PlanRow;
-            let index = root.app.lookup.index();
-            crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
-                let view = sessions.gv_plan(book, plan, index.as_deref());
-                let blocked = view.rows.iter().find_map(|row| match row {
-                    PlanRow::Many(row) if row.name == RUN => {
-                        Some(row.remove_blocked(&view.group_blocked))
-                    }
-                    _ => None,
-                });
-                (view.fight_blocked.clone(), blocked)
-            })
-            .expect("a plan")
-        });
-        assert!(fight_blocked.is_some(), "a fight is open");
-        assert_eq!(
-            remove_blocked,
-            Some(None),
-            "Remove from tonight is offered on the two-files fight line"
-        );
         shell.press("alt-1");
         shell.press("down down");
         assert_eq!(
@@ -1305,6 +1282,35 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "on the two-files row"
         );
         shell.capture(&format!("screen-encounters__06-two-files-chosen__{suffix}"));
+        // Its removal edits only the session note, so the open fight, which holds a fight's
+        // start, does not hold it: on the Sessions plan, the line goes.
+        assert!(
+            shell.read(|root| root.app.encounters.run().is_some()),
+            "a fight is open"
+        );
+        shell.update(|root, _, cx| {
+            root.app.page = Page::Sessions;
+            cx.notify();
+        });
+        shell.settle();
+        // The plan's tab: `Plan`, or `Plan and notes` where the window has room for both.
+        let tab = ["Plan", "Plan and notes"]
+            .into_iter()
+            .find(|tab| shell.bounds(tab).is_some())
+            .expect("the plan's tab");
+        shell.click(tab);
+        // The played fight's row has a menu of the same name; the line's is the later one, with
+        // its own element ids.
+        let menu = *crate::gui::kit::probe::find_all(&format!("More actions for {RUN}"))
+            .last()
+            .expect("the two-files line's menu");
+        shell.click_at(menu.center());
+        shell.click("Remove from tonight");
+        assert!(
+            plan_many(&mut shell, RUN).is_none(),
+            "Remove from tonight takes the two-files fight line out while a fight is open"
+        );
+        shell.click("DM screen");
         // With nothing left, the empty state.
         // The open fight begins: it is played now, the fight played last, and open, so no
         // other fight continues. With no plan line left, nothing is still to come.

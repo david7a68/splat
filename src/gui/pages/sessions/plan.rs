@@ -793,10 +793,13 @@ fn in_notes() -> AnyElement {
     kit::status(&kit::Status::new(icons::OK, "In notes", c.document.saved)).into_any_element()
 }
 
-fn row_menu(name: &str, items: Vec<kit::MenuItem>) -> AnyElement {
+/// A row's menu. Its element ids are by `key`, the row's own identity (an event's id, a plan
+/// line's kind and place), never by its name: two rows of one name (a fight played tonight and
+/// planned again) each keep their own menu.
+fn row_menu(key: &str, name: &str, items: Vec<kit::MenuItem>) -> AnyElement {
     let mut menu = kit::MenuButton::new(
-        id(format!("plan-menu-{name}")),
-        kit::Button::quiet(id(format!("plan-menu-button-{name}")), "")
+        id(format!("plan-menu-{key}")),
+        kit::Button::quiet(id(format!("plan-menu-button-{key}")), "")
             .icon(icons::EXPAND)
             .name(format!("More actions for {name}"))
             .density(Density::Read),
@@ -924,7 +927,7 @@ fn event_row(
                 .on_click(on(cx, PlanAct::Resume(saved.path.clone())))
                 .into_any_element(),
         );
-        actions.push(row_menu(&label, items));
+        actions.push(row_menu(&format!("event-{event}"), &label, items));
     } else {
         if let Some(run) = ended {
             actions.push(if listed {
@@ -960,7 +963,7 @@ fn event_row(
                 .blocked(running.then_some("This run is open. Close it first."))
                 .on_click(on(cx, PlanAct::RemoveEvent(event.clone()))),
         );
-        actions.push(row_menu(&label, items));
+        actions.push(row_menu(&format!("event-{event}"), &label, items));
     }
     let details = details.map(|details| {
         (
@@ -1370,7 +1373,7 @@ fn fight_row(
                 .into_any_element(),
         );
     }
-    actions.push(row_menu(&name, items));
+    actions.push(row_menu(&format!("fight-{position}"), &name, items));
     let details = open.then(|| {
         (
             // A link under the open row: it opens the encounter in Lookup.
@@ -1453,7 +1456,10 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
         Some(lead),
         title,
         Some(second.into_any_element()),
-        vec![action.into_any_element(), row_menu(&name, items)],
+        vec![
+            action.into_any_element(),
+            row_menu(&format!("group-{position}"), &name, items),
+        ],
         None,
     )
 }
@@ -1487,7 +1493,11 @@ fn many_row(row: ManyRow, blocked: Option<String>, cx: &mut Context<SplatRoot>) 
         Some(lead),
         title,
         Some(second.into_any_element()),
-        vec![row_menu(&row.name, items)],
+        vec![row_menu(
+            &format!("many-{}-{}", row.group, row.position),
+            &row.name,
+            items,
+        )],
         None,
     )
 }
@@ -1501,6 +1511,7 @@ fn scene_row(
 ) -> AnyElement {
     let c = colors();
     let SceneRow {
+        slot,
         line,
         done,
         words,
@@ -1559,7 +1570,11 @@ fn scene_row(
             .icon(icons::REMOVE)
             .on_click(on(cx, PlanAct::SceneRemove(line))),
     );
-    actions.push(row_menu(&plain, items));
+    actions.push(row_menu(
+        &format!("scene-{}-{}", slot.0, slot.1),
+        &plain,
+        items,
+    ));
     row_frame(Some(lead), title, second, actions, None)
 }
 
