@@ -4,7 +4,7 @@
 //! choices and comparison; the pane's footer under it all.
 use super::{footer, forms};
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::pages::reader::entry::{EntryView, Source};
+use crate::gui::pages::reader::entry::{EntryText, EntryView, Source};
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, READER_MEASURE, S, Type, TypeExt, XS, colors,
 };
@@ -12,7 +12,6 @@ use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::library::model::ReaderView;
 use crate::library::view::NoLinks;
 use crate::lookup::ContentIndex;
-use crate::markdown_view::HeadingAsk;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
@@ -428,7 +427,7 @@ fn entry(
         .fill()
         // A built-in entry's source reads and copies, but takes no typing.
         .read_only(!editable)
-        .follow_links(view.entry.as_ref().map(|entry| entry.id))
+        .follow_links(view.entry().map(|entry| entry.id))
         .on_note_link(follow_note(index, &view, cx))
         .on_change(cx.listener(move |root, words: &str, _, cx| {
             if editable {
@@ -510,7 +509,7 @@ fn read_body(
         .child(crate::gui::pages::reader::entry::title_with_art(
             &view.title,
             &view.subtitle,
-            view.entry.as_ref(),
+            view.entry(),
             cx,
         ));
     if !view.notices.is_empty() {
@@ -528,17 +527,21 @@ fn read_body(
         },
     );
     let follow = follow_note(index, view, cx);
+    // The text is kept by the draft's parse, one for each revision of the draft's words.
+    let parsed = view.parsed.clone();
+    let name = view.name.clone();
+    let source = Source {
+        path: view.origin.path.clone(),
+        owner: view.origin.owner.clone(),
+        builtin: view.origin.builtin,
+    };
     let reader = EntryView::new(
         ElementId::Name(format!("library-body-{}", view.note).into()),
-        view.name.clone(),
-        view.entry.as_ref(),
-        view.entry
-            .as_ref()
-            .map_or_else(String::new, |entry| entry.body.clone()),
-        Source {
-            path: view.origin.path.clone(),
-            owner: view.origin.owner.clone(),
-            builtin: view.origin.builtin,
+        (parsed.revision(), parsed.revision()),
+        move || {
+            let entry = parsed.as_ref().as_ref().ok();
+            let body = entry.map_or("", |entry| entry.body.as_str());
+            EntryText::new(&name, entry, body, source)
         },
         Rc::new(NoLinks),
     )
@@ -547,7 +550,8 @@ fn read_body(
     .empty_value_block(false)
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_note(follow)
-    .jump_in(&root.pages.library.reader_scroll);
+    .jump_in(&root.pages.library.reader_scroll)
+    .lands(root.pages.library.asked.landing());
     let reader = match root.app.library.links() {
         Some(links) => reader.render_with(links, window, cx),
         None => reader.render_with(&NoLinks, window, cx),
@@ -569,7 +573,7 @@ fn follow_note(
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&str, &mut Window, &mut gpui::App) + 'static {
     let link_index = index.clone();
-    let from = view.entry.as_ref().map(|entry| entry.id);
+    let from = view.entry().map(|entry| entry.id);
     cx.listener(move |root, note: &str, _, cx| {
         let target = match link_index
             .as_ref()
@@ -585,12 +589,17 @@ fn follow_note(
         if root.app.library.follow_link(note, link_index.as_deref())
             && let Some((id, heading)) = target
         {
-            let asked = if root.app.library.peek == Some(id) {
-                &mut root.pages.lookup.jump.asked
-            } else {
-                &mut root.pages.library.asked
-            };
-            *asked = HeadingAsk::ask(&root.ctx, id, heading);
+            if root.app.library.peek == Some(id) {
+                // Lookup beside a draft shows the entry: Lookup's reader takes the jump.
+                let column = root.pages.lookup.jump.scroll(id);
+                root.pages.lookup.jump.asked.ask(id, id, heading, &column);
+            } else if let Some(reading) = root.app.library.reading()
+                && reading.id() == id
+            {
+                // The file the link opened, by its owner and path.
+                let column = root.pages.library.reader_scroll.clone();
+                root.pages.library.asked.ask(reading, id, heading, &column);
+            }
         }
         cx.notify();
     })
@@ -659,7 +668,7 @@ fn disk_body(
                     .border_color(c.field_border)
                     .ty(Type::Mono)
                     .text_color(c.text)
-                    .child(view.draft.clone()),
+                    .child(SharedString::from(view.draft.clone())),
             )
             .into_any_element(),
     }

@@ -1356,6 +1356,9 @@ fn links_to_a_heading(level: &str) {
     reload(&mut shell, Some(warden));
     shell.update(|root, _, _| root.app.world_page.press_note(warden));
     shell.settle();
+    if level == "##" {
+        crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "World, an entry");
+    }
     // The dice number rolls for this NPC.
     let paragraph = |start: &str| {
         crate::gui::kit::probe::names()
@@ -1440,34 +1443,86 @@ fn links_to_a_heading(level: &str) {
         lookup_at < px(-200.0),
         "Lookup scrolled to Later that night ({level}): {lookup_at:?}"
     );
+    if level == "##" {
+        crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "Lookup, a plain note");
+    }
 }
 
-/// A stated limit (issue 1003): World and Lookup draw a plain note as one Reader for each `##`
-/// section, and each keeps its own first and last Tab-stop rows built, so a note of many short
-/// linked sections builds every row.
+/// One placement for all of a plain note's sections (issue 1003): World and Lookup draw the
+/// note as one document with its headings in it, so a note of many short linked sections builds
+/// the rows near the view, as many at 180 sections as at 60, and a quiet frame makes no text.
+/// Tab goes from one section's link to the next section's, and Shift+Tab back.
+#[test]
 fn plain_sections_build_their_tab_rows() {
     use crate::gui::kit::markdown::rows_built;
-    let mut shell = world("world-entry-links", default_size());
-    let shell = &mut shell;
-    let mut body = "# Roadbook\n\n".to_owned();
-    for n in 0..180 {
-        body.push_str(&format!(
-            "## Room {n}\n\nSee [the ford {n}](https://example.com/ford).\n\n"
-        ));
-    }
-    std::fs::write(root(shell).join("Roadbook.md"), body).unwrap();
-    reload(shell, None);
-    let id = note_id(shell, "Roadbook");
-    shell.update(move |root, _, _| root.app.world_page.press_note(id));
     for host in ["World", "Lookup"] {
-        if host == "Lookup" {
-            shell.click("Timeline");
-            look_up(shell, "Roadbook");
+        let mut counts = Vec::new();
+        for sections in [60, 180] {
+            let mut shell = world("world-entry-links", default_size());
+            let shell = &mut shell;
+            let mut body = "# Roadbook\n\n".to_owned();
+            for n in 0..sections {
+                body.push_str(&format!(
+                    "## Room {n}\n\nSee [the ford {n}](https://example.com/ford).\n\n"
+                ));
+            }
+            std::fs::write(root(shell).join("Roadbook.md"), body).unwrap();
+            reload(shell, None);
+            let id = note_id(shell, "Roadbook");
+            shell.update(move |root, _, _| root.app.world_page.press_note(id));
+            if host == "Lookup" {
+                shell.click("Timeline");
+                look_up(shell, "Roadbook");
+            }
+            shell.update(|_, _, cx| cx.notify());
+            let built = rows_built(shell);
+            counts.push((built.documents, built.built, built.rows));
+            crate::gui::pages::reader::entry::assert_quiet_frame(shell, host);
+            if sections == 180 {
+                // Tab reaches the first section's link, then the next section's, and Shift+Tab
+                // goes back across the section's edge.
+                let focused = || {
+                    crate::gui::kit::probe::names()
+                        .into_iter()
+                        .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED))
+                };
+                let mut first = None;
+                for _ in 0..40 {
+                    shell.press("tab");
+                    if let Some(name) = focused().filter(|name| name.contains("the ford")) {
+                        first = Some(name);
+                        break;
+                    }
+                }
+                let first = first.unwrap_or_else(|| panic!("{host}: Tab reaches a link"));
+                assert!(
+                    first.ends_with("the ford 0"),
+                    "{host}: the first link: {first}"
+                );
+                shell.press("tab");
+                let next = focused().unwrap_or_default();
+                assert!(
+                    next.ends_with("the ford 1"),
+                    "{host}: Tab to Room 1: {next}"
+                );
+                shell.press("shift-tab");
+                let back = focused().unwrap_or_default();
+                assert!(
+                    back.ends_with("the ford 0"),
+                    "{host}: Shift+Tab back: {back}"
+                );
+            }
         }
-        let sections = rows_built(shell);
+        let ((documents, built, rows), (documents_180, built_180, rows_180)) =
+            (counts[0], counts[1]);
         assert!(
-            sections.documents >= 180 && sections.built >= 180,
-            "{host}: each section's Reader builds its Tab-stop row (issue 1003): {sections:?}"
+            documents >= 1
+                && documents == documents_180
+                && built == built_180
+                && built_180 < 60
+                && rows_180 > rows,
+            "{host}: a plain note builds the rows near the view, as many at 180 sections as \
+             at 60 (issue 1003): (documents, rows built, rows) {counts:?}"
         );
     }
 }
@@ -1536,7 +1591,7 @@ fn repeated_and_missing_headings() {
     caret(&mut shell, "### Camp");
     press(&mut shell, "Ford link");
     assert_eq!(
-        shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+        shell.read(|root| root.pages.world.jump.asked.pending()),
         None,
         "a request for a heading the note lacks ends with the note's complete frame"
     );
@@ -1545,12 +1600,17 @@ fn repeated_and_missing_headings() {
         ford > px(-500.0),
         "a link to a heading the note lacks moves nothing: {ford:?}"
     );
-    // A request for Fern's Ford while Fern is not shown lives; Lookup shows another note with
-    // a Ford: the request is not that note's.
+    // A jump of World's for Fern's Ford while Lookup shows another note with a Ford: Lookup's
+    // reader lands only Lookup's jump, and World's ends, as World no longer shows Fern.
     shell.click("Timeline");
     look_up(&mut shell, "Ford Ledger");
     shell.update(move |root, _, cx| {
-        crate::markdown_view::want_heading(&root.ctx, Some((id, "Ford".into())));
+        let column = root.pages.world.jump.scroll(id);
+        root.pages
+            .world
+            .jump
+            .asked
+            .ask(id, id, Some("Ford".into()), &column);
         cx.notify();
     });
     shell.settle();
@@ -1558,12 +1618,11 @@ fn repeated_and_missing_headings() {
     assert_eq!(
         (
             other,
-            shell.read(|root| crate::markdown_view::wanted(&root.ctx))
+            shell.read(|root| root.pages.world.jump.asked.pending())
         ),
-        (px(0.0), Some((id, "Ford".to_owned()))),
-        "another note's Ford does not take the request"
+        (px(0.0), None),
+        "another pane's jump does not land in Lookup's reader"
     );
-    shell.update(|root, _, _| crate::markdown_view::want_heading(&root.ctx, None));
     shell.click("World");
     // The DM types that heading at the end, then moves the caret away: the note stays put.
     shell.update(move |root, window, cx| {
@@ -2937,7 +2996,11 @@ fn a_request_for_an_unpainted_note_ends_with_another_view(host: &str) {
     assert_eq!(
         (
             scroll.offset().y,
-            shell.read(|root| crate::markdown_view::wanted(&root.ctx))
+            shell.read(|root| if host == "Lookup" {
+                root.pages.lookup.jump.asked.pending()
+            } else {
+                root.pages.world.jump.asked.pending()
+            })
         ),
         (px(0.), Some((ledger, "Beacon".to_owned()))),
         "{host}: the ledger opens at its top, and no Reader of it ends the request"
@@ -3014,11 +3077,11 @@ fn two_panes_of_one_note() {
             root.pages.lookup.jump.scroll(id).offset().y,
         )
     });
-    // Issue 1004: the request is the note's, not a pane's, so World, painted first, lands
-    // Lookup's search and Lookup stays at the top. The same on `main`.
+    // Issue 1004: the jump is the pane's that navigated. Lookup's search asked it, so Lookup
+    // lands it, and World, which shows the same note and is painted first, does not move.
     assert!(
-        world < px(-500.) && lookup == px(0.),
-        "World took Lookup's jump (issue 1004): World {world:?}, Lookup {lookup:?}"
+        world == px(0.) && lookup < px(-500.),
+        "only the pane that asked lands its jump: World {world:?}, Lookup {lookup:?}"
     );
 }
 
@@ -3085,7 +3148,7 @@ fn links_to_missing_headings_end_at_once() {
             .1;
         shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
     };
-    let wanted = |shell: &mut Shell| shell.read(|root| crate::markdown_view::wanted(&root.ctx));
+    let wanted = |shell: &mut Shell| shell.read(|root| root.pages.world.jump.asked.pending());
     // Road Log has neither heading: each request ends with the note's complete frame.
     press(&mut shell, "Find ford");
     assert_eq!(shell.read(|root| root.app.world_page.selected()), Some(id));
@@ -3135,7 +3198,7 @@ fn a_heading_under_the_selection_ends_the_request() {
             .1;
         shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
         assert_eq!(
-            shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+            shell.read(|root| root.pages.world.jump.asked.pending()),
             None,
             "{count} Camps: the request ended with the note's complete frame"
         );
@@ -3183,7 +3246,7 @@ fn a_link_to_the_heading_under_the_caret() {
         .1;
     shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
     assert_eq!(shell.read(|root| root.app.world_page.selected()), Some(id));
-    let pending = shell.read(|root| crate::markdown_view::wanted(&root.ctx));
+    let pending = shell.read(|root| root.pages.world.jump.asked.pending());
     let early = shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
     shell.update(|root, window, cx| {
         let campaign = root.app.campaigns.active_campaign().unwrap().id;
@@ -3259,7 +3322,7 @@ fn a_section_mark_and_a_reader_heading_of_one_name() {
         "the section's Camp is out of view"
     );
     assert_eq!(
-        shell.read(|root| crate::markdown_view::wanted(&root.ctx)),
+        shell.read(|root| root.pages.world.jump.asked.pending()),
         None
     );
 }

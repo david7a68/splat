@@ -1991,8 +1991,9 @@ struct GroupFault {
     /// Every other value not read, as the reader words it, with a long value cut, then whole.
     /// They sit with the Part of reason.
     notices: Vec<(String, String)>,
-    /// The entry for the shared reader, without its flags. None when it has none.
-    entry: Option<Entry>,
+    /// The entry for the shared reader, without its flags, with its own version: the reader
+    /// keeps what it makes of it by that revision. None when it has none.
+    entry: Option<FaultEntry>,
 }
 
 /// The kind of the Part of flag, which World shows with its Change action.
@@ -2059,12 +2060,15 @@ pub(super) fn copy_words(words: &str) -> String {
     words.to_owned()
 }
 
+/// A faulted entry without its flags, shared with its readers and known by its revision.
+pub type FaultEntry = std::sync::Arc<crate::design::memo::Revised<Entry>>;
+
 impl GroupFault {
     /// The flags of `entry` other than the Part of one, and the entry without any flags.
     fn flags(
         entry: &Entry,
         unread: Option<&fields::Unread>,
-    ) -> (Vec<(String, String)>, Option<Entry>) {
+    ) -> (Vec<(String, String)>, Option<FaultEntry>) {
         if entry.flags.is_empty() {
             return (Vec::new(), None);
         }
@@ -2079,7 +2083,12 @@ impl GroupFault {
             .collect();
         let mut entry = entry.clone();
         entry.flags.clear();
-        (notices, Some(entry))
+        (
+            notices,
+            Some(std::sync::Arc::new(crate::design::memo::Revised::new(
+                entry,
+            ))),
+        )
     }
 }
 

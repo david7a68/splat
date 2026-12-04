@@ -84,18 +84,16 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 }
 
 /// Once per frame, after the frame logic has routed what each page and Lookup show and before
-/// anything draws: a reader's heading request ends unless its host shows the request's note in
-/// that reader (`HeadingAsk::shown`). Each host's `reading` reads what it shows from its state,
-/// so every way it changes counts, drawn or not.
+/// anything draws: a reader's typed jump to a heading ends unless its pane shows the jump's note
+/// (the Library: its file) in that reader (`PaneJump::shown`). Each host's `reading` reads what
+/// it shows from its state, so every way it changes counts, drawn or not.
 pub(crate) fn end_heading_asks(root: &mut SplatRoot) {
-    use crate::markdown_view::HeadingAsk;
-    let ctx = root.ctx.clone();
     let world = world::reading(root);
-    HeadingAsk::shown(&mut root.pages.world.jump.asked, &ctx, world);
+    root.pages.world.jump.asked.shown(world.as_ref());
     let lookup = lookup::reading(root);
-    HeadingAsk::shown(&mut root.pages.lookup.jump.asked, &ctx, lookup);
+    root.pages.lookup.jump.asked.shown(lookup.as_ref());
     let library = library::reading(root);
-    HeadingAsk::shown(&mut root.pages.library.asked, &ctx, library);
+    root.pages.library.asked.shown(library.as_ref());
 }
 
 /// The page shown, by its area's `render`. Settings and Campaign keep their header and tabs in

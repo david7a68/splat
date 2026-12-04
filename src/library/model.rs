@@ -363,6 +363,28 @@ pub struct DiskView {
     pub unread: bool,
 }
 
+/// The entry the Library's reader shows: its id and its file, by owner and path. Two files that
+/// claim one id (a sync conflict's copy) are two of these. Only [`Library::reading`] makes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    id: Uuid,
+    file: FileId,
+}
+
+impl ReaderView {
+    /// The entry as the reader reads it, or None when its words cannot be parsed.
+    pub fn entry(&self) -> Option<&Entry> {
+        self.parsed.as_ref().as_ref().ok()
+    }
+}
+
+impl Reading {
+    /// The entry's id: the note its links and headings are of.
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+}
+
 /// The reader pane this frame.
 pub struct ReaderView {
     pub note: usize,
@@ -373,16 +395,17 @@ pub struct ReaderView {
     pub file_line: FileLine,
     pub save_row: Option<SaveRowView>,
     pub editable: bool,
-    pub body: String,
     pub notices: Vec<BodyNotice>,
     pub disk: Option<DiskView>,
-    pub draft: String,
+    /// The draft's words, shared: made once for each revision of the draft, so a frame that
+    /// draws them copies none (`Library::shared_draft`).
+    pub draft: Arc<str>,
     pub draft_revision: u64,
     pub link_choices: Vec<(usize, String)>,
-    /// The entry as the reader reads it (the draft's words while one is open), or None when
-    /// they cannot be parsed; with the note's name and where it comes from, for the entry
-    /// reader.
-    pub entry: Option<Entry>,
+    /// The entry as the reader reads it (the draft's words while one is open), parsed once for
+    /// each revision of the draft and shared, so a frame copies none ([`Self::entry`]); with the
+    /// note's name and where it comes from, for the entry reader.
+    pub parsed: ParsedDraft,
     pub name: String,
     pub origin: ReaderOrigin,
     /// The draft's line a repair puts the caret on (a parse fault's line, or the missing link's
@@ -1526,13 +1549,17 @@ impl Library {
         self.loaded.as_ref()?.notes.get(self.selected?)
     }
 
-    /// The entry the reader shows: the open note's entry, none while a form or Edit Markdown
-    /// is in the reader's place.
-    pub fn reading(&self) -> Option<uuid::Uuid> {
+    /// The entry the reader shows, by its file: the open note's, none while a form or Edit
+    /// Markdown is in the reader's place.
+    pub fn reading(&self) -> Option<Reading> {
         if self.form || self.new_form || self.source {
             return None;
         }
-        self.open_note()?.entry.as_ref().map(|entry| entry.id)
+        let note = self.open_note()?;
+        Some(Reading {
+            id: note.entry.as_ref()?.id,
+            file: (note.owner.key(), note.path.clone()),
+        })
     }
 
     /// The open entry's file, whole (its owner's folder and its path), or its path for a
@@ -1557,6 +1584,7 @@ impl Library {
         subtitle: &str,
     ) -> Option<(ReaderView, Vec<FooterLine<LibraryPress>>)> {
         let i = self.selected?;
+        let draft_words = self.shared_draft();
         let recovery = self.recovery();
         let results = self.reader_results(campaigns);
         let ReaderPrep {
@@ -1763,23 +1791,6 @@ impl Library {
                 details: None,
             });
         }
-        // A failed parse must never render YAML properties as book prose. The body loses the
-        // vitals a stat block shows and its first heading, which the reader's title is (as
-        // `view::show_with_related` reads it).
-        let body = parsed.as_ref().map_or(String::new(), |entry| {
-            let body = if creature::has_stats(entry) {
-                creature::without_vitals(entry, &entry.body)
-            } else if ["spell", "item"].contains(&entry.kind.as_str()) {
-                splat::content::stat_blocks::reading_body(entry, &entry.body)
-            } else {
-                entry.body.clone()
-            };
-            let trimmed = body.trim_start();
-            trimmed
-                .strip_prefix(&format!("# {}\n", note.name()))
-                .unwrap_or(trimmed)
-                .to_owned()
-        });
         // The disk change's placeholder.
         let disk = self.disk_change.as_ref().map(|change| {
             if let Some(fault) = &change.fault {
@@ -2045,13 +2056,12 @@ impl Library {
                 file_line,
                 save_row,
                 editable,
-                body,
                 notices,
                 disk,
-                draft: self.draft.as_str().to_owned(),
+                draft: draft_words,
                 draft_revision: self.draft_revision,
                 link_choices,
-                entry: parsed.as_ref().ok().cloned(),
+                parsed: parsed_draft.clone(),
                 name: note.name().to_owned(),
                 origin: ReaderOrigin {
                     path: note.path.clone(),

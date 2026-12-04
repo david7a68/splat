@@ -2648,9 +2648,9 @@ fn library_navigation() {
         shell.settle();
         assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     }
-    // A stated limit (issue 1003): an entry draws one Reader for each `##` section, and each
-    // keeps its own first and last Tab-stop rows built, so many short linked sections build
-    // every row.
+    // One placement for all of an entry's sections (issue 1003): the plain sections that follow
+    // one another are one document, so 180 short linked sections build only the rows near the
+    // view.
     let mut text = std::fs::read_to_string(&path).unwrap();
     for n in 0..180 {
         text.push_str(&format!(
@@ -2660,10 +2660,12 @@ fn library_navigation() {
     std::fs::write(&path, text).unwrap();
     reload(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    shell.update(|_, _, cx| cx.notify());
     let sections = crate::gui::kit::markdown::rows_built(&mut shell);
     assert!(
-        sections.documents >= 180 && sections.built >= 180,
-        "each section's Reader builds its Tab-stop row (issue 1003): {sections:?}"
+        sections.rows > 360 && sections.documents < 10 && sections.built < 60,
+        "the sections are one document that builds the rows near the view (issue 1003): \
+         {sections:?}"
     );
     a_heading_added_on_disk_does_not_jump();
     a_second_copy_with_the_heading_does_not_jump();
@@ -3740,6 +3742,7 @@ fn builtin_reader_text() {
     );
     library(&mut shell);
     let text = reader_text(&mut shell, "Dragon Orb");
+    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the Library reader");
     assert!(!text.contains("Source classification"), "{text}");
     assert!(!text.contains("wondrous item · artifact"), "{text}");
     let identity = text.find("(Requires Attunement)").expect("the book's line");
@@ -3776,6 +3779,20 @@ fn builtin_reader_text() {
     assert!(!text.contains("dnd2024:class_features/"), "{text}");
     assert!(line(&text, "Rage") < line(&text, "Relentless Rage"));
     assert_eq!(text.matches("Barbarian Features").count(), 1, "{text}");
+    // Lookup reads an entry with no campaign open, and a quiet frame makes no text for it.
+    shell.press("ctrl-k");
+    shell.wait_for_index();
+    shell.type_text("Dragon Orb");
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.campaigns.active_campaign().is_none()
+            && matches!(
+                root.app.lookup.showing(),
+                crate::lookup::panel_view::Showing::Entry(_)
+            )),
+        "Lookup shows an entry with no campaign open"
+    );
+    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "Lookup, no campaign");
     assert!(!text.contains("Class table"), "{text}");
     // The creature at two reader widths.
     for width in [1200.0, 960.0] {
@@ -3959,9 +3976,11 @@ fn a_second_copy_with_the_heading_does_not_jump() {
 }
 
 /// A rule that holds only its title paints no Reader, so a link's request for its heading lives
-/// until the page ends it. The page ends it when the New entry form takes the reader's place,
-/// though the form draws no Reader either. A sync then adds the heading, and the DM opens the
-/// rule from its list row: it opens at its top.
+/// until the page ends it. A sync conflict's copy of the rule claims its id and has the heading:
+/// the request is the file's that the link opened, so the copy opens at its top (issue 1004).
+/// The page also ends it when the New entry form takes the reader's place, though the form draws
+/// no Reader either. A sync then adds the heading, and the DM opens the rule from its list row:
+/// it opens at its top.
 fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     let mut shell = Shell::new("library-navigation", Seed::Campaign);
     let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
@@ -3974,29 +3993,62 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     std::fs::write(&path, format!("{head}# Ash Exposure\n")).unwrap();
     let source = std::fs::read_to_string(&spell).unwrap();
     std::fs::write(&spell, format!("{source}\n\n[[{id}#Beacon|Find beacon]]\n")).unwrap();
+    let filler = "Out on the road.\n\n".repeat(70);
+    let copy = format!("{full}\n\n{filler}### Beacon\n\nThe gate opened.\n\n{filler}")
+        .replace("Ash Exposure", "Ash Exposure copy");
+    std::fs::write(path.with_file_name("Ash Exposure copy.md"), copy).unwrap();
+    let copy_path = "Rules/Ash Exposure copy.md";
     library(&mut shell);
     scope(&mut shell, "Ashen Marches");
-    open_row(&mut shell, "Ashfall · ");
-    let at = crate::gui::kit::probe::find_all("Find beacon")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .unwrap();
-    shell.click_at(at.center());
-    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     let scroll = shell.read(|root| root.pages.library.reader_scroll.clone());
+    let press = |shell: &mut Shell| {
+        search(shell, "Ashfall");
+        open_row(shell, "Ashfall · ");
+        let at = crate::gui::kit::probe::find_all("Find beacon")
+            .into_iter()
+            .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+            .unwrap();
+        shell.click_at(at.center());
+        assert_eq!(open_name(shell).as_deref(), Some("Ash Exposure"));
+        assert_eq!(
+            (
+                scroll.offset().y,
+                shell.read(|root| root.pages.library.asked.pending())
+            ),
+            (px(0.), Some((id, "Beacon".to_owned()))),
+            "the rule opens at its top, and no Reader of it ends the request"
+        );
+    };
+    press(&mut shell);
+    // The copy with the same id, opened in the reader's place by the Library's one way to open a
+    // file (a search would close the reader, which ends the request for another cause): the
+    // request is not its own.
+    shell.update(|root, _, cx| {
+        assert!(root.app.library.open_link_to(id, copy_path, None));
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure copy"));
+    let beacon = shell.texts().iter().any(|(words, _)| words == "Beacon");
     assert_eq!(
         (
             scroll.offset().y,
-            shell.read(|root| crate::markdown_view::wanted(&root.ctx))
+            beacon,
+            shell.read(|root| root.pages.library.asked.pending())
         ),
-        (px(0.), Some((id, "Beacon".to_owned()))),
-        "the rule opens at its top, and no Reader of it ends the request"
+        (px(0.), false, None),
+        "a second file with the rule's id opens at its top, and the request ends"
     );
+    press(&mut shell);
     // The New entry form in the reader's place, which draws no Reader.
     shell.click("New entry");
     assert!(shell.read(|root| root.app.library.forms().1));
     shell.click("id:library-new-cancel");
-    let filler = "Out on the road.\n\n".repeat(70);
+    assert_eq!(
+        shell.read(|root| root.pages.library.asked.pending()),
+        None,
+        "the form ended the request"
+    );
     std::fs::write(
         &path,
         format!("{full}\n\n{filler}### Beacon\n\nThe gate opened.\n\n{filler}"),
@@ -4004,6 +4056,7 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     .unwrap();
     reload(&mut shell);
     // The rule from its list row: no link asks for a heading.
+    search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     let beacon = shell.texts().iter().any(|(words, _)| words == "Beacon");
@@ -4038,7 +4091,7 @@ fn a_link_to_a_missing_heading_ends_at_once() {
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
 
     // Ashfall has no Lantern ford: the request ends with the spell's complete frame.
-    let wanted = |shell: &mut Shell| shell.read(|root| crate::markdown_view::wanted(&root.ctx));
+    let wanted = |shell: &mut Shell| shell.read(|root| root.pages.library.asked.pending());
     assert_eq!(
         shell.read(|root| root.pages.library.reader_scroll.offset().y),
         px(0.)

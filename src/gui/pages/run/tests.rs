@@ -1256,6 +1256,7 @@ fn run_overrides_card_and_row() {
         "the card says what to add by hand: {:?}",
         names()
     );
+    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run's creature reader");
     let changed = format!("{}\u{a0}Changed", crate::gui::icons::CHANGED);
     let changes = format!("{}\u{a0}", crate::gui::icons::CHANGED);
     assert!(

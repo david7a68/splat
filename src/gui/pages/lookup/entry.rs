@@ -67,7 +67,15 @@ pub(super) fn render(
         .lookup
         .open_reason()
         .map(|reason| kit::text(Type::Small, colors().muted, reason).pb(S));
-    let body = render_reader(root, Host::Lookup, item, &index, &campaign, window, cx);
+    let body = render_reader(
+        root,
+        Host::Lookup,
+        (item, position),
+        &index,
+        &campaign,
+        window,
+        cx,
+    );
     let mut pane = kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))
@@ -110,21 +118,16 @@ fn without_campaign(
         app.lookup.open_note_link(note, Some(id), ctx);
         cx.notify();
     });
-    let reader = crate::gui::pages::reader::entry::EntryView::new(
+    let reader = crate::gui::pages::reader::entry::EntryView::of_item(
         ("lookup-entry-view", id.as_u128() as u64),
-        item.entry.name.clone(),
-        Some(&item.entry),
-        item.entry.body.clone(),
-        crate::gui::pages::reader::entry::Source {
-            path: item.entry.path.clone(),
-            owner: item.owner.clone(),
-            builtin: item.is_builtin(),
-        },
+        index.clone(),
+        position,
         crate::gui::pages::reader::entry::index_links(index.clone()),
     )
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_note(follow)
-    .jump_in(&root.pages.lookup.jump.scroll(id));
+    .jump_in(&root.pages.lookup.jump.scroll(id))
+    .lands(root.pages.lookup.jump.asked.landing());
     kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))

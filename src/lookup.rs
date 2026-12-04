@@ -219,6 +219,10 @@ pub struct Item {
     /// A world entry's whole file text as the index read it: a hash, so a check can tell
     /// whether the file still holds the note on screen.
     source_text: Option<u64>,
+    /// This item's version: new with each item made, so each load of the index. An item does
+    /// not change once its index is shared (`Arc<ContentIndex>`), so what a reader makes of its
+    /// words once is kept by this revision (`design::memo`).
+    revision: design::memo::Revision,
 }
 
 /// A line on one page that links to another page or names it. With no line, only the page
@@ -372,6 +376,11 @@ fn origin(private: bool, from_sheet: bool) -> Origin {
 }
 
 impl Item {
+    /// This item's version (see the field): a reader keys what it makes of the item by it.
+    pub fn revision(&self) -> design::memo::Revision {
+        self.revision
+    }
+
     /// How the name fits a search, with the words split at load. A creature ranks in the one
     /// creature order (M3, `Typed::creature`), as every creature search ranks it; every other
     /// kind keeps its word tiers.
@@ -534,6 +543,7 @@ fn note_items(
         name_words: Vec::new(),
         body_words: Vec::new(),
         source_text: None,
+        revision: design::memo::Revised::new(()).revision(),
         entry,
     };
     // The reader already shows the name as the title.
@@ -657,6 +667,7 @@ impl ContentIndex {
             .map(|e| {
                 let duplicate_identity = claimed.contains_key(&e.entry.id);
                 Item {
+                    revision: design::memo::Revised::new(()).revision(),
                     duplicate_identity,
                     lower: e.entry.name.to_lowercase(),
                     subtitle: if duplicate_identity {
@@ -4175,6 +4186,7 @@ mod tests {
             lower_body,
             lines: Vec::new(),
             source_text: None,
+            revision: design::memo::Revised::new(()).revision(),
         }
     }
 

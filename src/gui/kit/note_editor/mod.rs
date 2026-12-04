@@ -157,6 +157,8 @@ pub struct NoteEditor {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The caller marks the keyboard, not the editor's ring (`marked_by_caller`).
     marked_by_caller: bool,
+    /// The pane's side of its typed jump to a heading (`lands`).
+    landing: Option<super::markdown::Landing>,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -187,6 +189,7 @@ impl NoteEditor {
             entry: None,
             managed: None,
             marked_by_caller: false,
+            landing: None,
         }
     }
 
@@ -264,6 +267,13 @@ impl NoteEditor {
     /// typed jump to a heading scrolls it.
     pub fn scroll_in(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// The pane the note is drawn in, by its side of the pane's typed jump to a heading
+    /// (`markdown::PaneJump`): only that pane's jump lands on the note's headings.
+    pub fn lands(mut self, landing: &super::markdown::Landing) -> Self {
+        self.landing = Some(landing.clone());
         self
     }
 
@@ -405,7 +415,7 @@ impl RenderOnce for NoteEditor {
                     self.entry.clone(),
                     self.managed,
                 ),
-                (&state, &probe, &scroll),
+                (&state, &probe, &scroll, self.landing.as_ref()),
             )
         };
         // In the caller's page (`scroll_in`) the note is part of the page: no box, no fill, its
@@ -598,7 +608,12 @@ fn document(
         Option<SharedString>,
         Option<splat_content_ui::note_editor::Managed>,
     ),
-    (state, probe, scroll): (&Entity<NoteState>, &SourceProbe, &ScrollHandle),
+    (state, probe, scroll, landing): (
+        &Entity<NoteState>,
+        &SourceProbe,
+        &ScrollHandle,
+        Option<&super::markdown::Landing>,
+    ),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
     let (pressed, ticked) = (state.clone(), state.clone());
@@ -611,6 +626,7 @@ fn document(
         .rolls_of(rolls)
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
+        .when_some(landing, |reader, landing| reader.lands(landing))
         .source_probe(probe)
         // The Reader says only what the press is on; the byte comes from the editor's one
         // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.

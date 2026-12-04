@@ -1918,6 +1918,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
         );
         let goblin = lookup_entry(&mut shell).expect("the best match opens in the tile");
         assert_eq!(lookup_place(&mut shell), Place::Tile);
+        crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the Lookup tile");
         shell.capture(&format!("screen-lookup__02-entry-focused__{suffix}"));
         // A second entry: the title line holds Back, with its word, and Back goes back.
         let other = shell.read(|root| {
@@ -2360,6 +2361,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
             shell.bounds("Roll 1d20").is_some(),
             "with its roll table live"
         );
+        crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the entry tile, a note");
         shell.click("tab Lost Lantern");
         assert_eq!(
             tab_shown(&mut shell).as_deref(),
@@ -2384,6 +2386,10 @@ fn entry_tile_shows_its_pins_as_tabs() {
                 && shell.bounds("Close Goblin Boss").is_some()
         );
         shell.capture(&format!("screen-entries__03-focused__{suffix}"));
+        crate::gui::pages::reader::entry::assert_quiet_frame(
+            &mut shell,
+            "the entry tile, an entry",
+        );
         // One state at each size: the spans come before the steps of one size only.
         spans(&mut shell, &pins, &suffix);
         if window != SIZES[1] {

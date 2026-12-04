@@ -248,7 +248,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor (one `Scan` control high). Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a menu at a character (the note's `/` menu) |
-| Note editor | `NoteEditor::new(id, NoteSnapshot).handle(&NoteHandle).name(..).fill().on_note_link(f).document(id).on_edit(f).on_step(f)`, `.scroll_in(&ScrollHandle)`, `.entry(name)`, `.managed(fn)` | A note as one document (the session note): every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. The caller's draft owns the words, their revision and their one typing history (`NoteBody`); the editor keeps a copy at a revision and follows the draft's `NoteSnapshot` by its logged changes. `on_edit` takes each of the DM's edits to the draft and answers in the same call; `on_step` is Ctrl+Z and Ctrl+Y on the draft's history. A `NoteRead` gives the words shown, the selection and the draft revision they are of; a place kept past one event is the draft's (`Place`). Templates and other source keep `TextEditor::markdown_source`. See [Notes and templates](#notes-and-templates) `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment, which the caret opens whole, drawn as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
+| Note editor | `NoteEditor::new(id, NoteSnapshot).handle(&NoteHandle).name(..).fill().on_note_link(f).document(id).on_edit(f).on_step(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | A note as one document (the session note): every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. The caller's draft owns the words, their revision and their one typing history (`NoteBody`); the editor keeps a copy at a revision and follows the draft's `NoteSnapshot` by its logged changes. `on_edit` takes each of the DM's edits to the draft and answers in the same call; `on_step` is Ctrl+Z and Ctrl+Y on the draft's history. A `NoteRead` gives the words shown, the selection and the draft revision they are of; a place kept past one event is the draft's (`Place`). Templates and other source keep `TextEditor::markdown_source`. See [Notes and templates](#notes-and-templates) `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment, which the caret opens whole, drawn as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, in bytes of the words it shows: `.read(cx)` (a `NoteRead`: words and selection from one revision of the model, with the draft revision they are of and where they start in the note), `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.select_with_direction(range, reversed, window, cx)`, `.follow(&NoteSnapshot, window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)`, `.focus(window, cx)`, `.focused(window, cx)` | A note editor's state that the page keeps, one per note and place. A new handle is at rest: nothing is open and the whole note is drawn. Every read comes from the model, never from the text area; `follow` is the catch-up the editor makes when it is drawn with that snapshot, made now. The page writes words only to its draft; an edit the editor finds during a handle call goes to the draft at the end of the event |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().headings(draft, disk)` | A draft beside its changed file (`design::grouped_draft_comparison`): the count and heading, `Next difference`, aligned rows with the changed ones marked and a missing line hatched. See [Keeping a draft](#keeping-a-draft) |
 | Reveal (`reveal`) | `reveal::revealed(element, &ScrollHandle, Option<Align::{Least, Top}>)`, `reveal::reveal(&handle, align)` | Bring a row into view, for one frame, in a column that the page scrolls (`scroll_column_with`): a plan row after an add, a check's result after a roll. See [Motion and scrolling](#motion-and-scrolling) |
@@ -1061,7 +1061,8 @@ comes from one maker (`part_id`), from the control's identity and, for a link, i
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note
-editor) costs a quiet frame no pass over them. The document draws by rows: a row is the blocks of one segment of
+editor, an entry's text) costs a quiet frame no pass over them. A `SharedString` holds words of 23 bytes or
+fewer in itself, so each copy of them has its own address: those are compared byte for byte, at a fixed cost. The document draws by rows: a row is the blocks of one segment of
 the note (`note_editor::segments`: a paragraph, a heading, one list item, a table, a code block, a blank run),
 made with the blocks, and each row draws its own piece of the bars of the quotes that hold it. The document
 places its rows itself (`kit::markdown::placed`): it keeps each row's height, and builds, lays out and paints
@@ -1073,20 +1074,23 @@ document is as tall as its rows in every frame. A link or figure in a row that i
 frame; Tab still reaches it (the rows that hold the next and previous Tab stop are built), but two Tab presses in
 one frame can pass over stops between two far rows. What a row keeps for the DM lives in the document's kept
 state (a typed roll, the open figure); a wide table's sideways scroll is the row's own, and goes back to its
-start when the row has been out of the built rows. The cost of a frame is bounded for one document. World,
-Lookup and the Library draw a plain note or an entry as one document for each `##` section, and each keeps its
-own first and last Tab-stop rows built, so a frame's cost grows with the sections that hold links (issue 1003).
-A typed jump to a heading of a note (`markdown_view::want_heading`) lands on the first heading of that name that
-the note's documents draw (from the part shown on, not under the open block). A document lands it only in a
-frame in which its rows' heights are complete. The request lives until the note's first complete frame: the
-first frame in which every document of the note that was painted had complete heights. It ends with that
-frame, landed or not, so a later change (a sync that adds the heading, a section opened later, a caret moved off
-the heading) moves nothing. The host ends it sooner when its reader no longer shows the note: another note,
-another view in the reader's place (a found note, a session's text, a repair, a form), another page or a closed
-panel. Each frame, before anything draws, World, Lookup and the Library say from their state what their reader
-shows (`pages::end_heading_asks`), so no view can skip it. Another jump replaces it. A request for a note that
-no document paints lives until its host ends it. The request is the note's, not
-a pane's: when two panes show the note, the one painted first lands it (issue 1004). A figure whose image is
+start when the row has been out of the built rows. The cost of a frame is bounded for one document. A note's or
+an entry's plain sections that follow one another are one document (`.sections(look, at_top)`): each `##`
+heading is a block of it, drawn as the reader's section heading (`SectionLook::Note` or `Entry`), so the
+sections have one placement and one Tab order, and a note of many sections builds only the rows near the view.
+A typed jump to a heading belongs to the pane whose navigation asked for it (`kit::markdown::PaneJump`, one for
+World's reader, Lookup's and the Library's). The pane holds what it showed when it asked (World and Lookup the
+note's id; the Library a `Reading`: the entry's id and its file by owner and path, so a sync conflict's copy
+with the same id is another reading). It gives its readers its `Landing` (`.lands(..)`), and only those readers
+take its jump: a reader of the same note in another pane does not. The jump is one state (`jump::State`:
+asked, waiting for the heights above the heading, landed, ended) moved by one function (`State::step`). It
+lands on the first heading of that name that the pane's documents draw, from the part shown on, and waits while
+a row above it has no known height. It ends when it has landed with every height above known, when the pane's
+first complete frame finds no such heading, or when the DM scrolls the column: the DM's scroll always wins.
+Each frame, before anything draws, World, Lookup and the Library say from their state what their reader shows
+(`pages::end_heading_asks`); a jump for anything else ends, so another note, another view in the reader's place
+(a found note, a session's text, a repair, a form), another page or a closed panel ends it. Another jump
+replaces it. A jump for a note that no document paints lives until its pane ends it. A figure whose image is
 still loading counts as complete: when the image comes, the heading moves down by the image's height.
 
 | Call | Use |
@@ -1098,9 +1102,11 @@ still loading counts as complete: when the image comes, the heading moves down b
 | `.skills()` | A stat block's Skills row: each bonus's target covers its skill's name |
 | `.row_words(muted)` | A plan row's words: `Body` on `XL` lines, no space after |
 | `.full_width()` / `.wide_tables()` | Fill the parent / tables take the parent while prose keeps the measure |
-| `.jump_in(&handle)` | The scroll column that a typed jump (`markdown_view::want_heading`) scrolls |
+| `.jump_in(&handle)` | The scroll column the document is in: its links and figures are Tab stops, and a typed jump scrolls it |
+| `.lands(&landing)` | The pane's side of its typed jump (`PaneJump::landing`): only this pane's jump lands on the document's headings |
+| `.sections(look, at_top)` | The words are plain `##` sections: each heading draws as a section heading (`SectionLook`) in the one document |
 | `.on_note(f)` | A note link goes to the caller with the note's words; web links, bold names and dice keep the reader's routing (World's and the Library's readers) |
-| `markdown::jump_here(handle)` | A heading drawn outside a document (a note's or an entry's section): put it before the heading when `markdown_view::wanted_heading` says so |
+| `markdown::jump_here(landing, document, heading)` | A heading drawn outside a document (an entry's part with its own heading): put it before the heading when `Landing::wants` says the jump is for it |
 | `.on_link(f)` / `.on_target(f)` | Replace the reader's routing (a note's `splat-note:…`, a URL, a bold name / any `LinkTarget`) |
 | `.on_press_source(f)` | In Reader prose, a left press outside a control gives the caller the nearest character boundary in the source |
 | `.hole(range, element)` | Replace the rows that start in the source range with an element at their left edge, as one row |
@@ -1117,13 +1123,16 @@ run's side panel and campaign entries:
 ```rust
 use crate::gui::pages::reader::entry::{self, EntryView, Source};
 // Links: what related, feature and spell links open (`entry::index_links(index)` or `Rc::new(NoLinks)`).
-EntryView::new(id, &name, Some(&entry), entry.body.clone(), Source::from(&origin), links)
+// The text is made once per revision of the words (an index item's, a draft's parse, a run's step).
+EntryView::new(id, (revision, revision), move || EntryText::new(&name, Some(&entry), &entry.body, source), links)
+EntryView::of_item(id, index, at, links)  // an index's item, kept by its revision
     .empty_value_block(false)                // the value block above drew no row
     .run(RunValues { .. })                   // live vitals, printed values under them
     .related(element)                        // the related entries
     .on_open(|index: usize, window, cx| …)   // a followed related, feature or spell link
     .on_note(|note: &str, window, cx| …)     // a note link in its words (else it goes to Lookup)
-    .jump_in(&scroll);                       // typed jumps to section headings
+    .jump_in(&scroll)                        // its scroll column: Tab stops
+    .lands(pane_jump.landing());             // the pane's typed jumps to section headings
 // `.render_with(&links, window, cx)` draws it now with borrowed links (the Library's own notes).
 entry::title_with_art(title, subtitle, Some(&entry), cx)  // name, subtitle and picture
 ```

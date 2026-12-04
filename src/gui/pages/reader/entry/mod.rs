@@ -27,12 +27,17 @@ use crate::state_context::StateContext;
 mod details;
 pub mod parts;
 mod stat_block;
+mod text;
 pub mod tiles;
+#[cfg(test)]
+pub(crate) use text::ENTRY_TEXTS;
+pub use text::EntryText;
 
+use crate::design::memo::{Memo, Revision};
 use crate::gui::kit;
 use crate::gui::theme::{L, M, READER_MEASURE, Type, XXL, colors};
 use crate::library::view::{Links, Origin, RunValues};
-use crate::library::{class, creature, presentation, reader};
+use crate::library::{class, presentation, reader};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ObjectFit, ParentElement, RenderOnce, ScrollHandle,
     SharedString, Styled, StyledImage, Window, div, img, prelude::*,
@@ -72,6 +77,17 @@ pub struct Source {
     pub path: String,
     pub owner: String,
     pub builtin: bool,
+}
+
+impl Source {
+    /// Where an index's item comes from.
+    pub fn of_item(item: &crate::lookup::Item) -> Self {
+        Self {
+            path: item.entry.path.clone(),
+            owner: item.owner.clone(),
+            builtin: item.is_builtin(),
+        }
+    }
 }
 
 impl From<&Origin<'_>> for Source {
@@ -117,10 +133,10 @@ impl Links for IndexLinks {
 #[derive(IntoElement)]
 pub struct EntryView {
     id: ElementId,
-    name: SharedString,
-    entry: Option<Entry>,
-    body: SharedString,
-    source: Source,
+    /// The revisions of what the entry's words come from (one source gives its revision twice),
+    /// and what makes them into the reader's text when they are new ([`EntryText`]).
+    words: (Revision, Revision),
+    make: Box<dyn FnOnce() -> EntryText>,
     links: Rc<dyn Links>,
     empty_value_block: bool,
     values: Option<RunValues>,
@@ -129,29 +145,28 @@ pub struct EntryView {
     on_note: Option<OnNote>,
     on_named: Option<OnNote>,
     jump: Option<ScrollHandle>,
+    landing: Option<kit::markdown::Landing>,
     wide: bool,
     /// The caller's element in place of the drawn sections (`text`).
     text: Option<AnyElement>,
 }
 
 impl EntryView {
-    /// The entry `name`, its parsed `entry` (none for an unreadable file), the `body` to read
-    /// (usually `entry.body`; a draft's words while one is open), where it comes from, and what
-    /// its links can open (`index_links`, or `Rc::new(NoLinks)`).
+    /// The entry whose words are of the versions `words` (the revisions of what they come
+    /// from: an index's item, a draft's parse, a run's step; one source gives its revision
+    /// twice); `make` reads them into the reader's text ([`EntryText::new`]) only when the view
+    /// has no text for those versions yet, so it is made once per change, not per frame. And
+    /// what its links can open (`index_links`, or `Rc::new(NoLinks)`).
     pub fn new(
         id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        entry: Option<&Entry>,
-        body: impl Into<SharedString>,
-        source: impl Into<Source>,
+        words: (Revision, Revision),
+        make: impl FnOnce() -> EntryText + 'static,
         links: Rc<dyn Links>,
     ) -> Self {
         Self {
             id: id.into(),
-            name: name.into(),
-            entry: entry.cloned(),
-            body: body.into(),
-            source: source.into(),
+            words,
+            make: Box::new(make),
             links,
             empty_value_block: false,
             values: None,
@@ -160,9 +175,54 @@ impl EntryView {
             on_note: None,
             on_named: None,
             jump: None,
+            landing: None,
             wide: false,
             text: None,
         }
+    }
+
+    /// The entry at place `at` of `index` (Lookup's, a DM screen tile's), its text kept by the
+    /// item's revision.
+    pub fn of_item(
+        id: impl Into<ElementId>,
+        index: Arc<crate::lookup::ContentIndex>,
+        at: usize,
+        links: Rc<dyn Links>,
+    ) -> Self {
+        let revision = index.items[at].revision();
+        Self::new(
+            id,
+            (revision, revision),
+            move || {
+                let item = &index.items[at];
+                EntryText::new(
+                    &item.entry.name,
+                    Some(&item.entry),
+                    &item.entry.body,
+                    Source::of_item(item),
+                )
+            },
+            links,
+        )
+    }
+
+    /// Tests: the entry `name`, its parsed `entry` and its `body`, from `source`, as the words
+    /// of version `words` (made once outside the frame).
+    #[cfg(test)]
+    pub(crate) fn of_words(
+        id: impl Into<ElementId>,
+        words: Revision,
+        (name, entry, body): (&str, Option<&Entry>, &str),
+        source: Source,
+        links: Rc<dyn Links>,
+    ) -> Self {
+        let (name, entry, body) = (name.to_owned(), entry.cloned(), body.to_owned());
+        Self::new(
+            id,
+            (words, words),
+            move || EntryText::new(&name, entry.as_ref(), &body, source),
+            links,
+        )
     }
 
     /// Let the entry's tables take the parent's whole width while its prose and stat block keep
@@ -226,9 +286,17 @@ impl EntryView {
         self
     }
 
-    /// The scroll column the entry is in: a typed jump to a section heading scrolls it there.
+    /// The scroll column the entry is in: a control that takes the keyboard by Tab comes into
+    /// its view.
     pub fn jump_in(mut self, handle: &ScrollHandle) -> Self {
         self.jump = Some(handle.clone());
+        self
+    }
+
+    /// The pane the entry is drawn in, by its side of the pane's typed jump to a heading
+    /// (`kit::markdown::PaneJump`): only that pane's jump lands on the entry's headings.
+    pub fn lands(mut self, landing: &kit::markdown::Landing) -> Self {
+        self.landing = Some(landing.clone());
         self
     }
 
@@ -248,6 +316,8 @@ fn host(cx: &App) -> Option<StateContext> {
 /// The column an entry's parts go into, in order, and what drawing them needs.
 pub(super) struct Out<'w> {
     pub id: ElementId,
+    /// The entry's words, as the reader reads them (made once per version).
+    pub text: &'w EntryText,
     pub window: &'w Window,
     /// The links this view is built with: a followed link's place in them gives its entry's id
     /// as the view is built (`Out::entry_id`).
@@ -261,6 +331,8 @@ pub(super) struct Out<'w> {
     pub on_note: Option<OnNote>,
     pub on_named: Option<OnNote>,
     pub jump: Option<ScrollHandle>,
+    /// The pane's side of its typed jump to a heading (`EntryView::lands`).
+    pub landing: Option<kit::markdown::Landing>,
     /// Tables may pass the measure: every other part keeps it itself.
     pub wide: bool,
     items: Vec<AnyElement>,
@@ -347,15 +419,22 @@ impl Out<'_> {
         self.items.push(element);
     }
 
-    /// Imported rules text with its run-in titles, as a part.
-    pub fn prose(&mut self, text: &str) {
-        let text = text
-            .split("\n\n")
-            .map(crate::design::reader::run_in_markdown)
-            .collect::<Vec<_>>()
-            .join("\n\n");
+    /// Imported rules text with its run-in titles (made by [`prose_text`]), as a part.
+    pub fn prose(&mut self, text: &SharedString) {
         let id = self.next_id("prose");
-        let markdown = self.markdown(id, &text);
+        let markdown = self.markdown(id, text);
+        self.push_prose(markdown);
+    }
+
+    /// Plain sections that follow one another, each under its heading, as one document
+    /// (`kit::markdown::push_section`): one placement and one Tab order for all of them.
+    pub fn sections(&mut self, text: &SharedString) {
+        let at_top = self.items.is_empty();
+        let id = self.next_id("sections");
+        let markdown = self.document_of(
+            kit::Markdown::new(id, text.clone())
+                .sections(kit::markdown::SectionLook::Entry, at_top),
+        );
         self.push_prose(markdown);
     }
 
@@ -368,11 +447,11 @@ impl Out<'_> {
     /// A section heading (`XL` above it unless it is first), where a typed jump lands.
     pub fn heading(&mut self, title: impl Into<SharedString>) {
         let title = title.into();
-        if let (Some(handle), Some(ctx)) = (&self.jump, &self.ctx)
-            && crate::markdown_view::is_wanted(ctx, self.document, &title)
+        if let Some(landing) = &self.landing
+            && landing.wants(self.document, &title)
         {
             self.items.push(
-                kit::markdown::jump_here(handle.clone(), ctx.clone(), self.document, title.clone())
+                kit::markdown::jump_here(landing.clone(), self.document, title.clone())
                     .into_any_element(),
             );
         }
@@ -380,23 +459,29 @@ impl Out<'_> {
         self.push(parts::section_heading(title, first));
     }
 
-    /// The Reader's Markdown of this entry.
-    pub fn markdown(&self, id: ElementId, text: &str) -> AnyElement {
-        let mut markdown = kit::Markdown::new(id, text.to_owned())
-            .document(self.document)
-            .entry(self.name.clone());
+    /// The Reader's Markdown of this entry, of words made once with the entry's text.
+    pub fn markdown(&self, id: ElementId, text: &SharedString) -> AnyElement {
+        self.document_of(kit::Markdown::new(id, text.clone()))
+    }
+
+    /// A Markdown document of this entry, in its reader.
+    fn document_of(&self, markdown: kit::Markdown) -> AnyElement {
+        let mut markdown = markdown.document(self.document).entry(self.name.clone());
         if self.wide {
             markdown = markdown.wide_tables();
         }
         if let Some(handle) = &self.jump {
             markdown = markdown.jump_in(handle);
         }
+        if let Some(landing) = &self.landing {
+            markdown = markdown.lands(landing);
+        }
         self.notes_to_caller(markdown).into_any_element()
     }
 
     /// The Reader's Markdown as compact field rows.
-    pub fn compact_markdown(&self, id: ElementId, text: &str) -> AnyElement {
-        let markdown = kit::Markdown::new(id, text.to_owned())
+    pub fn compact_markdown(&self, id: ElementId, text: &SharedString) -> AnyElement {
+        let markdown = kit::Markdown::new(id, text.clone())
             .fields()
             .document(self.document)
             .entry(self.name.clone());
@@ -463,13 +548,31 @@ impl RenderOnce for EntryView {
     }
 }
 
+/// Rules text with its run-in titles, as `Out::prose` draws it: made once with the entry's text.
+pub(super) fn prose_text(text: &str) -> SharedString {
+    text.split("\n\n")
+        .map(crate::design::reader::run_in_markdown)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        .into()
+}
+
 impl EntryView {
     fn build(self, links: &dyn Links, window: &mut Window, cx: &mut App) -> gpui::Div {
+        // The entry's words as the reader reads them, made once per version of them.
+        let make = self.make;
+        let text = window
+            .use_keyed_state(parts::child(&self.id, "text"), cx, |_, _| {
+                Memo::<(Revision, Revision), Arc<EntryText>>::new()
+            })
+            .update(cx, |kept, _| {
+                kept.get_or(self.words, || Arc::new(make())).clone()
+            });
         let ctx = host(cx);
         if let Some(ctx) = &ctx {
-            crate::rolls::set_entry(ctx, &self.name);
+            crate::rolls::set_entry(ctx, &text.name);
         }
-        let entry = self.entry.as_ref();
+        let entry = text.entry.as_ref();
         let keys = window
             .use_keyed_state(parts::child(&self.id, "keyboard"), cx, |_, _| {
                 Rc::new(std::cell::RefCell::new(Keys::default()))
@@ -478,17 +581,19 @@ impl EntryView {
             .clone();
         let mut out = Out {
             id: self.id.clone(),
+            text: &text,
             window,
             app: cx,
             keys,
             links,
             ctx,
             document: entry.map(|entry| entry.id),
-            name: self.name.clone(),
+            name: text.name.clone(),
             on_open: self.on_open.clone(),
             on_note: self.on_note.clone(),
             on_named: self.on_named.clone(),
             jump: self.jump.clone(),
+            landing: self.landing.clone(),
             wide: self.wide,
             items: Vec::new(),
             count: 0,
@@ -509,51 +614,15 @@ impl EntryView {
                 )));
             }
         }
-        let reading = entry.and_then(|entry| entry.reading().ok().flatten());
-        let body: String = if let Some(entry) = entry.filter(|entry| creature::has_stats(entry)) {
-            creature::without_vitals(entry, &self.body)
-        } else if let Some(entry) =
-            entry.filter(|entry| ["spell", "item"].contains(&entry.kind.as_str()))
-        {
-            splat::content::stat_blocks::reading_body(entry, &self.body)
-        } else {
-            self.body.to_string()
-        };
-        let sections: Vec<_> = presentation::reading_sections(&body, &self.name)
-            .into_iter()
-            .filter(|section| {
-                if entry.is_some_and(|e| ["creature", "spell", "item"].contains(&e.kind.as_str()))
-                    && presentation::overview_markdown(section.body)
-                        .trim()
-                        .is_empty()
-                {
-                    return false;
-                }
-                section.title != "Personal notes"
-                    || section.body.trim() != "This section is kept when the sheet refreshes."
-            })
-            .collect();
-        let styled =
-            entry.filter(|entry| reading.is_none() && creature::supports(entry, &sections));
         match self.text {
-            Some(text) => {
+            Some(caller) => {
                 // The caller's text takes the place of the sections, after the same gap.
                 if lead_gap {
                     out.push(kit::gap(L));
                 }
-                out.push(text);
+                out.push(caller);
             }
-            None => content(
-                &mut out,
-                entry,
-                reading.as_ref(),
-                &sections,
-                styled,
-                self.source.builtin,
-                links,
-                self.values.as_ref(),
-                lead_gap,
-            ),
+            None => content(&mut out, &text, links, self.values.as_ref(), lead_gap),
         }
         if let Some(related) = self.related {
             out.push(related);
@@ -561,7 +630,7 @@ impl EntryView {
         if entry.is_some() {
             out.push(kit::gap(L));
             out.push(parts::rule());
-            reference(&mut out, entry, &sections, styled.is_some(), &self.source);
+            reference(&mut out, &text);
         }
         // Rules text keeps its measure in a wide side panel too.
         div()
@@ -573,57 +642,48 @@ impl EntryView {
     }
 }
 
-/// What the entry says. `styled` is the entry when it reads as a styled stat block. `lead_gap`
-/// is false when nothing above needs a gap before the first prose.
-#[allow(clippy::too_many_arguments)]
+/// What the entry says. `lead_gap` is false when nothing above needs a gap before the first
+/// prose.
 fn content(
     out: &mut Out<'_>,
-    entry: Option<&Entry>,
-    reading: Option<&splat::content::Reading>,
-    sections: &[presentation::ReadingSection<'_>],
-    styled: Option<&Entry>,
-    builtin: bool,
+    text: &EntryText,
     links: &dyn Links,
     values: Option<&RunValues>,
     lead_gap: bool,
 ) {
-    if let Some(reading) = reading {
+    let entry = text.entry.as_ref();
+    let reading = text.reading.as_ref();
+    if let Some(summary) = &text.summary {
         if lead_gap {
             out.push(kit::gap(L));
         }
         let id = out.next_id("summary");
-        let summary = out.markdown(id, &reading.summary);
+        let summary = out.markdown(id, summary);
         out.push_prose(summary);
     }
-    if let Some(entry) = styled {
-        let mut spells = SpellLinks {
-            entry,
-            resolved: crate::library::spells::resolve(entry, links),
-            links,
-            next_list: 0,
-            next_cast: 0,
-            shown: Vec::new(),
-        };
-        stat_block::show(out, entry, sections, values, &mut spells);
-    } else {
-        // A creature the DM wrote has no source text to style. Its numbers still lead; the
-        // reader adds no lead gap after the stat head.
-        let mut lead_gap = lead_gap;
-        let mut after_stat_head = false;
-        if let Some(entry) = entry.filter(|entry| reading.is_none() && creature::has_stats(entry)) {
-            stat_block::stat_head(out, entry, values);
-            lead_gap = false;
-            after_stat_head = true;
+    match (&text.content, entry) {
+        (text::Content::Styled(sections), Some(entry)) => {
+            let mut spells = SpellLinks {
+                entry,
+                resolved: crate::library::spells::resolve(entry, links),
+                links,
+                next_list: 0,
+                next_cast: 0,
+                shown: Vec::new(),
+            };
+            stat_block::show(out, entry, sections, values, &mut spells);
         }
-        details::show(
-            out,
-            entry,
-            sections,
-            builtin,
-            reading.is_some(),
-            lead_gap,
-            after_stat_head,
-        );
+        (text::Content::Common { stat_head, parts }, _) => {
+            // A creature the DM wrote has no source text to style. Its numbers still lead; the
+            // reader adds no lead gap after the stat head.
+            let mut lead_gap = lead_gap;
+            if *stat_head && let Some(entry) = entry {
+                stat_block::stat_head(out, entry, values);
+                lead_gap = false;
+            }
+            details::draw(out, parts, reading.is_some(), lead_gap);
+        }
+        (text::Content::Styled(_), None) => {}
     }
     if let Some(entry) = entry.filter(|entry| class::lists_features(entry)) {
         details::class_features(out, entry, links);
@@ -657,43 +717,30 @@ fn reading_view(out: &mut Out<'_>, reading: &splat::content::Reading, links: &dy
 }
 
 /// What is rarely wanted, closed: where the entry comes from, and how it is built.
-fn reference(
-    out: &mut Out<'_>,
-    entry: Option<&Entry>,
-    sections: &[presentation::ReadingSection<'_>],
-    styled: bool,
-    source: &Source,
-) {
+fn reference(out: &mut Out<'_>, text: &EntryText) {
+    let entry = text.entry.as_ref();
+    let source = &text.source;
+    let styled = text.reference.styled;
     out.push(kit::gap(M));
-    if entry.is_some_and(|entry| entry.reading().ok().flatten().is_some())
-        && let Some(text) = sections
-            .iter()
-            .find(|section| section.title == "Source text")
-    {
+    if let Some(words) = &text.reference.source_text {
         let id = out.next_id("source-text");
-        let markdown = out.markdown(id, text.body);
+        let markdown = out.markdown(id, words);
         let section = kit::QuietSection::new(out.next_id("source-text-section"), "Source text")
             .child(markdown);
         out.push(section);
     }
-    let technical: Vec<_> = sections
-        .iter()
-        .filter(|section| {
-            !section.title.starts_with("Splat data")
-                && splat::content::has_data_marker(section.body)
-        })
-        .collect();
+    let technical = &text.reference.technical;
     let item_details = entry.is_some_and(reader::has_item_details);
     if (!styled && !technical.is_empty()) || item_details {
         let mut body = Vec::new();
         if let Some(entry) = entry.filter(|_| item_details) {
             body.extend(details::item_details(out, entry));
         }
-        for section in technical {
+        for (title, words) in technical {
             let id = out.next_id("technical");
-            let markdown = out.compact_markdown(id, section.body);
+            let markdown = out.compact_markdown(id, words);
             body.push(
-                kit::QuietSection::new(out.next_id("technical-section"), section.title.clone())
+                kit::QuietSection::new(out.next_id("technical-section"), title.clone())
                     .child(markdown)
                     .into_any_element(),
             );
@@ -829,3 +876,24 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
 
 #[cfg(test)]
 mod tests;
+
+/// Tests: a frame where nothing changed makes no entry text (`EntryText::new`, a plain note's
+/// words) and compares no document's words byte for byte (issue 1017). `host` names the reader
+/// on screen, for the message.
+#[cfg(test)]
+pub(crate) fn assert_quiet_frame(shell: &mut crate::gui::harness::Shell, host: &str) {
+    let counts = || {
+        (
+            ENTRY_TEXTS.with(std::cell::Cell::get),
+            kit::markdown::WORDS_COMPARED.with(std::cell::Cell::get),
+        )
+    };
+    let before = counts();
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    assert_eq!(
+        counts(),
+        before,
+        "{host}: a frame where nothing changed makes no entry text and compares no words"
+    );
+}

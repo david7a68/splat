@@ -280,6 +280,16 @@ impl Heights {
         self.loading.insert(at);
     }
 
+    /// No row built in this frame above row `row` (every row, for `None`) holds a figure whose
+    /// size is not known yet: nothing there can still grow. A row whose figure loads is never
+    /// known, so it is built in each frame that draws its document (`plan`).
+    pub fn settled_above(&self, row: Option<usize>) -> bool {
+        !self
+            .loading
+            .iter()
+            .any(|at| row.is_none_or(|row| *at < row))
+    }
+
     /// A placed row laid out at the key's width came out at another height than the one kept
     /// (an image arrived): it keeps the new one. True when it changed.
     pub fn update(&mut self, at: usize, height: Pixels) -> bool {
@@ -569,16 +579,15 @@ pub(super) struct HoleRow {
     pub element: AnyElement,
 }
 
-/// A heading a typed jump asks for: the column to scroll, the heading's row, how far below the
-/// row's top it lands, and the wanted words, taken only once the heights are complete.
+/// A heading the pane's typed jump asks for: the heading's row, how far below the row's top it
+/// lands, and its key, landed only from complete heights (`super::jump`).
 pub(super) struct Jump {
-    pub column: gpui::ScrollHandle,
     pub row: usize,
     pub below: Pixels,
-    pub wanted: String,
-    /// The note the document is (`Markdown::document`): a request is landed only by its note.
+    pub key: splat_content_ui::note_draft::headings::HeadingKey,
+    /// The note the document is (`Markdown::document`): a jump is landed only by its note.
     pub document: Option<uuid::Uuid>,
-    pub ctx: crate::state_context::StateContext,
+    pub landing: super::Landing,
 }
 
 /// Keeps the document's true width for the next frame (`PlacedRows::width`).
@@ -610,9 +619,9 @@ pub(super) struct PlacedRows {
     pub viewing: Option<usize>,
     /// The document's true width, kept for the next frame (it asks for one when it changed).
     pub width: OnWidth,
-    /// The state context and the note the document is: each frame it reports to a heading
-    /// request for its note whether its heights were complete (`markdown_view::painted`).
-    pub request: Option<(crate::state_context::StateContext, Option<uuid::Uuid>)>,
+    /// The pane's side of its typed jump, and the note the document is: each frame it reports
+    /// to the jump whether its heights were complete and its sizes known (`Landing::painted`).
+    pub landing: Option<(super::Landing, Option<uuid::Uuid>)>,
 }
 
 /// A space's width in a font at a size, for a selected line break's cell (`source::tint`): a
@@ -807,23 +816,25 @@ impl Element for PlacedRows {
         } else {
             px(0.0)..px(0.0)
         };
-        if complete && let Some(jump) = &self.jump {
-            // Taken only from complete heights: until then it stays wanted.
-            if crate::markdown_view::wanted_heading(&jump.ctx, jump.document, &jump.wanted) {
-                let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
-                super::scroll_to(&jump.column, top, window);
-            }
-        }
-        if let Some((ctx, document)) = &self.request {
+        // The readers drawn above this one in the pane knew every size they hold, or not.
+        let settled_above = self
+            .landing
+            .as_ref()
+            .is_none_or(|(landing, _)| landing.settled_so_far());
+        if let Some((landing, document)) = &self.landing {
             #[cfg(test)]
-            if !complete && crate::markdown_view::wanted_in(ctx, *document).is_some() {
+            if !complete && landing.wanted(*document).is_some() {
                 super::INCOMPLETE_PAINTS.with(|n| n.set(n.get() + 1));
             }
-            // The frame's end runs once, deferred until the window's draw is over: after the
-            // prepaint of every reader of this frame.
-            crate::markdown_view::painted(ctx, *document, complete, |frame_end| {
-                window.defer(cx, move |_, _| frame_end());
-            });
+            let settled = self.heights.borrow().settled_above(None);
+            landing.painted(*document, complete, settled, window, cx);
+        }
+        if complete && let Some(jump) = &self.jump {
+            // Landed only from complete heights: until then it stays asked.
+            let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
+            let settled = settled_above && self.heights.borrow().settled_above(Some(jump.row));
+            jump.landing
+                .found(jump.document, &jump.key, top, settled, window, cx);
         }
         let mut stops = self.tab_rows.reach(
             self.first..self.end,
