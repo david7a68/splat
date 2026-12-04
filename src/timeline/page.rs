@@ -62,25 +62,16 @@ pub struct ListView {
 }
 
 /// What the list reads from the book alone, made once per change of its revision: each event's
-/// day, the days written with another number, the road fights' days, the clock now, and the
-/// events' words for a search (`splat_content::matching::WordIndex`), so a search reads the events its words
-/// can match and not every event.
+/// day, the days written with another number, the road fights' days, and the clock now.
 pub struct BookView {
     flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
     days: std::sync::Arc<Vec<u32>>,
     road: std::sync::Arc<std::collections::HashMap<String, String>>,
     now: Option<u64>,
-    words: splat_content::matching::WordIndex,
 }
 
 impl BookView {
     fn make(book: &Book) -> Self {
-        let days = day_numbers(&book.events);
-        let words = splat_content::matching::WordIndex::new(book.events.len(), |at, add| {
-            for text in searched_texts(&book.events[at], days[at]) {
-                add(&text.to_lowercase());
-            }
-        });
         Self {
             flagged: std::sync::Arc::new(
                 book.baseline()
@@ -90,11 +81,102 @@ impl BookView {
                     .into_iter()
                     .collect(),
             ),
-            days: std::sync::Arc::new(days),
+            days: std::sync::Arc::new(day_numbers(&book.events)),
             road: std::sync::Arc::new(super::road_days(&book.events)),
             now: clock_now(&book.events),
-            words,
         }
+    }
+}
+
+/// The events' words for Search (`splat_content::matching::WordIndex`), so a search reads the
+/// events its words can match and not every event. It is made only when Search has words, and
+/// kept by the searched words themselves, not by the book's revision: at a new revision, one
+/// pass compares each event's searched texts with the kept ones (as the list's filter read
+/// them before), and an event whose words changed joins `changed`, whose events every search
+/// reads. So an edit of a title or of a field that is not searched makes nothing again. The
+/// index is made again only when the events were added, removed or moved, or more than
+/// `CHANGED_MOST` events changed.
+pub struct EventWords {
+    /// The book's revision the kept texts were last compared at.
+    seen: design::memo::Revision,
+    /// Each event's searched texts, in lower case, as they are now.
+    texts: Vec<[Box<str>; 5]>,
+    /// The index of the texts as they were when it was made.
+    words: splat_content::matching::WordIndex,
+    /// The events whose texts changed since the index was made, sorted.
+    changed: Vec<usize>,
+}
+
+/// The most changed events a search reads beside the index's; past it, the index is made again.
+const CHANGED_MOST: usize = 64;
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times this thread made the events' word index.
+    static WORDS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl EventWords {
+    fn make(book: &Book, days: &[u32]) -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        WORDS_MADE.with(|made| made.set(made.get() + 1));
+        let texts: Vec<[Box<str>; 5]> = book
+            .events
+            .iter()
+            .zip(days)
+            .map(|(event, day)| searched_texts(event, *day).map(|text| text.to_lowercase().into()))
+            .collect();
+        let words = splat_content::matching::WordIndex::new(texts.len(), |at, add| {
+            for text in &texts[at] {
+                add(text);
+            }
+        });
+        Self {
+            seen: book.revision(),
+            texts,
+            words,
+            changed: Vec::new(),
+        }
+    }
+
+    /// Bring the words up to the book: compare, and make the index again only when it must.
+    fn follow(kept: &mut Option<Self>, book: &Book, days: &[u32]) {
+        let words = match kept {
+            Some(words) if words.texts.len() == book.events.len() => words,
+            _ => {
+                *kept = Some(Self::make(book, days));
+                return;
+            }
+        };
+        if words.seen == book.revision() {
+            return;
+        }
+        words.seen = book.revision();
+        for (at, (event, day)) in book.events.iter().zip(days).enumerate() {
+            let now = searched_texts(event, *day);
+            let same = now
+                .iter()
+                .zip(&words.texts[at])
+                .all(|(text, kept)| text.chars().flat_map(char::to_lowercase).eq(kept.chars()));
+            if !same {
+                words.texts[at] = now.map(|text| text.to_lowercase().into());
+                if let Err(place) = words.changed.binary_search(&at) {
+                    words.changed.insert(place, at);
+                }
+            }
+        }
+        if words.changed.len() > CHANGED_MOST {
+            *kept = Some(Self::make(book, days));
+        }
+    }
+
+    /// The events that can hold `words`: the index's, and every changed event.
+    fn candidates(&self, words: &str) -> Vec<usize> {
+        let mut found = self.words.holding_phrase(words);
+        found.extend_from_slice(&self.changed);
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 }
 
@@ -117,6 +199,7 @@ impl ListView {
     fn make(
         book: &Book,
         made: &BookView,
+        event_words: Option<&EventWords>,
         (filter, search, session): &(Filter, String, Option<Uuid>),
     ) -> Self {
         #[cfg(any(test, feature = "test-support"))]
@@ -124,10 +207,9 @@ impl ListView {
         let words = search.trim().to_lowercase();
         // With words, only the events they can match; with none, every event the filters let
         // through, which is the list.
-        let candidates = if words.is_empty() {
-            (0..book.events.len()).collect()
-        } else {
-            made.words.holding_phrase(&words)
+        let candidates = match event_words {
+            Some(event_words) if !words.is_empty() => event_words.candidates(&words),
+            _ => (0..book.events.len()).collect(),
         };
         let rows = candidates
             .into_iter()
@@ -233,6 +315,8 @@ pub struct TimelinePage {
     >,
     /// The book's part of the list view, by the book's revision (`BookView`).
     pub book_view: design::memo::Memo<design::memo::Revision, std::sync::Arc<BookView>>,
+    /// The events' words for Search, made when Search first has words (`EventWords`).
+    pub event_words: Option<EventWords>,
     pub filter: Filter,
     pub search: String,
     pub session: Option<Uuid>,
@@ -660,10 +744,14 @@ impl TimelinePage {
             })
             .clone();
         let key = (book.revision(), self.filters.0.revision());
-        let filters = &self.filters;
+        let searching = !self.search.trim().is_empty();
+        if self.view.get(key).is_none() && searching {
+            EventWords::follow(&mut self.event_words, book, &made.days);
+        }
+        let (filters, event_words) = (&self.filters, self.event_words.as_ref());
         self.view
             .get_or(key, || {
-                std::sync::Arc::new(ListView::make(book, &made, &filters.0))
+                std::sync::Arc::new(ListView::make(book, &made, event_words, &filters.0))
             })
             .clone()
     }
@@ -1651,6 +1739,45 @@ mod tests {
                 size + 2,
                 "no words: every event"
             );
+            // Review R3: the DM types in an event's title beside the list. With Search empty,
+            // nothing is indexed; with words, the edited event is found by its new words and
+            // the index is not made again.
+            let made = || WORDS_MADE.with(std::cell::Cell::get);
+            page.event_words = None;
+            for letters in ["L", "La", "Lan"] {
+                book.events[7].title = letters.to_owned();
+                book.touch();
+                let _ = page.view(&book);
+            }
+            assert!(
+                page.event_words.is_none(),
+                "with Search empty, an edit makes no index"
+            );
+            page.search = "lantern".to_owned();
+            let _ = page.view(&book);
+            let before = made();
+            for letters in ["Lant", "Lante", "Lanter", "Lantern road"] {
+                book.events[7].title = letters.to_owned();
+                book.touch();
+                let before = EVENTS_TESTED.with(std::cell::Cell::get);
+                let rows = page.view(&book).rows.len();
+                let tested = EVENTS_TESTED.with(std::cell::Cell::get) - before;
+                assert!(
+                    tested <= 1,
+                    "{letters:?}: the edit tests its event only: {tested}"
+                );
+                assert_eq!(
+                    rows,
+                    usize::from(letters.starts_with("Lantern")),
+                    "{letters:?}"
+                );
+            }
+            assert_eq!(
+                made() - before,
+                0,
+                "an edit of a title makes the events' words again"
+            );
+            page.search.clear();
             tested.push(row);
         }
         for ((words, small, rows), big) in tested[0].iter().zip(&tested[1]) {
