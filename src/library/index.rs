@@ -17,6 +17,7 @@ use super::{Loaded, Note, Scope, Section};
 use crate::matching::{Typed, WordIndex, words};
 use splat::content::creature_filter::{Choices, FactIndex, Filter, Postings, Query, choices};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -42,7 +43,8 @@ fn every_section() -> impl Iterator<Item = Section> {
 
 /// One scope's notes, and its counts.
 struct ScopeNotes {
-    notes: Vec<u32>,
+    /// Shared with the list's [`Found`] when it shows the whole scope.
+    notes: Arc<[u32]>,
     /// Each section's count of the scope's notes, in `every_section`'s order (`All`: the scope).
     counts: Vec<(Section, usize)>,
     /// Under Cannot be read: each kind's count of the scope's notes that cannot be read.
@@ -55,15 +57,14 @@ struct ScopeNotes {
 impl ScopeNotes {
     fn new() -> Self {
         Self {
-            notes: Vec::new(),
+            notes: Arc::from([]),
             counts: every_section().map(|section| (section, 0)).collect(),
             unreadable: every_section().map(|section| (section, 0)).collect(),
             choices: std::sync::OnceLock::new(),
         }
     }
 
-    fn add(&mut self, at: u32, section: Section, unreadable: Option<Section>) {
-        self.notes.push(at);
+    fn count(&mut self, section: Section, unreadable: Option<Section>) {
         for (counted, count) in &mut self.counts {
             if *counted == Section::All || *counted == section {
                 *count += 1;
@@ -96,10 +97,10 @@ pub struct LibraryIndex {
 /// The list's notes for one search: best first, and where the matches found only with a typo
 /// start. Only [`LibraryIndex::find`] makes one.
 pub struct Found {
-    notes: Vec<u32>,
+    notes: Arc<[u32]>,
     typo_from: usize,
-    /// Each note's row, sorted by note: `row_of` in O(log n).
-    rows: Vec<(u32, u32)>,
+    /// Each note's row, sorted by note: `row_of` in O(log n). None: the notes are in order.
+    rows: Option<Vec<(u32, u32)>>,
     /// The index it was found in.
     revision: crate::design::memo::Revision,
 }
@@ -121,10 +122,13 @@ impl Found {
     /// The row of note `note`, if the list has it.
     pub fn row_of(&self, note: usize) -> Option<usize> {
         let note = u32::try_from(note).ok()?;
-        self.rows
-            .binary_search_by_key(&note, |&(at, _)| at)
-            .ok()
-            .map(|at| self.rows[at].1 as usize)
+        match &self.rows {
+            None => self.notes.binary_search(&note).ok(),
+            Some(rows) => rows
+                .binary_search_by_key(&note, |&(at, _)| at)
+                .ok()
+                .map(|at| rows[at].1 as usize),
+        }
     }
 
     /// Where the matches found only with a typo start (`len` when none is).
@@ -209,6 +213,7 @@ impl LibraryIndex {
             }
         });
         let mut scopes: HashMap<Scope, ScopeNotes> = HashMap::new();
+        let mut scope_notes: HashMap<Scope, Vec<u32>> = HashMap::new();
         let mut sections: HashMap<Section, Vec<u32>> = HashMap::new();
         let mut unread_by_kind: HashMap<Section, Vec<u32>> = HashMap::new();
         let mut abouts = HashMap::new();
@@ -240,10 +245,11 @@ impl LibraryIndex {
             }
             let unreadable = note.error.is_some().then(|| note.unreadable_kind());
             let mut add = |scope: Scope| {
+                scope_notes.entry(scope).or_default().push(position);
                 scopes
                     .entry(scope)
                     .or_insert_with(ScopeNotes::new)
-                    .add(position, section, unreadable);
+                    .count(section, unreadable);
             };
             add(Scope::All);
             add(match &note.owner {
@@ -253,6 +259,11 @@ impl LibraryIndex {
             });
             if loaded.in_scope(note, Scope::Uses) {
                 add(Scope::Uses);
+            }
+        }
+        for (scope, notes) in scope_notes {
+            if let Some(counted) = scopes.get_mut(&scope) {
+                counted.notes = notes.into();
             }
         }
         let facts = FactIndex::new(
@@ -339,6 +350,20 @@ impl LibraryIndex {
         let filtering = (section == Section::Creatures || !query.is_empty()) && !filter.is_empty();
         let parsed = Query::parse(query);
         let typed = Typed::new(&parsed.words);
+        if section == Section::All && parsed.words.is_empty() && !parsed.names_facts() && !filtering
+        {
+            // The whole scope, in the list's order: its posting is the answer, and no note is
+            // read.
+            let notes = self
+                .scope(scope)
+                .map_or_else(|| Arc::from([]), |notes| notes.notes.clone());
+            return Found {
+                typo_from: notes.len(),
+                notes,
+                rows: None,
+                revision: self.revision,
+            };
+        }
         let facets = loaded.facets();
         let walk = self.narrowest(
             scope,
@@ -394,9 +419,9 @@ impl LibraryIndex {
             .collect();
         rows.sort_unstable();
         Found {
-            notes,
+            notes: notes.into(),
             typo_from,
-            rows,
+            rows: Some(rows),
             revision: self.revision,
         }
     }
@@ -413,7 +438,7 @@ impl LibraryIndex {
     ) -> Walk<'_> {
         let empty: &[u32] = &[];
         let mut sources = vec![Source::Kept(
-            self.scope(scope).map_or(empty, |notes| &notes.notes),
+            self.scope(scope).map_or(empty, |notes| &notes.notes[..]),
         )];
         if let Some(postings) = filter.and_then(|filter| self.facts.filter_candidates(filter)) {
             sources.push(Source::Facts(postings));
@@ -776,6 +801,9 @@ mod tests {
                                     every,
                                     "{query:?} in {scope:?} {section:?} {kind:?} with {filter:?}"
                                 );
+                                for (row, &note) in every.0.iter().enumerate() {
+                                    assert_eq!(found.row_of(note), Some(row));
+                                }
                                 asked += 1;
                             }
                         }
@@ -928,6 +956,20 @@ mod tests {
                 );
                 asked.push((read, found.len()));
             }
+            // The list's first view, the whole scope with no search, is its posting: it reads
+            // no note, and a row and a note's row are each one step.
+            for scope in [Scope::All, Scope::Builtin, Scope::Campaign] {
+                let found =
+                    index.find(&loaded, (scope, Section::All, None), "", &Filter::default());
+                assert_eq!(found.len(), index.total(scope));
+                let last = found.note(found.len() - 1).expect("the scope has notes");
+                assert_eq!(found.row_of(last), Some(found.len() - 1));
+            }
+            assert_eq!(
+                NOTES_READ.with(|read| read.replace(0)),
+                0,
+                "the whole scope reads no note"
+            );
             // A count, an About row and the filter menu's choices read no note.
             let _ = index.total(Scope::All);
             let _ = index.section_counts(Scope::Uses);
