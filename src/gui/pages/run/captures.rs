@@ -1352,17 +1352,9 @@ fn first_ink(
     })
 }
 
-/// Wait while the Encounters page reads its campaign (on a thread of its own).
+/// Wait while the Encounters page reads its campaign (on a thread of its own): `settle` waits
+/// for the read on its own result.
 fn encounters_read(shell: &mut Shell) {
-    for _ in 0..400 {
-        let reading =
-            shell.read(|root| root.app.encounters.busy() || !root.app.encounters.loaded());
-        if !reading {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        shell.wait(std::time::Duration::from_millis(50));
-    }
     shell.settle();
 }
 
@@ -1960,16 +1952,11 @@ fn run_roster_conflict() {
 // ---------------------------------------------------------------------------------------------
 // run-resume, run-no-groups, run-folder-defect, roll-table-author
 
-/// The Encounters page with its campaign read: each read in flight is waited for on its own
-/// result, never a clock.
+/// The Encounters page with its campaign read: `settle` waits for each read in flight on its
+/// own result, never a clock.
 fn encounters_ready(shell: &mut Shell) {
     shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
-    for _ in 0..10 {
-        if !shell.read(|root| root.app.encounters.busy()) {
-            break;
-        }
-        shell.update(|root, _, _| root.app.encounters.wait_for_load());
-    }
+    shell.settle();
     assert!(
         shell.read(|root| root.app.encounters.loaded() && !root.app.encounters.busy()),
         "the campaign’s encounters are read"

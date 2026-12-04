@@ -21,8 +21,6 @@ pub struct Party {
     connected: bool,
     /// The campaign that `sync_turned_off` is about.
     campaign: Option<uuid::Uuid>,
-    /// A read finished with new characters, so their copies are on disk for whoever lists the party.
-    pub new_copies: bool,
     /// The DM turned combat sync off here. It stays off until they turn it on.
     sync_turned_off: bool,
     /// Sync was on when the connection ended, so it stopped. The rail says so.
@@ -63,9 +61,6 @@ impl Party {
         self.reader.on_page = visible;
         self.reader.tick(session.clone(), ctx);
         self.tick_combat(ctx, session, visible);
-        if !self.reader.loading() && std::mem::take(&mut self.reader.new_copy) {
-            self.new_copies = true;
-        }
         if wake {
             ctx.request_repaint_after(Duration::from_secs(1));
         }

@@ -72,9 +72,10 @@ pub(super) fn arrange<'a>(
     events: &[Event],
     sessions: &'a [SessionLink],
 ) -> Arranged<'a> {
+    // The open run stands over its own row: its id, or its file (`runs::covers`).
     let on_disk = runs
         .iter()
-        .filter(|run| open.is_none_or(|open| run.id != open.id));
+        .filter(|run| open.is_none_or(|open| !super::runs::covers(open, run)));
     let mut page = Arranged::default();
     page.in_progress
         .extend(open.filter(|run| run.standing == Standing::Unfinished));
@@ -184,9 +185,11 @@ mod tests {
     }
     /// A save from before runs recorded their encounter.
     fn old_run(name: &str, standing: Standing) -> SavedRunInfo {
+        // Each run has its own file, named by its id, as `Run::configure_storage` names it.
+        let id = Uuid::new_v4();
         SavedRunInfo {
-            path: PathBuf::from(format!("{name}.json")),
-            id: Some(Uuid::new_v4()),
+            path: PathBuf::from(format!("{name}/{id}.json")),
+            id: Some(id),
             source: None,
             encounter: name.into(),
             label: String::new(),
@@ -285,6 +288,7 @@ mod tests {
 
         let mut live = run(&templates[0], Standing::Unfinished);
         live.id = saved.id;
+        live.path = saved.path.clone();
         let runs = [saved];
         let page = arrange(&templates, &runs, Some(&live), &[], &[]);
         assert!(page.ready.is_empty(), "undo restores the unfinished run");
@@ -303,6 +307,46 @@ mod tests {
         assert!(page.ready.is_empty(), "another run is still unfinished");
         assert_eq!(page.in_progress[0].id, other[0].id);
         assert_eq!(page.ended_count(), 1);
+
+        // #955 R7: the open run stands over the row of its own file, read as its fight, and over
+        // no other. Another fight a sync put at its file stays listed until Replace (which is
+        // news to the list, and its read finds the open run there), and a second file with the
+        // run's id (a conflict copy) stays listed, with the listing's words for it.
+        let mut there_before = run(&templates[0], Standing::Unfinished);
+        there_before.path = live.path.clone();
+        let mut copy = live.clone();
+        copy.path = live.path.with_file_name("copy.json");
+        let on_disk = [there_before.clone(), copy.clone()];
+        let page = arrange(&templates, &on_disk, Some(&live), &[], &[]);
+        let ids = |page: &Arranged<'_>| {
+            let mut ids: Vec<_> = page
+                .in_progress
+                .iter()
+                .map(|run| (run.id, run.path.clone()))
+                .collect();
+            ids.sort();
+            ids
+        };
+        let mut all = vec![
+            (live.id, live.path.clone()),
+            (there_before.id, there_before.path.clone()),
+            (copy.id, copy.path.clone()),
+        ];
+        all.sort();
+        assert_eq!(
+            ids(&page),
+            all,
+            "the other fight at its file and the conflict copy stay listed"
+        );
+        let mut own = live.clone();
+        own.standing = Standing::Ended;
+        let own = [own];
+        let page = arrange(&templates, &own, Some(&live), &[], &[]);
+        assert_eq!(
+            ids(&page),
+            [(live.id, live.path.clone())],
+            "the row of its own file is the open run's"
+        );
 
         // Q-o (round 30 G181, review F1): the heading's order words follow the rows as
         // arranged. Close B, then A, and open B again: B leads as the open run, so
