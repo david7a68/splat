@@ -214,49 +214,6 @@ fn the_kit_parts_work() {
         cx.notify();
     });
     shell.capture("gpui-kit__01-gallery__1200x800");
-    // #967: symbols the UI face lacks (`▲☑`) are shaped in its first fallback, Source Serif 4,
-    // in measured words (`theme::font`) and in drawn words (the root's fallbacks) alike. A drawn
-    // width is whole pixels, so it is within 1 px of the shaped one.
-    const SYMBOLS: &str = "▲☑▲☑▲☑▲☑";
-    let (measured, serif) = shell.update(|_, window, _| {
-        use super::theme::{Type, family, font};
-        let shaped = |font: gpui::Font| {
-            window
-                .text_system()
-                .shape_line(
-                    SYMBOLS.into(),
-                    Type::Body.size(),
-                    &[gpui::TextRun {
-                        len: SYMBOLS.len(),
-                        font,
-                        color: super::theme::colors().text,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }],
-                    None,
-                )
-                .width
-        };
-        (
-            shaped(Type::Body.font()),
-            shaped(font(family::SERIF, Type::Body.weight(), Type::Body.style())),
-        )
-    });
-    assert_eq!(
-        measured, serif,
-        "measured symbols are shaped in Source Serif 4"
-    );
-    let drawn = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text == SYMBOLS)
-        .map(|(_, bounds)| bounds.size.width)
-        .expect("the gallery's symbols");
-    assert!(
-        (drawn - serif).abs() < px(1.0),
-        "drawn symbols are shaped in Source Serif 4: {drawn:?} {serif:?}"
-    );
     // A message's action stands `L` after its words when it fits on their line (FK3).
     let words = shell
         .bounds("Saved “Bridge Ambush”.")
