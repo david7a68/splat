@@ -1659,8 +1659,6 @@ impl Encounters {
                 self.message = Some("Group saved.".into());
                 self.stamp_kept(super::KeptResult::Saved);
 
-                // The list and an open run read groups from the snapshot.
-                self.want_refresh();
                 match old_name {
                     None if self.group_in_plan && linkable => self.saved_for_plan = Some(name),
                     Some(old)

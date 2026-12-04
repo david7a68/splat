@@ -246,16 +246,28 @@ impl DeletedRun {
             Written::Done(()) | Written::Unsynced((), _) => {}
             outcome => return Err(outcome.words(&self.path).unwrap_or_default()),
         }
-        // The run keeps its place in the lists, which sort by the time it was saved.
+        // The run is back: that is the Undo's result. It also keeps its place in the lists,
+        // which sort by the time it was saved, when it can: the time goes only on the bytes this
+        // Undo wrote (one handle reads them and sets it, so a file a sync put there since keeps
+        // its own time), and a time that cannot be set fails nothing.
         if let Some(at) = self.saved_at {
-            fs::File::options()
-                .write(true)
-                .open(&self.path)
-                .and_then(|file| file.set_modified(at))
-                .map_err(|e| e.to_string())?;
+            let _ = keep_saved_time(&self.path, &self.bytes, at);
         }
         Ok(())
     }
+}
+
+/// Set the modified time of the file at `path` to `at`, only while it holds `bytes`.
+fn keep_saved_time(path: &Path, bytes: &[u8], at: std::time::SystemTime) -> std::io::Result<()> {
+    use splat_campaign::file_batch::Print;
+    use std::io::Read;
+    let mut file = fs::File::options().read(true).write(true).open(path)?;
+    let mut held = Vec::new();
+    file.read_to_end(&mut held)?;
+    if Print::of(&held) == Print::of(bytes) {
+        file.set_modified(at)?;
+    }
+    Ok(())
 }
 
 /// A run's read-aloud text and notes, and its setup's technical details, if it has them.
@@ -286,3 +298,28 @@ pub fn state_words(round: u64, paused: bool, ended: bool) -> String {
 
 /// Where a run's own text ends. Saved runs hold both parts in one string.
 pub const SETUP_HEADING: &str = "## Setup (DM reference)";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// R6: the Undo of a delete sets the saved time only on the bytes it wrote; a file a sync put
+    /// there since keeps its own time.
+    #[test]
+    fn the_saved_time_goes_only_on_the_bytes_the_undo_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.json");
+        fs::write(&path, b"a synced run").unwrap();
+        let synced = fs::metadata(&path).unwrap().modified().unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        keep_saved_time(&path, b"the restored run", at).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().modified().unwrap(),
+            synced,
+            "a file this Undo did not write keeps its time"
+        );
+        keep_saved_time(&path, b"a synced run", at).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), at);
+    }
+}

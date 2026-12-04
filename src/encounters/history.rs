@@ -288,6 +288,7 @@ mod tests {
 
         let mut live = run(&templates[0], Standing::Unfinished);
         live.id = saved.id;
+        live.path = saved.path.clone();
         let runs = [saved];
         let page = arrange(&templates, &runs, Some(&live), &[], &[]);
         assert!(page.ready.is_empty(), "undo restores the unfinished run");
@@ -307,21 +308,44 @@ mod tests {
         assert_eq!(page.in_progress[0].id, other[0].id);
         assert_eq!(page.ended_count(), 1);
 
-        // #955 walk-through 7: the open run's file held another fight when it was read (a sync
-        // put it there), and the DM replaced it with the open run. The open run stands over its
-        // own file: one fight at that path, not two.
+        // #955 R7: the open run stands over the row of its own file, read as its fight, and over
+        // no other. Another fight a sync put at its file stays listed until Replace (which is
+        // news to the list, and its read finds the open run there), and a second file with the
+        // run's id (a conflict copy) stays listed, with the listing's words for it.
         let mut there_before = run(&templates[0], Standing::Unfinished);
         there_before.path = live.path.clone();
-        let on_disk = [there_before];
+        let mut copy = live.clone();
+        copy.path = live.path.with_file_name("copy.json");
+        let on_disk = [there_before.clone(), copy.clone()];
         let page = arrange(&templates, &on_disk, Some(&live), &[], &[]);
+        let ids = |page: &Arranged<'_>| {
+            let mut ids: Vec<_> = page
+                .in_progress
+                .iter()
+                .map(|run| (run.id, run.path.clone()))
+                .collect();
+            ids.sort();
+            ids
+        };
+        let mut all = vec![
+            (live.id, live.path.clone()),
+            (there_before.id, there_before.path.clone()),
+            (copy.id, copy.path.clone()),
+        ];
+        all.sort();
         assert_eq!(
-            page.in_progress.len(),
-            1,
-            "one fight at the open run's file"
+            ids(&page),
+            all,
+            "the other fight at its file and the conflict copy stay listed"
         );
+        let mut own = live.clone();
+        own.standing = Standing::Ended;
+        let own = [own];
+        let page = arrange(&templates, &own, Some(&live), &[], &[]);
         assert_eq!(
-            page.in_progress[0].id, live.id,
-            "the open run's, as it is now"
+            ids(&page),
+            [(live.id, live.path.clone())],
+            "the row of its own file is the open run's"
         );
 
         // Q-o (round 30 G181, review F1): the heading's order words follow the rows as

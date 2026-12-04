@@ -2431,6 +2431,10 @@ struct Snapshot {
     /// The run folder's change count when `runs` was read: when it moves (a run closed,
     /// deleted, put back, copied), the page reads the runs again (`follow_run_folder`).
     runs_seen: splat_campaign::changes::Seen,
+    /// What the read this list came from was made from (`reading::Basis`): when it no longer
+    /// holds, the idle page reads again (`follow_reads`). `None`: a read with no basis (a check
+    /// of the files, a test's), which nothing follows.
+    basis: Option<reading::Basis>,
     /// Each read of `runs` (`take_run_list`): a new revision, for `RunFacts`.
     runs_read: crate::design::memo::Revised<()>,
     /// AB1, R41: the run list could not be read, and why. The footer says it in its tone, and
@@ -2684,7 +2688,10 @@ impl Snapshot {
         let options = crate::encounter_settings::Options::load(campaign, &catalogue)?;
         let directory = options.directory(campaign)?;
         // Noted before the list is read, so a run saved while it reads is counted.
-        let runs_seen = splat_campaign::changes::Seen::begin([directory.as_path()]);
+        let runs_seen = splat_campaign::changes::Seen::begin([(
+            directory.as_path(),
+            &splat_campaign::changes::ANY,
+        )]);
         let read = crate::encounter_run::Run::list(&directory, campaign.id);
         // A folder the timeline names runs in is not one that was never made.
         let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)))
@@ -2727,6 +2734,7 @@ impl Snapshot {
             campaign_text: document.text,
             runs: runs::Rows::default(),
             runs_seen,
+            basis: None,
             runs_read: crate::design::memo::Revised::new(()),
             runs_unread: None,
             runs_missing: None,
@@ -3159,6 +3167,10 @@ pub struct PlanKept {
     pub fights: Arc<[PlanFight]>,
     pub groups: Arc<[Arc<crate::encounter_run::RunGroup>]>,
 }
+
+/// The token that makes a run the window's open run (`Run::hold_file`). Its field is private, so
+/// only this module makes one: a run read only to list it (`Run::list`) cannot hold its file.
+pub struct InWindow(());
 
 #[derive(Default)]
 pub struct Encounters {
@@ -3865,7 +3877,7 @@ impl Encounters {
                     if let Some(carry) = &self.carry {
                         run.rest_saved_setup(carry.rest_order);
                     }
-                    self.run = Some(run);
+                    self.install_run(run);
                     self.go_to_run = true;
                     self.error = None;
                 }
@@ -3889,7 +3901,7 @@ impl Encounters {
             match crate::encounter_run::Run::open(path, active.id) {
                 Ok(mut run) => {
                     run.guard_campaign(&active.path);
-                    self.run = Some(run);
+                    self.install_run(run);
                 }
                 Err(error) => {
                     self.error = Some(error);
@@ -4501,6 +4513,12 @@ impl Encounters {
         self.run_facts.0.set(facts);
     }
 
+    /// The one install of the window's open run: from now on it holds its file
+    /// (`Run::hold_file`), so its own saves are no news to the list.
+    fn install_run(&mut self, mut run: crate::encounter_run::Run) {
+        run.hold_file(InWindow(()));
+        self.run = Some(run);
+    }
     fn poll_reads(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         #[cfg(any(test, feature = "test-support"))]
         let hold = reading::Hold {
@@ -4540,6 +4558,9 @@ impl Encounters {
         }
         if !held {
             self.follow_run_folder();
+            if let Some(inputs) = inputs {
+                self.follow_reads(inputs);
+            }
         }
         // Only a dropped key can leave a dead result. Ending a result can drop the last copy of
         // another draft (a removed group's Undo holds that group), so it looks again.
@@ -4653,9 +4674,6 @@ impl Encounters {
                 self.error = Some(e);
             }
         }
-        if groups_saved {
-            self.want_refresh();
-        }
     }
     /// Make the creature on this row the campaign's own: a copy, swapped in, and open beside
     /// the roster. A creature that is already its own only opens.
@@ -4731,13 +4749,19 @@ impl Encounters {
     /// The one way a background read's result becomes the list: only a read `reading` checked
     /// (its campaign is the page's, and no change Splat made landed after it began) gets here.
     fn land(&mut self, landed: reading::Landed) {
-        match landed.result {
+        let reading::Landed {
+            kind,
+            result,
+            basis,
+        } = landed;
+        match result {
             Ok(mut snapshot) => {
-                if landed.kind == reading::Kind::Refresh
+                if kind == reading::Kind::Refresh
                     && let Some(old) = &self.snapshot
                 {
                     snapshot.keep_edited_settings(old);
                 }
+                snapshot.basis = Some(basis);
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
                 // A run saved after the read listed the folder (the read's other folders had no
@@ -4745,9 +4769,30 @@ impl Encounters {
                 self.follow_run_folder();
             }
             Err(e) => {
+                // The list stays as it was, and its basis is the one this read tried: the page
+                // reads again at the next change, not on each frame.
+                if let Some(snapshot) = &mut self.snapshot {
+                    snapshot.basis = Some(basis);
+                }
                 self.forget_ready_lines();
                 self.error = Some(e);
             }
+        }
+    }
+    /// The idle page follows the basis of its list (`reading::Basis`): when the inputs changed
+    /// (a package registered or removed, a D&D Beyond link made) or a change that concerns the
+    /// list landed since its read (a save of an encounter, a group, a creature or a sheet, by
+    /// any writer on any thread), it asks for a read. So no writer asks after its own save. A
+    /// quiet frame compares the campaign, the package list and the counts.
+    fn follow_reads(&mut self, inputs: reading::Inputs<'_>) {
+        if !self.reading.busy()
+            && self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.basis.as_ref())
+                .is_some_and(|basis| !basis.holds(inputs))
+        {
+            self.want_refresh();
         }
     }
     /// The runs follow the run folder: when a change Splat made there landed after the runs
@@ -4768,12 +4813,16 @@ impl Encounters {
         // A read made now is newer than any read still in flight or asked for: that one's
         // result is older and must not replace this one when it lands.
         self.reading.step(reading::Event::ReadNow);
-        let seen = splat_campaign::changes::Seen::begin(
-            std::iter::once(active.path.as_path()).chain(modules.iter().map(|m| m.path.as_path())),
-        );
+        // A change Splat makes while this read runs (a worker's save of a sheet) may be missing
+        // from it: its basis no longer holds then, and the idle page reads again.
+        let basis = reading::Basis::begin(reading::Inputs {
+            campaign: active,
+            modules,
+        });
         match Snapshot::load(active, modules) {
             // Run settings being edited are the DM's, and this read must not drop them.
             Ok(mut snapshot) => {
+                snapshot.basis = Some(basis);
                 if let Some(old) = self.snapshot.take() {
                     snapshot.options = old.options;
                     snapshot.saved_options = old.saved_options;
@@ -4788,11 +4837,6 @@ impl Encounters {
                 self.forget_ready_lines();
                 self.error = Some(e);
             }
-        }
-        // A change Splat made while this read ran (a worker's save of a sheet) may be missing
-        // from it: one read follows, as for a dropped background read.
-        if !seen.holds() {
-            self.want_refresh();
         }
     }
     /// The DM did what the message asked, so it goes.
@@ -4979,7 +5023,7 @@ impl Encounters {
             Ok(mut run) => {
                 run.guard_campaign(&campaign.path);
                 run.restore_sync(synced);
-                self.run = Some(run);
+                self.install_run(run);
                 self.go_to_run = true;
             }
             Err(error) => {
@@ -5043,7 +5087,12 @@ impl Encounters {
         };
         let directory = s.saved_options.directory(active);
         // Noted before the list is read, so a run saved while it reads is counted.
-        s.runs_seen = splat_campaign::changes::Seen::begin(directory.as_deref().ok());
+        s.runs_seen = splat_campaign::changes::Seen::begin(
+            directory
+                .as_deref()
+                .ok()
+                .map(|directory| (directory, &splat_campaign::changes::ANY)),
+        );
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
             .and_then(|dir| crate::encounter_run::Run::list(&dir, active.id));
@@ -5881,7 +5930,7 @@ impl Encounters {
         }
         match self.start_run(active, modules) {
             Ok(run) => {
-                self.run = Some(run);
+                self.install_run(run);
                 self.go_to_run = true;
                 self.error = None;
             }
@@ -6361,16 +6410,7 @@ mod tests {
         fs::write(&path, &unfinished).unwrap();
         let mut held = Page::on(&active);
         held.page.restore_run(&path, &active, &[]);
-        // The open run's own save is no news to a read: the read lands while the fight goes on.
-        held.hold_a_read();
-        let run = held.page.run.as_mut().unwrap();
-        run.apply(Command::Damage(0, 1)).unwrap();
-        run.autosave();
-        held.release();
-        assert!(
-            !held.page.busy(),
-            "the open run's own save holds no read back"
-        );
+        // The hard order: no save of the open run succeeded before the conflict.
         held.hold_a_read();
         fs::write(&path, &ended).unwrap();
         let run = held.page.run.as_mut().unwrap();
@@ -6386,6 +6426,97 @@ mod tests {
         );
         held.settle();
         assert_eq!(held.standing(id), Some(Standing::Ended));
+
+        // 2c (R2). The open run's own save is no news to a read, also when the worker lists the
+        // runs after it (a listed run holds nothing): the read lands while the fight goes on.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let (path, _) = paused_run(&active, "Wolf den");
+        let mut held = Page::on(&active);
+        held.page.restore_run(&path, &active, &[]);
+        held.page.hold_reads = true;
+        held.page.gate_reads = true;
+        held.page.want_refresh();
+        held.poll();
+        assert!(held.page.busy(), "the read is in flight");
+        let run = held.page.run.as_mut().unwrap();
+        run.apply(Command::Damage(0, 1)).unwrap();
+        run.autosave();
+        assert!(!run.disk_conflict, "the open run saved");
+        // The worker reads and lists the runs now, after the save.
+        held.page.wait_for_load();
+        held.page.gate_reads = false;
+        held.release();
+        assert!(
+            !held.page.busy(),
+            "the open run's own save holds no read back"
+        );
+
+        // 2d (R1). A write the list does not read drops no read: a session note saved in the
+        // campaign folder while a read is in flight.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let mut held = Page::on(&active);
+        held.hold_a_read();
+        let session = crate::library::note_text("Session 1", "session", None);
+        crate::file_batch::apply(&[crate::file_batch::Change::text(
+            dir.path().join("Sessions/Session 1.md"),
+            None,
+            Some(&session),
+        )])
+        .done()
+        .unwrap();
+        held.release();
+        assert!(
+            !held.page.busy(),
+            "the read lands: a session note is not the list's"
+        );
+        // 2e (R1). The idle page follows its own watch: a creature saved by any writer is in
+        // the list after the next frame's read, with no ask from the writer.
+        let note = crate::library::note_text("Dune Strider", "creature", None)
+            .replace("| Hit Points |  |", "| Hit Points | 1 |")
+            .replace("| Armor Class |  |", "| Armor Class | 10 |");
+        crate::file_batch::apply(&[crate::file_batch::Change::text(
+            dir.path().join("Dune Strider.md"),
+            None,
+            Some(&note),
+        )])
+        .done()
+        .unwrap();
+        held.poll();
+        assert!(held.page.busy(), "the idle page reads again");
+        held.settle();
+        assert!(
+            held.page
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.creatures.iter().any(|c| c.name == "Dune Strider")),
+            "the creature saved while idle is listed"
+        );
+
+        // 2f (R4). The read's inputs are part of its basis: a package registered while a read is
+        // in flight drops it, and a package removed while idle starts a read.
+        let package = tempfile::tempdir().unwrap();
+        let module = crate::persistence::Module {
+            id: Uuid::new_v4(),
+            name: "Shore beasts".into(),
+            path: package.path().to_path_buf(),
+        };
+        held.hold_a_read();
+        held.campaigns.register_module(module.clone()).unwrap();
+        held.release();
+        assert!(
+            held.page.busy(),
+            "the read begun before the package was registered is dropped and read again"
+        );
+        held.settle();
+        held.campaigns.unregister_module(module.id).unwrap();
+        held.poll();
+        assert!(
+            held.page.busy(),
+            "the idle page reads again when its packages changed"
+        );
+        held.settle();
 
         // 3. Undo of a deleted paused fight puts it back on disk; an older read keeps it listed.
         let dir = tempfile::tempdir().unwrap();

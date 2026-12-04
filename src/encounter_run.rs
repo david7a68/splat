@@ -2471,7 +2471,7 @@ impl Run {
             (),
             |run, campaign, ()| {
                 let newest = run.history_steps.last().copied();
-                let path = run.storage.as_ref().map(|storage| storage.path.path());
+                let path = run.storage.as_ref().map(|storage| storage.path.as_path());
                 // A planned group's add puts back the file's own bytes from before it.
                 if let Some(join) = run
                     .plan_join
@@ -3061,7 +3061,7 @@ impl Run {
         self.sync_names(crate::combat_sync::CombatSync::stranded)
     }
     pub fn path(&self) -> Option<&Path> {
-        self.storage.as_ref().map(|storage| storage.path.path())
+        self.storage.as_ref().map(|storage| storage.path.as_path())
     }
     /// Participants with sync on, to restore after a restart. Sync reads first.
     pub fn synced_keys(&self) -> Vec<String> {
@@ -3878,10 +3878,12 @@ mod storage {
     use uuid::Uuid;
 
     pub struct Storage {
-        /// The run's file, held while the run is open: the run in memory is its truth, so its
-        /// own saves are no news to the Encounters list, and the list reads the file again when
-        /// the run lets it go (it closes, or saves to another file).
-        pub(super) path: splat_campaign::changes::Live,
+        pub(super) path: PathBuf,
+        /// The run's file, held while the run is the window's (`Run::hold_file`): the run in
+        /// memory is its truth, so its own saves are no news to the Encounters list, and the
+        /// list reads the file again when the run lets it go (it closes, or saves to another
+        /// file). A run read only to list it holds nothing.
+        pub(super) hold: Option<splat_campaign::changes::Live>,
         pub(super) root: PathBuf,
         pub(super) campaign: Uuid,
         baseline: Option<Vec<u8>>,
@@ -3895,7 +3897,8 @@ mod storage {
             baseline: Option<Vec<u8>>,
         ) -> Self {
             Self {
-                path: splat_campaign::changes::Live::hold(path),
+                path,
+                hold: None,
                 root,
                 campaign,
                 baseline,
@@ -4337,9 +4340,14 @@ impl Run {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        // The old file stays held until this ends: the list reads it again then (`Live`).
-        let old_path =
-            std::mem::replace(&mut storage.path, splat_campaign::changes::Live::hold(path));
+        // The window's run holds its new file, which it makes (news to the list at once); the
+        // old file stays held until this ends: the list reads it again then (`Live`).
+        let held = storage.hold.is_some();
+        let old_hold = std::mem::replace(
+            &mut storage.hold,
+            held.then(|| splat_campaign::changes::Live::hold(path.clone(), None)),
+        );
+        let old_path = std::mem::replace(&mut storage.path, path);
         let old_baseline = storage.baseline().cloned();
         self.baseline_moved(None);
         let old_id = std::mem::replace(&mut self.id, id);
@@ -4358,6 +4366,7 @@ impl Run {
             Err(error) => {
                 let storage = self.storage.as_mut().expect("storage was set above");
                 storage.path = old_path;
+                storage.hold = old_hold;
                 self.baseline_moved(old_baseline);
                 self.id = old_id;
                 self.name = old_name;
@@ -4365,6 +4374,19 @@ impl Run {
                 self.error = Some(error.clone());
                 Err(error)
             }
+        }
+    }
+    /// This run is the window's open run from now on: it holds its file (`Storage::hold`). Only
+    /// the Encounters page can make the token, where it installs the run, so a run read only to
+    /// list it can never hold.
+    pub fn hold_file(&mut self, _: crate::encounters::InWindow) {
+        if let Some(storage) = self.storage.as_mut()
+            && storage.hold.is_none()
+        {
+            storage.hold = Some(splat_campaign::changes::Live::hold(
+                storage.path.clone(),
+                storage.baseline().map(Vec::as_slice),
+            ));
         }
     }
     /// A run with this set cannot be saved as it stands.

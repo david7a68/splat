@@ -3430,10 +3430,6 @@ fn package_to_table() {
     shell.click("id:nav-Encounters");
     shell.click("New encounter");
     assert!(shell.read(|root| root.app.encounters.editor_open()));
-    // #989: from here on each read of the campaign waits until a wait of the test's harness lets
-    // it go, as a read does on a loaded computer. Each Library save below starts one; the
-    // editor's Start fight waits while one is in flight, so `settle` must carry it to its end.
-    shell.update(|root, _, _| root.app.encounters.gate_reads = true);
     library(&mut shell);
     shell.click("Packages");
     shell.click("Manage packages…");
@@ -3595,6 +3591,28 @@ fn package_to_table() {
     shell.click("Encounter name");
     shell.press("ctrl-a");
     shell.type_text("Copper Coast patrol");
+    // #989: Start fight waits while a read of the campaign is in flight (a save's read on a
+    // loaded computer), so the fight never starts from a list without the new creature.
+    shell.update(|root, _, _| {
+        let ctx = root.ctx.clone();
+        let folder = root.app.campaigns.active_campaign().unwrap().path.clone();
+        root.app.encounters.hold_reads = true;
+        root.app
+            .encounters
+            .refresh_content(&ctx, &root.app.campaigns, &folder);
+    });
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.encounters.busy()),
+        "a read is in flight"
+    );
+    shell.click("Start fight");
+    assert!(
+        shell.read(|root| root.app.encounters.run().is_none()),
+        "no run opened while the read was in flight"
+    );
+    shell.update(|root, _, _| root.app.encounters.hold_reads = false);
+    shell.settle();
     shell.click("Start fight");
     shell.settle();
     assert!(

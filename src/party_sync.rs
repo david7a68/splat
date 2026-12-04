@@ -455,9 +455,6 @@ pub struct Reader {
     refresh_requested: bool,
     /// The Party page shows. With the stream down, only then is a 15-second read worth its cost.
     pub on_page: bool,
-    /// A read found a character with no copy before, or a sheet's note in the campaign was
-    /// saved. Whoever lists the party should look again.
-    pub new_copy: bool,
     /// Members the stream says changed, each with the reads still owed.
     changed: BTreeMap<String, u8>,
     followup: Option<Instant>,
@@ -898,7 +895,7 @@ impl Reader {
                         if let Some(m) = self.members.iter_mut().find(|m| m.id == id) {
                             *m = member(&record);
                         }
-                        self.new_copy |= self.sheets.insert(id, record).is_none();
+                        self.sheets.insert(id, record);
                         self.backoff = 0;
                     }
                     Err(e) => {
@@ -993,10 +990,6 @@ impl Reader {
         let what = Stored::CampaignCopy(id.clone());
         match result {
             Ok(archived) => {
-                // The sheet's note in the campaign was saved (by a worker or by this thread):
-                // whoever lists the party reads it again. Every save of a campaign copy ends
-                // here, so none is missed.
-                self.new_copy = true;
                 self.conflicts.remove(&id);
                 for path in archived {
                     self.archived.record(Archived {
@@ -1275,14 +1268,9 @@ mod tests {
         assert!(reader.force_waiting());
         assert!(reader.wants_refresh(Instant::now()));
         assert_eq!(reader.force.iter().collect::<Vec<_>>(), ["12"]);
-        assert!(!reader.new_copy, "a save that failed changed no note");
 
         reader.campaign_copy_saved("12".into(), Ok(vec![path.clone()]));
         reader.campaign_copy_saved("13".into(), Ok(Vec::new()));
-        assert!(
-            reader.new_copy,
-            "a saved sheet note tells whoever lists the party to read it again"
-        );
         assert!(reader.conflicts.is_empty());
         let archived: Vec<_> = reader
             .archived

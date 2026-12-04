@@ -1,6 +1,6 @@
 //! The saved runs as they stand. A read of the run folder finds the rows ([`Rows`]); the open
-//! run is the truth of its own file while it is open, so it stands over the row with its id or
-//! at its path ([`RunsNow`]). The rows are private here: every reader of them on the page (the
+//! run is the truth of its own file while it is open, so it stands over the row of its file
+//! ([`RunsNow`]). The rows are private here: every reader of them on the page (the
 //! ledger, the editor's Resume, the Session plan, the paused count) goes through
 //! `Encounters::runs_now`, so none can list a fight that contradicts the one on screen.
 use super::history;
@@ -28,10 +28,12 @@ impl Rows {
     }
 }
 
-/// Whether `row` is the open run's own: its id, or its file. A file that held another fight
-/// when it was read holds the open run now, or will at its next save.
+/// Whether `row` is the open run's own: the row of its file, read as its fight. Another fight
+/// that a sync put at its file stays listed until the run replaces it (Replace is news to the
+/// list: `changes`), and a second file with the run's id (a conflict copy) stays listed with
+/// the listing's words for it.
 pub(super) fn covers(open: &SavedRunInfo, row: &SavedRunInfo) -> bool {
-    (row.id.is_some() && row.id == open.id) || row.path == open.path
+    row.path == open.path && row.id.is_some() && row.id == open.id
 }
 
 /// The saved runs with the open run over its own row.

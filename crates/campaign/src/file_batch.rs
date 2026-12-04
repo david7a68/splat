@@ -418,17 +418,34 @@ enum Committed {
 }
 
 /// The one conditional file operation: every replace and every remove of this module (and its
-/// rollbacks) ends here. It also moves the change counts of the folders that hold the file
-/// (`changes`) when the file may hold other bytes than before: the change landed, or a restore
-/// did not finish. A refusal leaves the file as it was, so it moves nothing.
+/// rollbacks) ends here. It also hands the change to `changes`, with its bytes before and after,
+/// when the file may hold other bytes than before: the change landed, or a restore did not
+/// finish. A refusal leaves the file as it was, so it hands over nothing.
 fn commit(pending: Pending<'_>) -> Committed {
-    let path = pending.path;
+    use crate::changes::{Change, Side, changed};
+    let (path, creates) = (pending.path, pending.expected.is_none());
+    let after = match &pending.staged {
+        Some((_, bytes)) => Side::Bytes(*bytes),
+        None => Side::Absent,
+    };
     let committed = commit_once(pending);
-    if matches!(
-        committed,
-        Committed::Done(_) | Committed::NotRestored { .. }
-    ) {
-        crate::changes::changed(path);
+    let before = match &committed {
+        Committed::Done(Some(displaced)) => Some(Side::Bytes(displaced)),
+        // A first creation; with no new bytes either, nothing was there and nothing was made.
+        Committed::Done(None) if creates => matches!(after, Side::Bytes(_)).then_some(Side::Absent),
+        Committed::Done(None) | Committed::NotRestored { .. } => Some(Side::Unknown),
+        Committed::Refused(_) => None,
+    };
+    if let Some(before) = before {
+        let after = match committed {
+            Committed::NotRestored { .. } => Side::Unknown,
+            _ => after,
+        };
+        changed(&Change {
+            path,
+            before,
+            after,
+        });
     }
     committed
 }

@@ -1088,7 +1088,6 @@ impl Splat {
             self.library
                 .refresh_destination(&root, ctx, &self.campaigns);
             self.campaign_content.refresh_destination(&root);
-            self.encounters.refresh_content(ctx, &self.campaigns, &root);
             self.lookup.refresh();
         }
         if !open {
@@ -1129,8 +1128,6 @@ impl Splat {
                     self.library
                         .refresh_destination(&campaign.path, ctx, &self.campaigns);
                     self.campaign_content.refresh_destination(&campaign.path);
-                    self.encounters
-                        .refresh_content(ctx, &self.campaigns, &campaign.path);
                     self.lookup.refresh();
                 }
                 Err(error) => {
@@ -1144,7 +1141,6 @@ impl Splat {
             if result.is_ok() {
                 self.library
                     .refresh_destination(&root, ctx, &self.campaigns);
-                self.encounters.refresh_content(ctx, &self.campaigns, &root);
                 self.lookup.refresh();
             }
             self.campaign_content.package_restored(result);
@@ -1156,15 +1152,14 @@ impl Splat {
             }
             self.campaign_content.package_restored(result);
         }
-        // Issue #509: the Campaign page wrote the package choices. What Library, Encounters and
-        // Lookup hold of what the campaign uses is now out of date.
+        // Issue #509: the Campaign page wrote the package choices. What Library and Lookup hold
+        // of what the campaign uses is now out of date (Encounters follows its own watch of the
+        // campaign document).
         if std::mem::take(&mut self.campaign_content.choices_written)
             && let Some(campaign) = self.campaigns.active_campaign()
         {
             self.library
                 .refresh_destination(&campaign.path, ctx, &self.campaigns);
-            self.encounters
-                .refresh_content(ctx, &self.campaigns, &campaign.path);
             self.lookup.refresh();
         }
         if let Some(words) = markdown_view::take_lookup_link(ctx) {
@@ -1487,7 +1482,6 @@ impl Splat {
         }
         if let Some(root) = self.sessions.manifest_changed.take() {
             self.campaign_content.refresh_destination(&root);
-            self.encounters.refresh_content(ctx, &self.campaigns, &root);
             self.timeline.open(None);
         }
         if let Some(source) = self.library.copy.take() {
@@ -1651,12 +1645,6 @@ impl Splat {
             session.clone(),
             self.page == Page::Party,
         );
-        if std::mem::take(&mut self.party.new_copies)
-            && let Some(campaign) = &active
-        {
-            self.encounters
-                .refresh_content(ctx, &self.campaigns, &campaign.path);
-        }
         self.encounters
             .tick_sync(ctx, session, epoch, active.as_ref());
     }
