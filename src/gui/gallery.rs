@@ -184,7 +184,7 @@ pub(crate) fn render(
             div().flex().child(
                 div()
                     .flex_none()
-                    .child(kit::text(Type::Body, colors().text, "▲☑")),
+                    .child(kit::text(Type::Body, colors().text, "▲☑▲☑▲☑▲☑")),
             ),
         )
         // Too narrow for both choices on one line: the one that loses data wraps to the text.
