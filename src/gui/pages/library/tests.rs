@@ -1972,7 +1972,11 @@ fn package_delete_entry() {
     );
     // That is no act of the DM's on the removed entry: its Undo and draft stay.
     let undo = names_starting("Undo remove");
-    assert!(!undo.is_empty(), "{:?}", names_starting("Undo"));
+    assert!(
+        !undo.is_empty(),
+        "Remove's Undo stays: {:?}",
+        names_starting("Undo")
+    );
     shell.capture("package-delete-entry__11-deleted-draft-let-go__1200x800");
     // 12: Undo brings the draft back, with the two ways on.
     shell.click(&undo[0]);

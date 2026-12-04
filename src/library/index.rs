@@ -1061,7 +1061,11 @@ mod tests {
         fresh.chosen = loaded.chosen.clone();
         fresh.refresh_diagnostics();
         assert_eq!(loaded.facets(), fresh.facets());
-        assert_eq!(loaded.duplicate_ids(), fresh.duplicate_ids());
+        assert_eq!(
+            loaded.duplicate_ids(),
+            fresh.duplicate_ids(),
+            "the duplicate ids follow"
+        );
         for at in 0..loaded.notes.len() {
             assert_eq!(loaded.duplicates(at), fresh.duplicates(at), "note {at}");
         }
