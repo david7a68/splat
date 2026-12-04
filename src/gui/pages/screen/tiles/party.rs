@@ -134,6 +134,7 @@ pub(super) fn view(
         );
         return View {
             actions,
+            warning: None,
             body: Body::Empty {
                 words: "No players in this campaign’s party yet.".into(),
                 action: Some(open.into_any_element()),
@@ -157,7 +158,11 @@ pub(super) fn view(
         window,
         cx,
     );
-    View { actions, body }
+    View {
+        actions,
+        warning: None,
+        body,
+    }
 }
 
 /// The tile's items, from the kept projection while nothing it reads changed.

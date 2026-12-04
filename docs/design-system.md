@@ -3901,9 +3901,11 @@ a change it did not see.
 ### The tile
 
 - **Title line.** One `Read` row: the title in `Label` at the tile's text edge (a kind's name in capitals, the
-  DM's words as they wrote them: `screen::Title`), then the tile's own actions
-  as icon buttons at its end, each 24 px and clear of the tile's edge. A hairline lies under it. The title
-  shortens with `…` and keeps its whole words in hover and its accessible name.
+  DM's words as they wrote them: `screen::Title`), then its statuses and the tile's own actions
+  as icon buttons at its end, each 24 px. The line ends where the body's words may end: the scroll bar's
+  lane is no status's or action's room, so a warning mark and the Party tile's or a section's source
+  status end at one x. A hairline lies under it. The title shortens with `…` and keeps its whole words in
+  hover and its accessible name.
 - **Focus.** The tile that holds the keyboard has its title in the text colour and a 2 px accent rule under the
   title line in place of the hairline; the others have a muted title. Nothing changes size.
 - **Body and footer.** A tile is a `Pane`: its body scrolls inside it beside a lane kept for its scroll bar,
@@ -3935,8 +3937,11 @@ a change it did not see.
   every other state's do; its warning icon is a status at the title line's end, before the tile's own
   actions (where the Party tile's source status stands), named by those words (its accessible name and
   its hover). An icon hung in the margin would lie on the rail's splitter or the next tile's scroll lane.
-  One part gives both (`tile::missing(..).parts(id)`, and `Body::Missing` through the contract). A
-  footer's `kit::Message` keeps its bar and icon before its words.
+  The contract draws the warning mark, apart from the body: from `Body::Missing`'s words, or from the
+  view's `warning` when the body still shows (a heading that is gone keeps `Add the heading`; a quick
+  action not in play keeps its slot, `(not in play)`; an entry tab no package gives keeps `Close tab`, its
+  words through `tile::missing_words`). A footer's `kit::Message` keeps its bar and icon before its
+  words.
 - **Keys.** F6 and Shift+F6 move the keyboard to the next and the previous tile in reading order, and wrap.
   Alt+1 to Alt+9 go to tile N. The page's keys work wherever the keyboard is while the page is shown (a rail
   item just pressed, Lookup beside it), but a character typed while a field has the keyboard is the field's

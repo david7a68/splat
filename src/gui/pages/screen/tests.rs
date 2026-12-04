@@ -4329,6 +4329,28 @@ fn section_tile_states() {
         }
         let ships = tile(&mut shell, "Ships");
         wrong_reference(&mut shell, ships, "No note at “World/Gone.md”.", &[]);
+        // A heading the note does not have is a wrong reference too, with its way to mend it.
+        let npcs = tile(&mut shell, "NPCs");
+        wrong_reference(
+            &mut shell,
+            npcs,
+            "No “NPCs” heading in this session’s note.",
+            &[],
+        );
+        // One lane rule for every status at the title line's end: the note's name ends where a
+        // warning mark does, clear of the scroll lane.
+        let trips = tile(&mut shell, "Forced trips");
+        let source = shell
+            .texts()
+            .into_iter()
+            .find(|(text, bounds)| text == "Gate Mechanics" && trips.contains(&bounds.center()))
+            .map(|(_, bounds)| bounds)
+            .expect("the note's name in the Forced trips title line");
+        assert!(
+            (source.right() - (trips.right() - crate::gui::theme::SCROLL_BAR_WIDTH)).abs()
+                < px(1.0),
+            "the note's name {source:?} ends at the lane of {trips:?}"
+        );
         let suffix = dims(window);
         shell.capture(&format!("screen-section-states__01-states__{suffix}"));
         shell.press("ctrl-j");
@@ -6212,6 +6234,12 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "slot 2 is not a button"
         );
         let missing_at = words_at(&mut shell, "quick", missing);
+        // A wrong reference: the title line's warning mark names it, above its slot.
+        let mark = one_target(&mut shell, "Warning: “Cistern or Sands” is not in play.");
+        assert!(
+            mark.bottom() <= missing_at.top(),
+            "the warning mark {mark:?} is in the title line, above {missing_at:?}"
+        );
         let slot = |shell: &mut Shell, n: usize| {
             shell
                 .bounds(&format!("id:screen-quick-table-quick-{n}"))
@@ -6927,12 +6955,18 @@ fn wrong_reference(shell: &mut Shell, tile: Bounds<Pixels>, words: &str, actions
         tile.left(),
         "{words}: the words at the text edge"
     );
+    let lane = tile.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
     assert!(
         mark.left() >= tile.left()
             && mark.top() >= tile.top()
             && mark.bottom() <= tile.top() + crate::gui::theme::Density::Read.row()
-            && mark.right() <= tile.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+            && mark.right() <= lane,
         "{words}: the mark {mark:?} is in the title line of {tile:?}, clear of the lane"
+    );
+    // With no action after it, it ends the title line where every status does.
+    assert!(
+        !actions.is_empty() || (mark.right() - lane).abs() < px(1.0),
+        "{words}: the mark {mark:?} ends at the lane of {tile:?}"
     );
     for action in actions {
         let action = one_target(shell, action);

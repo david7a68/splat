@@ -268,6 +268,7 @@ pub(super) fn view(
         let tile_id = room.key.clone();
         return View {
             actions,
+            warning: None,
             body: Body::Empty {
                 words: NO_PINS.into(),
                 action: Some(
@@ -295,12 +296,12 @@ pub(super) fn view(
         .map(|pin| pin.entry.clone());
     let scroll = reader_scroll(root, &room.key, shown_pin, cx);
     // A tab that shows nothing says why, with `Close tab` at the line start under it; its
-    // warning mark is the title line's first status.
+    // warning mark is the title line's (`View::warning`).
     let mut status = None;
     let mut missing = |words: String, pin: &Pin, cx: &mut Context<SplatRoot>| {
         let (tile_id, entry) = (room.key.clone(), pin.entry.clone());
-        let (mark, words) = tile::missing(words).parts(id(&room.key, "missing"));
-        status = Some(mark);
+        status = Some(words.clone());
+        let words = tile::missing_words(words);
         div()
             .flex()
             .flex_col()
@@ -358,11 +359,9 @@ pub(super) fn view(
                 .children(results),
         );
     let _ = window;
-    if let Some(mark) = status {
-        actions.insert(0, mark);
-    }
     View {
         actions,
+        warning: status.map(Into::into),
         body: Body::Fills(body.into_any_element()),
     }
 }
