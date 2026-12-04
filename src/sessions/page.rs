@@ -28,7 +28,6 @@ use crate::{
 };
 use splat_campaign::file_batch::owned::{self, Owned};
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -697,10 +696,10 @@ pub struct Sessions {
     played: Option<(PlayedInputs, Played, Option<String>)>,
     /// The notes' revision the Timeline's session links were made from.
     links_of: Option<crate::design::memo::Revision>,
-    /// The folder as last read: the one source of `notes`, `unreadable` and `mentions`.
+    /// The folder as last read: the one source of `notes`, `unreadable` and the notes' links
+    /// on disk (`mentions_of`).
     folder_read: super::folder_read::SessionFolder,
     unreadable: Vec<String>,
-    mentions: BTreeMap<Uuid, Vec<String>>,
     selected: Option<Uuid>,
     today: Option<String>,
     /// In a narrow page, the list stands in for the session.
@@ -1929,8 +1928,6 @@ impl Sessions {
         }
         self.refresh();
         if let (Some(id), Some(draft)) = (self.selected, &self.draft) {
-            self.mentions
-                .insert(id, timeline::referenced_ids(&draft.body));
             // A discarded or reloaded draft keeps its Undo until the DM uses it or types. The
             // scan does not follow the note to a new file under it, or the Undo would go.
             if !draft.unsaved() && draft.dropped.is_none() {
@@ -2155,7 +2152,7 @@ impl Sessions {
                     crate::design::memo::Changed::Yes
                 });
             }
-            self.mentions.clear();
+            self.unreadable.clear();
             self.templates.clear();
             self.folder_read = super::folder_read::SessionFolder::default();
             return;
@@ -2165,45 +2162,72 @@ impl Sessions {
             return;
         }
         self.folder_error = None;
+        let folder = folder.clone();
         // The folder as last read (`SessionFolder`): a scan reads only the files whose stamp
-        // changed, so a quiet scan reads none and leaves the list, its revision, the names and
-        // Read's prepared words as they are.
-        if self.folder_read.scan(folder, std::time::SystemTime::now()) {
-            let notes = self.folder_read.notes().to_vec();
-            // A new, renamed or removed note: the campaign's content holds session notes too,
-            // so Lookup and Read's links find it. A new number or title too: Lookup and World
-            // name a session by its label (round 28 FC8).
-            let place = |notes: &[Note]| -> Vec<(Uuid, PathBuf, String)> {
-                notes
-                    .iter()
-                    .map(|note| (note.id, note.path.clone(), note.label()))
-                    .collect()
-            };
-            let changed = place(&notes) != place(&self.notes);
-            self.wants_index_refresh |= changed;
-            if changed {
-                // Row 123: a plan line's owners are checked again only now.
-                self.notes_revision += 1;
-            }
-            // The same notes again keep their revision.
-            self.notes.revise(|kept| {
-                if *kept == notes {
-                    return crate::design::memo::Changed::No;
-                }
-                *kept = notes;
-                crate::design::memo::Changed::Yes
-            });
-            // A new, renamed or removed note can change which titles are shared.
-            self.last_time = None;
-            // Read's embeds show session notes: a changed note prepares them again.
-            self.carries.scanned();
-            self.unreadable = self.folder_read.unreadable().to_vec();
-            self.mentions = self.folder_read.mentions();
+        // changed, so a quiet scan reads none and leaves the list, its revision and the names
+        // as they are. Its first scan of a folder always takes the list.
+        if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
+            self.take_folder_read();
         }
+        // Read's prepared words and the Last time recap follow the folder at every scan: a
+        // note's words can change outside Splat with its row the same.
+        self.last_time = None;
+        self.carries.scanned();
         if let Err(error) = self.folder_read.remember() {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
-        self.templates = list_templates(folder);
+        self.templates = list_templates(&folder);
+    }
+
+    /// Take the list and the unreadable names from the folder as last read (`folder_read`),
+    /// after it changed.
+    fn take_folder_read(&mut self) {
+        let notes = self.folder_read.notes().to_vec();
+        // A new, renamed or removed note: the campaign's content holds session notes too,
+        // so Lookup and Read's links find it. A new number or title too: Lookup and World
+        // name a session by its label (round 28 FC8).
+        let place = |notes: &[Note]| -> Vec<(Uuid, PathBuf, String)> {
+            notes
+                .iter()
+                .map(|note| (note.id, note.path.clone(), note.label()))
+                .collect()
+        };
+        let changed = place(&notes) != place(&self.notes);
+        self.wants_index_refresh |= changed;
+        if changed {
+            // Row 123: a plan line's owners are checked again only now.
+            self.notes_revision += 1;
+        }
+        // The same notes again keep their revision.
+        self.notes.revise(|kept| {
+            if *kept == notes {
+                return crate::design::memo::Changed::No;
+            }
+            *kept = notes;
+            crate::design::memo::Changed::Yes
+        });
+        self.unreadable = self.folder_read.unreadable().to_vec();
+    }
+
+    /// Read the file at `path` again now, after Splat wrote it, so its row and links follow the
+    /// write before the next scan.
+    fn read_file_again(&mut self, path: &Path) {
+        if self
+            .folder_read
+            .read_again(path, std::time::SystemTime::now())
+        {
+            self.take_folder_read();
+        }
+    }
+
+    /// The Timeline event ids the note `id` links to: the open draft's words for its own note,
+    /// else its file as last read (`SessionFolder::mentions_of`). The one source of a note's
+    /// links; the draft's ends when it closes or reloads.
+    fn mentions_of(&self, id: Uuid) -> &[String] {
+        match &self.draft {
+            Some(draft) if self.selected == Some(id) => draft.body.mentions(),
+            _ => self.folder_read.mentions_of(id),
+        }
     }
 
     fn refresh_recordings(&mut self) {
@@ -2275,6 +2299,10 @@ impl Sessions {
         // Already open, so there is nothing to read again.
         if session == self.selected && self.draft.is_some() {
             return;
+        }
+        // The draft that closes leaves its note's links to its file, saved just now.
+        if let Some(path) = self.draft.as_ref().map(|draft| draft.path.clone()) {
+            self.read_file_again(&path);
         }
         // The panel is for the session being played. It must not follow the page to an
         // older note, or the next words typed at the table go there.
@@ -2534,7 +2562,7 @@ impl Sessions {
             .map(|note| SessionLink {
                 id: note.id,
                 label: note.label(),
-                mentions: self.mentions.get(&note.id).cloned().unwrap_or_default(),
+                mentions: self.mentions_of(note.id).to_vec(),
             })
             .collect()
     }
@@ -4042,8 +4070,6 @@ impl Sessions {
                 .ok()?;
             Some(words)
         });
-        self.mentions
-            .insert(session, timeline::referenced_ids(&draft.body));
         if let Err(fault @ crate::sessions::ActFault::NotShown(_)) =
             crate::sessions::with_shown(result, not_shown)
         {
@@ -4072,14 +4098,12 @@ impl Sessions {
                 return;
             }
         }
-        if let (Some(draft), Some(session)) = (&mut self.draft, self.selected) {
+        if let (Some(draft), Some(_)) = (&mut self.draft, self.selected) {
             let renamed = draft
                 .body
                 .own(|body| body.edit(|body| rename_links(body, old, new)));
             if renamed {
                 draft.edited();
-                self.mentions
-                    .insert(session, timeline::referenced_ids(&draft.body));
             }
         }
         if let Some((.., names)) = &mut self.tonight_links {
@@ -6626,6 +6650,51 @@ mod tests {
         assert!(
             !shows(&mut sessions, &book, MISSING) && !shows(&mut sessions, &book, A2_MOVED),
             "the folder is back by the switch, and the ended result stays ended"
+        );
+        // Issue 1057: a folder with no session lists nothing of the last folder. A switch to a
+        // campaign whose session folder is empty, back, and Save without moving into an empty
+        // folder.
+        let dir_c = tempfile::tempdir().unwrap();
+        let c = Campaign {
+            id: Uuid::from_u128(3),
+            name: "Campaign 2".into(),
+            path: dir_c.path().into(),
+            dndbeyond_campaign_id: None,
+            dndbeyond_campaign_name: None,
+        };
+        crate::content_workspace::CampaignDocument::new(&c)
+            .unwrap()
+            .save()
+            .unwrap();
+        super::super::open_folder(&c).unwrap();
+        let opened = |sessions: &Sessions| {
+            (
+                sessions.notes.len(),
+                sessions.selected.is_some(),
+                sessions.draft.is_some(),
+                sessions.links().len(),
+            )
+        };
+        assert_eq!(opened(&sessions), (1, true, true, 1), "A lists its note");
+        sessions.poll(&ctx, Some(&c), &mut book);
+        assert_eq!(
+            opened(&sessions),
+            (0, false, false, 0),
+            "the empty folder of C lists no note of A"
+        );
+        sessions.poll(&ctx, Some(&a), &mut book);
+        assert_eq!(opened(&sessions), (1, true, true, 1), "A's note is back");
+        fs::create_dir_all(a.path.join("Empty")).unwrap();
+        sessions.set_folder_text("Empty");
+        sessions.folder_act(&book, FolderAct::WithoutMoving);
+        assert_eq!(
+            sessions.folder.as_deref(),
+            Some(a.path.join("Empty").as_path())
+        );
+        assert_eq!(
+            opened(&sessions),
+            (0, false, false, 0),
+            "Save without moving into an empty folder lists no note of the last folder"
         );
     }
 

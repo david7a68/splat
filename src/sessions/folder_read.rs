@@ -1,9 +1,11 @@
 //! The session folder as Splat last read it: the one owner of that read (`SessionFolder`).
 //!
 //! A scan lists the folder and takes each file's stamp (its length and times). It reads only a
-//! new file, a file whose stamp changed, and a file read within a tick of its last change; it
-//! drops a file that left. A quiet scan of 1,500 notes reads no file. The Sessions page takes
-//! its list, the names of the notes it cannot read and each note's links from here only.
+//! new file, a file whose stamp changed, a file read within a tick of its last change, and a
+//! file it could not open; it drops a file that left. A quiet scan of 1,500 notes reads no
+//! file. The Sessions page takes its list, the names of the notes it cannot read and each
+//! note's links on disk from here only. An owner is of one folder: its first scan of a folder
+//! always says the list changed.
 
 use splat_campaign::file_batch::owned::Owned;
 use splat_content_ui::session_notes::{
@@ -88,13 +90,17 @@ enum Found {
     Note { note: Note, mentions: Vec<String> },
     /// A file that cannot be read as a session note: its bytes are not text (`mentions` is
     /// `None`), or its words claim a session whose properties do not parse (`named`). `last`
-    /// is the note this file held at its last good read: it keeps its place in the list until
-    /// the file reads again or goes, so one broken file stops only itself.
+    /// is the note this file held at its last good read, when this file was its row: it keeps
+    /// its place in the list until the file reads again or goes, so one broken file stops only
+    /// itself.
     Unread {
         named: bool,
         mentions: Option<Vec<String>>,
         last: Option<Note>,
     },
+    /// A file the system did not let Splat open (an I/O error). Every scan tries it again until
+    /// it reads; `last` as for `Unread`.
+    Unopened { last: Option<Note> },
     /// Another Markdown file: not a session.
     Other,
 }
@@ -103,6 +109,8 @@ struct Kept {
     stamp: Stamp,
     settled: bool,
     found: Found,
+    /// The scan that last listed this file (`SessionFolder::scans`).
+    seen: u64,
 }
 
 /// The note paths file (`NOTE_PATHS`) as last read or written: each session's plainest name.
@@ -116,13 +124,21 @@ struct Known {
 /// The session folder as Splat last read it. See the module's words.
 #[derive(Default)]
 pub struct SessionFolder {
+    /// The folder this owner follows. `None` until its first scan, which always reports a
+    /// change: no folder's list outlives a change of folder.
     folder: Option<PathBuf>,
     files: HashMap<PathBuf, Kept>,
+    /// Scans so far: a file this scan did not list has an older `Kept::seen`.
+    scans: u64,
     known: Known,
     /// The time of the last scan: a write of Splat's own is settled against it.
     now: Option<SystemTime>,
     notes: Vec<Note>,
+    /// Each listed note's file: the row for its id.
+    rows: HashMap<Uuid, PathBuf>,
     unreadable: Vec<String>,
+    /// The list changed since `remember` last kept its paths.
+    remember_due: bool,
 }
 
 impl SessionFolder {
@@ -130,47 +146,97 @@ impl SessionFolder {
     /// Another folder than the last starts afresh. Whether the list, the unreadable names or
     /// a note's links may have changed (`false`: nothing was read anew or left).
     pub fn scan(&mut self, folder: &Path, now: SystemTime) -> bool {
-        if self.folder.as_deref() != Some(folder) {
+        // The one way an owner comes to follow a folder: afresh, and the list changed.
+        let fresh = self.folder.as_deref() != Some(folder);
+        if fresh {
             *self = Self {
                 folder: Some(folder.to_owned()),
                 ..Self::default()
             };
         }
         self.now = Some(now);
-        let mut changed = false;
-        let mut seen = HashSet::new();
+        self.scans += 1;
+        let scan = self.scans;
+        let mut changed = fresh;
+        let mut listed = 0;
         for path in note_paths(folder) {
             let Ok(meta) = fs::metadata(&path) else {
                 continue;
             };
             let stamp = Stamp::of(&meta);
-            seen.insert(path.clone());
-            if self
-                .files
-                .get(&path)
-                .is_some_and(|kept| kept.stamp == stamp && kept.settled)
-            {
-                continue;
+            listed += 1;
+            if let Some(kept) = self.files.get_mut(&path) {
+                kept.seen = scan;
+                if kept.stamp == stamp && kept.settled {
+                    continue;
+                }
             }
-            let before = self.files.remove(&path).map(|kept| kept.found);
-            let found = found_in(&path, before.as_ref());
-            changed |= before.as_ref() != Some(&found);
-            let settled = stamp.settled(now);
-            self.files.insert(
-                path,
-                Kept {
-                    stamp,
-                    settled,
-                    found,
-                },
-            );
+            changed |= self.take(path, stamp, now);
         }
-        let count = self.files.len();
-        self.files.retain(|path, _| seen.contains(path));
-        changed |= self.files.len() != count;
+        // A file left only when fewer were listed than are kept.
+        if listed != self.files.len() {
+            self.files.retain(|_, kept| kept.seen == scan);
+            changed = true;
+        }
         changed |= self.follow_known(folder, now);
         if changed {
             self.list(folder);
+        }
+        changed
+    }
+
+    /// Read the file at `path` (stamp `stamp`) now and keep what it holds. Whether that differs
+    /// from its last read.
+    fn take(&mut self, path: PathBuf, stamp: Stamp, now: SystemTime) -> bool {
+        let before = self.files.remove(&path).map(|kept| kept.found);
+        // A note's last read is kept only for the file that was its row: a second copy that
+        // breaks must not bring back its older words when the row's file goes.
+        let last = match &before {
+            Some(Found::Note { note, .. }) if self.rows.get(&note.id) == Some(&path) => {
+                Some(Note {
+                    also: Vec::new(),
+                    ..note.clone()
+                })
+            }
+            Some(Found::Unread { last, .. } | Found::Unopened { last }) => last.clone(),
+            _ => None,
+        };
+        let found = found_in(&path, last);
+        let changed = before.as_ref() != Some(&found);
+        // A file that did not open is tried again at every scan.
+        let settled = stamp.settled(now) && !matches!(found, Found::Unopened { .. });
+        self.files.insert(
+            path,
+            Kept {
+                stamp,
+                settled,
+                found,
+                seen: self.scans,
+            },
+        );
+        changed
+    }
+
+    /// Read one listed file again at `now`, after Splat wrote it, so its row and links follow
+    /// the write before the next scan. Whether the list or a note's links may have changed.
+    pub fn read_again(&mut self, path: &Path, now: SystemTime) -> bool {
+        let Some(folder) = self.folder.clone() else {
+            return false;
+        };
+        let Ok(meta) = fs::metadata(path) else {
+            return false;
+        };
+        let stamp = Stamp::of(&meta);
+        if self
+            .files
+            .get(path)
+            .is_none_or(|kept| kept.stamp == stamp && kept.settled)
+        {
+            return false;
+        }
+        let changed = self.take(path.to_owned(), stamp, now);
+        if changed {
+            self.list(&folder);
         }
         changed
     }
@@ -204,6 +270,7 @@ impl SessionFolder {
         for (path, file) in &self.files {
             match &file.found {
                 Found::Note { note, .. } => notes.push(note.clone()),
+                Found::Unopened { last } => kept.extend(last.clone()),
                 Found::Unread { named, last, .. } => {
                     kept.extend(last.clone());
                     // Only the folder's own files are named, as the folder's notice says.
@@ -221,8 +288,14 @@ impl SessionFolder {
         let ids: HashSet<Uuid> = notes.iter().map(|note| note.id).collect();
         notes.extend(kept.into_iter().filter(|note| !ids.contains(&note.id)));
         self.notes = order_notes(folder, notes, &self.known.paths);
+        self.rows = self
+            .notes
+            .iter()
+            .map(|note| (note.id, note.path.clone()))
+            .collect();
         unreadable.sort();
         self.unreadable = unreadable;
+        self.remember_due = true;
     }
 
     /// The session notes, in the list's order (`order_notes`).
@@ -235,24 +308,35 @@ impl SessionFolder {
         &self.unreadable
     }
 
-    /// The ids each listed note's words link to, as its file was last read as text.
-    pub fn mentions(&self) -> BTreeMap<Uuid, Vec<String>> {
-        self.notes
-            .iter()
-            .filter_map(|note| match &self.files.get(&note.path)?.found {
-                Found::Note { mentions, .. } => Some((note.id, mentions.clone())),
-                Found::Unread { mentions, .. } => Some((note.id, mentions.clone()?)),
-                Found::Other => None,
-            })
-            .collect()
+    /// The ids the listed note `id`'s words link to, as its file was last read as text.
+    pub fn mentions_of(&self, id: Uuid) -> &[String] {
+        let found = self
+            .rows
+            .get(&id)
+            .and_then(|path| self.files.get(path))
+            .map(|kept| &kept.found);
+        match found {
+            Some(
+                Found::Note { mentions, .. }
+                | Found::Unread {
+                    mentions: Some(mentions),
+                    ..
+                },
+            ) => mentions,
+            _ => &[],
+        }
     }
 
     /// Keep each listed note's path in the note paths file, so its plainest name stays known.
-    /// It writes only when a path is new, and then keeps what it wrote.
+    /// It runs only after the list changed, writes only when a path is new, and then keeps what
+    /// it wrote.
     pub fn remember(&mut self) -> Result<(), String> {
         let Some(folder) = self.folder.clone() else {
             return Ok(());
         };
+        if !self.remember_due {
+            return Ok(());
+        }
         let mut paths = self.known.paths.clone();
         for note in &self.notes {
             let relative = note
@@ -262,6 +346,7 @@ impl SessionFolder {
             paths.insert(note.id, relative.into());
         }
         if paths == self.known.paths {
+            self.remember_due = false;
             return Ok(());
         }
         let text = serde_json::to_string_pretty(&paths).map_err(|error| error.to_string())?;
@@ -277,39 +362,32 @@ impl SessionFolder {
                 .is_some_and(|(stamp, now)| stamp.settled(now)),
             paths,
         };
+        self.remember_due = false;
         Ok(())
     }
 }
 
-/// What the file at `path` holds now. A note that was listed (`before`) and cannot be read now
-/// keeps its last read.
-fn found_in(path: &Path, before: Option<&Found>) -> Found {
-    let last = match before {
-        Some(Found::Note { note, .. }) => Some(Note {
-            also: Vec::new(),
-            ..note.clone()
-        }),
-        Some(Found::Unread { last, .. }) => last.clone(),
-        _ => None,
+/// What the file at `path` holds now. A file that cannot be read now keeps `last`, the note it
+/// was the row of. Links are found only in a session's words.
+fn found_in(path: &Path, last: Option<Note>) -> Found {
+    let Ok(bytes) = read(path) else {
+        return Found::Unopened { last };
     };
-    let Some(text) = read(path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-    else {
+    let Ok(text) = String::from_utf8(bytes) else {
         return Found::Unread {
             named: false,
             mentions: None,
             last,
         };
     };
-    let mentions = crate::timeline::referenced_ids(&text);
     if let Some(note) = parse_note(path, &text) {
+        let mentions = crate::timeline::referenced_ids(&text);
         return Found::Note { note, mentions };
     }
     if unreadable_note(path, &text) {
         return Found::Unread {
             named: true,
-            mentions: Some(mentions),
+            mentions: Some(crate::timeline::referenced_ids(&text)),
             last,
         };
     }

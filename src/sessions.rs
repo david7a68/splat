@@ -3693,11 +3693,73 @@ mod tests {
         let mut folder = folder_read::SessionFolder::default();
         folder.scan(dir.path(), std::time::SystemTime::now());
         assert_eq!(folder.unreadable(), ["Broken.md"]);
+
+        // Two copies of one note; the plainer name is its row. The other copy breaks, and then
+        // the row's file goes: the broken copy keeps no last read, so the older words do not
+        // come back.
+        let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let twin = Uuid::from_u128(77);
+        let text = |title: &str| {
+            format!(
+                "---\nsession_id: {twin}\nsession_number: 4\nsession_title: {title}\n\
+                 session_date: 2026-11-01\n---\n\nWords.\n"
+            )
+        };
+        let row = dir.path().join("Twin.md");
+        let copy = dir.path().join("Twin (copy).md");
+        fs::write(&row, text("Ford")).unwrap();
+        fs::write(&copy, text("Old ford")).unwrap();
+        folder.scan(dir.path(), later());
+        let listed = |folder: &folder_read::SessionFolder| -> Vec<String> {
+            folder
+                .notes()
+                .iter()
+                .filter(|note| note.id == twin)
+                .map(|note| note.title.clone())
+                .collect()
+        };
+        assert_eq!(listed(&folder), ["Ford"], "the plainer name is the row");
+        fs::write(&copy, "---\nsession_id: [\n---\nWords").unwrap();
+        folder.scan(dir.path(), later());
+        fs::remove_file(&row).unwrap();
+        folder.scan(dir.path(), later());
+        assert_eq!(
+            listed(&folder),
+            Vec::<String>::new(),
+            "a broken copy that was not the row keeps no last read"
+        );
+
+        // A note the system does not let Splat open keeps its row, and every scan tries it
+        // again until it reads.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shut = dir.path().join("Shut.md");
+            fs::write(&shut, text("Shut")).unwrap();
+            folder.scan(dir.path(), later());
+            fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+            // A user who may read any file (root) cannot be shut out: nothing to prove then.
+            if fs::read(&shut).is_err() {
+                let mut reads = Vec::new();
+                for open in [false, false, true, false] {
+                    // The file opens once, before the third scan.
+                    if open {
+                        fs::set_permissions(&shut, fs::Permissions::from_mode(0o644)).unwrap();
+                    }
+                    let before = folder_read::file_reads();
+                    folder.scan(dir.path(), later());
+                    reads.push(folder_read::file_reads() - before);
+                    assert_eq!(listed(&folder), ["Shut"], "the note keeps its row");
+                }
+                assert_eq!(reads, [1, 1, 1, 0], "shut, shut again, open, settled");
+            }
+        }
     }
 
     /// Issue 1057: a scan reads only the files whose stamp changed. The same counts at 150 and
     /// at 1,500 notes: a quiet scan reads none, one changed note one, one new note one, a removed
-    /// note none, and Splat's own save of a note one, with its words in the list.
+    /// note none, and Splat's own save of a note one, with its words in the list. A file is read
+    /// again at each scan inside its tick, and once after it; then it is settled.
     #[test]
     fn a_scan_reads_only_the_files_that_changed() {
         fn note_text(id: Uuid, number: usize, title: &str) -> String {
@@ -3720,11 +3782,12 @@ mod tests {
             let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
             let mut folder = folder_read::SessionFolder::default();
             let mut reads = Vec::new();
-            let mut scan = |folder: &mut folder_read::SessionFolder| {
+            let mut scan_at = |folder: &mut folder_read::SessionFolder, now| {
                 let before = folder_read::file_reads();
-                folder.scan(dir.path(), later());
+                folder.scan(dir.path(), now);
                 reads.push(folder_read::file_reads() - before);
             };
+            let mut scan = |folder: &mut folder_read::SessionFolder| scan_at(folder, later());
             scan(&mut folder);
             assert_eq!(
                 folder.notes().len(),
@@ -3769,13 +3832,26 @@ mod tests {
                 "Ford by the mill",
                 "Splat's own save is in the list"
             );
+            // The tick: a file read less than a tick after its last change is read again, so a
+            // change in that tick with the same stamp is never kept as the older read.
+            fs::write(
+                dir.path().join("Session tick.md"),
+                note_text(Uuid::new_v4(), size + 1, "Ford"),
+            )
+            .unwrap();
+            let now = std::time::SystemTime::now();
+            scan_at(&mut folder, now);
+            scan_at(&mut folder, now);
+            scan_at(&mut folder, later());
+            scan_at(&mut folder, later());
             reads
         };
         let small = counts(150);
         assert_eq!(
             small,
-            [150, 0, 1, 1, 0, 1],
-            "first, quiet, changed, new, removed, saved"
+            [150, 0, 1, 1, 0, 1, 1, 1, 1, 0],
+            "first, quiet, changed, new, removed, saved; \
+             a new note, inside its tick, after the tick, settled"
         );
         assert_eq!(
             counts(1_500)[1..],
