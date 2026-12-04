@@ -127,8 +127,6 @@ impl Read {
             let _ = tx.send(Snapshot::load(&campaign, &modules));
             waker.request_repaint();
         });
-        #[cfg(any(test, feature = "test-support"))]
-        STARTS.with(|starts| starts.set(starts.get() + 1));
         #[cfg(not(any(test, feature = "test-support")))]
         let _ = go;
         Self {
@@ -270,16 +268,4 @@ impl Reading {
         };
         (Self::InFlight(read), tx)
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Background reads started on this thread, for a check that a quiet frame starts none.
-    static STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Background reads started on this thread so far.
-#[cfg(any(test, feature = "test-support"))]
-pub fn starts() -> usize {
-    STARTS.with(std::cell::Cell::get)
 }

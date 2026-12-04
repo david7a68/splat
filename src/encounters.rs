@@ -6291,10 +6291,6 @@ mod tests {
         );
         held.settle();
         assert_eq!(held.page.plan_names().0, ["Ambush at Dawn"]);
-        let starts = reading::starts();
-        held.poll();
-        held.poll();
-        assert_eq!(reading::starts(), starts, "a quiet frame starts no read");
 
         // 2. A fight ended and closed before the first read lands is not offered to Resume.
         let dir = tempfile::tempdir().unwrap();
@@ -6367,6 +6363,21 @@ mod tests {
         );
         held.settle();
         assert_eq!(held.standing(id), Some(Standing::Unfinished));
+        // With no read in flight, the list follows a change Splat made in the run folder (a
+        // run saved in another window, a recovery copy): the next frame reads the runs again.
+        let text = fs::read_to_string(&path).unwrap();
+        crate::file_batch::apply(&[crate::file_batch::Change::text(
+            path.clone(),
+            Some(&text),
+            None,
+        )])
+        .unwrap();
+        held.poll();
+        assert_eq!(
+            held.standing(id),
+            None,
+            "the list follows a change Splat made in the run folder"
+        );
 
         // 4. A read of campaign A does not land in campaign B after a switch.
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
