@@ -1,5 +1,9 @@
 //! The entry views' screenshots and interaction tests, drawn in place of the page at the Library
 //! reader's width, with the app's content index for links when the fixture has one.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use super::{EntryView, Source, index_links, title_with_art};
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;

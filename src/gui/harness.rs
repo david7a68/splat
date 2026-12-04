@@ -262,7 +262,7 @@ impl Shell {
                 screen.revision(),
             )
         });
-        std::fs::write(&path, bytes).expect("the DM screen file");
+        splat_campaign::file_batch::outside::write(&path, bytes).expect("the DM screen file");
         // No settle here: a frame drawn now would read the file before the poll does.
         let root = self.root.clone();
         let (asked, waker) = self
@@ -294,7 +294,7 @@ impl Shell {
     /// (`only_the_harness_writes_the_dm_screen_file`).
     pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
         let path = root.app.screen.path().expect("a campaign is open");
-        std::fs::write(&path, bytes).expect("the DM screen file");
+        splat_campaign::file_batch::outside::write(&path, bytes).expect("the DM screen file");
     }
 
     /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read
@@ -349,7 +349,8 @@ impl Shell {
             !self.read(&took),
             "the app does not hold the new bytes of {name} before they are written"
         );
-        std::fs::write(folder.join(name), bytes).expect("the file in the campaign");
+        splat_campaign::file_batch::outside::write(folder.join(name), bytes)
+            .expect("the file in the campaign");
         check(self);
         // The check of the files, then the loads it starts (Lookup's, then the content that
         // follows it, as Encounters): each a background thread.

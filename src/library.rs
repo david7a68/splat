@@ -1013,10 +1013,6 @@ impl Library {
     /// The copy of a campaign entry that the package entry `note` links to (`source`) into the
     /// package, and the link moved to the copy: one result per copy, with Undo, the newest kept
     /// result. The package's folder, which changed; `None` when `note` is not a package's.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a Library note, not a world note"
-    )]
     fn copy_dependency(
         kept: &mut LibraryKept,
         note: &Note,
@@ -1050,7 +1046,12 @@ impl Library {
         let copied = plan.save()?;
         let after =
             crate::content_workspace::redirect_reference(&note.text, &source.entry, copied.id)?;
-        if let Err(error) = write_note(&package.path, &note.path, Some(&note.text), &after) {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a Library note, not a world note"
+        )]
+        let written = write_note(&package.path, &note.path, Some(&note.text), &after);
+        if let Err(error) = written {
             // The copy goes only while it holds the words the plan wrote.
             use splat_campaign::file_batch::{Refusal, Written, write};
             let copy = package.path.join(&plan.relative);
@@ -1075,10 +1076,6 @@ impl Library {
         Ok(Some(package.path.clone()))
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a Library note, not a world note"
-    )]
     fn give_new_identity(&mut self) -> Result<(), String> {
         let index = self.selected.ok_or("Open the copy first.")?;
         let note = &self.loaded.as_ref().unwrap().notes[index];
@@ -1091,6 +1088,10 @@ impl Library {
         let before = note.text.to_string();
         let id = crate::hermetic::new_uuid();
         let after = crate::content_workspace::new_note_identity(&before, &note.path, id)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a Library note, not a world note"
+        )]
         let updated = write_note(&root, &note.path, Some(&before), &after)?;
         self.kept.set_identity(IdentityUndo {
             root: root.clone(),
@@ -1111,12 +1112,12 @@ impl Library {
         Ok(())
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a Library note, not a world note"
-    )]
     fn undo_new_identity(&mut self) -> Result<(), String> {
         let undo = self.kept.identity().ok_or("Nothing to undo.")?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a Library note, not a world note"
+        )]
         write_note(&undo.root, &undo.path, Some(&undo.after), &undo.before)?;
         self.stale = true;
         self.content_changed = Some(undo.root.clone());
@@ -2017,10 +2018,6 @@ impl Library {
         self.error = None;
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a Library note, not a world note"
-    )]
     fn save_selected(&mut self, file_gone: bool) {
         let Some(i) = self.selected else {
             return;
@@ -2158,7 +2155,12 @@ impl Library {
             Some(error) => Err(error.clone()),
             None => {
                 let baseline = (!file_gone).then_some(note.text.as_str());
-                write_note(&root, &note.path, baseline, &self.draft)
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "a Library note, not a world note"
+                )]
+                let written = write_note(&root, &note.path, baseline, &self.draft);
+                written
             }
         };
         match result {
@@ -2324,6 +2326,10 @@ pub use workflow_tests::{
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     use crate::content_workspace::Catalogue;
 

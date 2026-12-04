@@ -1,5 +1,9 @@
 //! Screenshots and interaction tests of the Session page. Captures pair with the references
 //! by name (`<scenario>__<step>__<w>x<h>`).
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
@@ -741,17 +745,17 @@ fn session_recording_states() {
         );
         cx.notify();
     });
-    let path = shell.update(|root, _, _| {
-        let app = &mut root.app;
-        app.sessions
-            .gv_recording_rows(&app.processing, &app.timeline)
-            .first()
-            .map(|row| row.path.display().to_string())
-    });
-    shell.click(&format!(
-        "id:recording-menu-button-{}",
-        path.expect("a recording")
-    ));
+    let path = shell
+        .update(|root, _, _| {
+            let app = &mut root.app;
+            app.sessions
+                .gv_recording_rows(&app.processing, &app.timeline)
+                .first()
+                .map(|row| row.path.display().to_string())
+        })
+        .expect("a recording");
+    let menu = format!("id:recording-menu-button-{path}");
+    shell.click(&menu);
     shell.click("Delete…");
     // Behind the dialog, the warned result keeps its texts and its marked events, one of them on
     // the timeline, and the stop's result is gone.
@@ -783,6 +787,44 @@ fn session_recording_states() {
     shell.click("Keep the recording");
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_none()));
     assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    // Process again replaces only what its dialog showed: a summary that a sync changes while
+    // the dialog is open stays.
+    shell.click(&menu);
+    shell.click("Process again…");
+    let summary = std::path::Path::new(&path).with_extension("summary.md");
+    std::fs::write(&summary, "The synced summary.").expect("the synced summary");
+    shell.click("Replace the results");
+    assert_eq!(
+        std::fs::read_to_string(&summary).ok().as_deref(),
+        Some("The synced summary."),
+        "a sync while the Process again dialog is open stays"
+    );
+    // Delete removes the files as the dialog saw them: a summary that a sync changes after the
+    // DM chose Delete stays, and the result names it.
+    shell.click(&menu);
+    shell.click("Delete…");
+    assert!(summary.exists(), "the recording has a summary");
+    std::fs::write(&summary, "The summary synced again.").expect("the synced summary");
+    shell.click("Delete recording");
+    let name = summary.file_name().unwrap().to_string_lossy();
+    let kept = format!(
+        "Recording deleted. {name} changed on disk after you chose Delete, so Splat kept it."
+    );
+    assert!(
+        shell.texts().iter().any(|(text, _)| *text == kept),
+        "the result names the kept summary: {:?}",
+        shell.texts()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&summary).ok().as_deref(),
+        Some("The summary synced again."),
+        "the synced summary stays"
+    );
+    assert!(!std::path::Path::new(&path).exists(), "the audio is gone");
+    capture(
+        &mut shell,
+        "session-recording__36-recording-delete-kept__1200x800",
+    );
 }
 
 #[test]
@@ -918,6 +960,15 @@ fn recording_banner_priority() {
         shell.click(&tab);
     };
     record(&mut shell);
+    let failed = shell
+        .update(|root, _, _| {
+            let app = &mut root.app;
+            app.sessions
+                .gv_recording_rows(&app.processing, &app.timeline)
+                .first()
+                .map(|row| row.path.clone())
+        })
+        .expect("the failed recording");
     shell.update(|root, _, cx| {
         root.app
             .sessions
@@ -946,6 +997,17 @@ fn recording_banner_priority() {
     capture(
         &mut shell,
         "recording-banner-priority__01-failed-elsewhere-with-unprocessed-row__1200x800",
+    );
+    // Continue processing makes only the results that are not there: a summary the DM wrote
+    // while the banner waited stays byte for byte.
+    let summary = failed.with_extension("summary.md");
+    let own = "---\nsummary_model: \"test\"\n---\n\nThe DM’s own recap.\r\n";
+    std::fs::write(&summary, own).expect("the DM’s summary");
+    shell.click("Continue processing");
+    assert_eq!(
+        std::fs::read_to_string(&summary).ok().as_deref(),
+        Some(own),
+        "Continue processing keeps the DM’s summary byte for byte"
     );
 }
 
@@ -1967,6 +2029,73 @@ fn template_delete_and_undo() {
         file().contains("Rest days. Market day."),
         "Ctrl+S right after the last letters saved them: {:?}",
         file()
+    );
+
+    // The delete is bound to the template's last read bytes. A sync lands just before the DM's
+    // Delete, with no check of the files between (one update, no frame): Delete keeps the
+    // synced words and says so.
+    let synced = "# Downtime\r\n\nSynced words.\n";
+    let target = path.clone();
+    shell.update(move |root, _, _| {
+        std::fs::write(&target, synced).expect("the synced template");
+        root.app.sessions.gv_delete_template();
+    });
+    shell.settle();
+    assert_eq!(
+        std::fs::read_to_string(&path).ok().as_deref(),
+        Some(synced),
+        "the synced words stay"
+    );
+    assert!(names(&mut shell).contains(&"Downtime".to_owned()));
+    let refused = "Not deleted. “Downtime” changed on disk. Look at it again, then delete it.";
+    assert!(
+        shell.texts().iter().any(|(text, _)| text == refused),
+        "the refusal names the template: {:?}",
+        shell.texts()
+    );
+    // Once the page has read the file again, Delete removes it, and Undo puts back exactly the
+    // bytes it removed.
+    shell.update(|root, _, _| root.app.check_files());
+    shell.settle();
+    shell.click("id:template-more-button");
+    shell.click("Delete");
+    assert!(!path.exists());
+    shell.click("Undo delete Downtime");
+    assert_eq!(file(), synced, "Undo puts back the exact bytes");
+    // Undo refuses when a file is at the template's path, and that file keeps its words.
+    shell.click("id:template-more-button");
+    shell.click("Delete");
+    std::fs::write(&path, "Another computer’s template.").expect("a new file");
+    shell.click("Undo delete Downtime");
+    assert_eq!(file(), "Another computer’s template.");
+
+    // A template whose name was made by hand (two spaces, which a new template's name folds)
+    // comes back at its own path with its own bytes. Its Undo is its own: an edit of another
+    // template keeps it.
+    let hand = path.with_file_name("Town  notes.md");
+    let words = "# Town  notes\r\n\nMarket stalls.\n";
+    std::fs::write(&hand, words).expect("a template made by hand");
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    shell.click("id:template-row-Town  notes");
+    shell.click("id:template-more-button");
+    shell.click("Delete");
+    assert!(!hand.exists());
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    shell.click("id:template-row-Downtime");
+    shell.click("Template text");
+    shell.press("ctrl-end");
+    shell.type_text(" Edited.");
+    assert!(
+        shell.bounds("Undo delete Town  notes").is_some(),
+        "an edit of another template keeps this template’s Undo"
+    );
+    shell.click("Undo delete Town  notes");
+    assert_eq!(
+        std::fs::read_to_string(&hand).ok().as_deref(),
+        Some(words),
+        "Undo puts the template back at its own path, byte for byte"
     );
 }
 

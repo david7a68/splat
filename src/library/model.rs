@@ -1472,10 +1472,6 @@ impl Library {
     }
 
     /// The copy's Undo (`DependencyUndo`): the link goes back and the copy goes.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a Library note, not a world note"
-    )]
     fn undo_dependency(&mut self, at: usize) -> Result<(), String> {
         let Some(DependencyUndo {
             root,
@@ -1497,6 +1493,10 @@ impl Library {
                 "The copy changed on disk. Keep it, and change the link in Markdown.".into(),
             );
         }
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a Library note, not a world note"
+        )]
         write_note(root, path, Some(after), before)?;
         // The one conditional write: the copy goes only while it holds the text it was given.
         use splat_campaign::file_batch::{Refusal, Written, write};
@@ -1513,7 +1513,12 @@ impl Library {
                     outcome => outcome.words(&copied).unwrap_or_default(),
                 };
                 // The link goes back to the copy; if it cannot, the DM is told.
-                if let Err(error) = write_note(root, path, Some(before), after) {
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "a Library note, not a world note"
+                )]
+                let written = write_note(root, path, Some(before), after);
+                if let Err(error) = written {
                     words.push(' ');
                     words.push_str(&error);
                 }
@@ -2896,10 +2901,6 @@ impl Library {
     }
 
     /// Create entry (`new_entry`'s create).
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a Library note, not a world note"
-    )]
     pub fn create_entry(&mut self, campaigns: &Campaigns) {
         if self.dirty() || self.new_name.trim().is_empty() || self.loaded.is_none() {
             return;
@@ -2920,7 +2921,12 @@ impl Library {
         let owner = places[place].clone();
         let root = owner.root().expect("a writable owner").to_path_buf();
         let left = self.here();
-        match write_note(&root, &path, None, &text) {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a Library note, not a world note"
+        )]
+        let result = write_note(&root, &path, None, &text);
+        match result {
             Ok(entry) => {
                 let used = self.choose_new_entry(&owner, entry.id, campaigns);
                 let l = self.loaded.as_mut().unwrap();

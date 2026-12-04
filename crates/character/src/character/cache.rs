@@ -33,6 +33,10 @@ impl Cache {
             .directory(campaign, remote)?
             .join(format!("{character}.json")))
     }
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the character cache is in the user cache folder, outside every campaign"
+    )]
     pub fn save(&self, campaign: Uuid, record: &EntitySnapshot) -> Result<PathBuf, String> {
         record.validate()?;
         let path = self.path(
@@ -62,6 +66,10 @@ impl Cache {
             .map_err(|_| "Could not replace the character cache.")?;
         Ok(path)
     }
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the character cache is in the user cache folder, outside every campaign"
+    )]
     pub fn save_roster(&self, campaign: Uuid, remote: &str, ids: &[String]) -> Result<(), String> {
         for id in ids {
             valid_id(id)?;
@@ -110,6 +118,10 @@ impl Cache {
             })
     }
     /// Keep a downloaded portrait as a square PNG, in place of the character's older portrait.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the character cache is in the user cache folder, outside every campaign"
+    )]
     pub fn save_portrait(
         &self,
         campaign: Uuid,

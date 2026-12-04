@@ -87,6 +87,10 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::super::tests::tree;
     use super::*;
 

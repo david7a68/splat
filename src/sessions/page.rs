@@ -26,6 +26,7 @@ use crate::{
     recording::{Health, Recorder},
     timeline::{self, Book, EventDisplay, page::SessionLink},
 };
+use splat_campaign::file_batch::owned::{self, Owned};
 use std::{
     collections::BTreeMap,
     fs,
@@ -714,7 +715,8 @@ pub struct Sessions {
     new_template: Option<String>,
     template_error: Option<String>,
     /// A deleted template's words, for its `Undo delete`.
-    deleted_templates: design::Results<kept::Page, kept::DeletedTemplate>,
+    /// Each deleted template's result and Undo, by its file.
+    deleted_templates: design::Results<kept::Template, kept::DeletedTemplate>,
     /// The words a draft's warning dropped, as their result (`Undo reload`, `Undo discard`).
     dropped: design::Results<kept::DraftFile, kept::Dropped>,
     recordings: Vec<Recording>,
@@ -747,8 +749,11 @@ pub struct Sessions {
     notice_context: Option<(Option<Uuid>, View)>,
     job: Option<(Job, Uuid)>,
     reading: Option<Reading>,
-    confirm_delete: Option<PathBuf>,
-    confirm_again: Option<PathBuf>,
+    /// The recording the delete dialog asks about, with its files as they were at the ask.
+    confirm_delete: Option<crate::sessions::RecordingShown>,
+    /// The recording the Process again dialog asks about, with its results as the dialog showed
+    /// them: the only source of what a job may replace.
+    confirm_again: Option<processing::Replace>,
     pub notes_open: bool,
     focus_notes: bool,
     /// Back to the note, with its caret where it was.
@@ -1963,10 +1968,11 @@ impl Sessions {
                 )),
                 _ => None,
             };
+            let state = Owned::RecordingState { recording: path };
             if let Some(words) = words {
-                super::replace_file(&path.with_extension("state.txt"), &words).ok();
+                owned::write(state, words.as_bytes()).ok();
             } else {
-                fs::remove_file(path.with_extension("state.txt")).ok();
+                owned::remove(state).ok();
             }
         }
         let label = self
@@ -3239,14 +3245,18 @@ impl Sessions {
         };
         let path = live.recorder.stop();
         if let Some(words) = stopped {
-            super::replace_file(&path.with_extension("state.txt"), &words).ok();
+            owned::write(Owned::RecordingState { recording: &path }, words.as_bytes()).ok();
         }
-        let has_audio =
-            crate::recording::Layout::read(&path).is_ok_and(|layout| layout.data_length > 0);
-        if !has_audio {
-            // An empty file is not a recording, and it must not look like one.
-            fs::remove_file(&path).ok();
-        }
+        // An empty file is not a recording, and it must not look like one. It goes only while
+        // it holds the bytes this check read (`recording::Empty`): audio that a sync puts at
+        // the path after the check stays.
+        let audio = |path: &Path| {
+            crate::recording::Layout::read(path).is_ok_and(|layout| layout.data_length > 0)
+        };
+        let has_audio = match crate::recording::Empty::check(&path) {
+            Some(empty) => !empty.remove() && audio(&path),
+            None => audio(&path),
+        };
         if tell && has_audio {
             self.saved_at = Some((
                 self.campaign.as_ref().map(|campaign| campaign.id),
@@ -3312,12 +3322,15 @@ impl Sessions {
         recording: &Path,
         settings: &ProcessingSettings,
         book: &Book,
+        replace: Option<processing::Replace>,
     ) {
         if let Some(session) = self.selected {
-            self.process_recording(ctx, recording, settings, book, session);
+            self.process_recording(ctx, recording, settings, book, session, replace);
         }
     }
 
+    /// Starts processing `recording`. `replace`: the results the DM agreed to replace in the
+    /// Process again dialog; without it the job makes only the results that are not there.
     fn process_recording(
         &mut self,
         ctx: &StateContext,
@@ -3325,6 +3338,7 @@ impl Sessions {
         settings: &ProcessingSettings,
         book: &Book,
         session: Uuid,
+        replace: Option<processing::Replace>,
     ) {
         if !recording.exists() {
             self.say(
@@ -3365,7 +3379,7 @@ impl Sessions {
         );
         let (speech_key, llm_key) = settings.held_keys();
         self.end_notice();
-        fs::remove_file(recording.with_extension("state.txt")).ok();
+        owned::remove(Owned::RecordingState { recording }).ok();
         self.processed_session = None;
         self.processed_recording = None;
         self.job_done = false;
@@ -3385,6 +3399,7 @@ impl Sessions {
                 speech_key,
                 llm_key,
                 codex_program: "codex".into(),
+                replace,
             },
             |request| {
                 // A key goes only to the service it was saved for.
@@ -3496,7 +3511,7 @@ impl Sessions {
             );
         }
         if template {
-            if let Some(shown) = self.deleted_templates.get(&self.page()) {
+            for shown in self.deleted_templates.newest_first(&self.page().root) {
                 messages.kept(shown.outcome(frame, |deleted| {
                     Said::new(crate::sentence!("Deleted “{}”.", deleted.name))
                         .undo(
@@ -4552,7 +4567,7 @@ impl Sessions {
     /// The template list's footer, with the list alone on screen: the delete result.
     fn list_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
         let mut messages = Messages::new();
-        if let Some(shown) = self.deleted_templates.get(&self.page()) {
+        for shown in self.deleted_templates.newest_first(&self.page().root) {
             messages.kept(shown.outcome(frame, |deleted| {
                 Said::new(crate::sentence!("Deleted “{}”.", deleted.name))
                     .undo(
@@ -4565,15 +4580,13 @@ impl Sessions {
         messages
     }
 
-    /// `Undo delete`: the deleted template's file comes back with the words it had.
+    /// `Undo delete`: the deleted template's file comes back at its own path with the exact
+    /// words it had. A file there now keeps its words, and the Undo says why.
     fn undo_delete_template(&mut self, ticket: design::results::Ticket) {
-        let Some(folder) = self.folder.clone() else {
-            return;
-        };
         // It leaves the store only when the file is written again; else it stays, with its
         // Undo, beside the reason.
         match self.deleted_templates.undo_by(ticket, |deleted| {
-            create_template(&folder, &deleted.name, &deleted.body)
+            super::restore_template(&deleted.template.path, &deleted.name, &deleted.body)
         }) {
             Ok((deleted, _)) => {
                 self.refresh();
@@ -4621,28 +4634,60 @@ impl Sessions {
     }
 
     /// `Delete` (or `Go back to built-in`) of a campaign template, with `Undo delete` (both UIs).
+    /// The file goes only while it holds the template's last read bytes (its draft's baseline,
+    /// else the list's read), and its Undo puts back exactly those bytes. Words the draft has
+    /// not saved are saved first; a draft that cannot save stops the delete.
     fn delete_template(&mut self, index: usize) {
         let Some(path) = self.templates[index].path.clone() else {
             return;
         };
         let name = self.templates[index].name.clone();
-        match super::remove_file(&path) {
-            Ok(()) => {
-                let body = self.template_draft.take().map_or_else(
-                    || self.templates[index].body.as_str().to_owned(),
-                    |draft| draft.into_words(),
-                );
+        if let Some(draft) = &mut self.template_draft {
+            draft.save();
+            if draft.unsaved() {
+                self.template_error = Some(format!(
+                    "Not deleted. “{name}” has words that are not saved. Save them first."
+                ));
+                return;
+            }
+        }
+        let read = self.template_draft.as_ref().map_or_else(
+            || Some(self.templates[index].body.as_str().to_owned()),
+            |draft| draft.file_text().map(str::to_owned),
+        );
+        let Some(read) = read else {
+            return;
+        };
+        if let Some(error) = super::failing_remove(&path) {
+            self.template_error = Some(super::not_deleted(&path, &error));
+            return;
+        }
+        use splat_campaign::file_batch::{Refusal, Written};
+        match splat_campaign::file_batch::write(&path, Some(read.as_bytes()), None) {
+            Written::Done(()) | Written::Unsynced((), _) => {
+                self.template_draft = None;
                 self.deleted_templates.record(kept::DeletedTemplate {
-                    page: kept::Page {
-                        root: self.folder.clone().unwrap_or_default(),
+                    template: kept::Template {
+                        root: self.page().root,
+                        path,
                     },
                     name,
-                    body,
+                    body: read,
                 });
                 self.template = None;
                 self.refresh();
             }
-            Err(error) => self.template_error = Some(super::not_deleted(&path, &error)),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                self.template_error = Some(format!(
+                    "Not deleted. “{name}” changed on disk. Look at it again, then delete it."
+                ));
+            }
+            Written::Refused(Refusal::Io(error) | Refusal::Unreadable(error)) => {
+                self.template_error = Some(super::not_deleted(&path, &error));
+            }
+            outcome @ Written::NotRestored { .. } => {
+                self.template_error = outcome.words(&path);
+            }
         }
     }
 
@@ -4896,7 +4941,7 @@ impl Sessions {
         let session = self.selected.expect("an open session");
         let path = self.recordings[0].path.clone();
         if let processing::Progress::Transcribing { part, of } = &progress {
-            fs::write(
+            splat_campaign::file_batch::outside::write(
                 processing::transcript_path(&path),
                 format!(
                     "---\ntranscript_parts_done: {part}\ntranscript_parts: {of}\n---\n\nThe party held the bridge.\n"
@@ -4906,7 +4951,7 @@ impl Sessions {
             self.refresh_recordings();
         }
         if matches!(progress, processing::Progress::Asking { .. }) {
-            fs::write(
+            splat_campaign::file_batch::outside::write(
                 processing::transcript_path(&path),
                 "---\ntranscript_parts_done: 1\ntranscript_parts: 1\n---\n\nThe party held the bridge.\n",
             )
@@ -4920,7 +4965,8 @@ impl Sessions {
     pub fn simulate_job_end_warned(&mut self, words: &str) {
         let (job, session) = self.job.as_ref().expect("a job");
         let session = *session;
-        fs::write(processing::warning_path(&job.recording), words).expect("the warning");
+        splat_campaign::file_batch::outside::write(processing::warning_path(&job.recording), words)
+            .expect("the warning");
         self.finish_job(Ok(Some(words.to_owned())), session);
     }
 
@@ -4955,7 +5001,11 @@ impl Sessions {
     pub fn simulate_disk_change(&mut self) {
         let draft = self.draft.as_ref().expect("an open note");
         let text = fs::read_to_string(&draft.path).expect("the note");
-        fs::write(&draft.path, format!("{text}\nWritten in Obsidian.\n")).expect("the note");
+        splat_campaign::file_batch::outside::write(
+            &draft.path,
+            format!("{text}\nWritten in Obsidian.\n"),
+        )
+        .expect("the note");
     }
 
     pub fn simulate_recorder_health(&mut self, health: Health) {
@@ -4978,6 +5028,10 @@ struct RemovalNote {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     use crate::timeline::{Kind, removed_event_words};
 

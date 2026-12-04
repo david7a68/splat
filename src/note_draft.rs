@@ -4,7 +4,7 @@
 //! - The file is replaced only while it still holds the bytes Splat read or last wrote
 //!   (`baseline`). Other bytes stop the save: the draft is `Conflict` (the file changed) or
 //!   `Missing` (the file went), and the DM's words stay in the draft.
-//! - Each write is whole: a temporary file, then a rename (`replace_file_io`).
+//! - Each write is whole: a temporary file, then a rename (`file_batch`).
 //! - Words the DM types are saved a moment after the DM stops (`SAVE_AFTER`).
 //!
 //! The file is split in two by its kind (`NoteFile`): a head the editor never shows (the
@@ -20,7 +20,6 @@ pub mod headings;
 pub use body::{ActUndo, NoteBody};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -849,10 +848,10 @@ impl UndoRefused {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// A test's failing disk for the write helpers (`replace_file_io`, a session's
+    /// A test's failing disk for the write helpers (`replace_owned_io`, a session's
     /// `write_new_io`): each fails with this system error code before anything is written.
     pub static FAILING_WRITES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
-    /// How many files `replace_file_io` replaced on this thread (a check counts one write).
+    /// How many files `replace_owned_io` and `write_guarded` wrote on this thread (a check counts one write).
     pub static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -940,24 +939,21 @@ pub fn write_guarded(
     })
 }
 
-/// Replace the file at `path` with `text`, whole: a temporary file beside it, then a rename.
-/// The system error is kept, so a note's save can say what happened in plain words
-/// (`not_saved`).
-pub fn replace_file_io(path: &Path, text: &str) -> std::io::Result<()> {
+/// Replace a file that holds no person's words (`file_batch::owned`) with `text`, whole: a
+/// temporary file beside it, then a rename. The system error is kept, so a save can say what
+/// happened in plain words (`not_saved`).
+pub fn replace_owned_io(
+    file: splat_campaign::file_batch::owned::Owned<'_>,
+    text: &str,
+) -> std::io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(std::io::Error::from_raw_os_error(code));
     }
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("Invalid location."))?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(text.as_bytes())
-        .and_then(|()| temp.as_file().sync_all())?;
-    temp.persist(path).map_err(|e| e.error)?;
+    splat_campaign::file_batch::owned::write(file, text.as_bytes())?;
     #[cfg(any(test, feature = "test-support"))]
     WRITES.with(|writes| writes.set(writes.get() + 1));
-    splat_campaign::file_batch::sync_folder(parent)
+    Ok(())
 }
 
 /// A write that is on disk but whose folder the system did not confirm, in the DM's words.

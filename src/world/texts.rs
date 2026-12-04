@@ -777,10 +777,6 @@ impl Texts {
     /// A file at the path that holds another note is not this note, and nothing is written.
     /// `None` only for an act that gives the file its first identity or repairs a file that
     /// cannot be read.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the one World write: a note with no draft of unsaved words"
-    )]
     pub fn write(
         &self,
         campaign: &Campaign,
@@ -807,6 +803,10 @@ impl Texts {
         let after = patch(&before)?;
         let mut undo = None;
         if after != before {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the one World write: a note with no draft of unsaved words"
+            )]
             let (_, wrote) =
                 crate::library::write_note_bytes(&campaign.path, relative, Some(&before), &after)?;
             undo = WriteUndo::of(&wrote);
@@ -829,10 +829,6 @@ impl Texts {
     /// `FileDraft::undo_write`, else `WriteUndo::write_back`. Either way only while the file
     /// holds exactly the bytes the write left, and the file gets back exactly the bytes it
     /// replaced. A note whose text is in conflict, or holds unsaved words, refuses.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the one World Undo: a note with no draft"
-    )]
     pub fn undo_write(
         &self,
         campaign: &Campaign,
