@@ -1,0 +1,1148 @@
+//! The Markdown keys as the DM gets them: each rule's proposal (`markdown_keys`) and the
+//! Reader's guard (`keys::accepts`), with an index that knows the campaign's names and art with a
+//! local image. The oracle of the properties is the same Reader (`Shown`).
+use super::*;
+use proptest::prelude::*;
+use splat_content_ui::note_editor::history::Joining;
+use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key, samples};
+use splat_content_ui::note_editor::parse;
+
+thread_local! {
+    /// An index that knows the built-in names (`Fireball`), one for each test thread.
+    static INDEX: &'static crate::lookup::ContentIndex =
+        Box::leak(Box::new(crate::lookup::ContentIndex::load(&[], None).expect("the index")));
+}
+
+/// The one image with a local copy.
+fn art(url: &str) -> Option<PathBuf> {
+    (url == "https://a/map.png").then(|| PathBuf::from("map.png"))
+}
+
+/// The key's proposal on `words`, where the Reader agrees with it. The Reader prepares the
+/// blocks that hold the edit or the whole note (`Tier`): both give one answer.
+fn guarded(
+    key: MarkdownKey,
+    words: &str,
+    selection: Range<usize>,
+    reversed: bool,
+) -> Option<Proposal> {
+    let proposal = markdown_key(key, words, selection, reversed)?;
+    let answer = |tier| {
+        INDEX.with(|index| accepts_by(words, &proposal, Some(index), None, &art, None, tier))
+    };
+    let units = answer(Tier::Units);
+    assert_eq!(
+        units,
+        answer(Tier::Whole),
+        "both tiers give one answer: {key:?} on {words:?}, {:?}",
+        proposal.declared
+    );
+    units.then_some(proposal)
+}
+
+fn line_start(words: &str, at: usize) -> usize {
+    words[..at].rfind('\n').map_or(0, |n| n + 1)
+}
+
+fn line_end(words: &str, at: usize) -> usize {
+    words[at..].find('\n').map_or(words.len(), |n| at + n)
+}
+
+/// Words with the selection shown in them: `‸` is a caret, `«` and `»` a selection's start and
+/// end.
+fn marked(shown: &str) -> (String, Range<usize>) {
+    if let Some(at) = shown.find('‸') {
+        return (shown.replacen('‸', "", 1), at..at);
+    }
+    let start = shown.find('«').expect("a caret or a selection");
+    let words = shown.replacen('«', "", 1);
+    let end = words.find('»').expect("the selection's end");
+    (words.replacen('»', "", 1), start..end)
+}
+
+/// `words` with `selection` shown in them, as `marked` reads them.
+fn shown(words: &str, selection: Range<usize>) -> String {
+    if selection.is_empty() {
+        return format!(
+            "{}‸{}",
+            &words[..selection.start],
+            &words[selection.start..]
+        );
+    }
+    format!(
+        "{}«{}»{}",
+        &words[..selection.start],
+        &words[selection.clone()],
+        &words[selection.end..]
+    )
+}
+
+/// The words and selection after `key`, shown; `None` when the key does nothing (its rule does
+/// not apply, or the Reader does not agree).
+fn press(key: MarkdownKey, before: &str) -> Option<String> {
+    let (mut words, selection) = marked(before);
+    let Edit::Replace {
+        range,
+        text,
+        before: was,
+        after,
+        joining,
+    } = guarded(key, &words, selection.clone(), false)?.edit
+    else {
+        panic!("a key's rule gives a replace");
+    };
+    assert_eq!(
+        was.range(),
+        selection,
+        "the edit states the selection before it"
+    );
+    assert_eq!(joining, Joining::Alone, "the key is a step of its own");
+    let source = words.clone();
+    words.replace_range(range.clone(), &text);
+    if key == MarkdownKey::Enter
+        && let Err(fault) = reader_agrees(&source, selection, range, &text, &words)
+    {
+        return Some(format!("the Reader disagrees: {fault}"));
+    }
+    Some(shown(&words, after.range()))
+}
+
+/// The Reader's list items (the line its marker is on, how deep in lists it is), and the
+/// kinds of the blocks that start before each byte, read from the parse here apart from the
+/// rule's own reading.
+struct Drawn {
+    items: Vec<(usize, usize)>,
+    blocks: Vec<(usize, pulldown_cmark::TagEnd)>,
+}
+
+fn drawn(words: &str) -> Drawn {
+    use pulldown_cmark::{Event, TagEnd};
+    let line_of = |at: usize| words[..at].matches('\n').count();
+    let mut items = Vec::new();
+    let mut blocks = Vec::new();
+    let mut open: Vec<TagEnd> = Vec::new();
+    for (event, range) in parse(words) {
+        match event {
+            Event::Start(tag) => {
+                let end = tag.to_end();
+                let lists = open
+                    .iter()
+                    .filter(|tag| matches!(tag, TagEnd::List(_)))
+                    .count();
+                // An item's range can start at the blanks and quote marks before its marker,
+                // or at the line break before those.
+                let marker = range.start
+                    + words.as_bytes()[range.clone()]
+                        .iter()
+                        .take_while(|b| b" \t\n>".contains(b))
+                        .count();
+                if end == TagEnd::Item {
+                    items.push((line_of(marker), lists));
+                }
+                // A paragraph in an item is the item's: a loose list has one, a tight one none.
+                let in_item = open.last() == Some(&TagEnd::Item);
+                let block = matches!(
+                    end,
+                    TagEnd::Paragraph
+                        | TagEnd::Heading(_)
+                        | TagEnd::BlockQuote(_)
+                        | TagEnd::CodeBlock
+                        | TagEnd::HtmlBlock
+                        | TagEnd::List(_)
+                        | TagEnd::Item
+                        | TagEnd::Table
+                );
+                if block && (end != TagEnd::Paragraph || !in_item) {
+                    // A list's and a quote's range can start at the line break before their
+                    // marker too.
+                    let start =
+                        if matches!(end, TagEnd::Item | TagEnd::List(_) | TagEnd::BlockQuote(_)) {
+                            marker
+                        } else {
+                            range.start
+                        };
+                    blocks.push((start, end));
+                }
+                open.push(end);
+            }
+            Event::End(_) => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    Drawn { items, blocks }
+}
+
+/// Whether the Reader agrees with Enter's edit (`range` became `text`, the caret was at
+/// `selection`): the caret's line went on as one more item in the same list at the same depth
+/// (a quote line: the same items), or its empty item went (one item fewer, or one level out);
+/// and no block that starts before the caret's line changed kind.
+fn reader_agrees(
+    before: &str,
+    selection: Range<usize>,
+    range: Range<usize>,
+    text: &str,
+    after: &str,
+) -> Result<(), String> {
+    let (old, new) = (drawn(before), drawn(after));
+    let start = line_start(before, selection.start);
+    let line = before[..start].matches('\n').count();
+    let earlier = |drawn: &Drawn| -> Vec<_> {
+        drawn
+            .blocks
+            .iter()
+            .filter(|(at, _)| *at < start)
+            .copied()
+            .collect()
+    };
+    if earlier(&old) != earlier(&new) {
+        return Err(format!(
+            "a block before the caret's line changed kind: {before:?} became {after:?}"
+        ));
+    }
+    // The innermost item whose marker is on the caret's line.
+    let here = old
+        .items
+        .iter()
+        .filter(|(at, _)| *at == line)
+        .max_by_key(|(_, depth)| *depth)
+        .copied();
+    let mut expected: Vec<(usize, usize)>;
+    if let Some(new_line) = text.strip_prefix('\n') {
+        // The items below one line down; and with a list marker on the new line, one more item
+        // there, at the depth of the caret's line's item (a quote's marks alone: none).
+        expected = old
+            .items
+            .iter()
+            .map(|&(at, depth)| (if at > line { at + 1 } else { at }, depth))
+            .collect();
+        if new_line.contains(|c: char| !matches!(c, ' ' | '\t' | '>')) {
+            let Some((_, depth)) = here else {
+                return Err(format!(
+                    "a list marker on a line after no item: {before:?} → {after:?}"
+                ));
+            };
+            expected.push((line + 1, depth));
+        }
+        expected.sort_unstable();
+        let mut got = new.items.clone();
+        got.sort_unstable();
+        if got != expected {
+            return Err(format!(
+                "the Reader's items after {before:?} → {after:?}: {got:?}, expected {expected:?}"
+            ));
+        }
+    } else {
+        if range != (start..line_end(before, selection.start)) {
+            return Err(format!(
+                "an empty line's Enter rewrites the line: {range:?}"
+            ));
+        }
+        let mut got = new.items.clone();
+        got.sort_unstable();
+        let mut others = old.items.clone();
+        if let Some(position) = others.iter().position(|item| Some(*item) == here) {
+            others.remove(position);
+        }
+        let gone = {
+            let mut gone = others.clone();
+            gone.sort_unstable();
+            gone
+        };
+        let out = here.filter(|(_, depth)| *depth > 1).map(|(at, depth)| {
+            let mut out = others.clone();
+            out.push((at, depth - 1));
+            out.sort_unstable();
+            out
+        });
+        if got != gone && Some(&got) != out.as_ref() {
+            return Err(format!(
+                "the Reader's items after {before:?} → {after:?}: {got:?}, expected {gone:?} or {out:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A: Enter. `None`: Enter is a plain line break, as without the rule.
+#[test]
+fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
+    #[rustfmt::skip]
+    let table: &[(&str, Option<&str>)] = &[
+        // A1: the line splits at the caret, and the new line has the same marks.
+        ("- one‸", Some("- one\n- ‸")),
+        ("- one‸\n", Some("- one\n- ‸\n")),
+        ("- o‸ne", Some("- o\n- ‸ne")),
+        ("- ‸one", Some("- \n- ‸one")),
+        ("* one‸", Some("* one\n* ‸")),
+        ("+ one‸", Some("+ one\n+ ‸")),
+        ("-   wide gap‸", Some("-   wide gap\n-   ‸")),
+        ("1. one‸", Some("1. one\n2. ‸")),
+        ("9) nine‸", Some("9) nine\n10) ‸")),
+        // A6: the numbers below are not renumbered.
+        ("3) three‸\n4) four", Some("3) three\n4) ‸\n4) four")),
+        ("- [ ] task‸", Some("- [ ] task\n- [ ] ‸")),
+        ("- [x] done‸", Some("- [x] done\n- [ ] ‸")),
+        ("- [X] do‸ne", Some("- [X] do\n- [ ] ‸ne")),
+        ("> quote‸", Some("> quote\n> ‸")),
+        // A new quote line in a paragraph would split it in two: the native break.
+        ("> a‸\n> b", None),
+        ("> # Title‸", Some("> # Title\n> ‸")),
+        ("> - [ ] task‸", Some("> - [ ] task\n> - [ ] ‸")),
+        ("> > deep‸", Some("> > deep\n> > ‸")),
+        ("- a\n  - b\n    - c‸", Some("- a\n  - b\n    - c\n    - ‸")),
+        ("- Ünï‸cödé 漢字", Some("- Ünï\n- ‸cödé 漢字")),
+        // A selection on the line is replaced first.
+        ("- on«e tw»o", Some("- on\n- ‸o")),
+        ("1. «one»\n", Some("‸\n")),
+        // A2: no words after the marks: they go, the caret stays on the line.
+        ("- ‸", Some("‸")),
+        ("-‸", Some("‸")),
+        ("- one\n- ‸", Some("- one\n‸")),
+        ("- one\n- ‸\n- three", Some("- one\n‸\n- three")),
+        ("- [ ] ‸", Some("‸")),
+        ("- [ ] task\n- [ ]   ‸", Some("- [ ] task\n‸")),
+        ("> quote\n> ‸", Some("> quote\n‸")),
+        ("> - [ ] task\n> - [ ] ‸", Some("> - [ ] task\n‸")),
+        // A2: a nested item moves out one level, to the marker of the item above it.
+        ("- a\n  - b\n  - ‸", Some("- a\n  - b\n- ‸")),
+        ("- a\n  - [ ] b\n  - [ ] ‸", Some("- a\n  - [ ] b\n- [ ] ‸")),
+        ("1. a\n   - b\n   - ‸", Some("1. a\n   - b\n2. ‸")),
+        ("> * a\n>   - b\n>   - ‸", Some("> * a\n>   - b\n> * ‸")),
+        ("- a\n\n  more of a\n\n  - ‸", Some("- a\n\n  more of a\n\n- ‸")),
+        // The parent is the parse's, past its continuation paragraph.
+        ("- Elm\n  North path.\n\n    + Gate\n    + ‸", Some("- Elm\n  North path.\n\n    + Gate\n- ‸")),
+        // Tab indents (Obsidian writes nested lists with tabs), each bullet.
+        ("- ash\n\t+ birch‸", Some("- ash\n\t+ birch\n\t+ ‸")),
+        ("* ash\n\t- birch‸", Some("* ash\n\t- birch\n\t- ‸")),
+        ("+ ash\n\t* birch‸\n", Some("+ ash\n\t* birch\n\t* ‸\n")),
+        ("- ash\n\t+ birch\n\t+ ‸", Some("- ash\n\t+ birch\n- ‸")),
+        ("- ash\n\t+ birch\n\t\t* fir\n\t\t* ‸", Some("- ash\n\t+ birch\n\t\t* fir\n\t+ ‸")),
+        ("9. óak‸", Some("9. óak\n10. ‸")),
+        (">moss‸", Some(">moss\n>‸")),
+        ("- ash\n  > - [X] é‸", Some("- ash\n  > - [X] é\n  > - [ ] ‸")),
+        ("- > ash‸", Some("- > ash\n  > ‸")),
+        // An empty item right under words is a heading's underline (or words) to the Reader,
+        // not an item: Enter is the line break.
+        ("- a\n  - ‸", None),
+        ("- a\n  - b\n    - ‸", None),
+        ("1. a\n   - ‸", None),
+        ("Words\n- ‸", None),
+        // An empty item would turn the words above into a heading, or stay words.
+        ("Pond\n- ‸fish", None),
+        ("Pond\n1. ‸fish", None),
+        // The new empty item would take the deeper list below out of its item.
+        ("- - ash‸\n\n\t* fir", None),
+        // A marker of ten digits is no marker to the Reader.
+        ("999999999. reed‸", None),
+        // A3: the caret in front of or inside the marks.
+        ("‸- one", None),
+        ("-‸ one", None),
+        ("- [‸ ] task", None),
+        (">‸ quote", None),
+        // No marks: a line with words, a line with only blanks, an empty note.
+        ("plain words‸", None),
+        ("   ‸", None),
+        ("‸", None),
+        // A list marker counts only where the parse starts an item.
+        ("foo\n2. bar‸", None),
+        ("- - -‸", None),
+        // A selection past the line.
+        ("- «one\n- two»", None),
+        // A4: code, tables, HTML and comments; a fence not closed yet runs to the end.
+        ("```\n- one‸\n```", None),
+        ("- ```‸", None),
+        ("- ```\n  - ‸", None),
+        ("```\nfoo\n  - ‸", None),
+        ("> ```\n> - x‸", None),
+        ("    - one‸", None),
+        ("| - a‸ | b |\n| --- | --- |", None),
+        ("<div>\n- one‸\n</div>", None),
+        ("<!-- - one‸ -->", None),
+        ("- a <!-- ‸ --> b", None),
+        // A paragraph below that would become code: words alone, so only the blocks tell.
+        ("- Watch‸\n\n    Bring a torch.", None),
+        // The reviews' probes (PR 993, two rounds): every concrete input, with what the key does.
+        ("99) 塔‸\n", Some("99) 塔\n100) ‸\n")),
+        ("99) «塔»\n", Some("‸\n")),
+        ("- ash\n  + birch\n    * ‸", None),
+        ("- ash\n\t+ birch\n\t\t* ‸", None),
+        ("- ash\n\t+ birch‸", Some("- ash\n\t+ birch\n\t+ ‸")),
+        ("- Elm\n  North path.\n\n    + Gate\n    + ‸", Some("- Elm\n  North path.\n\n    + Gate\n- ‸")),
+        ("- ```‸", None),
+        ("- ```\n  - ‸", None),
+        (">moss‸", Some(">moss\n>‸")),
+        ("- ash\n  > - [X] é‸", Some("- ash\n  > - [X] é\n  > - [ ] ‸")),
+        ("‸- reed", None),
+        ("-word‸", None),
+        ("1.word‸", None),
+        ("--‸", None),
+        ("* * *‸", None),
+        ("Reed\n  2. stem‸", None),
+        ("- [« ] r»eed", None),
+        ("- r«eed\n- o»ak", None),
+        ("- reed‸\n---", Some("- reed\n- ‸\n---")),
+        ("Pond\n- ‸fish", None),
+        ("Pond\n1. ‸fish", None),
+        ("- [x] fish‸", Some("- [x] fish\n- [ ] ‸")),
+        ("- item\n  - ‸", None),
+        ("999999999. reed‸", None),
+        ("9. Watch‸\n\n       ferry toll", None),
+        ("- Gate‸\n  ---", None),
+        ("- Gate‸\n  ===", None),
+        ("- Marked‸\n  [ford]: road.md\n\n[ford]", None),
+        ("- Gate ‸# Tower", None),
+        ("- > ‸\n- next", None),
+        ("- Write ‸```rust\n- Stone", None),
+        ("> guard‸\n---", Some("> guard\n> ‸\n---")),
+        ("- First\n\n  second‸\n\n- End", None),
+        // The hard break's blanks stay at the line's end, where they draw nothing.
+        ("- First  ‸\n  second", Some("- First  \n- ‸\n  second")),
+        ("- ‸# Gate", None),
+        // A block in the item after the caret's line goes on in the new item: the Reader draws
+        // it the same, after one more item, which is what Enter declares.
+        ("- Camp‸\n  | Bridge | Ford |\n  |---|---|", Some("- Camp\n- ‸\n  | Bridge | Ford |\n  |---|---|")),
+        ("- Ford‸\n  # Gate", Some("- Ford\n- ‸\n  # Gate")),
+        ("- Ford‸\n  > Open", Some("- Ford\n- ‸\n  > Open")),
+        ("- Ford‸\n  ```\n  hi\n  ```", Some("- Ford\n- ‸\n  ```\n  hi\n  ```")),
+        ("- \t\tBridge‸", None),
+        ("- item\n  > [!note]‸", Some("- item\n  > [!note]\n  > ‸")),
+        ("9) «drag»on\n10) next", Some("9) \n10) ‸on\n10) next")),
+        // The next line goes on in the new item; the Reader draws its `[x]` as words there too.
+        ("- Map‸\n  [x] Done", Some("- Map\n- ‸\n  [x] Done")),
+        ("- Map‸\n  [ ] Next", Some("- Map\n- ‸\n  [ ] Next")),
+        ("- Map‸\n  [map]: camp\n\nSee [map]", None),
+        ("- Watch‸\n\n    Bring a **torch**.", None),
+        ("1. Watch‸\n\n    Bring a **torch**.", None),
+        ("- Ford‸\n\n    # Gate", None),
+        ("- Camp‸\n\n    | Road | Cost |\n    |---|---|", None),
+        ("- Campsite‸\n\n    [map]: https://example.org/camp\n\nSee [map].", None),
+        ("- Mark ‸[x] Searched", None),
+        ("- Map‸\n\n      pay 2 gp", None),
+        ("- abc‸[x] done", None),
+        ("- sign ‸```\n  # Tower", None),
+        ("## What happened\n\n- [[Bridge]]‸\n\n## Open threads\n", Some("## What happened\n\n- [[Bridge]]\n- ‸\n\n## Open threads\n")),
+        ("- Light‸\n  ---", None),
+        ("- [ ] reed‸", Some("- [ ] reed\n- [ ] ‸")),
+        ("- one‸ two", Some("- one\n- ‸ two")),
+        ("- a\n\n- b‸", Some("- a\n\n- b\n- ‸")),
+        ("- a\n\n- ‸", Some("- a\n\n‸")),
+    ];
+    let faults: Vec<String> = table
+        .iter()
+        .filter_map(|(before, after)| {
+            let got = press(MarkdownKey::Enter, before);
+            (got.as_deref() != *after)
+                .then(|| format!("Enter on {before:?}: {got:?}, not {after:?}"))
+        })
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// B: Ctrl+B (`Strong`) and Ctrl+I (`Emphasis`). `None`: the key does nothing.
+#[test]
+fn strong_and_emphasis_toggle_around_the_words() {
+    use MarkdownKey::{Emphasis, Strong};
+    #[rustfmt::skip]
+    let table: &[(MarkdownKey, &str, Option<&str>)] = &[
+        // B1: marks around the words, the selection on the same words.
+        (Strong, "a «word» b", Some("a **«word»** b")),
+        (Emphasis, "a «word» b", Some("a *«word»* b")),
+        (Strong, "«two words»", Some("**«two words»**")),
+        (Strong, "«漢字»", Some("**«漢字»**")),
+        // Blanks at the ends stay outside the marks.
+        (Strong, "a« word »b", Some("a« **word** »b")),
+        (Strong, "a «word »b", Some("a **«word** »b")),
+        // A list item's, a task's, a heading's and a quote's marks stay in front.
+        (Strong, "- «one»", Some("- **«one»**")),
+        (Strong, "«- [ ] task»", Some("«- [ ] **task»**")),
+        (Strong, "# «Title»", Some("# **«Title»**")),
+        (Emphasis, "> a «b»", Some("> a *«b»*")),
+        (Strong, "> «a\n> b»", Some("> **«a\n> b»**")),
+        // B1: wrapped (the marks just outside, or its first and last characters): they go.
+        (Strong, "a **«word»** b", Some("a «word» b")),
+        (Strong, "a «**word**» b", Some("a «word» b")),
+        (Emphasis, "a *«word»* b", Some("a «word» b")),
+        // B4: `*` and `**` are not confused.
+        (Emphasis, "**«word»**", Some("***«word»***")),
+        (Emphasis, "***«word»***", Some("**«word»**")),
+        (Strong, "***«word»***", Some("*«word»*")),
+        (Strong, "*«word»*", Some("***«word»***")),
+        // B2: no selection: a pair, the caret between; an empty pair goes.
+        (Strong, "a ‸b", Some("a **‸**b")),
+        // A pair at an autolink’s end would change its target: only the link tells.
+        (Emphasis, "<https://x.org‸>", None),
+        (Strong, "a **‸**b", Some("a ‸b")),
+        (Emphasis, "a ‸b", Some("a *‸*b")),
+        (Emphasis, "a *‸*b", Some("a ‸b")),
+        (Emphasis, "a **‸**b", Some("a ***‸***b")),
+        (Strong, "‸", Some("**‸**")),
+        (Strong, "- ‸", Some("- **‸**")),
+        (Strong, "‸- one", None),
+        // Nothing to wrap: blanks only, or marks only.
+        (Strong, "a« »b", None),
+        (Strong, "«**»", None),
+        (Strong, "a «** b»", None),
+        (Strong, "**«- **»", None),
+        // A lone star is words or an empty item, three stars a rule: a pair there would turn one
+        // into the other, which the Reader shows, so the key does nothing.
+        (Emphasis, "Ünï \n*‸**", None),
+        (Emphasis, "‸*", None),
+        (Emphasis, "Ünï \n‸*", None),
+        // B5: more than one block, code, a table, HTML, a comment.
+        (Strong, "«a\n\nb»", None),
+        (Strong, "- «a\n- b»", None),
+        (Strong, "- «ash\n\t+ birch»", None),
+        (Emphasis, "* «ash\n\t- birch»", None),
+        (Strong, "+ «ash\n\t* birch»", None),
+        (Strong, "- «ash»\n\t+ birch", Some("- **«ash»**\n\t+ birch")),
+        (Emphasis, "- ash\n\t+ «birch»", Some("- ash\n\t+ *«birch»*")),
+        (Strong, "- Elm\n  «North» path.", Some("- Elm\n  **«North»** path.")),
+        (Strong, "Pond\n- «fish»", Some("Pond\n- **«fish»**")),
+        (Strong, "```\n«x»\n```", None),
+        (Emphasis, "    «code»", None),
+        (Strong, "| «a» | b |\n| --- | --- |", None),
+        (Strong, "<div>\n«x»\n</div>", None),
+        (Strong, "<!-- «x» -->", None),
+        (Strong, "a <!-- «x» --> b", None),
+        // Taking the marks away would leave a list marker: the key could not put them back.
+        (Emphasis, "«*- a*»", None),
+        (Emphasis, "*‸* - ", None),
+        // The parse would read the pair as part of the comment.
+        (Emphasis, "- <!-- x -->‸", None),
+        // An unclosed fence runs to the note's end: the pair would be code.
+        (Strong, "```\ncode\n‸", None),
+        (Strong, "- ```\n  ‸", None),
+        (Emphasis, "```\n«code»", None),
+        (Strong, "---‸", None),
+        // An empty pair alone on its line is a rule to the parse; its key still takes it. A pair
+        // that would make words or an item a rule (`**` to `******`, `* ****`) does nothing; in
+        // a rule, the Reader draws the same rule.
+        (Strong, "**‸**", Some("‸")),
+        (Emphasis, "*‸**", None),
+        (Emphasis, "**‸**", Some("***‸***")),
+        (Strong, "* ‸", None),
+        (Emphasis, "*** ‸", Some("*** *‸*")),
+        // The reviews' probes (PR 993, two rounds): links keep their destinations, a setext
+        // heading stays one, code and tables stay as they are.
+        (Strong, "[the «ford»](ferry.md)", Some("[the **«ford»**](ferry.md)")),
+        (Strong, "[the «ford](ferry».md)", None),
+        (Strong, "«[the ford](ferry.md)»", Some("**«[the ford](ferry.md)»**")),
+        (Strong, "[[«Ford»|Stone Bridge]]", None),
+        (Strong, "[[Ford|«Stone Bridge»]]", Some("[[Ford|**«Stone Bridge»**]]")),
+        (Strong, "- «Map\n\n  Second paragraph»", None),
+        (Emphasis, "> first\n> «second»", Some("> first\n> *«second»*")),
+        (Strong, "«Gate\n---»", None),
+        (Strong, "«Gate\n===»", None),
+        (Strong, "# «Gate»", Some("# **«Gate»**")),
+        (Emphasis, "| «Gate» | A |\n|---|---|", None),
+        (Strong, "- «Guard»\n  - Map", Some("- **«Guard»**\n  - Map")),
+        (Strong, "- «Guard\n  - Map»", None),
+        (Strong, "- Pond\n  «red fox»", Some("- Pond\n  **«red fox»**")),
+        // Issue 994: a link's `|` in a table row is a cell's bar, so the lines are a paragraph
+        // (as in Obsidian); with the `|` escaped they are a table. No key writes marks there.
+        (Strong, "| [[Fireball|Blast]] | Cost |\n| «---» | --- |\n| Ace | two |", None),
+        (Strong, "| [[Fireball|Blast]] | Cost |\n| --- | --- |\n| «Ace» | two |", None),
+        (Strong, "| [[Fireball\\|Blast]] | Cost |\n| --- | --- |\n| «Ace» | two |", None),
+        (Strong, "[[«Fireball»]]", None),
+        (Strong, "«[[Fireball]]»", Some("**«[[Fireball]]»**")),
+        (Strong, "[[Fireball|«Blast»]]", Some("[[Fireball|**«Blast»**]]")),
+        (Strong, "![[«map».png]]", None),
+        (Strong, "«Reed».", Some("**«Reed»**.")),
+        (Emphasis, "«Reed».", Some("*«Reed»*.")),
+        (Strong, "‘«reed»’", Some("‘**«reed»**’")),
+        (Strong, "«é »at noon", Some("**«é** »at noon")),
+        (Strong, "* «fern»", Some("* **«fern»**")),
+        (Strong, "## «Ash»", Some("## **«Ash»**")),
+        (Emphasis, "> «oak».", Some("> *«oak»*.")),
+        (Strong, "(«ash»),", Some("(**«ash»**),")),
+        (Strong, "«moss»'s root", Some("**«moss»**'s root")),
+        (Emphasis, "«moss»'s root", Some("*«moss»*'s root")),
+        (Emphasis, "## «夏»", Some("## *«夏»*")),
+        (Strong, "- «é», reed", Some("- **«é»**, reed")),
+        (Emphasis, "a «reed, »ash", Some("a *«reed,* »ash")),
+        (Strong, "Dusk\n\n```\n- «reed»\n```", None),
+        (Emphasis, "<div>\n- «reed»\n</div>", None),
+        (Emphasis, "| «a» | b |\n|---|---|", None),
+        (Emphasis, "A <!-- «reed» --> oak", None),
+        (Strong, "- r«eed\n- o»ak", None),
+        (Strong, "a `«co»de` b", None),
+        (Strong, "a «`code` b»", Some("a **«`code` b»**")),
+        (Strong, "<https://«x».org>", None),
+        (Strong, "See [«map»].\n\n[map]: camp", None),
+        (Strong, "‸", Some("**‸**")),
+        (Emphasis, "‸", Some("*‸*")),
+        (Strong, "a ‸b", Some("a **‸**b")),
+    ];
+    let faults: Vec<String> = table
+        .iter()
+        .filter_map(|(key, before, after)| {
+            let got = press(*key, before);
+            (got.as_deref() != *after)
+                .then(|| format!("{key:?} on {before:?}: {got:?}, not {after:?}"))
+        })
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// The key's guarded proposal on `words` and `selection`, applied: the words after, and the
+/// proposal.
+fn apply(
+    key: MarkdownKey,
+    words: &str,
+    selection: Range<usize>,
+    reversed: bool,
+) -> Option<(String, Proposal)> {
+    let proposal = guarded(key, words, selection, reversed)?;
+    let Edit::Replace { range, text, .. } = &proposal.edit else {
+        panic!("a key's rule gives a replace");
+    };
+    let mut after = words.to_owned();
+    after.replace_range(range.clone(), text);
+    Some((after, proposal))
+}
+
+/// A note: leading blank lines, pieces with gaps between, and a last newline or none.
+fn note() -> impl Strategy<Value = String> {
+    (
+        0..3usize,
+        prop::collection::vec((0..samples::PIECES.len(), 0..samples::GAPS.len()), 0..12),
+        any::<bool>(),
+    )
+        .prop_map(|(lead, parts, last_newline)| {
+            let mut text = "\n".repeat(lead);
+            for (piece, gap) in parts {
+                text.push_str(samples::PIECES[piece]);
+                text.push_str(samples::GAPS[gap]);
+            }
+            if !last_newline {
+                while text.ends_with('\n') {
+                    text.pop();
+                }
+            }
+            text
+        })
+}
+
+/// A character boundary of `text`, from a number.
+fn boundary(text: &str, pick: usize) -> usize {
+    let bounds: Vec<usize> = (0..=text.len())
+        .filter(|at| text.is_char_boundary(*at))
+        .collect();
+    bounds[pick % bounds.len()]
+}
+
+/// Words from `pieces`: up to `len` of them, in any order.
+fn words_of(pieces: &'static [&'static str], len: usize) -> impl Strategy<Value = String> {
+    prop::collection::vec(0..pieces.len(), 0..len)
+        .prop_map(move |picks| picks.into_iter().map(|pick| pieces[pick]).collect())
+}
+
+fn starry() -> impl Strategy<Value = String> {
+    words_of(samples::STARRY, 16)
+}
+
+fn listy() -> impl Strategy<Value = String> {
+    words_of(samples::LISTY, 18)
+}
+
+/// A lead, a marker, words and what follows them (`samples`).
+fn layouts() -> impl Strategy<Value = String> {
+    (
+        prop::sample::select(samples::LEADS),
+        prop::sample::select(samples::MARKERS),
+        prop::sample::select(samples::WORDS),
+        prop::sample::select(samples::FOLLOWS),
+    )
+        .prop_map(|(lead, marker, words, follow)| format!("{lead}{marker}{words}{follow}"))
+}
+
+/// A selection end from a number: any character boundary, or (`aimed`) one at a byte where
+/// markup is (a link's brackets and target, a table's bars, a setext underline, a code span).
+fn spot(source: &str, pick: usize, aimed: bool) -> usize {
+    let marks: Vec<usize> = source
+        .char_indices()
+        .filter(|(_, c)| "[]()|-=`*!>\\&;#~\n".contains(*c))
+        .map(|(at, _)| at)
+        .collect();
+    if aimed && !marks.is_empty() {
+        marks[pick % marks.len()]
+    } else {
+        boundary(source, pick)
+    }
+}
+
+/// What the Reader shows of a note, as the oracle reads it, apart from the guard: every link's
+/// words and target; every block with ink that is not words (a figure with its caption, a
+/// table, a heading, a rule, a managed block), in order; the words' characters that are not
+/// blank, in order; and each list item's level and number.
+#[derive(Debug, PartialEq)]
+struct Shown {
+    links: Vec<(String, LinkTarget)>,
+    blocks: Vec<String>,
+    words: String,
+    /// Each character of `words` with its look, and whether its source is in `free`.
+    looks: Vec<(char, Look, bool)>,
+    items: Vec<(usize, Option<u64>)>,
+}
+
+/// `free`: the bytes of words whose bold may link them to Lookup (the key's own words); such a
+/// link is left out.
+/// `free`: the bytes of words whose bold may link them to Lookup (the key's own words); such a
+/// link is left out.
+fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
+    let prepared = INDEX.with(|index| {
+        parse::prepare(
+            words,
+            &Inputs {
+                mode: Mode::Reader,
+                index: Some(index),
+                from: None,
+                art: &art,
+                managed: None,
+                source: Source::Written,
+            },
+        )
+    });
+    let mut shown = Shown {
+        links: Vec::new(),
+        blocks: Vec::new(),
+        words: String::new(),
+        looks: Vec::new(),
+        items: Vec::new(),
+    };
+    for block in &prepared.blocks {
+        match block {
+            Block::Paragraph(paragraph) => {
+                let text = &paragraph.words.text;
+                let map = paragraph.words.source.as_ref();
+                let source = |link: &crate::gui::kit::markdown::parse::Link| {
+                    let map = map?;
+                    Some(
+                        map.at(ShownByte(link.range.start), false)?.0
+                            ..map.at(ShownByte(link.range.end), true)?.0,
+                    )
+                };
+                let own = |link: &crate::gui::kit::markdown::parse::Link| {
+                    matches!(link.target, LinkTarget::Lookup(_))
+                        && free.zip(source(link)).is_some_and(|(free, source)| {
+                            free.start <= source.start && source.end <= free.end
+                        })
+                };
+                shown.links.extend(
+                    paragraph
+                        .links
+                        .iter()
+                        .filter(|link| !own(link))
+                        .map(|link| (text[link.range.clone()].to_owned(), link.target.clone())),
+                );
+                shown
+                    .words
+                    .extend(text.chars().filter(|c| !c.is_whitespace()));
+                // Each character's look, read from the paragraph's own stretches.
+                for (at, c) in text.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+                    let look = paragraph
+                        .words
+                        .looks
+                        .iter()
+                        .find(|(stretch, _)| stretch.start <= at && at < stretch.end)
+                        .map(|(_, look)| *look)
+                        .expect("every character has a look");
+                    let held = map
+                        .and_then(|map| map.at(ShownByte(at), false))
+                        .zip(free)
+                        .is_some_and(|(source, free)| free.contains(&source.0));
+                    shown.looks.push((c, look, held));
+                }
+                if let Some(lead) = lead_of(paragraph) {
+                    shown.items.push((paragraph.depth, lead.number));
+                }
+            }
+            Block::Gap(_)
+            | Block::Blank
+            | Block::Hidden { .. }
+            | Block::QuoteStart
+            | Block::QuoteEnd => {}
+            Block::Rule => shown.blocks.push("rule".into()),
+            Block::Heading(words) => shown.blocks.push(format!("heading {words}")),
+            Block::Managed(name) => shown.blocks.push(format!("managed {name}")),
+            Block::Figures(figures, caption) => shown.blocks.push(format!(
+                "figures {:?} {caption}",
+                figures
+                    .iter()
+                    .map(|figure| &figure.path)
+                    .collect::<Vec<_>>()
+            )),
+            Block::Table(table) => shown.blocks.push(format!("table {:?}", table.rows)),
+            Block::Fields(rows) => shown.blocks.push(format!("fields {rows:?}")),
+        }
+    }
+    shown
+}
+
+/// The oracle: what the Reader shows after the key is what it showed before, changed by what
+/// the key declares alone. The links go to the same targets (a bold name the campaign knows,
+/// the key's own words, may become or stop being a link to Lookup); the figures, captions,
+/// tables, headings and rules are the same (a pair's stars may show as a rule); the words are
+/// the same (a pair's stars aside); the list items are the same, but one more (a new item),
+/// one less (an empty item gone), or one a level out.
+fn reader_oracle(before: &str, proposal: &Proposal, after: &str) -> Result<(), String> {
+    let (free_before, free_after) = match &proposal.declared {
+        Declared::Style { before, after, .. } => (Some(before), Some(after)),
+        _ => (None, None),
+    };
+    let (mut old, mut new) = (shown_of(before, free_before), shown_of(after, free_after));
+    let fault = |what: &str, old: &dyn std::fmt::Debug, new: &dyn std::fmt::Debug| {
+        Err(format!(
+            "{:?} on {before:?} gave {after:?}: the {what} changed: {old:?} became {new:?}",
+            proposal.declared
+        ))
+    };
+    if proposal.declared == Declared::Pair {
+        for shown in [&mut old, &mut new] {
+            shown.words.retain(|c| c != '*');
+            shown.looks.retain(|(c, ..)| *c != '*');
+            shown.blocks.retain(|block| block != "rule");
+        }
+    }
+    if old.links != new.links {
+        return fault("links", &old.links, &new.links);
+    }
+    if old.blocks != new.blocks {
+        return fault("blocks", &old.blocks, &new.blocks);
+    }
+    if old.words != new.words {
+        return fault("words", &old.words, &new.words);
+    }
+    // The looks: the same, but a style key's words, which all have its mark on after it (or
+    // off, but where marks of their own hold it), and at least one of which changed.
+    let styled = match &proposal.declared {
+        Declared::Style { strong, on, .. } => Some((*strong, *on)),
+        _ => None,
+    };
+    let mark = |look: &Look, strong: bool| if strong { look.strong } else { look.emphasis };
+    let mut changed = false;
+    for ((c, was, held), (_, is, held_now)) in old.looks.iter().zip(&new.looks) {
+        match styled {
+            Some((strong, on)) if *held || *held_now => {
+                // Words with marks of their own inside the key's keep their style when the
+                // key's marks go.
+                let kept = !on && mark(was, strong) == mark(is, strong);
+                if !(*held && *held_now) || !(mark(is, strong) == on || kept) {
+                    return fault(&format!("look of {c:?}"), was, is);
+                }
+                changed |= mark(was, strong) != mark(is, strong);
+            }
+            _ if was != is => return fault(&format!("look of {c:?}"), was, is),
+            _ => {}
+        }
+    }
+    if styled.is_some() && !changed {
+        return fault("key's words", &old.looks, &new.looks);
+    }
+    let depths = |items: &[(usize, Option<u64>)]| {
+        let mut depths: Vec<usize> = items.iter().map(|(depth, _)| *depth).collect();
+        depths.sort_unstable();
+        depths
+    };
+    let (was, now) = (depths(&old.items), depths(&new.items));
+    let agrees = match proposal.declared {
+        Declared::NewItem => {
+            now.len() == was.len() + 1 && was.iter().all(|depth| now.contains(depth))
+        }
+        Declared::ItemGone => {
+            was.len() == now.len() + 1 && now.iter().all(|depth| was.contains(depth))
+        }
+        Declared::ItemOut => {
+            was.len() == now.len()
+                && was.iter().zip(&now).filter(|(a, b)| a != b).count() <= 1
+                && was.iter().sum::<usize>() == now.iter().sum::<usize>() + 1
+        }
+        _ => old.items == new.items,
+    };
+    if !agrees {
+        return fault("list items", &old.items, &new.items);
+    }
+    Ok(())
+}
+
+/// How many cases each property runs: `MARKDOWN_KEYS_CASES`, else 4,096.
+fn cases() -> u32 {
+    std::env::var("MARKDOWN_KEYS_CASES")
+        .ok()
+        .and_then(|cases| cases.parse().ok())
+        .unwrap_or(4096)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// B3 and the guard: Ctrl+B or Ctrl+I does nothing, or the Reader shows its result as it
+    /// showed the words before, changed by the key's style alone (`reader_oracle`); twice
+    /// gives back the exact words, and the exact selection when the first press put the marks
+    /// in.
+    #[test]
+    fn a_mark_key_twice_gives_back_the_words(
+        source in prop_oneof![note(), starry(), listy(), layouts()],
+        picks in (any::<usize>(), any::<usize>()),
+        aimed in any::<bool>(),
+        reversed in any::<bool>(),
+        strong in any::<bool>(),
+    ) {
+        let key = if strong { MarkdownKey::Strong } else { MarkdownKey::Emphasis };
+        let (a, b) = (spot(&source, picks.0, aimed), spot(&source, picks.1, aimed));
+        let selection = a.min(b)..a.max(b);
+        if let Some((once, proposal)) = apply(key, &source, selection.clone(), reversed) {
+            if let Err(fault) = reader_oracle(&source, &proposal, &once) {
+                prop_assert!(false, "{}", fault);
+            }
+            let after = proposal.edit.after().expect("a replace states its selection");
+            prop_assert!(once.is_char_boundary(after.anchor.get()));
+            prop_assert!(once.is_char_boundary(after.head.get()));
+            let Some((twice, again)) = apply(key, &once, after.range(), after.reversed()) else {
+                return Err(TestCaseError::fail(format!(
+                    "the second press does nothing: {key:?} on {source:?} {selection:?} gave {once:?}"
+                )));
+            };
+            prop_assert_eq!(&twice, &source, "twice gives back the words");
+            if once.len() > source.len() {
+                let back = again.edit.after().expect("a replace states its selection");
+                prop_assert_eq!(back.range(), selection.clone(), "twice gives back the selection");
+                prop_assert_eq!(
+                    back.reversed(),
+                    reversed && !selection.is_empty(),
+                    "twice gives back the selection's direction"
+                );
+            }
+        }
+    }
+
+    /// A and the guard: for every caret, Enter is the native line break (`None`), or it changes
+    /// only the caret's line, the Reader shows its result as it showed the words before but for
+    /// the list or quote it declares (`reader_oracle`), and the parse's items change by one
+    /// item in the same list at the same depth (an empty item: one fewer, or one level out;
+    /// `reader_agrees`); the caret is after the new line's marks, or at the end of the emptied
+    /// line.
+    #[test]
+    fn enter_changes_only_the_carets_line(
+        source in prop_oneof![note(), listy(), layouts()],
+        pick in any::<usize>(),
+        aimed in any::<bool>(),
+    ) {
+        let at = spot(&source, pick, aimed);
+        if let Some((after, proposal)) = apply(MarkdownKey::Enter, &source, at..at, false) {
+            let caret = proposal.edit.after().expect("a replace states its selection").range();
+            if let Err(fault) = reader_oracle(&source, &proposal, &after) {
+                prop_assert!(false, "{}", fault);
+            }
+            let Edit::Replace { range, text, .. } = proposal.edit else { unreachable!() };
+            let (start, end) = (line_start(&source, at), line_end(&source, at));
+            prop_assert!(start <= range.start && range.end <= end, "inside the caret's line");
+            prop_assert_eq!(&after[..range.start], &source[..range.start], "no byte before the line changes");
+            prop_assert_eq!(&after[range.start + text.len()..], &source[range.end..], "no byte after the line changes");
+            if text.starts_with('\n') {
+                prop_assert_eq!(range.clone(), at..at, "A1 puts in a break at the caret");
+            } else {
+                prop_assert_eq!(range.clone(), start..end, "A2 rewrites the caret's line");
+            }
+            let mark_end = range.start + text.len();
+            prop_assert_eq!(caret, mark_end..mark_end, "the caret is after the marks Enter wrote");
+            if let Err(fault) = reader_agrees(&source, at..at, range, &text, &after) {
+                prop_assert!(false, "{}", fault);
+            }
+        }
+    }
+}
+
+/// The reviews' cases (issue 999): each changed what the Reader shows beyond what its rule
+/// declares, so the key does nothing; and a mark key's second press gives back the words.
+#[test]
+fn the_reader_refuses_what_its_rule_does_not_declare() {
+    use MarkdownKey::{Emphasis, Enter, Strong};
+    for (key, before) in [
+        // The link would go over a line break: the Reader shows it as words.
+        (Enter, "> Cast [[Fireball|the ‸blast]] now."),
+        // `&amp;` would no longer be one character.
+        (Strong, "D&«amp»;D"),
+        // The list would start at 1, not 7.
+        (Enter, "7. ‸\n1. Go south"),
+        // The empty pair would be a rule for a moment: the bold name would no longer be the
+        // table's caption, and would link to Lookup.
+        (
+            Strong,
+            "**Fireball**\n‸\n| Roll | Effect |\n|---|---|\n| 1 | Miss |",
+        ),
+        (
+            Strong,
+            "**Fireball**\n\n‸\n\n| Roll | Effect |\n|---|---|\n| 1 | Miss |",
+        ),
+        // The figure's brackets would show in its caption.
+        (Emphasis, "*The keep* ([«image»](https://a/map.png))"),
+        // The same with its art still to load: the figure is in the words all the same.
+        (Emphasis, "*The keep* ([«image»](https://b/map.png))"),
+        // The link would no longer open its file: its destination is no word the Reader shows.
+        (Strong, "[the ford](«ferry».md)"),
+    ] {
+        assert_eq!(press(key, before), None, "{key:?} on {before:?}");
+    }
+    // The rule proposes each of them: the Reader is what refuses.
+    for (key, before) in [
+        (Enter, "7. ‸\n1. Go south"),
+        (Strong, "D&«amp»;D"),
+        (Strong, "[the ford](«ferry».md)"),
+        (Emphasis, "*The keep* ([«image»](https://b/map.png))"),
+    ] {
+        let (words, selection) = marked(before);
+        assert!(
+            markdown_key(key, &words, selection, false).is_some(),
+            "{before:?}"
+        );
+    }
+    // An edit no rule makes, declared as a style: words the Reader does not show (a link's
+    // title) are no style, and a destination never changes, though the words styled do. The
+    // guard refuses both; the oracle, by its own reading of the looks, refuses the first.
+    let ask = |words: &str, range: Range<usize>, text: &str, styled: Range<usize>| {
+        let mut edited = words.to_owned();
+        edited.replace_range(range.clone(), text);
+        let at = |words: &str, part: &str| words.find(part).expect("in the words");
+        let declared = Declared::Style {
+            before: styled.clone(),
+            after: at(&edited, &words[styled.clone()])
+                ..at(&edited, &words[styled.clone()]) + styled.len(),
+            strong: true,
+            on: true,
+        };
+        // The selections of a rule's own proposal on the words: the guard reads only the edit.
+        let Some(Proposal {
+            edit: Edit::Replace { before, after, .. },
+            ..
+        }) = markdown_key(MarkdownKey::Strong, words, styled.clone(), false)
+        else {
+            panic!("the rule styles {styled:?} of {words:?}");
+        };
+        let proposal = Proposal {
+            edit: Edit::Replace {
+                range,
+                text: text.to_owned(),
+                before,
+                after,
+                joining: Joining::Alone,
+            },
+            declared,
+        };
+        (
+            INDEX.with(|index| accepts(words, &proposal, Some(index), None, &art, None)),
+            reader_oracle(words, &proposal, &edited),
+        )
+    };
+    let titled = "[the ford](ferry.md \"the old ford\")";
+    let title = titled.find("old").expect("a title");
+    let (accepted, oracle) = ask(titled, title..title + 3, "**old**", title..title + 3);
+    assert!(!accepted, "a link's title is no word the Reader shows");
+    assert!(
+        oracle.is_err(),
+        "the oracle sees that no shown word changed its look"
+    );
+    let linked = "[the ford](ferry.md)";
+    assert!(
+        !ask(linked, 1..15, "**the ford**](**ferry", 1..9).0,
+        "a destination keeps its words"
+    );
+    // A mark key's second press puts back what the first took away, a hard break after the
+    // words too.
+    for before in [
+        "**«Fireball»**  \nfollows",
+        "«**Fireball**  »\nfollows",
+        "**«Fireball»**\nfollows",
+        "**«Fireball»**",
+        "> **«Fireball»**  \n> follows",
+        "- **«Fireball»**  \n  follows",
+        "«> - [x] **Fireball**  »\n  follows",
+    ] {
+        let (words, selection) = marked(before);
+        let (once, proposal) =
+            apply(Strong, &words, selection.clone(), true).expect("the first press acts");
+        let after = proposal
+            .edit
+            .after()
+            .expect("a replace states its selection");
+        let (twice, _) = apply(Strong, &once, after.range(), after.reversed())
+            .unwrap_or_else(|| panic!("the second press on {once:?} acts"));
+        assert_eq!(twice, words, "{before:?}");
+    }
+}
+
+/// A key on a long note: the Reader prepares the top-level blocks that hold the edit, before and
+/// after it, and the one on each side of them, and no other.
+#[test]
+fn a_key_on_a_long_note_prepares_the_blocks_that_hold_it() {
+    let day = "## Day\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n\n> A quote\n\n| Roll | Effect |\n|---|---|\n| 1 | Miss |\n\n";
+    let note = day.repeat(400);
+    let middle = note.len() / 2;
+    let item = middle + note[middle..].find("- one").expect("an item") + "- one".len();
+    let party = middle + note[middle..].find("party").expect("words");
+    // The block that holds the edit, and one on each side of it.
+    for (key, selection, held) in [
+        (
+            MarkdownKey::Enter,
+            item..item,
+            "The party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n\n> A quote\n",
+        ),
+        (
+            MarkdownKey::Strong,
+            party..party + 5,
+            "## Day\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n",
+        ),
+    ] {
+        PREPARED.with(|prepared| prepared.set(0));
+        assert!(
+            guarded(key, &note, selection, false).is_some(),
+            "{key:?} acts on the long note"
+        );
+        // `guarded` asks both tiers: the whole note once, before and after, and the held block.
+        let whole = 2 * note.len();
+        let prepared = PREPARED.with(std::cell::Cell::get) - whole;
+        assert!(
+            prepared <= 2 * (held.len() + 12),
+            "{key:?} prepares the block that holds the edit: {prepared} bytes, not {}",
+            note.len()
+        );
+    }
+}
+
+/// Every byte selection of short words, each key, each direction: the selection after an edit
+/// is on character boundaries of its result.
+#[test]
+fn a_key_leaves_its_selection_on_characters() {
+    for words in [
+        "",
+        "a",
+        "漢",
+        "🗝",
+        "e\u{301}",
+        "> é",
+        "- 🗝钥匙",
+        "É &amp; é",
+    ] {
+        for a in (0..=words.len() + 1).chain([usize::MAX]) {
+            for b in (0..=words.len() + 1).chain([usize::MAX]) {
+                for key in [
+                    MarkdownKey::Enter,
+                    MarkdownKey::Strong,
+                    MarkdownKey::Emphasis,
+                ] {
+                    for reversed in [true, false] {
+                        if let Some((after, proposal)) = apply(key, words, a..b, reversed) {
+                            let range = proposal.edit.after().expect("a selection").range();
+                            assert!(
+                                after.get(range).is_some(),
+                                "the selection after the key is on characters: {words:?} {a}..{b} {key:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

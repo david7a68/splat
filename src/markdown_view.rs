@@ -219,7 +219,8 @@ impl HeadingAsk {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkTarget {
-    Missing,
+    /// A link to a name the campaign does not know: the name (`lookup::MISSING_LINK`).
+    Missing(String),
     Note(String),
     Lookup(String),
     Url(String),

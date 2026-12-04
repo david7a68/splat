@@ -225,9 +225,16 @@ fn rewrite(
         }
         let words = input.value();
         let (selection, reversed) = (input.selected_range(), input.is_selection_reversed());
-        let Some(Edit::Replace {
+        let Some(proposal) = markdown_key(key, &words, selection.clone(), reversed) else {
+            return false;
+        };
+        // The Reader decides whether the rule's edit is what it declares (`kit::markdown::keys`).
+        if !crate::gui::kit::markdown::KeyReader::of(cx).accepts(&words, &proposal, None, None) {
+            return false;
+        }
+        let Edit::Replace {
             range, text, after, ..
-        }) = markdown_key(key, &words, selection.clone(), reversed)
+        } = proposal.edit
         else {
             return false;
         };
