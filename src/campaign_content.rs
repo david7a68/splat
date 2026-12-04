@@ -36,6 +36,10 @@ pub struct Snapshot {
     /// package and search words they were worked out for (`view::entry_ids`). A reload makes a
     /// new snapshot, which drops them.
     entry_ids: Option<KeptIds>,
+    /// Each package's entry names, in its entry order, for the search (`view::entry_ids`): made
+    /// the first time the DM searches that package, so a search reads the entries its words can
+    /// match and not every entry. A reload makes a new snapshot, which drops them.
+    entry_words: std::collections::HashMap<Uuid, splat_content::matching::WordIndex>,
 }
 
 /// Sorted entry ids, with the package and search words they were worked out for.
@@ -2182,6 +2186,7 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
             catalogue,
             issues: None,
             entry_ids: None,
+            entry_words: Default::default(),
         })
     });
     (repairs, result)

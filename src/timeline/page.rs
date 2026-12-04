@@ -50,14 +50,52 @@ impl Filter {
 
 /// What the list and the header show, worked out from the events, the file's bytes and the
 /// filters: the days the file wrote with another number, each event's day, the rows that pass
-/// the filters, each road fight's day on its journey (round 27 FE10), and the clock now. Made
-/// once per change of the book's revision or of the filters (`TimelinePage::view`).
+/// the filters, each road fight's day on its journey (round 27 FE10), and the clock now. The
+/// book's part (`BookView`) is made once per change of the book's revision; the rows once per
+/// change of it or of the filters (`TimelinePage::view`).
 pub struct ListView {
-    pub flagged: std::collections::HashMap<String, u32>,
-    pub days: Vec<u32>,
+    pub flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
+    pub days: std::sync::Arc<Vec<u32>>,
     pub rows: Vec<usize>,
-    pub road: std::collections::HashMap<String, String>,
+    pub road: std::sync::Arc<std::collections::HashMap<String, String>>,
     pub now: Option<u64>,
+}
+
+/// What the list reads from the book alone, made once per change of its revision: each event's
+/// day, the days written with another number, the road fights' days, the clock now, and the
+/// events' words for a search (`splat_content::matching::WordIndex`), so a search reads the events its words
+/// can match and not every event.
+pub struct BookView {
+    flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
+    days: std::sync::Arc<Vec<u32>>,
+    road: std::sync::Arc<std::collections::HashMap<String, String>>,
+    now: Option<u64>,
+    words: splat_content::matching::WordIndex,
+}
+
+impl BookView {
+    fn make(book: &Book) -> Self {
+        let days = day_numbers(&book.events);
+        let words = splat_content::matching::WordIndex::new(book.events.len(), |at, add| {
+            for text in searched_texts(&book.events[at], days[at]) {
+                add(&text.to_lowercase());
+            }
+        });
+        Self {
+            flagged: std::sync::Arc::new(
+                book.baseline()
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                    .map(super::formats::flagged_days)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+            ),
+            days: std::sync::Arc::new(days),
+            road: std::sync::Arc::new(super::road_days(&book.events)),
+            now: clock_now(&book.events),
+            words,
+        }
+    }
 }
 
 /// The filters as one value with a revision, so the list view's `Memo` can key by them.
@@ -76,31 +114,58 @@ thread_local! {
 }
 
 impl ListView {
-    fn make(book: &Book, (filter, search, session): &(Filter, String, Option<Uuid>)) -> Self {
+    fn make(
+        book: &Book,
+        made: &BookView,
+        (filter, search, session): &(Filter, String, Option<Uuid>),
+    ) -> Self {
         #[cfg(any(test, feature = "test-support"))]
         VIEWS_MADE.with(|made| made.set(made.get() + 1));
-        let days = day_numbers(&book.events);
-        let rows = (0..book.events.len())
-            .filter(|&index| matches(*filter, search, *session, &book.events[index], days[index]))
+        let words = search.trim().to_lowercase();
+        // With words, only the events they can match; with none, every event the filters let
+        // through, which is the list.
+        let candidates = if words.is_empty() {
+            (0..book.events.len()).collect()
+        } else {
+            made.words.holding_phrase(&words)
+        };
+        let rows = candidates
+            .into_iter()
+            .filter(|&index| {
+                matches(
+                    *filter,
+                    search,
+                    *session,
+                    &book.events[index],
+                    made.days[index],
+                )
+            })
             .collect();
         Self {
-            flagged: book
-                .baseline()
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                .map(super::formats::flagged_days)
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
-            days,
+            flagged: made.flagged.clone(),
+            days: made.days.clone(),
             rows,
-            road: super::road_days(&book.events),
-            now: clock_now(&book.events),
+            road: made.road.clone(),
+            now: made.now,
         }
     }
 }
 
+/// An event's texts that a search reads.
+fn searched_texts(event: &Event, day: u32) -> [std::borrow::Cow<'_, str>; 5] {
+    [
+        event.label(day).into(),
+        event.place.as_str().into(),
+        event.notes.as_str().into(),
+        event.result.as_str().into(),
+        event.kind.word().into(),
+    ]
+}
+
 /// Does this event pass the filters?
 fn matches(filter: Filter, search: &str, session: Option<Uuid>, event: &Event, day: u32) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    EVENTS_TESTED.with(|tested| tested.set(tested.get() + 1));
     if !filter.includes(event.kind) {
         return false;
     }
@@ -111,15 +176,16 @@ fn matches(filter: Filter, search: &str, session: Option<Uuid>, event: &Event, d
     if search.is_empty() {
         return true;
     }
-    [
-        event.label(day).as_str(),
-        event.place.as_str(),
-        event.notes.as_str(),
-        event.result.as_str(),
-        event.kind.word(),
-    ]
-    .iter()
-    .any(|text| text.to_lowercase().contains(&search))
+    searched_texts(event, day)
+        .iter()
+        .any(|text| text.to_lowercase().contains(&search))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// Events tested against the filters on this thread: a search tests only those its words
+    /// can match.
+    static EVENTS_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Row 123: the campaign's fights and groups by name, which a check result on Timeline can offer
@@ -165,6 +231,8 @@ pub struct TimelinePage {
         (design::memo::Revision, design::memo::Revision),
         std::sync::Arc<ListView>,
     >,
+    /// The book's part of the list view, by the book's revision (`BookView`).
+    pub book_view: design::memo::Memo<design::memo::Revision, std::sync::Arc<BookView>>,
     pub filter: Filter,
     pub search: String,
     pub session: Option<Uuid>,
@@ -585,11 +653,17 @@ impl TimelinePage {
                 .0
                 .set((self.filter, self.search.clone(), self.session));
         }
+        let made = self
+            .book_view
+            .get_or(book.revision(), || {
+                std::sync::Arc::new(BookView::make(book))
+            })
+            .clone();
         let key = (book.revision(), self.filters.0.revision());
         let filters = &self.filters;
         self.view
             .get_or(key, || {
-                std::sync::Arc::new(ListView::make(book, &filters.0))
+                std::sync::Arc::new(ListView::make(book, &made, &filters.0))
             })
             .clone()
     }
@@ -1533,6 +1607,64 @@ mod tests {
             2,
             "a new filter, one new view"
         );
+    }
+
+    /// #979: a search tests only the events its words can match. Books of 300 and of 30,000
+    /// events (the design size) that differ only in events the words do not match test the same
+    /// events and list the same rows; with no words, the filters list every event.
+    #[test]
+    fn a_search_tests_only_the_events_its_words_can_match() {
+        let mut tested = Vec::new();
+        for size in [300, 30_000] {
+            let mut book = Book::default();
+            book.add(Kind::Event, None);
+            let blank = book.events.remove(0);
+            book.events.extend((0..size).map(|i| Event {
+                id: format!("filler-{i}"),
+                title: format!("Qzv {i}"),
+                notes: "Kjx vvq.".to_owned(),
+                ..blank.clone()
+            }));
+            for title in ["The smugglers flee", "Mill burns"] {
+                let id = book.add(Kind::Event, None);
+                if let Some(event) = book.events.iter_mut().find(|event| event.id == id) {
+                    event.title = title.to_owned();
+                    event.place = "The old mill".to_owned();
+                }
+            }
+            let mut page = TimelinePage::default();
+            let _ = page.view(&book);
+            let mut row = Vec::new();
+            for words in ["mill", "smugglers", "ill", "old m", "burns."] {
+                page.search = words.to_owned();
+                let before = EVENTS_TESTED.with(std::cell::Cell::get);
+                let rows = page.view(&book).rows.len();
+                row.push((
+                    words,
+                    EVENTS_TESTED.with(std::cell::Cell::get) - before,
+                    rows,
+                ));
+            }
+            page.search.clear();
+            assert_eq!(
+                page.view(&book).rows.len(),
+                size + 2,
+                "no words: every event"
+            );
+            tested.push(row);
+        }
+        for ((words, small, rows), big) in tested[0].iter().zip(&tested[1]) {
+            assert!(
+                *rows > 0 || *words == "burns.",
+                "{words:?} finds its events"
+            );
+            assert_eq!(
+                big,
+                &(*words, *small, *rows),
+                "{words:?}: events its words do not match cost nothing more"
+            );
+            assert!(*small <= 2, "{words:?} tests its matches only: {small}");
+        }
     }
 
     /// Review of PR 340: a removal that notes link to keeps its warning when the DM opens
