@@ -727,11 +727,13 @@ pub(super) fn render(
     let id = format!("{name}-footer");
     if shape == FooterShape::FirstLine {
         let on_press = on_press.clone();
-        if let Some(line) =
-            kit::messages::one_line(id.clone(), in_tile, move |pressed, window, cx| {
-                on_press(pressed, window, cx)
-            })
-        {
+        if let Some(line) = kit::messages::one_line(
+            id.clone(),
+            in_tile,
+            room.width,
+            window,
+            move |pressed, window, cx| on_press(pressed, window, cx),
+        ) {
             pane = pane.footer(line);
         }
     } else if !in_tile.is_empty() {
@@ -741,9 +743,11 @@ pub(super) fn render(
                 .flex()
                 .flex_col()
                 .gap(S)
-                .children(kit::messages::lines(
+                .children(kit::messages::lines_in(
                     id.clone(),
                     in_tile,
+                    room.width,
+                    window,
                     move |pressed, window, cx| on_press(pressed, window, cx),
                 ))
                 .into_any_element(),

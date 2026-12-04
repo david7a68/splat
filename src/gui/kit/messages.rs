@@ -64,27 +64,107 @@ pub fn lines<A: Clone + 'static>(
         .collect()
 }
 
-/// The short label of an Undo in a one-line message (`one_line`): its whole words are its hover
+/// Every line, as `lines`, in a place `width` wide (a DM screen tile's footer): each Undo's label
+/// by `undo_label`.
+pub fn lines_in<A: Clone + 'static>(
+    id: impl Into<ElementId>,
+    lines: Vec<PlainLine<A>>,
+    width: gpui::Pixels,
+    window: &Window,
+    on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
+    let id: ElementId = id.into();
+    let on_press: OnPress<A> = Rc::new(on_press);
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(at, line)| {
+            let label = label_of(&line, window, width, false);
+            message_in(
+                line_id(&id, at, &line),
+                line,
+                on_press.clone(),
+                false,
+                label,
+            )
+            .into_any_element()
+        })
+        .collect()
+}
+
+/// The short label of an Undo in a narrow place (`undo_label`): its whole words are its hover
 /// and its accessible name.
 pub const UNDO_SHORT: &str = "Undo";
+
+/// How an Undo shows its words (`undo_label`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndoLabel {
+    /// Its whole words.
+    Whole,
+    /// `UNDO_SHORT`, with its whole words in its hover and its accessible name.
+    Short,
+}
+
+/// An Undo of `words` with `label`: a quiet button that may start a line.
+fn undo_button(id: ElementId, words: &str, label: UndoLabel) -> Button {
+    match label {
+        UndoLabel::Whole => Button::quiet(id, words.to_owned()),
+        UndoLabel::Short => Button::quiet(id, UNDO_SHORT)
+            .name(words.to_owned())
+            .hint(words.to_owned()),
+    }
+    .icon(icons::UNDO)
+    .density(Density::Read)
+    .line_start()
+}
+
+/// The one rule for an Undo's label in a place `width` wide (a DM screen tile's footer), for a
+/// one-line message (`one_line`) and for a whole one (`lines_in`): its whole words when its button
+/// fits there whole (on one line, beside the words' least width; in a whole message, on a line of
+/// its own under the words, hung to the text edge), else `UndoLabel::Short`.
+pub fn undo_label(window: &Window, width: gpui::Pixels, one_line: bool, words: &str) -> UndoLabel {
+    let button = undo_button(ElementId::Name("undo".into()), words, UndoLabel::Whole);
+    let needs = if one_line {
+        Message::one_line_least(window, button.width(window))
+    } else {
+        Message::lead(window) + button.width(window) - button.hang()
+    };
+    if needs <= width {
+        UndoLabel::Whole
+    } else {
+        UndoLabel::Short
+    }
+}
+
+/// `line`'s Undo label in a place `width` wide (`undo_label`).
+fn label_of<A>(
+    line: &PlainLine<A>,
+    window: &Window,
+    width: gpui::Pixels,
+    one_line: bool,
+) -> UndoLabel {
+    line.undo.as_ref().map_or(UndoLabel::Whole, |undo| {
+        undo_label(window, width, one_line, &undo.label)
+    })
+}
 
 /// The least width of a one-line message with an Undo (`one_line`): its words keep a least
 /// width, and the Undo, with its short label, is whole. A place narrower than this shows no
 /// one-line message (a DM screen tile then gives its lines to the page's footer).
 pub fn one_line_least(window: &Window) -> gpui::Pixels {
-    let undo = crate::gui::theme::S * 2.0
-        + crate::gui::theme::ICON_SLOT
-        + super::measure::width(window, Type::Strong, UNDO_SHORT);
-    Message::one_line_least(window, undo)
+    let undo = undo_button(ElementId::Name("undo".into()), "", UndoLabel::Short);
+    Message::one_line_least(window, undo.width(window))
 }
 
-/// The first of `lines` as one line (`Message::one_line`), for a place with room for no more (a
-/// short DM screen tile's footer): its words cut with `…` and whole in their hover and name, then
-/// its Undo with its short label (`UNDO_SHORT`, its whole words in its hover and name), whole,
-/// and its choices. The other lines show when there is room.
+/// The first of `lines` as one line (`Message::one_line`), for a place `width` wide with room for
+/// no more (a short DM screen tile's footer): its words cut with `…` and whole in their hover and
+/// name, then its Undo, whole, with its label by `undo_label`, and its choices. The other lines
+/// show when there is room.
 pub fn one_line<A: Clone + 'static>(
     id: impl Into<ElementId>,
     lines: Vec<PlainLine<A>>,
+    width: gpui::Pixels,
+    window: &Window,
     on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
     let id: ElementId = id.into();
@@ -95,8 +175,9 @@ pub fn one_line<A: Clone + 'static>(
         std::sync::Arc::new(line_id.clone()),
         SharedString::new_static("words"),
     );
+    let label = label_of(&line, window, width, true);
     Some(
-        message_in(line_id, line, Rc::new(on_press), false, true)
+        message_in(line_id, line, Rc::new(on_press), false, label)
             .one_line()
             .whole(words_id, whole)
             .into_any_element(),
@@ -124,17 +205,16 @@ pub fn message<A: Clone + 'static>(
     on_press: OnPress<A>,
     small: bool,
 ) -> Message {
-    message_in(id, line, on_press, small, false)
+    message_in(id, line, on_press, small, UndoLabel::Whole)
 }
 
-/// `message`; `short_undo`: its Undo shows `UNDO_SHORT`, with its whole words in its hover and
-/// accessible name (a one-line message, `one_line`).
+/// `message`, with its Undo's label as `undo_label` gave it.
 fn message_in<A: Clone + 'static>(
     id: ElementId,
     line: PlainLine<A>,
     on_press: OnPress<A>,
     small: bool,
-    short_undo: bool,
+    undo_label: UndoLabel,
 ) -> Message {
     let c = colors();
     let child = |name: &str| {
@@ -212,16 +292,7 @@ fn message_in<A: Clone + 'static>(
         let (line, on_press) = (line.clone(), on_press.clone());
         // It may start a line (under the words, or wrapped there): its words start at the text
         // edge, and beside the words the band's gap takes its hang back.
-        let button = if short_undo {
-            Button::quiet(child("undo"), UNDO_SHORT)
-                .name(undo.label.clone())
-                .hint(undo.label.clone())
-        } else {
-            Button::quiet(child("undo"), undo.label.clone())
-        }
-        .icon(icons::UNDO)
-        .density(Density::Read)
-        .line_start();
+        let button = undo_button(child("undo"), &undo.label, undo_label);
         if !under {
             message = message.hang(button.hang());
         }

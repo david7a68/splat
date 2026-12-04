@@ -4469,6 +4469,7 @@ fn rows_follow_their_items_in_a_tile() {
     shell.update(move |root, _, cx| {
         super::tiles::test_rows::did("short", "Wolf");
         super::tiles::test_rows::did("tiny", "Bell");
+        super::tiles::test_rows::did("tall", TALL);
         let grid = root.app.screen.screen().unwrap().grids()[0].id.clone();
         root.app.screen.test_tile_act(
             crate::screen::Footer::Tile {
@@ -4504,6 +4505,26 @@ fn rows_follow_their_items_in_a_tile() {
         !tiny.contains(&bell.center()),
         "a tile with no room: on the page's footer"
     );
+    // A narrow tile that shows all its lines: its Undo's whole words do not fit, so it shows
+    // `Undo`, whole in the tile, its whole words in its name (the one rule of both shapes).
+    let tall = tile_box(&mut shell, "tall");
+    let tall_undo = format!("Undo change to “{TALL}”");
+    let label = {
+        let words = tall_undo.clone();
+        shell.update(move |_, window, _| {
+            crate::gui::kit::messages::undo_label(window, tall.size.width, false, &words)
+        })
+    };
+    assert_eq!(label, crate::gui::kit::messages::UndoLabel::Short);
+    // Its frame's left hangs to the text edge (`Button::hang`); its end is in the tile.
+    let long = one_target(&mut shell, &tall_undo);
+    assert!(
+        tall.contains(&long.center())
+            && long.right() <= tall.right()
+            && long.top() >= tall.top()
+            && long.bottom() <= tall.bottom(),
+        "the whole footer's Undo is whole in the tile: {long:?} in {tall:?}"
+    );
     shell.capture(&format!("screen-rows__03-split-footer__{}", dims(window)));
     shell.click_at(second.center());
     assert_eq!(pressed(), ["undo Wolf"], "the kind's handler runs its Undo");
@@ -4511,16 +4532,21 @@ fn rows_follow_their_items_in_a_tile() {
     assert_eq!(pressed(), ["undo Bell"], "the kind's handler runs its Undo");
 }
 
-/// A short tile and a tile with no room for a footer line, both of the test kind.
+/// A short tile, a tile with no room for a footer line and a narrow tall tile, all of the test
+/// kind.
 const FOOTER_SCREEN: &str = r#"{
   "version": 1,
   "grids": [
     { "id": "table", "name": "Table", "tiles": [
       { "id": "short", "col": 0, "row": 0, "cols": 3, "rows": 2, "kind": "test-rows" },
-      { "id": "tiny", "col": 4, "row": 0, "cols": 2, "rows": 1, "kind": "test-rows" }
+      { "id": "tiny", "col": 4, "row": 0, "cols": 2, "rows": 1, "kind": "test-rows" },
+      { "id": "tall", "col": 7, "row": 0, "cols": 3, "rows": 5, "kind": "test-rows" }
     ] }
   ]
 }"#;
+
+/// The tall tile's result: words too long for its Undo's whole label.
+const TALL: &str = "Bell of the Long Night at the North Gate of the Old Harbour Town";
 
 /// The one target named `name` (two would make a press on the first prove nothing).
 fn one_target(shell: &mut Shell, name: &str) -> Bounds<Pixels> {

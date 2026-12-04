@@ -223,6 +223,19 @@ impl Button {
         if self.kind == Kind::Quiet { S } else { M }
     }
 
+    /// Its frame's width: its padding, its icon's slot and its words, at least its height. Only
+    /// for a button with no key (a message's Undo, `kit::messages::undo_label`).
+    pub fn width(&self, window: &gpui::Window) -> Pixels {
+        let icon = if self.icon.is_some() {
+            ICON_SLOT
+        } else {
+            px(0.0)
+        };
+        let words = super::measure::width(window, self.font(), &self.label);
+        debug_assert!(self.key.is_none() && self.key_before.is_none());
+        (self.padding() * 2.0 + icon + words).max(self.height)
+    }
+
     /// How far a `line_start` button hangs left of its frame's place: its padding, and its
     /// icon's slot, so its words start at the text edge. A row of actions that may start a line
     /// (`kit::Message`'s band) adds it to the gap before them.
