@@ -2218,26 +2218,18 @@ fn package_file_changed() {
         .replace("Bite.", "Cinder Bite.");
     assert_ne!(before, changed);
     std::fs::write(&path, &changed).unwrap();
-    // A new file the search finds comes with it: the list under the search follows, and the
-    // open note stays open.
-    let pup = path.with_file_name("Cinder Wolf Pup.md");
-    let package_key = before
-        .lines()
-        .find_map(|line| line.strip_prefix("splat_key: ")?.split_once(':'))
-        .map(|(package, _)| package)
-        .expect("fixture: Cinder Wolf has a key");
+    // A new campaign file the search finds comes with it: the list under the search follows,
+    // and the open note stays open.
+    let pup = campaign_folder(&mut shell).join("Cinder Wolf Pup.md");
     let pup_text = crate::content_workspace::patch_fields(
-        &before,
+        &before.replace("\n# Cinder Wolf\n", "\n# Cinder Wolf Pup\n"),
         &[
             ("splat_name", Some("Cinder Wolf Pup".into())),
             (
                 "splat_id",
                 Some("5d2c8e61-0a4f-4b7e-9c13-7e2f4a9b6d01".into()),
             ),
-            (
-                "splat_key",
-                Some(format!("{package_key}:5d2c8e610a4f4b7e9c137e2f4a9b6d01").into()),
-            ),
+            ("splat_key", None),
         ],
     )
     .unwrap();
@@ -2257,10 +2249,10 @@ fn package_file_changed() {
         rows()
     );
     assert!(
-        !rows()
+        rows()
             .iter()
-            .any(|row| row.contains("Same entry in two files")),
-        "fixture: the new file is an entry of its own: {:?}",
+            .any(|row| row == "Cinder Wolf Pup · Creature · CR 1 · Campaign"),
+        "fixture: the new file is an entry of its own, with no fault: {:?}",
         rows()
     );
     assert_eq!(
