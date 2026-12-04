@@ -582,7 +582,9 @@ pub fn install(cx: &mut App) {
         t.caret = k.focus;
         t.selection = k.selection;
         t.muted = k.raised;
-        t.muted_foreground = k.muted;
+        // gpui-component draws a field's placeholder in this colour (in the parts Splat uses it
+        // is read for nothing else): placeholders are faint (docs/design-system.md, Text fields).
+        t.muted_foreground = k.faint;
         t.accent = k.hover;
         t.accent_foreground = k.text;
         t.primary = k.accent_fill;

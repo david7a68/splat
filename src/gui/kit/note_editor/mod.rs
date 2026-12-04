@@ -522,7 +522,7 @@ impl RenderOnce for NoteEditor {
         let mut frame = if in_page {
             page_frame(focused && !self.marked_by_caller)
         } else {
-            field::steady_frame(focused, Type::Prose.line())
+            field::frame(focused, Type::Prose.line())
         }
         .key_context("NoteEditor")
         .track_focus(&focus.clone().tab_stop(at_rest))

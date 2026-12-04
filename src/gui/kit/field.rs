@@ -373,12 +373,15 @@ impl RenderOnce for TextField {
             _ => (Type::Body, Density::Read.control()),
         };
         // gpui-component sets a smaller size of its own; the field's words and placeholder are
-        // the field's type.
+        // the field's type. The words' room is the frame's inside at either edge (`frame`), so
+        // the field is `height` high with or without the keyboard.
         let mut element = Input::new(&input)
             .appearance(false)
             .aria_label(name.clone())
             .disabled(self.disabled)
-            .text_size(ty.size());
+            .text_size(ty.size())
+            .h(height - FOCUS_WIDTH * 2.0)
+            .py_0();
         if self.tight {
             element = element.px_0();
         }
@@ -409,7 +412,14 @@ impl RenderOnce for TextField {
         // `Medium` size), under `<name> words` (a narrow field's placeholder must fit it whole).
         #[cfg(test)]
         {
+            // The frame keeps the focus edge's room at rest (`frame`).
+            let room = if focused {
+                gpui::px(0.0)
+            } else {
+                FOCUS_WIDTH - HAIRLINE_WIDTH
+            };
             let inset = XS
+                + room
                 + if self.tight {
                     gpui::px(0.0)
                 } else {
@@ -1053,8 +1063,6 @@ pub(super) fn section_rules(
     .size_full()
 }
 
-/// The well and edge every input shows: the well colour, a 3:1 field edge, and the focus colour
-/// at 2 px while it has the keyboard.
 /// The key context of every field the kit draws (`frame`), which tells a page's keys that the
 /// keyboard is typing ([`typing`]).
 const TYPING: &str = "SplatTextField";
@@ -1069,30 +1077,29 @@ pub fn typing(window: &Window) -> bool {
         .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
 }
 
+/// The well and edge every input shows (a text field, an editor, the note editor): the well
+/// colour, a 3:1 field edge, and the focus colour at 2 px while it has the keyboard. The edge's
+/// extra width at focus is room the frame keeps without it, so the frame's size and the words'
+/// place are one with or without the keyboard: focus moves nothing on the page, and nothing
+/// under a held pointer moves when a press gives it the keyboard.
 pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
     let c = colors();
-    div()
-        .key_context(TYPING)
-        .flex()
-        .items_center()
-        .min_h(height)
-        .px(XS)
-        .rounded(RADIUS_CONTROL)
-        .bg(c.well)
-        .border(if focused { FOCUS_WIDTH } else { HAIRLINE_WIDTH })
-        .border_color(if focused { c.focus } else { c.field_border })
-}
-
-/// `frame`, with the words in one place whether or not it has the keyboard: the edge's extra
-/// width at focus is room the frame keeps without it. The note editor's frame: a press on a note
-/// at rest gives it the keyboard, and nothing under a held pointer may move.
-pub(super) fn steady_frame(focused: bool, height: gpui::Pixels) -> Div {
     let room = if focused {
         gpui::px(0.0)
     } else {
         FOCUS_WIDTH - HAIRLINE_WIDTH
     };
-    frame(focused, height).px(XS + room).py(room)
+    div()
+        .key_context(TYPING)
+        .flex()
+        .items_center()
+        .min_h(height)
+        .px(XS + room)
+        .py(room)
+        .rounded(RADIUS_CONTROL)
+        .bg(c.well)
+        .border(if focused { FOCUS_WIDTH } else { HAIRLINE_WIDTH })
+        .border_color(if focused { c.focus } else { c.field_border })
 }
 
 /// A form field: its caption, its control, its help and its error, then `L`.
