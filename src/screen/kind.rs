@@ -261,7 +261,9 @@ impl Kind {
             },
             Self::Due => Spec {
                 title: "Due",
-                least: span(2, 2),
+                // Three columns: at the least width a notice's words keep room for three words
+                // on their first line beside `Done`.
+                least: span(3, 2),
                 default: span(3, 3),
             },
             Self::Section(_) => Spec {

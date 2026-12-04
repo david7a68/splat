@@ -3904,7 +3904,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | Encounters | `Fights and groups` | 3 × 2 | 4 × 4 |
 | Run | `Fight` | 2 × 1 | 3 × 2 |
 | Quick actions | `Quick actions` | 2 × 1 | 3 × 2 |
-| Due | `Due` | 2 × 2 | 3 × 3 |
+| Due | `Due` | 3 × 2 | 3 × 3 |
 
 ### Section tile
 

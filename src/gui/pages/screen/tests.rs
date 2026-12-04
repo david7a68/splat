@@ -4499,7 +4499,7 @@ fn tracker_tiles() -> String {
       {{ "id": "due", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "due" }},
       {{ "id": "narrow", "col": 8, "row": 0, "cols": 2, "rows": 1, "kind": "quick-actions",
         "actions": {RACE_ACTIONS} }},
-      {{ "id": "small", "col": 10, "row": 0, "cols": 2, "rows": 2, "kind": "due" }},
+      {{ "id": "small", "col": 9, "row": 2, "cols": 3, "rows": 2, "kind": "due" }},
       {{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }}
     ] }}
   ]
