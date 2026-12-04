@@ -7,11 +7,12 @@
 //!   blocks one control also shows the reason beside it in `Small` words.
 //! - A quiet action that starts a line of text uses `.line_start()`: its words stay at the text
 //!   edge and its padding (and icon) hang in the gutter.
-//! - Every target is at least 24 px; the default height is a `Scan` control (30 px).
+//! - Every target is at least 24 px; the default height is `CONTROL_HEIGHT` (30 px), the height
+//!   of a one-line text field.
 use super::{OnClick, target, tooltip::tip};
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type, TypeExt, XS,
-    colors,
+    CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
+    TypeExt, XS, colors,
 };
 use gpui::{
     App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -68,7 +69,7 @@ impl Button {
             icon_after: None,
             blocked: None,
             hint: None,
-            height: Density::Scan.control(),
+            height: CONTROL_HEIGHT,
             key: None,
             key_before: None,
             selected: false,

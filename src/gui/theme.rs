@@ -287,6 +287,10 @@ pub const TOOLTIP_WIDTH: Pixels = px(320.0);
 /// A dialog's distance from the window's top and sides.
 pub const DIALOG_INSET: Pixels = XXL;
 
+/// The height of a one-line control at rest and with the keyboard: a button's default and every
+/// one-line text field, so a field and the button beside it share a top and a bottom.
+pub const CONTROL_HEIGHT: Pixels = Density::Scan.control();
+
 /// How dense a control is, by what it is for (`docs/design-system.md`, Space, shape and density).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Density {
