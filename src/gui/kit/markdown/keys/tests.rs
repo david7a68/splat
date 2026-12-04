@@ -18,7 +18,8 @@ fn art(url: &str) -> Option<PathBuf> {
     (url == "https://a/map.png").then(|| PathBuf::from("map.png"))
 }
 
-/// The key's proposal on `words`, where the Reader agrees with it.
+/// The key's proposal on `words`, where the Reader agrees with it. The Reader prepares the
+/// blocks that hold the edit or the whole note (`Tier`): both give one answer.
 fn guarded(
     key: MarkdownKey,
     words: &str,
@@ -26,9 +27,17 @@ fn guarded(
     reversed: bool,
 ) -> Option<Proposal> {
     let proposal = markdown_key(key, words, selection, reversed)?;
-    INDEX
-        .with(|index| accepts(words, &proposal, Some(index), None, &art, None))
-        .then_some(proposal)
+    let answer = |tier| {
+        INDEX.with(|index| accepts_by(words, &proposal, Some(index), None, &art, None, tier))
+    };
+    let units = answer(Tier::Units);
+    assert_eq!(
+        units,
+        answer(Tier::Whole),
+        "both tiers give one answer: {key:?} on {words:?}, {:?}",
+        proposal.declared
+    );
+    units.then_some(proposal)
 }
 
 fn line_start(words: &str, at: usize) -> usize {
@@ -673,6 +682,8 @@ struct Shown {
     links: Vec<(String, LinkTarget)>,
     blocks: Vec<String>,
     words: String,
+    /// Each character of `words` with its look, and whether its source is in `free`.
+    looks: Vec<(char, Look, bool)>,
     items: Vec<(usize, Option<u64>)>,
 }
 
@@ -698,6 +709,7 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
         links: Vec::new(),
         blocks: Vec::new(),
         words: String::new(),
+        looks: Vec::new(),
         items: Vec::new(),
     };
     for block in &prepared.blocks {
@@ -728,6 +740,21 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
                 shown
                     .words
                     .extend(text.chars().filter(|c| !c.is_whitespace()));
+                // Each character's look, read from the paragraph's own stretches.
+                for (at, c) in text.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+                    let look = paragraph
+                        .words
+                        .looks
+                        .iter()
+                        .find(|(stretch, _)| stretch.start <= at && at < stretch.end)
+                        .map(|(_, look)| *look)
+                        .expect("every character has a look");
+                    let held = map
+                        .and_then(|map| map.at(ShownByte(at), false))
+                        .zip(free)
+                        .is_some_and(|(source, free)| free.contains(&source.0));
+                    shown.looks.push((c, look, held));
+                }
                 if let Some(lead) = lead_of(paragraph) {
                     shown.items.push((paragraph.depth, lead.number));
                 }
@@ -762,7 +789,7 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
 /// one less (an empty item gone), or one a level out.
 fn reader_oracle(before: &str, proposal: &Proposal, after: &str) -> Result<(), String> {
     let (free_before, free_after) = match &proposal.declared {
-        Declared::Style { before, after } => (Some(before), Some(after)),
+        Declared::Style { before, after, .. } => (Some(before), Some(after)),
         _ => (None, None),
     };
     let (mut old, mut new) = (shown_of(before, free_before), shown_of(after, free_after));
@@ -775,6 +802,7 @@ fn reader_oracle(before: &str, proposal: &Proposal, after: &str) -> Result<(), S
     if proposal.declared == Declared::Pair {
         for shown in [&mut old, &mut new] {
             shown.words.retain(|c| c != '*');
+            shown.looks.retain(|(c, ..)| *c != '*');
             shown.blocks.retain(|block| block != "rule");
         }
     }
@@ -786,6 +814,32 @@ fn reader_oracle(before: &str, proposal: &Proposal, after: &str) -> Result<(), S
     }
     if old.words != new.words {
         return fault("words", &old.words, &new.words);
+    }
+    // The looks: the same, but a style key's words, which all have its mark on after it (or
+    // off, but where marks of their own hold it), and at least one of which changed.
+    let styled = match &proposal.declared {
+        Declared::Style { strong, on, .. } => Some((*strong, *on)),
+        _ => None,
+    };
+    let mark = |look: &Look, strong: bool| if strong { look.strong } else { look.emphasis };
+    let mut changed = false;
+    for ((c, was, held), (_, is, held_now)) in old.looks.iter().zip(&new.looks) {
+        match styled {
+            Some((strong, on)) if *held || *held_now => {
+                // Words with marks of their own inside the key's keep their style when the
+                // key's marks go.
+                let kept = !on && mark(was, strong) == mark(is, strong);
+                if !(*held && *held_now) || !(mark(is, strong) == on || kept) {
+                    return fault(&format!("look of {c:?}"), was, is);
+                }
+                changed |= mark(was, strong) != mark(is, strong);
+            }
+            _ if was != is => return fault(&format!("look of {c:?}"), was, is),
+            _ => {}
+        }
+    }
+    if styled.is_some() && !changed {
+        return fault("key's words", &old.looks, &new.looks);
     }
     let depths = |items: &[(usize, Option<u64>)]| {
         let mut depths: Vec<usize> = items.iter().map(|(depth, _)| *depth).collect();
@@ -925,17 +979,69 @@ fn the_reader_refuses_what_its_rule_does_not_declare() {
         ),
         // The figure's brackets would show in its caption.
         (Emphasis, "*The keep* ([«image»](https://a/map.png))"),
+        // The same with its art still to load: the figure is in the words all the same.
+        (Emphasis, "*The keep* ([«image»](https://b/map.png))"),
+        // The link would no longer open its file: its destination is no word the Reader shows.
+        (Strong, "[the ford](«ferry».md)"),
     ] {
         assert_eq!(press(key, before), None, "{key:?} on {before:?}");
     }
     // The rule proposes each of them: the Reader is what refuses.
-    for (key, before) in [(Enter, "7. ‸\n1. Go south"), (Strong, "D&«amp»;D")] {
+    for (key, before) in [
+        (Enter, "7. ‸\n1. Go south"),
+        (Strong, "D&«amp»;D"),
+        (Strong, "[the ford](«ferry».md)"),
+        (Emphasis, "*The keep* ([«image»](https://b/map.png))"),
+    ] {
         let (words, selection) = marked(before);
         assert!(
             markdown_key(key, &words, selection, false).is_some(),
             "{before:?}"
         );
     }
+    // An edit no rule makes, declared as a style: words the Reader does not show (a link's
+    // title) are no style, and a destination never changes, though the words styled do.
+    let ask = |words: &str, range: Range<usize>, text: &str, styled: Range<usize>| {
+        let mut after = words.to_owned();
+        after.replace_range(range.clone(), text);
+        let at = |words: &str, part: &str| words.find(part).expect("in the words");
+        let declared = Declared::Style {
+            before: styled.clone(),
+            after: at(&after, &words[styled.clone()])..at(&after, &words[styled.clone()]) + styled.len(),
+            strong: true,
+            on: true,
+        };
+        // The selections of a rule's own proposal on the words: the guard reads only the edit.
+        let Some(Proposal {
+            edit: Edit::Replace { before, after, .. },
+            ..
+        }) = markdown_key(MarkdownKey::Strong, words, styled.clone(), false)
+        else {
+            panic!("the rule styles {styled:?} of {words:?}");
+        };
+        let proposal = Proposal {
+            edit: Edit::Replace {
+                range,
+                text: text.to_owned(),
+                before,
+                after,
+                joining: Joining::Alone,
+            },
+            declared,
+        };
+        INDEX.with(|index| accepts(words, &proposal, Some(index), None, &art, None))
+    };
+    let titled = "[the ford](ferry.md \"the old ford\")";
+    let title = titled.find("old").expect("a title");
+    assert!(
+        !ask(titled, title..title + 3, "**old**", title..title + 3),
+        "a link's title is no word the Reader shows"
+    );
+    let linked = "[the ford](ferry.md)";
+    assert!(
+        !ask(linked, 1..15, "**the ford**](**ferry", 1..9),
+        "a destination keeps its words"
+    );
     // A mark key's second press puts back what the first took away, a hard break after the
     // words too.
     for before in [
@@ -957,6 +1063,44 @@ fn the_reader_refuses_what_its_rule_does_not_declare() {
         let (twice, _) = apply(Strong, &once, after.range(), after.reversed())
             .unwrap_or_else(|| panic!("the second press on {once:?} acts"));
         assert_eq!(twice, words, "{before:?}");
+    }
+}
+
+/// A key on a long note: the Reader prepares the top-level blocks that hold the edit, before and
+/// after it, and the one on each side of them, and no other.
+#[test]
+fn a_key_on_a_long_note_prepares_the_blocks_that_hold_it() {
+    let day = "## Day\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n\n> A quote\n\n| Roll | Effect |\n|---|---|\n| 1 | Miss |\n\n";
+    let note = day.repeat(400);
+    let middle = note.len() / 2;
+    let item = middle + note[middle..].find("- one").expect("an item") + "- one".len();
+    let party = middle + note[middle..].find("party").expect("words");
+    // The block that holds the edit, and one on each side of it.
+    for (key, selection, held) in [
+        (
+            MarkdownKey::Enter,
+            item..item,
+            "The party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n\n> A quote\n",
+        ),
+        (
+            MarkdownKey::Strong,
+            party..party + 5,
+            "## Day\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n",
+        ),
+    ] {
+        PREPARED.with(|prepared| prepared.set(0));
+        assert!(
+            guarded(key, &note, selection, false).is_some(),
+            "{key:?} acts on the long note"
+        );
+        // `guarded` asks both tiers: the whole note once, before and after, and the held block.
+        let whole = 2 * note.len();
+        let prepared = PREPARED.with(std::cell::Cell::get) - whole;
+        assert!(
+            prepared <= 2 * (held.len() + 12),
+            "{key:?} prepares the block that holds the edit: {prepared} bytes, not {}",
+            note.len()
+        );
     }
 }
 

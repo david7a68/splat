@@ -3,17 +3,23 @@
 //! of the words before the edit and after it, with the campaign's index and art, as the note
 //! editor draws them (`Source::Written`). A key acts only where
 //!
+//! - every link and image of the note keeps its destination as written;
 //! - every block that does not hold the edit is drawn the same (`Block::drawn_eq`), but for the
 //!   numbers of the next items of the list that the edit gives one item more or less;
 //! - the links of the blocks that hold it go to the same targets, and their figures, captions,
 //!   tables and headings are the same;
-//! - their words are the same, with the same looks, but for what the rule declares: a new
-//!   item's mark (the next number, an empty task box), a quote's new line, the item gone or one
-//!   level out, the quote's end, the key's style on its words (and the Lookup link of a bold
-//!   name the campaign knows), a pair's own stars.
+//! - their words are the same, with the same looks, but for what the rule declares, and what it
+//!   declares happens: a new item's mark (the next number, an empty task box), a quote's new
+//!   line, the item gone or one level out, the quote's end, the key's style on (or off) its
+//!   words, every one of them words the Reader shows (and the Lookup link of a bold name the
+//!   campaign knows), a pair's own stars.
 //!
-//! It runs once for each key press, never on a frame: two preparations of the note (each
-//! O(the note)), and a walk of the blocks that hold the edit.
+//! It runs once for each key press, never on a frame, in two tiers. The one parse of the words
+//! before and after the edit (cheap, O(the note)) says that every top-level block outside the
+//! edit is the same, event for event, only moved; the Reader then prepares only the top-level
+//! blocks that hold the edit (`Tier::Units`). Where those cannot stand alone (the note has
+//! reference definitions, or a block outside the edit changed), it prepares the whole note
+//! (`Tier::Whole`): never a weaker guard, only a dearer one.
 use super::parse::{self, Block, Inputs, Look, Mode, Paragraph, Source};
 use super::source::{ShownByte, SourceByte};
 use crate::markdown_view::LinkTarget;
@@ -21,6 +27,8 @@ use gpui::{App, Pixels};
 use splat_content_ui::note_editor::Managed;
 use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::{Declared, Proposal};
+use pulldown_cmark::{Event, Tag};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -67,6 +75,27 @@ pub(crate) fn accepts(
     art: &dyn Fn(&str) -> Option<PathBuf>,
     managed: Option<Managed>,
 ) -> bool {
+    accepts_by(words, proposal, index, from, art, managed, Tier::Units)
+}
+
+/// What the Reader prepares for a key: the top-level blocks that hold the edit, or the whole
+/// note. Both give one answer (a test runs the key tables through both).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tier {
+    Units,
+    Whole,
+}
+
+/// `accepts`, with the Reader preparing what `tier` says.
+pub(crate) fn accepts_by(
+    words: &str,
+    proposal: &Proposal,
+    index: Option<&crate::lookup::ContentIndex>,
+    from: Option<uuid::Uuid>,
+    art: &dyn Fn(&str) -> Option<PathBuf>,
+    managed: Option<Managed>,
+    tier: Tier,
+) -> bool {
     let Edit::Replace {
         range,
         text,
@@ -76,11 +105,10 @@ pub(crate) fn accepts(
     else {
         return false;
     };
-    let declared = &proposal.declared;
     // Enter replaces the selection first: the words without it are the ones the rule declares
     // against, and the edit's bytes are the same bytes without the selection.
-    let enter = !matches!(declared, Declared::Style { .. } | Declared::Pair);
-    let (base, cut) = if enter {
+    let enter = !matches!(proposal.declared, Declared::Style { .. } | Declared::Pair);
+    let (whole_base, cut) = if enter {
         let selection = selection.range();
         if selection.start < range.start || range.end < selection.end {
             return false;
@@ -91,8 +119,42 @@ pub(crate) fn accepts(
     } else {
         (words.to_owned(), range.clone())
     };
-    let mut after = base.clone();
-    after.replace_range(cut.clone(), text);
+    let mut whole_after = whole_base.clone();
+    whole_after.replace_range(cut.clone(), text);
+    let moved = (cut.start + text.len()) as isize - cut.end as isize;
+    let (old, new) = (Read::of(&whole_base), Read::of(&whole_after));
+    // Every link and image keeps its destination as written: a key's marks never go into one.
+    if old.destinations().ne(new.destinations()) {
+        return false;
+    }
+    // A figure is in the words (`[image](url)`): while its art loads, the Reader still reads
+    // it as one, so the answer does not hang on when the art is there.
+    let pictures: HashSet<&str> = old.pictures(&whole_base).chain(new.pictures(&whole_after)).collect();
+    let art = |url: &str| art(url).or_else(|| pictures.contains(url).then(|| PathBuf::from(url)));
+    let units = (tier == Tier::Units && !old.references && !new.references)
+        .then(|| held(&whole_base, &old, &new, &cut, moved))
+        .flatten();
+    let (start, end) = units.unwrap_or((0, whole_base.len()));
+    let shift = |at: usize| at - start;
+    let base = &whole_base[start..end];
+    let after = &whole_after[start..(end as isize + moved) as usize];
+    #[cfg(test)]
+    PREPARED.with(|prepared| prepared.set(prepared.get() + base.len() + after.len()));
+    let cut = shift(cut.start)..shift(cut.end);
+    let declared = &match &proposal.declared {
+        Declared::Style {
+            before,
+            after,
+            strong,
+            on,
+        } => Declared::Style {
+            before: shift(before.start)..shift(before.end),
+            after: shift(after.start)..shift(after.end),
+            strong: *strong,
+            on: *on,
+        },
+        other => other.clone(),
+    };
     let prepare = |words: &str| {
         parse::prepare(
             words,
@@ -100,14 +162,14 @@ pub(crate) fn accepts(
                 mode: Mode::Reader,
                 index,
                 from,
-                art,
+                art: &art,
                 managed,
                 source: Source::Written,
             },
         )
     };
-    let old = prepare(&base);
-    let new = prepare(&after);
+    let old = prepare(base);
+    let new = prepare(after);
     let (Some(old_sources), Some(new_sources)) = (&old.source, &new.source) else {
         return false;
     };
@@ -177,7 +239,52 @@ pub(crate) fn accepts(
         Declared::Style {
             before: words_before,
             after: words_after,
+            strong,
+            on,
         } => {
+            // What the key declares happens: the words it styles are words the Reader shows,
+            // the same before and after, every one with the key's mark on after it (or off,
+            // but where a mark inside them holds it), and at least one changed; nothing else
+            // of their look changes but what the mark draws (and a Lookup link of a bold name).
+            let mark = |look: &Look| if *strong { look.strong } else { look.emphasis };
+            let kept = |look: &Look| {
+                (
+                    look.struck,
+                    look.fill,
+                    look.icon,
+                    if *strong { look.emphasis } else { look.strong },
+                )
+            };
+            let shown = |stream: &[(Token, Option<usize>)], words: &Range<usize>| {
+                stream
+                    .iter()
+                    .filter_map(|(token, at)| match token {
+                        Token::Char(c, Some(look)) if at.is_some_and(|at| words.contains(&at)) => {
+                            Some((*c, *look))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (was, is) = (shown(&before, words_before), shown(&now, words_after));
+            // Marks inside the words stay: words they hold keep their style when the key
+            // takes its own marks off.
+            let happens = !was.is_empty()
+                && was.iter().map(|(c, _)| c).eq(is.iter().map(|(c, _)| c))
+                && was.iter().zip(&is).all(|((_, x), (_, y))| {
+                    mark(y) == *on || (!*on && mark(x) == mark(y))
+                })
+                && was
+                    .iter()
+                    .zip(&is)
+                    .any(|((_, x), (_, y))| mark(x) != *on && mark(y) == *on)
+                && was
+                    .iter()
+                    .zip(&is)
+                    .all(|((_, x), (_, y))| kept(x) == kept(y));
+            if !happens {
+                return false;
+            }
             // The styled words as the Reader shows them.
             let mut styled = String::new();
             for (token, at) in &mut before {
@@ -219,8 +326,8 @@ pub(crate) fn accepts(
                 });
                 without_empty_paragraphs(stream);
             };
-            own(&mut before, &base, &old_sources[held_old.clone()], &cut);
-            own(&mut now, &after, &new_sources[held_new.clone()], &edited);
+            own(&mut before, base, &old_sources[held_old.clone()], &cut);
+            own(&mut now, after, &new_sources[held_new.clone()], &edited);
         }
         Declared::NewLine => {
             let at = place(&before, cut.start);
@@ -292,6 +399,177 @@ pub(crate) fn accepts(
         }
     }
     links.0 == links.1 && normal(before) == normal(now)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes of words the guard gave the Reader to prepare, before and after the edit (a
+    /// test reads it: a press on a long note prepares only the blocks that hold the edit).
+    pub(crate) static PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The one parse of a note's words (`note_editor::parse`): its events, each with the top-level
+/// block it is in; the top-level blocks' bytes; and whether the note has reference definitions
+/// (a link in one block can then read a definition in another).
+struct Read<'a> {
+    events: Vec<(Event<'a>, Range<usize>, usize)>,
+    units: Vec<Range<usize>>,
+    references: bool,
+}
+
+impl<'a> Read<'a> {
+    fn of(words: &'a str) -> Self {
+        let mut parser = splat_content_ui::note_editor::parse(words);
+        let (mut events, mut units, mut depth) = (Vec::new(), Vec::new(), 0_usize);
+        for (event, range) in parser.by_ref() {
+            if depth == 0 {
+                units.push(range.clone());
+            }
+            match event {
+                Event::Start(_) => depth += 1,
+                Event::End(_) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            events.push((event, range, units.len() - 1));
+        }
+        let references = parser.reference_definitions().iter().next().is_some();
+        Self {
+            events,
+            units,
+            references,
+        }
+    }
+
+    /// Each link's and image's destination as written, in order.
+    fn destinations(&self) -> impl Iterator<Item = &str> {
+        self.events.iter().filter_map(|(event, ..)| match event {
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                Some(&**dest_url)
+            }
+            _ => None,
+        })
+    }
+
+    /// The destinations of the links written as a figure's (`[image](url)`).
+    fn pictures<'w>(&'w self, words: &'w str) -> impl Iterator<Item = &'w str> {
+        self.events
+            .iter()
+            .filter_map(move |(event, range, _)| match event {
+                Event::Start(Tag::Link { dest_url, .. })
+                    if words[range.clone()].starts_with("[image](") =>
+                {
+                    Some(&**dest_url)
+                }
+                _ => None,
+            })
+    }
+
+    /// The events of the top-level blocks `units`, with their bytes.
+    fn of_units(&self, units: Range<usize>) -> impl Iterator<Item = (&Event<'a>, &Range<usize>)> {
+        let from = self.events.partition_point(|(.., unit)| *unit < units.start);
+        self.events[from..]
+            .iter()
+            .take_while(move |(.., unit)| *unit < units.end)
+            .map(|(event, range, _)| (event, range))
+    }
+
+    /// The top-level blocks that end at or before `at`, and those that start before `end`.
+    fn split(&self, at: usize, end: usize) -> Range<usize> {
+        self.units.partition_point(|unit| unit.end <= at)
+            ..self.units.partition_point(|unit| unit.start < end)
+    }
+}
+
+/// The bytes of the words before the edit (`words`, with the edit at `cut`, `moved` the bytes it
+/// adds) that the Reader prepares: the top-level blocks that hold the edit, before or after it,
+/// and one more on each side (the Reader reads a block beside another: a roll table's marker
+/// before it, a bold caption before a table), from the start of the first one's line. `None`
+/// where a top-level block outside them is not the same, event for event (moved by the edit
+/// after it): the whole note is prepared.
+fn held(
+    words: &str,
+    old: &Read,
+    new: &Read,
+    cut: &Range<usize>,
+    moved: isize,
+) -> Option<(usize, usize)> {
+    let edited_end = (cut.end as isize + moved) as usize;
+    // A block of the words after the edit, in bytes of the words before it.
+    let back = |unit: &Range<usize>| {
+        let at = |at: usize, end: bool| {
+            if at <= cut.start {
+                at
+            } else if at >= edited_end {
+                (at as isize - moved) as usize
+            } else if end {
+                cut.end
+            } else {
+                cut.start
+            }
+        };
+        at(unit.start, false)..at(unit.end, true)
+    };
+    let (mut start, mut end) = (cut.start, cut.end);
+    let grow = |unit: Range<usize>, start: &mut usize, end: &mut usize| {
+        let grown = unit.start < *start || unit.end > *end;
+        *start = (*start).min(unit.start);
+        *end = (*end).max(unit.end);
+        grown
+    };
+    // The blocks that hold the edit or touch it; then each block that overlaps those, on
+    // either side, until none is left.
+    for unit in &old.units {
+        if unit.start <= cut.end && unit.end >= cut.start {
+            grow(unit.clone(), &mut start, &mut end);
+        }
+    }
+    for unit in &new.units {
+        if unit.start <= edited_end && unit.end >= cut.start {
+            grow(back(unit), &mut start, &mut end);
+        }
+    }
+    loop {
+        let mut grown = false;
+        for unit in old
+            .units
+            .iter()
+            .cloned()
+            .chain(new.units.iter().map(back))
+        {
+            if unit.start < end && unit.end > start {
+                grown |= grow(unit, &mut start, &mut end);
+            }
+        }
+        if !grown {
+            break;
+        }
+    }
+    let around = old.split(start, end);
+    if let Some(before) = around.start.checked_sub(1) {
+        start = old.units[before].start;
+    }
+    if let Some(after) = old.units.get(around.end) {
+        end = after.end;
+    }
+    start = words[..start].rfind('\n').map_or(0, |n| n + 1);
+    let end_after = (end as isize + moved) as usize;
+    let (held_old, held_new) = (old.split(start, end), new.split(start, end_after));
+    let inside = |read: &Read, held: &Range<usize>, end: usize| {
+        read.units[held.clone()]
+            .iter()
+            .all(|unit| start <= unit.start && unit.end <= end)
+    };
+    let same_before = old
+        .of_units(0..held_old.start)
+        .eq(new.of_units(0..held_new.start));
+    let same_after = old
+        .of_units(held_old.end..old.units.len())
+        .map(|(event, range)| (event, range.start as isize + moved..range.end as isize + moved))
+        .eq(new
+            .of_units(held_new.end..new.units.len())
+            .map(|(event, range)| (event, range.start as isize..range.end as isize)));
+    (inside(old, &held_old, end) && inside(new, &held_new, end_after) && same_before && same_after)
+        .then_some((start, end))
 }
 
 /// Whether `a` and `b` are drawn the same, but for a paragraph's gap below it.

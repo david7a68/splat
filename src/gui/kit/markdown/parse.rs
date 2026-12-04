@@ -29,6 +29,11 @@ pub(crate) struct Look {
     pub slant: bool,
     /// Set in the icon font (a task's box, a missing link's warning).
     pub icon: bool,
+    /// Inside strong marks (`**`) and inside emphasis marks (`*`), as the words say: a
+    /// heading's words show no bold of their own and a quote's no slant of their own, but they
+    /// hold the marks all the same (the Markdown keys' guard reads them).
+    pub strong: bool,
+    pub emphasis: bool,
 }
 
 impl Look {
@@ -41,6 +46,8 @@ impl Look {
             fill: None,
             slant: false,
             icon: false,
+            strong: false,
+            emphasis: false,
         }
     }
 }
@@ -1478,6 +1485,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 &text,
                 Look {
                     fill: Some(c.hover),
+                    strong: strong > 0,
+                    emphasis: italic,
                     ..Look::plain(Type::Mono, text_color)
                 },
                 // Mono's own line puts code on the baseline of the serif beside it.
@@ -1517,6 +1526,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     struck,
                     // The UI face has no italic of its own: a row's emphasis slants.
                     slant: row.is_some() && italic,
+                    strong: strong > 0,
+                    emphasis: italic,
                     ..Look::plain(role, color)
                 };
                 let line = if heading.is_some() || code {

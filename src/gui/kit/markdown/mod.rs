@@ -1399,6 +1399,8 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                     fill: None,
                     slant: false,
                     icon: false,
+                    strong: false,
+                    emphasis: false,
                 },
                 |(_, look)| *look,
             );

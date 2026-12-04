@@ -47,12 +47,15 @@ pub enum Declared {
     ItemOut,
     /// Enter on an empty quote line: the quote no longer holds the line.
     QuoteEnds,
-    /// Ctrl+B or Ctrl+I on words: the words at bytes `before` of the words before the edit are
-    /// the words at bytes `after` of the words after it, with the key's style on or off. Bold
-    /// words that the campaign knows are a link to Lookup (the Reader's rule).
+    /// Ctrl+B (`strong`) or Ctrl+I on words: the words at bytes `before` of the words before
+    /// the edit are the words at bytes `after` of the words after it, every one of them with the
+    /// key's style `on` (or off) after it. Bold words that the campaign knows are a link to
+    /// Lookup (the Reader's rule).
     Style {
         before: Range<usize>,
         after: Range<usize>,
+        strong: bool,
+        on: bool,
     },
     /// Ctrl+B or Ctrl+I with a caret: an empty pair of marks put in or taken away. Its stars
     /// show as they are, or as a rule on a line of their own.
@@ -629,14 +632,9 @@ fn escaped_tables(words: &str, potholes: &[usize]) -> Vec<Range<usize>> {
     }
     escaped.push_str(&words[last..]);
     // A byte of the escaped words in the words: the `\` before pothole `k` is at its byte
-    // plus `k`.
-    let back = |at: usize| {
-        at - potholes
-            .iter()
-            .enumerate()
-            .take_while(|(k, bar)| *bar + k < at)
-            .count()
-    };
+    // plus `k`, so the escaped bytes of the `\`s rise, and a search finds those before `at`.
+    let slashes: Vec<usize> = potholes.iter().enumerate().map(|(k, bar)| bar + k).collect();
+    let back = |at: usize| at - slashes.partition_point(|&slash| slash < at);
     parse(&escaped)
         .filter(|(event, _)| matches!(event, Event::Start(Tag::Table(_))))
         .map(|(_, range)| {
@@ -873,6 +871,8 @@ fn toggle_marks(
         let declared = Declared::Style {
             before: a..b,
             after: a - mark..b - mark,
+            strong: mark == 2,
+            on: false,
         };
         Some(((a - mark..b + mark, inner.to_owned(), ends(&map)), declared))
     } else {
@@ -890,6 +890,8 @@ fn toggle_marks(
         let declared = Declared::Style {
             before: a..b,
             after: a + mark..b + mark,
+            strong: mark == 2,
+            on: true,
         };
         Some((
             (a..b, format!("{marks}{inner}{marks}"), ends(&map)),
