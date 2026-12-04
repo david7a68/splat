@@ -33,6 +33,7 @@
 //! campaign package and the removal of the old note as rows of their own. Recovery touches no
 //! file outside the campaign package, and none through a linked folder.
 use super::disk;
+pub use super::disk::{NotKnown, Undone, Writes};
 use super::{
     EntitySnapshot,
     content::{ContentNote, item_identity, spell_identity},
@@ -41,6 +42,7 @@ use super::{
 use crate::content::{Entry, Reference};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use splat_campaign::file_batch::Change;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -1621,11 +1623,16 @@ fn generated_entry(campaign: &Path, note: &Entry) -> Option<Entry> {
     Entry::parse(&note.path, super::campaign::parts(&text).generated).ok()
 }
 
-/// What Apply did: one line per reviewed choice, in the order they came.
+/// What Apply did: one line per reviewed choice, in the order they came, and the record of
+/// every write it made (its Undo).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use = "an Apply’s lines say what was done; a caller that drops them tells the DM nothing"]
 pub struct Applied {
     pub lines: Vec<Line>,
+    /// Made by `apply` alone, as it wrote (`disk::recording`); shared by the copies of a report.
+    writes: Arc<Writes>,
+    /// The campaign it changed: its Undo asks its notes what still needs a note it removes.
+    campaign: PathBuf,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -1673,6 +1680,59 @@ impl Outcome {
     }
 }
 impl Applied {
+    /// A report with these lines and no writes, so no Undo (tests).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn of_lines(lines: Vec<Line>) -> Self {
+        Self {
+            lines,
+            writes: Arc::default(),
+            campaign: PathBuf::new(),
+        }
+    }
+
+    /// A report with these lines whose record does not know what `path` held before it, so
+    /// it wrote and has no Undo (tests).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn not_known_for_tests(lines: Vec<Line>, path: &Path, why: NotKnown) -> Self {
+        let mut writes = Writes::default();
+        writes.mark_not_known(path, why);
+        Self {
+            lines,
+            writes: Arc::new(writes),
+            campaign: PathBuf::new(),
+        }
+    }
+
+    /// Whether this Apply wrote anything.
+    pub fn wrote(&self) -> bool {
+        !self.writes.is_empty()
+    }
+
+    /// Whether this Apply has an Undo: it wrote, and its record knows what every file held
+    /// before it.
+    pub fn undoable(&self) -> bool {
+        self.wrote() && self.writes.not_known().is_none()
+    }
+
+    /// Why this Apply has no Undo: the first file whose state before it is not known.
+    pub fn not_known(&self) -> Option<(&Path, NotKnown)> {
+        self.writes.not_known()
+    }
+
+    /// The files this Apply changed (tests).
+    pub fn changed(&self) -> impl Iterator<Item = &Path> {
+        self.writes.paths()
+    }
+
+    /// Puts back every file this Apply changed, whole or not, under the save lock (a sheet save
+    /// on another thread waits). Only while each file still holds what this Apply left; an
+    /// archive it made goes only while it holds the bytes it got. See [`Undone`].
+    pub fn undo(&self) -> Undone {
+        let _saving = saving();
+        self.writes
+            .undo(|changes| still_needed(&self.campaign, changes))
+    }
+
     /// How many choices are done: moved or removed.
     #[must_use = "the count of what was done is the only reason to ask for it"]
     pub fn done(&self) -> usize {
@@ -1708,6 +1768,9 @@ impl Applied {
 /// let applied = apply(std::path::Path::new("/c"), &Destinations::default(), &[], &[]);
 /// assert!(applied.lines.is_empty());
 /// ```
+///
+/// Every write it makes goes into its record, as it writes (`disk::recording`): the report's
+/// Undo puts back exactly what this Apply changed, whole or not.
 #[must_use = "an Apply’s lines say what was done; a caller that drops them tells the DM nothing"]
 pub fn apply(
     campaign: &Path,
@@ -1715,16 +1778,97 @@ pub fn apply(
     records: &[EntitySnapshot],
     reviewed: &[Proposal],
 ) -> Applied {
+    let (lines, writes) =
+        disk::recording(|| apply_lines(campaign, destinations, records, reviewed));
+    Applied {
+        lines,
+        writes: Arc::new(writes),
+        campaign: campaign.to_owned(),
+    }
+}
+
+/// The question the forward removal asks (`Complete::users`), for the notes an Undo removes
+/// (the notes its Apply made): does a note the Undo leaves as it is (one the DM wrote or edited
+/// since) need one? A note the batch puts back keeps the id it held, so a removed note whose id
+/// it holds stays found. `Some`: the Undo refuses, by the name of the note that needs it.
+fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
+    let relative = |path: &Path| {
+        path.strip_prefix(campaign)
+            .ok()
+            .map(|relative| relative.to_string_lossy().into_owned())
+            .filter(|relative| relative.ends_with(".md"))
+    };
+    let parsed = |path: &Path, bytes: Option<&[u8]>| {
+        let text = std::str::from_utf8(bytes?).ok()?;
+        Entry::parse(&relative(path)?, text).ok()
+    };
+    let removed: Vec<(&Change, Uuid)> = changes
+        .iter()
+        .filter(|change| change.after.is_none())
+        .filter_map(|change| Some((change, parsed(&change.path, change.before.as_deref())?.id)))
+        .collect();
+    if removed.is_empty() {
+        return None;
+    }
+    let notes = match Notes::read(campaign) {
+        Ok(notes) => notes,
+        Err(error) => return Some(Undone::Refused(error)),
+    };
+    let complete = match notes.complete() {
+        Ok(complete) => complete,
+        Err(unreadable) => return Some(Undone::Refused(unreadable.words())),
+    };
+    let touched: BTreeSet<String> = changes
+        .iter()
+        .filter_map(|change| relative(&change.path))
+        .collect();
+    let restored: Vec<Entry> = changes
+        .iter()
+        .filter_map(|change| parsed(&change.path, change.after.as_deref()))
+        .collect();
+    for (change, id) in removed {
+        let kept = notes
+            .with_id(id)
+            .any(|entry| !touched.contains(&entry.path))
+            || restored.iter().any(|entry| entry.id == id);
+        if kept {
+            continue;
+        }
+        let users = match complete.users(id) {
+            Ok(users) => users,
+            Err(unreadable) => return Some(Undone::Refused(unreadable.words())),
+        };
+        // A note the batch puts back holds its words from before the Apply: what it needs, it
+        // needed then. Only a note the Undo leaves as it is now can need a note made since.
+        if let Some(user) = users
+            .into_iter()
+            .find(|entry| !touched.contains(&entry.path))
+        {
+            return Some(Undone::Needed {
+                note: change.path.clone(),
+                user: user.name.clone(),
+            });
+        }
+    }
+    None
+}
+
+fn apply_lines(
+    campaign: &Path,
+    destinations: &Destinations,
+    records: &[EntitySnapshot],
+    reviewed: &[Proposal],
+) -> Vec<Line> {
     let mut outcomes: Vec<Option<Outcome>> = vec![None; reviewed.len()];
-    let lines = |outcomes: Vec<Option<Outcome>>| Applied {
-        lines: reviewed
+    let lines = |outcomes: Vec<Option<Outcome>>| -> Vec<Line> {
+        reviewed
             .iter()
             .zip(outcomes)
             .map(|(proposal, outcome)| Line {
                 proposal: proposal.clone(),
                 outcome: outcome.unwrap_or_else(|| Outcome::not_done("Apply stopped.")),
             })
-            .collect(),
+            .collect()
     };
     let stop = |outcomes: &mut Vec<Option<Outcome>>, reason: &str| {
         for outcome in outcomes.iter_mut().filter(|outcome| outcome.is_none()) {
@@ -4736,18 +4880,16 @@ mod tests {
             .unwrap();
         let proposals = check(campaign.path(), &none(), std::slice::from_ref(&ash)).unwrap();
         assert_eq!(proposals[0].change, Move::ToCampaign);
-        assert_eq!(
-            apply(
-                campaign.path(),
-                &none(),
-                std::slice::from_ref(&ash),
-                &proposals
-            )
-            .done(),
-            1
+        let applied = apply(
+            campaign.path(),
+            &none(),
+            std::slice::from_ref(&ash),
+            &proposals,
         );
+        assert_eq!(applied.done(), 1);
         let route = Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].clone();
         let path = route.path().unwrap().to_owned();
+        let made = fs::read(campaign.path().join(&path)).unwrap();
         let cedar = character(301, "Cedar", &[(8, "Old Wand", WORDS)]);
         cedar
             .save_campaign_copy_to(campaign.path(), &none())
@@ -4756,6 +4898,19 @@ mod tests {
         assert_eq!(files, [campaign.path().join(&path)], "one file for one id");
         assert!(sheet_requires(&ash, campaign.path(), route.id));
         assert!(sheet_requires(&cedar, campaign.path(), route.id));
+        // #977 R5: the Undo would remove the note the Apply made, and Cedar, saved since, needs
+        // it. (Cedar's save wrote the note too: here it holds the Apply's bytes again, so only
+        // the need stops the Undo.) The Undo refuses by Cedar's name, and nothing changes.
+        let written = fs::read(campaign.path().join(&path)).unwrap();
+        fs::write(campaign.path().join(&path), &made).unwrap();
+        let before_undo = tree(campaign.path());
+        let undone = applied.undo();
+        assert!(
+            matches!(&undone, Undone::Needed { note, user } if note == &campaign.path().join(&path) && user == "Cedar"),
+            "the Undo refuses by the name of the note that needs it: {undone:?}"
+        );
+        assert_eq!(tree(campaign.path()), before_undo, "nothing changed");
+        fs::write(campaign.path().join(&path), &written).unwrap();
         // Renamed on D&D Beyond: the note takes the new name, and keeps its path and its id.
         let mut renamed = ash.clone();
         for item in &mut renamed.inventory {
@@ -4803,14 +4958,56 @@ mod tests {
 
         // A removal saves no sheet, so an edited sheet does not stop it.
         fs::write(&sheet, saved.replace("# Example", "# Edited")).unwrap();
+        let (start, words) = (tree(campaign.path()), fs::read(&note).unwrap());
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert!(
             matches!(&applied.lines[0].outcome, Outcome::Removed { archived: Some(archive) } if archive.exists()),
             "{applied:?}"
         );
         assert!(!note.exists());
-        assert!(note.with_extension("md.splat-archive").exists());
+        let archive = note.with_extension("md.splat-archive");
+        assert!(archive.exists());
+        // #977 R2: the campaign folder moved away. The Undo makes no folder: it refuses by the
+        // first path whose folder is gone, and the old folder stays absent.
+        let moved = campaign.path().with_extension("moved");
+        fs::rename(campaign.path(), &moved).unwrap();
+        let undone = applied.undo();
+        assert!(
+            matches!(&undone, Undone::Changed { path, .. } if path == &note),
+            "the Undo refuses by the path whose folder is gone: {undone:?}"
+        );
+        assert!(!campaign.path().exists(), "the Undo made no folder");
+        fs::rename(&moved, campaign.path()).unwrap();
+        // #977: its Undo. A file that a sync put at the note's path since refuses it, by that
+        // path, and nothing changes.
+        fs::write(&note, "A sync's words.\n").unwrap();
+        let applied_tree = tree(campaign.path());
+        let undone = applied.undo();
+        assert!(
+            matches!(&undone, Undone::Changed { path, refusal: splat_campaign::file_batch::Refusal::Exists } if path == &note),
+            "the Undo refuses by the note's path: {undone:?}"
+        );
+        assert_eq!(
+            tree(campaign.path()),
+            applied_tree,
+            "a refused Undo writes nothing"
+        );
+        // With the path free again, the Undo puts the note back. The archive changed since
+        // (the DM wrote in it), so it stays, and the Undo says so.
+        fs::remove_file(&note).unwrap();
+        fs::write(&archive, "The DM's words.\n").unwrap();
+        let undone = applied.undo();
+        assert!(
+            matches!(&undone, Undone::Done { kept, faults } if kept == std::slice::from_ref(&archive) && faults.is_empty()),
+            "the changed archive stays, and the Undo says so: {undone:?}"
+        );
+        assert_eq!(fs::read(&note).unwrap(), words, "the note's exact bytes");
+        assert_eq!(fs::read_to_string(&archive).unwrap(), "The DM's words.\n");
+        fs::remove_file(&archive).unwrap();
+        assert_eq!(tree(campaign.path()), start, "the campaign is as it was");
         fs::write(&sheet, &saved).unwrap();
+        let applied = apply(campaign.path(), &destinations, &records, &keys);
+        assert!(matches!(&applied.lines[0].outcome, Outcome::Removed { .. }));
 
         // A move whose sheet fails its dry run (here: an edited sheet) is refused, and Apply
         // writes nothing at all. With the edit gone, the same move runs.
@@ -5948,6 +6145,11 @@ mod tests {
             );
             assert_eq!(applied.done(), 4, "{applied:?}");
             let goal = tree(goal_root.path());
+            // S6 (#977): the Undo puts back every file, and removes the archives it made.
+            assert!(
+                matches!(applied.undo(), Undone::Done { ref kept, ref faults } if kept.is_empty() && faults.is_empty())
+            );
+            assert_eq!(tree(goal_root.path()), before, "S6: the Undo of the goal");
             let routes_before = Manifest::read(&saving(), &fixture_root.path().join("campaign"))
                 .unwrap()
                 .routes;
@@ -5971,6 +6173,26 @@ mod tests {
                         }
                         (Err(_), Kind::Error) => panic!("{at}: Apply panicked"),
                         _ => {}
+                    }
+                    // S6 (#977): the Undo of the stopped Apply, on a copy, puts back the start:
+                    // it covers exactly what this Apply wrote, whole or not.
+                    if kind == Kind::Error {
+                        let again = tempfile::tempdir().unwrap();
+                        let (reviewed, _) = run(again.path());
+                        faults::arm(n, kind);
+                        let stopped = apply(
+                            &again.path().join("campaign"),
+                            &destinations(again.path()),
+                            &records,
+                            &reviewed,
+                        );
+                        faults::disarm();
+                        let undone = stopped.undo();
+                        assert!(
+                            matches!(undone, Undone::Done { ref kept, ref faults } if kept.is_empty() && faults.is_empty()),
+                            "{at}: S6 {undone:?}"
+                        );
+                        assert_eq!(tree(again.path()), before, "{at}: S6 the Undo");
                     }
                     let now = tree(root.path());
                     with_records += usize::from(

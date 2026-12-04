@@ -1155,7 +1155,12 @@ impl CampaignContent {
         self.end_plain(PageResult::Applied);
         // A new act: an older failure no longer answers the last act.
         self.answer = None;
-        self.start_check(ctx, campaigns, active.clone(), Some(reviewed));
+        self.start_check(
+            ctx,
+            campaigns,
+            active.clone(),
+            Some(super::Act::Apply(reviewed)),
+        );
     }
 
     /// The package choices differ from Campaign.md's.

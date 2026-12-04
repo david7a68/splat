@@ -745,6 +745,7 @@ fn packages_review_and_apply() {
     });
     checked(&mut shell);
     // Apply: the old note goes to its archive, the footer says so, and the blocked change stays.
+    let old_words = std::fs::read(active.path.join(OLD)).unwrap();
     shell.click("Apply 1 change");
     checked(&mut shell);
     assert!(
@@ -777,6 +778,97 @@ fn packages_review_and_apply() {
         "a newer report ends the failed one"
     );
     shell.capture("campaign-content__20-package-change-applied__1200x800");
+    // #977: the Apply's result keeps its Undo through an act on another object (B: a package
+    // choice saved with Ctrl+S, which writes Campaign.md). The Undo puts the note back and
+    // removes the archive the Apply made; B's change stays, and the Apply's words go with its
+    // data.
+    const APPLIED: &str = "1 change applied. The old note is archived beside its path.";
+    const OLD_ROW: &str = "Old Rod (item): remove; no current entry uses it";
+    let archive = active
+        .path
+        .join("Campaign Package/Items/Old Rod.md.splat-archive");
+    let campaign_md = active.path.join("Campaign.md");
+    let before_b = std::fs::read(&campaign_md).unwrap();
+    shell.update(move |root, _, _| {
+        root.app
+            .campaign_content
+            .toggle_package(active_id(root), package.0, !package.1);
+    });
+    shell.press("ctrl-s");
+    content_loaded(&mut shell);
+    let saved_b = std::fs::read(&campaign_md).unwrap();
+    assert_ne!(saved_b, before_b, "B wrote Campaign.md");
+    assert!(
+        footer(&mut shell).iter().any(|words| words == APPLIED)
+            && shell.bounds("Undo apply").is_some(),
+        "B keeps the Apply's result and its Undo: {:?}",
+        footer(&mut shell)
+    );
+    shell.click("Undo apply");
+    checked(&mut shell);
+    content_loaded(&mut shell);
+    assert_eq!(
+        std::fs::read(active.path.join(OLD)).ok(),
+        Some(old_words),
+        "the note's exact bytes"
+    );
+    assert!(!archive.exists(), "the archive the Apply made goes");
+    assert_eq!(
+        std::fs::read(&campaign_md).unwrap(),
+        saved_b,
+        "B's change stays"
+    );
+    let words = footer(&mut shell);
+    assert!(
+        !words.iter().any(|words| words == APPLIED)
+            && words.iter().any(|words| words == "Apply undone.")
+            && shell.bounds("Undo apply").is_none(),
+        "the Apply's words and Undo go with its data: {words:?}"
+    );
+    assert!(
+        review(&mut shell)
+            .0
+            .iter()
+            .any(|(words, ..)| words == OLD_ROW),
+        "the change is there to review again"
+    );
+    shell.capture("campaign-content__20b-package-apply-undone__1200x800");
+    // #1037: the package B turned off is turned on again and saved, as the DM does it. Its line
+    // stayed in the file, so it is chosen again at that line. Then the change is applied again:
+    // the rest of this test starts from that Apply.
+    shell.update(move |root, _, _| {
+        root.app
+            .campaign_content
+            .toggle_package(active_id(root), package.0, package.1);
+    });
+    shell.press("ctrl-s");
+    content_loaded(&mut shell);
+    let ticked = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .filter(|line| line.starts_with("- [x]"))
+            .count()
+    };
+    assert_eq!(
+        (
+            shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned)),
+            ticked(&std::fs::read(&campaign_md).unwrap()),
+        ),
+        (None, ticked(&before_b)),
+        "a package turned off and saved, then on and saved, is saved"
+    );
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(&mut shell);
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    assert!(
+        !active.path.join(OLD).exists() && archive.exists(),
+        "the change applied again: {:?}",
+        footer(&mut shell)
+    );
     // Issue 953: a move that an Apply committed and did not finish is a row of its own, read
     // from the record in the manifest. One waits only for its clean-up; one waits for a sheet
     // that has no saved D&D Beyond data, so it is blocked.
@@ -881,27 +973,25 @@ fn packages_review_and_apply() {
             outcome,
         };
         let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
-        held.finish_with(Applied {
-            lines: vec![
-                line("Orb", Outcome::Removed { archived: None }),
-                line("Cup", Outcome::Stale),
-                line(
-                    "Staff",
-                    Outcome::Unfinished {
-                        left: Left::Sheets(vec!["Ash".into()]),
-                        error: "Could not save campaign copy.".into(),
-                    },
-                ),
-                line(
-                    "Wand",
-                    Outcome::NotDone {
-                        reason: "Another note is at Rod.md.".into(),
-                        added: None,
-                        archived: None,
-                    },
-                ),
-            ],
-        });
+        held.finish_with(Applied::of_lines(vec![
+            line("Orb", Outcome::Removed { archived: None }),
+            line("Cup", Outcome::Stale),
+            line(
+                "Staff",
+                Outcome::Unfinished {
+                    left: Left::Sheets(vec!["Ash".into()]),
+                    error: "Could not save campaign copy.".into(),
+                },
+            ),
+            line(
+                "Wand",
+                Outcome::NotDone {
+                    reason: "Another note is at Rod.md.".into(),
+                    added: None,
+                    archived: None,
+                },
+            ),
+        ]));
         checked(&mut shell);
         content_loaded(&mut shell);
         shell.frame_cost(3);
@@ -921,6 +1011,77 @@ fn packages_review_and_apply() {
             "both are drawn"
         );
         shell.capture("campaign-content__22-package-apply-report__1200x800");
+        // #977 R3: an Undo's outcome is one kept result in the Apply's place, with its warning
+        // inside it. Nothing of it is the page's answer; it ends as a plain result ends.
+        use splat::character::campaign_package::Undone;
+        for (undone, said, warning) in [
+            (
+                Undone::NeedsRepair("Rod.md could not be put back.".into()),
+                None,
+                "Undo did not work: Rod.md could not be put back.",
+            ),
+            (
+                Undone::Done {
+                    kept: Vec::new(),
+                    faults: vec!["The folder Items did not sync.".into()],
+                },
+                Some("Apply undone."),
+                "The folder Items did not sync.",
+            ),
+        ] {
+            let held =
+                shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+            held.finish_undo(Applied::of_lines(Vec::new()), undone);
+            checked(&mut shell);
+            content_loaded(&mut shell);
+            shell.frame_cost(3);
+            assert!(
+                shown(&mut shell, warning)
+                    && said.is_none_or(|said| shown(&mut shell, said))
+                    && !shown(&mut shell, done)
+                    && shell.bounds("Undo apply").is_none(),
+                "the Undo's outcome is drawn in the Apply's place: {:?}",
+                toned(&mut shell)
+            );
+            assert_eq!(
+                shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned)),
+                None,
+                "nothing of the Undo is the page's answer"
+            );
+            if said.is_none() {
+                shell.capture("campaign-content__22b-package-undo-failed__1200x800");
+            }
+            // A newer plain result ends it, warning and all.
+            shell.update(|root, _, _| {
+                root.app
+                    .campaign_content
+                    .show_applied(Applied::of_lines(Vec::new()))
+            });
+            shell.frame_cost(1);
+            assert!(
+                !shown(&mut shell, warning),
+                "the warning ends with its result"
+            );
+        }
+        // #977 R1: an Apply whose record does not know what a file held before it has no Undo.
+        // Its result says so, by the file, and shows no Undo.
+        use splat::character::campaign_package::NotKnown;
+        let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+        held.finish_with(Applied::not_known_for_tests(
+            vec![line("Orb", Outcome::Removed { archived: None })],
+            std::path::Path::new("Items/Orb.md"),
+            NotKnown::Changed,
+        ));
+        checked(&mut shell);
+        content_loaded(&mut shell);
+        shell.frame_cost(3);
+        let why = "1 change applied. This Apply has no Undo: another program changed Orb.md \
+                   while Splat wrote it.";
+        assert!(
+            shown(&mut shell, why) && shell.bounds("Undo apply").is_none(),
+            "the Apply says why it has no Undo, by the file: {:?}",
+            toned(&mut shell)
+        );
     }
     // The journal goes, so the review below holds the Spare Rods and Kept Rod only.
     std::fs::write(&manifest, &kept_manifest).unwrap();
@@ -964,8 +1125,8 @@ fn packages_review_and_apply() {
     // R12: a long report is worded once, when it comes in; redraws word nothing.
     {
         use splat::character::campaign_package::{Applied, Line, Move, Outcome, Proposal};
-        let report = Applied {
-            lines: (0..40)
+        let report = Applied::of_lines(
+            (0..40)
                 .map(|at| Line {
                     proposal: Proposal::for_tests(
                         &format!("key {at}"),
@@ -985,7 +1146,7 @@ fn packages_review_and_apply() {
                     outcome: Outcome::Removed { archived: None },
                 }])
                 .collect(),
-        };
+        );
         let reports = || crate::campaign_content::APPLIED_WORDINGS.with(std::cell::Cell::get);
         let before = reports();
         shell.update(move |root, _, _| root.app.campaign_content.show_applied(report));
