@@ -181,11 +181,6 @@ pub fn unreadable_notes(folder: &Path) -> Vec<String> {
     names
 }
 
-/// Whether a file's words claim a session whose properties cannot be read.
-fn unreadable_note(path: &Path, text: &str) -> bool {
-    text.lines().any(|line| line.starts_with("session_id:")) && parse_note(path, text).is_none()
-}
-
 fn free_path(folder: &Path, stem: &str, extension: &str) -> PathBuf {
     let first = folder.join(format!("{stem}.{extension}"));
     if !first.exists() {
@@ -2704,7 +2699,7 @@ pub fn earlier_notes(folder: &Path, session: Uuid) -> Vec<Option<String>> {
     };
     let unplaced = note_paths(folder)
         .iter()
-        .any(|path| fs::read_to_string(path).map_or(true, |text| unreadable_note(path, &text)))
+        .any(|path| unread(path))
         .then_some(None);
     unplaced
         .into_iter()
