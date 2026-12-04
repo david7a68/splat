@@ -455,8 +455,6 @@ pub struct Reader {
     refresh_requested: bool,
     /// The Party page shows. With the stream down, only then is a 15-second read worth its cost.
     pub on_page: bool,
-    /// A read found a character with no copy before. Whoever lists the party should look again.
-    pub new_copy: bool,
     /// Members the stream says changed, each with the reads still owed.
     changed: BTreeMap<String, u8>,
     followup: Option<Instant>,
@@ -897,7 +895,7 @@ impl Reader {
                         if let Some(m) = self.members.iter_mut().find(|m| m.id == id) {
                             *m = member(&record);
                         }
-                        self.new_copy |= self.sheets.insert(id, record).is_none();
+                        self.sheets.insert(id, record);
                         self.backoff = 0;
                     }
                     Err(e) => {

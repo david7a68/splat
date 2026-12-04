@@ -2168,11 +2168,12 @@ impl CampaignDocument {
     /// The file's words with `selections` as its package choices, as `save` writes them. Nothing
     /// is written.
     pub fn text_with(&self, selections: &[PackageSelection]) -> Result<String, String> {
+        let selections = self.in_file_order(selections);
         let text = content::formats::patch_model(
             &self.text,
             &[(
                 "splat_packages",
-                Some(serde_yaml_ng::to_value(selections).map_err(|e| e.to_string())?),
+                Some(serde_yaml_ng::to_value(&selections).map_err(|e| e.to_string())?),
             )],
         )?;
         let mut entries = content::read_directory(&self.campaign.path)?.0;
@@ -2194,7 +2195,30 @@ impl CampaignDocument {
         )?;
         self.baseline = Some(text.clone());
         self.text = text;
+        self.selections = self.in_file_order(&self.selections);
         Ok(())
+    }
+
+    /// `selections` in the order the file lists them, as the file reads after a write: the
+    /// writer ticks a package in its own line, wherever it is, and adds a package the file does
+    /// not list at the end. A package turned off keeps its line, so one turned on again reads at
+    /// that line, not at the end where the page added it.
+    fn in_file_order(&self, selections: &[PackageSelection]) -> Vec<PackageSelection> {
+        let tasks = content::list_formats::package_tasks(&self.text);
+        let line = |selection: &PackageSelection| {
+            tasks.iter().position(|task| match selection.package.id {
+                Some(id) if !task.id.is_empty() => task.id == id.to_string(),
+                _ => {
+                    task.id.is_empty()
+                        && (selection.name.as_deref() == Some(task.name.as_str())
+                            || selection.package.link.as_deref() == Some(task.name.as_str()))
+                }
+            })
+        };
+        let mut ordered = selections.to_vec();
+        // Stable: packages the file does not list keep their own order, after the listed ones.
+        ordered.sort_by_key(|selection| line(selection).unwrap_or(usize::MAX));
+        ordered
     }
 }
 

@@ -397,7 +397,7 @@ pub(crate) fn render_reader(
         empty_value_block = false;
     }
     if facts.plain_note {
-        column = column.child(note_text(host, item, index, &facts, compact, &scroll, cx));
+        column = column.child(note_text(host, item, &facts, compact, &scroll, cx));
         column = column.child(related(host, item, index, cx));
         if facts.make_type {
             column = column.child(make_type(root, host, item, cx));
@@ -1662,7 +1662,6 @@ fn duplicate_values(
 fn note_text(
     host: Host,
     item: &Item,
-    index: &ContentIndex,
     facts: &BodyFacts,
     compact: bool,
     scroll: &gpui::ScrollHandle,
@@ -1701,7 +1700,6 @@ fn note_text(
         .children(note_sections(
             |at| (name, at).into(),
             item,
-            index,
             scroll,
             Links {
                 on_note: std::rc::Rc::new(follow),
@@ -1731,7 +1729,6 @@ pub(crate) struct Links {
 pub(crate) fn note_sections(
     id: impl Fn(usize) -> gpui::ElementId,
     item: &Item,
-    index: &ContentIndex,
     scroll: &gpui::ScrollHandle,
     links: Links,
     cx: &gpui::App,
@@ -1745,12 +1742,10 @@ pub(crate) fn note_sections(
     let ctx = cx
         .try_global::<kit::markdown::Host>()
         .map(|host| host.0.clone());
-    let body = crate::world::with_named_links(
-        &item.entry.body,
-        &std::collections::HashMap::new(),
-        crate::world::model::session_names(index),
-    );
-    let sections = crate::library::presentation::reading_sections(&body, &item.entry.name);
+    // The index wrote the note's links when it loaded (`world::with_named_links`); the Reader
+    // draws any other `[[link]]` where the parse finds it. Nothing is rewritten on a frame.
+    let sections =
+        crate::library::presentation::reading_sections(&item.entry.body, &item.entry.name);
     let mut parts = Vec::new();
     for (at, section) in sections.iter().enumerate() {
         if section.title != "Overview" {

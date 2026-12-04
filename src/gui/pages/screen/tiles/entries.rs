@@ -1116,7 +1116,6 @@ fn reader(
             .children(crate::gui::pages::world::reader::note_sections(
                 |at| ElementId::NamedInteger(name.clone().into(), at as u64),
                 item,
-                index,
                 scroll,
                 crate::gui::pages::world::reader::Links {
                     on_note: follow,

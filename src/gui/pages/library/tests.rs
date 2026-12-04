@@ -499,12 +499,7 @@ fn package_manifest_broken() {
 fn library_to_encounter_copy() {
     let mut shell = Shell::new("library-to-encounter", Seed::Campaign);
     shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
-    for _ in 0..10 {
-        if !shell.read(|root| root.app.encounters.busy()) {
-            break;
-        }
-        shell.update(|root, _, _| root.app.encounters.wait_for_load());
-    }
+    shell.settle();
     shell.click("New encounter");
     shell.type_text("Deep Ford");
     assert_eq!(
@@ -1809,13 +1804,16 @@ fn package_delete_entry() {
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
     assert!(
-        shell.read(|root| root
-            .app
-            .lookup
-            .index()
-            .expect("the index")
-            .reader_markdown("[[Cinder Wolf]]", None)
-            .contains("splat-missing:")),
+        shell.read(
+            |root| root.app.lookup.index().expect("the index").wiki_link(
+                "Cinder Wolf",
+                false,
+                None
+            ) == crate::lookup::WikiLink::Link {
+                destination: "splat-missing:Cinder Wolf".into(),
+                words: "Cinder Wolf".into(),
+            }
+        ),
         "the deleted creature's link does not work"
     );
     assert!(
@@ -3433,14 +3431,6 @@ fn package_folder_copied() {
 fn package_to_table() {
     let mut shell = Shell::new("package-to-table", Seed::Campaign);
     shell.click("id:nav-Encounters");
-    for _ in 0..100 {
-        if shell.read(|root| root.app.encounters.loaded() && !root.app.encounters.busy()) {
-            break;
-        }
-        shell.update(|root, _, _| root.app.encounters.wait_for_load());
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
     shell.click("New encounter");
     assert!(shell.read(|root| root.app.encounters.editor_open()));
     library(&mut shell);
@@ -3604,6 +3594,28 @@ fn package_to_table() {
     shell.click("Encounter name");
     shell.press("ctrl-a");
     shell.type_text("Copper Coast patrol");
+    // #989: Start fight waits while a read of the campaign is in flight (a save's read on a
+    // loaded computer), so the fight never starts from a list without the new creature.
+    shell.update(|root, _, _| {
+        let ctx = root.ctx.clone();
+        let folder = root.app.campaigns.active_campaign().unwrap().path.clone();
+        root.app.encounters.hold_reads = true;
+        root.app
+            .encounters
+            .refresh_content(&ctx, &root.app.campaigns, &folder);
+    });
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.encounters.busy()),
+        "a read is in flight"
+    );
+    shell.click("Start fight");
+    assert!(
+        shell.read(|root| root.app.encounters.run().is_none()),
+        "no run opened while the read was in flight"
+    );
+    shell.update(|root, _, _| root.app.encounters.hold_reads = false);
+    shell.settle();
     shell.click("Start fight");
     shell.settle();
     assert!(
