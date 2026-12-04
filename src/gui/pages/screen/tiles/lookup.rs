@@ -65,6 +65,7 @@ pub(super) fn view(
     );
     View {
         actions,
+        warning: None,
         body: Body::Fills(body),
     }
 }

@@ -15,7 +15,7 @@ use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, S, SPLITTER_WIDTH, co
 use gpui::{
     AnyElement, App, DispatchPhase, ElementId, Entity, FocusHandle, IntoElement, MouseDownEvent,
     ParentElement, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Styled, Window, canvas,
-    div, prelude::*,
+    div, prelude::*, px,
 };
 use gpui_component::{ResizableState, h_resizable, resizable_panel};
 use std::ops::Range;
@@ -262,10 +262,13 @@ impl RenderOnce for Columns {
                 }
             }
         });
-        let mut group = h_resizable(self.id.clone()).with_state(&state).on_resize({
-            let save = save.clone();
-            move |state, _, cx| save(state, cx)
-        });
+        let mut group = h_resizable(self.id.clone())
+            .with_state(&state)
+            .with_handle_appearance(std::rc::Rc::new(splitter_look))
+            .on_resize({
+                let save = save.clone();
+                move |state, _, cx| save(state, cx)
+            });
         // The splitter between columns `at - 1` and `at` moves the fixed one of the two: the
         // left one when it has a width, else the right one (a column right of the rest).
         let splitters: Vec<Option<Splitter>> = (0..self.columns.len())
@@ -347,6 +350,52 @@ impl RenderOnce for Columns {
             .child(group)
             .child(press_layer(presses))
     }
+}
+
+/// A splitter's hairline, and the bar on it that answers the pointer: longer and more solid as
+/// the pointer is over it, presses it and drags it. gpui-component's own look draws that bar in
+/// its theme's `muted_foreground`, which is the faint of a field's placeholder; the bar is muted.
+fn splitter_look(
+    handle: &gpui_base::ResizeHandleContext,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    use gpui_base::{ResizeHandleState, Transition, transition};
+    use gpui_component::ActiveTheme as _;
+    let (length, opacity) = match handle.state() {
+        ResizeHandleState::Idle => (px(0.0), 0.0),
+        ResizeHandleState::Hovered => (px(20.0), 0.35),
+        ResizeHandleState::Pressed => (px(28.0), 0.6),
+        ResizeHandleState::Dragging => (px(44.0), 0.9),
+    };
+    let motion = cx.theme().motion_tokens();
+    let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
+    // Sampled on every frame the handle draws: a transition asks for a frame only while it moves.
+    let length = transition("splitter-bar-length", length, policy.clone(), window, cx);
+    let opacity = transition("splitter-bar-opacity", opacity, policy, window, cx).clamp(0.0, 1.0);
+    let thickness = px(3.0);
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .w(HAIRLINE_WIDTH)
+            .h_full()
+            .items_center()
+            .bg(cx.theme().border)
+            .when(length > px(0.5), |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .rounded(thickness)
+                        .bg(colors().muted)
+                        .opacity(opacity)
+                        .w(thickness)
+                        .h(length)
+                        .ml((thickness - HAIRLINE_WIDTH) * -0.5),
+                )
+            })
+            .into_any_element(),
+    )
 }
 
 /// Where a splitter's band was laid out in this frame.

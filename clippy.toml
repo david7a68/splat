@@ -23,6 +23,7 @@ disallowed-methods = [
     { path = "splat_design::design::outcome::Messages::answer", reason = "a footer message takes its place from its kind; the one answer to the DM's last act that leads the footer is a review decision (ruling Q-x)" },
     { path = "splat_content_ui::library::write_note_bytes", reason = "the file of a world note is written through `world::texts::Texts::write`, which makes its Undo from these bytes" },
     { path = "splat_content_ui::library::write_note", reason = "the file of a world note is written through `world::texts::Texts::write`, bound to its note and with its text's unsaved words; a writer of another kind of note (Library, Encounters, campaign content, a fixture) allows it in its own function" },
+    { path = "gpui::font", reason = "make a font with `theme::font` or `Type::font`: a font made here has no fallbacks, so its symbols and icons shape apart from the drawn text's", allow-invalid = true },
     { path = "splat_design::design::outcome::Messages::outcome_at", reason = "record the result in a `design::Results` store, make a `KeptLine` with `Shown::outcome` and use `Messages::kept`" },
     # Campaign files (`AGENTS.md`, Data integrity): Splat replaces or removes a file only while it
     # holds the bytes Splat read. Every write or remove of a file in a campaign folder goes through

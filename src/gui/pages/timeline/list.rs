@@ -102,13 +102,7 @@ fn second_line(words: &RowWords, from: usize) -> StyledText {
     let mut at = from.min(detail.len());
     let run = |len: usize, color: Hsla| TextRun {
         len,
-        font: gpui::Font {
-            family: SharedString::new_static(Type::Small.family()),
-            features: Default::default(),
-            fallbacks: None,
-            weight: Type::Small.weight(),
-            style: Type::Small.style(),
-        },
+        font: Type::Small.font(),
         color,
         background_color: None,
         underline: None,
