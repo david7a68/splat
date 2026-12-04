@@ -14,8 +14,8 @@
 //!   A refusal gives the hold back with its reason, so a dialog stays open.
 use super::write::{Answer, Checked, Footer, Said, Told, Why, write_checked};
 use super::{
-    Change, DmScreen, Grid, GridId, GridKey, Kind, Place, Screen, ScreenKey, Span, Tile, TileKey,
-    file,
+    Change, DmScreen, Grid, GridId, GridKey, Kind, PinRef, Place, Screen, ScreenKey, Span, Tile,
+    TileKey, file,
 };
 use crate::design::outcome::Verb;
 use std::path::Path;
@@ -36,6 +36,15 @@ pub trait Target: sealed::Sealed + Sized {
     fn find(&self, screen: &Screen) -> Option<Self::Was>;
     /// Make `act` on `screen` (a copy): what the result line says, or why it does not apply.
     fn apply(&self, screen: &mut Screen, act: Self::Act) -> Result<Told, Why>;
+    /// The footer that shows `act`'s result and Undo: the page's, unless the act is a tile's
+    /// own change, which its tile's footer shows.
+    fn footer(&self, _act: &Self::Act) -> Footer {
+        Footer::Page
+    }
+    /// What the screen shows again when `act`'s Undo puts the bytes back.
+    fn shows_after_undo(&self, _act: &Self::Act) -> super::write::Shows {
+        super::write::Shows::Nothing
+    }
 }
 
 /// A target as it was when the DM screen issued the hold. Only [`DmScreen::hold`] makes one, and
@@ -69,6 +78,10 @@ pub enum OnTile {
     Remove,
     /// The same kind with other settings.
     Settings(Kind),
+    /// An entry tile's new last tab; an entry pinned already changes nothing.
+    Pin(super::Fresh),
+    /// Close an entry tile's tab for an entry.
+    Unpin(PinRef),
 }
 
 /// An act on one grid.
@@ -221,7 +234,54 @@ impl Target for TileKey {
                 *held = kind;
                 Ok(Told::of(Verb::Change, &title))
             }
+            OnTile::Pin(fresh) => {
+                // A Fresh was made against these pins as held: the entry has no tab.
+                let told = Told::of(Verb::Pin, fresh.name());
+                pins_mut(grid, self)?.pin(fresh);
+                Ok(told)
+            }
+            OnTile::Unpin(entry) => {
+                let (_, closed) = pins_mut(grid, self)?.close(&entry).ok_or(Why::NoChange)?;
+                Ok(Told::of(Verb::Close, &closed.name))
+            }
         }
+    }
+
+    fn shows_after_undo(&self, act: &OnTile) -> super::write::Shows {
+        match act {
+            OnTile::Unpin(pin) => super::write::Shows::Tab {
+                tile: self.clone(),
+                pin: pin.clone(),
+            },
+            OnTile::Pin(_)
+            | OnTile::Move { .. }
+            | OnTile::Resize(_)
+            | OnTile::Remove
+            | OnTile::Settings(_) => super::write::Shows::Nothing,
+        }
+    }
+
+    fn footer(&self, act: &OnTile) -> Footer {
+        match act {
+            OnTile::Pin(_) | OnTile::Unpin(_) => Footer::Tile {
+                grid: self.grid().clone(),
+                tile: self.tile().clone(),
+            },
+            OnTile::Move { .. } | OnTile::Resize(_) | OnTile::Remove | OnTile::Settings(_) => {
+                Footer::Page
+            }
+        }
+    }
+}
+
+/// The pins of entry tile `key` in `grid`, to change.
+fn pins_mut<'g>(grid: &'g mut Grid, key: &TileKey) -> Result<&'g mut super::Pins, Why> {
+    match grid
+        .kind_mut(key.tile())
+        .ok_or(Why::Grid(super::grid::Refused::NoSuchTile))?
+    {
+        Kind::Entries(pins) => Ok(pins),
+        _ => Err(Why::OtherKind),
     }
 }
 
@@ -357,6 +417,8 @@ impl DmScreen {
             }
             Some(_) => {}
         }
+        let footer = target.footer(&act);
+        let shows = target.shows_after_undo(&act);
         let mut next = screen.clone();
         let told = match target.apply(&mut next, act) {
             Ok(told) => told,
@@ -367,12 +429,12 @@ impl DmScreen {
         let path = target.file().to_path_buf();
         match write_checked(&path, read.clone(), Some(bytes.clone())) {
             Checked::Written => {
-                self.wrote(path, Footer::Page, told, read, bytes);
+                self.wrote(path, footer, told, shows, read, bytes);
                 Ok(Committed::Written)
             }
             Checked::ChangedSince => {
                 self.answer = Some(Answer {
-                    footer: Footer::Page,
+                    footer,
                     said: Said::ChangedOutside,
                 });
                 self.read_file();
@@ -391,14 +453,14 @@ impl DmScreen {
             }
             Checked::Unread(cause) => {
                 self.answer = Some(Answer {
-                    footer: Footer::Page,
+                    footer,
                     said: Said::NotRead(cause),
                 });
                 refuse(Some(Held { target, was }), Reason::Unreadable)
             }
             Checked::NotSaved(error) => {
                 self.answer = Some(Answer {
-                    footer: Footer::Page,
+                    footer,
                     said: Said::NotSaved(error.clone()),
                 });
                 refuse(Some(Held { target, was }), Reason::NotSaved(error))

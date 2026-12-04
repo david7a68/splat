@@ -2,7 +2,7 @@
 //! Escape closes it (the shell's `Dismiss`); Alt+Left and Alt+Right go Back and Forward. Its
 //! acts are `Lookup`'s own (`lookup::view`).
 mod entry;
-mod panel;
+pub(crate) mod panel;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -91,7 +91,7 @@ fn step(root: &mut SplatRoot, step: Step, window: &mut Window, cx: &mut Context<
         .panel_focus
         .as_ref()
         .is_some_and(|focus| focus.contains_focused(window, cx));
-    if root.app.lookup.open && (root.app.page != Page::Library || in_panel) {
+    if root.app.lookup.drawn() && (root.app.page != Page::Library || in_panel) {
         root.app.lookup.go(step);
     } else if root.app.page == Page::Library {
         match step {
@@ -111,7 +111,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
     // A press on a result row, or Lookup closing under its field, leaves nothing with the
     // keyboard: the root takes it back in that draw (`SplatRoot::watch_keys`).
     let app = &mut root.app;
-    if app.lookup.open && app.lookup.wants_written() {
+    if app.lookup.wants_written() {
         let written = app.sessions.written(&app.timeline);
         app.lookup.set_written(written);
     }
@@ -122,7 +122,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
 /// card or nothing.
 pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
     let lookup = &root.app.lookup;
-    if !lookup.open || lookup.on_trackers() {
+    if !lookup.drawn() || lookup.on_trackers() {
         return None;
     }
     let crate::lookup::panel_view::Showing::Entry(at) = lookup.showing() else {
@@ -139,10 +139,32 @@ pub(crate) fn render_panel(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let body = if root.app.lookup.on_trackers() {
-        super::trackers::render_view(root, window, cx)
+        super::trackers::render_view(root, None, window, cx)
     } else {
         panel::render(root, window, cx)
     };
+    frame(root, body, cx)
+}
+
+/// Lookup in the DM screen's Lookup tile, `width` wide: Trackers while it is the view (`host`
+/// is then `None`), else Lookup's view in `host`. The same frame as the panel's.
+pub(crate) fn in_tile(
+    root: &mut SplatRoot,
+    host: Option<panel::Host>,
+    width: gpui::Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let body = match host {
+        None => super::trackers::render_view(root, Some(width), window, cx),
+        Some(host) => panel::view(root, host, width, window, cx),
+    };
+    frame(root, body, cx)
+}
+
+/// Lookup's frame in either place: it tracks Lookup's keyboard place, and the mouse's side
+/// buttons over it are Lookup's.
+fn frame(root: &SplatRoot, body: AnyElement, cx: &mut Context<SplatRoot>) -> AnyElement {
     // A press in the panel gives it the keyboard, so Alt+Left goes to Lookup beside the
     // Library too; the mouse's side buttons over the panel are Lookup's (`history_input`).
     let mut panel = div().id("lookup-panel").size_full();

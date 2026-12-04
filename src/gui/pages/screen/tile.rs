@@ -90,13 +90,11 @@ impl<'f> TileMessages<'f> {
 /// A view value that names something in its tile's data (the shown tab's pin, the chosen item,
 /// the words of a search over pins): kept with what it was made from, and read only while that
 /// is still so. A kind keeps such a value only this way.
-#[allow(dead_code, reason = "the shown tab of the entry tile is the first")]
 pub(crate) struct Stamped<S: PartialEq, T> {
     stamp: S,
     value: T,
 }
 
-#[allow(dead_code, reason = "the shown tab of the entry tile is the first")]
 impl<S: PartialEq, T> Stamped<S, T> {
     pub fn new(stamp: S, value: T) -> Self {
         Self { stamp, value }
@@ -119,6 +117,11 @@ pub(super) enum Body {
     Content(AnyElement),
     /// The kind's rows, which scroll by themselves: only [`rows`] makes it.
     Rows(Rows),
+    /// The kind's content, which fills the tile's body and scrolls inside itself (Lookup, with
+    /// its own search, reader and footer; the entry tile, with its tabs over its Reader): the
+    /// tile's body does not scroll around it. Its scroll draws the foot hairline itself
+    /// (`kit::scroll::foot_rule`, `kit::Pane::scroll_ruled`).
+    Fills(AnyElement),
     /// Nothing to show now (`No fight open`), with at most one next step.
     Empty {
         words: SharedString,
@@ -249,12 +252,31 @@ pub(super) fn render(
         .child(kit::gap(S));
     let mut pane = kit::Pane::new(part("pane")).flush().header(header);
     pane = match view.body {
-        // Rows scroll by themselves, building only those in view.
-        Body::Rows(rows) => pane.fixed().child(rows.0),
+        // Rows scroll by themselves, building only those in view. The foot hairline follows
+        // their scroll as it follows the body's.
+        Body::Rows(rows) => {
+            let handle = root
+                .pages
+                .screen
+                .tile(key, cx)
+                .rows
+                .0
+                .borrow()
+                .base_handle
+                .clone();
+            pane.fixed().child(
+                div()
+                    .relative()
+                    .size_full()
+                    .child(rows.0)
+                    .child(kit::scroll::foot_rule(&handle)),
+            )
+        }
+        Body::Fills(content) => pane.fixed().child(content),
         // The stand-in does not scroll: the body's scroll place is the kind's view's, and it
         // stays where Play left it.
         other if arranging => pane.fixed().child(body(other)),
-        other => pane.scroll(&scroll).child(body(other)),
+        other => pane.scroll_ruled(&scroll).child(body(other)),
     };
     // A tile's footer shows while its content does (in Play); in Arrange its lines show in the
     // page's footer (`DmScreen::footer`).
@@ -293,7 +315,7 @@ pub(super) fn render(
 fn body(body: Body) -> AnyElement {
     let c = colors();
     match body {
-        Body::Content(content) => content,
+        Body::Content(content) | Body::Fills(content) => content,
         Body::Rows(rows) => rows.0,
         Body::Empty { words, action } => div()
             .flex()
@@ -321,6 +343,24 @@ fn body(body: Body) -> AnyElement {
     }
 }
 
+/// What is missing, by name, at the empty state's place: the wrong-reference look, also for a
+/// part of a tile (an entry tile's tab whose entry no package gives).
+pub(super) fn missing(words: impl Into<SharedString>) -> AnyElement {
+    let c = colors();
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(XS)
+        .child(kit::icon(icons::WARN, Type::Body, c.result.warning))
+        .child(
+            div()
+                .min_w_0()
+                .child(kit::text(Type::Body, c.text, words.into())),
+        )
+        .into_any_element()
+}
+
 /// A tile's rows, made only by [`rows`].
 pub(super) struct Rows(AnyElement);
 
@@ -334,13 +374,13 @@ pub(super) struct RowContent {
 }
 
 /// What a row's press and Enter do.
-pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Context<SplatRoot>)>;
+pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>)>;
 
 /// The tile's `count` rows of one `height`, each made from what `row` gives only while it is in
 /// view. The chosen row is the row with the keyboard ([`step_rows`]); each row is a Tab stop
 /// whose press and Enter run its act. The rows' focus handles stay in the tile's state from frame
-/// to frame. This is the only row helper of a tile: a row a kind builds by hand (its own focus,
-/// its own chosen look, its own press) is a review fault.
+/// to frame. This and [`picker`] are the only row helpers of a tile: a row a kind builds by hand
+/// (its own focus, its own chosen look, its own press) is a review fault.
 pub(super) fn rows(
     root: &mut SplatRoot,
     key: &TileKey,
@@ -349,6 +389,57 @@ pub(super) fn rows(
     row: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) -> RowContent + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> Body {
+    Body::Rows(Rows(column(
+        root,
+        key,
+        count,
+        height,
+        Chosen::Keyboard,
+        row,
+        cx,
+    )))
+}
+
+/// The tile's `count` rows of one `height` under a field that keeps the keyboard (the entry
+/// tile's `+` search): made as [`rows`] makes them, with the row `chosen` shown chosen; a press
+/// runs a row's act, and the field's own Up, Down and Enter choose and act. The kind draws the
+/// returned list over its body.
+pub(super) fn picker(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    count: usize,
+    height: Pixels,
+    chosen: Option<usize>,
+    row: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) -> RowContent + 'static,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    column(root, key, count, height, Chosen::Given(chosen), row, cx)
+}
+
+/// Bring the row `at` of tile `key`'s rows or picker into view.
+pub(super) fn reveal_row(root: &mut SplatRoot, key: &TileKey, at: usize, cx: &mut gpui::App) {
+    let state = root.pages.screen.tile(key, cx);
+    state.rows.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+}
+
+/// Which row looks chosen.
+#[derive(Clone, Copy)]
+enum Chosen {
+    /// The row with the keyboard; each row is a Tab stop.
+    Keyboard,
+    /// This row (a field elsewhere keeps the keyboard); no row is a Tab stop.
+    Given(Option<usize>),
+}
+
+fn column(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    count: usize,
+    height: Pixels,
+    chosen: Chosen,
+    row: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) -> RowContent + 'static,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let state = root.pages.screen.tile(key, cx);
     while state.row_focus.len() < count {
         state.row_focus.push(cx.focus_handle().tab_stop(true));
@@ -357,44 +448,46 @@ pub(super) fn rows(
     let scroll = state.rows.clone();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     let key = key.clone();
-    Body::Rows(Rows(
-        kit::uniform_column(
-            ElementId::Name(format!("screen-rows-{name}").into()),
-            &scroll,
-            count,
-            cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
-                range
-                    .filter_map(|at| {
-                        let focus = root.pages.screen.tile_if(&key)?.row_focus.get(at)?.clone();
-                        let given = row(root, at, window, cx);
-                        let act = given.act.clone();
-                        let content = div()
-                            .id(ElementId::Name(format!("screen-row-{name}-{at}").into()))
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .child(given.content)
-                            .when_some(given.hover, |content, hover| {
-                                content.tooltip(kit::tooltip::tip(hover.into()))
-                            });
-                        Some(
-                            kit::Row::new(
-                                ElementId::Name(format!("screen-row-press-{name}-{at}").into()),
-                                given.name,
-                            )
-                            .focus_handle(&focus)
-                            .selected(focus.is_focused(window))
-                            .height(height)
-                            .on_click(cx.listener(move |root, _, _, cx| act(root, cx)))
+    kit::uniform_column(
+        ElementId::Name(format!("screen-rows-{name}").into()),
+        &scroll,
+        count,
+        cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
+            range
+                .filter_map(|at| {
+                    let focus = root.pages.screen.tile_if(&key)?.row_focus.get(at)?.clone();
+                    let given = row(root, at, window, cx);
+                    let act = given.act.clone();
+                    let content = div()
+                        .id(ElementId::Name(format!("screen-row-{name}-{at}").into()))
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .child(given.content)
+                        .when_some(given.hover, |content, hover| {
+                            content.tooltip(kit::tooltip::tip(hover.into()))
+                        });
+                    let row = kit::Row::new(
+                        ElementId::Name(format!("screen-row-press-{name}-{at}").into()),
+                        given.name,
+                    );
+                    let row = match chosen {
+                        Chosen::Keyboard => {
+                            row.focus_handle(&focus).selected(focus.is_focused(window))
+                        }
+                        Chosen::Given(chosen) => row.selected(chosen == Some(at)),
+                    };
+                    Some(
+                        row.height(height)
+                            .on_click(cx.listener(move |root, _, window, cx| act(root, window, cx)))
                             .child(content)
                             .into_any_element(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .into_any_element(),
-    ))
+                    )
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .into_any_element()
 }
 
 /// Up (`step` -1) or Down (1) in tile `key`'s rows: the keyboard goes to the row before or
@@ -482,7 +575,7 @@ fn footer(
                 if let Some(press) = pressed.take() {
                     if press.id == TileAct::Screen {
                         if let Some(ticket) = press.ticket {
-                            let _ = root.app.screen.undo(ticket);
+                            super::undo(root, ticket);
                         }
                     } else {
                         tiles::press(root, &key, &tile, press, cx);

@@ -55,7 +55,12 @@ pub(crate) fn key_down(
         _ if arranging && (only(false, false, false) || only(false, false, true)) => {
             arrange_key(root, &shown, key, m.shift, window, cx)
         }
-        _ if only(false, false, false) => tile_key(root, &shown, key, window, cx),
+        // In Play, any other key goes to the tile, as GPUI writes it: a plain `down`, or the
+        // entry tile's `ctrl-tab` and `alt-n`. In Arrange a tile's content takes no key.
+        _ if !arranging && !m.platform && !m.function => {
+            let words = keystroke.unparse(gpui::OperatingSystem::Linux);
+            tile_key(root, &shown, &words, window, cx)
+        }
         _ => false,
     };
     if took {

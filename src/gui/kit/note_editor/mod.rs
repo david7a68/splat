@@ -147,6 +147,8 @@ pub struct NoteEditor {
     on_step: Option<OnStep>,
     on_move: Option<OnMove>,
     document: Option<uuid::Uuid>,
+    /// The note whose roll tables these are, when links do not resolve from it (`rolls_of`).
+    rolls: Option<uuid::Uuid>,
     /// The column the note is in, when it does not `fill` its own (`scroll_in`).
     scroll: Option<ScrollHandle>,
     /// The entry whose rolls the drawn blocks name (`entry`).
@@ -180,6 +182,7 @@ impl NoteEditor {
             on_step: None,
             on_move: None,
             document: None,
+            rolls: None,
             scroll: None,
             entry: None,
             managed: None,
@@ -246,6 +249,13 @@ impl NoteEditor {
     pub fn document(mut self, id: impl Into<Option<uuid::Uuid>>) -> Self {
         self.document = id.into();
         self.links.from = self.document;
+        self
+    }
+
+    /// The note whose roll tables these are, when it is not the `document` links resolve from
+    /// (`Markdown::rolls_of`).
+    pub fn rolls_of(mut self, id: impl Into<Option<uuid::Uuid>>) -> Self {
+        self.rolls = id.into();
         self
     }
 
@@ -390,7 +400,11 @@ impl RenderOnce for NoteEditor {
                 (seat, selection),
                 area,
                 &self.links,
-                (self.document, self.entry.clone(), self.managed),
+                (
+                    (self.document, self.rolls),
+                    self.entry.clone(),
+                    self.managed,
+                ),
                 (&state, &probe, &scroll),
             )
         };
@@ -564,6 +578,10 @@ fn page_frame(focused: bool) -> Div {
         })
 }
 
+/// The note the words are: the one its links resolve from, and the one whose roll tables they
+/// are when that is another (`NoteEditor::rolls_of`).
+type Documents = (Option<uuid::Uuid>, Option<uuid::Uuid>);
+
 /// The note drawn as one document over the window (`window`, `NoteModel::window`): the
 /// Reader in written spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
 /// whole note, so every byte here is a byte of the note. A press on a drawn word opens it there;
@@ -575,8 +593,8 @@ fn document(
     (seat, selection): (Option<Range<usize>>, Vec<Range<usize>>),
     area: Option<AnyElement>,
     links: &Links,
-    (from, entry, managed): (
-        Option<uuid::Uuid>,
+    ((from, rolls), entry, managed): (
+        Documents,
         Option<SharedString>,
         Option<splat_content_ui::note_editor::Managed>,
     ),
@@ -590,6 +608,7 @@ fn document(
         .written()
         .full_width()
         .document(from)
+        .rolls_of(rolls)
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .source_probe(probe)

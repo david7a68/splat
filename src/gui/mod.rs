@@ -223,10 +223,17 @@ impl SplatRoot {
                 return;
             }
             // Every interceptor runs, even after one stopped the key: the note's `/` menu takes
-            // its Escape itself (it runs after this one), so the root leaves it alone then.
+            // its Escape itself (it runs after this one), so the root leaves it alone then. A DM
+            // screen tile that holds the keyboard takes it next (its open search closes).
             let took = root
                 .update(cx, |root, cx| {
-                    !pages::sessions::takes_escape(root, window, cx) && root.take_escape(window, cx)
+                    if pages::sessions::takes_escape(root, window, cx) {
+                        return false;
+                    }
+                    let took = pages::screen::take_escape(root, window, cx)
+                        || root.take_escape(window, cx);
+                    cx.notify();
+                    took
                 })
                 .unwrap_or(false);
             if took {
@@ -407,7 +414,7 @@ impl SplatRoot {
     /// the Session page, which has the note itself). Its natural width is the window's share
     /// (`design::side_panel_width`); the DM can drag it (`Column::panel`).
     fn side_column(&self, window: &Window) -> Option<kit::EdgeColumn> {
-        let (key, name) = if self.app.lookup.open {
+        let (key, name) = if self.app.lookup.place() == crate::lookup::Place::Panel {
             ("lookup", "Lookup")
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
             ("session_notes", "session notes")
@@ -466,12 +473,33 @@ impl SplatRoot {
 
     // The global keys (`update`'s shortcuts), each refused while a modal is open.
 
-    fn toggle_lookup(&mut self, _: &ToggleLookup, _: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_lookup(&mut self, _: &ToggleLookup, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_open(cx) {
             return;
         }
-        self.app.toggle_lookup();
+        self.lookup_key(window, cx);
+    }
+
+    /// Ctrl+K and the rail's `Lookup`: while the grid shown has the Lookup tile, the tile takes
+    /// the keyboard with its search selected (in Play; in Arrange nothing happens); else the
+    /// side panel opens or closes.
+    pub(crate) fn lookup_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.place_lookup(window);
+        match self.app.lookup.place() {
+            crate::lookup::Place::Tile => pages::screen::lookup_take_keyboard(self, window, cx),
+            crate::lookup::Place::Panel | crate::lookup::Place::Closed => self.app.toggle_lookup(),
+            crate::lookup::Place::Arranged => {}
+        }
         cx.notify();
+    }
+
+    /// Where Lookup is drawn now: in the Lookup tile of the grid drawn, else as the side panel
+    /// while it is open. Once a frame, after the frame's logic and before the shell is measured,
+    /// and again at each key that opens Lookup, so the draw and the keys read one decision
+    /// (`pages::screen::lookup_host`) at the moment they act.
+    fn place_lookup(&mut self, window: &Window) {
+        let host = pages::screen::lookup_host(self, window);
+        self.app.lookup.set_host(host);
     }
 
     fn toggle_notes(&mut self, _: &ToggleNotes, window: &mut Window, cx: &mut Context<Self>) {
@@ -486,11 +514,17 @@ impl SplatRoot {
         cx.notify();
     }
 
-    fn toggle_trackers(&mut self, _: &ToggleTrackers, _: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_trackers(&mut self, _: &ToggleTrackers, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_open(cx) {
             return;
         }
-        self.app.notes_give_way();
+        self.place_lookup(window);
+        // In its tile Lookup is always shown, so the Notes panel need not give way.
+        if self.app.lookup.place() == crate::lookup::Place::Closed
+            || self.app.lookup.place() == crate::lookup::Place::Panel
+        {
+            self.app.notes_give_way();
+        }
         self.app.lookup.toggle_trackers();
         cx.notify();
     }
@@ -522,7 +556,9 @@ impl SplatRoot {
             return;
         }
         let app = &mut self.app;
-        let notes_panel = app.sessions.notes_open && app.page != Page::Sessions && !app.lookup.open;
+        let notes_panel = app.sessions.notes_open
+            && app.page != Page::Sessions
+            && app.lookup.place() != crate::lookup::Place::Panel;
         if notes_panel && app.sessions.gv_note_had_focus() {
             app.sessions.gv_save_note();
         } else if !pages::screen::save_key(self, window, cx)
@@ -582,7 +618,8 @@ impl SplatRoot {
         } else {
             app.lookup.reader.takes_escape()
         };
-        if app.lookup.open
+        // Lookup in its tile is not closed by Escape: a tile stays.
+        if app.lookup.place() == crate::lookup::Place::Panel
             && !view_takes_escape
             && !(app.page == Page::Library && app.library.form_open())
         {
@@ -799,6 +836,7 @@ impl Render for SplatRoot {
         kit::dialog::begin_frame(cx);
         kit::menu::begin_frame(window, cx);
         self.frame_logic(window, cx);
+        self.place_lookup(window);
         // The harness counts the frames drawn with each index (`Shell::new_index_in_one_frame`).
         #[cfg(test)]
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
@@ -816,7 +854,7 @@ impl Render for SplatRoot {
         let banner = pages::sessions::render_banner(self, window, cx);
         // One panel beside the page at a time: Lookup, or the session's notes.
         let side_column = self.side_column(window);
-        let side = if self.app.lookup.open {
+        let side = if self.app.lookup.place() == crate::lookup::Place::Panel {
             Some(pages::lookup::render_panel(self, window, cx))
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
             Some(pages::sessions::render_notes_panel(self, window, cx))

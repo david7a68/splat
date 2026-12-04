@@ -4,9 +4,11 @@
 //! Splat.` and keeps its JSON (`screen::Unknown`).
 use super::tile::{Body, Room, View};
 use crate::gui::SplatRoot;
-use crate::screen::{Kind, Tile};
+use crate::screen::{Kind, Tile, TileKey};
 use gpui::{Context, Window};
 
+pub(super) mod entries;
+pub(super) mod lookup;
 mod party;
 mod run;
 mod section;
@@ -19,14 +21,26 @@ pub(super) use section::{save_key, take_keyboard};
 #[cfg(test)]
 pub(crate) use party::PARTY_WORK;
 
-/// The words of a tile whose kind this Splat cannot show.
-pub(super) const NEEDS_NEWER: &str = "This tile needs a newer Splat.";
-
 /// What each kind keeps from frame to frame, in its tile's window state (`TileState`).
 #[derive(Default)]
 pub(crate) struct Kept {
     pub(crate) party: party::Kept,
     pub(crate) section: section::Kept,
+    /// The entry tile's tabs' scroll, its Reader's scroll place and its `+` search.
+    pub(crate) entries: entries::Kept,
+}
+
+impl Kept {
+    /// The Play view ends (Arrange starts): what lives only in a kind's view ends with it. A
+    /// section tile keeps nothing of Play only: its editor and scroll place stay for the grid.
+    pub(crate) fn end_play(&mut self) {
+        let Self {
+            party: _,
+            section: _,
+            entries,
+        } = self;
+        entries.end_play();
+    }
 }
 
 /// A kind's settings in progress, kept by the page while its settings dialog is open
@@ -41,7 +55,7 @@ impl Draft {
     pub(super) fn of(kind: &Kind) -> Option<Self> {
         match kind {
             Kind::Section(section) => Some(Self::Section(section::Settings::of(section))),
-            Kind::Party | Kind::Run | Kind::Unknown(_) => None,
+            Kind::Party | Kind::Run | Kind::Lookup | Kind::Entries(_) | Kind::Unknown(_) => None,
         }
     }
 
@@ -79,7 +93,13 @@ pub(super) fn footer<'f>(
     _lines: &mut super::tile::TileMessages<'f>,
 ) {
     match &tile.kind {
-        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
+        // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
+        Kind::Party
+        | Kind::Run
+        | Kind::Section(_)
+        | Kind::Lookup
+        | Kind::Entries(_)
+        | Kind::Unknown(_) => {}
     }
 }
 
@@ -92,7 +112,13 @@ pub(super) fn press(
     _cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
-        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Unknown(_) => {}
+        // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
+        Kind::Party
+        | Kind::Run
+        | Kind::Section(_)
+        | Kind::Lookup
+        | Kind::Entries(_)
+        | Kind::Unknown(_) => {}
     }
 }
 
@@ -108,19 +134,42 @@ pub(super) fn view(
         Kind::Party => party::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
         Kind::Section(section) => section::view(root, tile, section, room, window, cx),
-        Kind::Unknown(_) => View::body(Body::Missing {
-            words: NEEDS_NEWER.into(),
+        Kind::Lookup => lookup::view(root, room, window, cx),
+        Kind::Entries(pins) => entries::view(root, pins, room, window, cx),
+        Kind::Unknown(unknown) => View::body(Body::Missing {
+            words: unknown.words().into(),
             next: None,
         }),
     }
 }
 
-/// A plain key of the kind's own while `tile` holds the keyboard; `own` when the tile itself has
+/// Show the tab of `pin` in the entry tile `tile` (an Undo put it back).
+pub(super) fn show_tab(root: &mut SplatRoot, tile: &TileKey, pin: crate::screen::PinRef) {
+    entries::show_tab(root, tile, pin);
+}
+
+/// Escape for the kind's own while `held` holds the keyboard (an open search closes), before the
+/// shell's Escape closes a panel or a result (`SplatRoot::take_escape`). True when it took it.
+pub(super) fn take_escape(
+    root: &mut SplatRoot,
+    held: &TileKey,
+    tile: &Tile,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    match &tile.kind {
+        Kind::Entries(_) => entries::take_escape(root, held, window, cx),
+        Kind::Party | Kind::Run | Kind::Section(_) | Kind::Lookup | Kind::Unknown(_) => false,
+    }
+}
+
+/// A key of the kind's own, as GPUI writes it (`ctrl-tab`, `alt-n`), while `tile` (named by
+/// `held`) holds the keyboard; `own` when the tile itself has
 /// it (not a row or a control in it, whose Enter is its own). Up and Down in rows are the
 /// contract's (`tile::step_rows`). True when the kind took it.
 pub(super) fn key(
     root: &mut SplatRoot,
-    held: &crate::screen::TileKey,
+    held: &TileKey,
     tile: &Tile,
     key: &str,
     own: bool,
@@ -128,8 +177,10 @@ pub(super) fn key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match &tile.kind {
-        Kind::Party | Kind::Unknown(_) => false,
         Kind::Run => run::key(root, key, own, cx),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
+        Kind::Entries(_) => entries::key(root, held, key, cx),
+        // Lookup's own controls take their keys.
+        Kind::Party | Kind::Lookup | Kind::Unknown(_) => false,
     }
 }

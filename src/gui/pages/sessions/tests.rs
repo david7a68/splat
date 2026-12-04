@@ -2336,9 +2336,10 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
-    // Beside the DM screen, a press on the page's blank room leaves the keyboard on no
-    // control: what the DM types or pastes still goes in the note. No page keeps a keyboard of
-    // its own that the panel does not know (`gui::page_focus`).
+    // Beside the DM screen, a press on the page's blank room (the band's line beside the grid's
+    // tab; the stacked tiles fill the grid) leaves the keyboard on no control: what the DM types
+    // or pastes still goes in the note. No page keeps a keyboard of its own that the panel does
+    // not know (`gui::page_focus`).
     shell.click("DM screen");
     assert!(shell.read(|root| root.app.sessions.notes_open));
     // The blank room between two tiles: the built-in tiles fill the narrow grid's column.
