@@ -4330,7 +4330,11 @@ mod tests {
         }
         // A link whose `|` keeps its line from being a table's head stays as written.
         let head = "[[Kaun|the East]] | Cost\n| --- | --- |\n";
-        assert_eq!(with_links(head, &images), head);
+        assert_eq!(
+            with_links(head, &images),
+            head,
+            "a link that keeps its line a table's head stays as written"
+        );
         assert_eq!(
             links_in(body),
             ["verori", "gate mechanics", "kaun", "map.png", "gone.png"]
