@@ -676,7 +676,11 @@ struct Shown {
     items: Vec<(usize, Option<u64>)>,
 }
 
-fn shown_of(words: &str) -> Shown {
+/// `free`: the bytes of words whose bold may link them to Lookup (the key's own words); such a
+/// link is left out.
+/// `free`: the bytes of words whose bold may link them to Lookup (the key's own words); such a
+/// link is left out.
+fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
     let prepared = INDEX.with(|index| {
         parse::prepare(
             words,
@@ -700,10 +704,25 @@ fn shown_of(words: &str) -> Shown {
         match block {
             Block::Paragraph(paragraph) => {
                 let text = &paragraph.words.text;
+                let map = paragraph.words.source.as_ref();
+                let source = |link: &crate::gui::kit::markdown::parse::Link| {
+                    let map = map?;
+                    Some(
+                        map.at(ShownByte(link.range.start), false)?.0
+                            ..map.at(ShownByte(link.range.end), true)?.0,
+                    )
+                };
+                let own = |link: &crate::gui::kit::markdown::parse::Link| {
+                    matches!(link.target, LinkTarget::Lookup(_))
+                        && free.zip(source(link)).is_some_and(|(free, source)| {
+                            free.start <= source.start && source.end <= free.end
+                        })
+                };
                 shown.links.extend(
                     paragraph
                         .links
                         .iter()
+                        .filter(|link| !own(link))
                         .map(|link| (text[link.range.clone()].to_owned(), link.target.clone())),
                 );
                 shown
@@ -742,29 +761,22 @@ fn shown_of(words: &str) -> Shown {
 /// the same (a pair's stars aside); the list items are the same, but one more (a new item),
 /// one less (an empty item gone), or one a level out.
 fn reader_oracle(before: &str, proposal: &Proposal, after: &str) -> Result<(), String> {
-    let (mut old, mut new) = (shown_of(before), shown_of(after));
+    let (free_before, free_after) = match &proposal.declared {
+        Declared::Style { before, after } => (Some(before), Some(after)),
+        _ => (None, None),
+    };
+    let (mut old, mut new) = (shown_of(before, free_before), shown_of(after, free_after));
     let fault = |what: &str, old: &dyn std::fmt::Debug, new: &dyn std::fmt::Debug| {
         Err(format!(
             "{:?} on {before:?} gave {after:?}: the {what} changed: {old:?} became {new:?}",
             proposal.declared
         ))
     };
-    match &proposal.declared {
-        Declared::Style { before: words, .. } => {
-            let words = before[words.clone()].trim().to_owned();
-            let named = |link: &(String, LinkTarget)| {
-                matches!(link.1, LinkTarget::Lookup(_)) && link.0.trim() == words
-            };
-            old.links.retain(|link| !named(link));
-            new.links.retain(|link| !named(link));
+    if proposal.declared == Declared::Pair {
+        for shown in [&mut old, &mut new] {
+            shown.words.retain(|c| c != '*');
+            shown.blocks.retain(|block| block != "rule");
         }
-        Declared::Pair => {
-            for shown in [&mut old, &mut new] {
-                shown.words.retain(|c| c != '*');
-                shown.blocks.retain(|block| block != "rule");
-            }
-        }
-        _ => {}
     }
     if old.links != new.links {
         return fault("links", &old.links, &new.links);
@@ -980,3 +992,4 @@ fn a_key_leaves_its_selection_on_characters() {
         }
     }
 }
+

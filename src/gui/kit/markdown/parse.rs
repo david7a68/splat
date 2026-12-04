@@ -2180,6 +2180,38 @@ mod tests {
             links_of(&indexed("Cast [[Fireball]].")),
             [("Fireball".into(), LinkTarget::Note("Fireball".into()))]
         );
+        // Issue 994: the Reader draws the one parse of the words (`note_editor::parse`), so the
+        // index changes no block, and the note's model reads the same blocks. A link's `|` in a
+        // table row is a cell's bar, as Obsidian reads it: the lines are a paragraph. With the
+        // `|` escaped they are a table, with the link in its cell.
+        let shape = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .map(std::mem::discriminant)
+                .collect::<Vec<_>>()
+        };
+        let example = "| [[Fireball|Blast]] | Cost |\n| --- | --- |\n| Ace | two |";
+        let escaped = example.replacen("Fireball|", "Fireball\\|", 1);
+        for (source, table) in [(example, false), (escaped.as_str(), true)] {
+            let blocks = indexed(source);
+            assert_eq!(shape(&blocks), shape(&plain(source)), "{source}");
+            let model = splat_content_ui::note_editor::block_shape(source);
+            for drawn in [
+                blocks.iter().any(|block| matches!(block, Block::Table(_))),
+                model.iter().any(|(kind, _)| kind.starts_with("Table")),
+            ] {
+                assert_eq!(drawn, table, "{source}");
+            }
+            if let Some(Block::Table(table)) =
+                blocks.iter().find(|block| matches!(block, Block::Table(_)))
+            {
+                assert_eq!(table.cell(0, 0), "Blast");
+            }
+        }
+        // A link over a line break is no link: its source shows, as with no index.
+        let split = "Cast [[Fireball|the\nblast]] now.";
+        assert_eq!(links_of(&indexed(split)), []);
+        assert_eq!(shape(&indexed(split)), shape(&plain(split)));
         // The Markdown keys keep every link's target as the Reader reads it (`markdown_keys`):
         // marks inside a link's words are fine; a key that would change a target does nothing.
         {

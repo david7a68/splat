@@ -4211,6 +4211,13 @@ mod tests {
         assert!(text.contains("(Image not found: Gone\\.png)"));
         assert!(text.contains("`[[code]]`"));
         assert!(text.contains("\n[[fence]]\n"));
+        // Issue 994: a rewrite that would change a block (a link's `|` in a table row would no
+        // longer be a cell's bar) leaves the words as they are; the Reader reads each link at
+        // its own place. With the `|` escaped, the table stays a table and the link is written.
+        let table = "| [[Kaun|the East]] | Cost |\n| --- | --- |\n| Ace | two |\n";
+        assert_eq!(with_links(table, &images), table);
+        let escaped = table.replacen("Kaun|", "Kaun\\|", 1);
+        assert!(with_links(&escaped, &images).contains("<splat-note:Kaun>"));
         assert_eq!(
             links_in(body),
             ["verori", "gate mechanics", "kaun", "map.png", "gone.png"]
