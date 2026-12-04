@@ -1230,6 +1230,18 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             painted(&mut shell).contains(&added),
             "the add's line, in the least span"
         );
+        // The footer's line took room from the rows: the row with the keyboard comes back whole
+        // into the rows' view, above the footer.
+        let pressed = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("id:screen-row-press-table-least-group-"))
+            .expect("the group's row in the least span");
+        let (row, view) = crate::gui::kit::probe::find_in_view(&pressed).expect("its bounds");
+        assert!(
+            row.top() >= view.top() && row.bottom() <= view.bottom(),
+            "the row with the keyboard is whole in the rows' view after the footer came: \
+             {row:?} {view:?}"
+        );
         shell.capture(&format!("screen-encounters__05-least-added__{suffix}"));
         shell.update(|root, _, cx| {
             root.app.encounters.run_mut().expect("the run").undo();
