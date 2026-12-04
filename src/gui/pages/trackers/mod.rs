@@ -398,16 +398,16 @@ pub(crate) fn render_body(
         .flex()
         .flex_col()
         .size_full()
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(kit::scroll::scroll_column_with(
-                    "trackers-scroll",
-                    &scroll,
-                    div().px(sides).pb(S).child(body).child(kit::gap(room)),
-                )),
-        )
+        .child(div().flex_1().min_h_0().child({
+            let content = div().px(sides).pb(S).child(body).child(kit::gap(room));
+            // A footer draws its own line at the scroll's foot.
+            if footer.is_empty() {
+                kit::scroll::ruled_column("trackers-scroll", &scroll, content).into_any_element()
+            } else {
+                kit::scroll::scroll_column_with("trackers-scroll", &scroll, content)
+                    .into_any_element()
+            }
+        }))
         .when(!footer.is_empty(), |pane| {
             pane.child(
                 div()

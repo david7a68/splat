@@ -5,6 +5,8 @@
 //!
 //! Use `scroll_column` for a pane's body; give it a `ScrollHandle` you keep (in the page's GPUI
 //! state) with `scroll_column_with` when the page scrolls it itself (a reveal, a jump to a row).
+//! A column with nothing under it that draws a line of its own (a footer's) is `ruled_column`:
+//! a hairline at its foot says there is more below (`kit::Pane::scroll_ruled` for a pane).
 use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH, colors};
 use gpui::{
     Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
@@ -37,6 +39,21 @@ pub fn scroll_column_with(
         .track_scroll(handle)
         .child(lane(content))
         .vertical_scrollbar(handle)
+}
+
+/// `scroll_column_with`, with the hairline at its foot while it can scroll further down
+/// (`foot_rule`): a scroll with nothing under it that draws its own line, such as a footer's.
+pub fn ruled_column(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .relative()
+        .size_full()
+        .min_h_0()
+        .child(scroll_column_with(id, handle, content))
+        .child(foot_rule(handle))
 }
 
 /// A hairline at the foot of the scroll `handle` follows, while it can scroll further down; none
