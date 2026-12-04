@@ -496,10 +496,12 @@ pub fn each_reference<'a>(
     }
 }
 
+/// The event ids `text` links to, each once, in the order they first appear.
 pub fn referenced_ids(text: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
     let mut ids = Vec::new();
     each_reference(text, |_, _, id, _| {
-        if !ids.iter().any(|known| known == id) {
+        if seen.insert(id) {
             ids.push(id.to_owned());
         }
     });

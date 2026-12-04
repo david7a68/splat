@@ -2509,14 +2509,13 @@ impl Sessions {
     }
 
     /// Row 123, review 3, point 3: read a note that no draft holds from its file again, for the
-    /// offer and the mentions. Words a dropped draft held are never taken for saved ones.
+    /// offer, and in the folder's read for its links. Words a dropped draft held are never taken
+    /// for saved ones.
     fn read_note_again(&mut self, note: Uuid, path: &Path) {
+        self.read_file_again(path);
         let body = std::fs::read_to_string(path)
             .ok()
             .map(|text| crate::sessions::body_of(&text).to_owned());
-        if let Some(body) = &body {
-            self.mentions.insert(note, timeline::referenced_ids(body));
-        }
         self.see_words(note, path, body);
     }
 
@@ -3012,8 +3011,6 @@ impl Sessions {
         };
         let path = draft.path.clone();
         let written = write_plan_line(draft, note, book, journey, chosen, fights, groups);
-        self.mentions
-            .insert(note, timeline::referenced_ids(&draft.body));
         match written {
             Written::Already => Ok(()),
             Written::Done(Ok(undo)) => {

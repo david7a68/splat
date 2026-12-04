@@ -1342,10 +1342,6 @@ impl Sessions {
             None => draft.body.edit(base, edit),
         };
         draft.edited();
-        if let Some(session) = self.selected {
-            self.mentions
-                .insert(session, crate::timeline::referenced_ids(&draft.body));
-        }
         Some(applied)
     }
 
@@ -1365,10 +1361,6 @@ impl Sessions {
         }
         self.break_before_words = None;
         draft.edited();
-        if let Some(session) = self.selected {
-            self.mentions
-                .insert(session, crate::timeline::referenced_ids(&draft.body));
-        }
         true
     }
 
@@ -1427,10 +1419,6 @@ impl Sessions {
         };
         if draft.body.own_words(words, Some((caret..caret, false))) {
             draft.edited();
-            if let Some(session) = self.selected {
-                self.mentions
-                    .insert(session, crate::timeline::referenced_ids(&draft.body));
-            }
         }
         self.break_before_words = None;
     }
@@ -1444,10 +1432,6 @@ impl Sessions {
         };
         if draft.body.own_words(words, None) {
             draft.edited();
-            if let Some(session) = self.selected {
-                self.mentions
-                    .insert(session, crate::timeline::referenced_ids(&draft.body));
-            }
         }
         self.break_before_words = None;
     }
@@ -1562,10 +1546,6 @@ impl Sessions {
         let caret = at + added.len();
         if draft.body.own_words(text, Some((caret..caret, false))) {
             draft.edited();
-            if let Some(session) = self.selected {
-                self.mentions
-                    .insert(session, crate::timeline::referenced_ids(&draft.body));
-            }
         }
         Some(true)
     }
@@ -2792,11 +2772,6 @@ impl Sessions {
             PlanAct::RemoveEvent(id) => self.remove_plan_event(&id, book),
             PlanAct::AddToNotes(link) => {
                 if session.is_some() && self.add_to_note(&link) {
-                    let body = self.draft.as_ref().map_or("", |draft| draft.body.as_str());
-                    if let Some(session) = session {
-                        self.mentions
-                            .insert(session, crate::timeline::referenced_ids(body));
-                    }
                     self.end_plan_add();
                 }
             }

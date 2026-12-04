@@ -48,6 +48,9 @@ pub struct NoteBody {
     snapshot: OnceLock<Snapshot>,
     /// The headings of this revision's words, read once when a feature asks (`headings`).
     headings: OnceLock<std::sync::Arc<crate::note_draft::headings::Headings>>,
+    /// The Timeline event ids this revision's words link to, read once when a feature asks
+    /// (`mentions`).
+    mentions: OnceLock<Vec<String>>,
 }
 
 impl NoteBody {
@@ -58,6 +61,7 @@ impl NoteBody {
             versions: Versions::new(),
             snapshot: OnceLock::new(),
             headings: OnceLock::new(),
+            mentions: OnceLock::new(),
         };
         let text = text.into();
         let _ = body.loaded(move |draft| draft.replace(text));
@@ -107,6 +111,7 @@ impl NoteBody {
     fn wrote(&mut self) {
         self.snapshot = OnceLock::new();
         self.headings = OnceLock::new();
+        self.mentions = OnceLock::new();
     }
 
     /// The headings of the words now (`crate::sessions::headings`): read once per revision, so
@@ -115,6 +120,12 @@ impl NoteBody {
         std::sync::Arc::clone(self.headings.get_or_init(|| {
             std::sync::Arc::new(crate::note_draft::headings::headings(self.as_str()))
         }))
+    }
+
+    /// The Timeline event ids the words now link to (`referenced_ids`), read once per revision.
+    pub fn mentions(&self) -> &[String] {
+        self.mentions
+            .get_or_init(|| splat_campaign::timeline::referenced_ids(self.as_str()))
     }
 
     /// The DM's edit from a view whose words are revision `base` (see the module).
@@ -265,6 +276,7 @@ impl Clone for NoteBody {
             versions: self.versions.clone(),
             snapshot: self.snapshot.clone(),
             headings: self.headings.clone(),
+            mentions: self.mentions.clone(),
         }
     }
 }

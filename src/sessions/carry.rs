@@ -2228,10 +2228,29 @@ mod tests {
 
         let book = played(last.id);
         let mut page = open_page(tonight.id);
+        page.refresh();
         let (view, _) = carry_frame(&mut page, &book, &fights);
         let view = view.unwrap();
         assert_eq!(view.preview, "Wolves at the ford.");
         assert!(view.carry.is_some(), "a prepared session offers Carry over");
+        // Issue 1057: the last note's words change outside Splat and its row stays the same.
+        // The scan reads the Last time line again.
+        let at_rest = fs::read_to_string(&last.path).unwrap();
+        fs::write(
+            &last.path,
+            at_rest.replace("Wolves at the ford.", "Wolves at the old ford."),
+        )
+        .unwrap();
+        page.refresh();
+        let (view, _) = carry_frame(&mut page, &book, &fights);
+        assert_eq!(
+            view.unwrap().preview,
+            "Wolves at the old ford.",
+            "the scan shows the new words"
+        );
+        fs::write(&last.path, &at_rest).unwrap();
+        page.refresh();
+        let _ = carry_frame(&mut page, &book, &fights);
         // The last note changes on disk after the line read it: the act writes nothing and says
         // so, and the line reads it again.
         let read_last = fs::read_to_string(&last.path).unwrap();
