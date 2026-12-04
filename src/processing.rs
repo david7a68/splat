@@ -418,23 +418,19 @@ impl Transcript {
             serde_json::to_string(model).map_err(|e| e.to_string())?,
             self.body
         );
-        let parent = path.parent().ok_or("Invalid transcript location.")?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temp.write_all(text.as_bytes())
-            .and_then(|()| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        if fs::read(path).ok().as_deref() != baseline {
-            return Err(format!(
+        // The one conditional write: it checks the very file it replaces (`file_batch`).
+        use splat_campaign::file_batch::{Refusal, Written, write};
+        match write(path, baseline, Some(text.as_bytes())) {
+            // On disk: the next part's baseline is these bytes. A folder the system did not
+            // confirm is not shown: a transcript part has no notice for a done write (a gap
+            // the PR names), and the next part's write meets the same folder.
+            Written::Done(()) | Written::Unsynced((), _) => Ok(text.into_bytes()),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
                 "{} changed on disk. Processing stopped and kept your edit.",
                 path.display()
-            ));
+            )),
+            outcome => Err(outcome.words(path).unwrap_or_default()),
         }
-        if baseline.is_some() {
-            temp.persist(path).map_err(|e| e.to_string())?;
-        } else {
-            temp.persist_noclobber(path).map_err(|e| e.to_string())?;
-        }
-        Ok(text.into_bytes())
     }
 
     fn complete(&self) -> bool {

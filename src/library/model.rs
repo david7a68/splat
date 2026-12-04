@@ -1475,14 +1475,32 @@ impl Library {
             );
         }
         write_note(root, path, Some(after), before)?;
-        if let Err(error) = fs::remove_file(copied) {
-            let _ = write_note(root, path, Some(before), after);
-            return Err(error.to_string());
-        }
+        // The one conditional write: the copy goes only while it holds the text it was given.
+        use splat_campaign::file_batch::{Refusal, Written, write};
+        let unsynced = match write(&copied, Some(copied_text.as_bytes()), None) {
+            Written::Done(()) => None,
+            // The copy is gone: the Undo is done, and the fault shows after it.
+            outcome @ Written::Unsynced(..) => outcome.words(&copied),
+            outcome => {
+                let mut words = match outcome {
+                    Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                        "The copy changed on disk. Keep it, and change the link in Markdown."
+                            .to_owned()
+                    }
+                    outcome => outcome.words(&copied).unwrap_or_default(),
+                };
+                // The link goes back to the copy; if it cannot, the DM is told.
+                if let Err(error) = write_note(root, path, Some(before), after) {
+                    words.push(' ');
+                    words.push_str(&error);
+                }
+                return Err(words);
+            }
+        };
         self.content_changed = Some(root.clone());
         self.kept.remove_copy(at);
         self.stale = true;
-        Ok(())
+        unsynced.map_or(Ok(()), Err)
     }
 
     /// `Copy <entry> to <package>`: the campaign entry `id` that the open package entry links to.
