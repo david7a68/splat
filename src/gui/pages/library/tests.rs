@@ -2218,13 +2218,55 @@ fn package_file_changed() {
         .replace("Bite.", "Cinder Bite.");
     assert_ne!(before, changed);
     std::fs::write(&path, &changed).unwrap();
+    // A new file the search finds comes with it: the list under the search follows, and the
+    // open note stays open.
+    let pup = path.with_file_name("Cinder Wolf Pup.md");
+    let pup_text = crate::content_workspace::patch_fields(
+        &before,
+        &[
+            ("splat_name", Some("Cinder Wolf Pup".into())),
+            (
+                "splat_id",
+                Some("5d2c8e61-0a4f-4b7e-9c13-7e2f4a9b6d01".into()),
+            ),
+        ],
+    )
+    .unwrap();
+    std::fs::write(&pup, pup_text).unwrap();
     shell.focus_window_again();
     loaded(&mut shell);
     assert!(
         reader_shows(&mut shell, "Cinder Bite"),
         "the reader lays out the renamed action"
     );
+    let rows = || names_starting("Cinder Wolf");
+    assert!(
+        rows()
+            .iter()
+            .any(|row| row.starts_with("Cinder Wolf Pup · ")),
+        "the list under the search shows the new file: {:?}",
+        rows()
+    );
+    assert_eq!(
+        (
+            open_name(&mut shell).as_deref(),
+            shell.read(|root| root.app.library.search_text().to_owned())
+        ),
+        (Some("Cinder Wolf"), "Cinder Wolf".to_owned()),
+        "the open note and the search stay"
+    );
     shell.capture("package-file-changed__02-package-edit-round-trip__1200x800");
+    std::fs::remove_file(&pup).unwrap();
+    shell.focus_window_again();
+    loaded(&mut shell);
+    assert!(
+        !rows()
+            .iter()
+            .any(|row| row.starts_with("Cinder Wolf Pup · ")),
+        "the list follows a file that left: {:?}",
+        rows()
+    );
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     // 03: Lookup reads the changed file too.
     shell.press("ctrl-k");
     for _ in 0..200 {

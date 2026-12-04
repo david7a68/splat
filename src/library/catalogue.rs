@@ -3314,6 +3314,8 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     }
     all.notes.0.sort_by_cached_key(|n| natural_key(n.name()));
     all.refresh_diagnostics();
+    // The list's index is made here, on the load's thread, so no frame waits for it.
+    let _ = all.index();
     Ok(all)
 }
 
