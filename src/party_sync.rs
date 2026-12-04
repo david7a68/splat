@@ -1275,9 +1275,14 @@ mod tests {
         assert!(reader.force_waiting());
         assert!(reader.wants_refresh(Instant::now()));
         assert_eq!(reader.force.iter().collect::<Vec<_>>(), ["12"]);
+        assert!(!reader.new_copy, "a save that failed changed no note");
 
         reader.campaign_copy_saved("12".into(), Ok(vec![path.clone()]));
         reader.campaign_copy_saved("13".into(), Ok(Vec::new()));
+        assert!(
+            reader.new_copy,
+            "a saved sheet note tells whoever lists the party to read it again"
+        );
         assert!(reader.conflicts.is_empty());
         let archived: Vec<_> = reader
             .archived

@@ -4521,11 +4521,13 @@ impl Encounters {
             .active
             .as_ref()
             .and_then(|page| reading::Inputs::now(campaigns, page));
-        if let Some(inputs) = &inputs {
+        if let Some(inputs) = inputs
+            && self.active.as_ref() != Some(inputs.campaign)
+        {
             self.active = Some(inputs.campaign.clone());
         }
         let landed = self.reading.step(reading::Event::Poll {
-            inputs: inputs.as_ref(),
+            inputs,
             ctx,
             hold,
         });
@@ -4747,11 +4749,11 @@ impl Encounters {
     /// were read (a run closed or let its file go, a save deleted or put back, a recovery
     /// copy), they are read again now. A quiet frame compares two counts.
     fn follow_run_folder(&mut self) {
-        if let Some(active) = self.active.clone()
-            && self
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| !snapshot.runs_seen.holds())
+        if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.runs_seen.holds())
+            && let Some(active) = self.active.clone()
         {
             self.read_runs_again(&active);
         }
@@ -6239,11 +6241,12 @@ mod tests {
         }
     }
 
-    /// An encounter with one creature, saved, and a paused run of it (combat begun) whose file is
+    /// An encounter named `name` with one creature, saved, and a paused run of it (combat begun) whose file is
     /// let go.
-    fn paused_run(active: &Campaign) -> (std::path::PathBuf, Uuid) {
+    fn paused_run(active: &Campaign, name: &str) -> (std::path::PathBuf, Uuid) {
         let mut draft = Draft::new();
-        draft.add(stat_creature(&active.path, "Wolf", 20), false);
+        draft.name = name.into();
+        draft.add(stat_creature(&active.path, &format!("Wolf of {name}"), 20), false);
         draft.save(active, &[]).unwrap();
         let editor = Encounters {
             active: Some(active.clone()),
@@ -6288,11 +6291,15 @@ mod tests {
         );
         held.settle();
         assert_eq!(held.page.plan_names().0, ["Ambush at Dawn"]);
+        let starts = reading::starts();
+        held.poll();
+        held.poll();
+        assert_eq!(reading::starts(), starts, "a quiet frame starts no read");
 
         // 2. A fight ended and closed before the first read lands is not offered to Resume.
         let dir = tempfile::tempdir().unwrap();
         let active = campaign(dir.path());
-        let (path, id) = paused_run(&active);
+        let (path, id) = paused_run(&active, "Wolf den");
         let mut held = Page::on(&active);
         held.page.snapshot = None;
         held.page.restore_run(&path, &active, &[]);
@@ -6313,7 +6320,7 @@ mod tests {
         // 2b. The same after Save as a new run, when a sync ended the original on disk.
         let dir = tempfile::tempdir().unwrap();
         let active = campaign(dir.path());
-        let (path, id) = paused_run(&active);
+        let (path, id) = paused_run(&active, "Wolf den");
         let unfinished = fs::read(&path).unwrap();
         let ended = {
             let mut other = crate::encounter_run::Run::open(&path, active.id).unwrap();
@@ -6327,7 +6334,7 @@ mod tests {
         held.hold_a_read();
         fs::write(&path, &ended).unwrap();
         let run = held.page.run.as_mut().unwrap();
-        run.hurt_for_test(0, 1, "");
+        run.hurt_for_test(0, 1, "Prone");
         run.autosave();
         assert!(run.disk_conflict, "the open run meets the synced file");
         run.save_as_new_run().unwrap();
@@ -6343,7 +6350,7 @@ mod tests {
         // 3. Undo of a deleted paused fight puts it back on disk; an older read keeps it listed.
         let dir = tempfile::tempdir().unwrap();
         let active = campaign(dir.path());
-        let (path, id) = paused_run(&active);
+        let (path, id) = paused_run(&active, "Wolf den");
         let mut held = Page::on(&active);
         held.page
             .list_act(ListAction::Delete(path.clone()), &active, &held.campaigns);
@@ -6363,7 +6370,12 @@ mod tests {
 
         // 4. A read of campaign A does not land in campaign B after a switch.
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (first, second) = (campaign(a.path()), campaign(b.path()));
+        let first = campaign(a.path());
+        // One D&D Beyond campaign links to one local campaign only.
+        let second = Campaign {
+            dndbeyond_campaign_id: None,
+            ..campaign(b.path())
+        };
         creature(a.path(), "Ash Wight", false);
         let mut held = Page::on(&first);
         held.hold_a_read();
@@ -6465,8 +6477,8 @@ mod tests {
         // 7. A file that held another fight holds the open run after Replace: one fight there.
         let dir = tempfile::tempdir().unwrap();
         let active = campaign(dir.path());
-        let (path, id) = paused_run(&active);
-        let (other_path, other) = paused_run(&active);
+        let (path, id) = paused_run(&active, "Wolf den");
+        let (other_path, other) = paused_run(&active, "Second wave");
         let mut held = Page::on(&active);
         held.page.restore_run(&path, &active, &[]);
         let theirs = fs::read(&other_path).unwrap();
@@ -6474,7 +6486,7 @@ mod tests {
         fs::write(&path, &theirs).unwrap();
         held.hold_a_read();
         let run = held.page.run.as_mut().unwrap();
-        run.hurt_for_test(0, 1, "");
+        run.hurt_for_test(0, 1, "Prone");
         run.autosave();
         assert!(run.disk_conflict, "the open run meets the other fight in its file");
         run.keep_this_run().unwrap();

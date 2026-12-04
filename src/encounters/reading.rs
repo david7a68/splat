@@ -39,24 +39,25 @@ impl Kind {
     }
 }
 
-/// The page's campaign and packages as the app has them now.
-pub(super) struct Inputs {
-    pub campaign: Campaign,
-    pub modules: Vec<Module>,
+/// The page's campaign and packages as the app has them now, borrowed: a frame copies nothing
+/// until a read starts.
+#[derive(Clone, Copy)]
+pub(super) struct Inputs<'a> {
+    pub campaign: &'a Campaign,
+    pub modules: &'a [Module],
 }
 
-impl Inputs {
+impl<'a> Inputs<'a> {
     /// The registered campaign with this id and folder (its D&D Beyond link can change with
     /// neither), and the packages now. `None`: no such campaign is registered now.
-    pub fn now(campaigns: &Campaigns, page: &Campaign) -> Option<Self> {
+    pub fn now(campaigns: &'a Campaigns, page: &Campaign) -> Option<Self> {
         let campaign = campaigns
             .all()
             .iter()
-            .find(|now| now.id == page.id && now.path == page.path)?
-            .clone();
+            .find(|now| now.id == page.id && now.path == page.path)?;
         Some(Self {
             campaign,
-            modules: campaigns.modules().to_vec(),
+            modules: campaigns.modules(),
         })
     }
 
@@ -78,8 +79,8 @@ struct Ticket {
 
 impl Ticket {
     /// The read still stands for the page's inputs now.
-    fn holds(&self, now: &Inputs) -> bool {
-        self.campaign == now.campaign && self.seen.holds()
+    fn holds(&self, now: Inputs<'_>) -> bool {
+        self.campaign == *now.campaign && self.seen.holds()
     }
 }
 
@@ -104,13 +105,13 @@ pub(super) struct Hold {
 
 impl Read {
     /// The one start of a background read.
-    fn start(inputs: &Inputs, kind: Kind, ctx: &StateContext, hold: Hold) -> Self {
+    fn start(inputs: Inputs<'_>, kind: Kind, ctx: &StateContext, hold: Hold) -> Self {
         let ticket = Ticket {
             campaign: inputs.campaign.clone(),
             // Before the thread starts, so a write that lands while it reads is counted.
             seen: inputs.folders(),
         };
-        let (campaign, modules) = (inputs.campaign.clone(), inputs.modules.clone());
+        let (campaign, modules) = (inputs.campaign.clone(), inputs.modules.to_vec());
         let (tx, rx) = mpsc::channel();
         let waker = ctx.waker();
         let (go, gate) = if hold.gate {
@@ -168,7 +169,7 @@ pub(super) enum Event<'a> {
     ReadNow,
     /// A frame's poll, with the page's inputs now (`None`: its campaign is not registered now).
     Poll {
-        inputs: Option<&'a Inputs>,
+        inputs: Option<Inputs<'a>>,
         ctx: &'a StateContext,
         hold: Hold,
     },
@@ -194,7 +195,7 @@ impl Reading {
         }
     }
 
-    fn poll(&mut self, inputs: Option<&Inputs>, ctx: &StateContext, hold: Hold) -> Option<Landed> {
+    fn poll(&mut self, inputs: Option<Inputs<'_>>, ctx: &StateContext, hold: Hold) -> Option<Landed> {
         let Some(inputs) = inputs else {
             // The campaign left the registry: nothing to read it from.
             *self = Self::Idle;
@@ -256,10 +257,7 @@ impl Reading {
         campaign: &Campaign,
         modules: &[Module],
     ) -> (Self, mpsc::Sender<Result<Snapshot, String>>) {
-        let inputs = Inputs {
-            campaign: campaign.clone(),
-            modules: modules.to_vec(),
-        };
+        let inputs = Inputs { campaign, modules };
         let (tx, rx) = mpsc::channel();
         let read = Read {
             ticket: Ticket {

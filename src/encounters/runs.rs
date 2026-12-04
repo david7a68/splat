@@ -74,12 +74,6 @@ impl<'a> RunsNow<'a> {
     ) -> history::Arranged<'b> {
         history::arrange(templates, self.rows, self.open.as_ref(), events, sessions)
     }
-
-    /// Test only: the runs `rows` with `open` over them.
-    #[cfg(test)]
-    pub fn of(rows: &'a [SavedRunInfo], open: Option<SavedRunInfo>) -> Self {
-        Self { open, rows }
-    }
 }
 
 impl super::Encounters {
