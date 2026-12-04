@@ -730,10 +730,13 @@ pub struct Popover {
     content: Content,
 }
 
+/// What makes a popover's content in a frame where its layer is open.
+type MakeContent = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+
 /// What a popover's layer holds: made with the popover, or made only while the layer is open.
 enum Content {
     Made(AnyElement),
-    WhenOpen(Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>),
+    WhenOpen(MakeContent),
 }
 
 /// What a popover opens from.
