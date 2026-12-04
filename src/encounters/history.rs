@@ -314,8 +314,15 @@ mod tests {
         there_before.path = live.path.clone();
         let on_disk = [there_before];
         let page = arrange(&templates, &on_disk, Some(&live), &[], &[]);
-        assert_eq!(page.in_progress.len(), 1, "one fight at the open run's file");
-        assert_eq!(page.in_progress[0].id, live.id, "the open run's, as it is now");
+        assert_eq!(
+            page.in_progress.len(),
+            1,
+            "one fight at the open run's file"
+        );
+        assert_eq!(
+            page.in_progress[0].id, live.id,
+            "the open run's, as it is now"
+        );
 
         // Q-o (round 30 G181, review F1): the heading's order words follow the rows as
         // arranged. Close B, then A, and open B again: B leads as the open run, so

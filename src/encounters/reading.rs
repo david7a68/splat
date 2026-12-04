@@ -193,7 +193,12 @@ impl Reading {
         }
     }
 
-    fn poll(&mut self, inputs: Option<Inputs<'_>>, ctx: &StateContext, hold: Hold) -> Option<Landed> {
+    fn poll(
+        &mut self,
+        inputs: Option<Inputs<'_>>,
+        ctx: &StateContext,
+        hold: Hold,
+    ) -> Option<Landed> {
         let Some(inputs) = inputs else {
             // The campaign left the registry: nothing to read it from.
             *self = Self::Idle;
@@ -210,7 +215,9 @@ impl Reading {
         }
         let result = match read.rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return None,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Loading stopped. Reload to retry.".into()),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("Loading stopped. Reload to retry.".into())
+            }
             Ok(result) => result,
         };
         let kind = read.kind;

@@ -3913,9 +3913,10 @@ impl Encounters {
             .as_ref()
             .filter(|run| run.ended())
             .map(|run| run.id());
-        let read = self.history_read.as_ref().and_then(|(path, _)| {
-            self.runs_now().all().find(|run| run.path == *path)?.id
-        });
+        let read = self
+            .history_read
+            .as_ref()
+            .and_then(|(path, _)| self.runs_now().all().find(|run| run.path == *path)?.id);
         // An edit that waits for its save over a file that changed on disk: the rule cannot say
         // which fight was played last, as `Run::unend` finds (review of PR 666).
         let unsettled = timeline.unsaved() && timeline.moved_under_edit.is_some();
@@ -4531,11 +4532,9 @@ impl Encounters {
         {
             self.active = Some(inputs.campaign.clone());
         }
-        let landed = self.reading.step(reading::Event::Poll {
-            inputs,
-            ctx,
-            hold,
-        });
+        let landed = self
+            .reading
+            .step(reading::Event::Poll { inputs, ctx, hold });
         if let Some(landed) = landed {
             self.land(landed);
         }
@@ -6274,7 +6273,10 @@ mod tests {
     fn paused_run(active: &Campaign, name: &str) -> (std::path::PathBuf, Uuid) {
         let mut draft = Draft::new();
         draft.name = name.into();
-        draft.add(stat_creature(&active.path, &format!("Wolf of {name}"), 20), false);
+        draft.add(
+            stat_creature(&active.path, &format!("Wolf of {name}"), 20),
+            false,
+        );
         draft.save(active, &[]).unwrap();
         let editor = Encounters {
             active: Some(active.clone()),
@@ -6339,7 +6341,11 @@ mod tests {
             "the read begun before the close does not offer Resume"
         );
         held.settle();
-        assert_eq!(held.standing(id), Some(Standing::Ended), "the replacement read");
+        assert_eq!(
+            held.standing(id),
+            Some(Standing::Ended),
+            "the replacement read"
+        );
 
         // 2b. The same after Save as a new run, when a sync ended the original on disk.
         let dir = tempfile::tempdir().unwrap();
@@ -6361,7 +6367,10 @@ mod tests {
         run.apply(Command::Damage(0, 1)).unwrap();
         run.autosave();
         held.release();
-        assert!(!held.page.busy(), "the open run's own save holds no read back");
+        assert!(
+            !held.page.busy(),
+            "the open run's own save holds no read back"
+        );
         held.hold_a_read();
         fs::write(&path, &ended).unwrap();
         let run = held.page.run.as_mut().unwrap();
@@ -6389,7 +6398,11 @@ mod tests {
         held.hold_a_read();
         held.page.deleted_run.as_ref().unwrap().restore().unwrap();
         held.page.read_runs_again(&active);
-        assert_eq!(held.standing(id), Some(Standing::Unfinished), "Undo lists it");
+        assert_eq!(
+            held.standing(id),
+            Some(Standing::Unfinished),
+            "Undo lists it"
+        );
         held.release();
         assert_eq!(
             held.standing(id),
@@ -6536,7 +6549,10 @@ mod tests {
         let run = held.page.run.as_mut().unwrap();
         run.hurt_for_test(0, 1, "Prone");
         run.autosave();
-        assert!(run.disk_conflict, "the open run meets the other fight in its file");
+        assert!(
+            run.disk_conflict,
+            "the open run meets the other fight in its file"
+        );
         run.keep_this_run().unwrap();
         held.release();
         held.settle();
@@ -6548,7 +6564,11 @@ mod tests {
             .map(|run| run.id)
             .collect();
         assert_eq!(at_path, [Some(id)], "one fight at the file, the open run");
-        assert_eq!(held.standing(other), None, "the other fight is not listed there");
+        assert_eq!(
+            held.standing(other),
+            None,
+            "the other fight is not listed there"
+        );
     }
 
     #[test]

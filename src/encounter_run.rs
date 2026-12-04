@@ -4067,10 +4067,8 @@ impl Run {
             .unwrap_or(0)
             .saturating_add(1);
         // The old file stays held until this ends: the list reads it again then (`Live`).
-        let old_path = std::mem::replace(
-            &mut storage.path,
-            splat_campaign::changes::Live::hold(path),
-        );
+        let old_path =
+            std::mem::replace(&mut storage.path, splat_campaign::changes::Live::hold(path));
         let old_baseline = storage.baseline().cloned();
         self.baseline_moved(None);
         let old_id = std::mem::replace(&mut self.id, id);

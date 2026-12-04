@@ -184,9 +184,15 @@ mod tests {
         assert!(seen.holds(), "nothing changed yet");
         changed(&dir.path().join("elsewhere.md"));
         changed(&runs.join("a.json"));
-        assert!(seen.holds(), "a change outside the folder is not the read's");
+        assert!(
+            seen.holds(),
+            "a change outside the folder is not the read's"
+        );
         changed(&campaign.join("Encounters/Ambush.md"));
-        assert!(!seen.holds(), "a change under the folder after the read began");
+        assert!(
+            !seen.holds(),
+            "a change under the folder after the read began"
+        );
 
         let mut seen = Seen::begin([campaign.as_path()]);
         seen.also(&runs);
@@ -196,6 +202,9 @@ mod tests {
         changed(open.path());
         assert!(seen.holds(), "the live run's own save is no news");
         drop(open);
-        assert!(!seen.holds(), "the run let its file go: the file is the truth again");
+        assert!(
+            !seen.holds(),
+            "the run let its file go: the file is the truth again"
+        );
     }
 }
