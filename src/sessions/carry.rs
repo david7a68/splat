@@ -1754,7 +1754,7 @@ mod tests {
         // them that looks like an embed's mark is a line of words.
         assert!(
             shown.contains("Rune \u{E000} here.") && shown.contains("\u{E000}0\u{E000}"),
-            "{shown:?}"
+            "the DM's private-use letters stay words: {shown:?}"
         );
         assert!(shown.contains("The correct first session."));
         assert!(!shown.contains("The WRONG second session."));
