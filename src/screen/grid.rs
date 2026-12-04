@@ -95,14 +95,26 @@ pub struct GridId(pub String);
 pub struct TileId(pub String);
 
 /// One tile: its id, its place, what it shows, and the fields of it that this Splat does not
-/// know (a newer Splat wrote them), kept through every write.
+/// know (a newer Splat wrote them), kept through every write. Two tiles are equal only when the
+/// file said the same for both ([`AsRead`]), so a hold sees every change of the file's words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tile {
     pub id: TileId,
     pub place: Place,
     pub kind: Kind,
     pub extra: serde_json::Map<String, serde_json::Value>,
+    /// What the file said for this tile, when it was read from one; `None` for a tile Splat
+    /// made. Only the read sets it (`file::read`).
+    pub(super) read_as: Option<AsRead>,
 }
+
+/// A tile's object as `DM screen.json` held it: the one record of what the file said for it.
+/// The lenient load repairs a place, an id or a kind's settings, so two objects can load as one
+/// tile (a row of `-1` and a row of `0` both load at row 0); a hold compares this with the rest
+/// of the tile (`DmScreen::commit`), so a hand edit that the load repairs is still a change.
+/// The order of its keys is not words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AsRead(pub(super) serde_json::Map<String, serde_json::Value>);
 
 impl Tile {
     /// A new tile, with no fields this Splat does not know.
@@ -112,6 +124,7 @@ impl Tile {
             place,
             kind,
             extra: serde_json::Map::new(),
+            read_as: None,
         }
     }
 }

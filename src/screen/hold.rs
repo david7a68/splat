@@ -7,7 +7,8 @@
 //!   [`OnGrid`], [`OnScreen`]). In the same borrow as the write it checks that the file is the one
 //!   that issued the hold and that the target is still as held; only then it makes the act on a
 //!   copy and writes it. So a commit changes only the target it held, as it was held, and no act
-//!   takes a bare id.
+//!   takes a bare id. A tile as it was is also what the file said for it (`grid::AsRead`), so a
+//!   hand edit that the lenient load repairs to the same tile still refuses the commit.
 //! - **Who holds.** An act of one event (an arrow key, `Delete`, `Add tile`) holds and commits in
 //!   that event. A hold that waits across events is owned by what waits: the mode's drag
 //!   (`Mode::Arrange`), a settings draft ([`SettingsDraft`]), a grid's rename ([`GridRename`]).

@@ -120,6 +120,7 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
         let mut laid = Grid::new(GridId(id), grid.name);
         laid.extra = grid.extra;
         for (number, (tile, whole)) in grid.tiles.into_iter().zip(raw.tiles).enumerate() {
+            let read_as = super::grid::AsRead(whole.clone());
             let (mut kind, mut extra) = Kind::read(whole.clone());
             if kind.is_lookup() && laid.has_lookup() {
                 (kind, extra) = (
@@ -137,6 +138,7 @@ pub fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
                 place,
                 kind,
                 extra,
+                read_as: Some(read_as),
             }))
             .expect("the first free rows under a place are free, and its id is new");
         }

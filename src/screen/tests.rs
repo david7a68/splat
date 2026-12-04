@@ -1674,6 +1674,48 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
             .commit_pending(&mut draft, OnTile::Settings(Kind::Encounters))
             .is_ok()
     );
+    // A hand edit that the lenient load repairs to the same tile (a row of `-1` loads at row 0)
+    // is still a change of what the file said: a draft begun before it is refused.
+    let mut draft = screen
+        .pending(fight.clone(), |_| Some(()))
+        .expect("a draft");
+    let before = screen.screen().unwrap().grids()[0].tiles().to_vec();
+    // The second Save above was the same settings, so the file is still the sync's text.
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace(r#""col": 4, "row": 0"#, r#""col": 4, "row": -1"#);
+    assert!(
+        edited.contains(r#""row": -1"#),
+        "the edit is made: {edited}"
+    );
+    fs::write(&path, &edited).unwrap();
+    screen.follow(
+        Some(dir.path()),
+        false,
+        true,
+        &crate::state_context::StateContext::new(),
+    );
+    let places = |tiles: &[crate::screen::Tile]| {
+        tiles
+            .iter()
+            .map(|tile| (tile.id.clone(), tile.place))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        places(screen.screen().unwrap().grids()[0].tiles()),
+        places(&before),
+        "the load repairs the row to where it was"
+    );
+    assert_eq!(
+        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        Err(Reason::Changed),
+        "a draft begun before a repaired hand edit is refused"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        edited,
+        "and the edit stays"
+    );
     // Settings of another kind are refused; a tile that is gone ends the draft's hold.
     let mut draft = screen
         .pending(fight.clone(), |_| Some(()))
