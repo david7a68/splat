@@ -139,6 +139,22 @@ pub(crate) mod probe {
         static TARGETS: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
         /// What the last frame painted, in paint order: text where it is seen, and covers.
         static PAINTED: RefCell<Vec<Painted>> = const { RefCell::new(Vec::new()) };
+        /// The window that drew the last frame, by its number on this thread (`window`). A test
+        /// may hold two windows on its thread, each in its own app, where both have the same
+        /// `WindowId`; a shell that reads the records first draws its own window when another
+        /// drew last (`Shell::own_frame`), so it never reads the other window's targets.
+        static DRAWN: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+        /// The number of the next window on this thread.
+        static NEXT_WINDOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A number for a new window's root, its own on this thread.
+    pub(crate) fn window() -> u64 {
+        NEXT_WINDOW.with(|next| {
+            let window = next.get();
+            next.set(window + 1);
+            window
+        })
     }
 
     /// One painted record: text and the part of it inside its clip, or a covering layer.
@@ -236,10 +252,17 @@ pub(crate) mod probe {
         .size_full()
     }
 
-    /// Forget the last frame's targets (the root does this as each frame starts).
-    pub(crate) fn clear() {
+    /// Forget the last frame's targets: `window` draws a frame now (the root does this as each
+    /// frame starts).
+    pub(crate) fn clear(window: u64) {
         TARGETS.with(|targets| targets.borrow_mut().clear());
         PAINTED.with(|painted| painted.borrow_mut().clear());
+        DRAWN.with(|drawn| drawn.set(Some(window)));
+    }
+
+    /// The window whose frame the records are of.
+    pub(crate) fn drawn() -> Option<u64> {
+        DRAWN.with(std::cell::Cell::get)
     }
 
     /// The last target laid out under `name`.
