@@ -104,8 +104,8 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
 }
 
 /// The page's width: the window less the rail, the side panel and the page's sides.
-fn page_width(root: &SplatRoot, window: &Window) -> Pixels {
-    root.page_width(window)
+fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
+    root.page_width(window, cx)
 }
 
 /// The open event's column beside the list (`design::side_panel_width`).
@@ -136,7 +136,7 @@ pub(crate) fn render(
     let Some(campaign) = root.app.campaigns.active_campaign().map(|c| c.id) else {
         return div().into_any_element();
     };
-    let page_width = page_width(root, window);
+    let page_width = page_width(root, window, cx);
     {
         let SplatRoot { app, ctx, .. } = root;
         let page = &mut app.timeline_page;

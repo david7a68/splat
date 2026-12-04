@@ -364,21 +364,27 @@ pub fn notice_sentence(words: &str) -> Sentence {
 /// Every name in a note's `[[links]]`, in order, without timeline references. A name linked
 /// twice comes twice: a plan can hold the same fight again.
 pub fn each_linked_name(text: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("[[") {
-        rest = &rest[start + 2..];
-        let Some(end) = rest.find("]]") else {
+    each_link(text).into_iter().map(|(name, _)| name).collect()
+}
+
+/// Each `[[link]]` of `text` with its bytes (`[[` through `]]`), in order, by the rule of
+/// `each_linked_name`: the one reading of a line's links.
+pub fn each_link(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    let mut links = Vec::new();
+    let mut from = 0;
+    while let Some(start) = text[from..].find("[[").map(|at| from + at) {
+        let inner_start = start + 2;
+        let Some(end) = text[inner_start..].find("]]").map(|at| inner_start + at) else {
             break;
         };
-        let inner = &rest[..end];
+        let inner = &text[inner_start..end];
         let name = inner.split('|').next().unwrap_or(inner).trim();
         if !name.is_empty() && !name.starts_with("Timeline#") {
-            names.push(name.to_owned());
+            links.push((name.to_owned(), start..end + 2));
         }
-        rest = &rest[end + 2..];
+        from = end + 2;
     }
-    names
+    links
 }
 
 /// The names in a note's `[[links]]`, once each.

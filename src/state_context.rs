@@ -113,53 +113,81 @@ impl<T> Slot<T> {
 
 /// Asks for a frame. A clone goes to a background thread, which asks when it has news.
 #[derive(Clone, Default)]
-pub struct Waker(Arc<Mutex<Option<Instant>>>);
+pub struct Waker(Arc<Mutex<Due>>);
+
+/// The frame asked for, and in test builds who asked for it.
+#[derive(Default)]
+struct Due {
+    /// The soonest frame asked for.
+    at: Option<Instant>,
+    /// Each request not yet taken: where in the source it was made, and for when. Tests ask
+    /// for the frame of one part by its source (`Waker::come_due_of`), so another part's
+    /// request cannot stand in for it.
+    #[cfg(any(test, feature = "test-support"))]
+    asked: Vec<(&'static std::panic::Location<'static>, Instant)>,
+}
 
 impl Waker {
     /// Ask for a frame now.
+    #[cfg_attr(any(test, feature = "test-support"), track_caller)]
     pub fn request_repaint(&self) {
         self.request_repaint_after(Duration::ZERO);
     }
 
     /// Ask for a frame after `delay` (an hour at most). The soonest request wins.
+    #[cfg_attr(any(test, feature = "test-support"), track_caller)]
     pub fn request_repaint_after(&self, delay: Duration) {
         let at = Instant::now() + delay.min(Duration::from_secs(3600));
-        let mut due = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
-        *due = Some(due.map_or(at, |old| old.min(at)));
+        let mut due = self.lock();
+        due.at = Some(due.at.map_or(at, |old| old.min(at)));
+        // One entry for each place in the source, at its soonest.
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let caller = std::panic::Location::caller();
+            match due.asked.iter_mut().find(|(asker, _)| *asker == caller) {
+                Some((_, when)) => *when = (*when).min(at),
+                None => due.asked.push((caller, at)),
+            }
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Due> {
+        self.0.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// Whether a frame is due now; a due frame is taken.
     pub fn take_due(&self) -> bool {
-        let mut due = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
-        match *due {
+        let mut due = self.lock();
+        match due.at {
             Some(at) if at <= Instant::now() => {
-                *due = None;
+                due.at = None;
+                #[cfg(any(test, feature = "test-support"))]
+                due.asked.clear();
                 true
             }
             _ => false,
         }
     }
 
-    /// Tests only: the frame asked for (now or later) is due now, as when its time came; false
-    /// when none was asked for. No sleep, and no other clock moves.
+    /// Tests only: the frame that the code in source file `file` (`src/screen/state.rs`) asked
+    /// for, now or later, is due now, as when its time came; false when that code asked for
+    /// none, whoever else did. No sleep, and no other clock moves.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn come_due(&self) -> bool {
-        let mut due = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
-        match *due {
-            Some(at) => {
-                *due = Some(at.min(Instant::now()));
-                true
-            }
-            None => false,
+    pub fn come_due_of(&self, file: &str) -> bool {
+        let mut due = self.lock();
+        let asked = due.asked.iter().any(|(at, _)| at.file() == file);
+        if asked {
+            due.at = Some(
+                due.at
+                    .map_or_else(Instant::now, |at| at.min(Instant::now())),
+            );
         }
+        asked
     }
 
     /// Whether any frame is asked for (now or later).
     pub fn pending(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .is_some()
+        self.lock().at.is_some()
     }
 }
 
@@ -214,11 +242,13 @@ impl StateContext {
     }
 
     /// Ask for a frame now.
+    #[cfg_attr(any(test, feature = "test-support"), track_caller)]
     pub fn request_repaint(&self) {
         self.0.waker.request_repaint();
     }
 
     /// Ask for a frame after `delay`.
+    #[cfg_attr(any(test, feature = "test-support"), track_caller)]
     pub fn request_repaint_after(&self, delay: Duration) {
         self.0.waker.request_repaint_after(delay);
     }

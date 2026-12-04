@@ -23,7 +23,6 @@
 //!   the previous tab, round; Alt+N opens the search; Ctrl+W closes the shown tab.
 use super::super::tile::{self, Body, Room, Stamped, View};
 use crate::gui::pages::reader::entry::{EntryLink, EntryView, Source, index_links};
-use crate::gui::pages::settings::act;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
@@ -236,10 +235,14 @@ pub(super) fn view(
     if let Some(entry) = shown_entry {
         actions.push(
             kit::IconButton::new(id(&room.key, "edit"), icons::EDIT, "Edit in Lookup")
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    root.app.lookup.open_id(entry);
-                    cx.notify();
-                }))
+                .on_click(super::super::tile::on(
+                    &room.key,
+                    cx,
+                    move |root, _, _, cx| {
+                        root.app.lookup.open_id(entry);
+                        cx.notify();
+                    },
+                ))
                 .into_any_element(),
         );
     }
@@ -247,10 +250,14 @@ pub(super) fn view(
     actions.push(
         kit::IconButton::new(id(&room.key, "pin"), icons::ADD, "Pin an entry")
             .hint("Pin an entry (Alt+N)")
-            .on_click(cx.listener(move |root, _, _, cx| {
-                open_search(root, &tile_id, cx);
-                cx.notify();
-            }))
+            .on_click(super::super::tile::on(
+                &room.key,
+                cx,
+                move |root, _, _, cx| {
+                    open_search(root, &tile_id, cx);
+                    cx.notify();
+                },
+            ))
             .into_any_element(),
     );
     let searching = search_of(root, &room.key, cx).is_some();
@@ -262,10 +269,14 @@ pub(super) fn view(
                 words: NO_PINS.into(),
                 action: Some(
                     kit::Button::secondary(id(&room.key, "pin-first"), "Pin an entry")
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            open_search(root, &tile_id, cx);
-                            cx.notify();
-                        }))
+                        .on_click(super::super::tile::on(
+                            &room.key,
+                            cx,
+                            move |root, _, _, cx| {
+                                open_search(root, &tile_id, cx);
+                                cx.notify();
+                            },
+                        ))
                         .into_any_element(),
                 ),
             },
@@ -292,10 +303,14 @@ pub(super) fn view(
             .child(
                 kit::Button::quiet(id(&room.key, "close-missing"), "Close tab")
                     .line_start()
-                    .on_click(cx.listener(move |root, _, _, cx| {
-                        write(root, &tile_id, OnTile::Unpin(entry.clone()));
-                        cx.notify();
-                    })),
+                    .on_click(super::super::tile::on(
+                        &room.key,
+                        cx,
+                        move |root, _, _, cx| {
+                            write(root, &tile_id, OnTile::Unpin(entry.clone()));
+                            cx.notify();
+                        },
+                    )),
             )
             .into_any_element()
     };
@@ -474,10 +489,14 @@ fn tabs_line(
                         format!("Close {name}"),
                     )
                     .hint(format!("Close {name} (Ctrl+W)"))
-                    .on_click(cx.listener(move |root, _, _, cx| {
-                        write(root, &tile_id, OnTile::Unpin(entry.clone()));
-                        cx.notify();
-                    })),
+                    .on_click(super::super::tile::on(
+                        &room.key,
+                        cx,
+                        move |root, _, _, cx| {
+                            write(root, &tile_id, OnTile::Unpin(entry.clone()));
+                            cx.notify();
+                        },
+                    )),
                 )
                 .child(
                     div()
@@ -497,10 +516,14 @@ fn tabs_line(
                 .hover(|s| s.bg(c.hover))
                 .focusable()
                 .tab_stop(true)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    place.show(root, entry.clone());
-                    cx.notify();
-                }));
+                .on_click(super::super::tile::on(
+                    &room.key,
+                    cx,
+                    move |root, _, _, cx| {
+                        place.show(root, entry.clone());
+                        cx.notify();
+                    },
+                ));
         }
         tabs = tabs.child(kit::target(tab, format!("tab {name}")));
     }
@@ -642,45 +665,61 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
         .placeholder(SEARCH_HINT)
         .name("Search entries to pin")
         .focus_selected(focus)
-        .on_change(cx.listener(move |root, words: &str, _, cx| {
-            if let Some(search) = search_of(root, &change, cx) {
-                search.words = words.to_owned();
-                search.chosen = None;
-            }
-            cx.notify();
-        }))
-        .on_enter(act(cx, move |root, window, cx| {
-            pin_chosen(root, &enter, window, cx);
-            cx.notify();
-        }))
-        .on_escape(act(cx, move |root, window, cx| {
-            close_search(root, &escape, window, cx);
-            cx.notify();
-        }));
-    div()
-        .capture_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-            let key = event.keystroke.key.as_str();
-            if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") {
-                return;
-            }
-            let Some(index) = root.app.lookup.index() else {
-                return;
-            };
-            if let Some(search) = search_of(root, &keys, cx)
-                && let Some(row) = search.chosen_row(&index)
-            {
-                let count = search.rows(&index).len();
-                let next = if key == "down" {
-                    (row + 1).min(count - 1)
-                } else {
-                    row.saturating_sub(1)
-                };
-                search.choose(&index, next);
-                tile::reveal_row(root, &keys, next, cx);
-                cx.stop_propagation();
+        .on_change(super::super::tile::on(
+            tile,
+            cx,
+            move |root, words: &str, _, cx| {
+                if let Some(search) = search_of(root, &change, cx) {
+                    search.words = words.to_owned();
+                    search.chosen = None;
+                }
                 cx.notify();
-            }
-        }))
+            },
+        ))
+        .on_enter(super::super::tile::on_act(
+            tile,
+            cx,
+            move |root, window, cx| {
+                pin_chosen(root, &enter, window, cx);
+                cx.notify();
+            },
+        ))
+        .on_escape(super::super::tile::on_act(
+            tile,
+            cx,
+            move |root, window, cx| {
+                close_search(root, &escape, window, cx);
+                cx.notify();
+            },
+        ));
+    div()
+        .capture_key_down(super::super::tile::on(
+            tile,
+            cx,
+            move |root, event: &gpui::KeyDownEvent, _, cx| {
+                let key = event.keystroke.key.as_str();
+                if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") {
+                    return;
+                }
+                let Some(index) = root.app.lookup.index() else {
+                    return;
+                };
+                if let Some(search) = search_of(root, &keys, cx)
+                    && let Some(row) = search.chosen_row(&index)
+                {
+                    let count = search.rows(&index).len();
+                    let next = if key == "down" {
+                        (row + 1).min(count - 1)
+                    } else {
+                        row.saturating_sub(1)
+                    };
+                    search.choose(&index, next);
+                    tile::reveal_row(root, &keys, next, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            },
+        ))
         .h(Density::Read.row())
         .flex()
         .items_center()
@@ -1030,11 +1069,15 @@ fn reader(
     let item = &index.items[at];
     let id = item.entry.id;
     let named = |make: fn(&str) -> Named| {
-        let tile = tile.clone();
-        let take = cx.listener(move |root: &mut SplatRoot, words: &str, window, cx| {
-            follow_named(root, &tile, id, make(words), window.modifiers().control);
-            cx.notify();
-        });
+        let followed = tile.clone();
+        let take = super::super::tile::on(
+            tile,
+            cx,
+            move |root: &mut SplatRoot, words: &str, window, cx| {
+                follow_named(root, &followed, id, make(words), window.modifiers().control);
+                cx.notify();
+            },
+        );
         let take: crate::gui::pages::reader::entry::OnNote = Rc::new(take);
         take
     };
@@ -1043,11 +1086,15 @@ fn reader(
         named(|words| Named::Bold(words.to_owned())),
     );
     let on_open = tile.clone();
-    let open = cx.listener(move |root: &mut SplatRoot, link: &EntryLink, window, cx| {
-        let pin_it = window.modifiers().control;
-        follow_named(root, &on_open, id, Named::Entry(link.clone()), pin_it);
-        cx.notify();
-    });
+    let open = super::super::tile::on(
+        tile,
+        cx,
+        move |root: &mut SplatRoot, link: &EntryLink, window, cx| {
+            let pin_it = window.modifiers().control;
+            follow_named(root, &on_open, id, Named::Entry(link.clone()), pin_it);
+            cx.notify();
+        },
+    );
     // A plain note reads as World and Lookup read it: its sections with their roll tables. An
     // entry with a kind reads as the Reader shows every entry.
     let view = if item.is_note() {

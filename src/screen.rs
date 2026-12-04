@@ -31,12 +31,14 @@ mod write;
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, SettingsDraft};
 pub use kind::{CannotShow, Kind, QuickActions, Section, Target, Title};
-pub use mode::{Ground, Mode, Move, PageMode};
+pub use mode::{ArrangeForm, Gauge, Ground, Mode, Move, PageMode};
 pub use pins::{Found, Fresh, Pin, PinRef, Pins, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};
+#[cfg(test)]
+pub(crate) use state::ASKS_FOR_ITS_WAKE;
 pub use state::{DmScreen, FILE, Screen, Unreadable};
 pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
-pub use write::{Footer, FooterAct, Shows, Undone, Why};
+pub use write::{Footer, FooterAct, FreeWords, Shows, Undone, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;

@@ -30,16 +30,19 @@ pub(super) fn view(
     let mut actions = Vec::new();
     let mut left = room.actions;
     if lookup.can_go_back() {
+        // Back shows its word, as in the panel (`lookup::panel`); its key is in its hint.
+        let back = kit::Button::quiet("lookup-tile-back", "Back")
+            .icon(icons::HISTORY_BACK)
+            .hint("Back (Alt+Left)")
+            .density(Density::Read);
+        left -= back.width(window) + XS;
         actions.push(
-            kit::IconButton::new("lookup-tile-back", icons::HISTORY_BACK, "Back")
-                .hint("Back (Alt+Left)")
-                .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.lookup.go(crate::history::Step::Back);
-                    cx.notify();
-                }))
-                .into_any_element(),
+            back.on_click(super::super::tile::on(&room.key, cx, |root, _, _, cx| {
+                root.app.lookup.go(crate::history::Step::Back);
+                cx.notify();
+            }))
+            .into_any_element(),
         );
-        left -= Density::Read.control() + XS;
     }
     // The open action always shows its words: in the title line while it fits there with an
     // `L` gap, else on a line of its own above the entry.

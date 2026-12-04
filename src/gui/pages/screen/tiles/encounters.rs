@@ -21,17 +21,17 @@
 //!   apart there), their focus, the name link (`RowControls::link`), and moves the keyboard with
 //!   its line at a change.
 //! - **Cost.** The rows are worked out once per change of what they read (`gv_coming`); a frame
-//!   with no change compares one pointer, and only the rows in view are built. With no plan,
+//!   with no change compares one revision, and only the rows in view are built. With no plan,
 //!   the empty state makes nothing.
 use super::super::tile::{
-    self, Body, Room, RowContent, RowControls, RowList, RowParts, Stamped, TileAct, TileMessages,
-    View,
+    self, Body, Room, RowContent, RowControls, RowList, RowParts, TileAct, TileMessages, View,
 };
+use crate::design::memo::{Memo, Revised, Revision};
 use crate::design::outcome::{PaneFrame, Press, Said, UndoStep};
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::TileKey;
+use crate::screen::{FreeWords, TileKey};
 use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, SecondLine};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -50,21 +50,11 @@ pub(crate) const NAME_LEAST: f32 = 96.0;
 /// the row's accessible name.
 const ACT_WORDS_FROM: f32 = 240.0;
 
-/// The plan's list the tile declared its rows for, by its pointer: equal only to itself.
-#[derive(Clone)]
-pub(crate) struct Laid(Arc<Coming>);
-
-impl PartialEq for Laid {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 /// The tile's view state: the rows it declared, while the plan's list is the one it declared
-/// them for.
+/// them for (by the list's revision).
 #[derive(Default)]
 pub(crate) struct Kept {
-    list: Option<Stamped<Laid, RowList>>,
+    list: Memo<Revision, RowList>,
 }
 
 /// The tile.
@@ -77,7 +67,13 @@ pub(super) fn view(
     let Some((coming, blocked)) = coming(root).filter(|(coming, _)| !coming.rows.is_empty()) else {
         // No plan, or nothing left in it: the rows' list goes once (the contract lets the rows'
         // state go when the body is not rows).
-        root.pages.screen.tile(&room.key, cx).kind.encounters.list = None;
+        root.pages
+            .screen
+            .tile(&room.key, cx)
+            .kind
+            .encounters
+            .list
+            .forget();
         return empty();
     };
     let list = rows_of(root, &room.key, &coming, cx);
@@ -113,30 +109,27 @@ fn empty() -> View {
 }
 
 /// The rows the tile declares for the plan's list `coming`: kept while the list is the same
-/// one (one pointer compared), so the contract does no work for an unchanged list.
+/// one (one revision compared), so the contract does no work for an unchanged list.
 fn rows_of(
     root: &mut SplatRoot,
     key: &TileKey,
-    coming: &Arc<Coming>,
+    coming: &Revised<Arc<Coming>>,
     cx: &mut Context<SplatRoot>,
 ) -> RowList {
-    let laid = Laid(coming.clone());
     let kept = &mut root.pages.screen.tile(key, cx).kind.encounters.list;
-    if let Some(list) = kept.as_ref().and_then(|kept| kept.get(&laid)) {
-        return list.clone();
-    }
-    let list = RowList::new(coming.rows.iter().map(|item| {
-        (
-            item.key.clone(),
-            RowParts {
-                act: false,
-                link: linked(&item.row),
-                aside: false,
-            },
-        )
-    }));
-    *kept = Some(Stamped::new(laid, list.clone()));
-    list
+    kept.get_or(coming.revision(), || {
+        RowList::new(coming.rows.iter().map(|item| {
+            (
+                item.key.clone(),
+                RowParts {
+                    act: false,
+                    link: linked(&item.row),
+                    aside: false,
+                },
+            )
+        }))
+    })
+    .clone()
 }
 
 /// Whether a row's name is a link: a fight's (Lookup) and a group's (its editor). The run that
@@ -147,7 +140,7 @@ fn linked(row: &ComingRow) -> bool {
 
 /// The plan's fights and groups still to come, and why no fight can start now; `None` while no
 /// session's note is played (or Sessions holds unsaved words of another note).
-fn coming(root: &mut SplatRoot) -> Option<(Arc<Coming>, Option<String>)> {
+fn coming(root: &mut SplatRoot) -> Option<(Revised<Arc<Coming>>, Option<String>)> {
     root.app.sessions.gv_open_played()?;
     let index = root.app.lookup.index();
     with_plan(root, |sessions, _, book, plan| {
@@ -206,8 +199,9 @@ enum Outcome {
     /// A fight's start, asked of the plan with this tile as the asker: the shell then shows the
     /// Run page, or this tile's footer says why the fight did not start (`App::plan_asker`).
     Asked,
-    /// Nothing happened, and this is why: in this tile's footer.
-    Refused(String),
+    /// Nothing happened, and this is why: in this tile's footer (`DmScreen::refused`), in its
+    /// source's words until that source has a typed cause.
+    NotDone(FreeWords),
 }
 
 /// The one way an act leaves the tile (a row's press and Enter, and its name link): an earlier
@@ -217,14 +211,15 @@ fn run_act(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) {
     match outcome(root, key, act, held) {
         Outcome::Here | Outcome::Asked => {}
         Outcome::Shows(page) => root.app.page = page,
-        Outcome::Refused(words) => root.app.screen.refused(key, words),
+        Outcome::NotDone(words) => root.app.screen.refused(key, words),
     }
 }
 
 /// Run `act` (unless `held` refuses it) and say where its result is.
 fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -> Outcome {
     if let Some(reason) = held {
-        return Outcome::Refused(reason.to_owned());
+        // The plan's blocked reason.
+        return Outcome::NotDone(FreeWords::of(reason));
     }
     match act {
         Act::Plan(_, act) => {
@@ -235,9 +230,9 @@ fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -
         Act::Join(group) => match root.app.encounters.run_mut() {
             Some(run) => match run.join_from_plan(group.clone()) {
                 Ok(()) => Outcome::Here,
-                Err(words) => Outcome::Refused(words),
+                Err(words) => Outcome::NotDone(FreeWords::of(words)),
             },
-            None => Outcome::Refused("No fight is open.".to_owned()),
+            None => Outcome::NotDone(FreeWords::of("No fight is open.")),
         },
         Act::Read(id) => {
             root.app.notes_give_way();
@@ -250,17 +245,19 @@ fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -
             let blocked =
                 with_plan(root, |_, _, _, plan| plan.group_blocked.map(str::to_owned)).flatten();
             if let Some(reason) = blocked {
-                return Outcome::Refused(reason);
+                return Outcome::NotDone(FreeWords::of(reason));
             }
             let Some(campaign) = root.app.campaigns.active_campaign() else {
-                return Outcome::Refused("No campaign is open.".to_owned());
+                return Outcome::NotDone(FreeWords::of("No campaign is open."));
             };
             match root.app.encounters.open_group_in_plan(path, &campaign) {
                 crate::encounters::PlanOpen::Opened => {
                     root.app.sessions.gv_group_opened();
                     Outcome::Shows(crate::Page::Sessions)
                 }
-                crate::encounters::PlanOpen::Refused(reason) => Outcome::Refused(reason.to_owned()),
+                crate::encounters::PlanOpen::Refused(reason) => {
+                    Outcome::NotDone(FreeWords::of(reason))
+                }
                 // Encounters says why it cannot read the file.
                 crate::encounters::PlanOpen::Failed => Outcome::Shows(crate::Page::Encounters),
             }
@@ -527,7 +524,7 @@ pub(super) fn press(root: &mut SplatRoot, key: &TileKey, press: Press<TileAct>) 
         let refused = run.undo_plan_join(ticket).err();
         root.app.screen.end_refusal();
         if let Some(words) = refused {
-            root.app.screen.refused(key, words);
+            root.app.screen.refused(key, FreeWords::of(words));
         }
     }
 }

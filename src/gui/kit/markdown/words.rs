@@ -1,8 +1,12 @@
 //! A paragraph's words and the press areas of its links: one element owns both. It measures where
 //! each link's words are laid out (`LinkBoxes`) and places a pressable, focusable target over each
-//! link (`Draw::link_target`) from that layout, in the same frame: no frame draws a link without
-//! its target. The same measure shows a selected range (`source::tint`); Reader words cannot be
-//! selected or copied by themselves yet (`docs/design-system.md`, Known gaps).
+//! link (`Draw::link_target`) from that layout: no frame draws a link without its target. While
+//! the paragraph keeps the size its boxes were measured at, the targets are built in render from
+//! the kept boxes and laid out with the words, in the window's one layout pass. Only in a frame
+//! that measures the boxes (the first after a preparation or a resize) are they built from this
+//! frame's measure and laid out as a root of their own. The same measure shows a selected range
+//! (`source::tint`); Reader words cannot be selected or copied by themselves yet
+//! (`docs/design-system.md`, Known gaps).
 use super::source::{Map, Recorder, SourceRange};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
@@ -25,11 +29,12 @@ pub(super) struct Laid {
 pub(super) type LinkBoxes = Rc<RefCell<Laid>>;
 
 /// Builds the targets of a paragraph's links from their boxes (one list of boxes for each link,
-/// relative to the paragraph's top left), in the frame the words were laid out in.
-pub(super) type PlaceLinks = Box<dyn FnOnce(&[Vec<Bounds<Pixels>>]) -> Vec<AnyElement>>;
+/// relative to the paragraph's top left): in render from the kept boxes, or in the frame that
+/// measured them.
+pub(super) type PlaceLinks = Rc<dyn Fn(&[Vec<Bounds<Pixels>>]) -> Vec<AnyElement>>;
 
 /// Builds one link's targets from its boxes (`PlaceLinks`).
-pub(super) type PlaceLink = Box<dyn FnOnce(&[Bounds<Pixels>]) -> Vec<AnyElement>>;
+pub(super) type PlaceLink = Rc<dyn Fn(&[Bounds<Pixels>]) -> Vec<AnyElement>>;
 
 /// A paragraph's links: their byte ranges, where to keep their boxes, and how to build their
 /// targets.
@@ -37,6 +42,9 @@ struct Links {
     ranges: Rc<Vec<Range<usize>>>,
     boxes: LinkBoxes,
     place: Option<PlaceLinks>,
+    /// The targets built in render from the kept boxes, and the paragraph size those boxes were
+    /// measured at: laid out with the words, and drawn while the paragraph keeps that size.
+    kept: Option<(gpui::Size<Pixels>, AnyElement)>,
 }
 
 #[cfg(test)]
@@ -47,6 +55,9 @@ thread_local! {
     /// How many times a paragraph's words were laid out on this thread (a test reads it: what a
     /// frame lays out).
     pub(crate) static LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many layout roots the paragraphs laid out of their own on this thread (a test reads
+    /// it: an unchanged redraw lays out none).
+    pub(crate) static ROOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A paragraph's words and its links' targets.
@@ -82,19 +93,38 @@ impl Words {
         boxes: LinkBoxes,
         place: Option<PlaceLinks>,
     ) -> Self {
+        let kept = place.as_ref().and_then(|place| {
+            let laid = boxes.borrow();
+            let size = laid.size?;
+            Some((
+                size,
+                targets(size, place(&laid.boxes))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .into_any_element(),
+            ))
+        });
         self.links = Some(Links {
             ranges,
             boxes,
             place,
+            kept,
         });
         self
     }
 }
 
+/// A paragraph's link targets over its words, `size` large.
+fn targets(size: gpui::Size<Pixels>, targets: Vec<AnyElement>) -> gpui::Div {
+    div().w(size.width).h(size.height).children(targets)
+}
+
 impl Element for Words {
-    type RequestLayoutState = ();
-    /// The links' targets, laid out over the words.
-    type PrepaintState = Option<AnyElement>;
+    /// The words' own layout, when the kept targets are laid out beside them.
+    type RequestLayoutState = Option<LayoutId>;
+    /// The words' bounds, and the links' targets laid out over them.
+    type PrepaintState = (Bounds<Pixels>, Option<AnyElement>);
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -113,8 +143,18 @@ impl Element for Words {
     ) -> (LayoutId, Self::RequestLayoutState) {
         #[cfg(test)]
         LAYOUTS.with(|count| count.set(count.get() + 1));
-        self.styled
-            .request_layout(global_id, inspector_id, window, cx)
+        let (words, ()) = self
+            .styled
+            .request_layout(global_id, inspector_id, window, cx);
+        match self.links.as_mut().and_then(|links| links.kept.as_mut()) {
+            // The kept targets are children of the paragraph in the window's layout pass.
+            Some((_, kept)) => {
+                let targets = kept.request_layout(window, cx);
+                let paragraph = window.request_layout(gpui::Style::default(), [words, targets], cx);
+                (paragraph, Some(words))
+            }
+            None => (words, None),
+        }
     }
 
     fn prepaint(
@@ -122,12 +162,50 @@ impl Element for Words {
         global_id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
+        words: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let bounds = words.map_or(bounds, |words| window.layout_bounds(words));
         self.styled
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        let targets = self.prepaint_links(bounds, window, cx);
+        (bounds, targets)
+    }
+
+    fn paint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        (bounds, targets): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.styled.paint(
+            global_id,
+            inspector_id,
+            *bounds,
+            &mut (),
+            &mut (),
+            window,
+            cx,
+        );
+        if let Some(targets) = targets {
+            targets.paint(window, cx);
+        }
+    }
+}
+
+impl Words {
+    /// Record the words' presses, and lay out the links' targets over the words at `bounds`.
+    fn prepaint_links(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
         if let Some((presses, range, map)) = &self.source {
             let layout = self.styled.layout();
             if let Some(map) = map {
@@ -143,13 +221,22 @@ impl Element for Words {
         }
         let Links {
             ranges,
-            boxes: kept,
+            boxes: laid,
             place,
+            kept,
         } = self.links.as_mut()?;
+        // The kept targets are right while the paragraph keeps the size their boxes were
+        // measured at: the same words at the same size are laid out the same way.
+        if let Some((size, mut kept)) = kept.take()
+            && size == bounds.size
+        {
+            kept.prepaint(window, cx);
+            return Some(kept);
+        }
         // Measured again only when the paragraph's size changes: a quiet frame measures nothing.
-        if kept.borrow().size != Some(bounds.size) {
+        if laid.borrow().size != Some(bounds.size) {
             let layout = self.styled.layout();
-            let laid = Laid {
+            let measured = Laid {
                 size: Some(bounds.size),
                 boxes: Rc::new(
                     ranges
@@ -160,17 +247,15 @@ impl Element for Words {
             };
             #[cfg(test)]
             MEASURES.with(|count| count.set(count.get() + 1));
-            *kept.borrow_mut() = laid;
+            *laid.borrow_mut() = measured;
         }
-        // The targets come from this frame's layout of the words, so they are where the words
-        // are drawn in this frame.
-        let boxes = kept.borrow().boxes.clone();
-        let targets = place.take()?(&boxes);
-        let mut targets = div()
-            .w(bounds.size.width)
-            .h(bounds.size.height)
-            .children(targets)
-            .into_any_element();
+        // The boxes were measured in this frame: the targets come from this frame's layout of
+        // the words, so they are where the words are drawn, and they are laid out as a root of
+        // their own.
+        let boxes = laid.borrow().boxes.clone();
+        let mut targets = targets(bounds.size, place.as_ref()?(&boxes)).into_any_element();
+        #[cfg(test)]
+        ROOTS.with(|count| count.set(count.get() + 1));
         targets.prepaint_as_root(
             bounds.origin,
             bounds.size.map(AvailableSpace::Definite),
@@ -178,30 +263,6 @@ impl Element for Words {
             cx,
         );
         Some(targets)
-    }
-
-    fn paint(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        targets: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.styled.paint(
-            global_id,
-            inspector_id,
-            bounds,
-            &mut (),
-            &mut (),
-            window,
-            cx,
-        );
-        if let Some(targets) = targets {
-            targets.paint(window, cx);
-        }
     }
 }
 

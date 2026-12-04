@@ -726,13 +726,7 @@ impl Sessions {
             return true;
         }
         let model = self.plan_model(index, plan);
-        super::has_written_text(&super::compact_plan_for_reading(
-            &self.note_body(),
-            plan.fights,
-            plan.groups,
-            &model.scene_lines(),
-            beside,
-        ))
+        self.offers_read(index, &model, plan, beside)
     }
 
     /// A group is being assembled in this session's plan: it takes the plan's place.
@@ -2210,16 +2204,10 @@ impl Sessions {
                 }));
             }
         };
-        let road = self
-            .draft
-            .as_ref()
-            .map(|draft| {
-                super::plan::road_days(draft.body.as_str(), &book.events, session, plan.fights)
-            })
-            .unwrap_or_default();
+        // Each row's day is the projection's (`Planned::day`): a redraw reads no words.
         for (position, planned) in projection.planned.iter().enumerate() {
             scene_rows(&mut rows, position);
-            rows.extend(self.planned_line(position, planned, plan, &road));
+            rows.extend(self.planned_line(position, planned, plan));
         }
         scene_rows(&mut rows, projection.planned.len());
         for (position, planned) in projection.planned_groups.iter().enumerate() {
@@ -2270,14 +2258,13 @@ impl Sessions {
         position: usize,
         planned: &super::plan::Planned,
         plan: &Plan<'_>,
-        road: &[(String, Option<String>)],
     ) -> Option<PlanRow> {
         match &planned.found {
             Resolved::One(Target::Fight(at)) => Some(PlanRow::Fight(self.fight_row(
                 position,
                 &plan.fights[*at],
                 plan,
-                road,
+                planned.day.clone(),
             ))),
             Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, false))),
             Resolved::One(Target::Group(_)) | Resolved::None => None,
@@ -2292,7 +2279,7 @@ impl Sessions {
         position: usize,
         fight: &crate::encounters::PlanFight,
         plan: &Plan<'_>,
-        road: &[(String, Option<String>)],
+        day: Option<String>,
     ) -> FightRow {
         let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
         let saved = super::plan::planned_saved_run(fight, plan.fights, plan.saved_runs).cloned();
@@ -2312,10 +2299,7 @@ impl Sessions {
             running,
             saved,
             open: self.open_planned.as_ref() == Some(&fight.path),
-            day: road
-                .iter()
-                .find(|(name, _)| *name == fight.name.to_lowercase())
-                .and_then(|(_, day)| day.clone()),
+            day,
         }
     }
 
@@ -2372,7 +2356,7 @@ impl Sessions {
         book: &mut Book,
         plan: &Plan<'_>,
         index: Option<&crate::lookup::ContentIndex>,
-    ) -> std::sync::Arc<Coming> {
+    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
         let session = self.selected;
         let projection = self.plan_projection(book, session, plan, index);
         let key = ComingKey {
@@ -2429,16 +2413,9 @@ impl Sessions {
                 });
             }
         }
-        let road = self
-            .draft
-            .as_ref()
-            .map(|draft| {
-                super::plan::road_days(draft.body.as_str(), &book.events, session, plan.fights)
-            })
-            .unwrap_or_default();
         // Each plan line as the projection resolved it, by the plan's own row builders.
         for (position, planned) in projection.planned.iter().enumerate() {
-            let Some(row) = self.planned_line(position, planned, plan, &road) else {
+            let Some(row) = self.planned_line(position, planned, plan) else {
                 continue;
             };
             rows.push(ComingItem {
@@ -2464,7 +2441,7 @@ impl Sessions {
                 row,
             });
         }
-        let coming = std::sync::Arc::new(Coming { rows });
+        let coming = crate::design::memo::Revised::new(std::sync::Arc::new(Coming { rows }));
         self.coming = Some((key, coming.clone()));
         coming
     }

@@ -7,7 +7,9 @@
 //!   [`OnGrid`], [`OnScreen`]). In the same borrow as the write it checks that the file is the one
 //!   that issued the hold and that the target is still as held; only then it makes the act on a
 //!   copy and writes it. So a commit changes only the target it held, as it was held, and no act
-//!   takes a bare id.
+//!   takes a bare id. A tile's hold also keeps the revision of what the file said for it
+//!   (`file::FileSaid`), so a hand edit that the lenient load repairs to the same tile still
+//!   refuses the commit, and Splat's own write of the whole file refuses none.
 //! - **Who holds.** An act of one event (an arrow key, `Delete`, `Add tile`) holds and commits in
 //!   that event. A hold that waits across events is owned by what waits: the mode's drag
 //!   (`Mode::Arrange`), a settings draft ([`SettingsDraft`]), a grid's rename ([`GridRename`]).
@@ -34,6 +36,10 @@ pub trait Target: sealed::Sealed + Sized {
     fn file(&self) -> &Path;
     /// The target in `screen`, or `None` when it is not there.
     fn find(&self, screen: &Screen) -> Option<Self::Was>;
+    /// The revision of what the file said for the target, when the target is a tile.
+    fn said(&self, _said: &file::FileSaid) -> Option<file::SaidRevision> {
+        None
+    }
     /// Make `act` on `screen` (a copy): what the result line says, or why it does not apply.
     fn apply(&self, screen: &mut Screen, act: Self::Act) -> Result<Told, Why>;
     /// The footer that shows `act`'s result and Undo: the page's, unless the act is a tile's
@@ -52,6 +58,8 @@ pub trait Target: sealed::Sealed + Sized {
 pub struct Held<T: Target> {
     target: T,
     was: T::Was,
+    /// The revision of what the file said for the target then (`Target::said`).
+    said: Option<file::SaidRevision>,
 }
 
 impl<T: Target> Held<T> {
@@ -155,6 +163,11 @@ impl<T: Target, D> Pending<T, D> {
     pub fn target_here(&self) -> bool {
         self.held.is_some()
     }
+
+    /// Its target, while it holds one.
+    pub fn target(&self) -> Option<&T> {
+        self.held.as_ref().map(Held::target)
+    }
 }
 
 /// A tile's settings in progress: the kind's own draft, bound to its tile as it was.
@@ -191,6 +204,10 @@ impl Target for TileKey {
             .find(|grid| grid.id == *self.grid())?
             .tile(self.tile())
             .cloned()
+    }
+
+    fn said(&self, said: &file::FileSaid) -> Option<file::SaidRevision> {
+        said.of(self.grid(), self.tile())
     }
 
     fn apply(&self, screen: &mut Screen, act: OnTile) -> Result<Told, Why> {
@@ -376,7 +393,8 @@ impl DmScreen {
             return None;
         }
         let was = target.find(self.screen().ok()?)?;
-        Some(Held { target, was })
+        let said = target.said(&self.said);
+        Some(Held { target, was, said })
     }
 
     /// Whether `held`'s target is still as it was held, in the file that issued it.
@@ -387,6 +405,7 @@ impl DmScreen {
                 .ok()
                 .and_then(|screen| held.target.find(screen))
                 .is_some_and(|now| now == held.was)
+            && held.target.said(&self.said) == held.said
     }
 
     /// The one commit of an act on `DM screen.json`. It uses up `held`, and in this one borrow
@@ -402,18 +421,24 @@ impl DmScreen {
         let refuse = |held_back: Option<Held<T>>, reason: Reason| {
             Err(Box::new(Refused { held_back, reason }))
         };
-        let Held { target, was } = held;
+        let Held { target, was, said } = held;
         if self.path().as_deref() != Some(target.file()) {
             return refuse(None, Reason::Gone);
         }
         let (Ok(screen), Some(read)) = (self.read.as_ref(), self.bytes.clone()) else {
-            return refuse(Some(Held { target, was }), Reason::Unreadable);
+            return refuse(Some(Held { target, was, said }), Reason::Unreadable);
         };
-        // The check: the target is as it was held.
+        // The check: the target is as it was held, and the file said the same for it.
+        let said_now = target.said(&self.said);
         match target.find(screen) {
             None => return refuse(None, Reason::Gone),
-            Some(now) if now != was => {
-                return refuse(Some(Held { target, was: now }), Reason::Changed);
+            Some(now) if now != was || said_now != said => {
+                let held = Held {
+                    target,
+                    was: now,
+                    said: said_now,
+                };
+                return refuse(Some(held), Reason::Changed);
             }
             Some(_) => {}
         }
@@ -423,12 +448,14 @@ impl DmScreen {
         let told = match target.apply(&mut next, act) {
             Ok(told) => told,
             Err(Why::NoChange) => return Ok(Committed::Unchanged),
-            Err(why) => return refuse(Some(Held { target, was }), Reason::Rule(why)),
+            Err(why) => return refuse(Some(Held { target, was, said }), Reason::Rule(why)),
         };
         let bytes = file::write(&next);
         let path = target.file().to_path_buf();
         match write_checked(&path, read.clone(), Some(bytes.clone())) {
             Checked::Written => {
+                // Splat's own words for every tile: the read of these bytes moves no revision.
+                self.said.wrote(&next);
                 self.wrote(path, footer, told, shows, read, bytes);
                 Ok(Committed::Written)
             }
@@ -441,14 +468,20 @@ impl DmScreen {
                 // `Gone` only when the file parses and has no such target: a file that does
                 // not parse for a moment (a sync between its steps) keeps the hold.
                 let Ok(screen) = self.screen() else {
-                    return refuse(Some(Held { target, was }), Reason::Unreadable);
+                    return refuse(Some(Held { target, was, said }), Reason::Unreadable);
                 };
+                let said_now = target.said(&self.said);
                 match target.find(screen) {
                     None => refuse(None, Reason::Gone),
-                    Some(now) if now != was => {
-                        refuse(Some(Held { target, was: now }), Reason::Changed)
+                    Some(now) if now != was || said_now != said => {
+                        let held = Held {
+                            target,
+                            was: now,
+                            said: said_now,
+                        };
+                        refuse(Some(held), Reason::Changed)
                     }
-                    Some(_) => refuse(Some(Held { target, was }), Reason::ChangedOutside),
+                    Some(_) => refuse(Some(Held { target, was, said }), Reason::ChangedOutside),
                 }
             }
             Checked::Unread(cause) => {
@@ -456,14 +489,14 @@ impl DmScreen {
                     footer,
                     said: Said::NotRead(cause),
                 });
-                refuse(Some(Held { target, was }), Reason::Unreadable)
+                refuse(Some(Held { target, was, said }), Reason::Unreadable)
             }
             Checked::NotSaved(error) => {
                 self.answer = Some(Answer {
                     footer,
                     said: Said::NotSaved(error.clone()),
                 });
-                refuse(Some(Held { target, was }), Reason::NotSaved(error))
+                refuse(Some(Held { target, was, said }), Reason::NotSaved(error))
             }
         }
     }

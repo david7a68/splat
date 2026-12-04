@@ -1353,10 +1353,11 @@ impl Splat {
             if asked && !self.encounters.go_to_run {
                 match asker {
                     Some(key) => {
-                        let words = self
-                            .encounters
-                            .take_refusal()
-                            .unwrap_or_else(|| "The fight did not start.".to_owned());
+                        let words = screen::FreeWords::of(
+                            self.encounters
+                                .take_refusal()
+                                .unwrap_or_else(|| "The fight did not start.".to_owned()),
+                        );
                         self.screen.refused(&key, words);
                     }
                     None => self.page = Page::Encounters,
@@ -1524,6 +1525,13 @@ impl Splat {
 
 /// The app's frame logic that draws nothing (`gui::SplatRoot` calls it each frame).
 impl Splat {
+    /// Look at the campaign's files again at the next frame, as when the window gets the focus
+    /// back (an edit in another app, a sync): Lookup's index and the open session note.
+    pub fn check_files(&mut self) {
+        self.lookup.check_files();
+        self.sessions.check_files();
+    }
+
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
     /// sessions, trackers) and follow the open run into the Timeline. Returns the account's
     /// session epoch and session.
@@ -1540,7 +1548,7 @@ impl Splat {
         }
         let activated = ctx.take(requests::WINDOW_ACTIVATED).is_some();
         if activated {
-            self.lookup.check_files();
+            self.check_files();
         }
         let root = self
             .campaigns
@@ -1664,6 +1672,10 @@ impl Splat {
             self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();
+            if self.shown_page == Page::Screen {
+                // The DM screen's tiles are hidden: an amount field open in one ends.
+                self.trackers.tiles_hidden();
+            }
             let from_sessions = self.shown_page == Page::Sessions;
             self.shown_page = self.page;
             if from_sessions {

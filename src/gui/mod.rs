@@ -153,8 +153,6 @@ pub struct SplatRoot {
     /// Where the keyboard is when no control has it: the root's handle and each page's own
     /// (`page_focus`), in one value.
     pub page_focus: page_focus::PageFocus,
-    /// The rail's and the side panel's widths in this frame (`measure_shell`), for `page_width`.
-    shell_widths: (gpui::Pixels, Option<gpui::Pixels>),
     /// What `remember` last wrote, so an unchanged frame writes nothing.
     remembered: Option<crate::ui_state::UiState>,
     _poll: Option<Task<()>>,
@@ -179,7 +177,6 @@ impl SplatRoot {
             page_focus: page_focus::PageFocus::new(focus.clone(), cx),
             focus,
             remembered: None,
-            shell_widths: (theme::RAIL_WIDTH, None),
             _poll: None,
             _keys: Vec::new(),
             #[cfg(test)]
@@ -436,32 +433,27 @@ impl SplatRoot {
         )
     }
 
-    /// Measure the rail and the side panel for this frame, before anything lays out by them.
-    fn measure_shell(&mut self, window: &Window, cx: &App) {
-        let rail = rail::width(self, window, cx);
-        let room = window.viewport_size().width - rail;
-        let side = self
-            .side_column(window)
-            .map(|column| column.width(room, cx));
-        self.shell_widths = (rail, side);
+    /// The rail's width now: worked out from the page shown and the DM's dragged widths at each
+    /// call, never kept, so a draw and an event read the same width from the same state.
+    pub fn rail_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
+        rail::width(self, window, cx)
     }
 
-    /// The rail's width in this frame.
-    pub fn rail_width(&self) -> gpui::Pixels {
-        self.shell_widths.0
-    }
-
-    /// The side panel's width in this frame (its border included), or `None` with no panel open.
-    pub fn side_width(&self) -> Option<gpui::Pixels> {
-        self.shell_widths.1
+    /// The side panel's width now (its border included), or `None` with no panel open: worked
+    /// out from the panels' state at each call (`side_column`), so an event after Ctrl+K opened
+    /// Lookup reads the panel open, before any frame draws it.
+    pub fn side_width(&self, window: &Window, cx: &App) -> Option<gpui::Pixels> {
+        let room = window.viewport_size().width - self.rail_width(window, cx);
+        self.side_column(window)
+            .map(|column| column.width(room, cx))
     }
 
     /// The page's own width: the window less the rail, the side panel and the page's sides. One
-    /// rule for every page that lays out by its width.
-    pub fn page_width(&self, window: &Window) -> gpui::Pixels {
+    /// rule for every page that lays out by its width, and for every event that reads it.
+    pub fn page_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
         window.viewport_size().width
-            - self.rail_width()
-            - self.side_width().unwrap_or_default()
+            - self.rail_width(window, cx)
+            - self.side_width(window, cx).unwrap_or_default()
             - M * 2.0
     }
 
@@ -484,7 +476,7 @@ impl SplatRoot {
     /// the keyboard with its search selected (in Play; in Arrange nothing happens); else the
     /// side panel opens or closes.
     pub(crate) fn lookup_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.place_lookup(window);
+        self.place_lookup(window, cx);
         match self.app.lookup.place() {
             crate::lookup::Place::Tile => pages::screen::lookup_take_keyboard(self, window, cx),
             crate::lookup::Place::Panel | crate::lookup::Place::Closed => self.app.toggle_lookup(),
@@ -497,8 +489,8 @@ impl SplatRoot {
     /// while it is open. Once a frame, after the frame's logic and before the shell is measured,
     /// and again at each key that opens Lookup, so the draw and the keys read one decision
     /// (`pages::screen::lookup_host`) at the moment they act.
-    fn place_lookup(&mut self, window: &Window) {
-        let host = pages::screen::lookup_host(self, window);
+    fn place_lookup(&mut self, window: &Window, cx: &App) {
+        let host = pages::screen::lookup_host(self, window, cx);
         self.app.lookup.set_host(host);
     }
 
@@ -518,7 +510,7 @@ impl SplatRoot {
         if self.modal_open(cx) {
             return;
         }
-        self.place_lookup(window);
+        self.place_lookup(window, cx);
         // In its tile Lookup is always shown, so the Notes panel need not give way.
         if self.app.lookup.place() == crate::lookup::Place::Closed
             || self.app.lookup.place() == crate::lookup::Place::Panel
@@ -840,13 +832,11 @@ impl Render for SplatRoot {
         kit::dialog::begin_frame(cx);
         kit::menu::begin_frame(window, cx);
         self.frame_logic(window, cx);
-        self.place_lookup(window);
+        self.place_lookup(window, cx);
         // The harness counts the frames drawn with each index (`Shell::new_index_in_one_frame`).
         #[cfg(test)]
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
         self.app.begin_draw();
-        // After the frame logic, which can open or close a panel or change page.
-        self.measure_shell(window, cx);
         let c = colors();
         let rail = rail::render(self, self.connection(), window, cx);
         let panels_inert = self.app.copy_dialog.is_some() || self.app.confirm_close;
@@ -865,7 +855,7 @@ impl Render for SplatRoot {
         } else {
             None
         };
-        let side_room = window.viewport_size().width - self.rail_width();
+        let side_room = window.viewport_size().width - self.rail_width(window, cx);
         let page = self.page(window, cx);
         let main = div()
             .flex()
