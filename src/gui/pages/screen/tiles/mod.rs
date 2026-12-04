@@ -8,6 +8,7 @@ use crate::screen::{Kind, Tile, TileKey};
 use gpui::{Context, Window};
 
 mod due;
+mod encounters;
 pub(super) mod entries;
 pub(super) mod lookup;
 mod party;
@@ -25,6 +26,8 @@ pub(super) use section::{save_key, take_keyboard};
 #[cfg(test)]
 pub(crate) use due::NOTHING_DUE;
 #[cfg(test)]
+pub(crate) use encounters::{NAME_LEAST, NOTHING_LEFT};
+#[cfg(test)]
 pub(crate) use party::PARTY_WORK;
 #[cfg(test)]
 pub(crate) use quick::NONE_CHOSEN;
@@ -35,6 +38,7 @@ pub(crate) struct Kept {
     pub(crate) party: party::Kept,
     pub(crate) quick: quick::Kept,
     pub(crate) due: due::Kept,
+    pub(crate) encounters: encounters::Kept,
     pub(crate) section: section::Kept,
     /// The entry tile's tabs' scroll, its Reader's scroll place and its `+` search.
     pub(crate) entries: entries::Kept,
@@ -49,6 +53,7 @@ impl Kept {
             party: _,
             quick: _,
             due: _,
+            encounters: _,
             section: _,
             entries,
         } = self;
@@ -71,6 +76,7 @@ impl Draft {
             Kind::QuickActions(quick) => Some(Self::QuickActions(quick::Draft::of(quick))),
             Kind::Section(section) => Some(Self::Section(section::Settings::of(section))),
             Kind::Party
+            | Kind::Encounters
             | Kind::Run
             | Kind::Due
             | Kind::Lookup
@@ -104,7 +110,8 @@ pub(super) fn settings_form(
 }
 
 /// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
-/// of the owner's store, or its typed answer).
+/// of the owner's store, or its typed answer). A section tile has none: its stops are its body,
+/// and its note's draft answers in the note.
 pub(super) fn footer<'f>(
     root: &mut SplatRoot,
     key: &crate::screen::TileKey,
@@ -114,6 +121,7 @@ pub(super) fn footer<'f>(
     cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
+        Kind::Encounters => encounters::footer(root, frame, lines),
         Kind::QuickActions(quick) if !quick.actions.is_empty() => {
             let owns = quick::owns_newest(root, quick, key, cx);
             trackers_footer(root, frame, lines, owns);
@@ -178,12 +186,13 @@ fn trackers_fault(trackers: &crate::trackers::Trackers) -> Option<gpui::SharedSt
 /// line it was made on (a press with none does nothing).
 pub(super) fn press(
     root: &mut SplatRoot,
-    _key: &crate::screen::TileKey,
+    key: &crate::screen::TileKey,
     tile: &Tile,
     press: crate::design::outcome::Press<super::tile::TileAct>,
     _cx: &mut Context<SplatRoot>,
 ) {
     match &tile.kind {
+        Kind::Encounters => encounters::press(root, key, press),
         Kind::QuickActions(_) | Kind::Due => {
             use crate::trackers::view::TrackerPress;
             let (super::tile::TileAct::Choice(at), Some(ticket)) = (press.id, &press.ticket) else {
@@ -217,6 +226,7 @@ pub(super) fn view(
 ) -> View {
     match &tile.kind {
         Kind::Party => party::view(root, room, window, cx),
+        Kind::Encounters => encounters::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
         Kind::QuickActions(quick) => quick::view(root, quick, room, window, cx),
         Kind::Due => due::view(root, room, window, cx),
@@ -251,6 +261,7 @@ pub(super) fn take_escape(
     match &tile.kind {
         Kind::Entries(_) => entries::take_escape(root, held, window, cx),
         Kind::Party
+        | Kind::Encounters
         | Kind::Run
         | Kind::QuickActions(_)
         | Kind::Due
@@ -279,6 +290,6 @@ pub(super) fn key(
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
         Kind::Entries(_) => entries::key(root, held, key, cx),
         // Lookup's own controls take their keys.
-        Kind::Party | Kind::Due | Kind::Lookup | Kind::Unknown(_) => false,
+        Kind::Party | Kind::Encounters | Kind::Due | Kind::Lookup | Kind::Unknown(_) => false,
     }
 }

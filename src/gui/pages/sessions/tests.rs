@@ -2342,15 +2342,18 @@ fn notes_panel_beside_another_page() {
     // not know (`gui::page_focus`).
     shell.click("DM screen");
     assert!(shell.read(|root| root.app.sessions.notes_open));
-    // The blank room between two tiles: the built-in tiles fill the narrow grid's column.
-    let (party, fight) = (
+    // The blank room between two tiles: the built-in tiles fill the narrow grid's column, the
+    // encounter tile under the party.
+    let (party, next) = (
         shell.bounds("tile Party").expect("the party tile"),
-        shell.bounds("tile Fight").expect("the fight tile"),
+        shell
+            .bounds("tile Fights and groups")
+            .expect("the encounter tile"),
     );
-    let blank = gpui::point(party.center().x, (party.bottom() + fight.top()) / 2.0);
+    let blank = gpui::point(party.center().x, (party.bottom() + next.top()) / 2.0);
     assert!(
-        party.bottom() < blank.y && blank.y < fight.top(),
-        "a gutter between the tiles: {party:?} {fight:?}"
+        party.bottom() < blank.y && blank.y < next.top(),
+        "a gutter between the tiles: {party:?} {next:?}"
     );
     shell.click_at(blank);
     shell.type_text("Screen words");

@@ -423,7 +423,6 @@ impl RowControls {
     /// The row's one link (an item's name that opens it), when the row declared one: a Tab stop
     /// of its own inside the row's ring, whose press is its own from mouse down (`own_press`):
     /// it runs `act` and only `act`, and never the row's.
-    #[allow(dead_code, reason = "the encounter rows' name link is the first")]
     pub fn link(
         &self,
         words: impl Into<SharedString>,
@@ -434,10 +433,12 @@ impl RowControls {
         self.parts.link.then(|| {
             self.linked.set(true);
             own_press(
+                // A row has one height: a long name is cut with `…`, never wrapped.
                 kit::Link::new(
                     ElementId::Name(format!("screen-row-link-{}", self.name).into()),
                     words,
                 )
+                .cut()
                 .keyboard(self.link.clone(), None, None),
                 act,
                 cx,
@@ -508,6 +509,30 @@ thread_local! {
 pub(crate) struct RowFocus {
     list: Option<RowList>,
     handles: Vec<RowHandles>,
+    /// The rows' room (their height as last laid out), which [`Reveal::at`] compares with the
+    /// room now. The rows' element sets it at its prepaint, where the room is known.
+    room: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
+}
+
+/// Which row the rows bring whole into view, decided once for each frame in one function
+/// ([`Reveal::at`]): the row with the keyboard, when its item moved at a change of the list, or
+/// when the rows' room changed (a footer line came or went, the tile or the window was resized).
+/// While neither changed, nothing is revealed, so a scroll by the DM stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Reveal {
+    /// The row with the keyboard now, by its place.
+    held: Option<usize>,
+    /// Whether its item moved at a change of the list ([`Follow::Moved`]).
+    moved: bool,
+}
+
+impl Reveal {
+    /// The row to bring into view in rows `room` tall, `kept` the room of the last frame; `kept`
+    /// becomes `room`.
+    fn at(self, kept: &std::cell::Cell<Option<Pixels>>, room: Pixels) -> Option<usize> {
+        let resized = kept.replace(Some(room)) != Some(room);
+        self.held.filter(|_| self.moved || resized)
+    }
 }
 
 impl RowFocus {
@@ -921,15 +946,43 @@ pub(super) fn rows(
 ) -> Body {
     let key = room.key.clone();
     let state = root.pages.screen.tile(&key, cx);
-    match state.row_focus.follow(&list, window, cx) {
-        Follow::Stays => {}
-        Follow::Moved(at) => state.rows.scroll_to_item(at, gpui::ScrollStrategy::Nearest),
+    let reveal = match state.row_focus.follow(&list, window, cx) {
+        Follow::Stays => Reveal {
+            held: state.row_focus.held(window),
+            moved: false,
+        },
+        Follow::Moved(at) => Reveal {
+            held: Some(at),
+            moved: true,
+        },
         Follow::ToTile => {
             let tile = state.focus.clone();
             window.focus(&tile, cx);
+            Reveal {
+                held: None,
+                moved: false,
+            }
         }
-    }
+    };
+    let kept_room = state.row_focus.room.clone();
     let scroll = state.rows.clone();
+    // Before the rows' list in paint order, so its prepaint takes the reveal in this frame: the
+    // rows' room is known only once they are laid out.
+    let revealer = {
+        let scroll = scroll.clone();
+        gpui::canvas(
+            move |bounds, _, _| {
+                if let Some(at) = reveal.at(&kept_room, bounds.size.height) {
+                    scroll.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    };
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     // A narrow tile's second acts take a line under the words, in every row when any row has one.
     let under = (room.narrow() && list.any_aside).then_some(Density::Read.control() + XS);
@@ -939,6 +992,7 @@ pub(super) fn rows(
         div()
             .relative()
             .size_full()
+            .child(revealer)
             .child(
                 div()
                     .absolute()

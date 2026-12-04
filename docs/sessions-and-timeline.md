@@ -5,12 +5,16 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 ## Play at the table
 
 - Open **DM screen** while a session is played: a fight is open, a recording is
-  live, or the session's note is dated today or later. It shows the party and
-  the open fight as tiles; its grids and tiles are `DM screen.json` in the
+  live, or the session's note is dated today or later. It shows the party, the
+  plan's fights and groups still to come, and the open fight as tiles; its grids and tiles are `DM screen.json` in the
   campaign folder ([Obsidian file layouts](obsidian-file-layouts.md#dm-screen)).
 - Select a player, or press Enter on the party tile, to open the sheet on
   **Party**. Press Enter on the fight's tile, or select its run icon, to open the
   run.
+- On **Fights and groups**, press Enter on a fight, or select its action, to
+  start it, resume it, or continue the fight played last. Select a fight's name
+  to read it in Lookup. While a fight is open, **Add to fight** adds a group to
+  it and stays on the screen; **Undo** in the tile takes it out again.
 - A **Quick actions** tile shows the house rules' quick actions you chose in its
   settings, as buttons. Select one, or press its number (1 to 9) while the tile
   has the keyboard, to make it as Trackers does. Its result and **Undo** show at

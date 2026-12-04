@@ -14,6 +14,7 @@ use crate::{
     encounter_run::fight_summary,
     encounters::PlanFight,
     lookup::ContentIndex,
+    resolved::Resolved,
     sessions::{
         ActFault, Apply, NOT_SAVED, NoteUndo, PlanLine, RewardsFault, TaskLine, add_scene,
         change_line, each_linked_name, insert_in_plan, linked_names, plain_links, ticked,
@@ -25,7 +26,7 @@ use crate::{
     },
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -539,7 +540,13 @@ pub(super) struct ProjectionCache {
     pub(super) builds: usize,
 }
 
-impl ProjectionCache {}
+impl ProjectionCache {
+    /// The revision of the inputs the kept projection was worked out from: what a view that
+    /// keeps its own rows from the projection keys them by.
+    pub(super) fn revision(&self) -> Option<design::memo::Revision> {
+        self.inputs.as_ref().map(design::memo::Revised::revision)
+    }
+}
 
 /// What the plan's closed rows read from their data (layout 11c A2a, the v2 review's item 5),
 /// worked out once per change of the note, the Timeline, the fights and groups, the saved runs,
@@ -548,14 +555,16 @@ impl ProjectionCache {}
 /// fight's removal facts. A quiet frame reads it and copies nothing.
 pub(super) struct PlanProjection {
     pub(super) model: Arc<PlanModel>,
-    /// The planned fights still to come, by their place in `Plan::fights`.
-    pub(super) planned: Vec<usize>,
+    /// The planned fights still to come: each line's linked name and what it names in
+    /// `Plan::fights` (or a group of the same name), resolved once here (`Lines::resolve`).
+    pub(super) planned: Vec<Planned>,
     /// Each scene's line among the model's lines, at each place (before each planned fight and
     /// after the last).
     pub(super) scenes: Vec<Vec<usize>>,
     pub(super) scene_count: usize,
-    /// The groups the note links that are not fights, by their place in `Plan::groups`.
-    pub(super) planned_groups: Vec<usize>,
+    /// The groups the note links that are not fights: each linked name and what it names in
+    /// `Plan::groups`, resolved once here (`Lines::resolve`).
+    pub(super) planned_groups: Vec<Planned>,
     /// The Timeline's events in this session.
     pub(super) events_here: usize,
     /// The ids of the events the note links (`^id`).
@@ -563,6 +572,84 @@ pub(super) struct PlanProjection {
     pub(super) days: Vec<u32>,
     /// Each planned fight's name, and whether its saved run ended.
     pub(super) planned_results: Vec<(String, bool)>,
+    /// The played fight of this session that may continue, by its place in `Book::events`:
+    /// the one the rule of Continue fight lets go on (`timeline::can_continue`, which
+    /// `encounter_run::continue_blocked` words: the fight played last).
+    pub(super) continues: Option<usize>,
+}
+
+/// A plan line's linked name, and what it names now: the plan's rows and the DM screen's
+/// encounter tile read this one value, so both name the same files and act on the same one.
+pub(super) struct Planned {
+    pub(super) name: String,
+    pub(super) found: Resolved<Target>,
+}
+
+/// What a plan line's link names: an encounter or a group, by its place in `Plan::fights` or
+/// `Plan::groups`. A line resolves over both kinds at once (`Lines::resolve`), so a name that
+/// an encounter and a group share is `Many`, never the first kind looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Fight(usize),
+    Group(usize),
+}
+
+/// The one way from a plan line's linked name to what it names (Obsidian links match in any
+/// case): every encounter of that name, and each encounter that shares an id with one of them
+/// (a sync conflict's copy, which `Encounters::plan_fights` lists too); every group of that
+/// name. Indexed once per change, so a line costs its own matches.
+struct Lines {
+    fights: HashMap<String, Vec<usize>>,
+    fight_ids: HashMap<Uuid, Vec<usize>>,
+    groups: HashMap<String, Vec<usize>>,
+}
+
+impl Lines {
+    fn new(plan: &Plan<'_>) -> Self {
+        let mut fights: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut fight_ids: HashMap<Uuid, Vec<usize>> = HashMap::new();
+        for (at, fight) in plan.fights.iter().enumerate() {
+            fights
+                .entry(fight.name.to_lowercase())
+                .or_default()
+                .push(at);
+            fight_ids.entry(fight.id).or_default().push(at);
+        }
+        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+        for (at, group) in plan.groups.iter().enumerate() {
+            groups
+                .entry(group.name.to_lowercase())
+                .or_default()
+                .push(at);
+        }
+        Self {
+            fights,
+            fight_ids,
+            groups,
+        }
+    }
+
+    /// Everything a line's linked name names, of both kinds: every encounter of that name with
+    /// each encounter that shares an id with one of them, and every group of that name.
+    fn resolve(&self, name: &str, plan: &Plan<'_>) -> Resolved<Target> {
+        let name = name.to_lowercase();
+        let mut fights: Vec<usize> = self
+            .fights
+            .get(&name)
+            .into_iter()
+            .flatten()
+            .flat_map(|&at| self.fight_ids[&plan.fights[at].id].iter().copied())
+            .collect();
+        fights.sort_unstable();
+        fights.dedup();
+        let groups = self.groups.get(&name).into_iter().flatten().copied();
+        Resolved::from_matches(
+            fights
+                .into_iter()
+                .map(Target::Fight)
+                .chain(groups.map(Target::Group)),
+        )
+    }
 }
 
 impl PlanProjection {
@@ -573,6 +660,7 @@ impl PlanProjection {
         session: Option<Uuid>,
         plan: &Plan<'_>,
     ) -> Self {
+        let lines = Lines::new(plan);
         let mut played: BTreeMap<String, usize> = BTreeMap::new();
         for event in &book.events {
             if event.is_in(session) && event.run.is_some() {
@@ -589,17 +677,18 @@ impl PlanProjection {
                     .push(at),
                 ModelLine::Fights(names) => {
                     for name in names {
-                        let Some(found) = plan.fights.iter().position(|fight| fight.name == *name)
-                        else {
+                        let found = lines.resolve(name, plan);
+                        if found == Resolved::None {
                             continue;
-                        };
-                        let done = played
-                            .entry(plan.fights[found].name.to_lowercase())
-                            .or_default();
+                        }
+                        let done = played.entry(name.to_lowercase()).or_default();
                         let waiting = *done == 0;
                         *done = done.saturating_sub(1);
                         if waiting {
-                            planned.push(found);
+                            planned.push(Planned {
+                                name: name.clone(),
+                                found,
+                            });
                             scenes.push(Vec::new());
                         }
                     }
@@ -608,21 +697,20 @@ impl PlanProjection {
         }
         let planned_groups = linked_names(body)
             .iter()
-            .filter(|name| {
-                !plan
-                    .fights
-                    .iter()
-                    .any(|fight| fight.name.eq_ignore_ascii_case(name))
+            .filter(|name| !lines.fights.contains_key(&name.to_lowercase()))
+            .map(|name| Planned {
+                name: name.clone(),
+                found: lines.resolve(name, plan),
             })
-            .filter_map(|name| {
-                plan.groups
-                    .iter()
-                    .position(|group| group.name.eq_ignore_ascii_case(name))
-            })
+            .filter(|planned| planned.found != Resolved::None)
             .collect();
         let planned_results = planned
             .iter()
-            .map(|&at| {
+            .filter_map(|planned| match planned.found.one() {
+                Some(&Target::Fight(at)) => Some(at),
+                Some(Target::Group(_)) | None => None,
+            })
+            .map(|at| {
                 let fight = &plan.fights[at];
                 (
                     fight.name.clone(),
@@ -632,7 +720,20 @@ impl PlanProjection {
                 )
             })
             .collect();
+        // The rule of Continue fight, once per change: the fight played last, while it is of
+        // this session.
+        let last = book
+            .unreadable
+            .is_none()
+            .then(|| timeline::last_play(&book.events))
+            .flatten();
+        let continues = last.and_then(|last| {
+            book.events
+                .iter()
+                .position(|event| event.is_in(session) && event.run == Some(last))
+        });
         Self {
+            continues,
             scene_count: scenes.iter().map(Vec::len).sum(),
             events_here: book
                 .events
@@ -2827,8 +2928,7 @@ impl Sessions {
         &mut self,
         (position, name): (usize, String),
         book: &Book,
-        plan: &Plan<'_>,
-        planned: &[usize],
+        planned: &[Planned],
     ) {
         let session = self.selected;
         // A draft is open only for a selected session, so the act has its session.
@@ -2846,7 +2946,7 @@ impl Sessions {
                 .count()
                 + planned[..position]
                     .iter()
-                    .filter(|&&at| plan.fights[at].name.eq_ignore_ascii_case(&name))
+                    .filter(|planned| planned.name.eq_ignore_ascii_case(&name))
                     .count();
             // A fight that is not in the words changes nothing, and says nothing, as before.
             if let Ok(undo) = draft.apply(note, Apply::WithTyping, |words| {

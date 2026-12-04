@@ -36,6 +36,7 @@ pub(super) const STACKED: &str = "Make the window wider to arrange tiles.";
 /// The kinds `Add tile` offers: only the kinds this Splat has built.
 const ADDABLE: &[fn() -> Kind] = &[
     || Kind::Party,
+    || Kind::Encounters,
     || Kind::Run,
     || Kind::QuickActions(crate::screen::QuickActions::default()),
     || Kind::Due,

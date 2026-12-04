@@ -60,7 +60,8 @@ these files.
 
 The DM screen's grids and tiles are `DM screen.json` in the campaign's root, so a sync carries them to
 another computer. In Obsidian Sync, enable **other file types** to sync it. Splat does not need it: without
-it the DM screen is the built-in one (one grid, `Table`, with the party and the fight), and Splat writes the
+it the DM screen is the built-in one (one grid, `Table`, with the party, the plan's fights and groups, and the
+fight), and Splat writes the
 file at your first arrange act.
 
 ```json
@@ -69,7 +70,8 @@ file at your first arrange act.
   "grids": [
     { "id": "table", "name": "Table", "tiles": [
       { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-      { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+      { "id": "fights-and-groups", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "encounters" },
+      { "id": "fight", "col": 8, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
     ] }
   ]
 }
@@ -78,15 +80,15 @@ file at your first arrange act.
 - `version` is 1. A file of another version is not read.
 - Each grid has an `id`, a `name` and its `tiles`. The grid shown is kept on this computer, not in the file.
 - Each tile has an `id`, its place in whole cells (`col` from 0 to 11, `row` from 0, `cols` and `rows`), and
-  its `kind` (`party`, `run`, `quick-actions`, `due`) with that kind's settings as more fields. A
+  its `kind` (`party`, `encounters`, `run`, `quick-actions`, `due`) with that kind's settings as more fields. A
   `quick-actions` tile has `actions`: the quick actions it shows, in order, each by its `tracker`, the
   line `for` a tracker with `per`, and its `label`
   (`{ "tracker": "seals", "for": "Party", "label": "Take seal" }`). When the tracker has two actions with
   that label, `does` says which, by what it does, in the note's own fields (`add`, `set`, `changes`,
   `table`): `{ "tracker": "purses", "label": "Tip", "does": { "add": 1 } }`. A reference that names
-  two actions presses neither, and one whose action was removed or changed shows it as missing. An action that is no longer in play stays in the
-  list. A list that does not read keeps the whole tile, which shows
-  `This tile needs a newer Splat.` A kind this Splat does not know keeps
+  two actions presses neither, and one whose action was removed or changed shows it as missing. An
+  action that is no longer in play stays in the list. A list that does not read keeps the whole tile,
+  which shows `This tile needs a newer Splat.` A kind this Splat does not know keeps
   all its fields and shows `This tile needs a newer Splat.`
 - A place outside the 12 columns is brought inside them, a span below its kind's least grows to it, and a
   tile on another tile's cell moves down to the first free rows. Splat writes none of this until your next

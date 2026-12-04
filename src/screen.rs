@@ -19,8 +19,10 @@ mod grid;
 mod hold;
 mod kind;
 mod mode;
+/// The one type of a resolved reference (`splat_sessions_ui::resolved`), which the Sessions plan
+/// resolves its lines to too.
+pub use splat_sessions_ui::resolved;
 mod pins;
-pub mod resolved;
 mod settings;
 mod state;
 mod view;

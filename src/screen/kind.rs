@@ -36,6 +36,8 @@ use serde_json::{Map, Value};
 pub enum Kind {
     /// The party, one item for each player.
     Party,
+    /// The fights and groups of the plan that are still to come.
+    Encounters,
     /// The open fight: its round, whose turn it is and its sides.
     Run,
     /// The quick actions chosen in its settings, as buttons.
@@ -247,6 +249,11 @@ impl Kind {
                 least: span(2, 2),
                 default: span(4, 3),
             },
+            Self::Encounters => Spec {
+                title: "Fights and groups",
+                least: span(3, 2),
+                default: span(4, 4),
+            },
             Self::Run => Spec {
                 title: "Fight",
                 least: span(2, 1),
@@ -302,6 +309,7 @@ impl Kind {
             ),
             Self::Section(_)
             | Self::Party
+            | Self::Encounters
             | Self::Run
             | Self::QuickActions(_)
             | Self::Due
@@ -316,7 +324,7 @@ impl Kind {
     /// (`Party`): its stand-in is its title line only. It never repeats the title.
     pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party | Self::Run | Self::Due | Self::Lookup => None,
+            Self::Party | Self::Encounters | Self::Run | Self::Due | Self::Lookup => None,
             Self::QuickActions(quick) => Some(match quick.actions.len() {
                 0 => "None chosen".to_owned(),
                 1 => "1 action chosen".to_owned(),
@@ -347,6 +355,7 @@ impl Kind {
     pub fn read(mut tile: Map<String, Value>) -> (Self, Map<String, Value>) {
         let known = match tile.get("kind").and_then(Value::as_str) {
             Some("party") => Self::Party,
+            Some("encounters") => Self::Encounters,
             Some("run") => Self::Run,
             Some("due") => Self::Due,
             // Settings that do not read keep the whole tile, and say why.
@@ -406,6 +415,7 @@ impl Kind {
         let word = |word: &str| Map::from_iter([("kind".to_owned(), Value::from(word))]);
         match self {
             Self::Party => word("party"),
+            Self::Encounters => word("encounters"),
             Self::Run => word("run"),
             Self::Due => word("due"),
             Self::QuickActions(quick) => {

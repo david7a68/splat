@@ -285,7 +285,16 @@ pub(crate) fn render(
     // The mode first takes the page's ground: with no grid to arrange (no session played, a
     // file that cannot be read) or a stacked grid, Arrange ends; a drag on another grid drops.
     let ground = ground_of(root, view.as_ref(), window);
-    root.pages.screen.mode.at(ground.as_ref(), &root.app.screen);
+    let arranging = root
+        .pages
+        .screen
+        .mode
+        .at(ground.as_ref(), &root.app.screen)
+        .arranging();
+    // A tile's refusal ends with the grid it was said in, and in Arrange.
+    root.app
+        .screen
+        .refusal_stands(ground.as_ref().map(|ground| &ground.grid), arranging);
     let (body, band, tiles) = match view {
         None => (div().into_any_element(), None, Footed::default()),
         Some(View::NotPlayed) => (not_played(cx), None, Footed::default()),

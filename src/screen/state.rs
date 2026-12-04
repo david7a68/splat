@@ -231,6 +231,8 @@ pub struct DmScreen {
     pub(super) undos: crate::design::Results<super::write::ScreenFile, super::write::ScreenUndo>,
     /// The answer to the last act that did not land, until a write lands.
     pub(super) answer: Option<super::write::Answer>,
+    /// A tile act's refusal, its tile's own (`DmScreen::refused`).
+    pub(super) refusal: Option<super::write::TileRefusal>,
 }
 
 impl Default for DmScreen {
@@ -243,6 +245,7 @@ impl Default for DmScreen {
             revision: crate::design::memo::Revised::new(0),
             undos: crate::design::Results::new(),
             answer: None,
+            refusal: None,
         }
     }
 }
