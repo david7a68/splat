@@ -368,7 +368,10 @@ fn columns_keep_the_widths_the_dm_drags() {
         })
     };
     // The rail: dragged wider, then only as far as its range.
-    assert_eq!(shell.read(|root| root.rail_width()), px(136.0));
+    assert_eq!(
+        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        px(136.0)
+    );
     let edge = shell
         .bounds("Resize navigation column")
         .expect("the rail's splitter");
@@ -376,7 +379,10 @@ fn columns_keep_the_widths_the_dm_drags() {
     // While the drag goes on the rail follows it, and nothing is written: the width is saved
     // once, when the drag ends.
     shell.hold_and_move(edge.center(), point(px(200.0), y));
-    assert_eq!(shell.read(|root| root.rail_width()), px(200.0));
+    assert_eq!(
+        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        px(200.0)
+    );
     assert_eq!(
         saved(&mut shell, "navigation"),
         None,
@@ -389,33 +395,51 @@ fn columns_keep_the_widths_the_dm_drags() {
         .bounds("Resize navigation column")
         .expect("the rail's splitter");
     shell.drag(edge.center(), point(px(600.0), y));
-    assert_eq!(shell.read(|root| root.rail_width()), px(320.0));
+    assert_eq!(
+        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        px(320.0)
+    );
     // Home on the splitter: the natural width, and nothing saved.
     let edge = shell
         .bounds("Resize navigation column")
         .expect("the rail's splitter");
     shell.click_at(edge.center());
     shell.press("home");
-    assert_eq!(shell.read(|root| root.rail_width()), px(136.0));
+    assert_eq!(
+        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        px(136.0)
+    );
     assert_eq!(saved(&mut shell, "navigation"), None);
     // Lookup beside the page at the window's share; dragged wider; Left on its splitter.
     shell.press("ctrl-k");
-    assert_eq!(shell.read(|root| root.side_width()), Some(px(432.0)));
+    assert_eq!(
+        shell.update(|root, window, cx| root.side_width(window, cx)),
+        Some(px(432.0))
+    );
     shell.capture("gpui-columns__02-lookup__1200x800");
     let edge = shell
         .bounds("Resize Lookup column")
         .expect("Lookup's splitter");
     shell.drag(edge.center(), point(edge.center().x - px(60.0), y));
-    assert_eq!(shell.read(|root| root.side_width()), Some(px(492.0)));
+    assert_eq!(
+        shell.update(|root, window, cx| root.side_width(window, cx)),
+        Some(px(492.0))
+    );
     assert_eq!(saved(&mut shell, "lookup"), Some(492.0));
     let edge = shell
         .bounds("Resize Lookup column")
         .expect("Lookup's splitter");
     shell.click_at(edge.center());
     shell.press("left");
-    assert_eq!(shell.read(|root| root.side_width()), Some(px(508.0)));
+    assert_eq!(
+        shell.update(|root, window, cx| root.side_width(window, cx)),
+        Some(px(508.0))
+    );
     shell.press("escape");
-    assert_eq!(shell.read(|root| root.side_width()), None);
+    assert_eq!(
+        shell.update(|root, window, cx| root.side_width(window, cx)),
+        None
+    );
     // A page's splitter (the Library's entry list) keeps its width under `library_entries`.
     shell.click("Library");
     for _ in 0..400 {

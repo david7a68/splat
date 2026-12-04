@@ -19,7 +19,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let width = super::page_width(root, window);
+    let width = super::page_width(root, window, cx);
     let narrow = width < super::TWO_COLUMNS_FROM;
     let sessions = &mut root.app.sessions;
     let template = sessions.gv_template();

@@ -21,7 +21,7 @@ pub(super) fn render(
         .pages
         .run
         .width
-        .unwrap_or_else(|| super::page_width(root, window));
+        .unwrap_or_else(|| super::page_width(root, window, cx));
     let window_width = window.viewport_size().width;
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_roster_faults();

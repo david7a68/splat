@@ -52,7 +52,7 @@ pub(super) fn render(
     let focus_search = root.app.encounters.take_focus_search();
     // The room the editor is laid out in (beside Lookup, in the session plan), never more than
     // the window gives the page: content wider than the room must not widen it.
-    let page = root.page_width(window);
+    let page = root.page_width(window, cx);
     let content = root
         .pages
         .encounters

@@ -109,17 +109,17 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 }
 
 /// Once per frame, before anything draws.
-pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, _cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     // The width test of the page as it will draw, for `Ctrl+\` (`list_toggle_key`).
-    let width = page_width(root, window);
+    let width = page_width(root, window, cx);
     root.app
         .sessions
         .gv_set_list_beside(width >= TWO_COLUMNS_FROM);
 }
 
 /// The page's room: the window, less the rail, the side panel and the page's padding.
-pub(super) fn page_width(root: &SplatRoot, window: &Window) -> Pixels {
-    root.page_width(window)
+pub(super) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
+    root.page_width(window, cx)
 }
 
 /// Run `act` with the page's state and what the rest of the app tells it about fights
@@ -202,7 +202,7 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     root.app.sessions.gv_follow_context();
-    let width = page_width(root, window);
+    let width = page_width(root, window, cx);
     let sessions = &root.app.sessions;
     let folder_missing = sessions.folder_missing();
     let templates = sessions.gv_templates_shown();

@@ -29,7 +29,7 @@ pub(super) fn render(
         .pages
         .run
         .width
-        .unwrap_or_else(|| super::page_width(root, window));
+        .unwrap_or_else(|| super::page_width(root, window, cx));
     let window_width = window.viewport_size().width;
     let height = window.viewport_size().height - theme::S * 2.0;
     let side = super::side_width(Side::Live, room, window_width, cx);
