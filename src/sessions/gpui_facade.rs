@@ -1177,7 +1177,9 @@ impl Sessions {
                     .get(index)
                     .and_then(|alert| Some((alert.session, alert.retry.clone()?)))
                 {
-                    self.process_recording(ctx, &path, settings, book, session);
+                    // Continue processing makes only the results that are not there: a result there
+                    // is replaced only through the Process again dialog.
+                    self.process_recording(ctx, &path, settings, book, session, None);
                 }
             }
             BannerAct::AlertRecord(index) => {
@@ -3347,7 +3349,10 @@ impl Sessions {
                 }
                 let destination = (destination_at == Some(index))
                     .then(|| super::recording_destination(settings, recording));
-                let confirm_again = (self.confirm_again.as_deref() == Some(recording.path.as_path()))
+                let confirm_again = (self
+                    .confirm_again
+                    .as_ref()
+                    .is_some_and(|replace| replace.recording() == recording.path))
                     .then(|| {
                         format!(
                             "This sends the raw transcript, this session’s name, notes and events to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. Events you added stay on the timeline.",
@@ -3435,8 +3440,14 @@ impl Sessions {
         };
         let session = self.selected;
         match act {
-            RecordingAct::ProcessAgain => self.confirm_again = Some(recording.path.clone()),
-            RecordingAct::Delete => self.confirm_delete = Some(recording.path.clone()),
+            // What a job may replace is what this dialog shows now, at the press that opens it.
+            RecordingAct::ProcessAgain => {
+                self.confirm_again = Some(crate::processing::Replace::of(&recording.path));
+            }
+            // The files as they are at the ask are what the DM confirms deleting.
+            RecordingAct::Delete => {
+                self.confirm_delete = Some(crate::sessions::RecordingShown::of(&recording.path));
+            }
             RecordingAct::Stop => self.finish_recording(ctx),
             RecordingAct::RecordAgain => {
                 if let Some(session) = session {
@@ -3458,9 +3469,16 @@ impl Sessions {
             }
             RecordingAct::ChooseInput => self.wants_recording_input = true,
             RecordingAct::CheckInput => self.wants_processing_settings = true,
-            RecordingAct::Process | RecordingAct::AgainReplace => {
+            RecordingAct::Process => {
                 self.confirm_again = None;
-                self.start_processing(ctx, &recording.path, settings, book);
+                self.start_processing(ctx, &recording.path, settings, book, None);
+            }
+            RecordingAct::AgainReplace => {
+                let replace = self
+                    .confirm_again
+                    .take()
+                    .filter(|replace| replace.recording() == recording.path);
+                self.start_processing(ctx, &recording.path, settings, book, replace);
             }
             RecordingAct::OpenSettings(key) => {
                 self.wants_processing_settings = true;
@@ -3618,8 +3636,8 @@ impl Sessions {
     /// The delete dialog's recording, while it is open.
     pub fn gv_confirm_delete(&self) -> Option<String> {
         self.confirm_delete
-            .as_deref()
-            .map(crate::sessions::recording_title)
+            .as_ref()
+            .map(|shown| crate::sessions::recording_title(&shown.path))
     }
 
     /// `Keep the recording`.
@@ -3629,9 +3647,10 @@ impl Sessions {
 
     /// `Delete recording` (`delete_dialog`).
     pub fn gv_delete_recording(&mut self) {
-        let Some(path) = self.confirm_delete.take() else {
+        let Some(shown) = self.confirm_delete.take() else {
             return;
         };
+        let path = shown.path.clone();
         self.reading = None;
         if self.processed_recording.as_deref() == Some(path.as_path()) {
             self.processed_session = None;
@@ -3639,11 +3658,12 @@ impl Sessions {
             self.job_done = false;
             self.job_warned = false;
         }
-        let (tone, words) = match crate::sessions::delete_recording(&path) {
-            Ok(()) => (
-                crate::design::Tone::Success,
-                "Recording deleted.".to_owned(),
-            ),
+        let (tone, words) = match crate::sessions::delete_recording(&shown) {
+            Ok(deleted) if deleted.kept.is_empty() => {
+                (crate::design::Tone::Success, deleted.words())
+            }
+            // A file that changed since the ask keeps its words, and the DM reads its name.
+            Ok(deleted) => (crate::design::Tone::Warning, deleted.words()),
             Err(error) => (crate::design::Tone::Error, error),
         };
         self.say(tone, words, None);
@@ -3750,9 +3770,11 @@ impl Sessions {
         {
             let _ = draft.body.own(|body| body.replace(words.to_owned()));
             draft.edited();
-            self.deleted_templates.owner_changed(&super::kept::Page {
+            let template = super::kept::Template {
                 root: self.folder.clone().unwrap_or_default(),
-            });
+                path: draft.path.clone(),
+            };
+            self.deleted_templates.owner_changed(&template);
         }
     }
 
@@ -3838,6 +3860,10 @@ pub use crate::sessions::slash_plain as slash;
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     /// Round 30 review F4 of PR 400: every warning of the session note that the banner shows on

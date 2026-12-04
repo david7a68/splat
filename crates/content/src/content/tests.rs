@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use super::*;
 
 fn note(key: &str, kind: &str, extra: &str, body: &str) -> String {

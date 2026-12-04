@@ -183,7 +183,7 @@ pub fn note_paths(folder: &Path) -> Vec<PathBuf> {
     paths
 }
 
-pub const NOTE_PATHS: &str = ".splat-session-paths.json";
+pub const NOTE_PATHS: &str = splat_campaign::file_batch::owned::NOTE_PATHS;
 
 pub fn known_notes(folder: &Path) -> std::collections::BTreeMap<Uuid, PathBuf> {
     fs::read(folder.join(NOTE_PATHS))
@@ -205,33 +205,6 @@ pub fn file_safe(text: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Moves `source` to `target` in one step, and never replaces a file at `target`: Linux's
-/// `RENAME_NOREPLACE` refuses with `AlreadyExists`, even for a file that arrives at the last
-/// moment. Moves across file systems fail with `EXDEV`.
-#[cfg(target_os = "linux")]
-pub fn rename_no_replace(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let from =
-        std::ffi::CString::new(source.as_os_str().as_bytes()).map_err(std::io::Error::other)?;
-    let to =
-        std::ffi::CString::new(target.as_os_str().as_bytes()).map_err(std::io::Error::other)?;
-    // Both paths are valid C strings.
-    if unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    } == 0
-    {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
 }
 
 /// A note's `[[links]]` as the words a reader expects, not as markup.

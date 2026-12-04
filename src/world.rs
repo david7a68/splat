@@ -38,7 +38,7 @@ use crate::{
     roster::{GroupMember, RunGroup},
     session_notes as sessions,
 };
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
 use splat::content::{
@@ -445,6 +445,63 @@ pub fn with_named_links(
     with_named_links_recorded(body, images, names, |_| NOTE_LINK).0
 }
 
+/// The `[[links]]` that the rewrite writes as Markdown links, by their bytes in `body`: those
+/// the one parse of the words finds (`note_editor::parse`), so every view reads a note's blocks
+/// as the note editor and Obsidian read them (issue 994). A `|` the parse reads as a table cell's
+/// bar makes no link, so the rewrite never takes one away; code holds no link. A link whose `|`
+/// keeps its line from being a table's head (the line before a delimiter row) stays as it is
+/// too: without that `|` the line could become one. The Reader draws a link left as it is where
+/// the parse finds it (`ContentIndex::wiki_link`). So the rewrite changes no block.
+fn rewritten_links(body: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found = Vec::new();
+    let mut tables = 0_usize;
+    for (event, range) in crate::note_editor::parse(body) {
+        match event {
+            Event::Start(Tag::Table(_)) => tables += 1,
+            Event::End(TagEnd::Table) => tables = tables.saturating_sub(1),
+            Event::Start(
+                Tag::Link {
+                    link_type: LinkType::WikiLink { has_pothole },
+                    ..
+                }
+                | Tag::Image {
+                    link_type: LinkType::WikiLink { has_pothole },
+                    ..
+                },
+            ) => {
+                if has_pothole && tables == 0 && before_delimiter_row(body, range.end) {
+                    continue;
+                }
+                // An embed's bytes start at its `!`.
+                let start = if body[..range.start].ends_with('!')
+                    && matches!(event, Event::Start(Tag::Image { .. }))
+                    && !body[range.clone()].starts_with('!')
+                {
+                    range.start - 1
+                } else {
+                    range.start
+                };
+                found.push(start..range.end);
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Whether the line after the one that holds byte `at` of `body` reads as a table's delimiter
+/// row: bars, dashes, colons and blanks, with a dash.
+fn before_delimiter_row(body: &str, at: usize) -> bool {
+    let Some(end) = body[at..].find('\n') else {
+        return false;
+    };
+    let next = body[at + end + 1..].split('\n').next().unwrap_or("").trim();
+    next.contains('-')
+        && next
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+}
+
 /// Tests: outside the recorded replacements, every byte of `text` is `source`'s, in order, and
 /// the replacements are in order and do not overlap.
 #[cfg(test)]
@@ -486,75 +543,77 @@ pub fn with_named_links_recorded(
     prefix: impl Fn(&str) -> &'static str,
 ) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
     let mut replaced = Vec::new();
-    let text = outside_code_at(body, |part, at, output| {
-        let mut copied = 0;
-        for (range, embed, target, words) in each_link(part) {
-            output.push_str(&part[copied..range.start]);
-            copied = range.end;
-            let made = output.len();
-            let source = at + range.start..at + range.end;
-            let file = target.rsplit('/').next().unwrap_or(&target).to_lowercase();
-            let image = FORMATS
-                .iter()
-                .any(|extension| file.ends_with(&format!(".{extension}")));
-            if embed && image {
-                match images.get(&file) {
-                    Some(path) => {
-                        output.push_str(&format!("[image](<{FILE_LINK}{}>)", path.display()));
-                    }
-                    // Plain words: a target's own Markdown makes no link or figure in the
-                    // message, so the one rewrite stays one control at most.
-                    None => {
-                        let target: String = target
-                            .chars()
-                            .flat_map(|c| {
-                                c.is_ascii_punctuation()
-                                    .then_some('\\')
-                                    .into_iter()
-                                    .chain([c])
-                            })
-                            .collect();
-                        output.push_str(&format!("(Image not found: {target})"));
-                    }
+    let mut output = String::with_capacity(body.len());
+    let mut copied = 0;
+    for source in rewritten_links(body) {
+        let Some((_, embed, target, words)) = each_link(&body[source.clone()]).into_iter().next()
+        else {
+            continue;
+        };
+        output.push_str(&body[copied..source.start]);
+        copied = source.end;
+        let made = output.len();
+        let file = target.rsplit('/').next().unwrap_or(&target).to_lowercase();
+        let image = FORMATS
+            .iter()
+            .any(|extension| file.ends_with(&format!(".{extension}")));
+        if embed && image {
+            match images.get(&file) {
+                Some(path) => {
+                    output.push_str(&format!("[image](<{FILE_LINK}{}>)", path.display()));
                 }
-                replaced.push((source, output.len() - made));
-                continue;
-            }
-            let words = words.unwrap_or_else(|| link_words(&target, names));
-            let shown = words.replace('[', "\\[").replace(']', "\\]");
-            let target = target.replace(['<', '>'], "");
-            let tail = format!("](<{}{target}>)", prefix(&target));
-            output.push_str(&format!("[{shown}{tail}"));
-            // The link's words, when written in it, are copied as they are: only its syntax is
-            // replaced, and each escaped bracket is one byte put in.
-            match part[range.clone()]
-                .rfind(words.as_str())
-                .filter(|_| !words.is_empty())
-            {
-                Some(at) => {
-                    let label = source.start + at..source.start + at + words.len();
-                    replaced.push((source.start..label.start, 1));
-                    for (at, letter) in words.char_indices() {
-                        if matches!(letter, '[' | ']') {
-                            let at = label.start + at;
-                            replaced.push((at..at, 1));
-                        }
-                    }
-                    replaced.push((label.end..source.end, tail.len()));
+                // Plain words: a target's own Markdown makes no link or figure in the
+                // message, so the one rewrite stays one control at most.
+                None => {
+                    let target: String = target
+                        .chars()
+                        .flat_map(|c| {
+                            c.is_ascii_punctuation()
+                                .then_some('\\')
+                                .into_iter()
+                                .chain([c])
+                        })
+                        .collect();
+                    output.push_str(&format!("(Image not found: {target})"));
                 }
-                None => replaced.push((source, output.len() - made)),
             }
+            replaced.push((source, output.len() - made));
+            continue;
         }
-        output.push_str(&part[copied..]);
-    });
-    (text, replaced)
+        let words = words.unwrap_or_else(|| link_words(&target, names));
+        let shown = words.replace('[', "\\[").replace(']', "\\]");
+        let target = target.replace(['<', '>'], "");
+        let tail = format!("](<{}{target}>)", prefix(&target));
+        output.push_str(&format!("[{shown}{tail}"));
+        // The link's words, when written in it, are copied as they are: only its syntax is
+        // replaced, and each escaped bracket is one byte put in.
+        match body[source.clone()]
+            .rfind(words.as_str())
+            .filter(|_| !words.is_empty())
+        {
+            Some(at) => {
+                let label = source.start + at..source.start + at + words.len();
+                replaced.push((source.start..label.start, 1));
+                for (at, letter) in words.char_indices() {
+                    if matches!(letter, '[' | ']') {
+                        let at = label.start + at;
+                        replaced.push((at..at, 1));
+                    }
+                }
+                replaced.push((label.end..source.end, tail.len()));
+            }
+            None => replaced.push((source, output.len() - made)),
+        }
+    }
+    output.push_str(&body[copied..]);
+    (output, replaced)
 }
 
 /// Each heading's words, as the reader shows them.
 pub fn headings(body: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut heading: Option<String> = None;
-    for event in Parser::new_ext(body, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH) {
+    for (event, _) in crate::note_editor::parse(body) {
         match event {
             Event::Start(Tag::Heading { .. }) => heading = Some(String::new()),
             Event::End(TagEnd::Heading(_)) => found.extend(heading.take()),
@@ -1183,10 +1242,6 @@ fn create_with_details(
 }
 
 /// The new entry's identity and its path in the campaign.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the first file of a new world note: no text draft can hold it yet"
-)]
 fn create_at(
     campaign: &Campaign,
     name: &str,
@@ -1217,16 +1272,12 @@ fn create_at(
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(campaign.path.join(&folder)).map_err(&failed)?;
     if kind.is_empty() {
-        use std::io::Write;
-        let mut temp =
-            tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing parent folder")?)
-                .map_err(&failed)?;
-        temp.write_all(text.as_bytes())
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(&failed)?;
-        temp.persist_noclobber(&path)
-            .map_err(|error| failed(error.error))?;
+        batch::create(&path, text.as_bytes()).map_err(&failed)?;
     } else {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the first file of a new world note: no text draft can hold it yet"
+        )]
         write_note(&campaign.path, &relative, None, &text)?;
     }
     drop(failed);
@@ -1688,11 +1739,8 @@ struct Moves {
 }
 
 const SYSTEM_MOVES: Moves = Moves {
-    #[cfg(target_os = "linux")]
-    rename: |source, target| crate::session_notes::rename_no_replace(source, target),
-    #[cfg(not(target_os = "linux"))]
-    rename: |source, target| std::fs::rename(source, target),
-    link: |source, target| std::fs::hard_link(source, target),
+    rename: |source, target| batch::move_new(source, target),
+    link: |source, target| batch::link_new(source, target),
     remove: |path, seen| batch::remove_seen(path, seen),
 };
 
@@ -3276,6 +3324,10 @@ pub const UNSAVED_NPC: &str = "Unsaved NPC";
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     #[test]
     fn iter9_lead_duplicate_with_one_path_names_no_other_file() {
         // Rook.md (world), Rook item.md (same id, an item) and Rook copy.md (world) leave
@@ -4253,6 +4305,31 @@ mod tests {
         assert!(text.contains("(Image not found: Gone\\.png)"));
         assert!(text.contains("`[[code]]`"));
         assert!(text.contains("\n[[fence]]\n"));
+        // Issue 994: the rewrite writes only the links the parse finds, so it changes no block.
+        // A link's `|` in a table row is a cell's bar: no link, and the row stays as written,
+        // while a campaign image on another line is written all the same. With the `|` escaped
+        // the link is in its cell, and is written.
+        let table = "| [[Kaun|the East]] | Cost |\n| --- | --- |\n| Ace | two |\n";
+        let row = "| Place | Cost |\n|---|---|\n| [[Kaun|the East]] | 2 gp |\n";
+        for table in [table, row] {
+            let note = format!("{table}\n![[Map.png]]\n");
+            assert_eq!(
+                with_links(&note, &images),
+                format!("{table}\n[image](<splat-file:/c/Map.png>)\n"),
+                "a link the parse does not find stays as written"
+            );
+            let escaped = table.replacen("Kaun|", "Kaun\\|", 1);
+            assert!(with_links(&escaped, &images).contains("[the East](<splat-note:Kaun>)"));
+        }
+        // A link whose `|` keeps its line from being a table's head stays as written: with its
+        // `|` the line has two cells and the delimiter row one, so there is no table; without
+        // it there would be one.
+        let head = "[[Kaun|the East]]\n| --- |\n";
+        assert_eq!(
+            with_links(head, &images),
+            head,
+            "a link that keeps its line a table's head stays as written"
+        );
         assert_eq!(
             links_in(body),
             ["verori", "gate mechanics", "kaun", "map.png", "gone.png"]

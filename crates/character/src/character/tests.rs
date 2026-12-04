@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
 use super::*;
 pub(super) fn sample() -> EntitySnapshot {
     let abilities = ["str", "dex", "con", "int", "wis", "cha"]

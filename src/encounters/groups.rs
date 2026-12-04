@@ -953,14 +953,14 @@ impl GroupDraft {
         // keeps it for Undo remove.
         Ok(())
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "an encounter or group note, not a world note"
-    )]
     pub(super) fn write(&mut self, campaign: &Campaign, text: &str) -> Result<(), String> {
         let path = note_path(&campaign.path, &self.path)?;
         fs::create_dir_all(path.parent().ok_or("Missing group folder")?)
             .map_err(|e| e.to_string())?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "an encounter or group note, not a world note"
+        )]
         write_note(&campaign.path, &self.path, self.baseline.as_deref(), text)?;
         self.saved_text(text);
         Ok(())
@@ -2136,6 +2136,10 @@ impl Encounters {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::super::Draft;
     use super::*;
 

@@ -2550,10 +2550,6 @@ fn visit_folders(root: &Path, path: &Path, folders: &mut Vec<String>) {
     }
 }
 
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the Package.md of a new package, not a world note"
-)]
 pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
     if !path.is_absolute()
         || name.trim().is_empty()
@@ -2566,7 +2562,12 @@ pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module,
     }
     fs::create_dir(path).map_err(|e| format!("Could not create a new package folder: {e}"))?;
     let text = note_text(name.trim(), "package", Some(namespace));
-    if let Err(error) = write_note(path, "Package.md", None, &text) {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the Package.md of a new package, not a world note"
+    )]
+    let result = write_note(path, "Package.md", None, &text);
+    if let Err(error) = result {
         let _ = fs::remove_dir(path);
         return Err(error);
     }

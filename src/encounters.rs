@@ -1653,10 +1653,6 @@ impl CreatureEditor {
             content::formats::patch_model(&text, &changes)
         }
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "an encounter or group note, not a world note"
-    )]
     fn save(&mut self, root: &std::path::Path) -> Result<(), String> {
         self.recovery.check(
             root,
@@ -1666,6 +1662,10 @@ impl CreatureEditor {
         )?;
         let text = self.text()?;
         Entry::parse(&self.path, &text)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "an encounter or group note, not a world note"
+        )]
         write_note(root, &self.path, Some(&self.baseline), &text)?;
         let body = Entry::parse(&self.path, &text)?.body.trim().to_owned();
         let _ = self.fields.body.replace(body);
@@ -6227,6 +6227,10 @@ pub use splat_content_ui::content_actions::{blocked_draft_switch_reason, draft_s
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
     /// A read made now (after a save, or `refresh_now`) ends the older read still in flight, so
     /// that read's result cannot land later and put back the campaign as it was before.
