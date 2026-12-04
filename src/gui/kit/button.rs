@@ -211,6 +211,21 @@ impl Button {
     fn padding(&self) -> Pixels {
         if self.kind == Kind::Quiet { S } else { M }
     }
+
+    /// How far a `line_start` button hangs left of its frame's place: its padding, and its
+    /// icon's slot, so its words start at the text edge. A row of actions that may start a line
+    /// (`kit::Message`'s band) adds it to the gap before them.
+    pub fn hang(&self) -> Pixels {
+        if !self.line_start {
+            return px(0.0);
+        }
+        self.padding()
+            + if self.icon.is_some() {
+                ICON_SLOT
+            } else {
+                px(0.0)
+            }
+    }
 }
 
 /// The fill, edge and word colours of a kind, at rest and on hover and press.
@@ -275,16 +290,7 @@ impl RenderOnce for Button {
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
         let hover_words = self.blocked.clone().or(self.hint.clone());
         // A `line_start` action hangs its padding, and its icon, left of the text edge.
-        let hang = if self.line_start {
-            padding
-                + if self.icon.is_some() {
-                    ICON_SLOT
-                } else {
-                    px(0.0)
-                }
-        } else {
-            px(0.0)
-        };
+        let hang = self.hang();
         let mut button = div()
             .id(self.id.clone())
             .flex()

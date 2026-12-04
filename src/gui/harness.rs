@@ -154,19 +154,27 @@ impl Shell {
     }
 
     /// Run frames until nothing is left to do: pending tasks, then a draw, a few times over so
-    /// what a frame's logic changed is drawn too. A read of the party's sheets in flight is
-    /// waited for on its own result first, as the app shows it within a frame or two: the party
-    /// bar, the run's Sheet tab and the synced roster rows read those sheets.
+    /// what a frame's logic changed is drawn too. Each of the app's reads on its own thread
+    /// (`BACKGROUND_READS`) that is in flight is waited for on its own result first, as the app
+    /// shows it within a frame or two.
     pub(crate) fn settle(&mut self) {
         self.draw_frames();
         for _ in 0..10 {
-            if !self.read(|root| root.app.party.reader.loading()) {
+            let busy = BACKGROUND_READS
+                .iter()
+                .filter(|read| self.read(|root| (read.busy)(root)))
+                .collect::<Vec<_>>();
+            if busy.is_empty() {
                 return;
             }
             let root = self.root.clone();
             self.cx
                 .update_window(self.window, |_, _, cx| {
-                    root.update(cx, |root, _| root.app.party.reader.wait_for_load());
+                    root.update(cx, |root, _| {
+                        for read in busy {
+                            (read.wait)(root);
+                        }
+                    });
                 })
                 .expect("the window");
             self.draw_frames();
@@ -249,6 +257,47 @@ impl Shell {
             "the page read its file at the wake it asked for, before any frame"
         );
         self.closed_after_a_frame();
+    }
+
+    /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read
+    /// the way the app reads it, with no flag set by the test: `bytes` go into the file, the
+    /// window gets the focus back (`focus_window_again`), the app's check of the files finds the
+    /// change, and the content loads again in the background. It waits for that background work
+    /// until `took` says the app holds the NEW bytes of that file (what the app shows of it: a
+    /// line of the note, a hash the index keeps), not only for a new load, which a load already
+    /// in flight could give with the old bytes. It fails when the app did not take them.
+    pub(crate) fn outside_change_of(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        took: impl Fn(&SplatRoot) -> bool,
+    ) {
+        let folder = self.read(|root| {
+            root.app
+                .campaigns
+                .active_campaign()
+                .expect("a campaign is open")
+                .path
+                .clone()
+        });
+        assert!(
+            !self.read(&took),
+            "the app does not hold {name}'s new bytes before they are written"
+        );
+        std::fs::write(folder.join(name), bytes).expect("the campaign's file");
+        self.focus_window_again();
+        // The check of the files, then the load it starts: each a background thread.
+        for _ in 0..4 {
+            if self.read(&took) {
+                break;
+            }
+            self.update(|root, _, _| root.app.lookup.wait_for_load());
+            self.settle();
+        }
+        assert!(
+            self.read(&took),
+            "the app read {name}'s new bytes through its own check of the files"
+        );
     }
 
     /// Let `time` pass (timers, the background poll), then settle.
@@ -896,6 +945,49 @@ impl Shell {
         panic!("the content index never loaded");
     }
 
+    /// Read the campaign's content index again, as a saved note or a sync does, and let the new
+    /// index land in exactly one frame, with no settle after it: a test then reads that frame.
+    /// The read starts in a frame; when it has not landed there, the test blocks on its result
+    /// and the next frame takes it. It fails unless exactly one frame was drawn with the new
+    /// index.
+    pub(crate) fn new_index_in_one_frame(&mut self) {
+        let root = self.root.clone();
+        let generation = |shell: &mut Self| {
+            shell.read(|root| root.app.lookup.index().map(|index| index.generation()))
+        };
+        let draw = |shell: &mut Self| {
+            shell
+                .cx
+                .update_window(shell.window, |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                })
+                .expect("the window");
+        };
+        let old = generation(self);
+        self.cx
+            .update_window(self.window, |_, _, cx| {
+                root.update(cx, |root, _| root.app.lookup.refresh());
+            })
+            .expect("the window");
+        // The frame that starts the read: a quick read lands in it.
+        draw(self);
+        if generation(self) == old {
+            self.cx
+                .update_window(self.window, |_, _, cx| {
+                    root.update(cx, |root, _| root.app.lookup.wait_for_load());
+                })
+                .expect("the window");
+            draw(self);
+        }
+        assert_ne!(generation(self), old, "a new index landed");
+        assert_eq!(
+            FRAMES.with(|frames| frames.get().with_index()),
+            1,
+            "exactly one frame was drawn with the new index"
+        );
+    }
+
     /// The window's size now.
     pub(crate) fn size(&mut self) -> Size<Pixels> {
         self.cx
@@ -903,6 +995,66 @@ impl Shell {
             .expect("the window")
     }
 }
+
+/// The frames this thread drew: how many, the index the last one drew with, and the count at the
+/// first frame drawn with that index.
+#[derive(Clone, Copy, Default)]
+struct Frames {
+    drawn: u64,
+    index: Option<u64>,
+    first: u64,
+}
+
+impl Frames {
+    /// How many frames were drawn with the index of the last one.
+    fn with_index(self) -> u64 {
+        self.drawn + 1 - self.first
+    }
+}
+
+thread_local! {
+    static FRAMES: std::cell::Cell<Frames> = std::cell::Cell::new(Frames::default());
+}
+
+/// The root drew a frame with the content index of generation `index`.
+pub(crate) fn drew_frame(index: Option<u64>) {
+    FRAMES.with(|frames| {
+        let mut now = frames.get();
+        now.drawn += 1;
+        if now.index != index || now.drawn == 1 {
+            now.index = index;
+            now.first = now.drawn;
+        }
+        frames.set(now);
+    });
+}
+
+/// A read the app runs on its own thread, whose result the next frame takes.
+struct BackgroundRead {
+    /// Whether it is in flight.
+    busy: fn(&SplatRoot) -> bool,
+    /// Block until it has its result (its completion signal, never a clock), and hand that to
+    /// the next frame.
+    wait: fn(&mut SplatRoot),
+}
+
+/// The app's reads that `settle` waits for: the one list of them. A new read whose result
+/// changes what a page shows goes here.
+const BACKGROUND_READS: &[BackgroundRead] = &[
+    // The party's sheets: the party bar, the run's Sheet tab and the synced roster rows.
+    BackgroundRead {
+        busy: |root| root.app.party.reader.loading(),
+        wait: |root| root.app.party.reader.wait_for_load(),
+    },
+    // Lookup's content index and its check of the files: every reader's links resolve in the
+    // index, and a new one makes each Markdown view on screen again.
+    BackgroundRead {
+        busy: |root| root.app.lookup.busy(),
+        wait: |root| {
+            root.app.lookup.wait_for_load();
+        },
+    },
+];
 
 impl Shell {
     /// Runs `update`, then draws four frames before the executor can deliver an image that is

@@ -64,6 +64,30 @@ pub fn lines<A: Clone + 'static>(
         .collect()
 }
 
+/// The first of `lines` as one line (`Message::one_line`), for a place with room for no more (a
+/// short DM screen tile's footer): its words cut with `…` and whole in their hover and name, its
+/// Undo and choices after them. The other lines show when there is room.
+pub fn one_line<A: Clone + 'static>(
+    id: impl Into<ElementId>,
+    lines: Vec<PlainLine<A>>,
+    on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
+    let id: ElementId = id.into();
+    let line = lines.into_iter().next()?;
+    let line_id = line_id(&id, 0, &line);
+    let whole = line.words.clone();
+    let words_id = ElementId::NamedChild(
+        std::sync::Arc::new(line_id.clone()),
+        SharedString::new_static("words"),
+    );
+    Some(
+        message(line_id, line, Rc::new(on_press), false)
+            .one_line()
+            .whole(words_id, whole)
+            .into_any_element(),
+    )
+}
+
 /// A line's id under `id`: a kept result's by its ticket, so its controls (and the keyboard on
 /// its Undo) stay with that result when the footer's order changes; a line with no ticket by
 /// its place.
@@ -159,10 +183,15 @@ pub fn message<A: Clone + 'static>(
     }
     if let Some(undo) = &line.undo {
         let (line, on_press) = (line.clone(), on_press.clone());
+        // It may start a line (under the words, or wrapped there): its words start at the text
+        // edge, and beside the words the band's gap takes its hang back.
         let button = Button::quiet(child("undo"), undo.label.clone())
             .icon(icons::UNDO)
-            .density(Density::Read);
-        let button = if under { button.line_start() } else { button };
+            .density(Density::Read)
+            .line_start();
+        if !under {
+            message = message.hang(button.hang());
+        }
         message = message.action(button.blocked(undo.locked.clone()).on_click(
             move |_, window, cx| {
                 if let Some(press) = line.press_undo() {

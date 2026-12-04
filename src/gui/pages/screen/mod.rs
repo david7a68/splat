@@ -37,7 +37,10 @@ pub(crate) struct TileState {
     pub(crate) focus: FocusHandle,
     pub(crate) body: ScrollHandle,
     pub(crate) rows: UniformListScrollHandle,
-    pub(crate) row_focus: Vec<FocusHandle>,
+    pub(crate) row_focus: tile::RowFocus,
+    /// The footer it drew in the last frame (`tile::FooterShape`), which the page's footer reads
+    /// to show the lines of a tile that draws none.
+    pub(crate) footer: tile::FooterShape,
     pub(crate) kind: tiles::Kept,
 }
 
@@ -130,7 +133,8 @@ impl State {
                 focus: cx.focus_handle(),
                 body: ScrollHandle::new(),
                 rows: UniformListScrollHandle::new(),
-                row_focus: Vec::new(),
+                row_focus: tile::RowFocus::default(),
+                footer: tile::FooterShape::default(),
                 kind: tiles::Kept::default(),
             })
     }
@@ -233,8 +237,8 @@ pub(crate) fn render(
     root.app
         .screen
         .refusal_stands(ground.as_ref().map(|ground| &ground.grid), arranging);
-    // The tiles that draw their own footers: those of the grid shown in Play.
-    let drawn: Vec<(screen::GridId, screen::TileId)> = match &view {
+    // The tiles of the grid shown in Play, which may draw their own footers.
+    let shown_tiles: Vec<(screen::GridId, screen::TileId)> = match &view {
         Some(View::Grid(shown)) if !arranging => shown
             .grid
             .tiles()
@@ -254,7 +258,20 @@ pub(crate) fn render(
     };
     // The page's result area is the shell's, drawn in every view: the answer to an act never
     // goes unseen because the view changed under it (a file that became unreadable), and a line
-    // of a tile that does not draw its footer now shows here.
+    // of a tile that does not draw its footer now shows here. Which tiles drew one is what each
+    // tile's room said in this frame (`tile::FooterShape`), as the tiles were drawn above.
+    let drawn: Vec<(screen::GridId, screen::TileId)> = shown_tiles
+        .into_iter()
+        .filter(|(grid, tile)| {
+            root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
+                loaded.tiles.iter().any(|(key, state)| {
+                    key.grid() == grid
+                        && key.tile() == tile
+                        && state.footer != tile::FooterShape::None
+                })
+            })
+        })
+        .collect();
     let results = footer(root, &drawn, cx);
     let dialog = settings::dialog(root, window, cx).or_else(|| arrange::rename_dialog(root, cx));
     div()

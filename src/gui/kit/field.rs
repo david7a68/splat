@@ -1055,9 +1055,24 @@ pub(super) fn section_rules(
 
 /// The well and edge every input shows: the well colour, a 3:1 field edge, and the focus colour
 /// at 2 px while it has the keyboard.
+/// The key context of every field the kit draws (`frame`), which tells a page's keys that the
+/// keyboard is typing ([`typing`]).
+const TYPING: &str = "SplatTextField";
+
+/// Whether a field that takes typed words has the keyboard (a kit field, or a note editor): then
+/// a typed character is the field's, never a page's key. Every page that gives a plain character
+/// a meaning asks here.
+pub fn typing(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
+}
+
 pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
     let c = colors();
     div()
+        .key_context(TYPING)
         .flex()
         .items_center()
         .min_h(height)

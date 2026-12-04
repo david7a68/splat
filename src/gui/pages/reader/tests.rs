@@ -156,6 +156,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     with_index(&mut shell);
     const SOURCE: &str = concat!(
         "[[Verori|The home country]] lies past the river.\n\n",
+        "**Oaken Gate** stands by [[Verori|the home road]].\n\n",
         "Wide ravens fly.\n\n",
         "- Listed birds\n\n",
         "| Wing | Count |\n| --- | --- |\n| Feathers | Two |\n\n",
@@ -230,6 +231,70 @@ fn a_note_link_opens_its_note_in_lookup() {
     assert!(
         pressed.borrow().is_empty(),
         "a link press reports no source byte"
+    );
+    shell.press("escape");
+    // A new index (a saved note, a sync) makes the document again: the link keeps its target in
+    // the very frame the index lands in, and a press held across the landing opens its note at
+    // the release.
+    let generation = |shell: &mut Shell| {
+        shell.read(|root| root.app.lookup.index().map(|index| index.generation()))
+    };
+    let old = generation(&mut shell);
+    shell.new_index_in_one_frame();
+    assert_ne!(generation(&mut shell), old, "a new index landed");
+    assert_eq!(
+        shell.bounds("The home country"),
+        Some(link),
+        "the link has its target in the frame a new index lands in"
+    );
+    shell.settle();
+    use crate::gui::harness::MouseInput::{Down, Up};
+    let none = gpui::Modifiers::default();
+    shell.mouse(Down, link.center(), none);
+    let old = generation(&mut shell);
+    shell.new_index_in_one_frame();
+    assert_ne!(generation(&mut shell), old, "a new index landed");
+    shell.settle();
+    shell.mouse(Up, link.center(), none);
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "a press held across a new index opens its note at the release"
+    );
+    shell.press("escape");
+    // A new note makes the bold name before a held link a link of its own: the held link still
+    // opens its own note at the release, and the new link takes no part of the press.
+    let shown = |shell: &mut Shell| {
+        shell.read(|root| {
+            let id = crate::gui::pages::lookup::reading(root)?;
+            let index = root.app.lookup.index()?;
+            Some(index.items[index.position(id)?].entry.name.clone())
+        })
+    };
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    std::fs::write(
+        campaign.join("Oaken Gate.md"),
+        crate::library::note_text("Oaken Gate", "rule", None),
+    )
+    .unwrap();
+    assert!(
+        shell.bounds("Oaken Gate").is_none(),
+        "a bold name, not a link"
+    );
+    let road = shell
+        .bounds("the home road")
+        .expect("the second link's target");
+    shell.mouse(Down, road.center(), none);
+    shell.new_index_in_one_frame();
+    assert!(
+        shell.bounds("Oaken Gate").is_some(),
+        "the new index makes the bold name a link"
+    );
+    shell.settle();
+    shell.mouse(Up, road.center(), none);
+    assert_eq!(
+        shown(&mut shell).as_deref(),
+        Some("Verori"),
+        "a press held while a link appears before it opens its own note"
     );
     shell.press("escape");
     let drawn = |shell: &mut Shell, words| {
@@ -769,24 +834,38 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
         "a word press reports the same click count"
     );
     // R1: a held task box and a held link act only at a release that ends their own press in
-    // the same preparation of the words: not after new art or new words, not at a release on
-    // the other control, not after a key; a press held long acts. With a jump column (it takes
-    // the keys) and without one. The campaign's index is in first: one that lands during the
-    // long hold prepares the words again, and the release rightly does nothing.
+    // the same generation of the words: not after new words, not at a release on the other
+    // control, not after a key; a press held long acts, and so does one held across new art
+    // (the same words, resolved again). The new art makes a figure of a link in a paragraph
+    // above the drawn ones, so every block after it gets another number (and every control
+    // another element id) between the press and the release. With a jump column (it takes the
+    // keys) and without one.
     use crate::gui::harness::MouseInput::{Down, Up};
     use std::cell::Cell;
     let none = gpui::Modifiers::default();
     with_index(&mut shell);
+    let art_root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(art_root.path().join("Figures")).unwrap();
+    image::DynamicImage::new_rgb8(40, 20)
+        .save(art_root.path().join("Figures/map.png"))
+        .unwrap();
+    std::fs::write(
+        art_root.path().join(splat::content::art::ART_FILE),
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
+    )
+    .unwrap();
+    let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([art_root.path()]));
+    const ABOVE: &str = "*The keep* ([image](https://a/map.png))\n\n";
     for jump in [true, false] {
-        let source = Rc::new(RefCell::new(
-            "- [ ] Shut the gate\n\nFollow [Map](https://example.org/map) today.\n\nLast line."
-                .to_owned(),
-        ));
+        let source = Rc::new(RefCell::new(format!(
+            "{ABOVE}- [ ] Shut the gate\n\nFollow [Map](https://example.org/map) today.\n\nLast line."
+        )));
         let (tasks, links) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let (shown, on_task, on_link) = (source.clone(), tasks.clone(), links.clone());
         show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
             let (on_task, on_link) = (on_task.clone(), on_link.clone());
             let document = kit::markdown("held-controls", shown.borrow().clone())
+                .start(ABOVE.len())
                 .on_task_press(move |_, _, _, _| on_task.set(on_task.get() + 1))
                 .on_target(move |_, _, _| on_link.set(on_link.get() + 1));
             if jump {
@@ -803,6 +882,14 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                 "a key",
                 "held long",
             ] {
+                if case == "new art" {
+                    // The paragraph above has no figure yet: its link is a link.
+                    shell.update(|root, _, cx| {
+                        crate::art::use_index(&root.ctx, std::sync::Arc::default());
+                        cx.notify();
+                    });
+                    shell.settle();
+                }
                 let at = shell.bounds(name).expect(name).center();
                 let before = (tasks.get(), links.get());
                 shell.mouse(Down, at, none);
@@ -811,10 +898,14 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                         source.borrow_mut().push('X');
                         shell.update(|_, _, cx| cx.notify());
                     }
-                    "new art" => shell.update(|root, _, cx| {
-                        crate::art::use_index(&root.ctx, std::sync::Arc::default());
-                        cx.notify();
-                    }),
+                    "new art" => {
+                        let art = art.clone();
+                        shell.update(|root, _, cx| {
+                            crate::art::use_index(&root.ctx, art);
+                            cx.notify();
+                        });
+                        shell.settle();
+                    }
                     "held long" => shell.wait(std::time::Duration::from_millis(1500)),
                     "a key" => shell.press("escape"),
                     _ => {}
@@ -827,8 +918,8 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                 shell.mouse(Up, release, none);
                 let acted = (tasks.get() - before.0, links.get() - before.1);
                 let wanted = match (name, case) {
-                    ("Open", "held long") => (1, 0),
-                    ("Map", "held long") => (0, 1),
+                    ("Open", "held long" | "new art") => (1, 0),
+                    ("Map", "held long" | "new art") => (0, 1),
                     _ => (0, 0),
                 };
                 assert_eq!(
