@@ -289,7 +289,7 @@ impl Shell {
     /// `outside_change_of`, for a change the app reads while the DM stays in its window (a sync
     /// that lands during play, found at the app's next check of the files): the window keeps
     /// the focus, so what is open in it (a field, a menu) stays open. The check is the one the
-    /// window's return asks for (`Lookup::check_files`).
+    /// window's return asks for (`Splat::check_files`).
     pub(crate) fn synced_change_of(
         &mut self,
         name: &str,
@@ -297,7 +297,7 @@ impl Shell {
         took: impl Fn(&SplatRoot) -> bool,
     ) {
         self.changed_on_disk(name, bytes, took, |shell| {
-            shell.update(|root, _, _| root.app.lookup.check_files());
+            shell.update(|root, _, _| root.app.check_files());
         });
     }
 

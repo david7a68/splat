@@ -125,6 +125,7 @@ pub(super) fn planned_saved_run<'a>(
             summary: None,
             difficulty: Default::default(),
             repeatable: false,
+            seen: None,
         }];
         runs.iter().find(|run| {
             run.standing == crate::encounter_run::Standing::Unfinished
@@ -535,6 +536,317 @@ impl ProjectionCache {
     pub(super) fn revision(&self) -> Option<design::memo::Revision> {
         self.inputs.as_ref().map(design::memo::Revised::revision)
     }
+
+    /// The projection of `note`'s plan, with its model from `models`: built again only when
+    /// what it reads changes (`ProjectionInputs`). Each cache keeps one note's: the selected
+    /// session's, or the played session's while another is selected (`PlayedPlan`).
+    pub(super) fn project(
+        &mut self,
+        models: &mut PlanModelCache,
+        note: &NoteWords<'_>,
+        book: &Book,
+        plan: &Plan<'_>,
+        index: Option<&ContentIndex>,
+    ) -> Arc<PlanProjection> {
+        let model = models.model(note, index, plan);
+        let inputs = ProjectionInputs {
+            session: note.session,
+            draft: note.revision,
+            book: book.revision(),
+            fights: plan.fights_revision,
+            index: index.map(ContentIndex::generation),
+        };
+        self.reached += 1;
+        let revision = match &mut self.inputs {
+            Some(kept) => {
+                kept.set(inputs);
+                kept.revision()
+            }
+            None => self
+                .inputs
+                .insert(design::memo::Revised::new(inputs))
+                .revision(),
+        };
+        let builds = &mut self.builds;
+        Arc::clone(self.kept.get_or(revision, || {
+            *builds += 1;
+            // The draft's headings, read once for its words (`NoteBody::headings`); a played
+            // note's, read here, once per read.
+            let headings = note.words.map_or_else(
+                || Arc::new(crate::sessions::headings(note.text)),
+                |words| words.headings(),
+            );
+            Arc::new(PlanProjection::build(
+                model,
+                (note.as_str(), &headings),
+                book,
+                note.session,
+                plan,
+            ))
+        }))
+    }
+}
+
+/// The selected session's note, as its draft holds it (`session` names it in the projection's
+/// inputs).
+fn selected_words(draft: Option<&crate::sessions::Draft>, session: Option<Uuid>) -> NoteWords<'_> {
+    NoteWords {
+        session,
+        words: draft.map(|draft| &draft.body),
+        text: "",
+        revision: draft.map_or(0, crate::sessions::Draft::revision),
+    }
+}
+
+/// A session note's words that a plan is worked out from, with their revision: the selected
+/// session's draft (`words`), or the played session's file while another session is selected
+/// (`text`, from `PlayedPlan`).
+pub(super) struct NoteWords<'a> {
+    pub(super) session: Option<Uuid>,
+    pub(super) words: Option<&'a splat_content_ui::note_draft::NoteBody>,
+    pub(super) text: &'a str,
+    pub(super) revision: u64,
+}
+
+impl NoteWords<'_> {
+    pub(super) fn as_str(&self) -> &str {
+        self.words.map_or(self.text, |words| words.as_str())
+    }
+}
+
+/// The plan of the session being played while another session is selected on Sessions (the
+/// DM screen's encounter tile, `Sessions::gv_coming`): the selection, its draft, its results
+/// and its Undo stay as they are. One owner holds the checked read of the note's file AND the
+/// model and the projection made from it, so none of them outlives the read it came from: when
+/// this goes, all go. Its owner is `Sessions` (`played`); it ends at a change of the played
+/// session or of the notes list, and at each select (the draft that was open may have saved the
+/// note). A change of the file is read at the page's disk check (`follow_disk`), as an open
+/// note's is. Each read takes a revision from `Sessions::played_reads`, which never repeats, so
+/// no cache can take a new read for an old one.
+pub(super) struct PlayedPlan {
+    session: Uuid,
+    /// The notes list's revision when the note's files were found.
+    notes: design::memo::Revision,
+    /// The note's file, and each other file that claims the session; and the campaign's
+    /// folder, which the words name them from.
+    path: std::path::PathBuf,
+    also: Vec<std::path::PathBuf>,
+    root: Option<std::path::PathBuf>,
+    read: PlayedRead,
+    revision: u64,
+    model: PlanModelCache,
+    projection: ProjectionCache,
+}
+
+/// What one read of the played session's note found.
+pub(super) enum PlayedRead {
+    /// The note, with `\n` line endings, and where its words start after the properties.
+    Note { text: String, body: usize },
+    /// The file cannot be read, or it is not this session's note now.
+    Unreadable(PlayedFault),
+    /// Two files claim the session (a sync conflict's copy): each file, as the campaign names
+    /// it.
+    TwoFiles(Vec<String>),
+}
+
+/// Why the played session's plan cannot be read: the tile names it and offers no act.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayedFault {
+    /// The file could not be read: the file, and the system's words.
+    File { file: String, reason: String },
+    /// The file reads, but its properties are not this session's note.
+    Properties { file: String },
+    /// Two files claim the session: each file.
+    TwoFiles(Vec<String>),
+}
+
+impl PlayedFault {
+    /// The words the tile shows in place of the plan.
+    pub fn words(&self) -> String {
+        match self {
+            Self::File { file, reason } => {
+                format!("Splat cannot read tonight’s session note, {file}: {reason}")
+            }
+            Self::Properties { file } => {
+                format!("Splat cannot read the properties of tonight’s session note, {file}.")
+            }
+            Self::TwoFiles(files) => {
+                format!(
+                    "Two files claim tonight’s session note: {}.",
+                    files.join(" and ")
+                )
+            }
+        }
+    }
+}
+
+impl PlayedPlan {
+    /// `session`'s note at `path` (with the other files that claim it, in the campaign's folder
+    /// `root`), read now with a new `revision`.
+    pub(super) fn read(
+        session: Uuid,
+        notes: design::memo::Revision,
+        (path, also, root): (
+            &std::path::Path,
+            &[std::path::PathBuf],
+            Option<std::path::PathBuf>,
+        ),
+        revision: u64,
+    ) -> Self {
+        Self {
+            session,
+            notes,
+            read: Self::look(session, path, also, root.as_deref()),
+            path: path.to_path_buf(),
+            also: also.to_vec(),
+            root,
+            revision,
+            model: PlanModelCache::default(),
+            projection: ProjectionCache::default(),
+        }
+    }
+
+    /// One read of the note's file: the note, a fault, or the files that claim it.
+    fn look(
+        session: Uuid,
+        path: &std::path::Path,
+        also: &[std::path::PathBuf],
+        root: Option<&std::path::Path>,
+    ) -> PlayedRead {
+        // A file as the campaign names it: its path in the campaign's folder.
+        let shown = |path: &std::path::Path| {
+            root.and_then(|root| path.strip_prefix(root).ok())
+                .unwrap_or(path)
+                .to_string_lossy()
+                .into_owned()
+        };
+        if !also.is_empty() {
+            return PlayedRead::TwoFiles(
+                std::iter::once(path)
+                    .chain(also.iter().map(std::path::PathBuf::as_path))
+                    .map(shown)
+                    .collect(),
+            );
+        }
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => splat_content_ui::note_editor::normalise_line_endings(&text).into_owned(),
+            Err(error) => {
+                return PlayedRead::Unreadable(PlayedFault::File {
+                    file: shown(path),
+                    reason: error.to_string(),
+                });
+            }
+        };
+        if splat_content_ui::session_notes::parse_note(path, &text)
+            .is_none_or(|note| note.id != session)
+        {
+            return PlayedRead::Unreadable(PlayedFault::Properties { file: shown(path) });
+        }
+        let body = text.len() - crate::sessions::body_of(&text).len();
+        PlayedRead::Note { text, body }
+    }
+
+    /// This read's revision, which no other read of any note has.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether this is `session`'s note as the notes list at `notes` finds it.
+    pub(super) fn is(&self, session: Uuid, notes: design::memo::Revision) -> bool {
+        self.session == session && self.notes == notes
+    }
+
+    /// The file is read again. A read that finds anything else (other words, a fault, the words
+    /// again after a fault) is a new read with a new `revision` from `reads`, and the caches
+    /// made from the last read go: no old words stay on screen as if they were current.
+    pub(super) fn follow_disk(&mut self, reads: &mut u64) {
+        let read = Self::look(self.session, &self.path, &self.also, self.root.as_deref());
+        let same = match (&read, &self.read) {
+            (PlayedRead::Note { text, .. }, PlayedRead::Note { text: kept, .. }) => text == kept,
+            (PlayedRead::Unreadable(fault), PlayedRead::Unreadable(kept)) => fault == kept,
+            (PlayedRead::TwoFiles(files), PlayedRead::TwoFiles(kept)) => files == kept,
+            _ => false,
+        };
+        if !same {
+            *reads += 1;
+            self.read = read;
+            self.revision = *reads;
+            self.model = PlanModelCache::default();
+            self.projection = ProjectionCache::default();
+        }
+    }
+
+    /// The note's words after its properties, or why the plan cannot be read.
+    pub(super) fn body(&self) -> Result<&str, PlayedFault> {
+        match &self.read {
+            PlayedRead::Note { text, body } => Ok(&text[*body..]),
+            PlayedRead::Unreadable(fault) => Err(fault.clone()),
+            PlayedRead::TwoFiles(files) => Err(PlayedFault::TwoFiles(files.clone())),
+        }
+    }
+
+    /// The plan's projection of this read, and its revision, from this read's own caches; or
+    /// why the plan cannot be read.
+    pub(super) fn project(
+        &mut self,
+        book: &Book,
+        plan: &Plan<'_>,
+        index: Option<&ContentIndex>,
+    ) -> Result<(Arc<PlanProjection>, Option<design::memo::Revision>), PlayedFault> {
+        let PlayedRead::Note { text, body } = &self.read else {
+            return Err(self.body().expect_err("a read with no note is a fault"));
+        };
+        let words = NoteWords {
+            session: Some(self.session),
+            words: None,
+            text: &text[*body..],
+            revision: self.revision,
+        };
+        let projection = self
+            .projection
+            .project(&mut self.model, &words, book, plan, index);
+        Ok((projection, self.projection.revision()))
+    }
+}
+
+impl PlanModelCache {
+    /// The plan model of `note`, built again only when what it reads changes: the session,
+    /// the note's words (their revision), the campaign's content (the index's generation), or
+    /// the names of the campaign's encounters and groups.
+    pub(super) fn model(
+        &mut self,
+        note: &NoteWords<'_>,
+        index: Option<&ContentIndex>,
+        plan: &Plan<'_>,
+    ) -> Arc<PlanModel> {
+        // The fights' and groups' names come from the Encounters snapshot: its revision
+        // (`Plan::fights_revision`) keys them, so a quiet frame hashes no name (layout 11c A2a).
+        let key = (
+            note.session,
+            note.revision,
+            index.map(ContentIndex::generation),
+            plan.fights_revision,
+        );
+        self.reached += 1;
+        if self.key != Some(key) || self.model.is_none() {
+            self.builds += 1;
+            let mut model = match note.words {
+                // The draft's headings, read once for its words (`NoteBody::headings`).
+                Some(words) => PlanModel::build_in(
+                    words.as_str(),
+                    &words.headings(),
+                    plan.fights,
+                    plan.groups,
+                    index,
+                ),
+                None => PlanModel::build(note.text, plan.fights, plan.groups, index),
+            };
+            model.place_not_found(&mut self.seen);
+            self.model = Some(Arc::new(model));
+            self.key = Some(key);
+        }
+        Arc::clone(self.model.as_ref().expect("the model was just built"))
+    }
 }
 
 /// What the plan's closed rows read from their data (layout 11c A2a, the v2 review's item 5),
@@ -590,59 +902,80 @@ pub(super) enum Target {
 }
 
 /// The one way from a plan line's linked name to what it names (Obsidian links match in any
-/// case): every encounter of that name, and each encounter that shares an id with one of them
-/// (a sync conflict's copy, which `Encounters::plan_fights` lists too); every group of that
-/// name. Indexed once per change, so a line costs its own matches.
+/// case), over both kinds at once: every encounter and every group of that name, each with
+/// the items that share an id with it (a sync conflict's copy, which `Encounters::plan_fights`
+/// and `Encounters::plan_groups` list too). Indexed once per change, so a line costs its own
+/// matches.
 struct Lines {
-    fights: HashMap<String, Vec<usize>>,
-    fight_ids: HashMap<Uuid, Vec<usize>>,
-    groups: HashMap<String, Vec<usize>>,
+    fights: Named,
+    groups: Named,
+}
+
+/// One kind's items by lower-case name and by id (`Lines`): the one rule for what a name names,
+/// so no kind can name one copy of an id that two files claim.
+struct Named {
+    names: HashMap<String, Vec<usize>>,
+    ids: HashMap<Uuid, Vec<usize>>,
+}
+
+impl Named {
+    fn new<'a>(items: impl Iterator<Item = (&'a str, Uuid)>) -> Self {
+        let mut names: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut ids: HashMap<Uuid, Vec<usize>> = HashMap::new();
+        for (at, (name, id)) in items.enumerate() {
+            names.entry(name.to_lowercase()).or_default().push(at);
+            ids.entry(id).or_default().push(at);
+        }
+        Self { names, ids }
+    }
+
+    /// Whether an item has this lower-case name.
+    fn has(&self, name: &str) -> bool {
+        self.names.contains_key(name)
+    }
+
+    /// Every item of this lower-case name, and each item that shares an id with one of them,
+    /// in their order. `id` is an item's id by its place.
+    fn named(&self, name: &str, id: impl Fn(usize) -> Uuid) -> Vec<usize> {
+        let mut found: Vec<usize> = self
+            .names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .flat_map(|&at| self.ids[&id(at)].iter().copied())
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
 }
 
 impl Lines {
     fn new(plan: &Plan<'_>) -> Self {
-        let mut fights: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut fight_ids: HashMap<Uuid, Vec<usize>> = HashMap::new();
-        for (at, fight) in plan.fights.iter().enumerate() {
-            fights
-                .entry(fight.name.to_lowercase())
-                .or_default()
-                .push(at);
-            fight_ids.entry(fight.id).or_default().push(at);
-        }
-        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
-        for (at, group) in plan.groups.iter().enumerate() {
-            groups
-                .entry(group.name.to_lowercase())
-                .or_default()
-                .push(at);
-        }
         Self {
-            fights,
-            fight_ids,
-            groups,
+            fights: Named::new(
+                plan.fights
+                    .iter()
+                    .map(|fight| (fight.name.as_str(), fight.id)),
+            ),
+            groups: Named::new(
+                plan.groups
+                    .iter()
+                    .map(|group| (group.name.as_str(), group.id)),
+            ),
         }
     }
 
-    /// Everything a line's linked name names, of both kinds: every encounter of that name with
-    /// each encounter that shares an id with one of them, and every group of that name.
+    /// Everything a line's linked name names, of both kinds (`Named::named`).
     fn resolve(&self, name: &str, plan: &Plan<'_>) -> Resolved<Target> {
         let name = name.to_lowercase();
-        let mut fights: Vec<usize> = self
-            .fights
-            .get(&name)
-            .into_iter()
-            .flatten()
-            .flat_map(|&at| self.fight_ids[&plan.fights[at].id].iter().copied())
-            .collect();
-        fights.sort_unstable();
-        fights.dedup();
-        let groups = self.groups.get(&name).into_iter().flatten().copied();
+        let fights = self.fights.named(&name, |at| plan.fights[at].id);
+        let groups = self.groups.named(&name, |at| plan.groups[at].id);
         Resolved::from_matches(
             fights
                 .into_iter()
                 .map(Target::Fight)
-                .chain(groups.map(Target::Group)),
+                .chain(groups.into_iter().map(Target::Group)),
         )
     }
 }
@@ -689,7 +1022,7 @@ impl PlanProjection {
         // no group.
         let planned_groups = crate::sessions::linked_names_in(body, headings)
             .iter()
-            .filter(|name| !lines.fights.contains_key(&name.to_lowercase()))
+            .filter(|name| !lines.fights.has(&name.to_lowercase()))
             .map(|name| Planned {
                 name: name.clone(),
                 found: lines.resolve(name, plan),
@@ -3178,47 +3511,9 @@ impl Sessions {
         plan: &Plan<'_>,
         index: Option<&ContentIndex>,
     ) -> Arc<PlanProjection> {
-        let model = self.plan_model(index, plan);
-        let inputs = ProjectionInputs {
-            session,
-            draft: self
-                .draft
-                .as_ref()
-                .map_or(0, crate::sessions::Draft::revision),
-            book: book.revision(),
-            fights: plan.fights_revision,
-            index: index.map(ContentIndex::generation),
-        };
-        let cache = &mut self.plan_projection;
-        cache.reached += 1;
-        let revision = match &mut cache.inputs {
-            Some(kept) => {
-                kept.set(inputs);
-                kept.revision()
-            }
-            None => cache
-                .inputs
-                .insert(design::memo::Revised::new(inputs))
-                .revision(),
-        };
-        let draft = self.draft.as_ref();
-        let builds = &mut cache.builds;
-        Arc::clone(cache.kept.get_or(revision, || {
-            *builds += 1;
-            // The draft's headings, read once for its words (`NoteBody::headings`).
-            let headings = draft.map_or_else(
-                || Arc::new(crate::sessions::headings("")),
-                |draft| draft.body.headings(),
-            );
-            let body = draft.map_or("", |draft| draft.body.as_str());
-            Arc::new(PlanProjection::build(
-                model,
-                (body, &headings),
-                book,
-                session,
-                plan,
-            ))
-        }))
+        let note = selected_words(self.draft.as_ref(), session);
+        self.plan_projection
+            .project(&mut self.plan_model, &note, book, plan, index)
     }
 
     pub(super) fn plan_model(
@@ -3226,36 +3521,8 @@ impl Sessions {
         index: Option<&ContentIndex>,
         plan: &Plan<'_>,
     ) -> Arc<PlanModel> {
-        // The fights' and groups' names come from the Encounters snapshot: its revision
-        // (`Plan::fights_revision`) keys them, so a quiet frame hashes no name (layout 11c A2a).
-        let key = (
-            self.selected,
-            self.draft
-                .as_ref()
-                .map_or(0, crate::sessions::Draft::revision),
-            index.map(ContentIndex::generation),
-            plan.fights_revision,
-        );
-        let cache = &mut self.plan_model;
-        cache.reached += 1;
-        if cache.key != Some(key) || cache.model.is_none() {
-            cache.builds += 1;
-            let mut model = match &self.draft {
-                // The draft's headings, read once for its words (`NoteBody::headings`).
-                Some(draft) => PlanModel::build_in(
-                    draft.body.as_str(),
-                    &draft.body.headings(),
-                    plan.fights,
-                    plan.groups,
-                    index,
-                ),
-                None => PlanModel::build("", plan.fights, plan.groups, index),
-            };
-            model.place_not_found(&mut cache.seen);
-            cache.model = Some(Arc::new(model));
-            cache.key = Some(key);
-        }
-        Arc::clone(cache.model.as_ref().expect("the model was just built"))
+        let note = selected_words(self.draft.as_ref(), self.selected);
+        self.plan_model.model(&note, index, plan)
     }
 
     /// The scenes' results shown in the plan's message footer (`Shown`). The Undo stays the
@@ -3777,6 +4044,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: vec![],
+            seen: None,
         }
     }
 
@@ -4406,6 +4674,7 @@ mod tests {
                 setup: false,
                 saved_at: None,
                 unsent: Vec::new(),
+                seen: Some(splat_campaign::file_batch::Print::of(b"{}")),
             };
             let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
             sessions.record_deleted_run(book, deleted, id);
@@ -5512,6 +5781,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: Vec::new(),
+            seen: None,
         };
         let mut page = Sessions {
             selected: Some(session),
@@ -5605,6 +5875,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: vec!["Kestrel".into()],
+            seen: None,
         };
         let mut other = saved.clone();
         other.id = Some(Uuid::new_v4());

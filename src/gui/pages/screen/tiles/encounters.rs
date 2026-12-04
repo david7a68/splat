@@ -8,7 +8,8 @@
 //!   holds no target, so nothing here can act on it.
 //! - **The acts take their target.** `Start fight` and `Resume` take the encounter's file,
 //!   `Continue fight` the run's file, `Add to fight` the group, the name link the encounter's id
-//!   (or the group's file): never a name to search again. Each goes through the plan's act
+//!   (a planned fight's, or the encounter of the fight that may continue) or the group's file:
+//!   never a name to search again. Each goes through the plan's act
 //!   (`sessions::plan_act`) or the run's own add (`Run::join_from_plan`), from [`run_act`].
 //! - **A refusal is said where the DM pressed.** [`run_act`] is the one way an act leaves the
 //!   tile: a plan that cannot start a fight now, a start that did not happen and an add the run
@@ -28,10 +29,11 @@ use super::super::tile::{
 };
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::design::outcome::{PaneFrame, Press, Said, UndoStep};
+use crate::encounter_run::JoinRefused;
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{FreeWords, TileKey};
+use crate::screen::{FreeWords, TileAnswer, TileKey};
 use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, SecondLine};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -64,9 +66,15 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let Some((coming, blocked)) = coming(root).filter(|(coming, _)| !coming.rows.is_empty()) else {
-        // No plan, or nothing left in it: the rows' list goes once (the contract lets the rows'
-        // state go when the body is not rows).
+    let found = coming(root);
+    let Some((coming, blocked)) = found
+        .as_ref()
+        .filter(|(coming, _)| !coming.rows.is_empty())
+        .cloned()
+    else {
+        // No plan, nothing left in it, or a plan that cannot be read (its fault, with no act):
+        // the rows' list goes once (the contract lets the rows' state go when the body is not
+        // rows).
         root.pages
             .screen
             .tile(&room.key, cx)
@@ -74,7 +82,13 @@ pub(super) fn view(
             .encounters
             .list
             .forget();
-        return empty();
+        return match found.and_then(|(coming, _)| coming.fault.clone()) {
+            Some(fault) => View::body(Body::Empty {
+                words: fault.words().into(),
+                action: None,
+            }),
+            None => empty(),
+        };
     };
     let list = rows_of(root, &room.key, &coming, cx);
     let key = room.key.clone();
@@ -132,20 +146,26 @@ fn rows_of(
     .clone()
 }
 
-/// Whether a row's name is a link: a fight's (Lookup) and a group's (its editor). The run that
-/// may continue and a line that names several files have plain words.
+/// Whether a row's name is a link: a fight's and the fight that may continue (Lookup, while the
+/// campaign has its encounter), and a group's (its editor). A line that names several files has
+/// plain words.
 fn linked(row: &ComingRow) -> bool {
-    matches!(row, ComingRow::Fight(_) | ComingRow::Group(..))
+    match row {
+        ComingRow::Fight(_) | ComingRow::Group(..) => true,
+        ComingRow::Continue(row) => row.encounter.is_some(),
+        ComingRow::Many(_) => false,
+    }
 }
 
-/// The plan's fights and groups still to come, and why no fight can start now; `None` while no
-/// session's note is played (or Sessions holds unsaved words of another note).
+/// The played session's fights and groups still to come, and why no fight can start now; `None`
+/// while no session's note is played. It reads the plan without a change to the Sessions
+/// selection (`Sessions::gv_coming`).
 fn coming(root: &mut SplatRoot) -> Option<(Revised<Arc<Coming>>, Option<String>)> {
-    root.app.sessions.gv_open_played()?;
+    let played = root.app.sessions.gv_played()?;
     let index = root.app.lookup.index();
     with_plan(root, |sessions, _, book, plan| {
         (
-            sessions.gv_coming(book, plan, index.as_deref()),
+            sessions.gv_coming(played, book, plan, index.as_deref()),
             plan.blocked.map(str::to_owned),
         )
     })
@@ -199,9 +219,9 @@ enum Outcome {
     /// A fight's start, asked of the plan with this tile as the asker: the shell then shows the
     /// Run page, or this tile's footer says why the fight did not start (`App::plan_asker`).
     Asked,
-    /// Nothing happened, and this is why: in this tile's footer (`DmScreen::refused`), in its
-    /// source's words until that source has a typed cause.
-    NotDone(FreeWords),
+    /// Nothing happened, and this is why: in this tile's footer (`DmScreen::refused`), typed, or
+    /// in its source's words until that source has a typed cause.
+    NotDone(TileAnswer),
 }
 
 /// The one way an act leaves the tile (a row's press and Enter, and its name link): an earlier
@@ -219,7 +239,7 @@ fn run_act(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) {
 fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -> Outcome {
     if let Some(reason) = held {
         // The plan's blocked reason.
-        return Outcome::NotDone(FreeWords::of(reason));
+        return Outcome::NotDone(FreeWords::of(reason).into());
     }
     match act {
         Act::Plan(_, act) => {
@@ -230,9 +250,10 @@ fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -
         Act::Join(group) => match root.app.encounters.run_mut() {
             Some(run) => match run.join_from_plan(group.clone()) {
                 Ok(()) => Outcome::Here,
-                Err(words) => Outcome::NotDone(FreeWords::of(words)),
+                Err(JoinRefused::Typed(refusal)) => Outcome::NotDone(refusal.into()),
+                Err(JoinRefused::Words(words)) => Outcome::NotDone(FreeWords::of(words).into()),
             },
-            None => Outcome::NotDone(FreeWords::of("No fight is open.")),
+            None => Outcome::NotDone(FreeWords::of("No fight is open.").into()),
         },
         Act::Read(id) => {
             root.app.notes_give_way();
@@ -245,18 +266,23 @@ fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -
             let blocked =
                 with_plan(root, |_, _, _, plan| plan.group_blocked.map(str::to_owned)).flatten();
             if let Some(reason) = blocked {
-                return Outcome::NotDone(FreeWords::of(reason));
+                return Outcome::NotDone(FreeWords::of(reason).into());
             }
             let Some(campaign) = root.app.campaigns.active_campaign() else {
-                return Outcome::NotDone(FreeWords::of("No campaign is open."));
+                return Outcome::NotDone(FreeWords::of("No campaign is open.").into());
             };
+            // The press shows the played session's plan on Sessions: that session is the one
+            // selected there, as the DM goes to it (the tile's rows read it with no selection).
+            if root.app.sessions.gv_open_played().is_none() {
+                return Outcome::Shows(crate::Page::Sessions);
+            }
             match root.app.encounters.open_group_in_plan(path, &campaign) {
                 crate::encounters::PlanOpen::Opened => {
                     root.app.sessions.gv_group_opened();
                     Outcome::Shows(crate::Page::Sessions)
                 }
                 crate::encounters::PlanOpen::Refused(reason) => {
-                    Outcome::NotDone(FreeWords::of(reason))
+                    Outcome::NotDone(FreeWords::of(reason).into())
                 }
                 // Encounters says why it cannot read the file.
                 crate::encounters::PlanOpen::Failed => Outcome::Shows(crate::Page::Encounters),
@@ -282,7 +308,7 @@ fn line(row: &ComingRow) -> Line {
         ComingRow::Continue(row) => Line {
             second: small(row.second.clone()),
             act: Act::Plan("Continue fight", PlanAct::ContinueFight(row.run.clone())),
-            link: None,
+            link: row.encounter.map(Act::Read),
             hover: None,
         },
         ComingRow::Fight(row) => {
@@ -523,8 +549,8 @@ pub(super) fn press(root: &mut SplatRoot, key: &TileKey, press: Press<TileAct>) 
     {
         let refused = run.undo_plan_join(ticket).err();
         root.app.screen.end_refusal();
-        if let Some(words) = refused {
-            root.app.screen.refused(key, FreeWords::of(words));
+        if let Some(refusal) = refused {
+            root.app.screen.refused(key, refusal);
         }
     }
 }

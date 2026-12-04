@@ -1036,14 +1036,28 @@ button does: on a click (down and up on it), or on Enter or Space with the keybo
 A Markdown view's links and figures are Tab stops only where the view knows its scroll column (`jump_in`):
 there each comes into the column's view as it takes the keyboard. Without one they are pressed with the
 mouse only (a focus the DM cannot see is worse than none).
-Each link has its own target over its words. The paragraph's words element places it from its own layout,
-in the same frame (`kit::markdown::words`), so no frame draws a link without its target. A press held on a
+Each link has its own target over its words. The paragraph's words element places it from its own layout
+(`kit::markdown::words`), so no frame draws a link without its target: while the paragraph keeps the size its
+link boxes were measured at, the targets are built from the kept boxes and laid out with the words in the
+window's one layout pass; only a frame that measures them (after new words, a new index or art, or a resize)
+lays them out as a layout root of their own. A press held on a
 link acts at its release while the words stay the same: a new link index or new art between the press and
 the release (a saved note, a sync) does not end it, and the link goes where the index at the release says.
 A held press names its link, figure, task box or Roll button by the source byte it starts at (`parse::Control`;
 two controls never share one), not by its count among the others. The release is a mouse up on the control
 under the pointer, which keeps nothing from the press under an element id: it acts when that control and the
 words are the held ones, even when a new index or new art adds or takes away other controls; else nothing acts.
+What a control keeps (its element ids, its keyboard focus, a roll table's typed roll, result and pending roll)
+follows the control, never a count: one function (`controls::Controls::carry`) carries it through each new
+preparation. A control is the same one only when both hold: its place is certain (the change did not touch
+its own words, no equal text around the change could put the change on its other side, and no other old
+control comes to the same place), and it acts on the same thing (a link's resolved target, a figure's file, a
+task box's line without its mark, a roll table's marker and rows). A task box's own words are its `[`, so its
+own tick keeps its keyboard. Any other control starts again with nothing: no control keeps the keyboard, and
+its result and pending roll go. A new index or new art keeps the words, so a control keeps its state while
+it acts on the same thing. A roll table's kept state is keyed by its place and its act, so a table that a
+sync replaced while its note was closed finds none of the old one's state. Every element id of the view
+comes from one maker (`part_id`), from the control's identity and, for a link, its wrapped line.
 Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
 under the element id, and made again only when the words, mode, document, link index, art or width change.
 The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note
@@ -2542,7 +2556,12 @@ made the name, so the target is never searched for in the label's words. A step 
 row it changed; its loot table is not kept, so a reopened loot step that does not fit shows `Undo`. Hover and accessibility keep the full action. Empty history says Nothing to undo, to the left of
 blocked Undo on setup and live screens. A run file from before Undo steps were saved says Nothing to undo since
 reopening, and a file whose steps could not be read says so. A narrow slot uses
-Nothing to undo with full hover and accessible text. Sheet updates name whose sheet changed; only sheet reads
+Nothing to undo with full hover and accessible text. Every Undo of a step (the header's and the ended view's,
+`U`, Ctrl+Z, a footer result's, the encounter tile's) first checks the run's file: only while it holds the
+bytes the run last wrote or read is the run without the step written whole, and only then does the step leave
+the roster. Otherwise Undo changes nothing and the run's footer says so: `Nothing was undone for add Frightened
+on Ember Cultist. The run file changed on disk. Choose how to keep this run first.`, beside the changed file's
+own message and its choices. Sheet updates name whose sheet changed; only sheet reads
 say sheet changed. Sync-panel choices stay in Log and Undo.
 
 Notice priority is conflict, recording silence, other sync notices, next name. Silence and short sync state
@@ -3861,8 +3880,8 @@ a change it did not see.
   its lines go to the page's footer. Every kind gets it from the contract.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
   (a footer has its hairline always). The contract draws it for a body and for rows; a kind whose content
-  scrolls inside itself (Lookup, the entry tile's Reader) draws it with the same part
-  (`kit::scroll::foot_rule`, `kit::Pane::scroll_ruled`).
+  scrolls inside itself (Lookup, its found note and Trackers in it, the entry tile's Reader) draws it with
+  the same part (`kit::scroll::foot_rule`, through `kit::Pane::scroll_ruled` or `kit::scroll::ruled_column`).
 - **A wrong reference stops only its tile.** A note that is gone, a heading that is gone, an entry that no
   package gives, a quick action that is no longer in play: that tile says what is missing by name, at the
   empty state's place, with where the DM can mend it on a second muted line when there is such a place
@@ -4075,13 +4094,19 @@ Each kind has a least span, below which a resize stops, and a default span for a
   rows: the name, then the plan row's second line. A group's second line starts with `Group ·`, on the tile
   and on the Sessions plan alike (one function makes it). A fight that may still go on does not say `Ended`
   on either: its line reads like `Party won · Round 3`.
+- The rows are those of the session being played, read from its note's file while the Sessions page shows
+  another session. The tile changes no selection: the Sessions page keeps its session, with its results and
+  their Undo. Only a group's name, which opens the group in the played session's plan, selects that session.
+  When that file cannot be read, or two files claim the session, the tile names the file or the files in
+  place of rows and offers no action.
 - A fight's row has `Start fight`, `Resume` for its paused run, or `Open the fight` while its run is open;
   the fight played last that may still go on has a row of its own with `Continue fight`. Each is the plan's
   own action and opens the Run page. While the plan cannot start a fight, these words are in the disabled
   colour with no play icon, and hover gives the plan's reason; Enter or a press on such a row puts the
   reason in this tile's footer, and the next action clears it. `Open the fight` stays. A group's row has
   `Add to fight` while a run is open: it adds the group to the run, stays here, and leaves `Added “Wolf
-  pack” to the fight.` with `Undo` in the tile's footer. That Undo first checks the run's file: when it
+  pack” to the fight.` with `Undo` in the tile's footer. The add is written to the run's file before the
+  roster shows it: when the file changed on disk, nothing is added, and the footer says why. That Undo first checks the run's file: when it
   holds the add's own save, the bytes from before the add go back, and only then does the group go out;
   when it holds anything else, Undo changes nothing and says why in the footer. A later save of the run
   (a later step, a revised Prep, `Save as a new run`) ends the add's line and its Undo.
@@ -4089,7 +4114,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
   footer. It ends at the next action in any encounter tile, a change of grid, the move into Arrange and
   a campaign switch.
 - Every action of the tile, its name links too, shows its target or says why not where the DM looks: an
-  encounter's name opens it in Lookup; a group's name shows the Sessions page with that group's editor
+  encounter's name opens it in Lookup, on the row of the fight that may still go on too while the campaign
+  has its encounter; a group's name shows the Sessions page with that group's editor
   open, as the plan's own link does.
 - The chosen row's action is in the text colour; other rows' actions are muted. When the tile is narrow,
   an action gives way first: its icon only, with its words in hover and in its accessible name. A name
@@ -4101,7 +4127,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
   keyboard by its line in the same way, and when its name stops being a link (its line now names two
   files), the tile takes the keyboard. The rows contract owns all of this (Tiles, `tile::rows`).
 - A plan line that names two files (two encounters or groups of one name, an encounter and a group of one
-  name, or two encounter files with one id, as a sync conflict leaves them) shows a warning mark, the name without a link and `2 files match:`
+  name, or two encounter or group files with one id, as a sync conflict leaves them) shows a warning mark, the name without a link and `2 files match:`
   with their paths (whole in hover), and has no action. The Sessions plan shows the same line in the same
   state.
 - With nothing to come: `Nothing left in the plan`.

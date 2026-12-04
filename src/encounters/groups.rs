@@ -819,10 +819,11 @@ impl GroupDraft {
         // A group that belongs to an encounter is not linked, and each can have "Reinforcements".
         // A blank name has nothing to compare: it is a missing part, above.
         let linkable = self.setup.encounter.is_none() && !name.is_empty();
+        // A copy of this group (a second file with its id) is not another group.
         if linkable
-            && snapshot.groups.iter().any(|group| {
-                group.encounter.is_none()
-                    && group.path != self.path
+            && snapshot.plan_groups.iter().any(|group| {
+                group.path != self.path
+                    && group.id != self.id
                     && group.name.eq_ignore_ascii_case(name)
             })
         {
@@ -893,16 +894,18 @@ impl GroupDraft {
         // Create the manifest first so a new campaign keeps its package selections.
         let document = CampaignDocument::load(campaign)?;
         if document.baseline.is_none() {
-            crate::file_batch::apply(&[
+            let unsynced = crate::file_batch::apply(&[
                 crate::file_batch::Change::text(
                     note_path(&campaign.path, &document.path)?,
                     None,
                     Some(&document.text),
                 ),
                 self.change(campaign, Some(&text))?,
-            ])?;
+            ])
+            .done()?;
+            // On disk: the baseline moves; a folder the system did not confirm shows after.
             self.saved_text(&text);
-            return Ok(());
+            return unsynced.map_or(Ok(()), Err);
         }
         self.write(campaign, &text)
     }
@@ -1061,6 +1064,78 @@ pub(super) fn load(
         .collect();
     groups.sort_by_key(|group| group.name.to_lowercase());
     groups
+}
+
+/// What a Session plan can name of the campaign's groups (`Encounters::plan_groups`), worked
+/// out once per read: every file of each id is resolved first, over the campaign's groups and
+/// each claimed file (`claimed`), and only then does `offered` take what the plan may link. So
+/// a filter can never leave one copy of an id that two files claim: it sees resolved values only.
+pub(super) fn plan_offer(
+    groups: &[Arc<RunGroup>],
+    claimed: &[Arc<RunGroup>],
+) -> Vec<Arc<RunGroup>> {
+    let mut at: std::collections::HashMap<Uuid, usize> = std::collections::HashMap::new();
+    let mut copies: Vec<Vec<Arc<RunGroup>>> = Vec::new();
+    for group in groups.iter().chain(claimed) {
+        let index = *at.entry(group.id).or_insert_with(|| {
+            copies.push(Vec::new());
+            copies.len() - 1
+        });
+        copies[index].push(group.clone());
+    }
+    copies
+        .into_iter()
+        .map(crate::design::resolved::Resolved::from_matches)
+        .flat_map(offered)
+        .collect()
+}
+
+/// What the plan may link of one id's files: a group for any encounter (one that belongs to an
+/// encounter comes with it), or, for an id that two files claim, every file, which the plan
+/// names and acts on none of.
+fn offered(resolved: crate::design::resolved::Resolved<Arc<RunGroup>>) -> Vec<Arc<RunGroup>> {
+    use crate::design::resolved::Resolved;
+    match resolved {
+        Resolved::One(group) if group.encounter.is_none() => vec![group],
+        Resolved::One(_) | Resolved::None => Vec::new(),
+        Resolved::Many(files) => files,
+    }
+}
+
+/// Each file of a campaign group whose id two files claim (a sync conflict's copy,
+/// `Catalogue::claimed`), as a group that names its file and cannot join a fight: its problem is
+/// the catalogue's words for the two files. The plan's offer resolves them beside the campaign's
+/// groups (`plan_offer`), so a line that names one of them names every file (`Resolved::Many`)
+/// and acts on none.
+pub(super) fn claimed(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<RunGroup>> {
+    catalogue
+        .claimed(&["encounter_group"])
+        .filter(|e| e.owner == campaign)
+        .map(|e| {
+            let problem = catalogue.unreadable.get(&e.entry.id).map_or_else(
+                || "Two files claim this group.".to_owned(),
+                |note| note.word.clone(),
+            );
+            Arc::new(RunGroup {
+                id: e.entry.id,
+                path: e.entry.path.clone(),
+                name: e.entry.name.clone(),
+                side: String::new(),
+                encounter: EncounterGroup::of(&e.entry)
+                    .ok()
+                    .and_then(|group| group.encounter),
+                encounter_name: None,
+                members: Vec::new(),
+                notes: String::new(),
+                xp: 0,
+                xp_unknown: Vec::new(),
+                unavailable: 0,
+                unavailable_members: Vec::new(),
+                problem: Some(problem),
+                warnings: Vec::new(),
+            })
+        })
+        .collect()
 }
 
 /// `source` is the note as it was read, for each member's line; without it, faults name no line.
@@ -1237,31 +1312,83 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
     )
 }
 
+/// A group or encounter note as the list shows it: the path, kind and name of its row, and a
+/// print of the text the row was drawn from (a fight row's own print; for a group, the text the
+/// snapshot's catalogue read, since group rows change only by a reload). Only `Shown::of` makes
+/// one, from the snapshot, so a removal checks the file against the revision the DM saw and
+/// never against a read made at the click.
+pub(super) struct Shown {
+    path: String,
+    kind: &'static str,
+    name: String,
+    print: splat_campaign::file_batch::Print,
+}
+impl Shown {
+    /// The row at `path` in the snapshot's groups or fights. `None` when the list holds no such
+    /// row or no print for it.
+    pub(super) fn of(snapshot: &Snapshot, path: &str) -> Option<Self> {
+        if let Some(template) = snapshot
+            .templates
+            .iter()
+            .find(|template| template.path == path)
+        {
+            return Some(Self {
+                path: path.to_owned(),
+                kind: "encounter",
+                name: template.name.clone(),
+                print: template.seen?,
+            });
+        }
+        let group = snapshot.groups.iter().find(|group| group.path == path)?;
+        let text = snapshot.catalogue.text_of(group.id)?;
+        Some(Self {
+            path: path.to_owned(),
+            kind: "encounter_group",
+            name: group.name.clone(),
+            print: splat_campaign::file_batch::Print::of(text.as_bytes()),
+        })
+    }
+}
+
 /// A removed note stays in memory until the DM leaves this campaign or removes another. A saved
 /// group and an encounter are removed alike.
 pub(super) struct RemovedNote {
     path: std::path::PathBuf,
-    text: String,
+    /// The exact bytes removed, for Undo.
+    bytes: Vec<u8>,
     pub(super) name: String,
+    /// The folder's fault, when the system did not confirm the removal.
+    pub(super) unsynced: Option<String>,
 }
 impl RemovedNote {
-    /// Remove the note at `path`, when it is of `kind`: `encounter_group` or `encounter`.
-    pub(super) fn remove(campaign: &Campaign, path: &str, kind: &str) -> Result<Self, String> {
-        let path = note_path(&campaign.path, path)?;
-        let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let entry = Entry::parse(path.to_str().ok_or("Invalid note path")?, &text)?;
-        if entry.kind != kind {
+    /// Remove the note the list shows, when it is of `kind`: `encounter_group` or `encounter`.
+    /// The file goes only while it holds the text the list read (`file_batch::remove_seen`).
+    pub(super) fn remove(campaign: &Campaign, shown: &Shown, kind: &str) -> Result<Self, String> {
+        let path = note_path(&campaign.path, &shown.path)?;
+        if shown.kind != kind {
             return Err(if kind == "encounter" {
                 "This note is not an encounter.".to_owned()
             } else {
                 "This note is not a group.".to_owned()
             });
         }
-        fs::remove_file(&path).map_err(|error| error.to_string())?;
+        use splat_campaign::file_batch::{Refusal, Written, remove_seen};
+        let (bytes, unsynced) = match remove_seen(&path, &shown.print) {
+            Written::Done(bytes) => (bytes, None),
+            Written::Unsynced(bytes, error) => (
+                bytes,
+                Some(splat_campaign::file_batch::unsynced_words(&path, &error)),
+            ),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                return Err("The note changed on disk. Nothing was removed.".to_owned());
+            }
+            outcome => return Err(outcome.words(&path).unwrap_or_default()),
+        };
         Ok(Self {
             path,
-            text,
-            name: entry.name,
+            bytes,
+            name: shown.name.clone(),
+            unsynced,
         })
     }
     /// Write the note back, only where no file has its path now.
@@ -1270,7 +1397,7 @@ impl RemovedNote {
         let mut copy =
             tempfile::NamedTempFile::new_in(self.path.parent().ok_or("Invalid note folder")?)
                 .map_err(|error| error.to_string())?;
-        copy.write_all(self.text.as_bytes())
+        copy.write_all(&self.bytes)
             .and_then(|_| copy.as_file().sync_all())
             .map_err(|error| error.to_string())?;
         copy.persist_noclobber(&self.path)
@@ -1586,11 +1713,10 @@ impl Encounters {
                 .templates
                 .iter()
                 .any(|template| template.name.eq_ignore_ascii_case(old))
-                || snapshot.groups.iter().any(|group| {
-                    group.encounter.is_none()
-                        && group.path != path
-                        && group.name.eq_ignore_ascii_case(old)
-                })
+                || snapshot
+                    .plan_groups
+                    .iter()
+                    .any(|group| group.path != path && group.name.eq_ignore_ascii_case(old))
         })
     }
 
@@ -2287,10 +2413,26 @@ mod tests {
         group.save(&active, &[]).unwrap();
         let path = note_path(dir.path(), &group.path).unwrap();
         let text = fs::read_to_string(&path).unwrap();
+        // The list's read: the revision the DM sees and removes.
+        let shown = |path: &str| {
+            let snapshot = Snapshot::load(&active, &[]).unwrap();
+            Shown::of(&snapshot, path).unwrap()
+        };
         // A group is not an encounter, so an encounter's Remove leaves it.
-        assert!(RemovedNote::remove(&active, &group.path, "encounter").is_err());
+        let group_shown = shown(&group.path);
+        assert!(RemovedNote::remove(&active, &group_shown, "encounter").is_err());
         assert!(path.exists());
-        let removed = RemovedNote::remove(&active, &group.path, "encounter_group").unwrap();
+        // A sync after the list's read: Remove refuses and the synced words stay, although a
+        // read at the click would hold the same bytes as the file (#1007, R1).
+        let synced = text.replace("Scout", "Scout and a synced line");
+        fs::write(&path, &synced).unwrap();
+        assert_eq!(
+            RemovedNote::remove(&active, &group_shown, "encounter_group").err(),
+            Some("The note changed on disk. Nothing was removed.".to_owned())
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), synced);
+        fs::write(&path, &text).unwrap();
+        let removed = RemovedNote::remove(&active, &group_shown, "encounter_group").unwrap();
         assert!(!path.exists());
         removed.restore().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
@@ -2305,8 +2447,9 @@ mod tests {
         fight.save(&active, &[]).unwrap();
         let fight_path = note_path(dir.path(), &fight.path).unwrap();
         let fight_text = fs::read_to_string(&fight_path).unwrap();
-        assert!(RemovedNote::remove(&active, &fight.path, "encounter_group").is_err());
-        let removed = RemovedNote::remove(&active, &fight.path, "encounter").unwrap();
+        let fight_shown = shown(&fight.path);
+        assert!(RemovedNote::remove(&active, &fight_shown, "encounter_group").is_err());
+        let removed = RemovedNote::remove(&active, &fight_shown, "encounter").unwrap();
         assert_eq!(removed.name, "Fight with Scout");
         assert!(!fight_path.exists());
         removed.restore().unwrap();
@@ -2537,6 +2680,7 @@ mod tests {
             setup: false,
             saved_at: None,
             unsent: vec![],
+            seen: None,
         };
         encounters
             .snapshot

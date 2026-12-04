@@ -1525,6 +1525,13 @@ impl Splat {
 
 /// The app's frame logic that draws nothing (`gui::SplatRoot` calls it each frame).
 impl Splat {
+    /// Look at the campaign's files again at the next frame, as when the window gets the focus
+    /// back (an edit in another app, a sync): Lookup's index and the open session note.
+    pub fn check_files(&mut self) {
+        self.lookup.check_files();
+        self.sessions.check_files();
+    }
+
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
     /// sessions, trackers) and follow the open run into the Timeline. Returns the account's
     /// session epoch and session.
@@ -1541,7 +1548,7 @@ impl Splat {
         }
         let activated = ctx.take(requests::WINDOW_ACTIVATED).is_some();
         if activated {
-            self.lookup.check_files();
+            self.check_files();
         }
         let root = self
             .campaigns
