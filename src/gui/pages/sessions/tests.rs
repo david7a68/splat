@@ -744,17 +744,17 @@ fn session_recording_states() {
         );
         cx.notify();
     });
-    let path = shell.update(|root, _, _| {
-        let app = &mut root.app;
-        app.sessions
-            .gv_recording_rows(&app.processing, &app.timeline)
-            .first()
-            .map(|row| row.path.display().to_string())
-    });
-    shell.click(&format!(
-        "id:recording-menu-button-{}",
-        path.expect("a recording")
-    ));
+    let path = shell
+        .update(|root, _, _| {
+            let app = &mut root.app;
+            app.sessions
+                .gv_recording_rows(&app.processing, &app.timeline)
+                .first()
+                .map(|row| row.path.display().to_string())
+        })
+        .expect("a recording");
+    let menu = format!("id:recording-menu-button-{path}");
+    shell.click(&menu);
     shell.click("Delete…");
     // Behind the dialog, the warned result keeps its texts and its marked events, one of them on
     // the timeline, and the stop's result is gone.
@@ -786,6 +786,33 @@ fn session_recording_states() {
     shell.click("Keep the recording");
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_none()));
     assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    // Delete removes the files as the dialog saw them: a summary that a sync changes after the
+    // DM chose Delete stays, and the result names it.
+    shell.click(&menu);
+    shell.click("Delete…");
+    let summary = std::path::Path::new(&path).with_extension("summary.md");
+    assert!(summary.exists(), "the recording has a summary");
+    std::fs::write(&summary, "The synced summary.").expect("the synced summary");
+    shell.click("Delete recording");
+    let name = summary.file_name().unwrap().to_string_lossy();
+    let kept = format!(
+        "Recording deleted. {name} changed on disk after you chose Delete, so Splat kept it."
+    );
+    assert!(
+        shell.texts().iter().any(|(text, _)| *text == kept),
+        "the result names the kept summary: {:?}",
+        shell.texts()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&summary).ok().as_deref(),
+        Some("The synced summary."),
+        "the synced summary stays"
+    );
+    assert!(!std::path::Path::new(&path).exists(), "the audio is gone");
+    capture(
+        &mut shell,
+        "session-recording__36-recording-delete-kept__1200x800",
+    );
 }
 
 #[test]
@@ -1982,7 +2009,11 @@ fn template_delete_and_undo() {
         root.app.sessions.gv_delete_template();
     });
     shell.settle();
-    assert_eq!(file(), synced, "the synced words stay");
+    assert_eq!(
+        std::fs::read_to_string(&path).ok().as_deref(),
+        Some(synced),
+        "the synced words stay"
+    );
     assert!(names(&mut shell).contains(&"Downtime".to_owned()));
     let refused = "Not deleted. “Downtime” changed on disk. Look at it again, then delete it.";
     assert!(
