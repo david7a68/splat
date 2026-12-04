@@ -1408,7 +1408,14 @@ fn data_integrity() {
     shell.capture("data-integrity__05-timeline-keeps-outside-prose__1200x800");
     // 06: the run folder moved away: Encounters says so once, and offers Choose folder.
     let runs = shell.read(|root| root.app.encounters.saved_runs());
-    let run_folder = runs[0].path.parent().unwrap().to_owned();
+    let run_folder = runs
+        .iter()
+        .next()
+        .expect("a saved run")
+        .path
+        .parent()
+        .unwrap()
+        .to_owned();
     let run_bytes = |folder: &std::path::Path| {
         let mut files: Vec<_> = fs::read_dir(folder)
             .map(|entries| {

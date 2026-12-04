@@ -319,7 +319,13 @@ impl Encounters {
         {
             return Body::Empty { issues };
         }
-        let mut page = runs.arrange(&snapshot.templates, story.events, story.sessions);
+        let mut page = history::arrange(
+            &snapshot.templates,
+            runs.rows(),
+            runs.open(),
+            story.events,
+            story.sessions,
+        );
         page.runs_unread = snapshot.runs_unread.as_ref();
         let in_progress = in_progress_rows(
             &page,
@@ -873,14 +879,10 @@ impl Draft {
 
 impl Encounters {
     /// The open encounter's unfinished run, if it has one.
-    fn unfinished_run(&self) -> Option<SavedRunInfo> {
+    pub(super) fn unfinished_run(&self) -> Option<SavedRunInfo> {
         let draft = self.draft.as_ref()?;
         self.runs_now()
-            .unfinished()
-            .find(|run| {
-                run.source == Some(draft.id)
-                    || (run.source.is_none() && run.encounter == draft.saved_name)
-            })
+            .unfinished_for(draft.id, &draft.saved_name)
             .cloned()
     }
 
