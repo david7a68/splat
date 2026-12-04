@@ -4512,6 +4512,11 @@ fn rows_follow_their_items_in_a_tile() {
             && first.bottom() <= short.bottom(),
         "the one-line footer's Undo is whole in the tile: {first:?} in {short:?}"
     );
+    let words = one_target(&mut shell, "Changed “Short”.");
+    assert!(
+        first.left() >= words.right() + crate::gui::theme::L,
+        "the one-line footer's Undo stands L after its words: {first:?} after {words:?}"
+    );
     let second = one_target(&mut shell, "Undo change to “Wolf”");
     assert!(
         !short.contains(&second.center()),

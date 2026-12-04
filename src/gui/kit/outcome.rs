@@ -196,7 +196,9 @@ impl RenderOnce for Message {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(L)
+                    // A `line_start` Undo hangs `hang` left of its place: the gap gives it back,
+                    // so its frame stands `L` after the words.
+                    .gap(L + self.hang)
                     .child(div().flex_1().min_w_0().truncate().child(text))
                     .when_some(band, |line, band| line.child(band.flex_none())),
             )
