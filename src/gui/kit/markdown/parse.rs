@@ -971,7 +971,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         },
         offsets,
         lines: inputs.source.tracked().then(|| Lines::new(markdown)),
-        parsed_lines: (!inputs.source.tracked()).then(|| Lines::new(&parsed)),
+        parsed_lines: (!inputs.source.tracked()).then(|| Lines::new(parsed)),
         written: inputs.source.written(),
     };
     let mark_look = Look::plain(prose, c.muted);
@@ -1051,7 +1051,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     COMMENT_MARK,
                     look,
                     line,
-                    &parsed,
+                    parsed,
                     range.start..range.start,
                     blocks.offsets.as_ref(),
                 );
@@ -1062,7 +1062,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         "\n",
                         look,
                         line,
-                        &parsed,
+                        parsed,
                         start..end,
                         blocks.offsets.as_ref(),
                     );
@@ -1100,7 +1100,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         icons::WARN,
                         icon,
                         line,
-                        &parsed,
+                        parsed,
                         range.start..range.start,
                         blocks.offsets.as_ref(),
                     );
@@ -1108,7 +1108,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         " ",
                         Look::plain(prose, c.result.warning),
                         line,
-                        &parsed,
+                        parsed,
                         range.start..range.start,
                         blocks.offsets.as_ref(),
                     );
@@ -1271,7 +1271,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         "\n",
                         Look::plain(Type::Mono, text_color),
                         line,
-                        &parsed,
+                        parsed,
                         range.start..end,
                         blocks.offsets.as_ref(),
                     );
@@ -1289,7 +1289,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                                 &"\n".repeat(lines - breaks - 1),
                                 Look::plain(Type::Mono, text_color),
                                 line,
-                                &parsed,
+                                parsed,
                                 end..end,
                                 blocks.offsets.as_ref(),
                             );
@@ -1392,7 +1392,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     &format!("{indent}{marker}"),
                     mark_look,
                     line,
-                    &parsed,
+                    parsed,
                     range.start..range.start,
                     blocks.offsets.as_ref(),
                 );
@@ -1455,7 +1455,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     "\n",
                     Look::plain(prose, text_color),
                     line,
-                    &parsed,
+                    parsed,
                     range,
                     blocks.offsets.as_ref(),
                 );
@@ -1469,7 +1469,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     },
                     Look::plain(if code { Type::Mono } else { prose }, text_color),
                     if code { Type::Mono.line() } else { line },
-                    &parsed,
+                    parsed,
                     range,
                     blocks.offsets.as_ref(),
                 );
@@ -1482,7 +1482,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 },
                 // Mono's own line puts code on the baseline of the serif beside it.
                 Type::Mono.line(),
-                &parsed,
+                parsed,
                 range,
                 blocks.offsets.as_ref(),
             ),
@@ -1525,9 +1525,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     line
                 };
                 if let Event::Code(text) = event {
-                    words.append_code(&text, look, line, &parsed, range, blocks.offsets.as_ref());
+                    words.append_code(&text, look, line, parsed, range, blocks.offsets.as_ref());
                 } else if let Event::Text(text) = event {
-                    words.append_event(&text, look, line, &parsed, range, blocks.offsets.as_ref());
+                    words.append_event(&text, look, line, parsed, range, blocks.offsets.as_ref());
                 }
             }
             Event::Rule => {
