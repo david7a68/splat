@@ -13,6 +13,9 @@ use gpui::{
     Window, div, prelude::*,
 };
 
+/// The least width the words of a `one_line` message keep before its actions (`Message::one_line`).
+pub const ONE_LINE_WORDS: gpui::Pixels = gpui::px(48.0);
+
 /// A message's tone (`design::Tone`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
@@ -90,6 +93,17 @@ impl Message {
     pub fn one_line(mut self) -> Self {
         self.one_line = true;
         self
+    }
+
+    /// The least width of a message in its `one_line` form whose actions are `actions` wide: its
+    /// mark, its icon, the least words (`ONE_LINE_WORDS`), the gap and the actions. A place
+    /// narrower than this draws no such message (a DM screen tile gives its lines to the page).
+    pub fn one_line_least(window: &Window, actions: gpui::Pixels) -> gpui::Pixels {
+        let icon = [Tone::Info, Tone::Success, Tone::Warning, Tone::Error]
+            .into_iter()
+            .map(|tone| super::measure::icon_width(window, Type::Body, tone.parts().0))
+            .fold(gpui::px(0.0), gpui::Pixels::max);
+        MARK_WIDTH + (S - MARK_WIDTH + gpui::px(1.0)) + icon + XS + ONE_LINE_WORDS + L + actions
     }
 
     /// The words are a shorter form of `whole` (a fitted notice): `whole` is their name and

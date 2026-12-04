@@ -11,7 +11,8 @@
 //!   The footer never takes the body's last row: it takes at most the room less one of the
 //!   body's rows (a `Read` row, or one of [`rows`] at its height; `Pane::footer_room`). In a short
 //!   tile ([`Room::short`]) the footer is its first line only, cut with `…` and whole in its
-//!   hover and name (`kit::messages::one_line`); with no room for that line, there is none.
+//!   hover and name, its Undo short and whole (`kit::messages::one_line`); with no room for
+//!   that line, or no width for its Undo whole, there is none and its lines go to the page.
 //! - **View state.** A kind keeps only view state in its tile's state (`tiles::Kept`): what lives
 //!   while the tile lives (a scroll place, a caret), caches keyed by revisions, and values that
 //!   name something in the tile's data, which are [`Stamped`] with what they were made from and
@@ -149,6 +150,8 @@ pub(super) struct Room {
     pub height: Pixels,
     /// The width the title line leaves for the kind's actions.
     pub actions: Pixels,
+    /// The least width of a one-line footer with its Undo whole (`kit::messages::one_line_least`).
+    footer_least: Pixels,
 }
 
 impl Room {
@@ -175,10 +178,12 @@ impl Room {
     }
 
     /// The footer the tile draws beside a body that keeps a row of `keep`: none when one whole
-    /// line has no room, its first line only in a short tile, else all its lines
+    /// line has no room, or the tile is too narrow for a line's Undo whole beside its least words
+    /// (`kit::messages::one_line_least`); its first line only in a short tile, else all its lines
     /// ([`FooterShape::split`] gives the rest to the page's footer).
     fn footer_shape(&self, keep: Pixels) -> FooterShape {
-        if self.footer_room(keep) < footer_line() {
+        // Too low for one line, or too narrow for its Undo whole beside its least words.
+        if self.footer_room(keep) < footer_line() || self.width < self.footer_least {
             FooterShape::None
         } else if self.short(keep) {
             FooterShape::FirstLine
@@ -602,6 +607,7 @@ pub(super) fn render(
         width,
         height: px(rect.height),
         actions: (width - title_width - S).max(px(0.0)),
+        footer_least: kit::messages::one_line_least(window),
     };
     // In Arrange the kind's view is not built: the contract draws a stand-in, so nothing of the
     // kind can take a press, a key or the keyboard.
