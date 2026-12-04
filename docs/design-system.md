@@ -3995,6 +3995,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
   in it and goes back, Alt+Left is its Back, the rail's `Lookup` is Ctrl+K, and a link pressed in any tile
   opens there. The side panel does not open on that grid. On a grid without it, Lookup is the side panel, as
   on every page.
+- Its Back is the panel's: a quiet Read control with the back icon and the word `Back`, its key in its
+  hint, never the icon alone.
 - A tile has no Close, and Escape does not close it, so its help says only what Lookup finds (the panel's
   help adds `Press Escape to close.`).
 - Lookup keeps its search, its history and its entry across a change of grid and of page.

@@ -1659,6 +1659,25 @@ fn the_lookup_tile_is_the_windows_lookup() {
         let goblin = lookup_entry(&mut shell).expect("the best match opens in the tile");
         assert_eq!(lookup_place(&mut shell), Place::Tile);
         shell.capture(&format!("screen-lookup__02-entry-focused__{suffix}"));
+        // A second entry: the title line holds Back, with its word, and Back goes back.
+        let other = shell.read(|root| {
+            let index = root.app.lookup.index().unwrap();
+            index
+                .items
+                .iter()
+                .find(|item| item.entry.kind == "creature" && item.entry.name != goblin)
+                .map(|item| item.entry.id)
+                .unwrap()
+        });
+        shell.update(|root, _, _| root.app.lookup.open_id(other));
+        shell.settle();
+        shell.capture(&format!("screen-lookup__02-back__{suffix}"));
+        shell.click("id:lookup-tile-back");
+        assert_eq!(
+            lookup_entry(&mut shell).as_deref(),
+            Some(goblin.as_str()),
+            "the tile's Back goes back to the first entry"
+        );
         // Ctrl+T shows Trackers in the tile, one state at each size; Ctrl+K above it reaches
         // the search field, and typed words leave Trackers.
         shell.press("ctrl-t");
@@ -5956,9 +5975,9 @@ fn rows_follow_their_items_in_a_tile() {
     write_screen(&mut shell, FOOTER_SCREEN);
     let renamed = FOOTER_SCREEN.replace("\"Table\"", "\"Night\"");
     shell.update(move |root, _, cx| {
-        super::tiles::test_rows::did("short", "Wolf");
-        super::tiles::test_rows::did("tiny", "Bell");
-        super::tiles::test_rows::did("tall", TALL);
+        super::tiles::test_rows::did(root, "short", "Wolf");
+        super::tiles::test_rows::did(root, "tiny", "Bell");
+        super::tiles::test_rows::did(root, "tall", TALL);
         let grid = root.app.screen.screen().unwrap().grids()[0].id.clone();
         root.app.screen.test_tile_act(
             crate::screen::Footer::Tile {

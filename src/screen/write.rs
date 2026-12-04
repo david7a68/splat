@@ -105,7 +105,23 @@ pub(super) enum Said {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileRefusal {
     key: super::TileKey,
-    words: String,
+    words: FreeWords,
+}
+
+/// The words of a tile's refused act whose owner has no typed cause for it yet (a plan's
+/// blocked reason, the run's refusal of an add): its owner's words, said as they are. Only
+/// [`FreeWords::of`] makes one, at the place the words come from, so each such source is one
+/// call that `design::results::STAGED` counts: a new source fails that count, and the count
+/// shrinks as a source gets a typed `Refusal`. A plain string never reaches
+/// [`DmScreen::refused`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FreeWords(String);
+
+impl FreeWords {
+    /// The words of one source that has no typed cause yet.
+    pub fn of(words: impl Into<String>) -> Self {
+        Self(words.into())
+    }
 }
 
 /// A refusal's words, as a fault of the act.
@@ -314,10 +330,10 @@ impl DmScreen {
 
     /// The owner's refusal of the act pressed in tile `key`, in its words: said in that tile's
     /// footer, and in no other, until it ends (`end_refusal`).
-    pub fn refused(&mut self, key: &super::TileKey, words: impl Into<String>) {
+    pub fn refused(&mut self, key: &super::TileKey, words: FreeWords) {
         self.refusal = Some(TileRefusal {
             key: key.clone(),
-            words: words.into(),
+            words,
         });
     }
 
@@ -436,7 +452,7 @@ impl DmScreen {
             && refusal.key.tile() == tile
             && drawn(grid, tile)
         {
-            messages.outcome(FaultMessage::new(&RefusalFault(&refusal.words)));
+            messages.outcome(FaultMessage::new(&RefusalFault(&refusal.words.0)));
         }
     }
 }

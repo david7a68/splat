@@ -318,13 +318,24 @@ impl RowParts {
 
 /// A tile's rows as its kind declares them, the only thing [`rows`] takes: each row's identity,
 /// made distinct here, and its parts. A kind makes it once for each change of what it shows (in
-/// its `Kept`), so an unchanged list is the same list and a frame does no work for it.
+/// its `Kept`), so an unchanged list is the same list and a frame does no work for it. Each new
+/// list has a new revision, and a clone keeps it: [`RowFocus::follow`] compares revisions.
 #[derive(Clone)]
-pub(crate) struct RowList {
-    ids: std::sync::Arc<[RowId]>,
-    parts: std::sync::Arc<[RowParts]>,
+pub(crate) struct RowList(std::sync::Arc<crate::design::memo::Revised<RowData>>);
+
+/// What a [`RowList`] holds.
+pub(crate) struct RowData {
+    ids: Vec<RowId>,
+    parts: Vec<RowParts>,
     /// Whether any row has a second act (a narrow tile's rows then all keep its line).
     any_aside: bool,
+}
+
+impl std::ops::Deref for RowList {
+    type Target = RowData;
+    fn deref(&self) -> &RowData {
+        &self.0
+    }
 }
 
 impl RowList {
@@ -354,11 +365,13 @@ impl RowList {
                 }
             })
             .collect();
-        Self {
-            any_aside: items.iter().any(|(_, parts)| parts.aside),
-            parts: items.iter().map(|(_, parts)| *parts).collect(),
-            ids: ids.into(),
-        }
+        Self(std::sync::Arc::new(crate::design::memo::Revised::new(
+            RowData {
+                any_aside: items.iter().any(|(_, parts)| parts.aside),
+                parts: items.iter().map(|(_, parts)| *parts).collect(),
+                ids,
+            },
+        )))
     }
 
     #[allow(
@@ -594,12 +607,11 @@ impl RowFocus {
     /// Only a new list does work (the kind keeps it while it does not change).
     fn follow(&mut self, list: &RowList, window: &Window, cx: &mut Context<SplatRoot>) -> Follow {
         if let Some(now) = &self.list
-            && std::sync::Arc::ptr_eq(&now.ids, &list.ids)
-            && std::sync::Arc::ptr_eq(&now.parts, &list.parts)
+            && now.0.revision() == list.0.revision()
         {
             return Follow::Stays;
         }
-        let old: &[RowId] = self.list.as_ref().map_or(&[], |now| &now.ids);
+        let old: &[RowId] = self.list.as_ref().map_or(&[], |now| now.ids.as_slice());
         let held = self
             .handles
             .iter()
@@ -1234,7 +1246,7 @@ pub(super) fn reveal_row(root: &mut SplatRoot, key: &TileKey, at: usize, cx: &mu
 /// link). Every control's press is its own from mouse down (`own_press`).
 #[allow(
     clippy::too_many_arguments,
-    reason = "one row's parts, from `rows` alone"
+    reason = "the parts of one row, from `rows` alone"
 )]
 fn row_element(
     item: &str,
