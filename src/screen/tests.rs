@@ -983,6 +983,14 @@ fn pins_keep_their_order_and_the_tab_shown() {
         .unwrap();
         fs::write(folder.path().join(format!("{name}.md")), text).unwrap();
     }
+    // A campaign note's copy with the same id whose key one side changed: the key is one
+    // file's, the id two.
+    let lynx = note("Lynx", "creature", None);
+    for (file, key) in [("Lynx", "test:lynx"), ("Lynx (conflict)", "test:lynx-copy")] {
+        let text = splat::content::formats::patch_model(&lynx, &[("splat_key", Some(key.into()))])
+            .unwrap();
+        fs::write(campaign_folder.path().join(format!("{file}.md")), text).unwrap();
+    }
     let owl = note("Owl", "creature", None);
     fs::write(campaign_folder.path().join("Owl.md"), &owl).unwrap();
     fs::write(
@@ -1056,6 +1064,14 @@ fn pins_keep_their_order_and_the_tab_shown() {
         crate::screen::resolve_at(&index, at("Owl")),
         Resolved::Many(_)
     ));
+    assert!(
+        matches!(
+            reference("test:lynx").resolve(&index),
+            Resolved::Many(files) if files.len() == 2
+        ),
+        "a key one file has, on an id two files have: {:?}",
+        reference("test:lynx").resolve(&index)
+    );
 }
 
 /// A DM screen following a campaign root of its own.
