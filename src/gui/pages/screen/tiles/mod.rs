@@ -132,7 +132,7 @@ pub(super) fn footer<'f>(
         }
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
-            test_rows::footer(&key.tile().0, frame, lines);
+            test_rows::footer(root, &key.tile().0, frame, lines);
         }
         // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
         Kind::QuickActions(_)
@@ -204,7 +204,7 @@ pub(super) fn press(
         }
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
-            test_rows::footer_press(press);
+            test_rows::footer_press(root, press);
         }
         // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
         Kind::Party

@@ -5488,9 +5488,9 @@ fn rows_follow_their_items_in_a_tile() {
     write_screen(&mut shell, FOOTER_SCREEN);
     let renamed = FOOTER_SCREEN.replace("\"Table\"", "\"Night\"");
     shell.update(move |root, _, cx| {
-        super::tiles::test_rows::did("short", "Wolf");
-        super::tiles::test_rows::did("tiny", "Bell");
-        super::tiles::test_rows::did("tall", TALL);
+        super::tiles::test_rows::did(root, "short", "Wolf");
+        super::tiles::test_rows::did(root, "tiny", "Bell");
+        super::tiles::test_rows::did(root, "tall", TALL);
         let grid = root.app.screen.screen().unwrap().grids()[0].id.clone();
         root.app.screen.test_tile_act(
             crate::screen::Footer::Tile {
