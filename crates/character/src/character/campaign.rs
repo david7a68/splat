@@ -175,17 +175,18 @@ impl EntitySnapshot {
         }
     }
     fn path_record(&self, campaign: &Path) -> PathBuf {
-        self.path_record_file(campaign, &self.definition.splat_id.to_string())
-            .path()
+        self.path_record_file(campaign).path()
     }
 
     /// The sheet's hidden path record: a file Splat owns (`Owned::PathRecord`).
     fn path_record_file<'a>(
         &self,
         campaign: &'a Path,
-        sheet: &'a str,
     ) -> splat_campaign::file_batch::owned::Owned<'a> {
-        splat_campaign::file_batch::owned::Owned::PathRecord { campaign, sheet }
+        splat_campaign::file_batch::owned::Owned::PathRecord {
+            campaign,
+            sheet: self.definition.splat_id,
+        }
     }
     /// Saves this copy over local edits, with the same checks and order as any save. The bytes
     /// it replaces go to an archive, and readable personal notes carry over. Returns the
@@ -454,8 +455,7 @@ impl EntitySnapshot {
             .strip_prefix(campaign)
             .map_err(|e| e.to_string())?
             .to_string_lossy();
-        let sheet = self.definition.splat_id.to_string();
-        disk::owned(self.path_record_file(campaign, &sheet), relative.as_bytes())
+        disk::owned(self.path_record_file(campaign), relative.as_bytes())
             .map_err(|e| e.to_string())?;
         // A save after an Apply's commit pays what this sheet owes its moves. A failure here
         // does not fail the save: the record stays, and the next save pays.

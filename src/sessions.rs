@@ -71,10 +71,6 @@ pub(crate) fn open_folder_typed(campaign: &Campaign) -> Result<PathBuf, page::Fo
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     write_folder(campaign, name)
 }
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the index note of the session folder, not a world note"
-)]
 fn write_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
     fs::create_dir_all(&path).map_err(|error| not_created(&error))?;
@@ -85,6 +81,10 @@ fn write_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
         &document.text,
         &[(FOLDER_FIELD, Some(Value::Mapping(map)))],
     )?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the index note of the session folder, not a world note"
+    )]
     write_note(
         &campaign.path,
         &document.path,
@@ -920,6 +920,18 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     })
 }
 
+/// Puts a deleted template back at its own `path` with the exact words it had (an Undo). It
+/// never replaces a file: one there now keeps its words, and the Undo says why.
+pub fn restore_template(path: &Path, name: &str, body: &str) -> Result<(), String> {
+    match write_new_io(path, body) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(format!("A template named “{name}” already exists."))
+        }
+        Err(error) => Err(not_created(&error)),
+    }
+}
+
 /// A recording's file name as the DM reads it, with the time written as a time.
 pub fn recording_title(path: &Path) -> String {
     let stem = path
@@ -1107,17 +1119,23 @@ impl RecordingShown {
 /// Removes what the DM confirmed deleting (`RecordingShown`), and the recording's state file.
 /// A file that changed on disk since the ask, or that came since, stays: `Ok` names each such
 /// file. `Err`: the system refused a removal, in plain words; the rest stays.
-pub fn delete_recording(shown: &RecordingShown) -> Result<Vec<String>, String> {
+pub fn delete_recording(shown: &RecordingShown) -> Result<RecordingDeleted, String> {
     use file_batch::{Refusal, Written};
-    let mut kept = Vec::new();
-    let mut keep = |path: &Path| {
+    let name = |path: &Path| {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut result = RecordingDeleted::default();
+    let keep = |path: &Path, result: &mut RecordingDeleted| {
         if path.exists() {
-            kept.push(
-                path.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+            if path == shown.path {
+                result.kept.insert(0, name(path));
+                result.audio_kept = true;
+            } else {
+                result.kept.push(name(path));
+            }
         }
     };
     let recording = (shown.path.clone(), None);
@@ -1137,14 +1155,14 @@ pub fn delete_recording(shown: &RecordingShown) -> Result<Vec<String>, String> {
             }
             // Nothing was there at the ask: a file there now is not what the DM chose.
             (None, _) => {
-                keep(path);
+                keep(path, &mut result);
                 continue;
             }
         };
         match removed {
-            Written::Done(()) | Written::Unsynced((), _) => {}
+            Written::Done(()) | Written::Unsynced((), _) => result.deleted += 1,
             // Changed since the ask, or gone: a file still there keeps its words.
-            Written::Refused(Refusal::Changed | Refusal::Exists) => keep(path),
+            Written::Refused(Refusal::Changed | Refusal::Exists) => keep(path, &mut result),
             Written::Refused(Refusal::Io(error) | Refusal::Unreadable(error)) => {
                 return Err(not_deleted(path, &error));
             }
@@ -1161,7 +1179,51 @@ pub fn delete_recording(shown: &RecordingShown) -> Result<Vec<String>, String> {
         return Err(not_deleted(&state.path(), &error));
     }
     file_batch::owned::remove(state).map_err(|error| not_deleted(&state.path(), &error))?;
-    Ok(kept)
+    Ok(result)
+}
+
+/// What a recording's delete did: the names of the files it kept (the audio first), and how
+/// many it deleted.
+#[derive(Debug, Default, PartialEq)]
+pub struct RecordingDeleted {
+    /// Files that changed on disk after the DM chose Delete, or came after it: they stay.
+    pub kept: Vec<String>,
+    /// The audio is among `kept`, first.
+    pub audio_kept: bool,
+    pub deleted: usize,
+}
+
+impl RecordingDeleted {
+    /// The result in words: what was kept, the kept audio first, then what was deleted.
+    pub fn words(&self) -> String {
+        let them = |names: &[String]| if names.len() == 1 { "it" } else { "them" };
+        match (self.audio_kept, self.kept.split_first()) {
+            (_, None) => "Recording deleted.".to_owned(),
+            (true, Some((audio, others))) => {
+                let mut words = format!(
+                    "Splat kept the recording {audio}: it changed on disk after you chose Delete."
+                );
+                if !others.is_empty() {
+                    words.push_str(&format!(
+                        " {} changed on disk too, so Splat kept {}.",
+                        others.join(", "),
+                        them(others)
+                    ));
+                }
+                words.push_str(match self.deleted {
+                    0 => " Nothing was deleted.",
+                    1 => " One file made from it was deleted.",
+                    _ => " The files made from it were deleted.",
+                });
+                words
+            }
+            (false, Some(_)) => format!(
+                "Recording deleted. {} changed on disk after you chose Delete, so Splat kept {}.",
+                self.kept.join(", "),
+                them(&self.kept)
+            ),
+        }
+    }
 }
 
 /// The heading a note's events and summaries belong under, if the note has it.
@@ -3494,7 +3556,7 @@ mod tests {
         fs::write(folder.join("evening.summary.md"), "Synced summary").unwrap();
         fs::write(folder.join("evening.review.md"), "A review").unwrap();
         assert_eq!(
-            delete_recording(&shown).unwrap(),
+            delete_recording(&shown).unwrap().kept,
             ["evening.summary.md", "evening.review.md"]
         );
         assert!(!folder.join("evening.transcript.md").exists());
@@ -5093,13 +5155,21 @@ mod tests {
         let other = folder.join("from another computer.wav");
         fs::write(&other, &wav).unwrap();
         fs::rename(&other, &list[0].path).unwrap();
-        assert_eq!(delete_recording(&shown).unwrap(), ["2026-11-01 21-00.wav"]);
+        let deleted = delete_recording(&shown).unwrap();
+        assert_eq!(deleted.kept, ["2026-11-01 21-00.wav"]);
+        assert_eq!(
+            deleted.words(),
+            "Splat kept the recording 2026-11-01 21-00.wav: it changed on disk after you chose Delete. One file made from it was deleted.",
+            "a kept recording comes first, and the words do not say it was deleted"
+        );
         assert!(list[0].path.exists());
         assert!(!folder.join("2026-11-01 21-00.transcript.md").exists());
         assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
         assert_eq!(
-            delete_recording(&RecordingShown::of(&list[0].path)).unwrap(),
-            Vec::<String>::new()
+            delete_recording(&RecordingShown::of(&list[0].path))
+                .unwrap()
+                .words(),
+            "Recording deleted."
         );
         assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
         assert_eq!(list_recordings(dir.path(), session).len(), 1);

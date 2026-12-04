@@ -1,13 +1,14 @@
 //! The one way Splat replaces or removes a file it read: [`write`] for one file, [`remove_seen`]
-//! for a file a list showed, [`remove_identified`] for a large file Splat looked at but did not
-//! read, [`apply`] for several. Every caller gives what it read (the bytes, the [`Print`] of the
-//! bytes a row was drawn from, or a large file's [`Identity`]; `None`: no file), and only this
-//! module checks it, at the one moment that counts.
+//! and [`replace_seen`] for a file a list or a dialog showed, [`remove_identified`] for a large
+//! file Splat looked at but did not read, [`apply`] for several. Every caller gives what it read
+//! (the bytes, the [`Print`] of the bytes a row or a dialog was drawn from, or a large file's
+//! [`Identity`]; `None`: no file), and only this module checks it, at the one moment that counts.
 //!
 //! **Every other change to a file in a campaign folder is here too.** A new file that never
 //! replaces one ([`create`]), a move or a second name that never replaces one ([`move_new`],
-//! [`link_new`]), a patch in place bound to the file it measured ([`patch_measured`]), and the
-//! short list of files that hold no words of a person ([`owned`]). Clippy bans the raw calls
+//! [`link_new`]), a WAV header's lengths written in place through the handle that measured the
+//! file ([`wav`]), and the short list of files that hold no words of a person ([`owned`]). Clippy
+//! bans the raw calls
 //! (`std::fs::write`, `remove_file`, `rename`, `tempfile`'s `persist` and their like) everywhere
 //! else (`clippy.toml`); a function that writes outside a campaign folder (the config and cache
 //! folders, a test's fixtures) allows the ban with its reason.
@@ -41,6 +42,7 @@
 //! there. That decision is made in one place, `swap::take`.
 use sha2::{Digest, Sha256};
 pub mod owned;
+pub mod wav;
 use std::{
     fs,
     io::{self, Write},
@@ -269,6 +271,18 @@ pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
     }
 }
 
+/// Puts `after` at `path` (`None`: removes the file) only while the file holds the words `seen`
+/// was made from (what a dialog showed the DM before the DM agreed to replace it). It never reads
+/// the file to make its own baseline.
+pub fn replace_seen(path: &Path, seen: &Print, after: Option<&[u8]>) -> Written {
+    match write_seen(path, Some(Seen::Print(seen)), after) {
+        Written::Done(_) => Written::Done(()),
+        Written::Unsynced(_, error) => Written::Unsynced((), error),
+        Written::Refused(refusal) => Written::Refused(refusal),
+        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
+    }
+}
+
 /// Removes the large file at `path` (a recording) only while it is the file Splat looked at
 /// (`seen`, taken when the DM was shown it): the same file, length and time. It reads none of the
 /// file's bytes. A file that a sync put there since stays, and the remove is refused.
@@ -331,50 +345,6 @@ pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 )]
 pub fn link_new(from: &Path, to: &Path) -> io::Result<()> {
     fs::hard_link(from, to)
-}
-
-/// Patches bytes inside the file at `path` in place, bound to the file it measured. `measure`
-/// reads the file through the one handle this opens (to read and write) and gives the patches for
-/// that file: each an offset and its bytes. They are written through the same handle, and only
-/// while the file still has the length it had when measured. A file that a sync puts at the path
-/// after the open is another file: the handle still holds the measured one, so the patches never
-/// reach it. Only for a file Splat itself made whose bytes at fixed places are Splat's own record
-/// of the rest (a recording's WAV header: its lengths), never for a note.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a patch in place through the handle that measured the file"
-)]
-pub fn patch_measured<T>(
-    path: &Path,
-    measure: impl FnOnce(&mut fs::File) -> Result<(T, Vec<(u64, Vec<u8>)>), String>,
-) -> Result<T, String> {
-    use std::io::{Seek, SeekFrom};
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    let len = |file: &fs::File| file.metadata().map(|meta| meta.len());
-    let measured = len(&file).map_err(|e| e.to_string())?;
-    let (value, patches) = measure(&mut file)?;
-    #[cfg(test)]
-    tests::at(tests::Moment::BeforeMove, path);
-    if patches.is_empty() {
-        return Ok(value);
-    }
-    if len(&file).map_err(|e| e.to_string())? != measured {
-        return Err(format!(
-            "{} changed while Splat measured it. Nothing was written.",
-            path.display()
-        ));
-    }
-    for (at, bytes) in patches {
-        file.seek(SeekFrom::Start(at))
-            .and_then(|_| file.write_all(&bytes))
-            .map_err(|e| e.to_string())?;
-    }
-    file.sync_all().map_err(|e| e.to_string())?;
-    Ok(value)
 }
 
 fn write_seen(
@@ -1086,9 +1056,14 @@ mod tests {
         done(remove_identified(&audio, &seen));
         assert!(names(dir.path()).is_empty());
 
-        // A patch measured on one file never reaches a file a sync installs before the write.
+        // Lengths measured on one file never reach a file a sync installs before the write.
+        const LENGTHS: wav::Lengths = wav::Lengths {
+            riff: u32::from_le_bytes(*b"AAAA"),
+            data_at: 16,
+            data: u32::from_le_bytes(*b"BBBB"),
+        };
         let wav = dir.path().join("crash.wav");
-        fs::write(&wav, "RIFF0000rest").unwrap();
+        fs::write(&wav, "RIFF0000WAVEdata0000").unwrap();
         let patched = with_hook(
             |moment, path| {
                 if moment == Moment::BeforeMove {
@@ -1096,19 +1071,28 @@ mod tests {
                 }
             },
             || {
-                patch_measured(&wav, |file| {
+                wav::repair_lengths(&wav, |file| {
                     let mut held = String::new();
                     io::Read::read_to_string(file, &mut held).map_err(|e| e.to_string())?;
-                    Ok((held, vec![(4, b"1234".to_vec())]))
+                    Ok((held, Some(LENGTHS)))
                 })
             },
         );
-        assert_eq!(patched.as_deref(), Ok("RIFF0000rest"));
+        assert_eq!(patched.as_deref(), Ok("RIFF0000WAVEdata0000"));
         assert_eq!(fs::read_to_string(&wav).unwrap(), "synced bytes");
-        // Without a sync, the patch lands in the file it measured.
-        let patched = patch_measured(&wav, |_| Ok(((), vec![(0, b"S".to_vec())])));
+        // Without a sync, the lengths land at their places in the file it measured.
+        fs::write(&wav, "RIFF0000WAVEdata0000").unwrap();
+        let patched = wav::repair_lengths(&wav, |_| Ok(((), Some(LENGTHS))));
         assert_eq!(patched, Ok(()));
-        assert_eq!(fs::read_to_string(&wav).unwrap(), "Synced bytes");
+        assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFFAAAAWAVEdataBBBB");
+        // A length outside the file is refused, and nothing is written.
+        fs::write(&wav, "RIFF0000WAVE").unwrap();
+        let outside = wav::Lengths {
+            data_at: 12,
+            ..LENGTHS
+        };
+        assert!(wav::repair_lengths(&wav, |_| Ok(((), Some(outside)))).is_err());
+        assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFF0000WAVE");
     }
 
     /// A second outside change that lands after the swap, before the displaced file goes back:

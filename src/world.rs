@@ -1183,10 +1183,6 @@ fn create_with_details(
 }
 
 /// The new entry's identity and its path in the campaign.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the first file of a new world note: no text draft can hold it yet"
-)]
 fn create_at(
     campaign: &Campaign,
     name: &str,
@@ -1219,6 +1215,10 @@ fn create_at(
     if kind.is_empty() {
         batch::create(&path, text.as_bytes()).map_err(&failed)?;
     } else {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the first file of a new world note: no text draft can hold it yet"
+        )]
         write_note(&campaign.path, &relative, None, &text)?;
     }
     drop(failed);

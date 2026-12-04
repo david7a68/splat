@@ -708,7 +708,8 @@ pub struct Sessions {
     new_template: Option<String>,
     template_error: Option<String>,
     /// A deleted template's words, for its `Undo delete`.
-    deleted_templates: design::Results<kept::Page, kept::DeletedTemplate>,
+    /// Each deleted template's result and Undo, by its file.
+    deleted_templates: design::Results<kept::Template, kept::DeletedTemplate>,
     /// The words a draft's warning dropped, as their result (`Undo reload`, `Undo discard`).
     dropped: design::Results<kept::DraftFile, kept::Dropped>,
     recordings: Vec<Recording>,
@@ -743,7 +744,9 @@ pub struct Sessions {
     reading: Option<Reading>,
     /// The recording the delete dialog asks about, with its files as they were at the ask.
     confirm_delete: Option<crate::sessions::RecordingShown>,
-    confirm_again: Option<PathBuf>,
+    /// The recording the Process again dialog asks about, with its results as the dialog showed
+    /// them: the only source of what a job may replace.
+    confirm_again: Option<processing::Replace>,
     pub notes_open: bool,
     focus_notes: bool,
     /// Back to the note, with its caret where it was.
@@ -3296,12 +3299,15 @@ impl Sessions {
         recording: &Path,
         settings: &ProcessingSettings,
         book: &Book,
+        replace: Option<processing::Replace>,
     ) {
         if let Some(session) = self.selected {
-            self.process_recording(ctx, recording, settings, book, session);
+            self.process_recording(ctx, recording, settings, book, session, replace);
         }
     }
 
+    /// Starts processing `recording`. `replace`: the results the DM agreed to replace in the
+    /// Process again dialog; without it the job makes only the results that are not there.
     fn process_recording(
         &mut self,
         ctx: &StateContext,
@@ -3309,6 +3315,7 @@ impl Sessions {
         settings: &ProcessingSettings,
         book: &Book,
         session: Uuid,
+        replace: Option<processing::Replace>,
     ) {
         if !recording.exists() {
             self.say(
@@ -3369,6 +3376,7 @@ impl Sessions {
                 speech_key,
                 llm_key,
                 codex_program: "codex".into(),
+                replace,
             },
             |request| {
                 // A key goes only to the service it was saved for.
@@ -3480,7 +3488,7 @@ impl Sessions {
             );
         }
         if template {
-            if let Some(shown) = self.deleted_templates.get(&self.page()) {
+            for shown in self.deleted_templates.newest_first(&self.page().root) {
                 messages.kept(shown.outcome(frame, |deleted| {
                     Said::new(crate::sentence!("Deleted “{}”.", deleted.name))
                         .undo(
@@ -4514,7 +4522,7 @@ impl Sessions {
     /// The template list's footer, with the list alone on screen: the delete result.
     fn list_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
         let mut messages = Messages::new();
-        if let Some(shown) = self.deleted_templates.get(&self.page()) {
+        for shown in self.deleted_templates.newest_first(&self.page().root) {
             messages.kept(shown.outcome(frame, |deleted| {
                 Said::new(crate::sentence!("Deleted “{}”.", deleted.name))
                     .undo(
@@ -4527,15 +4535,13 @@ impl Sessions {
         messages
     }
 
-    /// `Undo delete`: the deleted template's file comes back with the words it had.
+    /// `Undo delete`: the deleted template's file comes back at its own path with the exact
+    /// words it had. A file there now keeps its words, and the Undo says why.
     fn undo_delete_template(&mut self, ticket: design::results::Ticket) {
-        let Some(folder) = self.folder.clone() else {
-            return;
-        };
         // It leaves the store only when the file is written again; else it stays, with its
         // Undo, beside the reason.
         match self.deleted_templates.undo_by(ticket, |deleted| {
-            create_template(&folder, &deleted.name, &deleted.body)
+            super::restore_template(&deleted.template.path, &deleted.name, &deleted.body)
         }) {
             Ok((deleted, _)) => {
                 self.refresh();
@@ -4616,8 +4622,9 @@ impl Sessions {
             Written::Done(()) | Written::Unsynced((), _) => {
                 self.template_draft = None;
                 self.deleted_templates.record(kept::DeletedTemplate {
-                    page: kept::Page {
-                        root: self.folder.clone().unwrap_or_default(),
+                    template: kept::Template {
+                        root: self.page().root,
+                        path,
                     },
                     name,
                     body: read,

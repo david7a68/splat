@@ -647,22 +647,21 @@ pub struct Part {
 }
 
 /// Write the true lengths into a header that a recorder left wrong. The lengths are measured
-/// and written through one handle (`file_batch::patch_measured`), so they reach only the file
-/// they were measured from: a recording that a sync puts at the path meanwhile keeps its bytes.
+/// and written through one handle (`file_batch::wav`), so they reach only the file they were
+/// measured from: a recording that a sync puts at the path meanwhile keeps its bytes.
 fn repair_header(path: &Path) -> Result<(), String> {
-    splat_campaign::file_batch::patch_measured(path, |file| {
+    splat_campaign::file_batch::wav::repair_lengths(path, |file| {
         let layout = Layout::of(file)?;
-        if !layout.header_wrong {
-            return Ok(((), Vec::new()));
-        }
-        let data = u32::try_from(layout.data_length).unwrap_or(u32::MAX);
-        let riff = u32::try_from(layout.data_start - 8 + layout.data_length).unwrap_or(u32::MAX);
         Ok((
             (),
-            vec![
-                (4, riff.to_le_bytes().to_vec()),
-                (layout.data_length_offset, data.to_le_bytes().to_vec()),
-            ],
+            layout
+                .header_wrong
+                .then(|| splat_campaign::file_batch::wav::Lengths {
+                    riff: u32::try_from(layout.data_start - 8 + layout.data_length)
+                        .unwrap_or(u32::MAX),
+                    data_at: layout.data_length_offset,
+                    data: u32::try_from(layout.data_length).unwrap_or(u32::MAX),
+                }),
         ))
     })
 }
@@ -680,15 +679,30 @@ pub struct Empty {
 }
 
 impl Empty {
-    /// The file at `path`, when it is small and holds no audio. A missing file is not one.
+    /// The file at `path`, when it holds no audio: no byte at all, or a WAV header that parses and
+    /// a data part with no whole frame. A file that does not parse, or is larger, is not empty and
+    /// stays. One open, and one read of at most `EMPTY_AT_MOST` bytes and one more (so a larger
+    /// file is known without reading it all). A missing file is not one.
     pub fn check(path: &Path) -> Option<Self> {
-        if fs::metadata(path).ok()?.len() > EMPTY_AT_MOST {
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .ok()?
+            .take(EMPTY_AT_MOST + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > EMPTY_AT_MOST {
             return None;
         }
-        let bytes = fs::read(path).ok()?;
-        let audio = bytes.len() as u64 > EMPTY_AT_MOST
-            || Layout::of(&mut io::Cursor::new(&bytes)).is_ok_and(|layout| layout.data_length > 0);
-        (!audio).then(|| Self {
+        // A recorder stopped before its first byte leaves a file with nothing in it.
+        if bytes.is_empty() {
+            return Some(Self {
+                path: path.to_owned(),
+                bytes,
+            });
+        }
+        let layout = Layout::of(&mut io::Cursor::new(&bytes)).ok()?;
+        let frame = u64::from(layout.channels) * u64::from(layout.bits).div_ceil(8);
+        (layout.data_length < frame.max(1)).then(|| Self {
             path: path.to_owned(),
             bytes,
         })
@@ -799,6 +813,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = write(dir.path(), "night.wav", &wav_bytes(&[]));
         assert!(Empty::check(&write(dir.path(), "full.wav", &wav_bytes(&[5; 100]))).is_none());
+        // Only a parse that shows no frame is empty: a short WAV the parser does not take (here
+        // not plain PCM) is not, and stays. A file with no byte at all is empty.
+        let mut float = wav_bytes(&[5; 10]);
+        float[20] = 3;
+        assert!(
+            Empty::check(&write(dir.path(), "float.wav", &float)).is_none(),
+            "a WAV that does not parse is not empty"
+        );
+        assert!(Empty::check(&write(dir.path(), "nothing.wav", &[])).is_some());
         let empty = Empty::check(&path).expect("a header with no audio");
         let synced = dir.path().join("synced.wav");
         fs::write(&synced, wav_bytes(&[7; 100])).unwrap();

@@ -1650,10 +1650,6 @@ impl CreatureEditor {
             content::formats::patch_model(&text, &changes)
         }
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "an encounter or group note, not a world note"
-    )]
     fn save(&mut self, root: &std::path::Path) -> Result<(), String> {
         self.recovery.check(
             root,
@@ -1663,6 +1659,10 @@ impl CreatureEditor {
         )?;
         let text = self.text()?;
         Entry::parse(&self.path, &text)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "an encounter or group note, not a world note"
+        )]
         write_note(root, &self.path, Some(&self.baseline), &text)?;
         let body = Entry::parse(&self.path, &text)?.body.trim().to_owned();
         let _ = self.fields.body.replace(body);

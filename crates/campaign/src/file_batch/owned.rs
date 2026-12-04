@@ -10,11 +10,10 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+use uuid::Uuid;
 
 /// The note-paths index of a session folder: session ids and the paths of their notes.
 pub const NOTE_PATHS: &str = ".splat-session-paths.json";
-/// The note that says which computer saves the campaign's D&D Beyond sheets.
-pub const SHEET_HOLDER: &str = "Characters/Sheet writer.md";
 /// The folder of the D&D Beyond sheets' notes, which holds their hidden path records.
 pub const SHEET_FOLDER: &str = "Characters/D&D Beyond";
 
@@ -30,11 +29,7 @@ pub enum Owned<'a> {
     RecordingState { recording: &'a Path },
     /// `Characters/D&D Beyond/.splat-path-<sheet>`: a hidden file with the path of a sheet's note,
     /// no words. The next save of the sheet writes it again.
-    PathRecord { campaign: &'a Path, sheet: &'a str },
-    /// `Characters/Sheet writer.md`: which computer saves the sheets, and until when. Its text
-    /// says "Do not edit this note"; Splat renews it every few minutes while it runs, and the
-    /// computer that holds the turn writes it again.
-    SheetHolder { campaign: &'a Path },
+    PathRecord { campaign: &'a Path, sheet: Uuid },
 }
 
 impl Owned<'_> {
@@ -46,7 +41,6 @@ impl Owned<'_> {
             Self::PathRecord { campaign, sheet } => campaign
                 .join(SHEET_FOLDER)
                 .join(format!(".splat-path-{sheet}")),
-            Self::SheetHolder { campaign } => campaign.join(SHEET_HOLDER),
         }
     }
 }
@@ -105,18 +99,15 @@ mod tests {
         assert_eq!(
             Owned::PathRecord {
                 campaign,
-                sheet: "7"
+                sheet: Uuid::from_u128(7)
             }
             .path(),
-            Path::new("/c/Characters/D&D Beyond/.splat-path-7")
-        );
-        assert_eq!(
-            Owned::SheetHolder { campaign }.path(),
-            Path::new("/c/Characters/Sheet writer.md")
+            Path::new("/c/Characters/D&D Beyond/.splat-path-00000000-0000-0000-0000-000000000007")
         );
         let dir = tempfile::tempdir().unwrap();
-        let file = Owned::SheetHolder {
+        let file = Owned::PathRecord {
             campaign: dir.path(),
+            sheet: Uuid::from_u128(7),
         };
         write(file, b"one").unwrap();
         write(file, b"two").unwrap();

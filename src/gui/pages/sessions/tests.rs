@@ -786,13 +786,24 @@ fn session_recording_states() {
     shell.click("Keep the recording");
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_none()));
     assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    // Process again replaces only what its dialog showed: a summary that a sync changes while
+    // the dialog is open stays.
+    shell.click(&menu);
+    shell.click("Process again…");
+    let summary = std::path::Path::new(&path).with_extension("summary.md");
+    std::fs::write(&summary, "The synced summary.").expect("the synced summary");
+    shell.click("Replace the results");
+    assert_eq!(
+        std::fs::read_to_string(&summary).ok().as_deref(),
+        Some("The synced summary."),
+        "a sync while the Process again dialog is open stays"
+    );
     // Delete removes the files as the dialog saw them: a summary that a sync changes after the
     // DM chose Delete stays, and the result names it.
     shell.click(&menu);
     shell.click("Delete…");
-    let summary = std::path::Path::new(&path).with_extension("summary.md");
     assert!(summary.exists(), "the recording has a summary");
-    std::fs::write(&summary, "The synced summary.").expect("the synced summary");
+    std::fs::write(&summary, "The summary synced again.").expect("the synced summary");
     shell.click("Delete recording");
     let name = summary.file_name().unwrap().to_string_lossy();
     let kept = format!(
@@ -805,7 +816,7 @@ fn session_recording_states() {
     );
     assert_eq!(
         std::fs::read_to_string(&summary).ok().as_deref(),
-        Some("The synced summary."),
+        Some("The summary synced again."),
         "the synced summary stays"
     );
     assert!(!std::path::Path::new(&path).exists(), "the audio is gone");
@@ -948,6 +959,15 @@ fn recording_banner_priority() {
         shell.click(&tab);
     };
     record(&mut shell);
+    let failed = shell
+        .update(|root, _, _| {
+            let app = &mut root.app;
+            app.sessions
+                .gv_recording_rows(&app.processing, &app.timeline)
+                .first()
+                .map(|row| row.path.clone())
+        })
+        .expect("the failed recording");
     shell.update(|root, _, cx| {
         root.app
             .sessions
@@ -976,6 +996,17 @@ fn recording_banner_priority() {
     capture(
         &mut shell,
         "recording-banner-priority__01-failed-elsewhere-with-unprocessed-row__1200x800",
+    );
+    // Continue processing makes only the results that are not there: a summary the DM wrote
+    // while the banner waited stays byte for byte.
+    let summary = failed.with_extension("summary.md");
+    let own = "---\nsummary_model: \"test\"\n---\n\nThe DM’s own recap.\r\n";
+    std::fs::write(&summary, own).expect("the DM’s summary");
+    shell.click("Continue processing");
+    assert_eq!(
+        std::fs::read_to_string(&summary).ok().as_deref(),
+        Some(own),
+        "Continue processing keeps the DM’s summary byte for byte"
     );
 }
 
@@ -2036,6 +2067,35 @@ fn template_delete_and_undo() {
     std::fs::write(&path, "Another computer’s template.").expect("a new file");
     shell.click("Undo delete Downtime");
     assert_eq!(file(), "Another computer’s template.");
+
+    // A template whose name was made by hand (two spaces, which a new template's name folds)
+    // comes back at its own path with its own bytes. Its Undo is its own: an edit of another
+    // template keeps it.
+    let hand = path.with_file_name("Town  notes.md");
+    let words = "# Town  notes\r\n\nMarket stalls.\n";
+    std::fs::write(&hand, words).expect("a template made by hand");
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    shell.click("id:template-row-Town  notes");
+    shell.click("id:template-more-button");
+    shell.click("Delete");
+    assert!(!hand.exists());
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    shell.click("id:template-row-Downtime");
+    shell.click("Template text");
+    shell.press("ctrl-end");
+    shell.type_text(" Edited.");
+    assert!(
+        shell.bounds("Undo delete Town  notes").is_some(),
+        "an edit of another template keeps this template’s Undo"
+    );
+    shell.click("Undo delete Town  notes");
+    assert_eq!(
+        std::fs::read_to_string(&hand).ok().as_deref(),
+        Some(words),
+        "Undo puts the template back at its own path, byte for byte"
+    );
 }
 
 fn review_saved_body(shell: &mut Shell) -> String {

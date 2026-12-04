@@ -847,6 +847,149 @@ fn allow_rules(text: &str, last_line: usize) -> Vec<&'static str> {
     found
 }
 
+/// Raw file writes in shipped code, by their spelling, read by `syn` on lines up to `last_line`
+/// (`raw-write`): a write, rename, link or removal of a file, and an import that would hide one
+/// under a short name. Splat writes a campaign file only through `splat_campaign::file_batch`
+/// (`AGENTS.md`, Data integrity), so only its files and the writers outside every campaign folder
+/// have an allowance. The rule does not look at an `allow` of the Clippy bans: a raw write under
+/// a function's `allow` for another ban counts here all the same.
+fn raw_write_rules(text: &str, last_line: usize) -> Vec<&'static str> {
+    use syn::spanned::Spanned;
+    use syn::visit::Visit;
+
+    /// `std::fs`'s calls that change a file.
+    const FS: [&str; 6] = [
+        "write",
+        "rename",
+        "remove_file",
+        "remove_dir_all",
+        "copy",
+        "hard_link",
+    ];
+    /// The system calls (`libc`, `rustix`, `nix`) that change a file or open one to write.
+    const SYSTEM: [&str; 17] = [
+        "rename",
+        "renameat",
+        "renameat2",
+        "renameat_with",
+        "unlink",
+        "unlinkat",
+        "link",
+        "linkat",
+        "symlink",
+        "symlinkat",
+        "open",
+        "openat",
+        "creat",
+        "truncate",
+        "ftruncate",
+        "remove",
+        "copy_file_range",
+    ];
+    /// Names that mean a raw write wherever they stand, as a call of one word.
+    const ALONE: [&str; 9] = [
+        "renameat",
+        "renameat2",
+        "renameat_with",
+        "unlinkat",
+        "linkat",
+        "symlinkat",
+        "hard_link",
+        "remove_file",
+        "remove_dir_all",
+    ];
+    fn raw_path(names: &[String]) -> bool {
+        let has = |name: &str| names.iter().any(|n| n == name);
+        let last = names.last().map_or("", String::as_str);
+        let before = names.len().checked_sub(2).map(|at| names[at].as_str());
+        (before == Some("fs") && FS.contains(&last))
+            || (before == Some("File") && matches!(last, "create" | "create_new"))
+            || (before == Some("OpenOptions") && last == "new")
+            || ((has("libc") || has("rustix") || has("nix")) && SYSTEM.contains(&last))
+            || (names.len() == 1 && ALONE.contains(&last))
+    }
+    fn uses(tree: &syn::UseTree, path: &mut Vec<String>, found: &mut usize) {
+        match tree {
+            syn::UseTree::Path(step) => {
+                path.push(step.ident.to_string());
+                uses(&step.tree, path, found);
+                path.pop();
+            }
+            syn::UseTree::Name(name) => {
+                path.push(name.ident.to_string());
+                *found += usize::from(raw_path(path) || name.ident == "OpenOptions");
+                path.pop();
+            }
+            syn::UseTree::Rename(rename) => {
+                path.push(rename.ident.to_string());
+                *found += usize::from(raw_path(path) || rename.ident == "OpenOptions");
+                path.pop();
+            }
+            syn::UseTree::Glob(_) => {
+                let last = path.last().map_or("", String::as_str);
+                *found +=
+                    usize::from(last == "fs" || path.iter().any(|n| n == "libc" || n == "nix"));
+            }
+            syn::UseTree::Group(group) => {
+                for tree in &group.items {
+                    uses(tree, path, found);
+                }
+            }
+        }
+    }
+    struct Raw {
+        last_line: usize,
+        found: usize,
+    }
+    impl Raw {
+        fn counts(&self, span: proc_macro2::Span) -> bool {
+            span.start().line <= self.last_line
+        }
+    }
+    impl<'ast> Visit<'ast> for Raw {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(called) = &*call.func {
+                let names: Vec<String> = called
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                if self.counts(call.span()) && raw_path(&names) {
+                    self.found += 1;
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            let own =
+                matches!(&*call.receiver, syn::Expr::Path(path) if path.path.is_ident("self"));
+            let method = call.method.to_string();
+            let raw = match method.as_str() {
+                // `tempfile`'s rename into place; a type's own `persist` is called on `self`.
+                "persist" | "persist_noclobber" => !own,
+                "set_len" => true,
+                _ => false,
+            };
+            if raw && self.counts(call.span()) {
+                self.found += 1;
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+            if self.counts(item.span()) {
+                uses(&item.tree, &mut Vec::new(), &mut self.found);
+            }
+        }
+    }
+    let mut raw = Raw {
+        last_line,
+        found: 0,
+    };
+    raw.visit_file(&syn::parse_file(text).expect("raw write lint source parses"));
+    vec!["raw-write"; raw.found]
+}
+
 fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
     for item in fs::read_dir(folder).expect("read source folder") {
         let path = item.expect("read source entry").path();
@@ -888,6 +1031,9 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
             }
             for rule in allow_rules(&text, code.lines().count()) {
+                *counts.entry(format!("{key} {rule}")).or_default() += 1;
+            }
+            for rule in raw_write_rules(&text, code.lines().count()) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
             }
             // A renaming of a banned owner or function, a `CreateReasons` impl by hand (the
@@ -945,6 +1091,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 "arrow-label" => "Give the control its word: a back control says where it goes",
                 "ban-allow" => {
                     "Call the part that clippy.toml names in the ban's reason. A new suppression of a ban is a decision: raise the file's count with the reason in the PR"
+                }
+                "raw-write" => {
+                    "Write, move or remove a campaign file through `splat_campaign::file_batch` with the bytes Splat read, or a file that holds no words of a person through `file_batch::owned`. Only the files of `file_batch` and the writers outside every campaign folder have an allowance"
                 }
                 "ban-allow-wide" => {
                     "Put the suppression on the one function that calls the banned path: on a file, a module, an `impl` or a trait, or as `clippy::all` or `warnings`, it frees calls that no one reviewed"
@@ -1141,6 +1290,42 @@ fn the_lint_finds_what_it_should() {
             1
         )
         .is_empty()
+    );
+
+    // A raw file write counts by its spelling, under any `allow`.
+    let raw = |code: &str| raw_write_rules(code, code.lines().count()).len();
+    for one in [
+        "fn f() { std::fs::write(p, b); }",
+        "#[allow(clippy::disallowed_methods)]\nfn f() { fs::write(p, b); }",
+        "fn f() { fs::rename(a, b).ok(); }",
+        "fn f() { fs::remove_file(a).ok(); }",
+        "fn f() { std::fs::File::create(a).ok(); }",
+        "fn f() { fs::OpenOptions::new().write(true).open(a).ok(); }",
+        "fn f() { temp.persist(a).ok(); }",
+        "fn f() { temp.persist_noclobber(a).ok(); }",
+        "fn f() { file.set_len(0).ok(); }",
+        "fn f() { unsafe { libc::unlink(p) }; }",
+        "fn f() { rustix::fs::renameat(CWD, a, CWD, b).ok(); }",
+        "use std::fs::write;",
+        "use std::fs::{self, remove_file as gone};",
+        "use rustix::fs::{CWD, renameat_with};",
+        "use std::fs::*;",
+        "fn f() { hard_link(a, b).ok(); }",
+    ] {
+        assert_eq!(raw(one), 1, "{one}");
+    }
+    for none in [
+        "fn f() { self.persist(data); }",
+        "fn f() { fs::read(a).ok(); fs::create_dir_all(a).ok(); }",
+        "fn f() { let unlinked = true; }",
+        "use std::fs::{self, File};",
+        "// fs::write(p, b);\nfn f() {}",
+    ] {
+        assert_eq!(raw(none), 0, "{none}");
+    }
+    assert_eq!(
+        raw_write_rules("fn f() {}\nfn t() { fs::write(p, b); }", 1).len(),
+        0
     );
 }
 
