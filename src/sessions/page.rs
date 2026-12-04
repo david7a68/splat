@@ -3,7 +3,7 @@
 use super::{
     Apply, DEFAULT_FOLDER, Draft, DraftState, Dropped, NewNote, Note, NoteUndo, Recording,
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
-    insert_in_plan, linked_names, list_notes, list_notes_after, list_recordings, list_templates,
+    insert_in_plan, linked_names, list_notes_after, list_recordings, list_templates,
     new_recording_path, parts_of, plain_links, recording_title, rename_links, rename_links_in_file,
     save_folder, unreadable_notes, update_details, without_empty_sections, without_own_heading,
 };
@@ -5667,7 +5667,7 @@ mod tests {
         assert!(problem.contains(&a_name), "{problem}");
         // (d) While that result is held, with the notes listed, a frame away from Timeline
         // reads no note.
-        sessions.notes = crate::design::memo::Revised::new(list_notes(dir.path()));
+        sessions.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(dir.path()));
         assert!(!sessions.notes.is_empty());
         sessions.link_undo_state = Some(LinkUndoState {
             notes: Vec::new(),
