@@ -4,6 +4,8 @@
 mod index;
 mod names;
 mod postings;
+#[cfg(any(test, feature = "test-support"))]
+pub use index::DOCUMENTS_TOKENISED;
 pub use index::WordIndex;
 #[cfg(any(test, feature = "test-support"))]
 pub use names::NAMES_TESTED;

@@ -546,6 +546,37 @@ struct Posted {
 
 pub use crate::matching::Postings;
 
+/// `creature` in the creatures of `value` in `list` (sorted by value), with a new value in its
+/// sorted place.
+fn post(list: &mut Vec<Posted>, value: &str, creature: u32) {
+    let creatures = match list.binary_search_by(|posted| posted.value.as_str().cmp(value)) {
+        Ok(at) => &mut list[at].creatures,
+        Err(at) => {
+            list.insert(
+                at,
+                Posted {
+                    value: value.to_owned(),
+                    lower: value.to_lowercase(),
+                    creatures: Vec::new(),
+                },
+            );
+            &mut list[at].creatures
+        }
+    };
+    if let Err(at) = creatures.binary_search(&creature) {
+        creatures.insert(at, creature);
+    }
+}
+
+/// `creature` out of the creatures of `value` in `list`.
+fn unpost(list: &mut [Posted], value: &str, creature: u32) {
+    if let Ok(at) = list.binary_search_by(|posted| posted.value.as_str().cmp(value))
+        && let Ok(place) = list[at].creatures.binary_search(&creature)
+    {
+        list[at].creatures.remove(place);
+    }
+}
+
 /// A challenge value as the index sorts it: `-0` and `0` are one value, as `>=` and `<=` see
 /// them.
 fn challenge_key(value: f64) -> f64 {
@@ -596,6 +627,56 @@ impl FactIndex {
                 .collect(),
             by_challenge,
             challenges,
+        }
+    }
+
+    /// Creature `creature`'s facts change from `old` to `new` (None: it is no creature, or
+    /// not any more): only its own postings change. A value no creature has any longer keeps its
+    /// place with no creatures, so the index stays a superset.
+    pub fn apply(&mut self, creature: u32, old: Option<&Facets>, new: Option<&Facets>) {
+        let empty = Facets {
+            values: Vec::new(),
+            tags: Vec::new(),
+            challenge: None,
+        };
+        let (old, new) = (old.unwrap_or(&empty), new.unwrap_or(&empty));
+        for (facet, value) in &old.values {
+            if !new.values.contains(&(*facet, value.clone()))
+                && let Some(list) = self.values.get_mut(facet)
+            {
+                unpost(list, value, creature);
+            }
+        }
+        for (facet, value) in &new.values {
+            if !old.values.contains(&(*facet, value.clone())) {
+                post(self.values.entry(*facet).or_default(), value, creature);
+            }
+        }
+        for tag in old.tags.iter().filter(|tag| !new.tags.contains(tag)) {
+            unpost(&mut self.tags, tag, creature);
+        }
+        for tag in new.tags.iter().filter(|tag| !old.tags.contains(tag)) {
+            post(&mut self.tags, tag, creature);
+        }
+        let place = |challenges: &[f64], by_challenge: &[u32], key: f64| {
+            let from = challenges.partition_point(|value| value.total_cmp(&key).is_lt());
+            let to =
+                from + challenges[from..].partition_point(|value| value.total_cmp(&key).is_le());
+            from + by_challenge[from..to].partition_point(|&other| other < creature)
+        };
+        if let Some(value) = old.challenge {
+            let key = challenge_key(value);
+            let at = place(&self.challenges, &self.by_challenge, key);
+            if self.by_challenge.get(at) == Some(&creature) {
+                self.challenges.remove(at);
+                self.by_challenge.remove(at);
+            }
+        }
+        if let Some(value) = new.challenge {
+            let key = challenge_key(value);
+            let at = place(&self.challenges, &self.by_challenge, key);
+            self.challenges.insert(at, key);
+            self.by_challenge.insert(at, creature);
         }
     }
 

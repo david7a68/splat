@@ -17,6 +17,10 @@
 //!
 //! What the index gives is a superset of the documents that match: the caller ranks each with
 //! its own rule, so the results and their order are the rule's.
+//!
+//! The index follows a change of one document ([`WordIndex::apply`]): only that document's words
+//! are read, and only their postings change. A word no document has any longer keeps its place
+//! with no documents, so the index stays a superset and finds nothing more.
 use super::{Postings, Typed, typos_allowed, words};
 use std::collections::HashMap;
 
@@ -28,7 +32,7 @@ pub struct WordIndex {
     /// Every different word of the documents, sorted.
     words: Vec<Box<str>>,
     /// Each word's documents, in order.
-    docs: Vec<Box<[u32]>>,
+    docs: Vec<Vec<u32>>,
     /// How many documents the words before each word have, summed (one more entry than
     /// `words`): the size of a prefix range in O(1).
     before: Vec<usize>,
@@ -36,7 +40,7 @@ pub struct WordIndex {
     /// suffix: the words that hold some letters are one range.
     suffixes: Vec<(u32, u32)>,
     /// The documents that have each character that is not a letter or a digit.
-    marks: HashMap<char, Box<[u32]>>,
+    marks: HashMap<char, Vec<u32>>,
     /// The letters of the longest word: a typed word longer than it by more than the typo limit
     /// is within the limit of no word.
     longest: usize,
@@ -58,6 +62,7 @@ impl WordIndex {
         let mut seen: Vec<char> = Vec::new();
         for doc in 0..len {
             let number = u32::try_from(doc).expect("fewer than 2^32 documents");
+            tokenised();
             seen.clear();
             texts(doc, &mut |text: &str| {
                 for word in words(text) {
@@ -96,10 +101,7 @@ impl WordIndex {
                 suffixes.push((at, u32::try_from(start).expect("a short word")));
             }
         }
-        let (words, docs): (Vec<Box<str>>, Vec<Box<[u32]>>) = sorted
-            .into_iter()
-            .map(|(word, docs)| (word, docs.into_boxed_slice()))
-            .unzip();
+        let (words, docs): (Vec<Box<str>>, Vec<Vec<u32>>) = sorted.into_iter().unzip();
         suffixes.sort_unstable_by(|a, b| suffix(&words, *a).cmp(suffix(&words, *b)));
         let longest = words
             .iter()
@@ -113,11 +115,96 @@ impl WordIndex {
             docs,
             before,
             suffixes,
-            marks: marks
-                .into_iter()
-                .map(|(mark, docs)| (mark, docs.into_boxed_slice()))
-                .collect(),
+            marks,
         }
+    }
+
+    /// Document `doc`'s texts change from those `old` gives to those `new` gives (each calls its
+    /// `add` with every text, in lower case, as [`WordIndex::new`]'s `texts` does). A `doc` past
+    /// the last is a new document. Only these texts are read: the words they lose and gain
+    /// change their postings, and a new word takes its place in the sorted words (a move of the
+    /// words after it, with no document read).
+    pub fn apply(
+        &mut self,
+        doc: usize,
+        old: impl FnOnce(&mut dyn FnMut(&str)),
+        new: impl FnOnce(&mut dyn FnMut(&str)),
+    ) {
+        let number = u32::try_from(doc).expect("fewer than 2^32 documents");
+        let (old_words, old_marks) = gather(old);
+        let (new_words, new_marks) = gather(new);
+        for word in old_words
+            .iter()
+            .filter(|word| new_words.binary_search(word).is_err())
+        {
+            if let Ok(at) = self
+                .words
+                .binary_search_by(|known| (**known).cmp(word.as_str()))
+            {
+                unpost(&mut self.docs[at], number);
+            }
+        }
+        for word in new_words
+            .iter()
+            .filter(|word| old_words.binary_search(word).is_err())
+        {
+            match self
+                .words
+                .binary_search_by(|known| (**known).cmp(word.as_str()))
+            {
+                Ok(at) => post(&mut self.docs[at], number),
+                Err(at) => self.insert_word(at, word, number),
+            }
+        }
+        for mark in old_marks
+            .iter()
+            .filter(|mark| new_marks.binary_search(mark).is_err())
+        {
+            if let Some(docs) = self.marks.get_mut(mark) {
+                unpost(docs, number);
+            }
+        }
+        for mark in new_marks
+            .iter()
+            .filter(|mark| old_marks.binary_search(mark).is_err())
+        {
+            post(self.marks.entry(*mark).or_default(), number);
+        }
+        self.len = self.len.max(doc + 1);
+        self.before.truncate(1);
+        let mut total = 0;
+        for docs in &self.docs {
+            total += docs.len();
+            self.before.push(total);
+        }
+    }
+
+    /// The index has `len` documents: the documents from `len` on were taken out (each `apply`d
+    /// to no texts first).
+    pub fn set_len(&mut self, len: usize) {
+        self.len = len;
+    }
+
+    /// `word` (new) at `at` in the sorted words, with its one document: the words after it move
+    /// one place, in the words and in their suffixes, and its own suffixes take their places.
+    fn insert_word(&mut self, at: usize, word: &str, number: u32) {
+        let place = u32::try_from(at).expect("fewer than 2^32 words");
+        self.words.insert(at, word.into());
+        self.docs.insert(at, vec![number]);
+        for entry in &mut self.suffixes {
+            if entry.0 >= place {
+                entry.0 += 1;
+            }
+        }
+        for (start, _) in word.char_indices() {
+            let tail = &word[start..];
+            let from = self
+                .suffixes
+                .partition_point(|&entry| suffix(&self.words, entry) < tail);
+            self.suffixes
+                .insert(from, (place, u32::try_from(start).expect("a short word")));
+        }
+        self.longest = self.longest.max(word.chars().count());
     }
 
     /// The documents `typed` can match by its words, sorted, each once: a superset of the
@@ -292,6 +379,49 @@ impl WordIndex {
             }
         }
     }
+}
+
+/// The words and the marks of the texts `texts` gives, each sorted and once.
+fn gather(texts: impl FnOnce(&mut dyn FnMut(&str))) -> (Vec<String>, Vec<char>) {
+    tokenised();
+    let (mut found, mut marks) = (Vec::new(), Vec::new());
+    texts(&mut |text: &str| {
+        found.extend(words(text).map(str::to_owned));
+        marks.extend(text.chars().filter(|c| !c.is_alphanumeric()));
+    });
+    found.sort_unstable();
+    found.dedup();
+    marks.sort_unstable();
+    marks.dedup();
+    (found, marks)
+}
+
+/// `number` in the sorted documents `docs`, once.
+fn post(docs: &mut Vec<u32>, number: u32) {
+    if let Err(at) = docs.binary_search(&number) {
+        docs.insert(at, number);
+    }
+}
+
+/// `number` out of the sorted documents `docs`.
+fn unpost(docs: &mut Vec<u32>, number: u32) {
+    if let Ok(at) = docs.binary_search(&number) {
+        docs.remove(at);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many documents' texts an index split into words on this thread (one for each
+    /// document of `new`, two for an `apply`: the old texts and the new): a test counts the
+    /// work of a change.
+    pub static DOCUMENTS_TOKENISED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one document's texts split into words (tests only).
+fn tokenised() {
+    #[cfg(any(test, feature = "test-support"))]
+    DOCUMENTS_TOKENISED.with(|count| count.set(count.get() + 1));
 }
 
 /// The suffix `at` names.
@@ -499,5 +629,64 @@ mod tests {
         assert_eq!(docs("-"), [3]);
         assert_eq!(docs("!"), Vec::<usize>::new());
         assert_eq!(docs(""), [0, 1, 2, 3]);
+    }
+
+    /// The candidates and the phrase holders of each of `typed`, in `followed` and in `fresh`.
+    fn same_answers(followed: &WordIndex, fresh: &WordIndex, typed: &[String]) {
+        for query in typed {
+            assert_eq!(
+                followed.candidates(&Typed::new(query)),
+                fresh.candidates(&Typed::new(query)),
+                "{query:?}: the followed index finds what a new one finds"
+            );
+            assert_eq!(
+                followed.holding_phrase(query),
+                fresh.holding_phrase(query),
+                "{query:?}: the same holders"
+            );
+        }
+    }
+
+    #[test]
+    fn an_applied_change_finds_what_a_new_index_finds() {
+        let mut seed = Seed(11);
+        let mut texts: Vec<String> = (0..300)
+            .map(|_| (0..3).map(|_| seed.word()).collect::<Vec<_>>().join(" "))
+            .collect();
+        let build = |texts: &[String]| WordIndex::new(texts.len(), |at, add| add(&texts[at]));
+        let mut index = build(&texts);
+        let mut typed: Vec<String> = (0..60).map(|_| seed.word()).collect();
+        typed.extend(["-".into(), "(".into(), "a-b".into(), String::new()]);
+        for step in 0..600 {
+            let at = seed.next(texts.len() + 1);
+            let new = match seed.next(6) {
+                0 => "a-b (c".to_owned(),
+                1 => String::new(),
+                _ => (0..1 + seed.next(3))
+                    .map(|_| seed.word())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            };
+            let old = texts.get(at).cloned().unwrap_or_default();
+            if at == texts.len() {
+                texts.push(new.clone());
+            } else {
+                texts[at] = new.clone();
+            }
+            index.apply(at, |add| add(&old), |add| add(&new));
+            if step % 50 == 0 {
+                typed.push(new.split(' ').next().unwrap_or_default().to_owned());
+                same_answers(&index, &build(&texts), &typed);
+            }
+        }
+        // The last document taken out.
+        let last = texts.pop().expect("a document");
+        index.apply(texts.len(), |add| add(&last), |_| {});
+        index.set_len(texts.len());
+        same_answers(&index, &build(&texts), &typed);
+        // A change reads that document only: its old texts and its new.
+        DOCUMENTS_TOKENISED.with(|count| count.set(0));
+        index.apply(3, |add| add(&texts[3]), |add| add("zebra"));
+        assert_eq!(DOCUMENTS_TOKENISED.with(std::cell::Cell::get), 2);
     }
 }
