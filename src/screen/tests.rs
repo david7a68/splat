@@ -242,7 +242,8 @@ fn a_place_stays_inside_the_columns() {
 /// outside changes (read now, or not yet), grid switches, drags and commits. Against the file
 /// as it was just before each written commit: the commit's target was as it was held, and the
 /// file after is that file with only the act made on its target. A drag drops when the grid
-/// shown changes, when its tile changed or went, and on Escape, Done or a stacked grid; a move
+/// shown changes, when its tile changed or went, when the grid's measures changed under it (a
+/// side panel opened), and on Escape, Done or a stacked grid; a move
 /// keeps the grabbed cell (any cell of the tile, modelled apart from the mode) under the
 /// pointer, a resize keeps its corner; a release whose span the grid can reach (`Grid::reach`),
 /// or whose move is free, is written. The steps aim at drags (a grab in Arrange, the pointer and
@@ -302,6 +303,21 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
     // Releases of a resize that moved, and of those the ones whose pointer was over another
     // tile (the reach stopped them before it).
     let (mut resized, mut resized_into_a_tile) = (0, 0);
+    // Drags dropped as the grid's measures changed under them (the side panel opened).
+    let mut remeasured = 0;
+    // Two layouts of the grid: a room as wide as the window, and narrower beside a panel.
+    let gauges = [
+        Gauge {
+            column: 100.0,
+            row_height: 72.0,
+            gap: 16.0,
+        },
+        Gauge {
+            column: 80.0,
+            row_height: 72.0,
+            gap: 16.0,
+        },
+    ];
     for seed in 1..=60_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (dir, mut screen) = following();
@@ -317,9 +333,11 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         };
         look(&mut screen);
         let mut mode = Mode::<()>::default();
-        // The model of the drag: whether it resizes, and the grabbed cell from the tile's top
-        // left cell.
-        let mut grabbed: Option<(bool, (u16, u32))> = None;
+        // The model of the drag: whether it resizes, the grabbed cell from the tile's top left
+        // cell, and the measures of its cells.
+        let mut grabbed: Option<(bool, (u16, u32), Gauge)> = None;
+        // The grid's measures now.
+        let mut gauge = gauges[0];
         // Whether the pointer's last cell lay in another tile.
         let mut over_taken = false;
         let mut at = 0_usize;
@@ -495,16 +513,38 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                                     held: Box::new(held),
                                     resize,
                                     cell,
+                                    gauge,
                                 },
                                 &screen,
                             );
                             assert!(mode.drag().is_some(), "seed {seed}: a grab in Arrange");
-                            grabbed = Some((resize, off));
+                            grabbed = Some((resize, off, gauge));
                             over_taken = false;
                         }
                     }
                 }
                 10 => {
+                    // Now and then the measures change before the pointer's event: a drag of
+                    // the old ones drops, with no write.
+                    if dice.roll(10) == 0 {
+                        gauge = gauges[usize::from(gauge == gauges[0])];
+                    }
+                    if grabbed.is_some_and(|(_, _, made)| made != gauge) {
+                        mode.go(
+                            Move::Over {
+                                cell: Cell { col: 0, row: 0 },
+                                gauge,
+                            },
+                            &screen,
+                        );
+                        assert!(
+                            mode.drag().is_none() && mode.arranging(),
+                            "seed {seed}: a drag whose measures changed drops, in Arrange"
+                        );
+                        grabbed = None;
+                        remeasured += 1;
+                        continue;
+                    }
                     // Half the time over a cell of another tile of the grid shown: a resize meets
                     // a tile in its way there (`Grid::reach` stops it), a move meets taken cells.
                     let others: Vec<Place> = mode.drag().map_or_else(Vec::new, |drag| {
@@ -532,8 +572,8 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         (place.col()..place.col() + place.span().cols).contains(&cell.col)
                             && (place.row()..place.row() + place.span().rows).contains(&cell.row)
                     });
-                    mode.go(Move::Over { cell }, &screen);
-                    if let (Some(drag), Some((resize, off))) = (mode.drag(), grabbed) {
+                    mode.go(Move::Over { cell, gauge }, &screen);
+                    if let (Some(drag), Some((resize, off, _))) = (mode.drag(), grabbed) {
                         let (to, from) = (drag.to(), drag.from());
                         assert!(to.col() + to.span().cols <= COLUMNS, "inside the columns");
                         if resize {
@@ -569,6 +609,19 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         grabbed = None;
                         continue;
                     }
+                    if dice.roll(10) == 0 {
+                        gauge = gauges[usize::from(gauge == gauges[0])];
+                    }
+                    if grabbed.is_some_and(|(_, _, made)| made != gauge) {
+                        assert!(
+                            mode.go(Move::Release { gauge }, &screen).is_none()
+                                && mode.drag().is_none(),
+                            "seed {seed}: a release under other measures gives no act"
+                        );
+                        grabbed = None;
+                        remeasured += 1;
+                        continue;
+                    }
                     let drag = mode.drag().map(|drag| {
                         let free = screen.screen().ok().is_some_and(|read| {
                             read.grids()
@@ -580,7 +633,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         });
                         (drag.to() != drag.from(), free)
                     });
-                    let release = mode.go(Move::Release, &screen);
+                    let release = mode.go(Move::Release { gauge }, &screen);
                     assert!(
                         mode.drag().is_none(),
                         "seed {seed}: a release ends the drag"
@@ -636,6 +689,10 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
     assert!(
         refused_changed > 10,
         "and meet changed targets: {refused_changed}"
+    );
+    assert!(
+        remeasured >= 10,
+        "drags meet changed measures: {remeasured}"
     );
     assert!(
         resized_into_a_tile >= 10 && resized_into_a_tile * 4 >= resized,
@@ -1780,6 +1837,32 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
         Ok(Committed::Unchanged),
         "a draft is not refused for Splat's own write of its tile"
+    );
+    // A draft begun after that write, and a sync that puts the hand edit back before its Save:
+    // the file said other words for the tile, so the Save is refused and the edit stays.
+    let mut draft = screen
+        .pending(fight.clone(), |_| Some(()))
+        .expect("a draft");
+    let synced = fs::read_to_string(&path)
+        .unwrap()
+        .replace(r#""col":4,"row":0"#, r#""col":4,"row":-1"#);
+    assert!(synced.contains(r#""row":-1"#), "the sync is made: {synced}");
+    fs::write(&path, &synced).unwrap();
+    screen.follow(
+        Some(dir.path()),
+        false,
+        true,
+        &crate::state_context::StateContext::new(),
+    );
+    assert_eq!(
+        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        Err(Reason::Changed),
+        "a draft over words the file said again is refused"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        synced,
+        "and the sync's words stay"
     );
     // Settings of another kind are refused; a tile that is gone ends the draft's hold.
     let mut draft = screen

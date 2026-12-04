@@ -8,8 +8,41 @@
 //! the page's [`Ground`] (the grid shown, a stacked room, a file that cannot be read, no grid at
 //! all), so a handler never acts on a mode that the page's last frame left behind. While the
 //! file cannot be read, Arrange waits ([`Mode::Waiting`]) with its form and its words: nothing
-//! can write them then, and they come back with Arrange when the file reads again.
+//! can write them then, and they come back with Arrange when the file reads again, on the grid
+//! they belong to.
+//!
+//! A drag holds the grid's measures that made its cells ([`Gauge`]); every move of the pointer
+//! brings the measures at its event, and a drag whose measures changed (the side panel opened, the
+//! window was resized) drops with no write, so no cell of an older layout reaches a commit.
 use super::{Cell, DmScreen, GridId, Held, OnTile, Place, TileKey};
+
+/// The grid's measures at an event, from the function that lays the grid out: the width of a
+/// column, the height of a row and the gap between them, in pixels. A drag's cells are cells of
+/// these measures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gauge {
+    pub column: f32,
+    pub row_height: f32,
+    pub gap: f32,
+}
+
+/// What the mode needs of the page's small form: the grid it belongs to, and the end of what it
+/// says about a file that could not be read.
+pub trait ArrangeForm {
+    /// The grid the form acts on, while it holds one.
+    fn grid(&self) -> Option<&GridId>;
+    /// The file reads again: what the form said about the fault ends with it.
+    fn read_again(&mut self);
+}
+
+/// The model's form, which acts on no grid.
+impl ArrangeForm for () {
+    fn grid(&self) -> Option<&GridId> {
+        None
+    }
+
+    fn read_again(&mut self) {}
+}
 
 /// The DM screen's mode; `F` is the page's small form.
 #[derive(Default)]
@@ -50,6 +83,8 @@ pub struct Dragging {
     /// The cell of the tile the pointer grabbed, from its top left cell (a move keeps it under
     /// the pointer).
     grab: (u16, u32),
+    /// The measures that made its cells.
+    gauge: Gauge,
 }
 
 impl Dragging {
@@ -84,20 +119,24 @@ pub enum Move {
     /// `DM screen.json` cannot be read: Arrange waits with its form ([`Mode::Waiting`]); a drag
     /// drops.
     Unreadable,
-    /// The page shows grid `0`: a drag on another grid drops.
+    /// The page shows grid `0`: a drag on another grid drops; a form that waited comes back
+    /// only on its own grid.
     Shown(GridId),
     /// The file was read again: a drag whose tile changed or went drops.
     Read,
-    /// The pointer went down on a tile (`resize`: on its corner handle) at `cell`.
+    /// The pointer went down on a tile (`resize`: on its corner handle) at `cell`, a cell of
+    /// `gauge`.
     Grab {
         held: Box<Held<TileKey>>,
         resize: bool,
         cell: Cell,
+        gauge: Gauge,
     },
-    /// The pointer is over `cell`.
-    Over { cell: Cell },
-    /// The pointer came up: the drag ends.
-    Release,
+    /// The pointer is over `cell`, a cell of `gauge`: a drag of other measures drops.
+    Over { cell: Cell, gauge: Gauge },
+    /// The pointer came up, with the measures at that event: the drag ends, and gives its act
+    /// only when its measures are these.
+    Release { gauge: Gauge },
 }
 
 /// What a drag's release gives the one commit: its hold and its act.
@@ -166,7 +205,9 @@ impl<F> Mode<F> {
             Self::Play | Self::Arrange(_) => None,
         }
     }
+}
 
+impl<F: ArrangeForm> Mode<F> {
     /// The one function for the mode's moves, over `screen` (the DM screen as read). A drag
     /// exists only in Arrange, and drops with no write when its ground goes (the grid shown
     /// changed, its tile changed or went, the room stacked, the file cannot be read, the session
@@ -193,9 +234,17 @@ impl<F> Mode<F> {
                 let form = arranging.form.take();
                 *self = Self::Waiting { form };
             }
-            // It reads again: Arrange comes back with its form, on the grid shown.
-            (Self::Waiting { form }, Move::Shown(_)) => {
-                let form = form.take();
+            // It reads again: Arrange comes back on the grid shown, with its form when the form
+            // belongs to that grid (a sync can take the form's grid away), and what the form
+            // said about the fault ends with it.
+            (Self::Waiting { form }, Move::Shown(grid)) => {
+                let form = form
+                    .take()
+                    .filter(|form| form.grid().is_none_or(|own| *own == grid))
+                    .map(|mut form| {
+                        form.read_again();
+                        form
+                    });
                 *self = Self::Arrange(Arranging { drag: None, form });
             }
             (Self::Waiting { .. }, Move::Stacked | Move::NotPlayed) => {
@@ -218,9 +267,15 @@ impl<F> Mode<F> {
                 arranging.drag = None;
             }
             // A form open takes the pointer: no drag starts under it.
-            (Self::Arrange(arranging), Move::Grab { held, resize, cell })
-                if arranging.form.is_none() =>
-            {
+            (
+                Self::Arrange(arranging),
+                Move::Grab {
+                    held,
+                    resize,
+                    cell,
+                    gauge,
+                },
+            ) if arranging.form.is_none() => {
                 let from = held.was().place;
                 let grab = (
                     cell.col.saturating_sub(from.col()),
@@ -231,14 +286,25 @@ impl<F> Mode<F> {
                     to: from,
                     resize,
                     grab,
+                    gauge,
                 }));
             }
-            (Self::Arrange(arranging), Move::Over { cell }) => {
+            // The measures changed since the drag began: its cells are of another layout, and it
+            // drops with no write.
+            (Self::Arrange(arranging), Move::Over { gauge, .. } | Move::Release { gauge })
+                if arranging
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.gauge != gauge) =>
+            {
+                arranging.drag = None;
+            }
+            (Self::Arrange(arranging), Move::Over { cell, .. }) => {
                 if let Some(drag) = arranging.drag.as_deref_mut() {
                     drag.to = over(drag, cell, screen);
                 }
             }
-            (Self::Arrange(arranging), Move::Release) => {
+            (Self::Arrange(arranging), Move::Release { .. }) => {
                 let ended = arranging.drag.take()?;
                 if ended.to == ended.from() {
                     return None;
@@ -365,7 +431,7 @@ impl<F> Default for PageMode<F> {
     }
 }
 
-impl<F> PageMode<F> {
+impl<F: ArrangeForm> PageMode<F> {
     /// The mode on `ground`: the ground's moves go first (`Move::NotPlayed`, `Move::Unreadable`,
     /// `Move::Stacked`, `Move::Shown`), so Arrange ends with its drag and its form when the
     /// session stopped or the grid stacked, waits with its form while the file cannot be read,

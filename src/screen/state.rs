@@ -238,6 +238,8 @@ pub struct DmScreen {
     pub(super) answer: Option<super::write::Answer>,
     /// A tile act's refusal, its tile's own (`DmScreen::refused`).
     pub(super) refusal: Option<super::write::TileRefusal>,
+    /// What the file said for each tile, with its revision: the one record a hold compares.
+    pub(super) said: file::FileSaid,
 }
 
 impl Default for DmScreen {
@@ -251,6 +253,7 @@ impl Default for DmScreen {
             undos: crate::design::Results::new(),
             answer: None,
             refusal: None,
+            said: file::FileSaid::default(),
         }
     }
 }
@@ -304,13 +307,19 @@ impl DmScreen {
 
     /// Take `bytes` as what the file holds: the DM screen they give, or why they cannot be read.
     pub(super) fn take(&mut self, bytes: Option<Vec<u8>>) {
-        let mut read = match &bytes {
-            None => Ok(file::built_in()),
-            Some(bytes) => file::read(bytes),
+        // What the file said for each tile follows the read; a file that cannot be read keeps
+        // the last one, so a hold made before it stands when the same words read again.
+        let read = match &bytes {
+            None => {
+                let screen = file::built_in();
+                self.said.read(file::objects_of(&screen));
+                Ok(screen)
+            }
+            Some(bytes) => file::read_said(bytes).map(|(screen, objects)| {
+                self.said.read(objects);
+                screen
+            }),
         };
-        if let (Ok(before), Ok(now)) = (&self.read, &mut read) {
-            file::carry_read_as(before, now);
-        }
         self.read = read;
         self.bytes = Some(bytes);
         // What Splat took is what the file holds now: the next look is a second away.
