@@ -3826,11 +3826,11 @@ mod tests {
             format!("## Plan for tonight\n{example}"),
             "Remove takes the line outside the code block"
         );
-        let indented = "## Plan for tonight\n\n    - [[Bridge Ambush]]\n";
+        let with_code = format!("## Plan for tonight\n- [[Bridge Ambush]]\n{example}");
         assert_eq!(
-            super::super::compact_plan_for_reading(indented, &fights, &[], &[], true),
-            indented,
-            "a plan that is a code block is not folded"
+            super::super::compact_plan_for_reading(&with_code, &fights, &[], &[], true),
+            with_code,
+            "a plan with a code block is not folded"
         );
         let half = "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road\n";
         assert_eq!(
