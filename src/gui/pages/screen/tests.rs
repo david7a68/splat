@@ -2504,7 +2504,8 @@ fn entry_tile_shows_its_pins_as_tabs() {
         }
     }
     /// At the least span: the missing tab's mark stands beside `+` in the title line (#1013
-    /// item 5); closed, its result's Undo shows `Undo` on the line of its words (item 7).
+    /// item 5); closed, its result's Undo shows `Undo` at 960 × 1080 (item 7), beside its words
+    /// when both fit, else under them at their edge (FK3).
     fn least_missing_and_closed(shell: &mut Shell, suffix: &str) {
         shell.press("alt-1");
         for _ in 0..4 {
