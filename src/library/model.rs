@@ -128,10 +128,12 @@ pub struct Issues {
     pub word: String,
     /// A counted file cannot be read: the error tone.
     pub unreadable: bool,
-    /// The faults' words, then a stopped read's.
-    pub lines: Vec<String>,
-    /// Each file with broken links: its note and its words.
-    pub links: Vec<(usize, String)>,
+    /// The faults' words, shared with the kept rows.
+    pub lines: Arc<[String]>,
+    /// A stopped read's words, after the faults'.
+    pub stopped: Option<String>,
+    /// Each file with broken links: its note and its words, shared with the kept rows.
+    pub links: Arc<[(IssueLink, String)]>,
     /// While a draft holds the open entry, no other entry opens: why.
     pub open_lock: Option<String>,
 }
@@ -179,7 +181,7 @@ pub enum EmptyList {
 
 /// The list column's state this frame.
 pub struct ListView {
-    pub about: Option<(usize, String, bool)>,
+    pub about: Option<(NoteAt, String, bool)>,
     pub groups: Vec<SectionGroup>,
     /// The section drop-down of a compact page: each section with a count, its full and short
     /// label, and the chosen one.
@@ -200,11 +202,37 @@ pub struct ListView {
 
 /// An entry row: the note, its name, its second line and its hover.
 pub struct EntryRow {
-    pub note: usize,
+    /// The row's note, read at the press while its layout lasts.
+    pub note: NoteAt,
+    /// The note's number in this frame, for the row's element id only.
+    pub id: usize,
     pub name: String,
     pub subtitle: String,
     pub hover: String,
     pub selected: bool,
+}
+
+/// The open note, and who opened it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct OpenNote {
+    note: NoteAt,
+    /// The list opened it by itself (its first match), not the DM.
+    by_list: bool,
+}
+
+impl OpenNote {
+    /// Whether the DM opened it (not the list, by itself).
+    pub(crate) fn by_dm(self) -> bool {
+        !self.by_list
+    }
+
+    /// `note`, opened by the DM.
+    pub(crate) fn new(note: NoteAt) -> Self {
+        Self {
+            note,
+            by_list: false,
+        }
+    }
 }
 
 /// What the reader's toolbar holds.
@@ -391,9 +419,36 @@ impl Library {
         (self.form, self.new_form)
     }
 
-    /// The open note.
+    /// The open note, while the notes keep the layout it was opened in.
     pub fn selected(&self) -> Option<usize> {
-        self.selected
+        self.loaded.as_ref()?.at(self.open_note?.note)
+    }
+
+    /// Note `at` of the notes as they are now is the open note (None: no note is open).
+    pub(crate) fn set_open(&mut self, at: Option<usize>) {
+        self.open_note = at
+            .zip(self.loaded.as_ref())
+            .map(|(at, l)| OpenNote::new(l.note_at(at)));
+    }
+
+    /// A load: the open note is note `at` of the new notes (None: its file is gone). Who opened
+    /// it stays.
+    pub(crate) fn reopen(&mut self, at: Option<usize>) {
+        let by_list = self.open_note.is_some_and(|open| open.by_list);
+        self.set_open(at);
+        if let Some(open) = &mut self.open_note {
+            open.by_list = by_list;
+        }
+    }
+
+    /// The notes changed (`applied`): the open note goes where the change moved it.
+    pub(crate) fn follow(&mut self, applied: &Applied) {
+        self.open_note = self.open_note.and_then(|open| {
+            Some(OpenNote {
+                note: applied.follow(open.note)?,
+                ..open
+            })
+        });
     }
 
     /// The open entry's draft.
@@ -469,49 +524,33 @@ impl Library {
         let locked = self.page_locked();
         let no_place = Places::of(campaigns).create();
         let stopped_reading = self.stopped_reading();
-        let broken = self
-            .loaded
-            .as_ref()
-            .zip(index)
-            .map(|(loaded, index)| loaded.broken_link_notes(index))
-            .unwrap_or_default();
         let open_lock = match self.draft_reason() {
             Some(_) if self.disk_change.is_none() => Some("Save or discard this entry first."),
             reason => reason,
         };
+        // The rows are kept with the link index's generation: a quiet frame makes none.
         let issues = self
             .loaded
             .as_ref()
-            .filter(|loaded| {
-                !loaded.diagnostics.is_empty() || !broken.is_empty() || stopped_reading.is_some()
+            .map(|loaded| loaded.issue_rows(index))
+            .filter(|rows| {
+                !rows.lines.is_empty() || !rows.links.is_empty() || stopped_reading.is_some()
             })
-            .map(|loaded| Issues {
+            .map(|rows| Issues {
                 word: design::count(
-                    loaded.files_to_fix(&broken, stopped_reading.as_ref().map(|(file, _)| file)),
+                    rows.files_to_fix(stopped_reading.as_ref().map(|(file, _)| file)),
                     "file needs fixing",
                     "files need fixing",
                 ),
-                unreadable: loaded.unreadable_counted || stopped_reading.is_some(),
-                lines: loaded
-                    .diagnostics
-                    .iter()
-                    .map(|message| message.text.clone())
-                    .chain(stopped_reading.as_ref().map(|(_, text)| text.clone()))
-                    .collect(),
-                links: broken
-                    .iter()
-                    .map(|&(at, count)| {
-                        (
-                            at,
-                            format!(
-                                "{}: {}",
-                                loaded.file_label(&loaded.notes[at]),
-                                design::count(count, "broken link", "broken links")
-                            ),
-                        )
-                    })
-                    .collect(),
-                open_lock: (!broken.is_empty())
+                unreadable: self
+                    .loaded
+                    .as_ref()
+                    .is_some_and(|loaded| loaded.unreadable_counted)
+                    || stopped_reading.is_some(),
+                lines: Arc::clone(&rows.lines),
+                stopped: stopped_reading.as_ref().map(|(_, text)| text.clone()),
+                links: Arc::clone(&rows.links),
+                open_lock: (!rows.links.is_empty())
                     .then_some(open_lock)
                     .flatten()
                     .map(str::to_owned),
@@ -555,7 +594,7 @@ impl Library {
             .as_ref()
             .and_then(|change| change.fault.as_ref())
             .zip(
-                self.selected
+                self.selected()
                     .and_then(|at| self.loaded.as_ref()?.notes.get(at)),
             )
             .map(|(fault, note)| {
@@ -593,8 +632,21 @@ impl Library {
         self.focus_package_name = self.form;
     }
 
-    /// A file of the issues menu.
-    pub fn open_broken(&mut self, at: usize) {
+    /// A file of the issues menu, against the link index `index`.
+    pub fn open_broken(
+        &mut self,
+        link: IssueLink,
+        index: Option<&Arc<crate::lookup::ContentIndex>>,
+    ) {
+        // A row drawn before a change of the rows (a load, a Remove, a fix) names no note now:
+        // the press does nothing.
+        let Some(at) = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.issue_note(link, index))
+        else {
+            return;
+        };
         self.open_entry(at);
         self.reveal_row = true;
     }
@@ -631,14 +683,18 @@ impl Library {
                 .map_or(0, |(_, n)| *n)
         };
         let searching = !self.search.trim().is_empty();
-        let about_open = self.selected.is_some_and(|at| {
+        let about_open = self.selected().is_some_and(|at| {
             loaded.notes[at].is_manifest()
                 && matches!(scope, Scope::Package(id) if loaded.notes[at].owner.is_package(id))
         });
         let about = match scope {
             Scope::Package(package) => notes.about(package).map(|at| {
                 let note = &loaded.notes[at];
-                (at, note.about_label(loaded.has_problem(note)), about_open)
+                (
+                    loaded.note_at(at),
+                    note.about_label(loaded.has_problem(note)),
+                    about_open,
+                )
             }),
             _ => None,
         };
@@ -740,7 +796,7 @@ impl Library {
         let mut select = None;
         if !dirty
             && self
-                .selected
+                .selected()
                 .is_none_or(|i| matches.row_of(i).is_none() && !loaded.notes[i].is_manifest())
         {
             // A name found only with a typo is a guess. It does not open by itself.
@@ -748,7 +804,7 @@ impl Library {
                 .note(0)
                 .filter(|_| !whole_catalogue && matches.typo_from() > 0);
             if select.is_none() {
-                self.selected = None;
+                self.open_note = None;
                 self.draft.clear();
             }
         }
@@ -788,8 +844,12 @@ impl Library {
         let creatures_or_search = self.section == Section::Creatures || searching;
         if let Some(i) = select {
             self.select(i);
+            // The list opened it by itself: no act of the DM's (`end_remove_on_selection`).
+            if let Some(open) = &mut self.open_note {
+                open.by_list = true;
+            }
         }
-        let selected = self.selected;
+        let selected = self.selected();
         let selected_row = selected.and_then(|selected| {
             let matches = &self.matches.as_ref()?.2;
             if let Some(row) = self
@@ -834,11 +894,12 @@ impl Library {
         let note = &loaded.notes[i];
         let subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
         Some(EntryRow {
-            note: i,
+            note: loaded.note_at(i),
+            id: i,
             name: note.name().to_owned(),
             hover: format!("{}\n{}\n{}", note.name(), subtitle, note.path),
             subtitle,
-            selected: self.selected == Some(i),
+            selected: self.selected() == Some(i),
         })
     }
 
@@ -846,10 +907,10 @@ impl Library {
     pub(super) fn select(&mut self, i: usize) {
         // Round 26 SF1, SB1: a list click leaves the open entry as a link does, so Back
         // returns to it and Forward ends.
-        if self.selected != Some(i) {
+        if self.selected() != Some(i) {
             self.trail.leave(self.here());
         }
-        self.selected = Some(i);
+        self.set_open(Some(i));
         let _ = self
             .draft
             .replace(self.loaded.as_ref().unwrap().notes[i].text.as_str());
@@ -859,7 +920,11 @@ impl Library {
 
     /// A press on an entry row: it opens, or, while a draft is open, it opens beside the draft
     /// in Lookup.
-    pub fn press_entry(&mut self, i: usize) {
+    pub fn press_entry(&mut self, note: NoteAt) {
+        // A row drawn before a load or a Remove names no note now: the press does nothing.
+        let Some(i) = self.loaded.as_ref().and_then(|loaded| loaded.at(note)) else {
+            return;
+        };
         if self.dirty() {
             self.peek = self
                 .loaded
@@ -920,7 +985,7 @@ impl Library {
         }
         let about_open = self.about_open();
         if about_open && !self.dirty() {
-            self.selected = None;
+            self.set_open(None);
             self.draft.clear();
         }
         self.section = section;
@@ -933,32 +998,36 @@ impl Library {
         let Some(loaded) = &self.loaded else {
             return false;
         };
-        self.selected.is_some_and(|at| {
+        self.selected().is_some_and(|at| {
             loaded.notes[at].is_manifest()
                 && matches!(self.scope, Scope::Package(id) if loaded.notes[at].owner.is_package(id))
         })
     }
 
     /// The About row: the package's manifest opens.
-    pub fn open_about(&mut self, index: usize) {
+    pub fn open_about(&mut self, note: NoteAt) {
         if self.dirty() {
             return;
         }
         let Some(loaded) = &self.loaded else {
             return;
         };
+        // A row drawn before a load or a Remove names no note now: the press does nothing.
+        let Some(index) = loaded.at(note) else {
+            return;
+        };
         // Round 26 SB1: a list click records the trail, as a link does.
-        if self.selected != Some(index) {
+        if self.selected() != Some(index) {
             self.trail.leave(place(
                 loaded,
-                self.selected,
+                self.selected(),
                 self.scope,
                 self.section,
                 &self.search,
             ));
         }
         let text = loaded.notes[index].text.as_str().to_owned();
-        self.selected = Some(index);
+        self.set_open(Some(index));
         let _ = self.draft.replace(text);
         self.section = Section::All;
         self.unreadable_kind = None;
@@ -1073,13 +1142,6 @@ impl Library {
         let frame = PaneFrame::new();
         let results = self.reader_results(campaigns);
         let mut messages = Messages::new();
-        if !self.dirty()
-            && let Some(line) = self.kept.outcome(&frame, KeptKind::Removed, || {
-                self.outcome_of(KeptKind::Removed, &results)
-            })
-        {
-            messages.kept(line);
-        }
         self.page_messages(&frame, &mut messages, &results, campaigns);
         page_faults(&mut messages, &[self.error.as_ref()]);
         messages.into_plain()
@@ -1160,17 +1222,19 @@ impl Library {
                 self.use_vital(key, label, value);
             }
             (LibraryPress::Repair, _) => self.repair(),
-            (LibraryPress::SeparateEntry(at), _) => {
-                let at = *at;
+            (LibraryPress::SeparateEntry(note), _) => {
+                // A load or a Remove since the line was drawn: the press names no file now.
+                let Some(at) = self.loaded.as_ref().and_then(|loaded| loaded.at(*note)) else {
+                    return;
+                };
                 self.open_entry(at);
                 if let Err(error) = self.give_new_identity() {
                     self.error = Some(error.into());
                 }
             }
-            (LibraryPress::SeparateEntries(at), _) => {
-                let at = *at;
+            (LibraryPress::SeparateEntries(note), _) => {
                 let paths = self.loaded.as_ref().and_then(|loaded| {
-                    let owner = &loaded.notes.get(at)?.owner;
+                    let owner = &loaded.notes[loaded.at(*note)?].owner;
                     loaded
                         .duplicate_folder_paths(owner)
                         .zip(owner.root().map(Path::to_path_buf))
@@ -1208,10 +1272,8 @@ impl Library {
             {
                 set.insert(entry.id);
             }
-            self.selected = Some(loaded.notes.len());
-            loaded.notes.push(note);
-            loaded.invalidate();
-            loaded.refresh_diagnostics();
+            let back = loaded.apply(NoteChange::Add(note)).note();
+            self.set_open(back);
             let _ = self.draft.replace(draft);
             self.draft_revision += 1;
             self.source = true;
@@ -1239,7 +1301,7 @@ impl Library {
 
     /// The heading fix (`Use <name>`) or its Undo, on the draft as it is now.
     fn heading_press(&mut self, fix: bool) {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return;
         };
         let note = &self.loaded.as_ref().unwrap().notes[i];
@@ -1327,7 +1389,7 @@ impl Library {
     /// The open package manifest's recovery, when it is broken: its package, path and whether
     /// a file is there.
     pub(super) fn recovery(&self) -> Option<(Module, String, bool)> {
-        self.selected
+        self.selected()
             .and_then(|at| self.loaded.as_ref()?.notes.get(at))
             .filter(|note| note.is_manifest() && note.error.is_some())
             .and_then(|note| match &note.owner {
@@ -1404,7 +1466,7 @@ impl Library {
 
     /// `Copy <entry> to <package>`: the campaign entry `id` that the open package entry links to.
     fn copy_dependency_of(&mut self, id: Uuid, campaigns: &Campaigns) -> Result<(), String> {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return Ok(());
         };
         let loaded = self.loaded.as_ref().unwrap();
@@ -1422,7 +1484,7 @@ impl Library {
     }
 
     fn open_note(&self) -> Option<&Note> {
-        self.loaded.as_ref()?.notes.get(self.selected?)
+        self.loaded.as_ref()?.notes.get(self.selected()?)
     }
 
     /// The entry the reader shows, by its file: the open note's, none while a form or Edit
@@ -1459,7 +1521,7 @@ impl Library {
         index: Option<&Arc<crate::lookup::ContentIndex>>,
         subtitle: &str,
     ) -> Option<(ReaderView, Vec<FooterLine<LibraryPress>>)> {
-        let i = self.selected?;
+        let i = self.selected()?;
         let draft_words = self.shared_draft();
         let recovery = self.recovery();
         let results = self.reader_results(campaigns);
@@ -1952,7 +2014,7 @@ impl Library {
 
     /// The subtitle line the reader starts from: the open note's list line.
     pub fn open_subtitle(&self) -> String {
-        self.selected
+        self.selected()
             .zip(self.loaded.as_ref())
             .and_then(|(i, loaded)| loaded.subtitles().get(i).cloned())
             .unwrap_or_default()
@@ -1999,7 +2061,7 @@ impl Library {
 
     /// Whether Save would run now (`DraftState::can_save` for the open draft).
     pub fn save_allowed(&mut self, campaigns: &Campaigns) -> bool {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return false;
         };
         let note = &self.loaded.as_ref().unwrap().notes[i];
@@ -2023,7 +2085,7 @@ impl Library {
 
     /// Discard: the saved text comes back, with an Undo.
     pub fn discard(&mut self) {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return;
         };
         let note = &self.loaded.as_ref().unwrap().notes[i];
@@ -2118,30 +2180,28 @@ impl Library {
 
     /// The disk change's safe choice: overwrite (or save again, or save at the moved path).
     pub fn overwrite_with_draft(&mut self) {
-        let Some(i) = self.selected else {
+        let Some(i) = self.selected() else {
             return;
         };
         let mut file_gone = false;
         if let Some(change) = self.disk_change.take() {
-            if let Some(path) = change.moved_to {
-                self.loaded.as_mut().unwrap().notes[i].path = path;
-                self.stale = true;
-            }
-            match change.text {
-                Some(text) => {
-                    self.loaded.as_mut().unwrap().notes[i].text =
-                        crate::design::memo::Revised::new(text)
+            self.stale |= change.moved_to.is_some();
+            file_gone = change.text.is_none();
+            self.loaded.as_mut().unwrap().edit(i, |note| {
+                if let Some(path) = change.moved_to {
+                    note.path = path;
                 }
-                None => file_gone = true,
-            }
-            self.loaded.as_mut().unwrap().invalidate();
+                if let Some(text) = change.text {
+                    note.text = crate::design::memo::Revised::new(text);
+                }
+            });
         }
         self.save_selected(file_gone);
     }
 
     /// The disk change's red choice: the file wins and the draft goes, with an Undo.
     pub fn lose_draft(&mut self) {
-        if let Some(i) = self.selected {
+        if let Some(i) = self.selected() {
             self.reload_note_from_disk(i);
         }
     }
@@ -2806,9 +2866,7 @@ impl Library {
                     uses.insert(entry.id);
                     chosen.insert(entry.id);
                 }
-                let created_path = path.clone();
-                let created_owner = owner.key();
-                l.notes.push(Note {
+                let at = l.apply(NoteChange::Add(Note {
                     path,
                     text: crate::design::memo::Revised::new(text.clone()),
                     entry: Some(entry),
@@ -2816,12 +2874,11 @@ impl Library {
                     fault: None,
                     manifest_gone: false,
                     owner,
-                });
-                l.notes.sort_by_cached_key(|n| natural_key(n.name()));
-                l.invalidate();
+                }));
+                let opened = at.note();
                 self.matches = None;
-                self.selected = file_at(&l.notes, (created_owner, &created_path));
-                if self.selected.is_some() {
+                self.open_note = opened.map(|i| OpenNote::new(l.note_at(i)));
+                if opened.is_some() {
                     self.trail.leave(left);
                 }
                 self.reveal_row = true;
@@ -2835,10 +2892,7 @@ impl Library {
                 self.new_folder.clear();
                 self.new_form = false;
                 self.error = used.err();
-                if self
-                    .selected
-                    .is_some_and(|i| !l.in_scope(&l.notes[i], self.scope))
-                {
+                if opened.is_some_and(|i| !l.in_scope(&l.notes[i], self.scope)) {
                     self.scope = Scope::All;
                 }
                 self.content_changed = Some(root);

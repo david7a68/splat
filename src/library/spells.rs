@@ -567,7 +567,7 @@ impl Resolved {
 }
 
 /// Resolved Spellcasting, kept by the content it was resolved from, with that content's other
-/// caches: the Library's notes clear theirs whenever a note changes (`Loaded::invalidate`),
+/// caches: the Library's notes clear theirs whenever a note changes (`Loaded::apply`),
 /// and a content index, which never changes, keeps its own until it is replaced. An entry
 /// is found again by all that resolving it reads: its id, its text and its fields (the
 /// save DC and the spells its data gives), so a changed draft resolves again. Its revision is
@@ -1048,7 +1048,8 @@ mod tests {
                 fault: None,
                 manifest_gone: false,
                 owner: super::super::Owner::Builtin,
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         let curly = line("1/Day: Vellora’s Storm", Caster::default(), &[], &loaded).unwrap();
