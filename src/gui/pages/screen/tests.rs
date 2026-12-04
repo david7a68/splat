@@ -1434,6 +1434,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             name.right() <= tile.right() && name.size.width >= px(super::tiles::NAME_LEAST),
             "the name is cut inside the tile at its least width or more: {name:?} {tile:?}"
         );
+        assert!(
+            name.size.height < Type::Body.line() * 2.0,
+            "the linked name is on one line (a row has one height): {name:?}"
+        );
         shell.capture(&format!("screen-encounters__08-long-name__{suffix}"));
         // A refusal is its tile's own: it ends with the grid it was said in and in Arrange,
         // and is never said in the page's footer.
