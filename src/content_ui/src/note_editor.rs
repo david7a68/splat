@@ -33,13 +33,52 @@ use std::ops::Range;
 
 pub mod history;
 pub mod markdown_keys;
+pub mod structure;
 use history::{Change, Edit, Joining};
 
-/// The parser options of the Reader's parse, shared so a segment is a block as the Reader
-/// draws it.
-pub const READER_OPTIONS: Options = Options::ENABLE_TABLES
+/// The options of a note's one parse (`parse`). Private: no other parse of a note's words can
+/// choose others.
+const OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_STRIKETHROUGH)
-    .union(Options::ENABLE_TASKLISTS);
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_WIKILINKS);
+
+/// The one parse of a note's words, with source offsets: the Reader draws from it
+/// (`kit::markdown::parse::prepare`), and the model's segments (`split`), the headings
+/// (`note_draft::headings`) and the Markdown keys (`markdown_keys`) read it. It reads the words
+/// as they are: a `[[link]]` is one inline unit of the parse (a link, or an embed as an image),
+/// and the Reader resolves it at its event with the campaign's index. No step before it rewrites
+/// the words, so the blocks, the tables, the headings and the code are the same with any index
+/// or none: a `|` inside a `[[link]]` in a table cuts the cell, as Obsidian reads it (Obsidian
+/// writes `\|` there).
+pub fn parse(
+    words: &str,
+) -> pulldown_cmark::OffsetIter<'_, pulldown_cmark::DefaultBrokenLinkCallback> {
+    Parser::new_ext(words, OPTIONS).into_offset_iter()
+}
+
+/// The blocks of `words` as the one parse reads them (`parse`): each block's kind (with its
+/// level, its list's start, its table's columns) and the line it starts on. A rewrite of the
+/// words before a parse (`world::with_named_links`) keeps the blocks only where the two are
+/// equal.
+pub fn block_shape(words: &str) -> Vec<(String, usize)> {
+    let mut shape = Vec::new();
+    let (mut line, mut counted) = (0, 0);
+    for (event, range) in parse(words) {
+        let kind = match event {
+            Event::Start(tag) if structure::block(&tag) => format!("{tag:?}"),
+            Event::Rule => "rule".to_owned(),
+            _ => continue,
+        };
+        // Starts come in the words' order: the lines are counted once.
+        if range.start >= counted {
+            line += words[counted..range.start].matches('\n').count();
+            counted = range.start;
+        }
+        shape.push((kind, line));
+    }
+    shape
+}
 
 /// `text` with `\r\n` and every lone `\r` turned into `\n`: line endings are not words. The
 /// one function that does it, for the model and for a session draft.
@@ -339,7 +378,7 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
     let mut skip_to = 0;
     // How deep in block quotes the event is: only a top-level block can be managed.
     let mut depth = 0_usize;
-    for (event, range) in Parser::new_ext(source, READER_OPTIONS).into_offset_iter() {
+    for (event, range) in parse(source) {
         if range.start < skip_to {
             continue;
         }
@@ -1497,21 +1536,30 @@ impl NoteModel {
 
     /// A key that rewrites the Markdown around the selection (`markdown_keys`): its one edit is
     /// made here and comes back for the draft, and the selection is the one it leaves. `None`,
-    /// and nothing changes, when the key's rule does not apply (or nothing is open). A block
-    /// the caller manages (`Managed`) is its data: no rule rewrites it.
-    pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Edit> {
+    /// and nothing changes, when the key's rule does not apply, when the Reader does not agree
+    /// with its edit (`reader`, the editor's guard: the words and the rule's proposal), or when
+    /// nothing is open. A block the caller manages (`Managed`) is its data: no rule rewrites it.
+    pub fn markdown_key(
+        &mut self,
+        key: markdown_keys::MarkdownKey,
+        reader: impl FnOnce(&str, &markdown_keys::Proposal) -> bool,
+    ) -> Option<Edit> {
         let selection = self.selection()?;
         let managed =
             |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
         if managed(selection.range().start) || managed(selection.range().end) {
             return None;
         }
-        let edit = markdown_keys::markdown_key(
+        let proposal = markdown_keys::markdown_key(
             key,
             &self.source,
             selection.range(),
             selection.reversed(),
         )?;
+        if !reader(&self.source, &proposal) {
+            return None;
+        }
+        let edit = proposal.edit;
         let Edit::Replace {
             range, text, after, ..
         } = &edit

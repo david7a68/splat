@@ -156,58 +156,12 @@ impl Map {
     }
 }
 
-/// A map being copied with edits, in order. All ranges passed to it are in its input.
-struct Edit<'a> {
-    from: &'a Map,
-    to: Map,
-    copied: usize,
-}
-
-impl<'a> Edit<'a> {
-    fn new(from: &'a Map) -> Self {
-        Self {
-            from,
-            to: Map::default(),
-            copied: 0,
-        }
-    }
-
-    fn copy_to(&mut self, end: usize) {
-        self.to.copy(self.from, self.copied..end);
-        self.copied = end;
-    }
-
-    fn replace(&mut self, range: Range<usize>, bytes: usize) {
-        self.copy_to(range.start);
-        self.to.push(bytes, self.from.range(range.clone()), false);
-        self.copied = range.end;
-    }
-
-    fn finish(mut self) -> Map {
-        self.copy_to(self.from.len);
-        self.to
-    }
-}
-
-/// The map from a rewritten text back to its source of `len` bytes, from the rewrite's own
-/// records (`ContentIndex::reader_markdown_recorded`): each replacement, in source order, is its
-/// source bytes and the length of what took their place. Every other byte was copied as it is.
-pub(super) fn replaced_map(len: usize, replaced: &[(Range<usize>, usize)]) -> Map {
-    let mut identity = Map::default();
-    identity.push(len, SourceByte(0)..SourceByte(len), true);
-    let mut edit = Edit::new(&identity);
-    for (source, bytes) in replaced {
-        edit.replace(source.clone(), *bytes);
-    }
-    edit.finish()
-}
-
-pub(super) fn without_delimiters(map: &Map, deleted: Vec<usize>) -> Map {
-    let mut edit = Edit::new(map);
-    for at in deleted {
-        edit.replace(at..at + 1, 0);
-    }
-    edit.finish()
+/// The map of words to themselves, `len` bytes: the Reader parses a note's words as they are
+/// (`parse::ReaderEvents`).
+pub(super) fn identity(len: usize) -> Map {
+    let mut map = Map::default();
+    map.push(len, SourceByte(0)..SourceByte(len), true);
+    map
 }
 
 /// Pulldown gives an owned code span when it replaces line breaks with spaces and

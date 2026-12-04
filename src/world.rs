@@ -38,7 +38,7 @@ use crate::{
     roster::{GroupMember, RunGroup},
     session_notes as sessions,
 };
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
 use splat::content::{
@@ -436,12 +436,24 @@ pub(crate) fn plain_named_links(text: &str, names: &HashMap<String, String>) -> 
 }
 
 /// `with_links`, where a link to a session note shows the session's name (`link_words`).
+///
+/// The rewrite works on text, before any parse: a `|` it takes away (`[[note|words]]`) can make
+/// a line a table's head, and the Reader would then draw blocks that the note's own parse does
+/// not have (issue 994). So the rewrite is kept only where the blocks of its result are the
+/// words' own (`note_editor::block_shape`); else the words stay as they are, and the Reader
+/// draws each `[[link]]` where the parse finds it (`ContentIndex::wiki_link`).
 pub fn with_named_links(
     body: &str,
     images: &HashMap<String, PathBuf>,
     names: &HashMap<String, String>,
 ) -> String {
-    with_named_links_recorded(body, images, names, |_| NOTE_LINK).0
+    let (text, _) = with_named_links_recorded(body, images, names, |_| NOTE_LINK);
+    use crate::note_editor::block_shape;
+    if text == body || block_shape(&text) == block_shape(body) {
+        text
+    } else {
+        body.to_owned()
+    }
 }
 
 /// Tests: outside the recorded replacements, every byte of `text` is `source`'s, in order, and
@@ -553,7 +565,7 @@ pub fn with_named_links_recorded(
 pub fn headings(body: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut heading: Option<String> = None;
-    for event in Parser::new_ext(body, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH) {
+    for (event, _) in crate::note_editor::parse(body) {
         match event {
             Event::Start(Tag::Heading { .. }) => heading = Some(String::new()),
             Event::End(TagEnd::Heading(_)) => found.extend(heading.take()),

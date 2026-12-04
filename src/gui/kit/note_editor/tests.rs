@@ -8705,16 +8705,11 @@ fn hold_captures(shell: &mut Shell, words: &str, name: &str) {
 /// strong, a strikethrough, a code span: both marks or neither), no table row at its ends and no
 /// HTML block at its ends: a parse of its own, for the walks' check after a letter replaced it.
 fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
-    use pulldown_cmark::{Event, Parser, Tag};
+    use pulldown_cmark::{Event, Tag};
     if range.is_empty() {
         return Ok(());
     }
-    let events: Vec<_> = Parser::new_ext(
-        words,
-        splat_content_ui::note_editor::markdown_keys::OUTLINE_OPTIONS,
-    )
-    .into_offset_iter()
-    .collect();
+    let events: Vec<_> = splat_content_ui::note_editor::parse(words).collect();
     let meets = |part: &Range<usize>| part.start < range.end && range.start < part.end;
     let inside = |at: usize, block: &Range<usize>| block.start < at && at < block.end;
     let trimmed =
