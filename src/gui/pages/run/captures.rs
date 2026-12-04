@@ -2075,7 +2075,7 @@ fn roll_table_author() {
     );
     shell.capture("roll-table-author__01-authored-table-validation__1200x800");
 
-    shell.click("Typed roll for Valid");
+    shell.click("Your roll for Valid");
     shell.type_text("4");
     shell.press("enter");
     assert!(
@@ -2101,7 +2101,7 @@ fn roll_table_author() {
     );
     // A typed roll belongs to the reader that asked: World's result stays in World, and
     // Lookup shows the table with no result.
-    let fields = kit::probe::find_all("Typed roll for Valid");
+    let fields = kit::probe::find_all("Your roll for Valid");
     assert_eq!(fields.len(), 2, "World and Lookup each show the table");
     let by_left = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
         a.left().partial_cmp(&b.left()).unwrap()

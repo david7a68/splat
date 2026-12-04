@@ -9,6 +9,8 @@
 //!   edge and its padding (and icon) hang in the gutter.
 //! - Every target is at least 24 px; the default height is `CONTROL_HEIGHT` (30 px), the height
 //!   of a one-line text field.
+//! - Words that may not fit (a name the DM typed, in `line`) are the button's: `fit()` cuts them
+//!   with `…` in the room its parent gives, and the whole words are its hover and its name.
 use super::{OnClick, target, tooltip::tip};
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
@@ -51,6 +53,8 @@ pub struct Button {
     plain: bool,
     line_start: bool,
     full_width: bool,
+    /// Its words cut with `…` in the room its parent gives (`fit`).
+    fit: bool,
     focus: Option<gpui::FocusHandle>,
     /// The ring shows while it has the keyboard however it came (`focus_handle`), not only
     /// after a key (`track`).
@@ -76,6 +80,7 @@ impl Button {
             plain: false,
             line_start: false,
             full_width: false,
+            fit: false,
             focus: None,
             ring_always: false,
             on_click: None,
@@ -187,6 +192,14 @@ impl Button {
     /// gutter.
     pub fn line_start(mut self) -> Self {
         self.line_start = true;
+        self
+    }
+
+    /// At most as wide as its flex parent gives it: words that do not fit are cut with `…`, and once a frame
+    /// cut them, the whole words are its hover (its accessible name always is). A reason it is
+    /// blocked, or a hint, stays the hover. `line` gives this to every action.
+    pub fn fit(mut self) -> Self {
+        self.fit = true;
         self
     }
 
@@ -312,9 +325,17 @@ fn look(kind: Kind, selected: bool, enabled: bool) -> Look {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let enabled = self.blocked.is_none();
+        // Whether the last frame cut the words (`fit`): then the whole words are the hover.
+        let cut = self.fit.then(|| {
+            window.use_keyed_state(
+                ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "cut".into()),
+                cx,
+                |_, _| false,
+            )
+        });
         let look = look(self.kind, self.selected, enabled);
         let padding = self.padding();
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
@@ -327,6 +348,8 @@ impl RenderOnce for Button {
             .flex_row()
             .flex_none()
             .items_center()
+            // In a flex parent it gives up width to the parent's room (`fit`).
+            .when(self.fit, |button| button.flex_shrink(1.0))
             .h(self.height)
             .min_w(self.height)
             .px(padding)
@@ -371,7 +394,38 @@ impl RenderOnce for Button {
             let ink = if shown { c.muted } else { c.faint };
             button = button.child(div().pr(S).ty(Type::Small).text_color(ink).child(key));
         }
-        button = button.child(self.label.clone());
+        button = match &cut {
+            Some(cut) => {
+                // The words' own room: what they need is measured once here, and what they were
+                // given is read where they are painted; a change asks for one more frame.
+                let needs = super::measure::width(window, self.font(), &self.label);
+                let cut = cut.clone();
+                button.child(
+                    div()
+                        .relative()
+                        .min_w_0()
+                        .truncate()
+                        .child(self.label.clone())
+                        .child(
+                            gpui::canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, cx| {
+                                    let now = bounds.size.width + px(0.5) < needs;
+                                    if *cut.read(cx) != now {
+                                        cut.update(cx, |cut, _| *cut = now);
+                                        window.refresh();
+                                    }
+                                },
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        ),
+                )
+            }
+            None => button.child(self.label.clone()),
+        };
         if let Some(icon) = self.icon_after {
             button = button.child(
                 div()
@@ -391,7 +445,11 @@ impl RenderOnce for Button {
             };
             button = button.child(div().pl(S).ty(Type::Small).text_color(key_color).child(key));
         }
-        if let Some(words) = hover_words {
+        let whole = cut
+            .as_ref()
+            .is_some_and(|cut| *cut.read(cx))
+            .then(|| self.label.clone());
+        if let Some(words) = hover_words.or(whole) {
             button = button.tooltip(tip(words));
         }
         if enabled {
@@ -422,11 +480,13 @@ impl RenderOnce for Button {
 /// wrapped to, stands at the text edge: a quiet one is `line_start` (its words at the edge, its
 /// padding and icon in the gutter), a bordered one has its frame there. On a line the actions
 /// stand at least `S` apart (exactly `S` between actions that hang alike). Where a line wraps is
-/// the layout's: no action's place in the list says that it starts a line.
+/// the layout's: no action's place in the list says that it starts a line. An action wider than
+/// a whole line ends at the line's end, its words cut with `…` (`Button::fit`).
 pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
     let actions: Vec<Button> = actions
         .into_iter()
         .map(|action| {
+            let action = action.fit();
             if action.kind == Kind::Quiet && !action.full_width {
                 action.line_start()
             } else {
@@ -448,7 +508,16 @@ pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
         .children(
             actions
                 .into_iter()
-                .map(|action| div().flex_none().ml(reach).child(action)),
+                // An action shrinks only when it is alone on its line and still too wide.
+                // (A flex box, so the action shrinks with it; its own hang stays a margin.)
+                .map(|action| {
+                    div()
+                        .flex()
+                        .flex_shrink(1.0)
+                        .min_w_0()
+                        .ml(reach)
+                        .child(action)
+                }),
         )
 }
 

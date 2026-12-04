@@ -730,7 +730,7 @@ fn stream(
         let start = source.as_ref().map(|source| source.range.start.0);
         let other = match block {
             Block::Gap(_) | Block::Blank | Block::Hidden { comment: false } => continue,
-            Block::Rule => Other::Rule,
+            Block::Rule { .. } => Other::Rule,
             Block::QuoteStart => Other::Quote(true),
             Block::QuoteEnd => Other::Quote(false),
             Block::Paragraph(paragraph) => {

@@ -898,7 +898,7 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     let pair = show(&mut shell, words);
     pair.reset(&mut shell, Which::Note, words, 5..5, false);
     shell.type_text("s");
-    shell.click("Typed roll for River");
+    shell.click("Your roll for River");
     shell.type_text("3");
     shell.press("ctrl-z");
     assert_eq!(
