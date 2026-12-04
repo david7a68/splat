@@ -22,9 +22,8 @@ pub mod credentials;
 pub mod processing;
 #[path = "../../recording.rs"]
 pub mod recording;
-/// What a saved reference names now: the DM screen's one type (`crate::screen::resolved` in the
-/// app), from its one file.
-#[path = "../../screen/resolved.rs"]
+/// What a saved reference names now: the one type of a resolved reference, which the app
+/// re-exports as `crate::screen::resolved` for the DM screen's tiles.
 pub mod resolved;
 #[path = "../../sessions.rs"]
 pub mod sessions;

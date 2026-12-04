@@ -755,6 +755,31 @@ fn the_built_in_screen() {
     for tile in grid.tiles() {
         assert_eq!(tile.place.span(), tile.kind.spec().default);
     }
+    // The design's list (`docs/design-system.md`, The file), made from the built-in kinds in
+    // their order: a kind added to or taken from the built-in screen, or a change of the
+    // design's list alone, fails here.
+    let named: Vec<&str> = grid
+        .reading_order()
+        .into_iter()
+        .map(|tile| match &tile.kind {
+            Kind::Party => "a party tile",
+            Kind::Encounters => "an encounter tile",
+            Kind::Section(section)
+                if *section == Section::this_session(crate::sessions::WHAT_HAPPENED) =>
+            {
+                "a section tile on this session's `What happened`"
+            }
+            Kind::Lookup => "the Lookup tile",
+            other => panic!("a built-in kind the design does not list: {other:?}"),
+        })
+        .collect();
+    let (last, first) = named.split_last().expect("built-in tiles");
+    let list = format!("{}, and {last}", first.join(", "));
+    let design = include_str!("../../docs/design-system.md").replace("\n  ", " ");
+    assert!(
+        design.contains(&format!("one grid, `Table`, with {list}.")),
+        "the design lists the built-in screen as: {list}"
+    );
 }
 
 /// The row height: 72 px by default, 48 to 120 px in steps of 4; the grid shown is the one kept
