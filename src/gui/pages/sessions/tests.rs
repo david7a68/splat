@@ -4,6 +4,7 @@
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
+use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::recording::Health;
@@ -2502,36 +2503,10 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
-    // Beside the DM screen, a press on the page's blank room (the band's line beside the grid's
-    // tab; the stacked tiles fill the grid) leaves the keyboard on no control: what the DM types
-    // or pastes still goes in the note. No page keeps a keyboard of its own that the panel does
-    // not know (`gui::page_focus`).
+    // Beside every page, a press on its blank room leaves the keyboard with no control: the
+    // walk at the end of this test.
     shell.click("DM screen");
     assert!(shell.read(|root| root.app.sessions.notes_open));
-    // The blank room between two tiles: the built-in tiles fill the narrow grid's column, the
-    // encounter tile under the party.
-    let (party, next) = (
-        shell.bounds("tile Party").expect("the party tile"),
-        shell
-            .bounds("tile Fights and groups")
-            .expect("the encounter tile"),
-    );
-    let blank = gpui::point(party.center().x, (party.bottom() + next.top()) / 2.0);
-    assert!(
-        party.bottom() < blank.y && blank.y < next.top(),
-        "a gutter between the tiles: {party:?} {next:?}"
-    );
-    shell.click_at(blank);
-    shell.type_text("Screen words");
-    shell.update(|_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Pasted beside".into()));
-    });
-    shell.press("ctrl-v");
-    let words = note_words(&mut shell);
-    assert!(
-        words.contains("Screen words") && words.contains("Pasted beside"),
-        "words typed and pasted beside the DM screen go in the note: {words:?}"
-    );
     // Issue 984 in the panel: Ctrl+B on a selection puts strong marks around it, and one
     // Ctrl+Z takes them back.
     let unmarked = note_words(&mut shell);
@@ -3038,6 +3013,198 @@ fn notes_panel_beside_another_page() {
         panel.rows >= 300 && panel.built < 100,
         "The Notes panel builds only the rows near its view: {panel:?}"
     );
+    // Beside every page, a press on blank room inside the page's own body leaves the keyboard
+    // with no control (the shell's page area, `SplatRoot::page_area`): an input method's
+    // composition, then words typed or pasted, go in the note and are saved. A page with a
+    // focusable element of its own around its content would take the keyboard at that press,
+    // and the words would be lost.
+    let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    assert!(shell.read(|root| root.app.sessions.notes_open));
+    // A press on the rail's blank room (between its pages and Lookup) takes the keyboard from a
+    // control to the page area too, as a press on the page's blank room does.
+    let note =
+        shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
+    shell.update(|_, window, cx| note.focus(window, cx));
+    let rail = shell.update(|root, window, cx| root.rail_width(window, cx));
+    let (campaign, lookup) = (
+        shell.bounds("Campaign").expect("the rail's Campaign"),
+        shell.bounds("Lookup").expect("the rail's Lookup"),
+    );
+    assert!(campaign.right() <= rail && campaign.bottom() < lookup.top());
+    assert!(!shell.update(|root, window, _| root.focus.is_focused(window)));
+    shell.click_at(gpui::point(
+        campaign.center().x,
+        (campaign.bottom() + lookup.top()) / 2.0,
+    ));
+    assert!(
+        shell.update(|root, window, _| root.focus.is_focused(window)),
+        "a press on the rail's blank room leaves the keyboard with no control"
+    );
+    // Each page whose press gave the keyboard to an element of its own.
+    let mut taken = Vec::new();
+    // The run comes last: an open run changes the other pages (the run strip, the DM screen's
+    // run tile).
+    for page in [
+        Page::Timeline,
+        Page::Encounters,
+        Page::World,
+        Page::Party,
+        Page::Library,
+        Page::Campaign,
+        Page::Settings,
+        Page::Screen,
+        Page::Sessions,
+        Page::Run,
+    ] {
+        // Every page by name: a new page does not compile until it has its row here.
+        let blank = match page {
+            // The Session page has the note itself; the Notes panel is never beside it.
+            Page::Sessions => continue,
+            // The blank room between two tiles: the built-in tiles fill the narrow grid's column,
+            // the encounter tile under the party.
+            Page::Screen => {
+                shell.click("DM screen");
+                let (party, next) = (
+                    shell.bounds("tile Party").expect("the party tile"),
+                    shell
+                        .bounds("tile Fights and groups")
+                        .expect("the encounter tile"),
+                );
+                let blank = gpui::point(party.center().x, (party.bottom() + next.top()) / 2.0);
+                assert!(
+                    party.bottom() < blank.y && blank.y < next.top(),
+                    "a gutter between the tiles: {party:?} {next:?}"
+                );
+                blank
+            }
+            Page::Run => {
+                crate::gui::pages::run::tests::open_saved(&mut shell, crate::fixtures::RUN);
+                if !shell.read(|root| root.app.sessions.notes_open) {
+                    shell.press("ctrl-j");
+                }
+                run_blank(&mut shell)
+            }
+            // The entry list fills the left: the reader's blank room.
+            Page::Library => {
+                shell.click(page.name());
+                page_blank(&mut shell, Corner::BottomRight)
+            }
+            // The Campaign page opens on Packages: the corner is in the Packages tab's body.
+            Page::Encounters
+            | Page::Timeline
+            | Page::World
+            | Page::Party
+            | Page::Campaign
+            | Page::Settings => {
+                shell.click(page.name());
+                page_blank(&mut shell, Corner::BottomLeft)
+            }
+        };
+        assert_eq!(shell.read(|root| root.app.page), page);
+        assert!(
+            shell.read(|root| root.app.sessions.notes_open),
+            "{page:?}: the Notes panel is beside the page"
+        );
+        shell.click_at(blank);
+        if !shell.update(|root, window, _| root.focus.is_focused(window)) {
+            taken.push(page);
+            continue;
+        }
+        // An input method's composition, before any plain key: GPUI gives the platform the page
+        // area's text input (the note's), and the platform sends it the marked text, then the
+        // commit. The note's editor takes the keyboard and holds the composition.
+        let mut platform = shell
+            .read(|root| root.pages.sessions.note.platform_text.clone())
+            .unwrap_or_else(|| panic!("{page:?}: the page area gives the platform a text input"));
+        let composed = format!("仮名{}", page.name());
+        shell.update(|_, window, cx| {
+            use gpui::InputHandler as _;
+            platform.replace_and_mark_text_in_range(None, "kana", None, window, cx);
+            assert!(
+                platform.marked_text_range(window, cx).is_some(),
+                "{page:?}: the note's editor holds the composition"
+            );
+            platform.replace_text_in_range(None, &composed, window, cx);
+        });
+        // The keyboard is the note's now: each of the next words starts with a press on the
+        // page's blank room again.
+        shell.click_at(blank);
+        assert!(
+            shell.update(|root, window, _| root.focus.is_focused(window)),
+            "{page:?}: a press on the blank room takes the keyboard from the note"
+        );
+        let typed = format!("Typed beside {}", page.name());
+        shell.type_text(&typed);
+        shell.click_at(blank);
+        assert!(
+            shell.update(|root, window, _| root.focus.is_focused(window)),
+            "{page:?}: a press on the blank room takes the keyboard from the note"
+        );
+        let pasted = format!("Pasted beside {}", page.name());
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.clone()));
+        });
+        shell.press("ctrl-v");
+        let words = note_words(&mut shell);
+        assert!(
+            words.contains(&composed) && !words.contains("kana"),
+            "{page:?}: the composed word is in the note, its marked text gone: {words:?}"
+        );
+        assert!(
+            words.contains(&typed) && words.contains(&pasted),
+            "{page:?}: words typed and pasted beside the page go in the note: {words:?}"
+        );
+        shell.press("ctrl-s");
+        let path = shell
+            .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+            .expect("the note");
+        let file = std::fs::read_to_string(&path).expect("the note's file");
+        assert!(
+            [&composed, &typed, &pasted]
+                .iter()
+                .all(|words| file.contains(words.as_str())),
+            "{page:?}: the note's words are saved: {file:?}"
+        );
+    }
+    assert!(
+        taken.is_empty(),
+        "a press on blank room in the body of {taken:?} leaves the keyboard with no control"
+    );
+}
+
+/// A press on no control inside the run page: above its dock (the Amount row), at the page
+/// area's right, below the last row of the roster.
+pub(crate) fn run_blank(shell: &mut Shell) -> gpui::Point<gpui::Pixels> {
+    let amount = shell.bounds("Amount").expect("the run's Amount");
+    let right = page_blank(shell, Corner::BottomRight);
+    gpui::point(right.x, amount.top() - gpui::px(48.0))
+}
+
+/// A corner of the page area, inside its padding (the page's content fills the page area).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Corner {
+    BottomLeft,
+    BottomRight,
+}
+
+/// A press on no control inside the page's own body: a bottom corner of the page area.
+pub(crate) fn page_blank(shell: &mut Shell, corner: Corner) -> gpui::Point<gpui::Pixels> {
+    use crate::gui::theme::{M, S};
+    shell.update(|root, window, cx| {
+        let viewport = window.viewport_size();
+        let y = viewport.height - S - gpui::px(8.0);
+        let x = match corner {
+            Corner::BottomLeft => root.rail_width(window, cx) + M + gpui::px(8.0),
+            Corner::BottomRight => {
+                viewport.width - root.side_width(window, cx).unwrap_or_default() - M - gpui::px(8.0)
+            }
+        };
+        gpui::point(x, y)
+    })
 }
 
 /// `/` at a word's start opens the command menu at the note; its letters narrow it; Escape

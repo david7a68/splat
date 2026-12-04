@@ -24,7 +24,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     sync::Arc,
-    sync::mpsc,
 };
 use uuid::Uuid;
 
@@ -336,10 +335,14 @@ mod history;
 /// The page as plain data and its acts, for the GPUI page (`src/gui/pages/encounters/`).
 #[path = "encounters/model.rs"]
 pub mod model;
+#[path = "encounters/reading.rs"]
+mod reading;
 #[path = "encounters/results_key.rs"]
 mod results_key;
 #[path = "encounters/run_settings_view.rs"]
 mod run_settings_view;
+#[path = "encounters/runs.rs"]
+mod runs;
 // The one member-fault form and its row, for Arrivals in the run (Contract B, R).
 use groups::GroupDraft;
 pub(crate) use groups::{
@@ -2422,7 +2425,16 @@ struct Snapshot {
     options: crate::encounter_settings::Options,
     saved_options: crate::encounter_settings::Options,
     campaign_text: String,
-    runs: Vec<crate::encounter_run::SavedRunInfo>,
+    /// The saved runs as the last read of the run folder found them. Read only through
+    /// `Encounters::runs_now`, which puts the open run over its own row.
+    runs: runs::Rows,
+    /// The run folder's change count when `runs` was read: when it moves (a run closed,
+    /// deleted, put back, copied), the page reads the runs again (`follow_run_folder`).
+    runs_seen: splat_campaign::changes::Seen,
+    /// What the read this list came from was made from (`reading::Basis`): when it no longer
+    /// holds, the idle page reads again (`follow_reads`). `None`: a read with no basis (a check
+    /// of the files, a test's), which nothing follows.
+    basis: Option<reading::Basis>,
     /// Each read of `runs` (`take_run_list`): a new revision, for `RunFacts`.
     runs_read: crate::design::memo::Revised<()>,
     /// AB1, R41: the run list could not be read, and why. The footer says it in its tone, and
@@ -2675,6 +2687,11 @@ impl Snapshot {
             .collect();
         let options = crate::encounter_settings::Options::load(campaign, &catalogue)?;
         let directory = options.directory(campaign)?;
+        // Noted before the list is read, so a run saved while it reads is counted.
+        let runs_seen = splat_campaign::changes::Seen::begin([(
+            directory.as_path(),
+            &splat_campaign::changes::ANY,
+        )]);
         let read = crate::encounter_run::Run::list(&directory, campaign.id);
         // A folder the timeline names runs in is not one that was never made.
         let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)))
@@ -2715,7 +2732,9 @@ impl Snapshot {
             options: options.clone(),
             saved_options: options,
             campaign_text: document.text,
-            runs: Vec::new(),
+            runs: runs::Rows::default(),
+            runs_seen,
+            basis: None,
             runs_read: crate::design::memo::Revised::new(()),
             runs_unread: None,
             runs_missing: None,
@@ -2741,9 +2760,9 @@ impl Snapshot {
         self.runs_unread = None;
         self.runs_read.revise(|_| crate::design::memo::Changed::Yes);
         match read {
-            Ok(runs) => self.runs = runs,
+            Ok(runs) => self.runs = runs::Rows::read(runs),
             Err(error) => {
-                self.runs.clear();
+                self.runs = runs::Rows::default();
                 if missing {
                     self.runs_missing = Some(error);
                 } else {
@@ -3149,6 +3168,10 @@ pub struct PlanKept {
     pub groups: Arc<[Arc<crate::encounter_run::RunGroup>]>,
 }
 
+/// The token that makes a run the window's open run (`Run::hold_file`). Its field is private, so
+/// only this module makes one: a run read only to list it (`Run::list`) cannot hold its file.
+pub struct InWindow(());
+
 #[derive(Default)]
 pub struct Encounters {
     /// The app's one store of world texts (`world::texts`), which the frame logic hands over:
@@ -3177,9 +3200,8 @@ pub struct Encounters {
     ready_lines: crate::difficulty::Kept<Uuid>,
     /// The snapshot revision that `ready_lines` was last trimmed to.
     ready_lines_seen: Option<Uuid>,
-    pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
-    /// The load in progress keeps the open draft and any edited settings.
-    refreshing: bool,
+    /// The background read of the campaign: idle, asked for, or in flight (`reading`).
+    reading: reading::Reading,
     draft: Option<Draft>,
     search: String,
     /// The campaign whose run folder this page has seen hold runs, or fail to read (AB1).
@@ -3202,10 +3224,15 @@ pub struct Encounters {
     /// B4c: the plan refusal's check, keyed by the snapshot revision: whether the refusal for
     /// that group still stands. An unchanged campaign read does not compare the drafts.
     plan_refusal_check: Option<(PlanRefusalKey, bool)>,
-    /// Test only: while set, `poll` takes no new read of the campaign (a load in flight waits),
-    /// so a proof's window of unchanged frames keeps one snapshot revision.
+    /// Test only: while set, `poll` lands no read of the campaign (a read in flight waits; a read
+    /// asked for still starts), so a proof's window of unchanged frames keeps one snapshot
+    /// revision.
     #[cfg(any(test, feature = "test-support"))]
     pub hold_reads: bool,
+    /// Test only: while set, each read started waits to read until a test waits for it
+    /// (`wait_for_load`), as a read does on a loaded computer.
+    #[cfg(any(test, feature = "test-support"))]
+    pub gate_reads: bool,
     /// Bumped on each frame that can change a draft (an editing input) and the frame after it,
     /// because a click's change lands late in its frame.
     edit_epoch: u64,
@@ -3542,20 +3569,14 @@ impl Encounters {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some()
+        self.reading.busy()
     }
 
     /// Block until the load in flight has its result (its completion signal, never a clock),
     /// and hand that result to the next `poll`, which takes it as it takes any. A test's wait.
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
-        if let Some(rx) = self.pending.take() {
-            let (tx, ready) = mpsc::channel();
-            if let Ok(result) = rx.recv() {
-                let _ = tx.send(result);
-            }
-            self.pending = Some(ready);
-        }
+        self.reading.wait();
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -3645,10 +3666,9 @@ impl Encounters {
     /// Identify the open copy when several unfinished runs share an encounter.
     pub fn run_copy_label(&self) -> Option<String> {
         let run = self.run.as_ref()?.live_info()?;
-        let snapshot = self.snapshot.as_ref()?;
-        let others = snapshot.runs.iter().any(|other| {
-            other.id != run.id
-                && other.standing == crate::encounter_run::Standing::Unfinished
+        let runs = self.runs_now();
+        let others = runs.beside().any(|other| {
+            other.standing == crate::encounter_run::Standing::Unfinished
                 && (if run.source.is_some() {
                     other.source == run.source
                 } else {
@@ -3727,19 +3747,8 @@ impl Encounters {
     }
     /// The saved runs used by the Session plan and Timeline.
     pub fn saved_runs(&self) -> Vec<crate::encounter_run::SavedRunInfo> {
-        let mut runs = self
-            .snapshot
-            .as_ref()
-            .map_or_else(Vec::new, |snapshot| snapshot.runs.clone());
-        if let Some(open) = self
-            .run
-            .as_ref()
-            .and_then(crate::encounter_run::Run::live_info)
-        {
-            runs.retain(|run| run.id != open.id);
-            runs.push(open);
-        }
-        runs
+        let runs = self.runs_now();
+        runs.beside().chain(runs.open()).cloned().collect()
     }
 
     /// Every encounter the campaign has, for a session's plan.
@@ -3797,18 +3806,15 @@ impl Encounters {
     }
 
     pub fn plan_fights(&self) -> Vec<PlanFight> {
+        let runs = self.runs_now();
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
                 .templates
                 .iter()
                 .map(|template| PlanFight {
-                    saved: snapshot
-                        .runs
-                        .iter()
-                        .find(|run| {
-                            run.source == Some(template.id)
-                                && run.standing == crate::encounter_run::Standing::Unfinished
-                        })
+                    saved: runs
+                        .unfinished()
+                        .find(|run| run.source == Some(template.id))
                         .cloned(),
                     id: template.id,
                     name: template.name.clone(),
@@ -3847,8 +3853,8 @@ impl Encounters {
     /// Why no fight can start now, in words.
     pub fn plan_blocked(&self) -> Option<&'static str> {
         self.start_blocked().or(self
-            .pending
-            .is_some()
+            .reading
+            .busy()
             .then_some("Still reading this campaign."))
     }
     /// The words of the last act that did not start or open a fight, taken: a DM screen tile
@@ -3871,7 +3877,7 @@ impl Encounters {
                     if let Some(carry) = &self.carry {
                         run.rest_saved_setup(carry.rest_order);
                     }
-                    self.run = Some(run);
+                    self.install_run(run);
                     self.go_to_run = true;
                     self.error = None;
                 }
@@ -3895,7 +3901,7 @@ impl Encounters {
             match crate::encounter_run::Run::open(path, active.id) {
                 Ok(mut run) => {
                     run.guard_campaign(&active.path);
-                    self.run = Some(run);
+                    self.install_run(run);
                 }
                 Err(error) => {
                     self.error = Some(error);
@@ -3922,10 +3928,10 @@ impl Encounters {
             .as_ref()
             .filter(|run| run.ended())
             .map(|run| run.id());
-        let read = self.history_read.as_ref().and_then(|(path, _)| {
-            let runs = &self.snapshot.as_ref()?.runs;
-            runs.iter().find(|run| run.path == *path)?.id
-        });
+        let read = self
+            .history_read
+            .as_ref()
+            .and_then(|(path, _)| self.runs_now().all().find(|run| run.path == *path)?.id);
         // An edit that waits for its save over a file that changed on disk: the rule cannot say
         // which fight was played last, as `Run::unend` finds (review of PR 666).
         let unsettled = timeline.unsaved() && timeline.moved_under_edit.is_some();
@@ -3959,20 +3965,12 @@ impl Encounters {
         if self.has_run() {
             return None;
         }
-        self.snapshot
-            .as_ref()?
-            .runs
-            .iter()
+        self.runs_now()
+            .beside()
             .find(|run| run.standing == crate::encounter_run::Standing::Unfinished)
     }
     pub fn paused_run_count(&self) -> usize {
-        self.snapshot.as_ref().map_or(0, |snapshot| {
-            snapshot
-                .runs
-                .iter()
-                .filter(|run| run.standing == crate::encounter_run::Standing::Unfinished)
-                .count()
-        })
+        self.runs_now().unfinished().count()
     }
     /// A new encounter from a session's plan. It joins the plan, and back leads there.
     /// Whether a fight is open that has not ended.
@@ -4350,7 +4348,7 @@ impl Encounters {
                 draft.name = name;
                 break;
             };
-            let run = snapshot.runs.iter().any(|run| {
+            let run = self.runs_now().all().any(|run| {
                 run.source == Some(template.id)
                     || (run.source.is_none() && run.encounter.eq_ignore_ascii_case(&template.name))
             });
@@ -4425,7 +4423,9 @@ impl Encounters {
             .as_ref()
             .is_some_and(crate::encounter_run::Run::pending_sync)
     }
-    fn reload(&mut self, ctx: &StateContext, campaign: Campaign, modules: Vec<Module>) {
+    /// Read the campaign anew: the page empties, and the read starts at the next poll, from the
+    /// inputs then (`reading`).
+    fn reload(&mut self, campaign: Campaign) {
         // A reload is a disk event too: a separated copy changed by another program ends.
         self.refresh_separations();
         self.creature = None;
@@ -4449,8 +4449,7 @@ impl Encounters {
         self.snapshot = None;
         self.forget_ready_lines();
         self.error = None;
-        self.refreshing = false;
-        self.start_load(ctx, campaign, modules);
+        self.reading.step(reading::Event::Want(reading::Kind::Load));
     }
     /// G118: the Ready rows' kept lines end with the snapshot they were fitted for: at a
     /// reload or a campaign switch, and when a load fails.
@@ -4458,14 +4457,11 @@ impl Encounters {
         self.ready_lines = crate::difficulty::Kept::default();
         self.ready_lines_seen = None;
     }
-    fn start_load(&mut self, ctx: &StateContext, campaign: Campaign, modules: Vec<Module>) {
-        let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
-        let ctx = ctx.waker();
-        std::thread::spawn(move || {
-            let _ = tx.send(Snapshot::load(&campaign, &modules));
-            ctx.request_repaint();
-        });
+    /// Ask for a read of the campaign that keeps the open draft and edited settings. It starts
+    /// at the next poll, from the inputs then, and ends any read in flight (`reading`).
+    fn want_refresh(&mut self) {
+        self.reading
+            .step(reading::Event::Want(reading::Kind::Refresh));
     }
     /// New content on disk. The open draft stays, however unsaved (T8.1).
     pub fn refresh_content(
@@ -4480,11 +4476,10 @@ impl Encounters {
                 .as_ref()
                 .is_some_and(|c| c.id == active.id && c.path == active.path)
         {
-            let _ = root;
+            let _ = (root, ctx);
             // A disk change: a separated copy changed by another program ends its result.
             self.refresh_separations();
-            self.refreshing = true;
-            self.start_load(ctx, active, campaigns.modules().to_vec());
+            self.want_refresh();
         }
     }
     /// Keep the snapshot current. The shell calls this every frame.
@@ -4518,48 +4513,56 @@ impl Encounters {
         self.run_facts.0.set(facts);
     }
 
+    /// The one install of the window's open run: from now on it holds its file
+    /// (`Run::hold_file`), so its own saves are no news to the list.
+    fn install_run(&mut self, mut run: crate::encounter_run::Run) {
+        run.hold_file(InWindow(()));
+        self.run = Some(run);
+    }
     fn poll_reads(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         #[cfg(any(test, feature = "test-support"))]
-        if self.hold_reads {
-            return;
-        }
+        let hold = reading::Hold {
+            results: self.hold_reads,
+            gate: self.gate_reads,
+        };
+        #[cfg(not(any(test, feature = "test-support")))]
+        let hold = reading::Hold::default();
+        let held = hold.results;
         // A run restored at startup comes before the first load. With nothing loaded,
         // there is nothing a load could drop, so it does not wait for the run to close.
-        if let Some(active) = campaigns.active_campaign()
+        if !held
+            && let Some(active) = campaigns.active_campaign()
             && match &self.active {
                 None => true,
                 Some(c) => (c.id != active.id || c.path != active.path) && !self.dirty(),
             }
         {
-            self.reload(ctx, active, campaigns.modules().to_vec());
+            self.reload(active);
         }
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.pending = None;
-                    match result {
-                        Ok(mut s) => {
-                            if std::mem::take(&mut self.refreshing)
-                                && let Some(old) = &self.snapshot
-                            {
-                                s.keep_edited_settings(old);
-                            }
-                            self.note_run_folder(&mut s);
-                            self.snapshot = Some(s);
-                        }
-                        Err(e) => {
-                            self.forget_ready_lines();
-                            self.error = Some(e);
-                        }
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.forget_ready_lines();
-                    self.error = Some("Loading stopped. Reload to retry.".into());
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
+        // The page's campaign as the app has it now (a D&D Beyond link made since): every read
+        // begins from it, and a read that began from another lands nowhere.
+        let inputs = self
+            .active
+            .as_ref()
+            .and_then(|page| reading::Inputs::now(campaigns, page));
+        if let Some(inputs) = inputs
+            && self.active.as_ref() != Some(inputs.campaign)
+        {
+            self.active = Some(inputs.campaign.clone());
+        }
+        let landed = self
+            .reading
+            .step(reading::Event::Poll { inputs, ctx, hold });
+        if let Some(landed) = landed {
+            self.land(landed);
+        }
+        // A held page still asks: the read starts and waits, as a test that holds reads expects
+        // after a save. The run list is read on this thread, so it waits for the hold's end.
+        if let Some(inputs) = inputs {
+            self.follow_reads(inputs);
+        }
+        if !held {
+            self.follow_run_folder();
         }
         // Only a dropped key can leave a dead result. Ending a result can drop the last copy of
         // another draft (a removed group's Undo holds that group), so it looks again.
@@ -4595,7 +4598,7 @@ impl Encounters {
             self.save_draft(ctx, active, modules);
         }
     }
-    fn save_draft(&mut self, ctx: &StateContext, active: &Campaign, modules: &[Module]) {
+    fn save_draft(&mut self, _ctx: &StateContext, active: &Campaign, modules: &[Module]) {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
@@ -4673,10 +4676,6 @@ impl Encounters {
                 self.error = Some(e);
             }
         }
-        if groups_saved {
-            self.refreshing = true;
-            self.start_load(ctx, active.clone(), modules.to_vec());
-        }
     }
     /// Make the creature on this row the campaign's own: a copy, swapped in, and open beside
     /// the roster. A creature that is already its own only opens.
@@ -4749,15 +4748,83 @@ impl Encounters {
             Err(e) => self.error = Some(e),
         }
     }
+    /// The one way a background read's result becomes the list: only a read `reading` checked
+    /// (its campaign is the page's, and no change Splat made landed after it began) gets here.
+    fn land(&mut self, landed: reading::Landed) {
+        let reading::Landed {
+            kind,
+            result,
+            basis,
+        } = landed;
+        match result {
+            Ok(mut snapshot) => {
+                if kind == reading::Kind::Refresh
+                    && let Some(old) = &self.snapshot
+                {
+                    snapshot.keep_edited_settings(old);
+                }
+                snapshot.basis = Some(basis);
+                self.note_run_folder(&mut snapshot);
+                self.snapshot = Some(snapshot);
+                // A run saved after the read listed the folder (the read's other folders had no
+                // change): the runs are read again before any frame draws the list.
+                self.follow_run_folder();
+            }
+            Err(e) => {
+                // The list stays as it was, and its basis is the one this read tried: the page
+                // reads again at the next change, not on each frame.
+                if let Some(snapshot) = &mut self.snapshot {
+                    snapshot.basis = Some(basis);
+                }
+                self.forget_ready_lines();
+                self.error = Some(e);
+            }
+        }
+    }
+    /// The idle page follows the basis of its list (`reading::Basis`): when the inputs changed
+    /// (a package registered or removed, a D&D Beyond link made) or a change that concerns the
+    /// list landed since its read (a save of an encounter, a group, a creature or a sheet, by
+    /// any writer on any thread), it asks for a read. So no writer asks after its own save. A
+    /// quiet frame compares the campaign, the package list and the counts.
+    fn follow_reads(&mut self, inputs: reading::Inputs<'_>) {
+        if !self.reading.busy()
+            && self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.basis.as_ref())
+                .is_some_and(|basis| !basis.holds(inputs))
+        {
+            self.want_refresh();
+        }
+    }
+    /// The runs follow the run folder: when a change Splat made there landed after the runs
+    /// were read (a run closed or let its file go, a save deleted or put back, a recovery
+    /// copy), they are read again now. A quiet frame compares two counts.
+    fn follow_run_folder(&mut self) {
+        if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.runs_seen.holds())
+            && let Some(active) = self.active.clone()
+        {
+            self.read_runs_again(&active);
+        }
+    }
     /// Read the campaign again now: a row must not show a new creature as unavailable.
     fn reload_snapshot(&mut self, active: &Campaign, modules: &[Module]) {
-        // A read made now is newer than any read still in flight: that one's result is older
-        // and must not replace this one when it lands.
-        self.pending = None;
-        self.refreshing = false;
+        // A read made now is newer than any read still in flight or asked for: that one's
+        // result is older and must not replace this one when it lands.
+        self.reading.step(reading::Event::ReadNow);
+        // A change Splat makes while this read runs (a worker's save of a sheet) may be missing
+        // from it: its basis no longer holds then, and the idle page reads again.
+        let basis = reading::Basis::begin(reading::Inputs {
+            campaign: active,
+            modules,
+        });
         match Snapshot::load(active, modules) {
             // Run settings being edited are the DM's, and this read must not drop them.
             Ok(mut snapshot) => {
+                snapshot.basis = Some(basis);
                 if let Some(old) = self.snapshot.take() {
                     snapshot.options = old.options;
                     snapshot.saved_options = old.saved_options;
@@ -4958,7 +5025,7 @@ impl Encounters {
             Ok(mut run) => {
                 run.guard_campaign(&campaign.path);
                 run.restore_sync(synced);
-                self.run = Some(run);
+                self.install_run(run);
                 self.go_to_run = true;
             }
             Err(error) => {
@@ -5021,6 +5088,13 @@ impl Encounters {
             return;
         };
         let directory = s.saved_options.directory(active);
+        // Noted before the list is read, so a run saved while it reads is counted.
+        s.runs_seen = splat_campaign::changes::Seen::begin(
+            directory
+                .as_deref()
+                .ok()
+                .map(|directory| (directory, &splat_campaign::changes::ANY)),
+        );
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
             .and_then(|dir| crate::encounter_run::Run::list(&dir, active.id));
@@ -5814,7 +5888,7 @@ impl Encounters {
                 let deleted = self
                     .snapshot
                     .as_ref()
-                    .and_then(|s| s.runs.iter().find(|run| run.path == path))
+                    .and_then(|s| s.runs.at(&path))
                     .map(crate::encounter_run::DeletedRun::delete);
                 match deleted {
                     Some(Ok(deleted)) => {
@@ -5858,7 +5932,7 @@ impl Encounters {
         }
         match self.start_run(active, modules) {
             Ok(run) => {
-                self.run = Some(run);
+                self.install_run(run);
                 self.go_to_run = true;
                 self.error = None;
             }
@@ -6039,9 +6113,9 @@ impl Encounters {
     /// is the footer's error.
     fn options_committed(
         &mut self,
-        ctx: &StateContext,
+        _ctx: &StateContext,
         active: &Campaign,
-        modules: Vec<Module>,
+        _modules: Vec<Module>,
         result: Result<Option<String>, String>,
     ) {
         match result {
@@ -6053,7 +6127,7 @@ impl Encounters {
                     .as_ref()
                     .map(|snapshot| (active.id, snapshot.options.as_saved()));
                 self.saved = true;
-                self.reload(ctx, active.clone(), modules);
+                self.reload(active.clone());
                 self.error = warning;
             }
             Err(e) => self.error = Some(e),
@@ -6166,9 +6240,11 @@ mod tests {
         let active = campaign(dir.path());
         let older = Snapshot::load(&active, &[]);
         creature(dir.path(), "Mist Rider", false);
-        let mut encounters = Encounters::default();
-        let (tx, rx) = mpsc::channel();
-        encounters.pending = Some(rx);
+        let (reading, tx) = reading::Reading::by_hand(&active, &[]);
+        let mut encounters = Encounters {
+            reading,
+            ..Default::default()
+        };
         encounters.refresh_now(&active, &[]);
         assert!(!encounters.busy(), "the older read no longer counts");
         assert!(
@@ -6181,6 +6257,466 @@ mod tests {
                 .as_ref()
                 .is_some_and(|s| s.creatures.iter().any(|c| c.name == "Mist Rider")),
             "the read made now is the one kept"
+        );
+    }
+
+    /// #955: a page on `active`, with the app's registry of campaigns, whose first read landed.
+    struct Page {
+        page: Encounters,
+        campaigns: crate::campaigns::Campaigns,
+        ctx: StateContext,
+        _settings: tempfile::TempDir,
+    }
+
+    impl Page {
+        fn on(active: &Campaign) -> Self {
+            let settings = tempfile::tempdir().unwrap();
+            let mut campaigns =
+                crate::campaigns::Campaigns::open_at(settings.path().join("settings.json"));
+            campaigns.open_for_test(active);
+            let mut held = Self {
+                page: Encounters::default(),
+                campaigns,
+                ctx: StateContext::new(),
+                _settings: settings,
+            };
+            held.settle();
+            assert!(held.page.snapshot.is_some(), "the first read landed");
+            held
+        }
+        fn poll(&mut self) {
+            self.page.poll(&self.ctx, &self.campaigns);
+        }
+        /// Every read in flight or asked for lands, each on its own result, never a clock.
+        fn settle(&mut self) {
+            for _ in 0..5 {
+                self.poll();
+                if !self.page.busy() {
+                    return;
+                }
+                self.page.wait_for_load();
+            }
+            self.poll();
+            assert!(!self.page.busy(), "the reads ended");
+        }
+        /// A read of the campaign as the files are now, held: it has its result (read before the
+        /// act that comes next) and does not land until `release`.
+        fn hold_a_read(&mut self) {
+            self.page.hold_reads = true;
+            self.page.want_refresh();
+            self.poll();
+            assert!(self.page.busy(), "the read is in flight");
+            self.page.wait_for_load();
+        }
+        /// The held read's frame: it lands, or is dropped and replaced once.
+        fn release(&mut self) {
+            self.page.hold_reads = false;
+            self.poll();
+        }
+        /// The standing of the run `id` in the list as it stands.
+        fn standing(&self, id: Uuid) -> Option<crate::encounter_run::Standing> {
+            self.page
+                .saved_runs()
+                .into_iter()
+                .find(|run| run.id == Some(id))
+                .map(|run| run.standing)
+        }
+    }
+
+    /// An encounter named `name` with one creature, saved, and a paused run of it (combat begun) whose file is
+    /// let go.
+    fn paused_run(active: &Campaign, name: &str) -> (std::path::PathBuf, Uuid) {
+        let mut draft = Draft::new();
+        draft.name = name.into();
+        draft.add(
+            stat_creature(&active.path, &format!("Wolf of {name}"), 20),
+            false,
+        );
+        draft.save(active, &[]).unwrap();
+        let editor = Encounters {
+            active: Some(active.clone()),
+            draft: Some(draft),
+            ..Default::default()
+        };
+        let mut run = editor.start_run(active, &[]).unwrap();
+        for index in 0..run.state.participants.len() {
+            run.apply(crate::encounter_run::Command::Initiative(index, Some(10)))
+                .unwrap();
+        }
+        run.apply(crate::encounter_run::Command::Begin).unwrap();
+        run.save().unwrap();
+        (run.path().unwrap().to_owned(), run.id())
+    }
+
+    /// #955: an older background read never lands after a newer state. Each walk-through holds a
+    /// read that has its result from before the act, then lets it land.
+    #[test]
+    fn an_older_read_never_lands_after_a_newer_state() {
+        use crate::encounter_run::{Command, Standing};
+        // 1. A saved draft's name does not go back.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let mut draft = Draft::new();
+        draft.name = "Ambush".into();
+        draft.add(stat_creature(dir.path(), "Wolf", 20), false);
+        draft.save(&active, &[]).unwrap();
+        let path = draft.path.clone();
+        let mut held = Page::on(&active);
+        let mut open = Draft::open(&active.path, &path).unwrap();
+        open.name = "Ambush at Dawn".into();
+        held.page.draft = Some(open);
+        held.hold_a_read();
+        held.page.save_draft(&StateContext::new(), &active, &[]);
+        assert!(held.page.saved, "the draft saved");
+        held.release();
+        assert_eq!(
+            held.page.plan_names().0,
+            ["Ambush at Dawn"],
+            "the read begun before the save does not put the old name back"
+        );
+        held.settle();
+        assert_eq!(held.page.plan_names().0, ["Ambush at Dawn"]);
+
+        // 2. A fight ended and closed before the first read lands is not offered to Resume.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let (path, id) = paused_run(&active, "Wolf den");
+        let mut held = Page::on(&active);
+        held.page.snapshot = None;
+        held.page.restore_run(&path, &active, &[]);
+        held.hold_a_read();
+        let run = held.page.run.as_mut().unwrap();
+        run.apply(Command::End("Won".into())).unwrap();
+        run.autosave();
+        held.page.close_shown_run(&active);
+        held.release();
+        assert_ne!(
+            held.standing(id),
+            Some(Standing::Unfinished),
+            "the read begun before the close does not offer Resume"
+        );
+        held.settle();
+        assert_eq!(
+            held.standing(id),
+            Some(Standing::Ended),
+            "the replacement read"
+        );
+
+        // 2b. The same after Save as a new run, when a sync ended the original on disk.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let (path, id) = paused_run(&active, "Wolf den");
+        let unfinished = fs::read(&path).unwrap();
+        let ended = {
+            let mut other = crate::encounter_run::Run::open(&path, active.id).unwrap();
+            other.apply(Command::End("Won".into())).unwrap();
+            other.save().unwrap();
+            fs::read(&path).unwrap()
+        };
+        fs::write(&path, &unfinished).unwrap();
+        let mut held = Page::on(&active);
+        held.page.restore_run(&path, &active, &[]);
+        // The hard order: no save of the open run succeeded before the conflict.
+        held.hold_a_read();
+        fs::write(&path, &ended).unwrap();
+        let run = held.page.run.as_mut().unwrap();
+        run.hurt_for_test(0, 1, "Prone");
+        run.autosave();
+        assert!(run.disk_conflict, "the open run meets the synced file");
+        run.save_as_new_run().unwrap();
+        held.release();
+        assert_ne!(
+            held.standing(id),
+            Some(Standing::Unfinished),
+            "the original, ended on disk, is not offered to Resume"
+        );
+        held.settle();
+        assert_eq!(held.standing(id), Some(Standing::Ended));
+
+        // 2c (R2). The open run's own save is no news to a read, also when the worker lists the
+        // runs after it (a listed run holds nothing): the read lands while the fight goes on.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let (path, _) = paused_run(&active, "Wolf den");
+        let mut held = Page::on(&active);
+        held.page.restore_run(&path, &active, &[]);
+        held.page.hold_reads = true;
+        held.page.gate_reads = true;
+        held.page.want_refresh();
+        held.poll();
+        assert!(held.page.busy(), "the read is in flight");
+        let run = held.page.run.as_mut().unwrap();
+        run.apply(Command::Damage(0, 1)).unwrap();
+        run.autosave();
+        assert!(!run.disk_conflict, "the open run saved");
+        // The worker reads and lists the runs now, after the save.
+        held.page.wait_for_load();
+        held.page.gate_reads = false;
+        held.release();
+        assert!(
+            !held.page.busy(),
+            "the open run's own save holds no read back"
+        );
+        // Its file is held by the window's run alone: its next save reads no run list again.
+        held.settle();
+        let listed = held.page.saved_runs_revision();
+        let run = held.page.run.as_mut().unwrap();
+        run.apply(Command::Damage(0, 1)).unwrap();
+        run.autosave();
+        held.poll();
+        assert_eq!(
+            held.page.saved_runs_revision(),
+            listed,
+            "the open run's own save does not read the runs again"
+        );
+
+        // 2d (R1). A write the list does not read drops no read: a session note saved in the
+        // campaign folder while a read is in flight.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let mut held = Page::on(&active);
+        held.hold_a_read();
+        let session = crate::library::note_text("Session 1", "session", None);
+        crate::file_batch::apply(&[crate::file_batch::Change::text(
+            dir.path().join("Sessions/Session 1.md"),
+            None,
+            Some(&session),
+        )])
+        .done()
+        .unwrap();
+        held.release();
+        assert!(
+            !held.page.busy(),
+            "the read lands: a session note is not the list's"
+        );
+        // 2e (R1). The idle page follows its own watch: a creature saved by any writer is in
+        // the list after the next frame's read, with no ask from the writer.
+        let note = crate::library::note_text("Dune Strider", "creature", None)
+            .replace("| Hit Points |  |", "| Hit Points | 1 |")
+            .replace("| Armor Class |  |", "| Armor Class | 10 |");
+        crate::file_batch::apply(&[crate::file_batch::Change::text(
+            dir.path().join("Dune Strider.md"),
+            None,
+            Some(&note),
+        )])
+        .done()
+        .unwrap();
+        held.poll();
+        assert!(held.page.busy(), "the idle page reads again");
+        held.settle();
+        assert!(
+            held.page
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.creatures.iter().any(|c| c.name == "Dune Strider")),
+            "the creature saved while idle is listed"
+        );
+
+        // 2f (R4). The read's inputs are part of its basis: a package registered while a read is
+        // in flight drops it, and a package removed while idle starts a read.
+        let package = tempfile::tempdir().unwrap();
+        let module = crate::persistence::Module {
+            id: Uuid::new_v4(),
+            name: "Shore beasts".into(),
+            path: package.path().to_path_buf(),
+        };
+        held.hold_a_read();
+        held.campaigns.register_module(module.clone()).unwrap();
+        held.release();
+        assert!(
+            held.page.busy(),
+            "the read begun before the package was registered is dropped and read again"
+        );
+        held.settle();
+        held.campaigns.unregister_module(module.id).unwrap();
+        held.poll();
+        assert!(
+            held.page.busy(),
+            "the idle page reads again when its packages changed"
+        );
+        held.settle();
+
+        // 3. Undo of a deleted paused fight puts it back on disk; an older read keeps it listed.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let (path, id) = paused_run(&active, "Wolf den");
+        let mut held = Page::on(&active);
+        held.page
+            .list_act(ListAction::Delete(path.clone()), &active, &held.campaigns);
+        assert!(!path.exists(), "the save is deleted");
+        held.hold_a_read();
+        held.page.deleted_run.as_ref().unwrap().restore().unwrap();
+        held.page.read_runs_again(&active);
+        assert_eq!(
+            held.standing(id),
+            Some(Standing::Unfinished),
+            "Undo lists it"
+        );
+        held.release();
+        assert_eq!(
+            held.standing(id),
+            Some(Standing::Unfinished),
+            "the read begun while it was deleted does not hide it"
+        );
+        held.settle();
+        assert_eq!(held.standing(id), Some(Standing::Unfinished));
+        // With no read in flight, the list follows a change Splat made in the run folder (a
+        // run saved in another window, a recovery copy): the next frame reads the runs again.
+        let text = fs::read_to_string(&path).unwrap();
+        crate::file_batch::apply(&[crate::file_batch::Change::text(
+            path.clone(),
+            Some(&text),
+            None,
+        )])
+        .done()
+        .unwrap();
+        held.poll();
+        assert_eq!(
+            held.standing(id),
+            None,
+            "the list follows a change Splat made in the run folder"
+        );
+
+        // 4. A read of campaign A does not land in campaign B after a switch.
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let first = campaign(a.path());
+        // One D&D Beyond campaign links to one local campaign only.
+        let second = Campaign {
+            dndbeyond_campaign_id: None,
+            ..campaign(b.path())
+        };
+        creature(a.path(), "Ash Wight", false);
+        let mut held = Page::on(&first);
+        held.hold_a_read();
+        held.campaigns.open_for_test(&second);
+        held.release();
+        let of_a = |held: &Page| {
+            held.page.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .creatures
+                    .iter()
+                    .any(|creature| creature.name == "Ash Wight")
+            })
+        };
+        assert!(!of_a(&held), "the read of A does not land in B");
+        held.settle();
+        assert!(
+            !of_a(&held) && held.page.snapshot.is_some(),
+            "B's own list lands"
+        );
+
+        // 5. A dropped read's replacement reads with the campaign as the app has it now: its
+        // D&D Beyond link was made while the read was in flight.
+        let dir = tempfile::tempdir().unwrap();
+        let linked = campaign(dir.path());
+        creature(dir.path(), "Iselle Marrowind", true);
+        let local = Campaign {
+            dndbeyond_campaign_id: None,
+            ..linked.clone()
+        };
+        let mut held = Page::on(&linked);
+        let (reading, tx) = reading::Reading::by_hand(&local, &[]);
+        held.page.reading = reading;
+        tx.send(Snapshot::load(&local, &[])).unwrap();
+        held.page.snapshot = None;
+        held.poll();
+        assert!(
+            held.page.snapshot.is_none(),
+            "the read begun before the link is dropped"
+        );
+        held.settle();
+        let party = held.page.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .creatures
+                .iter()
+                .any(|creature| creature.name == "Iselle Marrowind" && creature.party)
+        });
+        assert!(party, "the replacement read knows the linked party");
+
+        // 6. A sheet saved on another thread while a read is in flight is in the next roster.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let mut held = Page::on(&active);
+        held.hold_a_read();
+        let sheet = {
+            let text = crate::library::note_text("Brannoc Vell", "creature", None)
+                .replace("| Hit Points |  |", "| Hit Points | 9 |")
+                .replace("| Armor Class |  |", "| Armor Class | 12 |");
+            patch_fields(
+                &text,
+                &[(
+                    "splat_external",
+                    Some(yaml("{provider: dndbeyond, campaign_id: '123'}")),
+                )],
+            )
+            .unwrap()
+        };
+        let note = dir.path().join("Brannoc Vell.md");
+        std::thread::spawn(move || {
+            crate::file_batch::apply(&[crate::file_batch::Change::text(note, None, Some(&sheet))])
+        })
+        .join()
+        .unwrap()
+        .done()
+        .unwrap();
+        held.release();
+        held.settle();
+        held.page.new_encounter();
+        let brannoc = held.page.snapshot.as_ref().and_then(|snapshot| {
+            snapshot
+                .creatures
+                .iter()
+                .find(|creature| creature.name == "Brannoc Vell" && creature.party)
+                .map(|creature| creature.id)
+        });
+        let roster: Vec<Option<Uuid>> = held
+            .page
+            .draft
+            .as_ref()
+            .unwrap()
+            .setup
+            .roster
+            .iter()
+            .map(|slot| slot.creature.as_ref().and_then(|reference| reference.id))
+            .collect();
+        assert!(
+            brannoc.is_some() && roster.contains(&brannoc),
+            "the new encounter's party has the sheet saved while the read was in flight"
+        );
+
+        // 7. A file that held another fight holds the open run after Replace: one fight there.
+        let dir = tempfile::tempdir().unwrap();
+        let active = campaign(dir.path());
+        let (path, id) = paused_run(&active, "Wolf den");
+        let (other_path, other) = paused_run(&active, "Second wave");
+        let mut held = Page::on(&active);
+        held.page.restore_run(&path, &active, &[]);
+        let theirs = fs::read(&other_path).unwrap();
+        fs::remove_file(&other_path).unwrap();
+        fs::write(&path, &theirs).unwrap();
+        held.hold_a_read();
+        let run = held.page.run.as_mut().unwrap();
+        run.hurt_for_test(0, 1, "Prone");
+        run.autosave();
+        assert!(
+            run.disk_conflict,
+            "the open run meets the other fight in its file"
+        );
+        run.keep_this_run().unwrap();
+        held.release();
+        held.settle();
+        let at_path: Vec<_> = held
+            .page
+            .saved_runs()
+            .into_iter()
+            .filter(|run| run.path == path)
+            .map(|run| run.id)
+            .collect();
+        assert_eq!(at_path, [Some(id)], "one fight at the file, the open run");
+        assert_eq!(
+            held.standing(other),
+            None,
+            "the other fight is not listed there"
         );
     }
 
@@ -6639,15 +7175,14 @@ mod tests {
     fn undo_discard_stays_in_its_campaign() {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (first, second) = (campaign(a.path()), campaign(b.path()));
-        let ctx = StateContext::new();
         let mut encounters = Encounters {
             discarded: Some(Draft::new()),
             active: Some(first.clone()),
             ..Default::default()
         };
-        encounters.reload(&ctx, first, Vec::new());
+        encounters.reload(first);
         assert!(encounters.discarded.is_some(), "a refresh keeps the undo");
-        encounters.reload(&ctx, second, Vec::new());
+        encounters.reload(second);
         assert!(encounters.discarded.is_none(), "another campaign drops it");
     }
 

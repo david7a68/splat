@@ -16,9 +16,15 @@
 //! and presses neither. The file keeps both references. With none chosen:
 //! `No quick actions chosen`.
 //!
+//! **Nine at most.** A tile holds nine actions, one for each digit key (`screen::Nine`), so a
+//! frame builds nine buttons at most. A file that names more (an edit by hand, a sync) keeps the
+//! rest as it has them: the tile shows the first nine and `3 more chosen in DM screen.json.`
+//!
 //! **Settings.** One checkbox for each quick action in play, in the trackers' order, then each
 //! chosen one that does not name one action now. The tile's order is the order the DM ticks
-//! them; each ticked box shows its key (`Key 1`).
+//! them; each ticked box shows its key (`Key 1`). With nine ticked, every other box is blocked
+//! (`A tile holds nine quick actions.`). The file's entries past the ninth are not boxes: the
+//! form says how many, and Save writes them back after the nine, as they are.
 //!
 //! **Cost.** The chosen actions and the result's owner are worked out once for each change of
 //! the trackers or of the DM screen file (`Kept`); a frame with no change reads them.
@@ -28,9 +34,9 @@ use crate::gui::pages::trackers::measure;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::resolved::Resolved;
-use crate::screen::{Kind, QuickActions, TileKey};
+use crate::screen::{Kind, Nine, QUICK_FULL, QuickActions, TileKey};
 use crate::trackers::ActionRef;
-use crate::trackers::view::{ActOn, AskedIn, QuickAction};
+use crate::trackers::view::{ActOn, QuickAction};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
 use std::sync::Arc;
 
@@ -60,41 +66,37 @@ struct Slot {
 }
 
 /// A quick-action tile's settings in progress: the chosen actions, in the order the DM ticked
-/// them.
+/// them (at most nine), and the file's entries past the ninth, which the save writes back as
+/// they are.
 pub(crate) struct Draft {
-    chosen: Vec<ActionRef>,
+    chosen: Nine,
+    beyond: Vec<ActionRef>,
 }
 
 impl Draft {
     pub(super) fn of(quick: &QuickActions) -> Self {
         Self {
-            chosen: quick.actions.clone(),
+            chosen: quick.held().clone(),
+            beyond: quick.beyond().to_vec(),
         }
     }
 
     pub(super) fn kind(&self) -> Kind {
-        Kind::QuickActions(QuickActions {
-            actions: self.chosen.clone(),
-        })
+        Kind::QuickActions(QuickActions::new(self.chosen.clone(), self.beyond.clone()))
     }
 
-    /// Tick or untick `action`: a ticked one goes last.
+    /// Tick or untick `action`: a ticked one goes last. A tenth is not taken (its box is
+    /// blocked).
     fn toggle(&mut self, action: &ActionRef) {
-        match self.chosen.iter().position(|chosen| chosen == action) {
-            Some(at) => {
-                self.chosen.remove(at);
-            }
-            None => self.chosen.push(action.clone()),
+        if !self.chosen.remove(action) {
+            let _ = self.chosen.push(action.clone());
         }
     }
 }
 
-/// The view a tile's amount field belongs to.
-fn asked_in(key: &TileKey) -> AskedIn {
-    AskedIn::Tile {
-        grid: key.grid().0.clone(),
-        tile: key.tile().0.clone(),
-    }
+/// The line of the file's entries past the ninth: `3 more chosen in DM screen.json.`
+fn more_line(more: usize) -> Option<String> {
+    (more > 0).then(|| format!("{more} more chosen in DM screen.json."))
 }
 
 /// The chosen actions as they resolve, from the tile's kept work while the trackers and the file
@@ -122,8 +124,10 @@ fn work_out(trackers: &crate::trackers::Trackers, quick: &QuickActions) -> Chose
     #[cfg(test)]
     QUICK_WORK.with(|work| work.set(work.get() + 1));
     let actions = trackers.quick_actions();
+    // At most nine: the tile builds a button for each held action only.
     let slots: Vec<Slot> = quick
-        .actions
+        .held()
+        .as_slice()
         .iter()
         .map(|reference| Slot {
             reference: reference.clone(),
@@ -219,7 +223,7 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    if quick.actions.is_empty() {
+    if quick.is_empty() {
         return View::body(Body::Empty {
             words: NONE_CHOSEN.into(),
             action: None,
@@ -232,7 +236,9 @@ pub(super) fn view(
         });
     }
     let chosen = chosen(root, quick, &room.key, cx);
-    let from = asked_in(&room.key);
+    let from = super::asked_in(&room.key);
+    // Each button's press carries the owner the tile was drawn for (`trackers::view::Asker`).
+    let asker = root.app.trackers.asker(from.clone());
     let tile_focus = root.pages.screen.tile(&room.key, cx).focus.clone();
     // The digits press while the tile holds the keyboard: then each button shows its own.
     let digits = tile_focus.contains_focused(window, cx);
@@ -315,7 +321,7 @@ pub(super) fn view(
             Some(digit) => format!("{words} ({digit})"),
             None => words.clone(),
         };
-        let (pressed, from) = (slot.reference.clone(), from.clone());
+        let (pressed, by) = (slot.reference.clone(), asker.clone());
         buttons.push(
             kit::Button::secondary(id, words)
                 .key_before(digit, digits)
@@ -325,22 +331,32 @@ pub(super) fn view(
                     &room.key,
                     cx,
                     move |root, _, _, cx| {
-                        root.app.trackers.press_quick(&pressed, from.clone());
+                        root.app.trackers.press_quick(&pressed, by.clone());
                         cx.notify();
                     },
                 ))
                 .into_any_element(),
         );
     }
+    let more = more_line(quick.beyond().len())
+        .map(|words| kit::text(Type::Small, colors().muted, words).into_any_element());
     View::body(Body::Content(
         div()
             .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
+            .flex_col()
             .gap(S)
             .w_full()
-            .children(buttons)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(S)
+                    .w_full()
+                    .children(buttons),
+            )
+            .children(more)
             .into_any_element(),
     ))
 }
@@ -367,9 +383,9 @@ pub(super) fn key(
         .get(n - 1)
         .filter(|slot| slot.resolved.one().is_some())
     {
-        root.app
-            .trackers
-            .press_quick(&slot.reference, asked_in(held));
+        // A key acts on the page as it is at the key, as every key of the page does.
+        let asker = root.app.trackers.asker(super::asked_in(held));
+        root.app.trackers.press_quick(&slot.reference, asker);
     }
     true
 }
@@ -394,7 +410,7 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
             )
         })
         .collect();
-    for chosen in &draft.chosen {
+    for chosen in draft.chosen.as_slice() {
         match QuickActions::resolve(chosen, &actions) {
             Resolved::One(_) => {}
             Resolved::Many(_) => boxes.push((
@@ -413,8 +429,14 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
         }
     }
     let mut column = div().flex().flex_col().gap(XS).child(kit::help(
-        "The tile shows them in the order you tick them. Keys 1 to 9 press the first nine.",
+        "The tile shows them in the order you tick them, nine at most. Keys 1 to 9 press them.",
     ));
+    // The file's entries past the ninth: kept in the file as they are, after the ticked ones.
+    if let Some(more) = more_line(draft.beyond.len()) {
+        column = column.child(kit::help(format!(
+            "{more} They stay in the file as they are, after these."
+        )));
+    }
     if boxes.is_empty() {
         column = column.child(kit::text(
             Type::Body,
@@ -423,13 +445,18 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
         ));
     }
     for (slot, (reference, words)) in boxes.into_iter().enumerate() {
-        let place = draft.chosen.iter().position(|chosen| *chosen == reference);
+        let place = draft
+            .chosen
+            .as_slice()
+            .iter()
+            .position(|chosen| *chosen == reference);
         let toggled = reference.clone();
         let checkbox = kit::Checkbox::new(
             ElementId::Name(format!("screen-settings-quick-{slot}").into()),
             words,
             place.is_some(),
         )
+        .blocked((place.is_none() && draft.chosen.is_full()).then_some(QUICK_FULL))
         .on_click(super::super::settings::on_draft(cx, move |draft, _| {
             if let super::Draft::QuickActions(draft) = draft {
                 draft.toggle(&toggled);
@@ -443,9 +470,7 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
                 .gap(S)
                 .child(checkbox)
                 .children(
-                    place
-                        .filter(|at| *at < 9)
-                        .map(|at| kit::text(Type::Small, c.muted, format!("Key {}", at + 1))),
+                    place.map(|at| kit::text(Type::Small, c.muted, format!("Key {}", at + 1))),
                 ),
         );
     }

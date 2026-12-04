@@ -585,6 +585,9 @@ pub enum Cause {
     NoInitiative(Name),
     /// `A later fight or rest was played.` A warning: Continue fight is for the last fight.
     LaterPlayed,
+    /// `The session being played changed.` A warning: the press was for the session its view
+    /// showed, and another is played now.
+    SessionChanged,
     /// `It is not on the Timeline.` A warning.
     NotOnTimeline,
     /// `The creature of the Cinder Wolf row was deleted.` A warning.
@@ -806,6 +809,8 @@ pub enum Recovery {
     Instead(Way),
     /// `Start a new run to play it again.` Continue fight is for the last fight played.
     StartNewRun,
+    /// `Press it again to record it for this session.` A press for a session no longer played.
+    PressAgain,
     /// No next step, at the tracker's own limit (M13): only `Refusal::at_limit` makes it.
     AtLimit(AtLimit),
 }
@@ -887,6 +892,7 @@ impl Refusal {
             | Cause::NoMaxHp(_)
             | Cause::NoInitiative(_)
             | Cause::LaterPlayed
+            | Cause::SessionChanged
             | Cause::NotOnTimeline
             | Cause::CreatureDeleted(_)
             | Cause::CreatureDuplicate(_)
@@ -1062,6 +1068,7 @@ impl Refusal {
                 crate::sentence!("{} has no initiative bonus.", creature.as_str())
             }
             Cause::LaterPlayed => crate::sentence!("A later fight or rest was played."),
+            Cause::SessionChanged => crate::sentence!("The session being played changed."),
             Cause::NotOnTimeline => crate::sentence!("It is not on the Timeline."),
             Cause::CreatureDeleted(rows) if rows.creatures() == 1 => {
                 crate::sentence!("The creature of {} was deleted.", rows.words())
@@ -1188,6 +1195,9 @@ impl Refusal {
             Recovery::First(step) => crate::sentence!("{} first.", step.words()),
             Recovery::Instead(way) => crate::sentence!("{} instead.", way.words()),
             Recovery::StartNewRun => crate::sentence!("Start a new run to play it again."),
+            Recovery::PressAgain => {
+                crate::sentence!("Press it again to record it for this session.")
+            }
             // M13: the answer ends at its cause.
             Recovery::AtLimit(_) => return act.then(cause),
         };
@@ -1769,6 +1779,19 @@ mod tests {
                 ),
                 "The creature Cinder Wolf was not added to Bridge Ambush. The fight has ended. \
                  Undo the ending first.",
+                Tone::Warning,
+            ),
+            // A tracker's press for a session no longer played (the screen-tiles review, R2).
+            (
+                Refusal::new(
+                    FailedAct::NotRecorded {
+                        act: name("Fight minute"),
+                    },
+                    Cause::SessionChanged,
+                    Recovery::PressAgain,
+                ),
+                "Nothing was recorded for Fight minute. The session being played changed. Press \
+                 it again to record it for this session.",
                 Tone::Warning,
             ),
             // The plan's links and run files (N0, N1).

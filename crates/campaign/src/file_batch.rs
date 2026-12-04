@@ -40,6 +40,7 @@
 //! `EOPNOTSUPP`: some network and FUSE mounts), the write compares and then renames by path
 //! (`compare_then_move`). A sync that lands in the microseconds between the two loses its words
 //! there. That decision is made in one place, `swap::take`.
+use crate::changes::Side;
 use sha2::{Digest, Sha256};
 pub mod owned;
 pub mod wav;
@@ -319,7 +320,9 @@ pub fn create_dated(
     if let Some(at) = modified {
         temp.as_file().set_modified(at)?;
     }
-    temp.persist_noclobber(path).map(drop).map_err(|e| e.error)
+    temp.persist_noclobber(path).map_err(|e| e.error)?;
+    counted(path, Side::Absent, Side::Bytes(bytes));
+    Ok(())
 }
 
 /// Moves the file at `from` to `to` in one step, and never replaces a file at `to`: Linux's
@@ -329,12 +332,13 @@ pub fn create_dated(
 /// it fails as `Unsupported` (or the system's `EINVAL`), and the caller copies or links.
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(target_os = "linux")]
-    return swap::rename_noreplace(from, to);
+    let moved = swap::rename_noreplace(from, to);
     #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (from, to);
-        Err(io::ErrorKind::Unsupported.into())
-    }
+    let moved: io::Result<()> = Err(io::ErrorKind::Unsupported.into());
+    moved?;
+    counted(from, Side::Unknown, Side::Absent);
+    counted(to, Side::Absent, Side::Unknown);
+    Ok(())
 }
 
 /// A second name `to` for the file at `from` (a hard link). It fails when `to` exists, so it never
@@ -344,7 +348,20 @@ pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     reason = "a hard link never replaces a file: it fails when the name is taken"
 )]
 pub fn link_new(from: &Path, to: &Path) -> io::Result<()> {
-    fs::hard_link(from, to)
+    fs::hard_link(from, to)?;
+    counted(to, Side::Absent, Side::Unknown);
+    Ok(())
+}
+
+/// Hands `changes` a change that did not go through [`commit`] (a creation, a move, a link, an
+/// owned file, a WAV's lengths): every operation of this module that changed a file counts it
+/// once, here or in `commit`. `Unknown`: the operation did not read the bytes.
+fn counted(path: &Path, before: Side<'_>, after: Side<'_>) {
+    crate::changes::changed(&crate::changes::Change {
+        path,
+        before,
+        after,
+    });
 }
 
 fn write_seen(
@@ -583,12 +600,43 @@ enum Committed {
 }
 
 /// The one conditional file operation: every replace and every remove of this module (and its
-/// rollbacks) ends here.
+/// rollbacks) ends here. It also hands the change to `changes`, with its bytes before and after,
+/// when the file may hold other bytes than before: the change landed, or a restore did not
+/// finish. A refusal leaves the file as it was, so it hands over nothing.
+fn commit(pending: Pending<'_>) -> Committed {
+    use crate::changes::{Change, changed};
+    let (path, creates) = (pending.path, pending.expected.is_none());
+    let after = match &pending.staged {
+        Some((_, bytes)) => Side::Bytes(bytes),
+        None => Side::Absent,
+    };
+    let committed = commit_once(pending);
+    let before = match &committed {
+        Committed::Done(Some(displaced)) => Some(Side::Bytes(displaced)),
+        // A first creation; with no new bytes either, nothing was there and nothing was made.
+        Committed::Done(None) if creates => matches!(after, Side::Bytes(_)).then_some(Side::Absent),
+        Committed::Done(None) | Committed::NotRestored { .. } => Some(Side::Unknown),
+        Committed::Refused(_) => None,
+    };
+    if let Some(before) = before {
+        let after = match committed {
+            Committed::NotRestored { .. } => Side::Unknown,
+            _ => after,
+        };
+        changed(&Change {
+            path,
+            before,
+            after,
+        });
+    }
+    committed
+}
+
 #[allow(
     clippy::disallowed_methods,
     reason = "a first creation: the no-clobber rename refuses a file that is there"
 )]
-fn commit(pending: Pending<'_>) -> Committed {
+fn commit_once(pending: Pending<'_>) -> Committed {
     let Pending {
         path,
         expected,

@@ -1606,7 +1606,7 @@ impl Run {
         let file = self
             .storage
             .as_ref()
-            .and_then(|storage| Some((storage.path.clone(), storage.baseline()?.clone())));
+            .and_then(|storage| Some((storage.path.to_path_buf(), storage.baseline()?.clone())));
         // The add is worked out, written with the run, and only then is it the run's: a file
         // that changed on disk refuses it, and the roster and the tile show no group.
         let staged = self
@@ -2471,12 +2471,12 @@ impl Run {
             (),
             |run, campaign, ()| {
                 let newest = run.history_steps.last().copied();
-                let path = run.storage.as_ref().map(|storage| &storage.path);
+                let path = run.storage.as_ref().map(|storage| storage.path.as_path());
                 // A planned group's add puts back the file's own bytes from before it.
                 if let Some(join) = run
                     .plan_join
                     .as_ref()
-                    .filter(|join| Some(join.step) == newest && Some(&join.path) == path)
+                    .filter(|join| Some(join.step) == newest && Some(join.path.as_path()) == path)
                 {
                     return Ok(join.before.clone());
                 }
@@ -3879,6 +3879,11 @@ mod storage {
 
     pub struct Storage {
         pub(super) path: PathBuf,
+        /// The run's file, held while the run is the window's (`Run::hold_file`): the run in
+        /// memory is its truth, so its own saves are no news to the Encounters list, and the
+        /// list reads the file again when the run lets it go (it closes, or saves to another
+        /// file). A run read only to list it holds nothing.
+        pub(super) hold: Option<splat_campaign::changes::Live>,
         pub(super) root: PathBuf,
         pub(super) campaign: Uuid,
         baseline: Option<Vec<u8>>,
@@ -3893,6 +3898,7 @@ mod storage {
         ) -> Self {
             Self {
                 path,
+                hold: None,
                 root,
                 campaign,
                 baseline,
@@ -3915,7 +3921,7 @@ mod storage {
             newest: Option<u64>,
         ) {
             if join.as_ref().is_some_and(|open| {
-                self.path != open.path
+                *self.path != *open.path
                     || newest != Some(open.step)
                     || open.saved.is_none()
                     || open.saved != bytes
@@ -4334,6 +4340,13 @@ impl Run {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
+        // The window's run holds its new file, which it makes (news to the list at once); the
+        // old file stays held until this ends: the list reads it again then (`Live`).
+        let held = storage.hold.is_some();
+        let old_hold = std::mem::replace(
+            &mut storage.hold,
+            held.then(|| splat_campaign::changes::Live::hold(path.clone(), None)),
+        );
         let old_path = std::mem::replace(&mut storage.path, path);
         let old_baseline = storage.baseline().cloned();
         self.baseline_moved(None);
@@ -4353,6 +4366,7 @@ impl Run {
             Err(error) => {
                 let storage = self.storage.as_mut().expect("storage was set above");
                 storage.path = old_path;
+                storage.hold = old_hold;
                 self.baseline_moved(old_baseline);
                 self.id = old_id;
                 self.name = old_name;
@@ -4360,6 +4374,19 @@ impl Run {
                 self.error = Some(error.clone());
                 Err(error)
             }
+        }
+    }
+    /// This run is the window's open run from now on: it holds its file (`Storage::hold`). Only
+    /// the Encounters page can make the token, where it installs the run, so a run read only to
+    /// list it can never hold.
+    pub fn hold_file(&mut self, _: crate::encounters::InWindow) {
+        if let Some(storage) = self.storage.as_mut()
+            && storage.hold.is_none()
+        {
+            storage.hold = Some(splat_campaign::changes::Live::hold(
+                storage.path.clone(),
+                storage.baseline().map(Vec::as_slice),
+            ));
         }
     }
     /// A run with this set cannot be saved as it stands.
@@ -5856,7 +5883,7 @@ mod tests {
             .unwrap();
         run.configure_storage(campaign, dir.path(), Initiative::default())
             .unwrap();
-        let path = run.storage.as_ref().unwrap().path.clone();
+        let path = run.storage.as_ref().unwrap().path.to_path_buf();
         let mut reopened = Run::open(&path, campaign).unwrap();
         let saved: Vec<_> = reopened.state.participants[0]
             .definition
@@ -6478,7 +6505,7 @@ mod tests {
         run.apply(Command::Next).unwrap();
         run.configure_storage(campaign, dir.path(), Initiative::default())
             .unwrap();
-        let path = run.storage.as_ref().unwrap().path.clone();
+        let path = run.storage.as_ref().unwrap().path.to_path_buf();
         assert!(Run::open(&path, campaign).is_ok());
         let mut copy: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -10567,7 +10594,7 @@ mod tests {
         run.configure_storage(campaign, dir.path(), Initiative::default())
             .unwrap();
         run.autosave();
-        let path = run.storage.as_ref().unwrap().path.clone();
+        let path = run.storage.as_ref().unwrap().path.to_path_buf();
         assert_eq!(Run::open(&path, campaign).unwrap().source, Some(encounter));
 
         let mut saved: serde_json::Value =

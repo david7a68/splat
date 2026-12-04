@@ -1393,7 +1393,12 @@ impl RemovedNote {
     }
     /// Write the note back, only where no file has its path now.
     pub(super) fn restore(&self) -> Result<(), String> {
-        crate::file_batch::create(&self.path, &self.bytes).map_err(|error| error.to_string())
+        // The one write path: a first creation, refused where a file has the path now.
+        use splat_campaign::file_batch::{Written, write};
+        match write(&self.path, None, Some(&self.bytes)) {
+            Written::Done(()) | Written::Unsynced((), _) => Ok(()),
+            outcome => Err(outcome.words(&self.path).unwrap_or_default()),
+        }
     }
 }
 
@@ -1619,7 +1624,7 @@ impl Encounters {
 
     pub(super) fn save_group_draft(
         &mut self,
-        ctx: &StateContext,
+        _ctx: &StateContext,
         active: &Campaign,
         modules: &[Module],
     ) {
@@ -1654,9 +1659,6 @@ impl Encounters {
                 self.message = Some("Group saved.".into());
                 self.stamp_kept(super::KeptResult::Saved);
 
-                // The list and an open run read groups from the snapshot.
-                self.refreshing = true;
-                self.start_load(ctx, active.clone(), modules.to_vec());
                 match old_name {
                     None if self.group_in_plan && linkable => self.saved_for_plan = Some(name),
                     Some(old)

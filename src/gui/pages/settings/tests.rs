@@ -22,12 +22,7 @@ fn settings(name: &str, seed: Seed) -> Shell {
 /// paused run read, the cookie typed, and the account connected and then lost, so the party's sync
 /// stopped and the rail says so.
 fn after_the_account_steps(shell: &mut Shell) {
-    for _ in 0..10 {
-        if !shell.read(|root| root.app.encounters.busy()) {
-            break;
-        }
-        shell.update(|root, _, _| root.app.encounters.wait_for_load());
-    }
+    shell.settle();
     shell.update(|root, _, _| root.app.settings.simulate(Account::Connected));
     // Combat sync starts once the party's sheet is read (on a thread).
     for _ in 0..200 {

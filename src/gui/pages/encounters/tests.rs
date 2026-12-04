@@ -9,18 +9,12 @@ use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use gpui::{point, px, size};
 
-/// The page after its campaign is read (the read runs on a thread of its own): each read in
-/// flight is waited for on its own result, never a clock, and the frames after it take it.
-/// A taken read can start another (new content), so this waits until none is in flight. Other
-/// areas' captures over the Encounters page wait on it too.
+/// The page after its campaign is read (the read runs on a thread of its own): `settle` waits
+/// for each read in flight on its own result, never a clock, and the frames after it take it.
+/// Other areas' captures over the Encounters page wait on it too.
 pub(crate) fn ready(shell: &mut Shell) {
     shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
-    for _ in 0..10 {
-        if !shell.read(|root| root.app.encounters.busy()) {
-            break;
-        }
-        shell.update(|root, _, _| root.app.encounters.wait_for_load());
-    }
+    shell.settle();
     assert!(
         shell.read(|root| root.app.encounters.loaded() && !root.app.encounters.busy()),
         "the campaign's encounters are read"
@@ -28,19 +22,13 @@ pub(crate) fn ready(shell: &mut Shell) {
 }
 
 /// Every read the page's search waits on (Lookup's index and the campaign's encounters), each
-/// carried to its end on its own result, never a clock, until none is in flight.
+/// carried to its end on its own result by `settle`, never a clock, until none is in flight.
 fn reads_done(shell: &mut Shell) {
-    for _ in 0..10 {
-        let index = shell.update(|root, _, _| root.app.lookup.wait_for_load());
-        let encounters = shell.read(|root| root.app.encounters.busy());
-        if encounters {
-            shell.update(|root, _, _| root.app.encounters.wait_for_load());
-        }
-        if !index && !encounters {
-            return;
-        }
-    }
-    panic!("the reads did not end");
+    shell.settle();
+    assert!(
+        shell.read(|root| !root.app.lookup.busy() && !root.app.encounters.busy()),
+        "the reads did not end"
+    );
 }
 
 fn small(name: &str, seed: Seed) -> Shell {

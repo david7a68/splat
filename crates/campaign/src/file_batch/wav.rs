@@ -79,5 +79,10 @@ pub fn repair_lengths<T>(
             .map_err(|e| e.to_string())?;
     }
     file.sync_all().map_err(|e| e.to_string())?;
+    super::counted(
+        path,
+        crate::changes::Side::Unknown,
+        crate::changes::Side::Unknown,
+    );
     Ok(value)
 }

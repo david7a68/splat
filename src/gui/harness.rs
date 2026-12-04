@@ -401,12 +401,23 @@ impl Shell {
     /// It proves layout in view, not ink: a check that the DM can see words also reads the
     /// pixels (`screenshot`).
     pub(crate) fn texts(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        self.own_frame();
         kit::probe::texts()
     }
 
     /// Where the target `name` was last laid out (see the module's doc for names).
     pub(crate) fn bounds(&mut self, name: &str) -> Option<Bounds<Pixels>> {
+        self.own_frame();
         kit::probe::find(name)
+    }
+
+    /// The probe's records are of this shell's window: when another shell on this thread drew
+    /// last, this window draws again first. Every read of the records goes through here.
+    fn own_frame(&mut self) {
+        let window = self.read(|root| root.probe_window);
+        if kit::probe::drawn() != Some(window) {
+            self.draw_frames();
+        }
     }
 
     /// Press (down and up) the middle of the target `name`, then settle. A target whose middle
@@ -419,6 +430,7 @@ impl Shell {
 
     /// The middle of the target `name`, scrolled into its view first (see `click`).
     pub(crate) fn scroll_into_view(&mut self, name: &str) -> Point<Pixels> {
+        self.own_frame();
         let find = |name: &str| {
             kit::probe::find_in_view(name).unwrap_or_else(|| {
                 panic!(
@@ -1096,6 +1108,14 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
         wait: |root| {
             root.app.lookup.wait_for_load();
         },
+    },
+    // The Encounters page's read of its campaign: its lists, the editor's Start fight (which
+    // waits while the campaign is read) and the run's Add creature. A read a test holds on
+    // purpose (`hold_reads`) stays in flight. A read asked for starts at the next frame, which
+    // `settle` draws before it looks again.
+    BackgroundRead {
+        busy: |root| root.app.encounters.busy() && !root.app.encounters.hold_reads,
+        wait: |root| root.app.encounters.wait_for_load(),
     },
 ];
 

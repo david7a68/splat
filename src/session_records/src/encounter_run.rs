@@ -240,8 +240,16 @@ impl DeletedRun {
     }
     /// Put the file back as it was. A file that has since appeared there stays.
     pub fn restore(&self) -> Result<(), String> {
-        splat_campaign::file_batch::create_dated(&self.path, &self.bytes, self.saved_at)
-            .map_err(|e| e.to_string())
+        // A first creation, with the time the run was saved, so it keeps its place in the lists
+        // (they sort by that time). The time is set on the new bytes before they get the name,
+        // so a file that a sync put at the path since keeps its bytes and its own time.
+        match splat_campaign::file_batch::create_dated(&self.path, &self.bytes, self.saved_at) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(splat_campaign::file_batch::Refusal::Exists.words(&self.path))
+            }
+            Err(error) => Err(error.to_string()),
+        }
     }
 }
 

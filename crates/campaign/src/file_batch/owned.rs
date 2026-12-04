@@ -5,6 +5,7 @@
 //!
 //! The list is short on purpose, and it is the only way to such a write: only [`Owned`] names a
 //! file here, and each kind makes its own path, so no caller can point an owned write at a note.
+use crate::changes::Side;
 use std::{
     fs,
     io::{self, Write},
@@ -61,6 +62,7 @@ pub fn write(file: Owned<'_>, bytes: &[u8]) -> io::Result<()> {
     temp.write_all(bytes)
         .and_then(|()| temp.as_file().sync_all())?;
     temp.persist(&path).map_err(|e| e.error)?;
+    super::counted(&path, Side::Unknown, Side::Bytes(bytes));
     super::sync_folder(parent)
 }
 
@@ -70,9 +72,14 @@ pub fn write(file: Owned<'_>, bytes: &[u8]) -> io::Result<()> {
     reason = "the one unconditional remove: only a file on the list above, which holds no words of a person"
 )]
 pub fn remove(file: Owned<'_>) -> io::Result<()> {
-    match fs::remove_file(file.path()) {
+    let path = file.path();
+    match fs::remove_file(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
+        Err(error) => Err(error),
+        Ok(()) => {
+            super::counted(&path, Side::Unknown, Side::Absent);
+            Ok(())
+        }
     }
 }
 

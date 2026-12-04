@@ -258,9 +258,17 @@ impl Options {
             for source in &files {
                 let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
                 let bytes = fs::read(source).map_err(|e| e.to_string())?;
-                crate::file_batch::create(&destination, &bytes).map_err(|e| {
-                    format!("Could not move runs. No existing file was replaced: {e}")
-                })?;
+                // The one write path: a first creation, refused where a file has the path.
+                match crate::file_batch::write(&destination, None, Some(&bytes)) {
+                    crate::file_batch::Written::Done(())
+                    | crate::file_batch::Written::Unsynced((), _) => {}
+                    outcome => {
+                        return Err(format!(
+                            "Could not move runs. No existing file was replaced: {}",
+                            outcome.words(&destination).unwrap_or_default()
+                        ));
+                    }
+                }
                 copied.push((source.clone(), destination, bytes));
             }
             self.save(campaign, baseline)

@@ -1365,8 +1365,14 @@ impl Sessions {
     /// The note of the session being played, open as the draft, by its session: a view of it
     /// (a DM screen tile) opens it, as Ctrl+J does for the Notes panel. `None` while no
     /// session's note is played, or while the open note holds words that could not be saved:
-    /// they stay on Sessions, and nothing else opens.
+    /// they stay on Sessions, and nothing else opens. While a view composes in the open note,
+    /// that note (`draft_held`).
     pub fn gv_open_played(&mut self) -> Option<Uuid> {
+        // A view composes in the open note: it stays the one open, and the views follow the
+        // session played when the composition ends (`draft_held`).
+        if self.draft_held() {
+            return self.selected;
+        }
         let super::Played::Session(played) = self.played_session() else {
             return None;
         };
@@ -1378,6 +1384,12 @@ impl Sessions {
             self.select(Some(played));
         }
         (self.selected == Some(played) && self.draft.is_some()).then_some(played)
+    }
+
+    /// The session whose note a DM screen tile's editor holds a composition in, found once per
+    /// frame by the page (`screen::poll`): that note stays open until it ends (`draft_held`).
+    pub fn gv_composing(&mut self, session: Option<Uuid>) {
+        self.composing_view = session;
     }
 
     /// A group's editor opened in this session's plan from outside it (the DM screen's
@@ -1508,32 +1520,37 @@ impl Sessions {
     /// caret a view read at revision `at` (a byte of the whole note): the app's own write, with
     /// the caret after them. `None` when nothing waits; `Some(false)` when the read is not of the
     /// draft's words now (nothing changes, and the words wait for the next frame); `Some(true)`
-    /// when the request was taken.
+    /// when the request was taken. Words that wait for another draft end unread.
     pub fn gv_take_words(&mut self, at: Option<(BodyRevision, usize)>) -> Option<bool> {
         if !self.refocus_note {
             return None;
         }
-        if self.words_for_note.is_empty() {
+        let Some(owner) = self.waiting_words.as_ref().map(|waiting| waiting.owner) else {
             self.refocus_note = false;
-            self.words_new_line = false;
+            return Some(true);
+        };
+        if !self.notes_open || Some(owner) != self.draft_owner() {
+            self.waiting_words = None;
+            self.refocus_note = false;
             return Some(true);
         }
-        let draft = self.draft.as_mut()?;
+        let draft = self.draft.as_ref()?;
         let Some(caret) = at.and_then(|(revision, caret)| draft.body.place(revision, caret..caret))
         else {
             return Some(false);
         };
         let at = draft.body.read(&caret)?.start;
         self.refocus_note = false;
-        let added = std::mem::take(&mut self.words_for_note);
-        let new_line = std::mem::take(&mut self.words_new_line);
+        let added = self.take_waiting_words()?;
         self.break_before_words = None;
+        let draft = self.draft.as_mut()?;
         let words = draft.body.as_str();
         let before = &words[..at];
+        // Words from the run's Amount are a new thought after the run's step.
         let ends_words = !before.is_empty()
             && !before.ends_with('\n')
             && words[at..].chars().next().is_none_or(|c| c == '\n');
-        let added = if new_line && ends_words {
+        let added = if ends_words {
             format!("\n\n{added}")
         } else {
             added
@@ -1559,23 +1576,6 @@ impl Sessions {
     /// that waits after a step of the run ends there. A move before the step ends nothing.
     pub fn gv_caret_moved(&mut self) {
         self.break_before_words = None;
-    }
-
-    /// Words typed while no control had the keyboard, beside the Notes panel: they belong in
-    /// the note (a stray click leaves the keyboard on nothing).
-    pub fn gv_stray_words(&mut self, words: &str) {
-        // Text from outside enters the note's code here: its line endings become `\n` before
-        // any length or place is taken from it.
-        self.words_for_note
-            .push_str(&splat_content_ui::note_editor::normalise_line_endings(
-                words,
-            ));
-        // A new thought only in the note and the words of its step (`gv_note_edit`).
-        let now = self.draft.as_ref().map(|draft| draft.body.revision());
-        self.words_new_line = self
-            .break_before_words
-            .is_some_and(|step| Some(step.0) == self.selected && Some(step.1) == now);
-        self.refocus_note = true;
     }
 
     /// Whether the note's editor should ask for the keyboard now (the Notes panel opened, words
@@ -1664,6 +1664,14 @@ pub enum PanelState {
 }
 
 impl Sessions {
+    /// Whether the Notes panel shows a note that takes words now: the played session's draft,
+    /// with no change on disk waiting for the DM's choice (`gv_conflict`).
+    pub fn gv_panel_takes_words(&self) -> bool {
+        matches!(self.gv_panel(), PanelState::Note { .. })
+            && self.draft.is_some()
+            && !self.gv_conflict()
+    }
+
     pub fn gv_panel(&self) -> PanelState {
         let note = self.gv_selected_note();
         if self.selected.is_none() {
