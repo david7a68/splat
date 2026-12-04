@@ -30,7 +30,9 @@ mod rows;
 pub(crate) use parse::PREPARES;
 pub(crate) use parse::heading_type;
 #[cfg(test)]
-pub(crate) use placed::{CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, TINTED};
+pub(crate) use placed::{
+    CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED,
+};
 mod controls;
 mod words;
 #[cfg(test)]

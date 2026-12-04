@@ -65,6 +65,9 @@ thread_local! {
     /// How many rows the measure pass laid out on this thread (a test reads it: a quiet frame
     /// measures none, a typed key a few).
     pub(crate) static ROWS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many rows the tops of the rows were summed over on this thread (`tops`): a redraw
+    /// where no height changed sums none, also while an image loads.
+    pub(crate) static ROWS_SUMMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The rows that built a Tab stop, by document, since its last placement (a test reads
     /// it through `PlacedReport::silent`).
     pub(crate) static STOP_ROWS: RefCell<HashMap<String, std::collections::HashSet<usize>>> =
@@ -115,6 +118,29 @@ pub(super) struct Heights {
     /// (`Draw::figures` asks the image cache, as the image does): their height is this frame's
     /// only, and they stay in the flow until the size is known.
     loading: std::collections::HashSet<usize>,
+    /// The heights the last measure pass gave the rows whose figure loads (in row order), and
+    /// the tops of the rows with them in place of the kept ones: kept until a height changes
+    /// (`changed`), so a redraw while an image loads sums no rows.
+    provisional: Option<(Vec<(usize, Pixels)>, Rc<Vec<Pixels>>)>,
+}
+
+/// The tops of `rows` (a row not known counts as no height), with the `provisional` heights (in
+/// row order) in place of the kept ones: the one place that sums the rows.
+fn tops(rows: &[Option<Pixels>], provisional: &[(usize, Pixels)]) -> Rc<Vec<Pixels>> {
+    #[cfg(test)]
+    ROWS_SUMMED.with(|count| count.set(count.get() + rows.len()));
+    let mut provisional = provisional.iter().peekable();
+    let mut sums = Vec::with_capacity(rows.len() + 1);
+    let mut top = px(0.0);
+    sums.push(top);
+    for (at, height) in rows.iter().enumerate() {
+        top += match provisional.next_if(|(row, _)| *row == at) {
+            Some((_, height)) => *height,
+            None => height.unwrap_or_default(),
+        };
+        sums.push(top);
+    }
+    Rc::new(sums)
 }
 
 /// Every drawn row's height known at one measure key, as the tops of the rows: only the measure
@@ -155,21 +181,19 @@ impl Heights {
         rows[len - tail..].copy_from_slice(&old[old.len() - tail..]);
         self.unknown = (0..len).filter(|at| rows[*at].is_none()).collect();
         self.rows = rows;
+        self.changed();
+    }
+
+    /// A kept height changed: the tops made from them are old, with and without the provisional
+    /// heights.
+    fn changed(&mut self) {
         self.sums = None;
+        self.provisional = None;
     }
 
     fn sums(&mut self) -> Rc<Vec<Pixels>> {
         self.sums
-            .get_or_insert_with(|| {
-                let mut sums = Vec::with_capacity(self.rows.len() + 1);
-                let mut top = px(0.0);
-                sums.push(top);
-                for height in &self.rows {
-                    top += height.unwrap_or_default();
-                    sums.push(top);
-                }
-                Rc::new(sums)
-            })
+            .get_or_insert_with(|| tops(&self.rows, &[]))
             .clone()
     }
 
@@ -187,7 +211,7 @@ impl Heights {
             self.key = Some(key);
             self.rows.fill(None);
             self.unknown = (0..self.rows.len()).collect();
-            self.sums = None;
+            self.changed();
         }
         self.loading.clear();
         let sums = self.sums();
@@ -244,12 +268,12 @@ impl Heights {
         });
         let mut measured = 0;
         // A row whose figure is still loading keeps its height for this frame only.
-        let mut this_frame = HashMap::new();
+        let mut this_frame = Vec::new();
         for (at, height) in rows.zip(readings) {
             #[cfg(test)]
             ROWS_MEASURED.with(|count| count.set(count.get() + 1));
             if self.loading.contains(&at) {
-                this_frame.insert(at, *height);
+                this_frame.push((at, *height));
                 continue;
             }
             self.rows[at] = Some(*height);
@@ -258,21 +282,19 @@ impl Heights {
         if measured > 0 {
             let rows = &self.rows;
             self.unknown.retain(|at| rows[*at].is_none());
-            self.sums = None;
+            self.changed();
         }
         if this_frame.is_empty() {
             return Measured { sums: self.sums() };
         }
-        let mut sums = Vec::with_capacity(self.rows.len() + 1);
-        let mut top = px(0.0);
-        sums.push(top);
-        for (at, height) in self.rows.iter().enumerate() {
-            top += this_frame.get(&at).copied().or(*height).unwrap_or_default();
-            sums.push(top);
+        if let Some((kept, sums)) = &self.provisional
+            && *kept == this_frame
+        {
+            return Measured { sums: sums.clone() };
         }
-        Measured {
-            sums: Rc::new(sums),
-        }
+        let sums = tops(&self.rows, &this_frame);
+        self.provisional = Some((this_frame, sums.clone()));
+        Measured { sums }
     }
 
     /// Row `at`, built in this frame, holds a figure whose image size is not known yet.
@@ -296,7 +318,7 @@ impl Heights {
         let changed = self.rows[at].is_none_or(|kept| (kept - height).abs() > px(0.5));
         if changed {
             self.rows[at] = Some(height);
-            self.sums = None;
+            self.changed();
         }
         changed
     }

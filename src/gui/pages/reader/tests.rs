@@ -2527,6 +2527,16 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
             "the jump waits for the image above its heading (near the end: {near_end}): {:?}",
             pane_state()
         );
+        // A redraw while the image loads sums no rows: the image's row keeps the height it
+        // has this frame, and the tops made with it stay until a height changes.
+        let summed = || kit::markdown::ROWS_SUMMED.with(std::cell::Cell::get);
+        let before = summed();
+        shell.draw_before_delivery(|_, cx| cx.notify());
+        assert_eq!(
+            summed() - before,
+            0,
+            "a redraw while the image loads sums no rows (near the end: {near_end})"
+        );
         if dm_scrolls {
             // The DM's own scroll while the jump waits.
             scroll.set_offset(gpui::point(px(0.), early + px(100.)));
