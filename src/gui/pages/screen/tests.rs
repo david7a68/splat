@@ -805,8 +805,8 @@ fn bare(rows: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Tonight's note, saved, then changed outside Splat by `change`, and read by the disk check.
-// outside_change after step 5
+/// Tonight's note, saved, then changed outside Splat by `change`, and read by Sessions' own
+/// check of its file (its poll, which runs on a real-time interval, here at once).
 fn change_note_outside(shell: &mut Shell, change: impl Fn(&str) -> String) {
     shell.update(|root, _, _| root.app.sessions.flush());
     let path = shell
@@ -824,6 +824,45 @@ fn change_note_outside(shell: &mut Shell, change: impl Fn(&str) -> String) {
         cx.notify();
     });
     shell.settle();
+}
+
+/// The open campaign's folder.
+fn campaign_folder(shell: &mut Shell) -> std::path::PathBuf {
+    shell.read(|root| {
+        root.app
+            .campaigns
+            .active_campaign()
+            .expect("a campaign")
+            .path
+    })
+}
+
+/// The planned fight `RUN`'s file (not a copy under `Old`), from the campaign's folder, and its
+/// words.
+fn planned_file(shell: &mut Shell) -> (String, String) {
+    use crate::fixtures::RUN;
+    let path = shell
+        .update(|root, _, _| {
+            crate::gui::pages::sessions::with_plan(root, |_, _, _, plan| {
+                plan.fights
+                    .iter()
+                    .find(|fight| fight.name == RUN && !fight.path.contains("Old"))
+                    .map(|fight| fight.path.clone())
+            })
+            .flatten()
+        })
+        .expect("the planned fight");
+    let text = fs::read_to_string(campaign_folder(shell).join(&path)).expect("the encounter");
+    (path, text)
+}
+
+/// Whether the plan lists an encounter of the file `path` (from the campaign's folder).
+fn plans_file(root: &crate::gui::SplatRoot, path: &str) -> bool {
+    root.app
+        .encounters
+        .plan_fights()
+        .iter()
+        .any(|fight| fight.path == path)
 }
 
 /// The encounter tile (`Fights and groups`): the plan's fights and groups still to come, in the
@@ -1156,34 +1195,23 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         assert_eq!(in_fight(&mut shell), before, "the run's Undo takes it out");
         // A second encounter of the same name, in another folder: its plan line names two
         // files, which its row names, and it acts on neither.
-        // outside_change after step 5
-        shell.update(|root, _, cx| {
-            let campaign = root.app.campaigns.active_campaign().expect("a campaign");
-            let modules = root.app.campaigns.modules().to_vec();
-            let path = crate::gui::pages::sessions::with_plan(root, |_, _, _, plan| {
-                plan.fights
-                    .iter()
-                    .find(|fight| fight.name == RUN)
-                    .map(|fight| fight.path.clone())
-            })
-            .flatten()
-            .expect("the planned fight");
-            let file = campaign.path.join(&path);
-            let folder = file.parent().expect("its folder").join("Old");
-            fs::create_dir_all(&folder).expect("another folder");
-            let text = fs::read_to_string(&file).expect("the encounter");
-            let id = text
-                .lines()
-                .find_map(|line| line.strip_prefix("splat_id: "))
-                .expect("its id")
-                .to_owned();
-            let other = uuid::Uuid::from_u128(0x5eed_0004).to_string();
-            fs::write(folder.join(format!("{RUN}.md")), text.replace(&id, &other))
-                .expect("the second encounter");
-            root.app.encounters.refresh_now(&campaign, &modules);
-            cx.notify();
+        let (path, text) = planned_file(&mut shell);
+        let old = std::path::Path::new(&path)
+            .parent()
+            .expect("its folder")
+            .join("Old");
+        fs::create_dir_all(campaign_folder(&mut shell).join(&old)).expect("another folder");
+        let id = text
+            .lines()
+            .find_map(|line| line.strip_prefix("splat_id: "))
+            .expect("its id")
+            .to_owned();
+        let other = uuid::Uuid::from_u128(0x5eed_0004).to_string();
+        let second = old.join(format!("{RUN}.md")).to_string_lossy().into_owned();
+        shell.outside_change_of(&second, text.replace(&id, &other).as_bytes(), {
+            let second = second.clone();
+            move |root| plans_file(root, &second)
         });
-        shell.settle();
         let rows = encounter_rows(&mut shell);
         assert!(
             rows.contains(&format!("{RUN}: 2 files match:")),
@@ -1198,35 +1226,35 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.capture(&format!("screen-encounters__06-two-files__{suffix}"));
         // A sync copy with the same id, in the same folder, renamed: the same two-files state,
         // on the tile and in the plan. The copy from the step before goes first.
-        // outside_change after step 5
-        shell.update(|root, _, cx| {
-            let campaign = root.app.campaigns.active_campaign().expect("a campaign");
-            let modules = root.app.campaigns.modules().to_vec();
-            let path = crate::gui::pages::sessions::with_plan(root, |_, _, _, plan| {
-                plan.fights
-                    .iter()
-                    .find(|fight| fight.name == RUN && !fight.path.contains("Old"))
-                    .map(|fight| fight.path.clone())
-            })
-            .flatten()
-            .expect("the planned fight");
-            let file = campaign.path.join(&path);
-            let folder = file.parent().expect("its folder");
-            fs::remove_dir_all(folder.join("Old")).expect("the other folder goes");
-            // The DM renamed the copy: the line finds it by its id, not by its name.
-            let text = fs::read_to_string(&file).expect("the encounter");
-            fs::write(
-                folder.join(format!("{RUN} (conflict).md")),
-                text.replace(
-                    &format!("splat_name: {RUN}\n"),
-                    &format!("splat_name: {RUN} at the ford\n"),
-                ),
+        let (path, text) = planned_file(&mut shell);
+        let folder = std::path::Path::new(&path).parent().expect("its folder");
+        fs::remove_dir_all(campaign_folder(&mut shell).join(folder).join("Old"))
+            .expect("the other folder goes");
+        // The DM renamed the copy: the line finds it by its id, not by its name.
+        let copy = folder
+            .join(format!("{RUN} (conflict).md"))
+            .to_string_lossy()
+            .into_owned();
+        shell.outside_change_of(
+            &copy,
+            text.replace(
+                &format!("splat_name: {RUN}\n"),
+                &format!("splat_name: {RUN} at the ford\n"),
             )
-            .expect("the sync copy");
-            root.app.encounters.refresh_now(&campaign, &modules);
-            cx.notify();
-        });
-        shell.settle();
+            .as_bytes(),
+            {
+                let copy = copy.clone();
+                move |root| {
+                    plans_file(root, &copy)
+                        && !root
+                            .app
+                            .encounters
+                            .plan_fights()
+                            .iter()
+                            .any(|fight| fight.path.contains("Old"))
+                }
+            },
+        );
         let rows = encounter_rows(&mut shell);
         assert!(
             rows.contains(&format!("{RUN}: 2 files match:")),
@@ -1406,28 +1434,30 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         );
         // A name that an encounter and a group share: the line names both files, on the tile
         // and in the plan, and acts on neither.
-        // outside_change after step 5
-        shell.update(|root, _, cx| {
-            let campaign = root.app.campaigns.active_campaign().expect("a campaign");
-            let modules = root.app.campaigns.modules().to_vec();
-            let folder = campaign.path.join("Encounter Groups");
-            let text =
-                fs::read_to_string(folder.join(format!("{GROUP_GOBLINS}.md"))).expect("the group");
-            let id = text
-                .lines()
-                .find_map(|line| line.strip_prefix("splat_id: "))
-                .expect("its id")
-                .to_owned();
-            let other = uuid::Uuid::from_u128(0x5eed_0006).to_string();
-            fs::write(
-                folder.join(format!("{LONG}.md")),
-                text.replace(&id, &other).replace(GROUP_GOBLINS, LONG),
-            )
-            .expect("a group of the encounter's name");
-            root.app.encounters.refresh_now(&campaign, &modules);
-            cx.notify();
-        });
-        shell.settle();
+        let groups = std::path::Path::new("Encounter Groups");
+        let text = fs::read_to_string(
+            campaign_folder(&mut shell).join(groups.join(format!("{GROUP_GOBLINS}.md"))),
+        )
+        .expect("the group");
+        let id = text
+            .lines()
+            .find_map(|line| line.strip_prefix("splat_id: "))
+            .expect("its id")
+            .to_owned();
+        let other = uuid::Uuid::from_u128(0x5eed_0006).to_string();
+        shell.outside_change_of(
+            &groups.join(format!("{LONG}.md")).to_string_lossy(),
+            text.replace(&id, &other)
+                .replace(GROUP_GOBLINS, LONG)
+                .as_bytes(),
+            |root| {
+                root.app
+                    .encounters
+                    .plan_groups()
+                    .iter()
+                    .any(|group| group.name == LONG)
+            },
+        );
         let rows = encounter_rows(&mut shell);
         assert_eq!(
             rows,

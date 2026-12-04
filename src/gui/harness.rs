@@ -286,12 +286,16 @@ impl Shell {
         );
         std::fs::write(folder.join(name), bytes).expect("the campaign's file");
         self.focus_window_again();
-        // The check of the files, then the load it starts: each a background thread.
+        // The check of the files, then the loads it starts (Lookup's, then the content that
+        // follows it, as Encounters): each a background thread.
         for _ in 0..4 {
             if self.read(&took) {
                 break;
             }
-            self.update(|root, _, _| root.app.lookup.wait_for_load());
+            self.update(|root, _, _| {
+                root.app.lookup.wait_for_load();
+                root.app.encounters.wait_for_load();
+            });
             self.settle();
         }
         assert!(
