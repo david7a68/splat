@@ -1791,12 +1791,13 @@ mod tests {
         let mut resumed = again;
         resumed.config.llm_url = url;
         resumed.replace = None;
-        let held = run(&resumed, &AtomicBool::new(false), &|_| {}).unwrap_err();
+        let held = run(&resumed, &AtomicBool::new(false), &|_| {});
         assert_eq!(
             fs::read(&summary).unwrap(),
             corrected.as_bytes(),
             "Continue processing keeps the DM's summary byte for byte"
         );
+        let held = held.unwrap_err();
         assert!(
             held.contains(
                 "night.summary.md is there already, so Splat kept it. Process again to replace it."
@@ -1820,14 +1821,18 @@ mod tests {
         ]);
         resumed.config.llm_url = url;
         resumed.replace = Some(replace);
-        let held = run(&resumed, &AtomicBool::new(false), &|_| {}).unwrap_err();
+        let held = run(&resumed, &AtomicBool::new(false), &|_| {});
         fs::set_permissions(&review, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(
             read(summary.clone()),
             synced,
             "a sync while the dialog is open stays"
         );
-        assert!(read(cleaned_path(&resumed.recording)).contains("Cleaned a fourth time."));
+        assert!(
+            read(cleaned_path(&resumed.recording)).contains("Cleaned a fourth time."),
+            "a result that cannot be read stops only itself"
+        );
+        let held = held.unwrap_err();
         assert!(
             read(review).contains("- Restored two."),
             "the unread review stays"
