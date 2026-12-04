@@ -6684,6 +6684,25 @@ mod tests {
         );
         sessions.poll(&ctx, Some(&a), &mut book);
         assert_eq!(opened(&sessions), (1, true, true, 1), "A's note is back");
+        // One source of a note's links: the open draft's words over its own note, and once the
+        // draft closes, its file as saved.
+        let id = sessions.selected.unwrap();
+        let draft = sessions.draft.as_mut().unwrap();
+        let words = format!("{}\n[[Timeline#^ford]]\n", draft.body.as_str());
+        assert!(draft.body.own_words(words, None));
+        draft.edited();
+        let links_of = |sessions: &Sessions| {
+            sessions
+                .links()
+                .into_iter()
+                .find(|link| link.id == id)
+                .map(|link| link.mentions)
+        };
+        let ford = Some(vec!["ford".to_owned()]);
+        assert_eq!(links_of(&sessions), ford, "the open draft's links");
+        sessions.select(None);
+        assert_eq!(links_of(&sessions), ford, "the saved file's links");
+        sessions.select(Some(id));
         fs::create_dir_all(a.path.join("Empty")).unwrap();
         sessions.set_folder_text("Empty");
         sessions.folder_act(&book, FolderAct::WithoutMoving);
