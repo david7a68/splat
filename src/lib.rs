@@ -1664,6 +1664,10 @@ impl Splat {
             self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();
+            if self.shown_page == Page::Screen {
+                // The DM screen's tiles are hidden: an amount field open in one ends.
+                self.trackers.tiles_hidden();
+            }
             let from_sessions = self.shown_page == Page::Sessions;
             self.shown_page = self.page;
             if from_sessions {

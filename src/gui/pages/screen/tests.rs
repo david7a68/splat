@@ -4084,6 +4084,15 @@ fn keystroke(keys: &'static str) -> Batched {
     }))
 }
 
+/// The pointer moved to `at` with the left button held, as one platform event.
+fn moved(at: gpui::Point<Pixels>) -> Batched {
+    Batched::Input(PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: at,
+        pressed_button: Some(gpui::MouseButton::Left),
+        modifiers: Modifiers::default(),
+    }))
+}
+
 /// The left button down (`down`) or up at `at`, as one platform event.
 fn button(down: bool, at: gpui::Point<Pixels>) -> Batched {
     let (button, modifiers) = (gpui::MouseButton::Left, Modifiers::default());
@@ -4251,6 +4260,10 @@ fn arrange_mode_by_the_keys() {
         shell.bounds("id:screen-rename-name").is_some(),
         "with the rename dialog"
     );
+    assert!(
+        !painted(&mut shell).contains("Not saved. Splat cannot read DM screen.json."),
+        "and the form's refusal ended as the file read again"
+    );
     shell.press("enter");
     assert_eq!(
         grid_shown(&mut shell),
@@ -4262,6 +4275,39 @@ fn arrange_mode_by_the_keys() {
     shell.click("Arrange");
     shell.press("enter");
     assert!(!arranging(&mut shell), "Enter ends Arrange mode");
+    // A form that waited is not given back over another grid: the file reads again with the
+    // rename's grid under another id, and Arrange comes back with no form.
+    let kept = fs::read_to_string(&path).unwrap();
+    shell.click("Arrange");
+    shell.click("More for grid “Dawn”");
+    shell.click("Rename");
+    shell.type_text("Dusk");
+    shell.update(|root, window, cx| {
+        Shell::unread_screen_change(root, b"{ broken");
+        super::arrange::save_rename(root, window, cx);
+    });
+    assert_eq!(
+        waiting(&mut shell).as_deref(),
+        Some("Dusk"),
+        "the second rename waits"
+    );
+    let other = kept.replace(r#""id": "table""#, r#""id": "dusk""#);
+    assert_ne!(other, kept, "the grid has another id");
+    shell.outside_change(other.as_bytes());
+    assert!(
+        arranging(&mut shell),
+        "Arrange comes back on the other grid"
+    );
+    assert!(
+        shell.bounds("id:screen-rename-name").is_none(),
+        "with no rename dialog: the form's grid is not shown"
+    );
+    shell.press("enter");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        other,
+        "and nothing wrote its words"
+    );
 }
 
 /// Arrange mode's band: grids as tabs, `Add grid`, `Rename` and `Remove grid` (never the last),
@@ -4496,6 +4542,43 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "Arrange waits while the grid is stacked"
     );
     narrow.capture("screen-arrange-stacked__01-blocked__960x1080");
+    drop(narrow);
+    // The same at 1920 px, where Lookup beside the page does not stack the grid but makes its
+    // columns narrower: a grab with Lookup closed, then Ctrl+K, a move and the release before
+    // the next frame. The drag holds the measures that made its cells, so the move under the
+    // new measures drops it, and the release writes nothing.
+    {
+        use crate::gui::harness::MouseInput::Down;
+        let mut wide = at("screen-arrange-remeasured", SIZES[1]);
+        playing(&mut wide);
+        write_screen(
+            &mut wide,
+            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+              { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
+              { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+            ] } ] }"#,
+        );
+        wide.click("Arrange");
+        let from = place_of(&mut wide, "fight").expect("the fight");
+        let fight = wide.bounds("move Fight").expect("the fight's cover");
+        let row = tile(&mut wide, "Party").size.height - tile(&mut wide, "Fight").size.height;
+        let free = gpui::point(fight.center().x + row * 4.0, fight.center().y + row * 3.0);
+        wide.mouse(Down, fight.center(), Modifiers::default());
+        wide.pointer_batch(vec![keystroke("ctrl-k"), moved(free), button(false, free)]);
+        assert!(
+            side_panel(&mut wide),
+            "Ctrl+K opened Lookup beside the page"
+        );
+        assert!(
+            arranging(&mut wide),
+            "the grid is not stacked: Arrange stays"
+        );
+        assert_eq!(
+            place_of(&mut wide, "fight"),
+            Some(from),
+            "a release after Ctrl+K changed the grid's measures writes nothing"
+        );
+    }
 }
 
 /// A stamped view value reads only while what it names is as it was made from.
@@ -5390,6 +5473,30 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "3 is still Fight minute"
         );
         shell.press("escape");
+        // A grid key from the amount field hides the tile: the field ends at the key, in the
+        // trackers, and the digit and Enter after it in the same batch press nothing.
+        shell.click("Arrange");
+        shell.click("Add grid");
+        shell.click("Done");
+        shell.press("ctrl-1");
+        shell.press("alt-1 3");
+        assert!(
+            shell.read(|root| root.app.trackers.asking_open()),
+            "the field is open"
+        );
+        let clock = race_clock(&mut shell);
+        shell.pointer_batch(vec![
+            keystroke("ctrl-2"),
+            keystroke("5"),
+            keystroke("enter"),
+        ]);
+        assert_eq!(grid_shown(&mut shell), "Grid 2", "Ctrl+2 showed grid 2");
+        assert!(
+            !shell.read(|root| root.app.trackers.asking_open()),
+            "the tile's amount field ended at the key that hid it"
+        );
+        assert_eq!(race_clock(&mut shell), clock, "and nothing was pressed");
+        shell.press("ctrl-1");
         let path = shell.read(|root| root.app.screen.path().unwrap());
         let kept: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).expect("the DM screen file")).unwrap();
@@ -5606,6 +5713,45 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             words.len() + 1,
             "the digit is the note's"
         );
+        // A tracker's action in the Lookup tile's Trackers, painted in Play, then `Arrange` and
+        // a press on the action before the next frame: the tile's gate stops the press, so the
+        // tracker's data stays.
+        write_screen(
+            &mut shell,
+            &tracker_tiles().replace(
+                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }"#,
+                r#"{ "id": "lookup", "col": 0, "row": 4, "cols": 8, "rows": 8, "kind": "lookup" }"#,
+            ),
+        );
+        shell.press("ctrl-t");
+        assert!(
+            shell.read(|root| root.app.lookup.on_trackers()),
+            "Trackers in the Lookup tile"
+        );
+        let arrange = shell.bounds("Arrange").expect("the band's Arrange");
+        let action = shell
+            .bounds("id:trackers-action-race_clock--0-0")
+            .expect("a tracker's action");
+        assert!(
+            tile_box(&mut shell, "lookup").contains(&action.center()),
+            "the action is in the Lookup tile"
+        );
+        let clock = race_clock(&mut shell);
+        shell.pointer_batch(vec![
+            button(true, arrange.center()),
+            button(false, arrange.center()),
+            button(true, action.center()),
+            button(false, action.center()),
+        ]);
+        assert!(arranging(&mut shell), "Arrange began at the first press");
+        assert_eq!(
+            race_clock(&mut shell),
+            clock,
+            "a tracker's action painted in Play does nothing once Arrange began"
+        );
+        shell.click("Done");
+        shell.click("id:trackers-action-race_clock--0-0");
+        assert_ne!(race_clock(&mut shell), clock, "and acts in Play");
     }
 }
 

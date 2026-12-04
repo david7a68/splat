@@ -53,23 +53,32 @@ const ADDABLE: &[fn() -> Kind] = &[
 /// Why `Add tile` blocks a Lookup tile: the grid holds at most one.
 const ONE_LOOKUP: &str = "This grid has the Lookup tile.";
 
-/// Where the grid lies in the window in the last frame, and its measures: a pointer's cell is
-/// worked out from it.
-#[derive(Clone, Copy, Debug, Default)]
+/// Where the grid lies in the window, with the scroll it was laid out at, and its measures: a
+/// pointer's cell is worked out from it. The last frame records the place
+/// ([`measure_grid`]); an event takes the measures at its own time ([`geometry_at`]).
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Geometry {
     origin: Point<Pixels>,
-    column: f32,
-    row_height: f32,
-    gap: f32,
+    scroll: Point<Pixels>,
+    gauge: screen::Gauge,
+}
+
+impl Default for Geometry {
+    fn default() -> Self {
+        Self::new(screen::Gauge {
+            column: 0.0,
+            row_height: 0.0,
+            gap: 0.0,
+        })
+    }
 }
 
 impl Geometry {
-    pub(super) fn new(column: f32, row_height: f32, gap: f32) -> Self {
+    pub(super) fn new(gauge: screen::Gauge) -> Self {
         Self {
             origin: Point::default(),
-            column,
-            row_height,
-            gap,
+            scroll: Point::default(),
+            gauge,
         }
     }
 
@@ -78,14 +87,29 @@ impl Geometry {
         screen::cell_at(
             f32::from(at.x - self.origin.x),
             f32::from(at.y - self.origin.y),
-            self.column,
-            self.row_height,
-            self.gap,
+            self.gauge.column,
+            self.gauge.row_height,
+            self.gauge.gap,
         )
     }
 
     fn rect(&self, place: Place) -> Rect {
-        screen::place_rect(place, self.column, self.row_height, self.gap)
+        let gauge = self.gauge;
+        screen::place_rect(place, gauge.column, gauge.row_height, gauge.gap)
+    }
+}
+
+/// The grid's geometry at this event: the measures from the function that lays the grid out
+/// (`super::gauge`, the room's width and the row height as they are now), at the place the last
+/// frame laid the grid, moved by a scroll since. A drag's every event takes its cell and its
+/// measures from here, so a cell of an older layout never reaches the mode (`Move::Over`).
+fn geometry_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Geometry {
+    let kept = root.pages.screen.arrange.geometry.get();
+    let scrolled = root.pages.screen.grid_scroll.offset() - kept.scroll;
+    Geometry {
+        origin: kept.origin + scrolled,
+        scroll: kept.scroll + scrolled,
+        gauge: super::gauge(root, window, cx),
     }
 }
 
@@ -94,6 +118,15 @@ impl Geometry {
 pub(crate) struct RenameOpen {
     pub(crate) pending: GridRename,
     refused: Option<Reason>,
+}
+
+impl RenameOpen {
+    /// The file reads again: a refusal for a file that could not be read ends with that fault.
+    pub(super) fn read_again(&mut self) {
+        if self.refused == Some(Reason::Unreadable) {
+            self.refused = None;
+        }
+    }
 }
 
 /// The page's Arrange state that is GPUI's: the grid's geometry as last laid out, the cells its
@@ -180,9 +213,11 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
     if let Some(release) = released {
         let _ = root.app.screen.commit(release.held, release.act);
     }
-    // The move into Arrange ends the Play view: what lives only in it ends here.
+    // The move into Arrange ends the Play view: what lives only in it ends here, and so does
+    // an amount field open in a tile (its owner's, `Trackers::tiles_hidden`).
     if super::mode(root, window, cx).arranging() {
         root.pages.screen.end_play();
+        root.app.trackers.tiles_hidden();
     }
     cx.notify();
 }
@@ -384,7 +419,7 @@ pub(super) fn free_cells(geometry: Geometry, occupied: Rc<Occupied>) -> AnyEleme
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let pitch = geometry.row_height + geometry.gap;
+            let pitch = geometry.gauge.row_height + geometry.gauge.gap;
             let height = f32::from(bounds.size.height);
             let clip = window.content_mask().bounds;
             let top = f32::from(clip.origin.y - bounds.origin.y).max(0.0);
@@ -392,7 +427,7 @@ pub(super) fn free_cells(geometry: Geometry, occupied: Rc<Occupied>) -> AnyEleme
             if bottom <= top || pitch <= 0.0 {
                 return;
             }
-            let half = geometry.gap / 2.0;
+            let half = geometry.gauge.gap / 2.0;
             // The row gap under row `row`, for each row whose gap is in view.
             let first = (top / pitch).floor() as u32;
             let last = (bottom / pitch).ceil() as u32;
@@ -414,7 +449,7 @@ pub(super) fn free_cells(geometry: Geometry, occupied: Rc<Occupied>) -> AnyEleme
                     if !free {
                         continue;
                     }
-                    let x = (col + 1) as f32 * (geometry.column + geometry.gap) - half;
+                    let x = (col + 1) as f32 * (geometry.gauge.column + geometry.gauge.gap) - half;
                     window.paint_quad(gpui::fill(
                         gpui::Bounds::new(
                             bounds.origin + gpui::point(px(x - dot / 2.0), px(y - dot / 2.0)),
@@ -518,22 +553,21 @@ pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opti
     if !root.pages.screen.mode.last().arranging() {
         return None;
     }
-    let geometry = root.pages.screen.arrange.geometry.clone();
     let entity = cx.entity().downgrade();
     Some(
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
                 let (moved, released) = (entity.clone(), entity.clone());
-                let geometry = geometry.clone();
                 window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Bubble {
-                        let cell = geometry.get().cell(event.position);
                         let _ = moved.update(cx, |root, cx| {
                             // The mode at this event (a press before the next frame has its
                             // drag): with no drag the pointer's moves change and draw nothing.
                             if super::mode(root, window, cx).drag().is_some() {
-                                go(root, Move::Over { cell }, window, cx);
+                                let at = geometry_at(root, window, cx);
+                                let (cell, gauge) = (at.cell(event.position), at.gauge);
+                                go(root, Move::Over { cell, gauge }, window, cx);
                             }
                         });
                     }
@@ -541,7 +575,8 @@ pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opti
                 window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Bubble && event.button == MouseButton::Left {
                         let _ = released.update(cx, |root, cx| {
-                            go(root, Move::Release, window, cx);
+                            let gauge = geometry_at(root, window, cx).gauge;
+                            go(root, Move::Release { gauge }, window, cx);
                         });
                     }
                 });
@@ -556,10 +591,12 @@ pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opti
 /// A canvas that records where the grid lies, for the pointer's cells.
 pub(super) fn measure_grid(geometry: Geometry, root: &SplatRoot) -> AnyElement {
     let kept = root.pages.screen.arrange.geometry.clone();
+    let scroll = root.pages.screen.grid_scroll.clone();
     canvas(
         move |bounds, _, _| {
             kept.set(Geometry {
                 origin: bounds.origin,
+                scroll: scroll.offset(),
                 ..geometry
             });
         },
@@ -577,20 +614,19 @@ pub(super) fn measure_grid(geometry: Geometry, root: &SplatRoot) -> AnyElement {
 fn grab(
     key: &TileKey,
     resize: bool,
-    root: &SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
-    let geometry = root.pages.screen.arrange.geometry.clone();
     let key = key.clone();
     cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-        let cell = geometry.get().cell(event.position);
+        let at = geometry_at(root, window, cx);
         if let Some(held) = root.app.screen.hold(key.clone()) {
             go(
                 root,
                 Move::Grab {
                     held: Box::new(held),
                     resize,
-                    cell,
+                    cell: at.cell(event.position),
+                    gauge: at.gauge,
                 },
                 window,
                 cx,
@@ -602,12 +638,7 @@ fn grab(
 
 /// A tile's body in Arrange: its stand-in, one muted `Small` line of its settings when they say
 /// more than its title (`Kind::summary`), which a press moves.
-pub(super) fn stand_in(
-    root: &SplatRoot,
-    key: &TileKey,
-    tile: &Tile,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(super) fn stand_in(key: &TileKey, tile: &Tile, cx: &mut Context<SplatRoot>) -> AnyElement {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     let body = div()
         .id(ElementId::Name(format!("screen-move-{name}").into()))
@@ -618,14 +649,13 @@ pub(super) fn stand_in(
                 .summary()
                 .map(|line| kit::text(Type::Small, colors().muted, line)),
         )
-        .on_mouse_down(MouseButton::Left, grab(key, false, root, cx));
+        .on_mouse_down(MouseButton::Left, grab(key, false, cx));
     kit::target(body, format!("move {}", tile.kind.title())).into_any_element()
 }
 
 /// A tile's parts in Arrange, over its box: the frame and the corner handle that starts a new
 /// span.
 pub(super) fn tile_layer(
-    root: &SplatRoot,
     key: &TileKey,
     tile: &Tile,
     (width, height): (Pixels, Pixels),
@@ -660,7 +690,7 @@ pub(super) fn tile_layer(
             kit::icon(icons::DRAG, Type::Small, c.muted)
                 .group_hover(grip, |grip| grip.text_color(c.text)),
         )
-        .on_mouse_down(MouseButton::Left, grab(key, true, root, cx));
+        .on_mouse_down(MouseButton::Left, grab(key, true, cx));
     vec![
         frame.into_any_element(),
         kit::target(handle, format!("resize {title}")).into_any_element(),

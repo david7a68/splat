@@ -3719,8 +3719,12 @@ hand edit that the lenient load repairs to the same place is still a change); so
 a change it did not see.
 
 - **Play.** Tiles act. Nothing can move, resize or remove a tile. A tile's control acts only while the
-  page plays its grid at the press (`tile::on`): a control the last frame painted before Arrange began, or
-  before another grid showed, does nothing.
+  page plays its grid at the press: one gate around each tile drawn in Play (`tile::gate`) stops a press or
+  a key when the page does not play the tile's grid at that event, so a control the last frame painted
+  before Arrange began, before another grid showed or before another page showed does nothing, whoever
+  made its handler (a view the tile hosts, such as Lookup's Trackers, too). A field's typed words and its
+  blur do not pass a gate: a kind's handler comes from the tile contract (`tile::on`), which checks the
+  same rule. A tile's amount field ends when its tile is hidden (another grid, Arrange, another page).
 - **Arrange.** `Arrange` in the band turns it on, and `Done` (primary, Enter, Escape) ends it; Enter is
   `Done` while the keyboard is on a tile itself or on no control (a focused `Remove` or the row height's
   field takes its own Enter). No tile acts. In Arrange a tile shows a stand-in in place of its content: its
@@ -3735,9 +3739,12 @@ a change it did not see.
   A small form opened in Arrange (a tile's settings, `Rename`) is Arrange's: when Arrange ends (`Done`, a
   room that turns stacked, the session no longer played), it closes and its words go, with no write.
   While `DM screen.json` cannot be read, Arrange waits (`Mode::Waiting`): the page shows the file's fault,
-  and the form open is kept with its words, not drawn, and nothing writes it; when the file reads again,
-  Arrange comes back with the form as it was. A room is stacked or not as the panels are at each press and
-  key, by the width the grid lays out in, not as the last frame drew them.
+  and the form open is kept with its words, not drawn, and nothing writes it; when the file reads again
+  on the same grid, Arrange comes back with the form as it was (its refusal that the file could not be
+  read goes); on another grid, Arrange comes back with no form. A room is stacked or not as the panels
+  are at each press and key, by the width the grid lays out in, not as the last frame drew them. A drag
+  keeps the grid's measures (column width, row height, gap) that made its cells; when they change before
+  an event of the drag (a panel opens), the drag ends with no write.
   - **Move.** A drag on a tile moves it. An outline at whole cells follows the pointer, drawn as the tile's
     frame is and holding the tile's title in `Label` at its text edge: in the accent colour where the tile
     can go, and in the warning colour where another tile is, with `Taken by “Party”` under the title in

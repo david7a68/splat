@@ -66,6 +66,15 @@ pub(crate) struct Open {
     refused: Option<Reason>,
 }
 
+impl Open {
+    /// The file reads again: a refusal for a file that could not be read ends with that fault.
+    pub(super) fn read_again(&mut self) {
+        if self.refused == Some(Reason::Unreadable) {
+            self.refused = None;
+        }
+    }
+}
+
 /// Open the settings of the tile `key` names, in Arrange mode: true when its kind has any.
 pub(super) fn open(
     root: &mut SplatRoot,

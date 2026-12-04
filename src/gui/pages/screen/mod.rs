@@ -81,6 +81,22 @@ pub(crate) enum Form {
     Rename(arrange::RenameOpen),
 }
 
+impl screen::ArrangeForm for Form {
+    fn grid(&self) -> Option<&screen::GridId> {
+        match self {
+            Self::Settings(open) => open.draft.target().map(TileKey::grid),
+            Self::Rename(open) => open.pending.target().map(screen::GridKey::grid),
+        }
+    }
+
+    fn read_again(&mut self) {
+        match self {
+            Self::Settings(open) => open.read_again(),
+            Self::Rename(open) => open.read_again(),
+        }
+    }
+}
+
 impl State {
     /// Match the window's state to the DM screen as read: another campaign starts afresh; a new
     /// read retires each tile it no longer holds, and the others keep theirs. Constant time
@@ -217,10 +233,19 @@ pub(crate) fn mode<'r>(
 }
 
 /// Show grid `grid` of `campaign`'s DM screen, with the page's mode (`Kept::show`).
+/// A change of grid hides the tiles of the grid shown before: an amount field open in one ends
+/// (`Trackers::tiles_hidden`).
 pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &screen::GridId) {
+    let was = match view(root) {
+        Some(View::Grid(shown)) => Some(shown.grid.id.clone()),
+        _ => None,
+    };
     let app = &mut root.app;
     app.screen_kept
         .show(campaign, grid, &mut root.pages.screen.mode, &app.screen);
+    if was.as_ref() != Some(grid) {
+        root.app.trackers.tiles_hidden();
+    }
 }
 
 /// The width the grid lays out in: the page less the scroll bar's lane, and the grid's gap
@@ -229,6 +254,23 @@ pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &scree
 /// and every event read one width, and no event reads the last frame's.
 fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
+}
+
+/// The grid's measures now: the room's width and the row height as they are at this call, by
+/// the function the grid's layout uses ([`gauge_of`]). A drag's every event takes them here.
+pub(super) fn gauge(root: &SplatRoot, window: &Window, cx: &gpui::App) -> screen::Gauge {
+    let row_height = screen::settings(&root.app.screen_kept).row_height.px();
+    gauge_of(room_width(root, window, cx), row_height)
+}
+
+/// The measures of a grid laid out `width` wide with rows `row_height` high.
+fn gauge_of(width: Pixels, row_height: f32) -> screen::Gauge {
+    let gap = f32::from(L);
+    screen::Gauge {
+        column: screen::column_width(f32::from(width), gap),
+        row_height,
+        gap,
+    }
 }
 
 /// Whether the grid shows as one column in a room `width` wide.
@@ -504,8 +546,7 @@ fn grid(
         gap,
         stacked,
     );
-    let geometry =
-        arrange::Geometry::new(screen::column_width(f32::from(width), gap), row_height, gap);
+    let geometry = arrange::Geometry::new(gauge_of(width, row_height));
     // A tile just added comes whole into view.
     if let Some(added) = root.pages.screen.arrange.reveal.take()
         && let Some((_, rect)) = laid.iter().find(|((_, tile), _)| tile.id == added)
