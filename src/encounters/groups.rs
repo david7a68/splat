@@ -2679,7 +2679,7 @@ mod tests {
             .snapshot
             .as_mut()
             .unwrap()
-            .take_run_list(Ok(vec![run]), false);
+            .take_run_list(Ok(vec![run.clone()]), false);
         encounters.note_run_facts();
         let kept = encounters.plan_kept();
         assert!(
@@ -2687,6 +2687,49 @@ mod tests {
                 .iter()
                 .any(|fight| fight.name == "Bridge" && fight.saved.is_some()),
             "a run saved for a fight is listed with it"
+        );
+        // Issue #1041: a rebuild looks each fight's run up in the index of the run read, so it
+        // walks each run row at most once, not once for each fight. The newest run is the first
+        // row, and it is the last fight's.
+        let snapshot = encounters.snapshot.as_mut().unwrap();
+        let mut runs = Vec::new();
+        for n in 0..200 {
+            let id = Uuid::new_v4();
+            snapshot.templates.push(super::super::Template {
+                path: format!("Fight {n}.md"),
+                id,
+                name: format!("Fight {n}"),
+                summary: None,
+                difficulty: Default::default(),
+                repeatable: false,
+                seen: None,
+            });
+            runs.push(crate::encounter_run::SavedRunInfo {
+                path: format!("fight-{n}.json").into(),
+                id: Some(Uuid::new_v4()),
+                source: Some(id),
+                encounter: format!("Fight {n}"),
+                ..run.clone()
+            });
+        }
+        runs.reverse();
+        let count = runs.len();
+        snapshot.take_run_list(Ok(runs), false);
+        encounters.note_run_facts();
+        let before = super::super::rows_walked();
+        let kept = encounters.plan_kept();
+        let walked = super::super::rows_walked() - before;
+        assert_eq!(
+            kept.fights
+                .iter()
+                .filter(|fight| fight.saved.is_some())
+                .count(),
+            count,
+            "each fight lists its own run"
+        );
+        assert!(
+            walked <= count,
+            "a rebuild walks each run row at most once: {walked} for {count} rows"
         );
     }
 

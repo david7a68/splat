@@ -343,6 +343,8 @@ mod results_key;
 mod run_settings_view;
 #[path = "encounters/runs.rs"]
 mod runs;
+#[cfg(any(test, feature = "test-support"))]
+pub use runs::rows_walked;
 // The one member-fault form and its row, for Arrivals in the run (Contract B, R).
 use groups::GroupDraft;
 pub(crate) use groups::{
@@ -3665,19 +3667,12 @@ impl Encounters {
     }
     /// Identify the open copy when several unfinished runs share an encounter.
     pub fn run_copy_label(&self) -> Option<String> {
-        let run = self.run.as_ref()?.live_info()?;
         let runs = self.runs_now();
-        let others = runs.beside().any(|other| {
-            other.standing == crate::encounter_run::Standing::Unfinished
-                && (if run.source.is_some() {
-                    other.source == run.source
-                } else {
-                    other.encounter.split(" · saved ").next()
-                        == run.encounter.split(" · saved ").next()
-                })
-        });
+        let run = runs.open()?;
         // A recovery copy's label starts with `Copy N`; the original has none, so the two differ.
-        others.then(|| run_copy_word(&run.label)).flatten()
+        runs.open_has_twin()
+            .then(|| run_copy_word(&run.label))
+            .flatten()
     }
     pub fn settings_unsaved(&self) -> bool {
         self.snapshot
@@ -3812,10 +3807,7 @@ impl Encounters {
                 .templates
                 .iter()
                 .map(|template| PlanFight {
-                    saved: runs
-                        .unfinished()
-                        .find(|run| run.source == Some(template.id))
-                        .cloned(),
+                    saved: runs.unfinished_of(template.id).cloned(),
                     id: template.id,
                     name: template.name.clone(),
                     path: template.path.clone(),
@@ -3931,7 +3923,7 @@ impl Encounters {
         let read = self
             .history_read
             .as_ref()
-            .and_then(|(path, _)| self.runs_now().all().find(|run| run.path == *path)?.id);
+            .and_then(|(path, _)| self.runs_now().at(path)?.id);
         // An edit that waits for its save over a file that changed on disk: the rule cannot say
         // which fight was played last, as `Run::unend` finds (review of PR 666).
         let unsettled = timeline.unsaved() && timeline.moved_under_edit.is_some();
@@ -3965,12 +3957,11 @@ impl Encounters {
         if self.has_run() {
             return None;
         }
-        self.runs_now()
-            .beside()
-            .find(|run| run.standing == crate::encounter_run::Standing::Unfinished)
+        self.runs_now().paused()
     }
+    /// How many runs as they stand are unfinished, counted when the runs were read.
     pub fn paused_run_count(&self) -> usize {
-        self.runs_now().unfinished().count()
+        self.runs_now().unfinished_count()
     }
     /// A new encounter from a session's plan. It joins the plan, and back leads there.
     /// Whether a fight is open that has not ended.

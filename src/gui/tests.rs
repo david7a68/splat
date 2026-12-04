@@ -1500,6 +1500,20 @@ fn nav_state() {
         "the Library keeps its search"
     );
     assert!(shell.bounds(&first_named("Adult Black Dragon ·")).is_some());
+    // Issue #1041: the rail offers the paused run from the index of the run read, so a quiet
+    // frame walks no run row.
+    assert!(
+        shell.bounds("Paused run").is_some(),
+        "the rail offers the paused run"
+    );
+    shell.settle();
+    let walked = crate::encounters::rows_walked();
+    shell.frame_cost(5);
+    assert_eq!(
+        crate::encounters::rows_walked() - walked,
+        0,
+        "a quiet frame with a paused run walks no run row"
+    );
     shell.click("Campaign");
     assert!(
         shell.read(|root| root.app.campaign_tab == CampaignTab::RunSettings),

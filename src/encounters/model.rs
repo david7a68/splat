@@ -876,11 +876,7 @@ impl Encounters {
     fn unfinished_run(&self) -> Option<SavedRunInfo> {
         let draft = self.draft.as_ref()?;
         self.runs_now()
-            .unfinished()
-            .find(|run| {
-                run.source == Some(draft.id)
-                    || (run.source.is_none() && run.encounter == draft.saved_name)
-            })
+            .unfinished_for(draft.id, &draft.saved_name)
             .cloned()
     }
 
