@@ -33,6 +33,9 @@ struct Index {
     /// The unfinished rows whose save names no encounter, by their saved name: the name
     /// fallback for saves made before a save named its encounter.
     unsourced_by_name: HashMap<String, Vec<usize>>,
+    /// The same rows by their encounter's words exactly (issue #1048): an encounter's look-up of
+    /// its run by name visits only runs of that exact name.
+    unsourced_by_encounter: HashMap<String, Vec<usize>>,
     /// Every row by the encounter its save names, of any standing.
     by_source: HashMap<Uuid, Vec<usize>>,
     /// Every row whose save names no encounter, by its encounter's words in ASCII lower case.
@@ -41,6 +44,15 @@ struct Index {
     by_id: HashMap<Uuid, Vec<usize>>,
     /// Each row by its file: the first row, if two had one file.
     by_path: HashMap<PathBuf, usize>,
+    /// The ended rows by the encounter their save names (issue #1048).
+    ended_by_source: HashMap<Uuid, Vec<usize>>,
+    /// The ended rows whose save names no encounter, by their saved name (`saved_name`).
+    ended_unsourced_by_name: HashMap<String, Vec<usize>>,
+    /// The unreadable rows by the encounter their save names.
+    unreadable_by_source: HashMap<Uuid, Vec<usize>>,
+    /// The unreadable rows, whatever their save names, by their encounter's words in ASCII
+    /// lower case.
+    unreadable_by_words: HashMap<String, Vec<usize>>,
 }
 
 /// The encounter's name as a run saved it: a copy saved under another name keeps the
@@ -68,8 +80,34 @@ impl SavedRuns {
                     .or_default()
                     .push(at),
             }
-            if row.standing != Standing::Unfinished {
-                continue;
+            match row.standing {
+                Standing::Unfinished => {}
+                Standing::Ended => {
+                    match row.source {
+                        Some(source) => index.ended_by_source.entry(source).or_default(),
+                        None => index
+                            .ended_unsourced_by_name
+                            .entry(saved_name(&row.encounter).to_owned())
+                            .or_default(),
+                    }
+                    .push(at);
+                    continue;
+                }
+                Standing::Unreadable => {
+                    if let Some(source) = row.source {
+                        index
+                            .unreadable_by_source
+                            .entry(source)
+                            .or_default()
+                            .push(at);
+                    }
+                    index
+                        .unreadable_by_words
+                        .entry(row.encounter.to_ascii_lowercase())
+                        .or_default()
+                        .push(at);
+                    continue;
+                }
             }
             index.unfinished.push(at);
             let name = saved_name(&row.encounter);
@@ -84,11 +122,18 @@ impl SavedRuns {
                     .entry(source)
                     .or_default()
                     .push(at),
-                None => index
-                    .unsourced_by_name
-                    .entry(name.to_owned())
-                    .or_default()
-                    .push(at),
+                None => {
+                    index
+                        .unsourced_by_name
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(at);
+                    index
+                        .unsourced_by_encounter
+                        .entry(row.encounter.clone())
+                        .or_default()
+                        .push(at);
+                }
             }
         }
         Self { rows, index }
@@ -264,7 +309,7 @@ impl<'a> RunsNow<'a> {
 
     /// The first unfinished run as they stand of the encounter `id` named `name`: one whose save
     /// names it, or, for a save that names none, one saved under its name exactly. The second
-    /// look-up visits only saves that name no encounter.
+    /// look-up visits only saves that name no encounter, under that exact name.
     pub fn unfinished_for(&self, id: Uuid, name: &str) -> Option<&SavedRunInfo> {
         let named = |run: &SavedRunInfo| run.source.is_none() && run.encounter == name;
         if let Some(open) = self.open.as_ref().filter(|open| {
@@ -274,7 +319,7 @@ impl<'a> RunsNow<'a> {
         }
         let index = &self.rows.index;
         let by_source = self.first_beside(index.unfinished_by_source.get(&id), |_| true);
-        let by_name = self.first_beside(index.unsourced_by_name.get(saved_name(name)), named);
+        let by_name = self.first_beside(index.unsourced_by_encounter.get(name), |_| true);
         let at = |run: &SavedRunInfo| self.rows.index.by_path.get(&run.path).copied();
         match (by_source, by_name) {
             (Some(one), Some(other)) => Some(if at(other) < at(one) { other } else { one }),
@@ -325,6 +370,42 @@ impl<'a> RunsNow<'a> {
             || self
                 .first_beside(
                     index.unsourced_by_words.get(&name.to_ascii_lowercase()),
+                    |_| true,
+                )
+                .is_some()
+    }
+
+    /// Whether an ended run as it stands came from the encounter `source`: its save names it.
+    pub fn ended_of(&self, source: Uuid) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.standing == Standing::Ended && open.source == Some(source))
+            || self
+                .first_beside(self.rows.index.ended_by_source.get(&source), |_| true)
+                .is_some()
+    }
+
+    /// Whether an ended run as it stands, of a save that names no encounter, was saved under
+    /// `name` (before ` · saved `).
+    pub fn ended_unsourced(&self, name: &str) -> bool {
+        self.open.as_ref().is_some_and(|open| {
+            open.standing == Standing::Ended
+                && open.source.is_none()
+                && saved_name(&open.encounter) == name
+        }) || self
+            .first_beside(self.rows.index.ended_unsourced_by_name.get(name), |_| true)
+            .is_some()
+    }
+
+    /// Whether a file that cannot be read names the encounter `id` named `name`: its save names
+    /// `id`, or its encounter's words are `name` in any ASCII case.
+    pub fn unreadable_of(&self, id: Uuid, name: &str) -> bool {
+        let index = &self.rows.index;
+        self.first_beside(index.unreadable_by_source.get(&id), |_| true)
+            .is_some()
+            || self
+                .first_beside(
+                    index.unreadable_by_words.get(&name.to_ascii_lowercase()),
                     |_| true,
                 )
                 .is_some()

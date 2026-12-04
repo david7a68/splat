@@ -411,7 +411,7 @@ impl Splat {
         fact: &timeline::RunFact,
     ) -> Option<(timeline::checks::RoadMark, timeline::Within)> {
         let entering = fact.state == timeline::RunState::Running
-            && !self.timeline.events.iter().any(|event| {
+            && !self.timeline.events().iter().any(|event| {
                 event.run == Some(fact.id)
                     || (fact.copied_from.is_some() && event.run == fact.copied_from)
             });
@@ -464,7 +464,7 @@ impl Splat {
             return;
         }
         self.carry_key = Some(key);
-        let state = timeline::party_state(&self.timeline.events, session);
+        let state = timeline::party_state(self.timeline.events(), session);
         let carry = active
             .filter(|_| state.rested || !state.fights.is_empty())
             .map(|campaign| {
@@ -715,7 +715,7 @@ impl Splat {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         let played = self.sessions.current_link();
-        let day = timeline::day_now(&self.timeline.events);
+        let day = timeline::day_now(self.timeline.events());
         let start_blocked = self.encounters.plan_blocked();
         // A Log line whose entry is gone waits for no one; the footer says its words.
         if let Some(index) = self.lookup.index() {
@@ -1625,7 +1625,7 @@ impl Splat {
         self.sessions.open_run = self.run_fact.as_ref().and_then(|fact| {
             let event = self
                 .timeline
-                .events
+                .events()
                 .iter()
                 .find(|e| e.run == Some(fact.id))?;
             Some((fact.name.clone(), event.session?))

@@ -292,7 +292,7 @@ pub struct Done {
 
 impl Done {
     pub fn live(&self, book: &Book) -> bool {
-        book.events.iter().find(|event| event.id == self.id) == Some(&self.after)
+        book.events().iter().find(|event| event.id == self.id) == Some(&self.after)
     }
 
     /// Put the event back as it was before the act, while nothing else changed it.
@@ -350,7 +350,7 @@ pub fn apply(
     act: &Act,
     tables: &[Table],
 ) -> Result<Option<Done>, String> {
-    let first = first_table(&book.events, id, tables);
+    let first = first_table(book.events(), id, tables);
     let event = book
         .events
         .iter_mut()
@@ -715,6 +715,7 @@ pub fn commit_length(book: &mut Book, id: &str) {
     if book.length.0.as_ref().is_none_or(|(held, _, _)| held != id) {
         return;
     }
+    // A taken length is an edit: `note_taken` touches the book, which moves its revision.
     let taken = match book.events.iter_mut().find(|event| event.id == id) {
         Some(event) => book.length.take(event),
         None => {
@@ -742,7 +743,7 @@ pub fn note_taken(book: &mut Book, taken: Taken) {
 /// them settles too. A frame that keeps the draft reads that one event, never the list.
 pub fn settle_length(book: &mut Book, open: Option<usize>) {
     let held = open
-        .and_then(|at| book.events.get(at))
+        .and_then(|at| book.events().get(at))
         .filter(|event| shown(event))
         .map(|event| event.id.as_str());
     let Some(id) = book
@@ -755,6 +756,7 @@ pub fn settle_length(book: &mut Book, open: Option<usize>) {
     else {
         return;
     };
+    // A taken length is an edit: `note_taken` touches the book, which moves its revision.
     let taken = match book.events.iter_mut().find(|event| event.id == id) {
         Some(event) => book.length.take(event),
         None => {
@@ -956,26 +958,26 @@ mod tests {
         book.save();
         let draft = LengthDraft(Some((id.clone(), "2 days".into(), String::new())));
         // Typed against the length the event had: an edit.
-        let taken = draft.clone().take(&mut book.events[0].clone());
+        let taken = draft.clone().take(&mut book.events()[0].clone());
         book.length = draft;
         assert_eq!(taken, Taken::Length);
         // The file gave the event a length meanwhile: the typed one does not overwrite it
         // silently, and saving waits for the DM's choice.
-        book.events[0].duration = "3 days".into();
+        book.events_mut()[0].duration = "3 days".into();
         settle_length(&mut book, None);
         assert_eq!(book.length, LengthDraft::default());
-        assert!(book.conflict && book.events[0].duration == "2 days");
+        assert!(book.conflict && book.events()[0].duration == "2 days");
         // With its form open, a journey that shows its checks holds the typed length. One whose
         // checks went (an edit in Obsidian) holds none: its field changes the event as typed.
         let typed = LengthDraft(Some((id.clone(), "4 days".into(), "2 days".into())));
-        book.events[0].checks_table = Some("road".into());
+        book.events_mut()[0].checks_table = Some("road".into());
         book.length = typed.clone();
         settle_length(&mut book, Some(0));
         assert_eq!(book.length, typed);
-        book.events[0].checks_table = None;
+        book.events_mut()[0].checks_table = None;
         settle_length(&mut book, Some(0));
         assert_eq!(book.length, LengthDraft::default());
-        assert_eq!(book.events[0].duration, "4 days");
+        assert_eq!(book.events()[0].duration, "4 days");
     }
 
     /// V4, V22: the table menu says the chosen table's name, and the dice words after it say the
@@ -1043,7 +1045,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(started.words, "Encounter checks added to this journey.");
-        assert_eq!(book.events[0].checks_table.as_deref(), Some("road"));
+        assert_eq!(book.events()[0].checks_table.as_deref(), Some("road"));
         crate::hermetic::closed::repeatable_uuids(5);
         let rolled = apply(&mut book, &id, &Act::Roll(vec![0, 24]), &tables)
             .unwrap()
@@ -1059,32 +1061,32 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            book.events[0].checks[2].words,
+            book.events()[0].checks[2].words,
             "16 · [[Wolf Pack]] pick up the trail."
         );
         // An unrelated act B on another journey, then Undo of A: only A's step goes.
         apply(&mut book, &other, &Act::Start, &tables).unwrap();
         assert!(entered.live(&book));
         entered.undo(&mut book);
-        assert_eq!(book.events[0].checks.len(), 2);
-        assert_eq!(book.events[1].checks_table.as_deref(), Some("road"));
+        assert_eq!(book.events()[0].checks.len(), 2);
+        assert_eq!(book.events()[1].checks_table.as_deref(), Some("road"));
         // A shorter journey deletes no result, also through the file; the result past its end
         // is no longer one of its lines. `No checks` waits until the results are cleared.
-        book.events[0].duration = "1 day".into();
+        book.events_mut()[0].duration = "1 day".into();
         book.touch();
         book.save();
         book.reload();
         assert_eq!(
             (
-                book.events[0].duration.as_str(),
-                book.events[0].checks.len()
+                book.events()[0].duration.as_str(),
+                book.events()[0].checks.len()
             ),
             ("1 day", 2)
         );
         assert_eq!(offsets("1 day", 24), Ok(vec![0]));
         let refused = apply(&mut book, &id, &Act::Choose(None), &tables);
         assert_eq!(refused, Err("Clear the results first.".to_owned()));
-        for check in book.events[0].checks.clone() {
+        for check in book.events()[0].checks.clone() {
             let cleared = apply(
                 &mut book,
                 &id,
@@ -1102,7 +1104,7 @@ mod tests {
             );
         }
         apply(&mut book, &id, &Act::Choose(None), &tables).unwrap();
-        assert!(!shown(&book.events[0]));
-        assert!(offered(&book.events[0], &tables) && !offered(&book.events[0], &[]));
+        assert!(!shown(&book.events()[0]));
+        assert!(offered(&book.events()[0], &tables) && !offered(&book.events()[0], &[]));
     }
 }

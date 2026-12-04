@@ -66,7 +66,7 @@ pub(crate) fn render(
             range
                 .filter_map(|row| {
                     let index = *view.rows.get(row)?;
-                    let event = root.app.timeline.events.get(index)?;
+                    let event = root.app.timeline.events().get(index)?;
                     let session = event
                         .session
                         .and_then(|id| sessions.iter().find(|session| session.id == id))
