@@ -386,7 +386,7 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
 #[derive(Default)]
 struct Footed {
     drawn: Vec<TileKey>,
-    to_page: Vec<AnyElement>,
+    to_page: Vec<tile::PageLine>,
 }
 
 /// The page's footer of the DM screen: the last write's result with its Undo, and a write that
@@ -413,6 +413,13 @@ fn footer(root: &SplatRoot, tiles: Footed, cx: &mut Context<SplatRoot>) -> Optio
     if lines.is_empty() && tiles.to_page.is_empty() {
         return None;
     }
+    // One kept result once, the first tile's line of it (`tile::PageLine`).
+    let mut shown = std::collections::HashSet::new();
+    let to_page = tiles
+        .to_page
+        .into_iter()
+        .filter(|line| line.result.is_none_or(|result| shown.insert(result)))
+        .map(|line| line.element);
     let lines = kit::messages::lines(
         "screen-footer".to_owned(),
         lines,
@@ -439,7 +446,7 @@ fn footer(root: &SplatRoot, tiles: Footed, cx: &mut Context<SplatRoot>) -> Optio
             .border_t(theme::HAIRLINE_WIDTH)
             .border_color(colors().hairline)
             .children(lines)
-            .children(tiles.to_page)
+            .children(to_page)
             .into_any_element(),
     )
 }

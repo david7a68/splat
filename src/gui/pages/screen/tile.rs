@@ -220,7 +220,16 @@ impl FooterShape {
 /// the page's footer (`FooterShape::split`), each with its own press handler.
 pub(super) struct Drawn {
     pub element: AnyElement,
-    pub to_page: Vec<AnyElement>,
+    pub to_page: Vec<PageLine>,
+}
+
+/// A line a tile gives the page's footer: its element, and the order of the kept result it shows
+/// (`PlainLine::ticket_order`; the app issues each order once). Two tiles that offer one owner's
+/// acts give the same result (two quick-action tiles, the trackers' one result): the page shows
+/// it once (`super::footer`).
+pub(super) struct PageLine {
+    pub result: Option<crate::design::ResultOrder>,
+    pub element: AnyElement,
 }
 
 /// A tile whose footer has less room than this many `Read` rows is short (`Room::short`).
@@ -753,10 +762,16 @@ pub(super) fn render(
                 .into_any_element(),
         );
     }
-    let to_page =
-        kit::messages::lines(format!("{id}-page"), to_page, move |pressed, window, cx| {
-            on_press(pressed, window, cx)
-        });
+    let results: Vec<_> = to_page.iter().map(|line| line.ticket_order()).collect();
+    let to_page = results
+        .into_iter()
+        .zip(kit::messages::lines(
+            format!("{id}-page"),
+            to_page,
+            move |pressed, window, cx| on_press(pressed, window, cx),
+        ))
+        .map(|(result, element)| PageLine { result, element })
+        .collect();
     let layer = if arranging {
         super::arrange::tile_layer(root, key, tile, (room.width, room.height), cx)
     } else {

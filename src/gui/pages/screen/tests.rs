@@ -4205,6 +4205,14 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert_eq!(race_clock(&mut shell), clock, "1 presses neither");
         // The settings tell them apart: the tile with none takes the second.
         shell.click("Arrange");
+        // In Arrange each tile gives its lines to the page: two tiles that offer `Take seal`
+        // give the trackers' one result, and the page shows it once.
+        assert_eq!(
+            crate::gui::kit::probe::find_all("Undo: Take seal").len(),
+            1,
+            "the trackers' one result, once: {}",
+            painted(&mut shell)
+        );
         shell.click("id:screen-settings-table-none");
         shell.capture(&format!("screen-quick__07-two-of-one-label__{suffix}"));
         shell.click("Enter room (+20) · Elapsed race time");
