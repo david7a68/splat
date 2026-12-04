@@ -3711,9 +3711,12 @@ fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
         "the letters land where they were composed, once: {words:?}"
     );
     shell.update(|root, _, _| root.app.sessions.save_pending());
-    assert!(
-        fs::read_to_string(&path).unwrap().contains("Rain楓"),
-        "and are saved"
+    // The whole note as saved: the sync's words, with the composed letters in their sentence.
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        file.replace("## What happened", "## What we saw")
+            .replacen("Rain", "Rain楓", 1),
+        "the saved note holds the sync's words and the composed letters"
     );
     assert!(
         painted_in(&mut shell, "What happened")
