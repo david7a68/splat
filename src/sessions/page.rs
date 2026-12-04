@@ -4072,7 +4072,8 @@ impl Sessions {
                     title: note.label(),
                     detail: format!("Session note · {}", note.date),
                     // Search shows found lines as they read: a travel check's mark is no word.
-                    text: words_to_read(&crate::timeline::checks::without_marks(&body), book),
+                    text: words_to_read(&crate::timeline::checks::without_marks(&body), book)
+                        .into(),
                     place: WrittenIn::Session(note.id),
                 })
             })
@@ -4095,7 +4096,8 @@ impl Sessions {
                 .into_iter()
                 .filter(|part| !part.trim().is_empty())
                 .collect::<Vec<_>>()
-                .join("\n\n"),
+                .join("\n\n")
+                .into(),
                 place: WrittenIn::Event(event.id.clone()),
             }
         }));

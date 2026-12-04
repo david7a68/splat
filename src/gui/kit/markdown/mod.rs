@@ -282,6 +282,11 @@ pub fn markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Ma
 impl Markdown {
     /// The Reader's prose at `READER_MEASURE`. Its type is `Prose`, or `ProseCompact` in a column
     /// narrower than `READER_MEASURE - 60`.
+    ///
+    /// Give it words the caller keeps: a `SharedString` (or an `Arc<str>`) made once per change
+    /// of what they are made from, the same string on each frame until then. The document knows
+    /// those for the same words by their address alone. Words made again on each frame cost a
+    /// comparison of the whole text on each frame (`WORDS_COMPARED` counts them in tests).
     pub fn new(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -604,8 +609,21 @@ impl PreparedWords {
 
 impl PartialEq for PreparedWords {
     fn eq(&self, other: &Self) -> bool {
-        self.identical(other) || self.0.as_ref() == other.0.as_ref()
+        if self.identical(other) {
+            return true;
+        }
+        #[cfg(test)]
+        WORDS_COMPARED.with(|count| count.set(count.get() + 1));
+        self.0.as_ref() == other.0.as_ref()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a document compared its words byte for byte: words that are not the very
+    /// string it kept (`PreparedWords`). A quiet frame of a caller that keeps its words compares
+    /// none.
+    pub(crate) static WORDS_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The one held press on a control: the control (by its source byte, `parse::Control`), the

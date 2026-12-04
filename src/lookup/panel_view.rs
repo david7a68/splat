@@ -430,6 +430,11 @@ impl Lookup {
         self.written.get(at)
     }
 
+    /// The revision of the found notes: a new one for each reading of them.
+    pub fn written_revision(&self) -> crate::design::memo::Revision {
+        self.written.revision()
+    }
+
     /// The found note's own action: it opens where it lives.
     pub fn open_written_place(&mut self, at: usize) {
         if let Some(written) = self.written.get(at) {

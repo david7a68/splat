@@ -1,6 +1,9 @@
 //! Typed words against names and note text: each word on its own, in any order, and with a
 //! small typo allowed. "healing potion" and "potoin of healng" both find Potion of Healing.
 
+mod index;
+pub use index::WordIndex;
+
 /// Small words a search can leave out, so that word order does not matter.
 const FILLER: [&str; 5] = ["a", "an", "and", "of", "the"];
 
