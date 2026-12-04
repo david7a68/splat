@@ -468,6 +468,11 @@ pub struct Run {
     /// with another reason, and the encounter deleted or restored (`answer_still_stands`) end
     /// it. Never saved.
     pub unend_refused: Option<(&'static str, bool, crate::design::results::Refusal)>,
+    /// The answer to the DM's last refused Undo of a step on the Run page (`undo`): the run
+    /// file changed on disk, or could not be written, so nothing was undone. It belongs to that
+    /// attempt: Dismiss, the next Undo, the next step and the DM's choice of how to keep the
+    /// run (`keep_this_run`, `save_as_new_run`) end it. Never saved.
+    pub undo_refused: Option<crate::design::results::Refusal>,
     /// An act that makes this ended fight live again waits for the app, which has the Timeline.
     pub wants_unend: Option<Unend>,
     /// Lookup is open. Letters are then the next word of a search, never a command.
@@ -934,6 +939,7 @@ impl Run {
             continue_blocked: None,
             plan_join: None,
             unend_refused: None,
+            undo_refused: None,
             wants_unend: None,
             reopened: false,
             no_saved_undo: None,
@@ -1081,6 +1087,7 @@ impl Run {
     }
     /// Number the newest step and keep its footer result: the store issues its order now.
     pub fn record_step(&mut self) {
+        self.undo_refused = None;
         let step = self.next_step;
         self.next_step += 1;
         self.history_steps.push(step);
@@ -1611,11 +1618,14 @@ impl Run {
         }
     }
     /// The Undo of a planned group's add, by its result's ticket, while its step is the newest:
-    /// first the run file, then the roster. The file holds the bytes from before the add (it
-    /// was never saved): nothing is written. It holds the add's own save: the bytes from before
-    /// go back. It holds anything else: Undo refuses with its reason and nothing changes. Only
-    /// then does the step leave the roster and the ticket end. An older ticket does nothing.
-    pub fn undo_plan_join(&mut self, ticket: crate::design::results::Ticket) -> Result<(), String> {
+    /// the run's one Undo of a step (`undo_newest`), which checks the run file, puts back the
+    /// file's bytes from before the add and only then takes the group out. Its refusal is the
+    /// caller's to say, where the DM pressed. An older ticket, or a join that a write of the
+    /// file ended, does nothing.
+    pub fn undo_plan_join(
+        &mut self,
+        ticket: crate::design::results::Ticket,
+    ) -> Result<(), crate::design::results::Refusal> {
         let Some(join) = &self.plan_join else {
             return Ok(());
         };
@@ -1627,24 +1637,7 @@ impl Run {
         if !newest || !ours {
             return Ok(());
         }
-        let disk = fs::read(&join.path).ok();
-        if disk.as_deref() != Some(join.before.as_slice()) {
-            match &join.saved {
-                Some(saved) if disk.as_deref() == Some(saved.as_slice()) => {
-                    put_back(&join.path, saved, &join.before)?;
-                }
-                _ => return Err(JOIN_FILE_CHANGED.into()),
-            }
-        }
-        let join = self.plan_join.take().expect("the join was read above");
-        let before = join.before;
-        self.baseline_moved(Some(before.clone()));
-        let _ = self.step_results.undo_by(ticket, |_| Ok::<(), ()>(()));
-        self.take_back();
-        // Saved only when the run in memory is what the file holds now: a change with no
-        // step of its own (a sync setting, a carried note, a revised Prep) stays to be saved.
-        self.dirty = !self.is_held_in(&before);
-        Ok(())
+        self.undo_newest()
     }
     /// The newest step's footer result while that step joined a planned group from the
     /// encounter tile, with the group's name.
@@ -1711,7 +1704,7 @@ impl Run {
         }
         match act {
             Unend::Continue => self.run_command(Command::Continue),
-            Unend::Undo if self.undo_unends_saved() => self.take_back(),
+            Unend::Undo if self.undo_unends_saved() => self.undo_said(),
             Unend::Undo => {}
         }
     }
@@ -1854,7 +1847,8 @@ impl Run {
             _ => None,
         };
         if initiative_edit.is_some() && initiative_edit == self.last_initiative {
-            self.undo();
+            // The step's own digits merge into it: no Undo of the DM's, so no file to check.
+            self.take_back();
         }
         let (undo_label, target) = self.describe_named(&command);
         // A save's damage names each target's own result once it is applied.
@@ -2346,17 +2340,123 @@ impl Run {
         }
         Ok(label)
     }
+    /// The Run page's Undo of the newest step: the header's and the ended view's Undo, `U`,
+    /// Ctrl+Z and a footer result's Undo. An earlier refusal ends; a refusal of this one is said
+    /// in the run's footer (`undo_refused`).
     pub fn undo(&mut self) {
+        self.undo_refused = None;
         // An ending from the run file can belong to a fight played before another one, so the
         // app decides it by the Timeline.
         if self.undo_unends_saved() {
             self.wants_unend = Some(Unend::Undo);
             return;
         }
-        self.take_back();
+        self.undo_said();
     }
-    pub fn take_back(&mut self) {
-        if let Some(previous) = self.history.pop() {
+    /// `undo_newest`, its refusal kept for the run's footer.
+    fn undo_said(&mut self) {
+        if let Err(refusal) = self.undo_newest() {
+            self.undo_refused = Some(refusal);
+        }
+    }
+    /// The one Undo of the run's newest step (#1020), whoever asks: the run file first, then
+    /// the roster. The file must still hold the bytes the run last wrote or read; then the run
+    /// as it stands without the step is written whole (a planned group's add puts back the
+    /// file's own bytes from before it), and only then does the step leave the roster. A file
+    /// that changed on disk, a folder that is gone or a write the system refused gives a
+    /// refusal, and nothing changes: the roster, the Undo steps and the file stay as they were.
+    /// A run with no file only takes the step back.
+    fn undo_newest(&mut self) -> Result<(), crate::design::results::Refusal> {
+        use crate::design::results::{
+            Cause, FailedAct, Fallback, File, Folder, Name, Recovery, Refusal, Step,
+        };
+        let Some(label) = self
+            .history_labels
+            .last()
+            .filter(|_| !self.history.is_empty())
+        else {
+            return Ok(());
+        };
+        let act = if label == END_STEP {
+            FailedAct::EndingNotUndone {
+                fight: Name::new(self.name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
+            }
+        } else {
+            FailedAct::NotUndone {
+                act: Name::new(label.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
+            }
+        };
+        let Some(storage) = &self.storage else {
+            self.take_back();
+            return Ok(());
+        };
+        let newest = self.history_steps.last().copied();
+        let bytes = match self
+            .plan_join
+            .as_ref()
+            .filter(|join| Some(join.step) == newest && join.path == storage.path)
+        {
+            Some(join) => Ok(join.before.clone()),
+            None => {
+                let campaign = storage.campaign;
+                let (after, _) = self.taken_back().expect("the run has a step to take back");
+                self.saved_form_of(campaign, &after, 1)
+                    .and_then(|saved| serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string()))
+            }
+        };
+        let written = bytes.map_err(WriteFault::Failed).and_then(|bytes| {
+            self.write_run_file(&bytes)?;
+            Ok(bytes)
+        });
+        let bytes = match written {
+            Ok(bytes) => bytes,
+            Err(fault) => {
+                let (cause, recovery) = match fault {
+                    WriteFault::Changed => {
+                        self.disk_conflict = true;
+                        (Cause::Changed(File::RunFile), Step::KeepRun)
+                    }
+                    WriteFault::FolderGone => (
+                        Cause::FolderGone(Folder::Runs),
+                        Step::PutFolderBack(Folder::Runs),
+                    ),
+                    WriteFault::Failed(_) => (
+                        Cause::NotChanged(File::RunFile),
+                        Step::FixOutside(Folder::Runs),
+                    ),
+                };
+                return Err(Refusal::new(act, cause, Recovery::First(recovery)));
+            }
+        };
+        self.take_back();
+        self.baseline_moved(Some(bytes.clone()));
+        // Saved only when the run in memory is what the file holds now: a change with no step
+        // of its own (a sync setting, a carried note, a revised Prep) stays to be saved.
+        self.dirty = !self.is_held_in(&bytes);
+        Ok(())
+    }
+    /// The state the run holds once its newest step goes, and the save's cast that step held:
+    /// the state from before the step, with what D&D Beyond last confirmed kept, and with no
+    /// cast (`take_back` arms it again). The one rule for both the file an Undo writes and the
+    /// roster it leaves.
+    fn taken_back(&self) -> Option<(State, Option<rolling::Cast>)> {
+        let mut previous = self.history.last()?.clone();
+        // What D&D Beyond last confirmed is a fact, not a step that can be taken back.
+        for (p, now) in previous
+            .participants
+            .iter_mut()
+            .zip(&self.state.participants)
+        {
+            p.combat_values = now.combat_values.clone();
+        }
+        let cast = previous.cast.take();
+        Some((previous, cast))
+    }
+    /// The newest step leaves the run in memory, with no look at the run file. Only the one
+    /// Undo (`undo_newest`) and the merge of typed initiative digits into one step call it.
+    fn take_back(&mut self) {
+        if let Some((state, cast)) = self.taken_back() {
+            self.history.pop();
             self.count_step();
             self.saved_steps = self.saved_steps.min(self.history.len());
             self.notice = None;
@@ -2370,20 +2470,10 @@ impl Run {
             for step in undone {
                 self.end_step_result(step);
             }
-            // What D&D Beyond last confirmed is a fact, not a step that can be taken back.
-            let confirmed: Vec<_> = self
-                .state
-                .participants
-                .iter_mut()
-                .map(|p| std::mem::take(&mut p.combat_values))
-                .collect();
-            self.state = previous;
-            for (p, values) in self.state.participants.iter_mut().zip(confirmed) {
-                p.combat_values = values;
-            }
+            self.state = state;
             self.forget_removed_participants();
             // Undo of a save's damage step arms the save again, as it stood.
-            if let Some(cast) = self.state.cast.take() {
+            if let Some(cast) = cast {
                 self.resume_cast(cast);
             }
             self.dirty = true;
@@ -2886,10 +2976,14 @@ impl Run {
     }
     /// Players whose sync the DM stopped. A reopened run must not start these again.
     pub fn stopped_players(&self) -> Vec<String> {
+        self.stopped_players_in(&self.state)
+    }
+    /// The players whose sync the DM stopped, as `state` holds them.
+    fn stopped_players_in(&self, state: &State) -> Vec<String> {
         self.syncs
             .iter()
             .filter(|(_, sync)| !sync.enabled && !sync.session_lost() && sync.error.is_none())
-            .filter_map(|(index, _)| self.state.participants.get(*index))
+            .filter_map(|(index, _)| state.participants.get(*index))
             .map(|p| p.key.clone())
             .collect()
     }
@@ -3601,26 +3695,14 @@ struct PlanJoin {
     saved: Option<Vec<u8>>,
 }
 
-/// Why the Undo of a planned group's add puts nothing back.
-const JOIN_FILE_CHANGED: &str =
-    "Nothing was put back: this run’s file changed on disk since the group joined.";
-
-/// The bytes `before` back in the run file at `path`, while it holds `holds` (the add's own
-/// save), checked again just before the rename.
-fn put_back(path: &Path, holds: &[u8], before: &[u8]) -> Result<(), String> {
-    if fs::read(path).ok().as_deref() != Some(holds) {
-        return Err(JOIN_FILE_CHANGED.into());
-    }
-    let parent = path.parent().ok_or("Invalid run location")?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temp.write_all(before)
-        .and_then(|_| temp.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    if fs::read(path).ok().as_deref() != Some(holds) {
-        return Err(JOIN_FILE_CHANGED.into());
-    }
-    temp.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+/// Why a write of the run file did not happen (`Run::write_run_file`).
+enum WriteFault {
+    /// The campaign's or the run's folder is gone.
+    FolderGone,
+    /// The file holds other bytes than the run last wrote or read.
+    Changed,
+    /// The system refused the read or the write, in its words.
+    Failed(String),
 }
 
 pub use storage::Storage;
@@ -3920,6 +4002,17 @@ impl Run {
     }
     /// The run in memory as its file holds it.
     fn saved_form(&self, campaign: Uuid) -> Result<SavedRun, String> {
+        self.saved_form_of(campaign, &self.state, 0)
+    }
+    /// The run as its file would hold it with `state` in place of its own and its newest
+    /// `taken` Undo steps gone (`undo_newest` writes the run without its newest step).
+    fn saved_form_of(
+        &self,
+        campaign: Uuid,
+        state: &State,
+        taken: usize,
+    ) -> Result<SavedRun, String> {
+        let kept = |len: usize| len.saturating_sub(taken);
         Ok(SavedRun {
             rest_order: self.rest_order,
             version: 1,
@@ -3930,16 +4023,16 @@ impl Run {
             source: self.source,
             initiative: self.initiative.clone(),
             inspiration: self.inspiration,
-            state: self.state.clone(),
+            state: state.clone(),
             setup_details: self.setup_details.clone(),
             keep_party_synced: self.keep_party_synced,
-            stopped_players: self.stopped_players(),
+            stopped_players: self.stopped_players_in(state),
             spent_inspiration: self.spent_inspiration.clone(),
             undo: Some(undo::save(
-                &self.history,
-                &self.history_labels,
-                &self.history_from_sheet,
-                &self.state,
+                &self.history[..kept(self.history.len())],
+                &self.history_labels[..kept(self.history_labels.len())],
+                &self.history_from_sheet[..kept(self.history_from_sheet.len())],
+                state,
                 UNDO_FILE_BYTES,
             )?),
         })
@@ -3965,44 +4058,67 @@ impl Run {
         }
         let campaign = self.storage.as_ref().map(|storage| storage.campaign);
         let saved = self.saved_form(campaign.expect("checked above"))?;
-        let Some(storage) = &mut self.storage else {
-            return Err("This run has no save location.".into());
-        };
         let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
-        let parent = storage.path.parent().ok_or("Invalid run location")?;
-        if !storage.root.is_dir() {
-            return Err(format!(
-                "Campaign or run folder is gone: {}. Choose folder before saving.",
-                storage.root.display()
-            ));
-        }
-        fs::create_dir_all(parent).map_err(|e| format!("Could not create run folder: {e}"))?;
-        let current = match fs::read(&storage.path) {
-            Ok(b) => Some(b),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
-        };
-        if current.as_ref() != storage.baseline() {
-            self.disk_conflict = true;
-            return Err(DISK_CONFLICT.into());
-        }
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temp.write_all(&bytes)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        // Recheck after staging, just before atomic replacement.
-        if fs::read(&storage.path).ok().as_ref() != storage.baseline() {
-            self.disk_conflict = true;
-            return Err(DISK_CONFLICT.into());
-        }
-        if storage.baseline().is_some() {
-            temp.persist(&storage.path).map_err(|e| e.to_string())?;
-        } else {
-            temp.persist_noclobber(&storage.path)
-                .map_err(|e| e.to_string())?;
+        match self.write_run_file(&bytes) {
+            Ok(()) => {}
+            Err(WriteFault::Changed) => {
+                self.disk_conflict = true;
+                return Err(DISK_CONFLICT.into());
+            }
+            Err(WriteFault::FolderGone) => {
+                let root = self.storage.as_ref().map(|storage| storage.root.display());
+                return Err(format!(
+                    "Campaign or run folder is gone: {}. Choose folder before saving.",
+                    root.map(|root| root.to_string()).unwrap_or_default()
+                ));
+            }
+            Err(WriteFault::Failed(error)) => return Err(error),
         }
         self.baseline_moved(Some(bytes));
         self.dirty = false;
+        Ok(())
+    }
+    /// The one write of the run file, whole: only while the file holds the bytes the run last
+    /// wrote or read (its baseline; no file while it has none), checked before the write and
+    /// again just before the rename. The caller moves the baseline.
+    fn write_run_file(&self, bytes: &[u8]) -> Result<(), WriteFault> {
+        let storage = self
+            .storage
+            .as_ref()
+            .ok_or_else(|| WriteFault::Failed("This run has no save location.".into()))?;
+        let parent = storage
+            .path
+            .parent()
+            .ok_or_else(|| WriteFault::Failed("Invalid run location".into()))?;
+        if !storage.root.is_dir() {
+            return Err(WriteFault::FolderGone);
+        }
+        fs::create_dir_all(parent)
+            .map_err(|e| WriteFault::Failed(format!("Could not create run folder: {e}")))?;
+        let current = match fs::read(&storage.path) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(WriteFault::Failed(e.to_string())),
+        };
+        if current.as_ref() != storage.baseline() {
+            return Err(WriteFault::Changed);
+        }
+        let failed = |e: std::io::Error| WriteFault::Failed(e.to_string());
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
+        temp.write_all(bytes)
+            .and_then(|_| temp.as_file().sync_all())
+            .map_err(failed)?;
+        // Recheck after staging, just before atomic replacement.
+        if fs::read(&storage.path).ok().as_ref() != storage.baseline() {
+            return Err(WriteFault::Changed);
+        }
+        if storage.baseline().is_some() {
+            temp.persist(&storage.path)
+                .map_err(|e| WriteFault::Failed(e.to_string()))?;
+        } else {
+            temp.persist_noclobber(&storage.path)
+                .map_err(|e| WriteFault::Failed(e.to_string()))?;
+        }
         Ok(())
     }
     /// The file changed under this run, and the DM keeps this run: it replaces the file.
@@ -4018,6 +4134,7 @@ impl Run {
         };
         self.baseline_moved(read);
         self.disk_conflict = false;
+        self.undo_refused = None;
         self.dirty = true;
         self.error = None;
         self.save()
@@ -4062,6 +4179,7 @@ impl Run {
         match self.save() {
             Ok(()) => {
                 self.disk_conflict = false;
+                self.undo_refused = None;
                 self.error = None;
                 Ok(())
             }
@@ -4269,6 +4387,7 @@ impl Run {
             continue_blocked: None,
             plan_join: None,
             unend_refused: None,
+            undo_refused: None,
             wants_unend: None,
             reopened: true,
             no_saved_undo: None,
@@ -5753,8 +5872,11 @@ mod tests {
         assert!(run.undo_label().starts_with("Undo: D&D Beyond HP for "));
         let mut reopened = close_and_reopen(&mut run, campaign);
         assert_same_undo(&run, &reopened);
+        // The reopened run's Undo writes the file; the cases below read it as `run` saved it.
+        let saved = fs::read(&path).unwrap();
         reopened.undo();
         assert_eq!(reopened.state.participants[0].hp, before.participants[0].hp);
+        fs::write(&path, saved).unwrap();
 
         // A Setup with a full stack, resumed after a long rest: the rest's step is one more.
         let mut setup = self::run();
@@ -6252,10 +6374,10 @@ mod tests {
         let outside = b"{\"changed\": \"by a sync tool\"}".to_vec();
         fs::write(&path, &outside).unwrap();
         let held = ticket(&run);
-        assert!(
-            run.undo_plan_join(held)
-                .unwrap_err()
-                .contains("changed on disk")
+        assert_eq!(
+            run.undo_plan_join(held).unwrap_err().words().as_str(),
+            "Nothing was undone for add Reserve. The run file changed on disk. Choose how to \
+             keep this run first."
         );
         assert_eq!(fs::read(&path).unwrap(), outside);
         assert_eq!(run.state.participants.len(), roster + 2);
@@ -6322,6 +6444,34 @@ mod tests {
     fn a_changed_file_stops_saving_and_autosave_does_not_retry() {
         let (_dir, mut run, path, external, _) = run_with_changed_file();
         assert!(run.has_disk_conflict());
+        // #1020: Undo checks the file before the roster. It refuses, says why in the run's
+        // footer, and changes nothing: the step, the roster and the outside bytes stay.
+        let state = serde_json::to_value(&run.state).unwrap();
+        let steps = run.history.len();
+        run.undo();
+        assert_eq!(
+            serde_json::to_value(&run.state).unwrap(),
+            state,
+            "the roster is as it was"
+        );
+        assert_eq!(run.history.len(), steps, "the step stays");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            external,
+            "the file keeps its bytes"
+        );
+        assert_eq!(
+            run.undo_refused
+                .as_ref()
+                .map(|refusal| refusal.words())
+                .unwrap()
+                .as_str(),
+            format!(
+                "Nothing was undone for 5 damage to {}. The run file changed on disk. Choose \
+                 how to keep this run first.",
+                run.state.participants[0].name
+            )
+        );
         run.apply(Command::Damage(0, 1)).unwrap();
         run.autosave();
         assert_eq!(fs::read(&path).unwrap(), external);
@@ -9351,8 +9501,11 @@ mod tests {
                 .round,
             1
         );
+        // Each Undo writes the file: the restart's copy finds the file as it opened it.
+        let saved = fs::read(run.path().unwrap()).unwrap();
         run.undo();
         assert!(!run.arrivals_in_run().contains_key(&id));
+        fs::write(run.path().unwrap(), saved).unwrap();
         // The same Undo after a restart, and a group added again is a new one.
         reopened.undo();
         assert!(!reopened.arrivals_in_run().contains_key(&id));

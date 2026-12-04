@@ -524,7 +524,10 @@ pub(super) fn press(root: &mut SplatRoot, key: &TileKey, press: Press<TileAct>) 
         && let Some(ticket) = press.ticket
         && let Some(run) = root.app.encounters.run_mut()
     {
-        let refused = run.undo_plan_join(ticket).err();
+        let refused = run
+            .undo_plan_join(ticket)
+            .err()
+            .map(|refusal| refusal.words().as_str().to_owned());
         root.app.screen.end_refusal();
         if let Some(words) = refused {
             root.app.screen.refused(key, words);

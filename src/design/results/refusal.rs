@@ -523,7 +523,8 @@ pub enum FailedAct {
     NotRecorded { act: Name },
     /// A tracker's roll: `Nothing was rolled on Wandering.`
     NotRolled { table: Name },
-    /// The Undo of a tracker's act: `Nothing was undone for Take seal.`
+    /// The Undo of a tracker's act or of a run's step: `Nothing was undone for Take seal.`,
+    /// `Nothing was undone for 7 damage to Cinder Wolf.`
     NotUndone { act: Name },
     /// The Undo of a change of a file Splat writes whole (`DM screen.json`): `Nothing was put
     /// back.`
@@ -712,6 +713,9 @@ pub enum Step {
     AddLine { tracker: Name, line: Name },
     /// `Type the amount in the action’s field`
     TypeAmount,
+    /// `Choose how to keep this run`: Save as a new run, or Replace the file with this run, in
+    /// the run's footer, after its file changed on disk.
+    KeepRun,
 }
 
 impl Step {
@@ -763,6 +767,7 @@ impl Step {
                 tracker.as_str()
             ),
             Self::TypeAmount => "Type the amount in the action’s field".to_owned(),
+            Self::KeepRun => "Choose how to keep this run".to_owned(),
         }
     }
 }

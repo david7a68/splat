@@ -134,14 +134,74 @@ fn encounter_run_live() {
         "the toggle adds Frightened"
     );
     shell.capture("encounter-run__07-condition-added__1200x800");
-    shell.press("u");
-    assert!(
-        !participant(&mut shell, "Ember Cultist")
+    let frightened = |shell: &mut Shell| {
+        participant(shell, "Ember Cultist")
             .conditions
             .iter()
-            .any(|c| c.name() == "Frightened"),
-        "U undoes the condition"
+            .any(|c| c.name() == "Frightened")
+    };
+    // #1020: Undo checks the run's file before the roster. A sync changes the file: U refuses,
+    // says why in the run's footer, and changes nothing.
+    let (file, folder) = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        (run.path().unwrap().to_path_buf(), campaign.path)
+    });
+    let mut synced: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    synced["name"] = "Bridge Ambush from the sync".into();
+    let synced = serde_json::to_vec_pretty(&synced).unwrap();
+    let name = file
+        .strip_prefix(&folder)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    shell.outside_change_of(&name, &synced, {
+        let (file, synced) = (file.clone(), synced.clone());
+        move |_| std::fs::read(&file).is_ok_and(|bytes| bytes == synced)
+    });
+    shell.press("u");
+    assert!(frightened(&mut shell), "the refused Undo keeps the roster");
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        synced,
+        "the file keeps the sync's bytes"
     );
+    let refusal = "Nothing was undone for add Frightened on Ember Cultist. The run file changed on \
+                   disk. Choose how to keep this run first.";
+    assert!(
+        shell.texts().iter().any(|(text, _)| text.contains(refusal)),
+        "the reason shows in the run's footer: {:?}",
+        shell.texts()
+    );
+    shell.capture("encounter-run__07b-undo-refused-file-changed__1200x800");
+    // The DM keeps this run; then an unrelated note changes on disk (B), and Undo of the
+    // condition (A) works: A goes, B's bytes and the earlier damage stay.
+    shell.click("Replace the file with this run");
+    let rumours = "Notes/Emberfall Rumours.md";
+    let unrelated = format!(
+        "{}\nThe bell rang twice at dusk.\n",
+        std::fs::read_to_string(folder.join(rumours)).unwrap()
+    );
+    shell.outside_change_of(rumours, unrelated.as_bytes(), |root| {
+        root.app.lookup.index().is_some_and(|index| {
+            index
+                .at_path(rumours)
+                .is_some_and(|at| index.items[at].entry.body.contains("rang twice"))
+        })
+    });
+    shell.press("u");
+    assert!(!frightened(&mut shell), "U undoes the condition");
+    assert!(
+        !shell.texts().iter().any(|(text, _)| text.contains(refusal)),
+        "the refusal ended with its attempt"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join(rumours)).unwrap(),
+        unrelated,
+        "the unrelated note keeps its bytes"
+    );
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
     shell.capture("encounter-run__08-undo__1200x800");
 
     // N is Next turn while nothing else has the keyboard.
