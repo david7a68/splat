@@ -9,8 +9,8 @@ use super::NoteView;
 use super::with_plan;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
-    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, Window, div,
+    AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Styled, Window, div,
 };
 use splat_content_ui::note_editor::history::Snapshot;
 use std::collections::HashMap;
@@ -32,6 +32,173 @@ pub(crate) struct State {
     plan_focus: Option<gpui::FocusHandle>,
     /// The Read view's column: its links are Tab stops that come into its view.
     read_scroll: gpui::ScrollHandle,
+    /// Where words typed or pasted while the keyboard is with the page go in this frame: the
+    /// Notes panel's editor, only while the panel drew an editable note (`panel::render`). The
+    /// shell writes it once a frame (`set_page_text`), so it never outlives the editor it names.
+    page_text: Option<NoteText>,
+    /// The `NoteText` the page area gave GPUI as the window's text input in the last frame:
+    /// what the platform sends an input method's composition to (tests).
+    #[cfg(test)]
+    pub(crate) platform_text: Option<NoteText>,
+}
+
+/// The words the DM types or pastes while the keyboard is with the page (the shell's page area,
+/// no control holding it), beside the Notes panel: they go in the panel's note. One path for
+/// every way words come: a key's character and a paste from the root's interceptor (`keys`),
+/// and an input method's composition, from its first marked text to its commit, through the
+/// platform (the page area registers this as its text input, `SplatRoot::page_area`). Each
+/// write first gives the note's editor the keyboard, then goes through the editor's own text
+/// input (`NoteHandle::input_handler`), so the editor owns a composition and the next words
+/// come to it directly. Made only from an editable note the panel drew, and only for this frame.
+#[derive(Clone)]
+pub(crate) struct NoteText(kit::NoteHandle);
+
+impl NoteText {
+    /// The note's editor takes the keyboard, then its text input.
+    fn input(&self, window: &mut Window, cx: &mut App) -> impl gpui::InputHandler {
+        if !self.0.focused(window, cx) {
+            self.0.focus(window, cx);
+        }
+        self.0.input_handler(cx)
+    }
+
+    /// Words typed or pasted, at the note's caret. Text from outside enters the note here: its
+    /// line endings become `\n` first.
+    fn put(&self, words: &str, window: &mut Window, cx: &mut App) {
+        let words = splat_content_ui::note_editor::normalise_line_endings(words);
+        self.input(window, cx)
+            .replace_text_in_range(None, &words, window, cx);
+    }
+}
+
+impl gpui::InputHandler for NoteText {
+    fn selected_text_range(
+        &mut self,
+        ignore_disabled_input: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui::UTF16Selection> {
+        self.0
+            .input_handler(cx)
+            .selected_text_range(ignore_disabled_input, window, cx)
+    }
+
+    fn marked_text_range(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<std::ops::Range<usize>> {
+        self.0.input_handler(cx).marked_text_range(window, cx)
+    }
+
+    fn text_for_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        adjusted_range: &mut Option<std::ops::Range<usize>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<String> {
+        self.0
+            .input_handler(cx)
+            .text_for_range(range_utf16, adjusted_range, window, cx)
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        replacement_range: Option<std::ops::Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.input(window, cx)
+            .replace_text_in_range(replacement_range, text, window, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        new_selected_range: Option<std::ops::Range<usize>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.input(window, cx).replace_and_mark_text_in_range(
+            range_utf16,
+            new_text,
+            new_selected_range,
+            window,
+            cx,
+        );
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
+        self.0.input_handler(cx).unmark_text(window, cx);
+    }
+
+    fn paste(&mut self, item: gpui::ClipboardItem, window: &mut Window, cx: &mut App) {
+        if let Some(words) = item.text() {
+            self.put(&words, window, cx);
+        }
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.0
+            .input_handler(cx)
+            .bounds_for_range(range_utf16, window, cx)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<usize> {
+        self.0
+            .input_handler(cx)
+            .character_index_for_point(point, window, cx)
+    }
+}
+
+/// The shell's one write of this frame's `NoteText` (`SplatRoot::render`): the Notes panel's
+/// editor when the panel drew an editable note, else none.
+pub(crate) fn set_page_text(root: &mut SplatRoot, text: Option<NoteText>) {
+    root.pages.sessions.note.page_text = text;
+    #[cfg(test)]
+    {
+        root.pages.sessions.note.platform_text = None;
+    }
+}
+
+/// The page area's text input, at paint (`SplatRoot::page_area`): GPUI gives it to the platform
+/// only while `area` (the page area's handle) holds the keyboard, and the platform sends it an
+/// input method's composition and commit.
+pub(crate) fn text_input(
+    root: &gpui::WeakEntity<SplatRoot>,
+    text: NoteText,
+    area: &gpui::FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    #[cfg(test)]
+    if area.is_focused(window) {
+        let given = text.clone();
+        let _ = root.update(cx, |root, _| {
+            root.pages.sessions.note.platform_text = Some(given);
+        });
+    }
+    #[cfg(not(test))]
+    let _ = root;
+    window.handle_input(area, text, cx);
+}
+
+/// This frame's `NoteText`, for the page area's text input (`SplatRoot::page_area`).
+pub(crate) fn page_text(root: &SplatRoot) -> Option<NoteText> {
+    root.pages.sessions.note.page_text.clone()
 }
 
 /// The editor of the open note in this view, if it was drawn: a tile's is the tile's own, while
@@ -96,19 +263,25 @@ pub(super) fn has_keyboard(root: &SplatRoot, view: &NoteView, window: &Window, c
 
 /// The note's keys that are not the `/` menu's (`slash::init`'s interceptor): beside the Notes
 /// panel, words typed or pasted while no control has the keyboard belong in the note: a stray
-/// click leaves the keyboard on nothing while the DM's eyes are on the table. (A caret the DM
-/// moves, by a key or a press, ends a pending new thought: the editor's `on_move`.)
+/// click leaves the keyboard on nothing while the DM's eyes are on the table. A key's character
+/// and a paste are taken here, before the page's own keys (the Library's Space, the run's
+/// letters), because a text input hears only a key that nothing else took; they then go the one
+/// way of `NoteText`. A composition never comes here: the platform gives it to the page area's
+/// text input, the same `NoteText`. (A caret the DM moves, by a key or a press, ends a pending
+/// new thought: the editor's `on_move`.)
 pub(super) fn keys(
     root: &mut SplatRoot,
     keystroke: &gpui::Keystroke,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let panel_drawn = root.app.sessions.notes_open && root.app.page != crate::Page::Sessions;
+    let Some(text) = page_text(root) else {
+        return;
+    };
     let on_nothing = window
         .focused(cx)
         .is_none_or(|focused| focused == root.focus);
-    if !panel_drawn || !on_nothing || root.modal_open(cx) {
+    if !on_nothing || root.modal_open(cx) {
         return;
     }
     let modifiers = keystroke.modifiers;
@@ -125,7 +298,7 @@ pub(super) fn keys(
     let Some(words) = words.filter(|words| !words.is_empty()) else {
         return;
     };
-    root.app.sessions.gv_stray_words(&words);
+    text.put(&words, window, cx);
     cx.stop_propagation();
     cx.notify();
 }
@@ -300,11 +473,32 @@ pub(super) fn editor(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    drawn_editor(root, frame, window, cx).0
+}
+
+/// The Notes panel's editor, with the `NoteText` of the note it drew: words typed or pasted
+/// beside the page go there in this frame (`set_page_text`). None when no editor was drawn.
+pub(super) fn panel_editor(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, Option<NoteText>) {
+    let (editor, handle) = drawn_editor(root, Frame::Panel, window, cx);
+    (editor, handle.map(NoteText))
+}
+
+/// The note's editor and its handle, or a message and none when the note cannot be opened.
+fn drawn_editor(
+    root: &mut SplatRoot,
+    frame: Frame,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, Option<kit::NoteHandle>) {
     let view = &frame.view();
     let session = root.app.sessions.gv_selected();
     let Some(now) = snapshot(root) else {
-        return kit::Message::new(kit::Tone::Error, "This note could not be opened.")
-            .into_any_element();
+        let fault = kit::Message::new(kit::Tone::Error, "This note could not be opened.");
+        return (fault.into_any_element(), None);
     };
     // Forget the editors of notes that are gone from the folder.
     let notes: Vec<Uuid> = root.app.sessions.gv_notes().iter().map(|n| n.id).collect();
@@ -403,7 +597,7 @@ pub(super) fn editor(
                 .flatten()
         });
     let menu = super::slash::render(root, view, cx);
-    div()
+    let drawn = div()
         .key_context("SessionNote")
         .relative()
         .size_full()
@@ -415,7 +609,8 @@ pub(super) fn editor(
         })
         .child(editor)
         .children(menu)
-        .into_any_element()
+        .into_any_element();
+    (drawn, Some(handle))
 }
 
 /// A pressed note link, by the note it names (the Reader's typed routing, `on_note`): the one

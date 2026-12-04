@@ -719,9 +719,16 @@ fn format_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> {
     formats.found
 }
 
-/// GPUI's ways to put a focusable element in the tree: a new handle, a handle on an element, an
-/// element that makes its own handle.
-const FOCUS_MAKERS: [&str; 3] = ["focus_handle()", "track_focus(", ".focusable()"];
+/// GPUI's ways to put a focusable element in the tree (`gpui::elements::div`): a new handle, a
+/// handle on an element, an element that makes its own handle (`focusable`, `tab_index`), and a
+/// Tab stop on a handle or an element.
+const FOCUS_MAKERS: [&str; 5] = [
+    "focus_handle()",
+    "track_focus(",
+    ".focusable()",
+    ".tab_index(",
+    ".tab_stop(",
+];
 
 /// The focusable elements a page makes on one line of code (`page-focus`). A page draws only its
 /// content into the shell's page area, the one element that holds the keyboard while no control
@@ -1121,6 +1128,9 @@ fn the_lint_finds_what_it_should() {
         ("let focus = cx.focus_handle();", 1),
         ("div().track_focus(&focus)", 1),
         ("div().id(\"page\").focusable()", 1),
+        ("div().id(\"page\").tab_index(0)", 1),
+        ("div().id(\"page\").tab_stop(true)", 1),
+        ("cx.focus_handle().tab_stop(true)", 2),
         ("div().track_focus(&cx.focus_handle())", 2),
         ("// a page has no track_focus(&focus)", 0),
         ("kit::Row::new(id, name).focus_handle(&focus)", 0),

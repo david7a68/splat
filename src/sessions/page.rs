@@ -578,6 +578,13 @@ struct LinkUndoState {
     events: Vec<timeline::Event>,
 }
 
+/// Words typed elsewhere (the run's Amount) that wait for one draft: made only while that draft
+/// is shown, with its session and load, and taken only by it (`take_waiting_words`).
+struct WaitingWords {
+    owner: (Uuid, splat_content_ui::note_editor::history::LoadId),
+    words: String,
+}
+
 #[derive(Default)]
 pub struct Sessions {
     /// `<file> is now a separate session.` and its Undo.
@@ -749,9 +756,8 @@ pub struct Sessions {
     focus_form_title: bool,
     /// The open run's name, and the session its event is in.
     pub open_run: Option<(String, Uuid)>,
-    /// Words typed elsewhere that belong at the note's caret.
-    words_for_note: String,
-    words_new_line: bool,
+    /// Words typed in the run's Amount that go on in the note shown then (`words_for_note`).
+    waiting_words: Option<WaitingWords>,
     /// A step of the run came between, in this session's note at this revision of its words:
     /// the next word typed starts a line of its own. Any other write, a load or another session
     /// ends it (`gv_note_edit` checks both).
@@ -3795,12 +3801,34 @@ impl Sessions {
         true
     }
 
-    /// Words the DM typed in the run's Amount, going on with the note.
+    /// Words the DM typed in the run's Amount, going on with the note the Notes panel shows:
+    /// they wait for that draft (its session and load), as a new thought. With no such note
+    /// they wait for nothing: the run hands words on only while a note takes them
+    /// (`gv_panel_takes_words`).
     pub fn words_for_note(&mut self, words: String) {
-        // Text from outside enters the note's code here: its line endings become `\n` first.
-        self.words_for_note =
-            splat_content_ui::note_editor::normalise_line_endings(&words).into_owned();
-        self.words_new_line = true;
+        self.waiting_words = self.draft_owner().map(|owner| WaitingWords {
+            owner,
+            // Text from outside enters the note's code here: its line endings become `\n` first.
+            words: splat_content_ui::note_editor::normalise_line_endings(&words).into_owned(),
+        });
+        if self.waiting_words.is_some() {
+            self.refocus_note = true;
+        }
+    }
+
+    /// The draft shown now: its session and the load its words come from.
+    pub(super) fn draft_owner(
+        &self,
+    ) -> Option<(Uuid, splat_content_ui::note_editor::history::LoadId)> {
+        Some((self.selected?, self.draft.as_ref()?.body.snapshot().load))
+    }
+
+    /// The waiting words, taken by the draft they wait for while the Notes panel is open; words
+    /// of another draft (another session, a load, a new note), or after the panel closed, end
+    /// here unread.
+    pub(super) fn take_waiting_words(&mut self) -> Option<String> {
+        let waiting = self.waiting_words.take()?;
+        (self.notes_open && Some(waiting.owner) == self.draft_owner()).then_some(waiting.words)
     }
 
     /// After a step of the run, what is typed next is a new thought. Nothing changes in the

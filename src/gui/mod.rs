@@ -645,7 +645,21 @@ impl SplatRoot {
         } else {
             area
         };
-        area.child(content).into_any_element()
+        // The page area's text input: beside the Notes panel, an input method's composition and
+        // its commit go to the note, as typed and pasted words do (`note::NoteText`).
+        let text = pages::sessions::note::page_text(self).map(|text| {
+            let focus = self.focus.clone();
+            let root = cx.entity().downgrade();
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| {
+                    pages::sessions::note::text_input(&root, text, &focus, window, cx);
+                },
+            )
+            .absolute()
+            .size_0()
+        });
+        area.children(text).child(content).into_any_element()
     }
 
     /// The page's own place: the no-campaign state where a page needs a campaign, else the page
@@ -872,13 +886,17 @@ impl Render for SplatRoot {
         let banner = pages::sessions::render_banner(self, window, cx);
         // One panel beside the page at a time: Lookup, or the session's notes.
         let side_column = self.side_column(window);
-        let side = if self.app.lookup.place() == crate::lookup::Place::Panel {
-            Some(pages::lookup::render_panel(self, window, cx))
+        let (side, note_text) = if self.app.lookup.place() == crate::lookup::Place::Panel {
+            (Some(pages::lookup::render_panel(self, window, cx)), None)
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
-            Some(pages::sessions::render_notes_panel(self, window, cx))
+            let (panel, text) = pages::sessions::render_notes_panel(self, window, cx);
+            (Some(panel), text)
         } else {
-            None
+            (None, None)
         };
+        // Once a frame, before the page area reads it: words typed while the keyboard is with
+        // the page go to the note the Notes panel drew now, or nowhere.
+        pages::sessions::note::set_page_text(self, note_text);
         let side_room = window.viewport_size().width - self.rail_width(window, cx);
         // The keyboard on no element (a part that let it go): it comes back to the page area, so
         // the page's keys and the Notes panel's typed words work again.

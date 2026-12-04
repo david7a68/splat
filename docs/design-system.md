@@ -3696,7 +3696,9 @@ row or Amount takes focus to Amount for one number. Letters there go to notes wi
 and pasting with nothing focused still go to notes. Nothing focused is the same on every page: the shell's page
 area holds the keyboard (a press on the page's or the rail's blank room, Escape out of a field, a closed menu or
 panel), and no page has a focusable element of its own around its content, so a press on blank page room never
-takes the DM's next words away from the note. Mark automatically written words as a draft, make second-pass changes
+takes the DM's next words away from the note. Typed keys, a paste and an input method's composition there all
+go into the note's editor, which then holds the keyboard. With no session, or a note that cannot save, those
+words go nowhere: they never land in a note made later. Mark automatically written words as a draft, make second-pass changes
 readable, and offer Add for transcript markers rather than placing them automatically.
 
 ## The DM screen

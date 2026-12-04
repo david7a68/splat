@@ -8,7 +8,7 @@ mod banner;
 mod footer;
 mod form;
 mod list;
-mod note;
+pub(crate) mod note;
 mod panel;
 mod plan;
 mod recordings;
@@ -508,12 +508,13 @@ pub(crate) fn travel_act(root: &mut SplatRoot, act: crate::sessions::page::gpui_
     plan::act(root, act);
 }
 
-/// The note in the side panel beside another page (`Sessions::notes_panel`).
+/// The note in the side panel beside another page (`Sessions::notes_panel`), with the
+/// `NoteText` of the note it drew when it drew an editable note (`note::set_page_text`).
 pub(crate) fn render_notes_panel(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Option<note::NoteText>) {
     panel::render(root, window, cx)
 }
 
