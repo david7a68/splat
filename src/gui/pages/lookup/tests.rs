@@ -273,7 +273,22 @@ fn nothing_found_offers_new_entries() {
     shell.type_text("Zzyzx Qwerty");
     assert_eq!(shell.read(|root| root.app.lookup.match_count()), 0);
     assert!(shell.bounds("New NPC “Zzyzx Qwerty”").is_some());
+    // #979: whether the name is new is worked out with the matches, once for the words; a quiet
+    // frame asks no index for the name (counted where the indexes answer it).
+    let looked = || crate::lookup::NAMES_LOOKED_UP.with(std::cell::Cell::get);
+    let before = looked();
+    assert!(before > 0, "the typed words were looked up");
+    shell.frame_cost(3);
+    assert_eq!(looked(), before, "a quiet frame looks up no name");
+    assert!(shell.bounds("New NPC “Zzyzx Qwerty”").is_some());
     shell.capture("lookup-new__01-nothing-found__1200x800");
+    // A name an entry has without its kind tag (`Frightened [Condition]`) is no new name.
+    shell.press("ctrl-a");
+    shell.type_text("frightened");
+    assert!(
+        shell.read(|root| root.app.lookup.new_name()).is_none(),
+        "an entry has the name"
+    );
     // In the narrowest window a long name wraps the line: a wrapped action starts its line at
     // the text edge, as the first does (`kit::button::line`).
     let mut shell = Shell::with_size(

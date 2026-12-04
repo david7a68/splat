@@ -4,7 +4,7 @@ use crate::design;
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
 use splat::content::Entry;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
 pub enum Section {
     #[default]
     All,

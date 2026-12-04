@@ -16,16 +16,12 @@ use crate::{
         results::{ByTicket, Ticket},
     },
     history::{Step, Trail},
-    matching::{Rank, Typed},
     persistence::{Campaign, Module},
     world::file_fault::FileFault,
 };
 use kept::{KeptKind, LibraryKept};
 use presentation::Section;
-use splat::content::{
-    self, Entry,
-    creature_filter::{Filter, Query},
-};
+use splat::content::{self, Entry, creature_filter::Filter};
 pub use splat_content_ui::library::*;
 use std::{
     fs,
@@ -251,7 +247,6 @@ pub struct Library {
     load_key: Option<LoadKey>,
     stale: bool,
     matches_scope: Option<Scope>,
-    scope_counts: Option<(Scope, Vec<(Section, usize)>)>,
     confirm_unregister: Option<Module>,
     /// The unregister confirmation's sentence of the campaign's entries that use the package,
     /// read once as it opens (it reads every package from disk).
@@ -273,13 +268,13 @@ pub struct Library {
     same_heading: crate::design::text_draft::KeptCompare,
     same_vital: crate::design::text_draft::KeptCompare,
     search: String,
-    matches: Option<(Section, String, Vec<usize>)>,
+    /// The list's matches (the index's answer), with the section and words they were found
+    /// for; `Found::of` says whether they are of the index the notes have now.
+    matches: Option<(Section, String, index::Found)>,
     /// Chosen creature facts. They apply in Creatures and to search results.
     filter: Filter,
     /// The filter that `matches` used.
     matched_filter: Filter,
-    /// Where results found only with a typo start in `matches`.
-    typo_from: usize,
     section: Section,
     unreadable_kind: Option<Section>,
     error: Option<PageError>,
@@ -1210,7 +1205,6 @@ impl Library {
                 loaded.invalidate();
             }
             self.matches = None;
-            self.scope_counts = None;
             return;
         }
         match change.text {
@@ -1253,7 +1247,6 @@ impl Library {
             loaded.invalidate();
         }
         self.matches = None;
-        self.scope_counts = None;
     }
 
     fn open_entry(&mut self, index: usize) {
@@ -1532,7 +1525,6 @@ impl Library {
     }
     fn invalidate(&mut self) {
         self.matches = None;
-        self.scope_counts = None;
     }
     fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.reselect = self.open_file_id();
@@ -2088,13 +2080,18 @@ impl Library {
                 .transpose();
             match moved {
                 Ok(Some(Some((owner, path, text)))) => {
-                    let note = &mut self.loaded.as_mut().unwrap().notes[i];
+                    let loaded = self.loaded.as_mut().unwrap();
+                    let note = &mut loaded.notes[i];
                     note.path = path;
                     note.owner = owner;
-                    if *note.text != text {
+                    let (same, moved_to) = (*note.text == text, note.path.clone());
+                    // The note has a new place: what was worked out from the notes (the list's
+                    // index too) is worked out again.
+                    loaded.invalidate();
+                    if !same {
                         self.disk_change = Some(DiskChange {
                             text: Some(text),
-                            moved_to: Some(note.path.clone()),
+                            moved_to: Some(moved_to),
                             fault: None,
                         });
                         self.error = Some(PageError::Own(NOTE_CHANGED.clone()));
@@ -2242,7 +2239,6 @@ impl Library {
                 l.notes[i].manifest_gone = false;
                 l.invalidate();
                 self.matches = None;
-                self.scope_counts = None;
                 self.just_saved = true;
                 self.save_failure = None;
                 self.content_changed = Some(root);
@@ -4224,7 +4220,14 @@ mod tests {
         ] {
             library.open_entry(0);
             library.search = "bronze".into();
-            library.matches = Some((Section::Creatures, "bronze".into(), vec![0]));
+            let loaded = library.loaded.as_ref().unwrap();
+            let found = loaded.index().find(
+                loaded,
+                (Scope::All, Section::Creatures, None),
+                "bronze",
+                &Filter::default(),
+            );
+            library.matches = Some((Section::Creatures, "bronze".into(), found));
             library.peek = None;
             if dirty {
                 library.draft.push_str("\nUnsaved note.\n");
@@ -5657,12 +5660,19 @@ mod tests {
         frame();
         frame();
         let searched = ROW_SEARCHES.with(std::cell::Cell::get);
+        let read = index::NOTES_READ.with(std::cell::Cell::get);
         frame();
         frame();
         frame();
         assert!(
             searched > 0 && ROW_SEARCHES.with(std::cell::Cell::get) == searched,
             "#539: the selected row was found ({searched} searches) and then kept"
+        );
+        // #979: the list's counts and matches are the index's, kept: a quiet frame builds no
+        // index and searches no note.
+        assert!(
+            read > 0 && index::NOTES_READ.with(std::cell::Cell::get) == read,
+            "a quiet frame reads no note of the list"
         );
     }
 

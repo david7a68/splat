@@ -533,6 +533,8 @@ pub(super) struct AddMenu {
     group: bool,
     id: &'static str,
     word: &'static str,
+    /// The list of names' accessible name.
+    list: &'static str,
     icon: &'static str,
     name: &'static str,
     new: &'static str,
@@ -545,6 +547,7 @@ impl AddMenu {
         group: false,
         id: "plan-add-fight",
         word: "Fight",
+        list: "Fights",
         icon: icons::ENCOUNTERS,
         name: "Add a fight",
         new: "New encounter",
@@ -555,6 +558,7 @@ impl AddMenu {
         group: true,
         id: "plan-add-group",
         word: "Group",
+        list: "Groups",
         icon: icons::GROUP,
         name: "Add a group",
         new: "New group",
@@ -592,12 +596,17 @@ fn add_menu(
     if !open {
         return kit::Popover::new(menu_id, trigger, div()).into_any_element();
     }
-    let (names, blocked) = if group {
-        (&view.groups, &view.group_blocked)
+    let blocked = if group {
+        &view.group_blocked
     } else {
-        (&view.fights, &view.fight_blocked)
+        &view.fight_blocked
     };
-    let (search, shown) = root.app.sessions.gv_menu_search(group, names);
+    let names = std::sync::Arc::clone(&view.menus);
+    let (search, shown) = root.app.sessions.gv_menu_search(group, &names);
+    let at = usize::from(group);
+    if !was_open {
+        root.pages.sessions.add_menu[at].reset();
+    }
     let new_act = if group {
         PlanAct::NewGroup
     } else {
@@ -618,45 +627,89 @@ fn add_menu(
         content =
             content.child(kit::text(Type::Small, c.muted, note.clone()).pl(S + theme::ICON_SLOT));
     }
-    if let Some(words) = search {
-        content = content.child(
-            div().py(XS).child(
-                kit::TextField::new(id(format!("{}-search", menu.id)), words)
-                    .search()
-                    .placeholder(menu.hint)
-                    .name(menu.find)
-                    .width(MENU_WIDTH)
-                    .focus(open && !was_open)
-                    .on_change(cx.listener(move |root, words: &str, _, cx| {
-                        root.app.sessions.gv_set_menu_search(group, words);
-                        cx.notify();
-                    })),
-            ),
-        );
-    }
-    let mut list = div().flex().flex_col();
-    for name in shown {
-        let chosen = name.to_owned();
-        list = list.child(
-            kit::Button::quiet(id(format!("{}-name:{name}", menu.id)), name.to_owned())
-                .plain()
-                .icon("")
-                .name(format!("Plan {name}"))
-                .density(Density::Read)
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    root.app.sessions.gv_menu_choose(group, &chosen);
-                    kit::menu::close_open_popup(window, cx);
-                    cx.notify();
-                })),
-        );
-    }
-    content = content.child(kit::rule().my(XS)).child(
-        div()
-            .id(id(format!("{}-list", menu.id)))
-            .max_h(MENU_LIST_HEIGHT)
-            .overflow_y_scroll()
-            .child(list),
+    // The names that hold the search's words, as a key list: a frame makes only the rows in
+    // view, whatever the campaign's count; a press on a row and Enter on the active row choose
+    // it alike.
+    let count = shown.len();
+    let row_height = Density::Read.control();
+    let page = (f32::from(MENU_LIST_HEIGHT) / f32::from(row_height)).floor() as usize;
+    let (act_names, act_shown) = (std::sync::Arc::clone(&names), shown.clone());
+    let keys = kit::Keys::new(
+        count,
+        page,
+        move |root: &mut SplatRoot| &mut root.pages.sessions.add_menu[at],
+        move |root: &mut SplatRoot, row, window, cx| {
+            let chosen = act_shown
+                .at(row)
+                .and_then(|place| act_names.names(group).get(place).cloned());
+            if let Some(name) = chosen {
+                root.app.sessions.gv_menu_choose(group, &name);
+                kit::menu::close_open_popup(window, cx);
+                cx.notify();
+            }
+        },
     );
+    if let Some(words) = search {
+        let field = kit::TextField::new(id(format!("{}-search", menu.id)), words)
+            .search()
+            .placeholder(menu.hint)
+            .name(menu.find)
+            .width(MENU_WIDTH)
+            .focus(open && !was_open)
+            .on_change(cx.listener(move |root, words: &str, _, cx| {
+                root.app.sessions.gv_set_menu_search(group, words);
+                root.pages.sessions.add_menu[at].reset();
+                cx.notify();
+            }));
+        content = content.child(div().py(XS).child(keys.field(field, cx)));
+    }
+    let row_names = std::sync::Arc::clone(&names);
+    let row_keys = keys.clone();
+    let list = keys.list(
+        id(format!("{}-list", menu.id)),
+        menu.list,
+        root,
+        row_height,
+        cx.processor(
+            move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
+                let active = row_keys.active(root);
+                range
+                    .filter_map(|row| {
+                        let place = shown.at(row)?;
+                        let name = row_names.names(group).get(place)?.clone();
+                        let press = row_keys.clone();
+                        Some(
+                            kit::Row::new(
+                                id(format!("{}-name:{name}", menu.id)),
+                                format!("Plan {name}"),
+                            )
+                            .listed()
+                            .height(row_height)
+                            .selected(active == Some(row))
+                            .on_click(cx.listener(move |root, _, window, cx| {
+                                press.act(root, row, window, cx);
+                            }))
+                            // The names start under the New line's words, after its icon slot:
+                            // the row's padding is the button's, and the list's ring and the
+                            // row's gap come out of the slot.
+                            .child(
+                                div()
+                                    .w(theme::ICON_SLOT - S - theme::FOCUS_WIDTH)
+                                    .flex_none(),
+                            )
+                            .child(kit::text::one_line(
+                                Type::Body,
+                                colors().text,
+                                name,
+                            )),
+                        )
+                    })
+                    .collect()
+            },
+        ),
+        cx,
+    );
+    content = content.child(kit::rule().my(XS)).child(list);
     kit::Popover::new(menu_id, trigger, content).into_any_element()
 }
 

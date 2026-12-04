@@ -130,12 +130,48 @@ pub fn parse_note(path: &Path, text: &str) -> Option<Note> {
     })
 }
 
+/// Whether a file's words claim a session whose properties cannot be read.
+pub fn unreadable_note(path: &Path, text: &str) -> bool {
+    text.lines().any(|line| line.starts_with("session_id:")) && parse_note(path, text).is_none()
+}
+
+/// Whether the file at `path` cannot be read as a session note now: it cannot be read as text,
+/// or its words claim a session whose properties do not parse ([`unreadable_note`]).
+pub fn unread(path: &Path) -> bool {
+    fs::read_to_string(path).map_or(true, |text| unreadable_note(path, &text))
+}
+
 /// Every note in the folder, newest first. Other Markdown files there are not sessions.
 pub fn list_notes(folder: &Path) -> Vec<Note> {
-    let mut notes: Vec<Note> = note_paths(folder)
-        .into_iter()
-        .filter_map(|path| parse_note(&path, &fs::read_to_string(&path).ok()?))
+    list_notes_after(folder, &[])
+}
+
+/// The folder's notes as [`list_notes`] gives them, when `before` was the last list. A note of
+/// `before` whose file is still in the folder but cannot be read as a session now ([`unread`]:
+/// a sync left bytes that are not text, or properties that do not parse) keeps its last read,
+/// until its file reads again or goes. One broken file stops only itself: its session stays
+/// listed (and played), and opening it names the file.
+pub fn list_notes_after(folder: &Path, before: &[Note]) -> Vec<Note> {
+    let paths = note_paths(folder);
+    let mut notes: Vec<Note> = paths
+        .iter()
+        .filter_map(|path| parse_note(path, &fs::read_to_string(path).ok()?))
         .collect();
+    if !before.is_empty() {
+        let ids: std::collections::HashSet<Uuid> = notes.iter().map(|note| note.id).collect();
+        let paths: std::collections::HashSet<&PathBuf> = paths.iter().collect();
+        let kept: Vec<Note> = before
+            .iter()
+            .filter(|note| {
+                !ids.contains(&note.id) && paths.contains(&note.path) && unread(&note.path)
+            })
+            .map(|note| Note {
+                also: Vec::new(),
+                ..note.clone()
+            })
+            .collect();
+        notes.extend(kept);
+    }
     // The plainest name first, so that a copy such as `Session 12 (conflict).md` never wins.
     let known = known_notes(folder);
     notes.sort_by_key(|note| {

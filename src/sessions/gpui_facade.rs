@@ -734,21 +734,31 @@ impl Sessions {
         plan.group_open && self.group_session == self.selected
     }
 
-    /// An Add menu's search, of the Group menu when `group`, else the Fight
-    /// menu's: its words while the menu lists more than `FIGHT_SEARCH_FROM` names (`None`: no
-    /// search), and the names it lists for them.
-    pub fn gv_menu_search<'a>(
-        &self,
+    /// An Add menu's search, of the Group menu when `group`, else the Fight menu's: its words
+    /// while the menu lists more than `FIGHT_SEARCH_FROM` names (`None`: no search), and the
+    /// rows it lists for them (places in `names`), kept for these names and words.
+    pub fn gv_menu_search(
+        &mut self,
         group: bool,
-        names: &'a [String],
-    ) -> (Option<String>, Vec<&'a str>) {
+        names: &super::plan::AddNames,
+    ) -> (Option<String>, splat_content::matching::Shown) {
         let search = if group {
             &self.group_search
         } else {
             &self.fight_search
         };
-        let field = (names.len() > super::plan::FIGHT_SEARCH_FROM).then(|| search.clone());
-        let shown = super::plan::searched(names.iter().map(String::as_str), search);
+        let field =
+            (names.names(group).len() > super::plan::FIGHT_SEARCH_FROM).then(|| search.clone());
+        let words = search.trim().to_lowercase();
+        let kept = &mut self.menu_shown[usize::from(group)];
+        if let Some((revision, kept_words, shown)) = kept.as_ref()
+            && *revision == names.revision()
+            && *kept_words == words
+        {
+            return (field, shown.clone());
+        }
+        let shown = names.holding(group, &words);
+        *kept = Some((names.revision(), words, shown.clone()));
         (field, shown)
     }
 
@@ -2013,9 +2023,8 @@ pub struct PlanView {
     /// Why no fight can start, why no group can be assembled.
     pub fight_blocked: Option<String>,
     pub group_blocked: Option<String>,
-    /// The fights and groups the Add menus list.
-    pub fights: Vec<String>,
-    pub groups: Vec<String>,
+    /// The fights and groups the Add menus list, with their words: kept for the read of them.
+    pub menus: std::sync::Arc<super::plan::AddNames>,
     /// The Scene field is open, with its words.
     pub scene_field: Option<String>,
     /// The first primary action is free (no run open, no recording step).
@@ -2033,7 +2042,7 @@ pub struct PlanView {
     pub reveal_open: Option<String>,
 }
 
-pub use super::plan::{FightCell, log_notice, log_room};
+pub use super::plan::{AddNames, FightCell, log_notice, log_room};
 
 /// How an open played fight ended (`Sessions::fight_block`): its players' final HP in the
 /// party's order, `Log`, `Whole run` and `Timeline`, and the Log's rows while it is open; or
@@ -2243,8 +2252,9 @@ impl Sessions {
                 .then_some("The timeline file must be repaired first."),
             fight_blocked: plan.blocked.map(str::to_owned),
             group_blocked: plan.group_blocked.map(str::to_owned),
-            fights: plan.fights.iter().map(|fight| fight.name.clone()).collect(),
-            groups: plan.groups.iter().map(|group| group.name.clone()).collect(),
+            menus: std::sync::Arc::clone(self.add_names.get_or(plan.fights_revision, || {
+                std::sync::Arc::new(super::plan::AddNames::new(plan))
+            })),
             scene_field: self.scenes.field.as_ref().map(|field| field.words.clone()),
             primary_free: plan.open_run.is_none() && !self.confirm_record,
             open_run: plan.open_run.is_some(),

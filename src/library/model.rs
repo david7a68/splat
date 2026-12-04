@@ -12,91 +12,6 @@ use std::sync::Arc;
 // ---------------------------------------------------------------------------------------------
 // The list's logic, shared by both UIs.
 
-/// Each section's count of the notes in `scope` (`All` counts the whole scope).
-pub(super) fn section_counts(loaded: &Loaded, scope: Scope) -> Vec<(Section, usize)> {
-    let notes = &loaded.notes;
-    Section::GROUPS
-        .iter()
-        .flat_map(|(_, sections)| sections.iter())
-        .map(|&section| {
-            (
-                section,
-                notes
-                    .iter()
-                    .filter(|n| {
-                        loaded.in_scope(n, scope)
-                            && (section == Section::All || n.section() == section)
-                    })
-                    .count(),
-            )
-        })
-        .collect()
-}
-
-/// The creatures in `scope` that the creature filter's menu counts.
-pub(super) fn scope_facets(
-    loaded: &Loaded,
-    scope: Scope,
-) -> impl Iterator<Item = &splat::content::creature_filter::Facets> {
-    loaded
-        .notes
-        .iter()
-        .zip(loaded.facets())
-        .filter(move |(note, _)| loaded.in_scope(note, scope))
-        .filter_map(|(_, facets)| facets.as_ref())
-}
-
-/// The notes the list shows for `query` in `scope`'s `section` (an unreadable `kind` in the
-/// Cannot be read section) with `filter`, best first, and where the matches found only with a
-/// typo start. A query always searches the whole scope.
-pub(super) fn find_matches(
-    loaded: &Loaded,
-    (scope, section, unreadable_kind): (Scope, Section, Option<Section>),
-    query: &str,
-    filter: &Filter,
-) -> (Vec<usize>, usize) {
-    let filtering = (section == Section::Creatures || !query.is_empty()) && !filter.is_empty();
-    let parsed = Query::parse(query);
-    let typed = Typed::new(&parsed.words);
-    let facets = loaded.facets();
-    let mut found: Vec<(Rank, usize)> = loaded
-        .notes
-        .iter()
-        .enumerate()
-        .filter(|(i, n)| {
-            loaded.in_scope(n, scope)
-                && (!filtering || facets[*i].as_ref().is_some_and(|f| filter.matches(f)))
-                && (!query.is_empty()
-                    || section != Section::Unreadable
-                    || unreadable_kind.is_none_or(|kind| n.unreadable_kind() == kind))
-        })
-        .filter_map(|(i, n)| {
-            n.search_rank(section, &parsed, &typed, facets[i].as_ref())
-                .map(|rank| (rank, i))
-        })
-        .collect();
-    if !parsed.words.is_empty() {
-        // Best first: the exact name, then a prefix, then a whole word, then each word in any
-        // order (a creature's whole word and a word that only holds the search are one tier,
-        // M3). A path, section or fact match comes next, and a typo comes last. The sort is
-        // stable, so the list's order (by name) stays inside each rank and origin.
-        found.sort_by_key(|&(rank, i)| {
-            (
-                rank,
-                crate::lookup::entry_origin(
-                    loaded.notes[i].entry.as_ref(),
-                    matches!(loaded.notes[i].owner, Owner::Campaign(_)),
-                ),
-            )
-        });
-    }
-    let typo_from = found
-        .iter()
-        .position(|(rank, _)| rank.typo)
-        .unwrap_or(found.len());
-    (found.into_iter().map(|(_, i)| i).collect(), typo_from)
-}
-
 /// An entry row's second line: its kind line without the scope's own owner, led by its table
 /// faults or its broken links when it has any.
 pub fn row_subtitle(
@@ -502,7 +417,8 @@ impl Library {
     }
 
     /// The filter menu's choices: each fact's values among the creatures in scope, with how
-    /// many have each. Worked out only while the menu is open.
+    /// many have each. Asked only while the menu is open; the index works them out once for
+    /// each scope (`LibraryIndex::choices`).
     pub fn filter_choices(
         &self,
     ) -> std::collections::BTreeMap<splat::content::creature_filter::Facet, Vec<(String, usize)>>
@@ -510,7 +426,7 @@ impl Library {
         self.loaded
             .as_ref()
             .map_or_else(Default::default, |loaded| {
-                splat::content::creature_filter::choices(scope_facets(loaded, self.scope))
+                loaded.index().choices(loaded, self.scope)
             })
     }
 
@@ -522,15 +438,11 @@ impl Library {
         self.section
     }
 
-    /// The scope's notes, counted.
+    /// The scope's notes, counted (the index's count).
     pub fn total(&self) -> usize {
-        self.loaded.as_ref().map_or(0, |loaded| {
-            loaded
-                .notes
-                .iter()
-                .filter(|n| loaded.in_scope(n, self.scope))
-                .count()
-        })
+        self.loaded
+            .as_ref()
+            .map_or(0, |loaded| loaded.index().total(self.scope))
     }
 
     /// The campaign scope with no entries of its own: the page shows its empty state.
@@ -706,20 +618,12 @@ impl Library {
         width: f32,
     ) -> Option<ListView> {
         let loaded = self.loaded.as_ref()?;
+        // Every count, the About row and the matches come from the index: a frame reads no
+        // note of the list.
+        let notes = loaded.index();
         let dirty = self.dirty();
         let scope = self.scope;
-        if self
-            .scope_counts
-            .as_ref()
-            .is_none_or(|(known, _)| *known != scope)
-        {
-            self.scope_counts = Some((scope, section_counts(loaded, scope)));
-        }
-        let counts = self
-            .scope_counts
-            .as_ref()
-            .map(|(_, counts)| counts.clone())
-            .unwrap_or_default();
+        let counts = notes.section_counts(scope);
         let count_of = |section: Section| {
             counts
                 .iter()
@@ -732,21 +636,14 @@ impl Library {
                 && matches!(scope, Scope::Package(id) if loaded.notes[at].owner.is_package(id))
         });
         let about = match scope {
-            Scope::Package(package) => loaded
-                .notes
-                .iter()
-                .enumerate()
-                .find(|(_, n)| n.owner.is_package(package) && n.is_manifest())
-                .map(|(index, note)| {
-                    (
-                        index,
-                        note.about_label(loaded.has_problem(note)),
-                        about_open,
-                    )
-                }),
+            Scope::Package(package) => notes.about(package).map(|at| {
+                let note = &loaded.notes[at];
+                (at, note.about_label(loaded.has_problem(note)), about_open)
+            }),
             _ => None,
         };
-        // The matches, as `show` keeps them.
+        // The matches, kept by what they were found for: the index, the scope, the section,
+        // the words and the filter.
         let query = self.search.trim().to_lowercase();
         let filtering =
             (self.section == Section::Creatures || searching) && !self.filter.is_empty();
@@ -754,21 +651,20 @@ impl Library {
             || self
                 .matches
                 .as_ref()
-                .is_none_or(|(section, cached_query, _)| {
-                    *section != self.section || *cached_query != query
+                .is_none_or(|(section, cached_query, found)| {
+                    *section != self.section || *cached_query != query || !found.of(notes)
                 })
             || self.matched_filter != self.filter
         {
             self.matched_filter = self.filter.clone();
             self.reveal_row |= self.matches_scope != Some(scope);
             self.matches_scope = Some(scope);
-            let (found, typo_from) = find_matches(
+            let found = notes.find(
                 loaded,
                 (scope, self.section, self.unreadable_kind),
                 &query,
                 &self.filter,
             );
-            self.typo_from = typo_from;
             self.matches = Some((self.section, query.clone(), found));
         }
         let mut groups = Vec::new();
@@ -783,20 +679,7 @@ impl Library {
                     continue;
                 }
                 if section == Section::Unreadable {
-                    for kind in Section::GROUPS
-                        .iter()
-                        .flat_map(|(_, sections)| sections.iter())
-                        .copied()
-                    {
-                        let count = loaded
-                            .notes
-                            .iter()
-                            .filter(|note| {
-                                note.error.is_some()
-                                    && loaded.in_scope(note, scope)
-                                    && note.unreadable_kind() == kind
-                            })
-                            .count();
+                    for &(kind, count) in notes.unreadable_counts(scope) {
                         if count == 0 {
                             continue;
                         }
@@ -858,13 +741,12 @@ impl Library {
         if !dirty
             && self
                 .selected
-                .is_none_or(|i| !matches.contains(&i) && !loaded.notes[i].is_manifest())
+                .is_none_or(|i| matches.row_of(i).is_none() && !loaded.notes[i].is_manifest())
         {
             // A name found only with a typo is a guess. It does not open by itself.
             select = matches
-                .first()
-                .copied()
-                .filter(|_| !whole_catalogue && self.typo_from > 0);
+                .note(0)
+                .filter(|_| !whole_catalogue && matches.typo_from() > 0);
             if select.is_none() {
                 self.selected = None;
                 self.draft.clear();
@@ -885,26 +767,15 @@ impl Library {
             )
         });
         let empty = matches.is_empty().then(|| match scope {
-            Scope::Package(id)
-                if !searching
-                    && !loaded.notes.iter().any(|note| {
-                        note.owner.is_package(id)
-                            && note
-                                .entry
-                                .as_ref()
-                                .is_some_and(|entry| entry.kind != "package")
-                    }) =>
-            {
-                EmptyList::Package {
-                    name: campaigns
-                        .modules()
-                        .iter()
-                        .find(|m| m.id == id)
-                        .map_or("this package", |m| m.name.as_str())
-                        .to_owned(),
-                    form: self.new_form,
-                }
-            }
+            Scope::Package(id) if !searching && !notes.has_entries(id) => EmptyList::Package {
+                name: campaigns
+                    .modules()
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map_or("this package", |m| m.name.as_str())
+                    .to_owned(),
+                form: self.new_form,
+            },
             _ => {
                 let filtered =
                     !self.filter.is_empty() && (searching || self.section == Section::Creatures);
@@ -913,7 +784,7 @@ impl Library {
             }
         });
         let rows = matches.len();
-        let close_names = searching && !matches.is_empty() && self.typo_from == 0;
+        let close_names = searching && !matches.is_empty() && matches.typo_from() == 0;
         let creatures_or_search = self.section == Section::Creatures || searching;
         if let Some(i) = select {
             self.select(i);
@@ -923,13 +794,13 @@ impl Library {
             let matches = &self.matches.as_ref()?.2;
             if let Some(row) = self
                 .selected_row
-                .filter(|&row| matches.get(row) == Some(&selected))
+                .filter(|&row| matches.note(row) == Some(selected))
             {
                 return Some(row);
             }
             #[cfg(test)]
             super::ROW_SEARCHES.with(|searches| searches.set(searches.get() + 1));
-            let row = matches.iter().position(|i| *i == selected);
+            let row = matches.row_of(selected);
             self.selected_row = row;
             row
         });
@@ -959,7 +830,7 @@ impl Library {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> Option<EntryRow> {
         let loaded = self.loaded.as_ref()?;
-        let i = *self.matches.as_ref()?.2.get(row)?;
+        let i = self.matches.as_ref()?.2.note(row)?;
         let note = &loaded.notes[i];
         let subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
         Some(EntryRow {
@@ -2949,7 +2820,6 @@ impl Library {
                 l.notes.sort_by_cached_key(|n| natural_key(n.name()));
                 l.invalidate();
                 self.matches = None;
-                self.scope_counts = None;
                 self.selected = file_at(&l.notes, (created_owner, &created_path));
                 if self.selected.is_some() {
                     self.trail.leave(left);

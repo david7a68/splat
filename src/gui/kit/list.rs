@@ -19,6 +19,7 @@ pub struct Row {
     selected: bool,
     grows: bool,
     steady: bool,
+    listed: bool,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
     focus: Option<gpui::FocusHandle>,
@@ -33,6 +34,7 @@ impl Row {
             selected: false,
             grows: false,
             steady: false,
+            listed: false,
             children: Vec::new(),
             on_click: None,
             focus: None,
@@ -65,6 +67,13 @@ impl Row {
     /// [`STEADY_INSET`] in from its edge.
     pub fn steady(mut self) -> Self {
         self.steady = true;
+        self
+    }
+
+    /// A row of a [`super::key_list`] list: the list holds the keyboard and its one Tab stop, so
+    /// the row takes no focus; the active row is the `selected` one.
+    pub fn listed(mut self) -> Self {
+        self.listed = true;
         self
     }
 
@@ -116,9 +125,10 @@ impl RenderOnce for Row {
             .when_some(self.focus, |row, focus| {
                 row.track_focus(&focus.tab_stop(true))
             })
-            .focusable()
-            .tab_stop(true)
-            .role(gpui::Role::Button)
+            .when(self.listed, |row| row.role(gpui::Role::ListBoxOption))
+            .when(!self.listed, |row| {
+                row.focusable().tab_stop(true).role(gpui::Role::Button)
+            })
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus));
         if let Some(on_click) = self.on_click {
             row = row
