@@ -1912,10 +1912,10 @@ mod tests {
             "the carried line is a plan row"
         );
         // Nothing else is left to carry: the act is refused, and says why.
-        assert!(matches!(
-            carry(&written_fen, &from_marsh),
-            Err(Uncarried::Unclosed)
-        ));
+        assert!(
+            matches!(carry(&written_fen, &from_marsh), Err(Uncarried::Unclosed)),
+            "with only an open code block left, Carry over is refused"
+        );
         // A plan heading of another level: each carried line is in Plan, by its words.
         let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
         let (written, added) = carry(&lower, &source).expect("carry into the custom plan");
