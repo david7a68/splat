@@ -4982,11 +4982,7 @@ impl Encounters {
             return;
         };
         // A setup nobody touched holds nothing. It would only be a line to remove later.
-        if run.untouched_setup()
-            && let Some(path) = run.path()
-        {
-            let _ = fs::remove_file(path);
-        }
+        run.remove_untouched_setup();
         self.run = None;
         self.read_runs_again(active);
     }

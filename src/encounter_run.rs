@@ -60,7 +60,6 @@ use std::{
 };
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -971,6 +970,18 @@ impl Run {
             && self.history.is_empty()
             && !self.reopened
             && !self.undo_stopped
+    }
+    /// Removes the file of a setup nobody touched, only while it holds the bytes this run last
+    /// read or saved (`file_batch::write`, the one conditional write).
+    pub fn remove_untouched_setup(&self) {
+        if !self.untouched_setup() {
+            return;
+        }
+        if let Some(storage) = &self.storage
+            && let Some(bytes) = storage.baseline()
+        {
+            let _ = splat_campaign::file_batch::write(&storage.path, Some(bytes), None);
+        }
     }
     /// HP came from the last fight, not from the sheets, and the log says so.
     pub fn note_carry(&mut self, carry: &Carry, sheets: SheetValues) {
@@ -3608,19 +3619,15 @@ const JOIN_FILE_CHANGED: &str =
 /// The bytes `before` back in the run file at `path`, while it holds `holds` (the add's own
 /// save), checked again just before the rename.
 fn put_back(path: &Path, holds: &[u8], before: &[u8]) -> Result<(), String> {
-    if fs::read(path).ok().as_deref() != Some(holds) {
-        return Err(JOIN_FILE_CHANGED.into());
+    // The one conditional write: it checks the very file it replaces (`file_batch`).
+    use splat_campaign::file_batch::{Refusal, write};
+    match write(path, Some(holds), Some(before)) {
+        Ok(()) => Ok(()),
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
+            Err(JOIN_FILE_CHANGED.into())
+        }
+        Err(refusal) => Err(refusal.words(path)),
     }
-    let parent = path.parent().ok_or("Invalid run location")?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temp.write_all(before)
-        .and_then(|_| temp.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    if fs::read(path).ok().as_deref() != Some(holds) {
-        return Err(JOIN_FILE_CHANGED.into());
-    }
-    temp.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 pub use storage::Storage;
@@ -3977,29 +3984,19 @@ impl Run {
             ));
         }
         fs::create_dir_all(parent).map_err(|e| format!("Could not create run folder: {e}"))?;
-        let current = match fs::read(&storage.path) {
-            Ok(b) => Some(b),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
-        };
-        if current.as_ref() != storage.baseline() {
-            self.disk_conflict = true;
-            return Err(DISK_CONFLICT.into());
-        }
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        temp.write_all(&bytes)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        // Recheck after staging, just before atomic replacement.
-        if fs::read(&storage.path).ok().as_ref() != storage.baseline() {
-            self.disk_conflict = true;
-            return Err(DISK_CONFLICT.into());
-        }
-        if storage.baseline().is_some() {
-            temp.persist(&storage.path).map_err(|e| e.to_string())?;
-        } else {
-            temp.persist_noclobber(&storage.path)
-                .map_err(|e| e.to_string())?;
+        // The one conditional write: it checks the very file it replaces (`file_batch`).
+        use splat_campaign::file_batch::{Refusal, write};
+        match write(
+            &storage.path,
+            storage.baseline().map(Vec::as_slice),
+            Some(&bytes),
+        ) {
+            Ok(()) => {}
+            Err(Refusal::Changed | Refusal::Exists) => {
+                self.disk_conflict = true;
+                return Err(DISK_CONFLICT.into());
+            }
+            Err(Refusal::Unreadable(error) | Refusal::Io(error)) => return Err(error.to_string()),
         }
         self.baseline_moved(Some(bytes));
         self.dirty = false;

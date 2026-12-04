@@ -666,34 +666,34 @@ fn transfer_file(
     };
     sync(target_folder).map_err(both)?;
     before_delete();
-    match fs::read(source) {
-        Ok(now) if now == bytes => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+    // The one conditional write: the source goes only while it holds the bytes copied
+    // (`file_batch`), checked on the very file it removes.
+    use splat_campaign::file_batch::{Refusal, write};
+    let removed = {
+        #[cfg(test)]
+        if let Some(error) = failing_transfer("remove") {
+            Err(Refusal::Io(error))
+        } else {
+            write(source, Some(&bytes), None)
+        }
+        #[cfg(not(test))]
+        write(source, Some(&bytes), None)
+    };
+    match removed {
+        Ok(()) => {}
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) if !source.exists() => {
             return Err(gone_after_copy());
         }
-        _ => {
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
             return Err(TransferFault::Changed {
                 source: source.to_owned(),
                 target: target.to_owned(),
             });
         }
-    }
-    let removed = {
-        #[cfg(test)]
-        if let Some(error) = failing_transfer("remove") {
-            Err(error)
-        } else {
-            fs::remove_file(source)
-        }
-        #[cfg(not(test))]
-        fs::remove_file(source)
-    };
-    match removed {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(Refusal::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(gone_after_copy());
         }
-        Err(error) => return Err(both(error)),
+        Err(Refusal::Io(error)) => return Err(both(error)),
     }
     sync(source_folder).map_err(moved())?;
     sync(target_folder).map_err(moved())
