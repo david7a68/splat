@@ -2666,6 +2666,7 @@ pub fn write_note_bytes(
                 crate::world::file_fault::FileFault::read(relative, &error).message()
             }
             Refusal::Io(error) => crate::world::file_fault::write_error(relative)(error),
+            Refusal::NotRestored(words) => words,
         })
         .map(|wrote| (entry, wrote))
 }

@@ -272,23 +272,34 @@ impl Options {
             }
             self.save(campaign, baseline)
         })();
+        // Each copy and each source goes only while it holds the bytes this move read
+        // (`file_batch::write`, the one conditional write).
+        use crate::file_batch::{Refusal, Written, write};
         if let Err(error) = result {
-            for (_, destination, _) in &copied {
-                let _ = fs::remove_file(destination);
+            let mut words = vec![error];
+            for (_, destination, bytes) in &copied {
+                // A copy that changed since this move made it stays, with its words.
+                match write(destination, Some(bytes), None) {
+                    Written::Done(()) | Written::Refused(_) => {}
+                    outcome => words.extend(outcome.words(destination)),
+                }
             }
-            return Err(error);
+            return Err(words.join(" "));
         }
         let mut warnings = Vec::new();
         for (source, _, bytes) in copied {
-            if fs::read(&source).ok().as_deref() == Some(bytes.as_slice()) {
-                if let Err(e) = fs::remove_file(&source) {
+            match write(&source, Some(&bytes), None) {
+                Written::Done(()) => {}
+                Written::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => {
                     warnings.push(format!("Could not remove {}: {e}", source.display()));
                 }
-            } else {
-                warnings.push(format!(
+                Written::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
                     "{} changed during the move and stays in the old folder.",
                     source.display()
-                ));
+                )),
+                outcome @ (Written::Unsynced(..) | Written::NotRestored { .. }) => {
+                    warnings.extend(outcome.words(&source));
+                }
             }
         }
         Ok((!warnings.is_empty())
@@ -417,8 +428,9 @@ impl Options {
                 document.baseline.as_deref(),
                 Some(&text),
             ),
-        ])?;
-        Ok(())
+        ])
+        .done()?
+        .map_or(Ok(()), Err)
     }
 }
 

@@ -1223,7 +1223,9 @@ impl Draft {
             // baseline moves.
             return Err(error);
         }
-        crate::file_batch::apply(&changes)?;
+        // On disk (`done`): the baseline moves below, then a folder the system did not confirm
+        // shows.
+        let unsynced = crate::file_batch::apply(&changes).done()?;
         self.source = text.clone();
         self.baseline = Some(text);
         self.origin = design::save_row::DraftOrigin::Saved;
@@ -1246,7 +1248,7 @@ impl Draft {
         self.groups.retain(|group| group.belongs_to(id));
         self.new_results.clear();
         self.results_ended = true;
-        Ok(())
+        unsynced.map_or(Ok(()), Err)
     }
     fn validate(&self, snapshot: &Snapshot) -> Result<(), Invalid> {
         #[cfg(any(test, feature = "test-support"))]
@@ -2431,6 +2433,10 @@ struct Snapshot {
     /// page turns this into `runs_unread` when it has seen this campaign's folder hold runs.
     runs_missing: Option<crate::encounter_run::RunFolderFault>,
     groups: Arc<Vec<Arc<crate::encounter_run::RunGroup>>>,
+    /// Each file of a campaign group whose id two files claim (`groups::claimed`): only the
+    /// plan lists them, so a line names the files; nothing can add or edit one.
+    /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
+    plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
     run_creatures: Arc<Vec<Arc<crate::encounter_run::RunCreature>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
@@ -2496,7 +2502,7 @@ impl Snapshot {
         self.catalogue
             .entries
             .values()
-            .chain(&self.catalogue.duplicate_world)
+            .chain(self.catalogue.duplicate_world())
             .find_map(|candidate| {
                 let npc = &candidate.entry;
                 if npc.kind != "world" || npc.name != name {
@@ -2654,6 +2660,9 @@ impl Snapshot {
                     }),
                     difficulty,
                     repeatable: setup.is_some_and(|setup| setup.repeatable),
+                    seen: catalogue
+                        .text_of(e.entry.id)
+                        .map(|text| crate::file_batch::Print::of(text.as_bytes())),
                 }
             })
             .collect();
@@ -2677,6 +2686,7 @@ impl Snapshot {
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
         let groups = Arc::new(groups::load(&catalogue, &creatures, campaign.id));
+        let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
         let run_creatures = Arc::new(
             creatures
                 .iter()
@@ -2698,6 +2708,7 @@ impl Snapshot {
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
             groups,
+            plan_groups,
             known_creature_names,
             run_creatures,
             scale: Arc::new(scale),
@@ -3751,9 +3762,8 @@ impl Encounters {
                         .map(|template| template.name.clone())
                         .collect(),
                     snapshot
-                        .groups
+                        .plan_groups
                         .iter()
-                        .filter(|group| group.encounter.is_none())
                         .map(|group| group.name.clone())
                         .collect(),
                 )
@@ -3816,9 +3826,7 @@ impl Encounters {
                 .chain(
                     snapshot
                         .catalogue
-                        .duplicate_encounters
-                        .iter()
-                        .filter(|duplicate| duplicate.entry.kind == "encounter")
+                        .claimed(&["encounter"])
                         .map(|duplicate| PlanFight {
                             saved: None,
                             id: duplicate.entry.id,
@@ -4093,12 +4101,9 @@ impl Encounters {
     /// belongs to one encounter comes with that encounter.
     pub fn plan_groups(&self) -> Vec<Arc<crate::encounter_run::RunGroup>> {
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-            snapshot
-                .groups
-                .iter()
-                .filter(|group| group.encounter.is_none())
-                .cloned()
-                .collect()
+            // Resolved by id before any filter (`groups::plan_offer`): a group whose id two
+            // files claim gives every file, so the plan names them and opens none.
+            snapshot.plan_groups.clone()
         })
     }
     /// B4c: whether the plan's refusal for `group` still stands: a draft is unsaved and the
@@ -4652,6 +4657,7 @@ impl Encounters {
                         )),
                         difficulty,
                         repeatable: draft.setup.repeatable,
+                        seen: Some(crate::file_batch::Print::of(draft.source.as_bytes())),
                     });
                     s.templates
                         .sort_by_key(|template| template.name.to_lowercase());
@@ -4982,13 +4988,12 @@ impl Encounters {
             return;
         };
         // A setup nobody touched holds nothing. It would only be a line to remove later.
-        if run.untouched_setup()
-            && let Some(path) = run.path()
-        {
-            let _ = fs::remove_file(path);
-        }
+        let fault = run.remove_untouched_setup();
         self.run = None;
         self.read_runs_again(active);
+        if fault.is_some() {
+            self.error = fault;
+        }
     }
     /// AB1: a folder that held this campaign's runs and is now gone is a read failure, not an
     /// empty list, also after a reload. The page remembers that the folder held runs until the
@@ -5721,6 +5726,21 @@ impl Encounters {
     pub fn clear_notice(&mut self) {}
 
     /// A row action of the list (`ListAction`).
+    /// Remove the group or fight note the list shows at `path`: the file goes only while it
+    /// holds the text this page read for that row.
+    fn remove_shown(
+        &self,
+        active: &Campaign,
+        path: &str,
+        kind: &str,
+    ) -> Result<groups::RemovedNote, String> {
+        let shown = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| groups::Shown::of(snapshot, path))
+            .ok_or("The note changed on disk. Nothing was removed.")?;
+        groups::RemovedNote::remove(active, &shown, kind)
+    }
     pub fn list_act(&mut self, action: ListAction, active: &Campaign, campaigns: &Campaigns) {
         self.clear_notice();
         match action {
@@ -5737,25 +5757,33 @@ impl Encounters {
                 Err(e) => self.error = Some(e),
             },
             ListAction::RemoveGroup(path) => {
-                match groups::RemovedNote::remove(active, &path, "encounter_group") {
+                match self.remove_shown(active, &path, "encounter_group") {
                     Ok(removed) => {
+                        let unsynced = removed.unsynced.clone();
                         self.removed_saved_group = Some(removed);
                         self.removed_encounter = None;
                         self.stamp_kept(KeptResult::GroupRemoved);
                         self.reload_snapshot(active, campaigns.modules());
                         self.saved = true;
+                        if unsynced.is_some() {
+                            self.error = unsynced;
+                        }
                     }
                     Err(error) => self.error = Some(error),
                 }
             }
             ListAction::RemoveEncounter(path) => {
-                match groups::RemovedNote::remove(active, &path, "encounter") {
+                match self.remove_shown(active, &path, "encounter") {
                     Ok(removed) => {
+                        let unsynced = removed.unsynced.clone();
                         self.removed_encounter = Some(removed);
                         self.removed_saved_group = None;
                         self.stamp_kept(KeptResult::EncounterRemoved);
                         self.reload_snapshot(active, campaigns.modules());
                         self.saved = true;
+                        if unsynced.is_some() {
+                            self.error = unsynced;
+                        }
                     }
                     Err(error) => self.error = Some(error),
                 }
@@ -7033,7 +7061,7 @@ mod tests {
                 .unwrap();
             assert_eq!(snapshot.npc_name_for(&other_stat.entry, &overrides), None);
             if copies > 0 {
-                assert!(!snapshot.catalogue.duplicate_world.is_empty());
+                assert!(snapshot.catalogue.duplicate_world().next().is_some());
             }
         }
     }

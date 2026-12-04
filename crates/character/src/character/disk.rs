@@ -7,7 +7,23 @@
 use std::io;
 use std::path::Path;
 
-/// Puts a staged file at `path`, over what is there.
+/// Puts `after` at `path` (`None`: removes the file) only while the file holds `expected`
+/// (`None`: no file): the one conditional write (`splat_campaign::file_batch::write`), which
+/// checks the very file it replaces or removes.
+pub(super) fn write(
+    path: &Path,
+    expected: Option<&[u8]>,
+    after: Option<&[u8]>,
+) -> splat_campaign::file_batch::Written {
+    use splat_campaign::file_batch::{Refusal, Written};
+    if let Err(error) = point() {
+        return Written::Refused(Refusal::Io(error));
+    }
+    splat_campaign::file_batch::write(path, expected, after)
+}
+
+/// Puts a staged file at `path`, over what is there: only for a file Splat owns and no person
+/// edits (a path record), never a note.
 pub(super) fn persist(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
     point()?;
     temp.persist(path).map(drop).map_err(|e| e.error)
@@ -22,16 +38,6 @@ pub(super) fn persist_new(
         return Err(tempfile::PersistError { error, file: temp });
     }
     temp.persist_noclobber(path).map(drop)
-}
-
-pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    point()?;
-    std::fs::rename(from, to)
-}
-
-pub(super) fn remove(path: &Path) -> io::Result<()> {
-    point()?;
-    std::fs::remove_file(path)
 }
 
 /// A second name for `from`. Fails when `to` exists, so it never overwrites.

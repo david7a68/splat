@@ -39,6 +39,87 @@ pub struct State {
     /// Tests only: how many words the result rows measured.
     #[cfg(test)]
     measured: usize,
+    /// The found note on show (`panel::written`), kept by the note.
+    pub(crate) written: Option<WrittenView>,
+}
+
+/// The found note on show, by where it lives (`WrittenIn`), not by its place in the found
+/// notes: its scroll, and the lines that have the search's words. The side panel and the Lookup
+/// tile draw the one view from this state, so the note keeps its reading place when Lookup
+/// changes host. Another found note ends it.
+pub(crate) struct WrittenView {
+    place: crate::lookup::WrittenIn,
+    pub(crate) scroll: gpui::ScrollHandle,
+    /// The lines that have the words, made once for each reading of the found notes (their
+    /// revision, `Lookup::written_revision`) and the search; and whether the note is long enough
+    /// to list them.
+    found: crate::design::memo::Memo<crate::design::memo::Revision, Found>,
+}
+
+pub(crate) struct Found {
+    query: String,
+    pub(crate) lines: std::sync::Arc<[gpui::SharedString]>,
+    pub(crate) long: bool,
+}
+
+// The found lines' builds on this thread, for a test that a quiet frame builds none.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FOUND_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl State {
+    /// The view of `note` (of the found notes' reading `notes`), searched for `query`: kept
+    /// while it is the note on show.
+    pub(crate) fn written_view(
+        &mut self,
+        note: &crate::lookup::Written,
+        notes: crate::design::memo::Revision,
+        query: &str,
+    ) -> (&WrittenView, &Found) {
+        if self
+            .written
+            .as_ref()
+            .is_none_or(|view| view.place != note.place)
+        {
+            self.written = Some(WrittenView {
+                place: note.place.clone(),
+                scroll: gpui::ScrollHandle::new(),
+                found: Default::default(),
+            });
+        }
+        let view = self.written.as_mut().expect("made above");
+        if view
+            .found
+            .get(notes)
+            .is_some_and(|found| found.query != query)
+        {
+            view.found.forget();
+        }
+        view.found.get_or(notes, || {
+            #[cfg(test)]
+            FOUND_LINES.with(|builds| builds.set(builds.get() + 1));
+            let lines: Vec<gpui::SharedString> = note
+                .text
+                .lines()
+                .filter(|line| !query.is_empty() && line.to_lowercase().contains(query))
+                .take(3)
+                .map(|line| {
+                    line.trim_start_matches(['#', '-', '*', ' '])
+                        .to_owned()
+                        .into()
+                })
+                .collect();
+            Found {
+                query: query.to_owned(),
+                lines: lines.into(),
+                long: note.text.lines().count() > 12,
+            }
+        });
+        let view = self.written.as_ref().expect("made above");
+        let found = view.found.get(notes).expect("made above");
+        (view, found)
+    }
 }
 
 /// Once, when the root is built. Alt+Left and Alt+Right are the root's, so they reach Lookup

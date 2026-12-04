@@ -936,7 +936,7 @@ fn plans_file(root: &crate::gui::SplatRoot, path: &str) -> bool {
 /// span (`screen-encounters__*` captures at each size).
 #[test]
 fn the_encounter_tile_lists_what_the_plan_has_left() {
-    use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
+    use crate::fixtures::{GROUP_GOBLINS, GROUP_LOST, GROUP_RIVALS, RUN};
     for window in SIZES {
         let suffix = dims(window);
         let mut shell = Shell::with_size(
@@ -997,6 +997,33 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("up");
         assert_eq!(row_with_keyboard(&mut shell), Some(2), "Up moves back");
         shell.capture(&format!("screen-encounters__02-chosen-row__{suffix}"));
+        // The fight that may continue has its encounter's name as a link too: one click reads
+        // the encounter in Lookup, here, and continues nothing.
+        assert_eq!(lookup_entry(&mut shell), None, "Lookup reads nothing yet");
+        let link = link_of(&mut shell, "continue-");
+        shell.click(&link);
+        assert_eq!(
+            (
+                shell.read(|root| root.app.page),
+                shell.read(|root| root.app.encounters.run().is_none()),
+                lookup_entry(&mut shell).as_deref(),
+            ),
+            (Page::Screen, true, Some(SHRINE)),
+            "the continue row's name reads its encounter in Lookup"
+        );
+        // Lookup reads another fight, so the next link's read is its own.
+        shell.update(|root, _, _| {
+            let id = root
+                .app
+                .encounters
+                .plan_fights()
+                .into_iter()
+                .find(|fight| fight.name == RUN)
+                .expect("the other fight")
+                .id;
+            root.app.lookup.open_id(id);
+        });
+        assert_eq!(lookup_entry(&mut shell).as_deref(), Some(RUN));
         // One click on a fight's name reads it in Lookup, here: it starts nothing.
         let link = link_of(&mut shell, &format!("fight-{}", SHRINE.to_lowercase()));
         shell.click(&link);
@@ -1110,7 +1137,6 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .find(|name| name.starts_with("Undo") && name.contains(GROUP_GOBLINS))
             .unwrap_or_else(|| panic!("the add's Undo: {:?}", crate::gui::kit::probe::names()));
         shell.capture(&format!("screen-encounters__04-added__{suffix}"));
-        shell.click(&undo);
         let in_fight = |shell: &mut Shell| {
             shell.read(|root| {
                 root.app
@@ -1119,12 +1145,56 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                     .map_or(0, |run| run.state.participants.len())
             })
         };
+        // A sync changes the run's file: the tile's Undo writes first, so the file refuses
+        // it, the group stays in the fight, and the run's typed refusal is said in this tile.
+        let run_file = shell
+            .read(|root| {
+                root.app
+                    .encounters
+                    .run()
+                    .and_then(|run| run.path().map(std::path::Path::to_path_buf))
+            })
+            .expect("the run's file");
+        let saved = fs::read(&run_file).expect("the run's file reads");
+        fs::write(&run_file, b"{\"changed\": \"by a sync tool\"}").expect("a sync writes");
+        let with_group = in_fight(&mut shell);
+        shell.click(&undo);
+        assert_eq!(
+            in_fight(&mut shell),
+            with_group,
+            "the refused Undo keeps the group"
+        );
+        assert!(
+            painted(&mut shell)
+                .contains("The run file changed on disk. Choose how to keep this run first."),
+            "the tile says why the Undo did not happen, typed"
+        );
+        assert_eq!(
+            fs::read(&run_file).expect("the run's file reads"),
+            b"{\"changed\": \"by a sync tool\"}",
+            "the file keeps the sync's bytes"
+        );
+        fs::write(&run_file, &saved).expect("the sync is undone outside");
+        shell.update(|root, _, cx| {
+            root.app
+                .encounters
+                .run_mut()
+                .expect("the run")
+                .disk_conflict = false;
+            cx.notify();
+        });
+        shell.settle();
+        shell.click(&undo);
         assert_eq!(
             in_fight(&mut shell),
             before,
             "the tile's Undo takes the group out of the fight"
         );
         assert!(!painted(&mut shell).contains(&added), "and its line goes");
+        assert!(
+            !painted(&mut shell).contains("Nothing was undone"),
+            "the Undo, once the file is back, ends the refusal"
+        );
         // An unrelated act in the run is its newest step, and its save is a later write of the
         // run's file: the add's line ends, and the run's own Undo of the later step does not
         // bring it back (its file changed since the add).
@@ -1564,6 +1634,196 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the encounter and the group: {paths:?}"
         );
         shell.capture(&format!("screen-encounters__09-fight-and-group__{suffix}"));
+        // #1021: a sync conflict's copy of a group, renamed, with the group's id, and made the
+        // group of one encounter (the long one): the group's line names both files, on the
+        // tile and in the plan, and acts on neither. The copy that belongs to an encounter is
+        // one of the two files the id names, not a file the plan may leave out.
+        shell.update(|root, _, cx| {
+            root.app.sessions.add_to_plan(GROUP_GOBLINS);
+            cx.notify();
+        });
+        shell.settle();
+        assert!(
+            bare(&encounter_rows(&mut shell)).contains(&GROUP_GOBLINS.to_owned()),
+            "one group file: its own row"
+        );
+        let copy = groups
+            .join(format!("{GROUP_GOBLINS} (conflict).md"))
+            .to_string_lossy()
+            .into_owned();
+        // The copy in the form Splat writes, with the group's id, for the long encounter.
+        let copied = splat::content::formats::fixture(
+            &copy,
+            &format!(
+                "splat_id: {id}\nsplat_kind: encounter_group\nsplat_name: {GROUP_GOBLINS} at the \
+                 ford\nsplat_encounter_group:\n  side: enemies\n  encounter: {{id: {}}}\n  \
+                 members:\n  - creature: {{key: 'dnd2024:creatures/goblin_warrior'}}\n    count: 3\n",
+                uuid::Uuid::from_u128(0x5eed_0005)
+            ),
+            "",
+        )
+        .expect("the copy's text");
+        assert!(
+            copied.contains("splat_encounter"),
+            "the copy is one encounter's"
+        );
+        shell.outside_change_of(
+            &copy,
+            copied.as_bytes(),
+            // The campaign's groups lost the group that two files now claim.
+            |root| {
+                !root
+                    .app
+                    .encounters
+                    .plan_groups()
+                    .iter()
+                    .any(|group| group.name == GROUP_GOBLINS && group.problem.is_none())
+            },
+        );
+        let rows = encounter_rows(&mut shell);
+        assert!(
+            rows.contains(&format!("{GROUP_GOBLINS}: 2 files match:")),
+            "the same group id in two files: {rows:?}"
+        );
+        assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        let paths = plan_many(&mut shell, GROUP_GOBLINS).expect("the plan's two-files row");
+        assert!(
+            paths.len() == 2
+                && paths
+                    .iter()
+                    .any(|path| path.ends_with(&format!("{GROUP_GOBLINS} (conflict).md")))
+                && paths
+                    .iter()
+                    .any(|path| path.ends_with(&format!("{GROUP_GOBLINS}.md"))),
+            "the copy and the first file: {paths:?}"
+        );
+        shell.capture(&format!("screen-encounters__09b-two-group-files__{suffix}"));
+        // #1021: the tile reads the played session's plan by itself. An older session that the
+        // DM chose on the Sessions page stays chosen, with its scene's result and Undo (which a
+        // select ends), while the DM screen shows tonight's rows.
+        let played = shell.read(|root| root.app.sessions.gv_selected());
+        let tonight = session_file(&mut shell);
+        let older = uuid::Uuid::from_u128(0x5eed_0007);
+        fs::write(
+            session_file(&mut shell).with_file_name("Session 0.md"),
+            format!(
+                "---\nsession_id: {older}\nsession_number: 0\nsession_title: The Old Road\n\
+                 session_date: 2025-12-01\n---\n\nNotes.\n"
+            ),
+        )
+        .expect("an older session's note");
+        shell.update(|root, _, cx| {
+            root.app.sessions.scan_folder_now();
+            root.app.sessions.check_disk_now();
+            cx.notify();
+        });
+        shell.settle();
+        shell.click("Session");
+        let row = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Session 0: The Old Road"))
+            .expect("the older session's row");
+        shell.click(&row);
+        if shell.bounds("id:plan-add-more-button").is_none() {
+            shell.click("id:session-tabs-Plan");
+        }
+        shell.click("id:plan-add-more-button");
+        shell.click("Scene");
+        shell.click("Plan a scene: words, a person or a place");
+        shell.type_text("Meet the ferryman");
+        shell.press("enter");
+        let chosen = |shell: &mut Shell| {
+            (
+                shell.read(|root| root.app.sessions.gv_selected()),
+                shell.bounds("Undo add scene").is_some(),
+            )
+        };
+        assert_eq!(
+            chosen(&mut shell),
+            (Some(older), true),
+            "the older session's scene"
+        );
+        shell.click("DM screen");
+        assert_eq!(
+            encounter_rows(&mut shell),
+            rows,
+            "the tile shows the played session's plan"
+        );
+        assert_eq!(
+            shell.read(|root| root.app.sessions.gv_selected()),
+            Some(older),
+            "the DM screen changes no selection"
+        );
+        shell.click("Session");
+        assert_eq!(
+            chosen(&mut shell),
+            (Some(older), true),
+            "back on Sessions: the older session, with its result and Undo"
+        );
+        // A frame with no change, while another session is chosen, searches no list of notes
+        // and reads no note.
+        shell.click("DM screen");
+        let quiet = |shell: &mut Shell| {
+            shell.display_frame(std::time::Duration::from_millis(16));
+            crate::sessions::page::gpui_facade::COMING_WORK.with(|work| work.set(0));
+            shell.display_frame(std::time::Duration::from_millis(16));
+            shell.display_frame(std::time::Duration::from_millis(16));
+            crate::sessions::page::gpui_facade::COMING_WORK.with(std::cell::Cell::get)
+        };
+        assert_eq!(
+            quiet(&mut shell),
+            0,
+            "an unchanged frame reads the played note none"
+        );
+        // A sync leaves a second file of tonight's note: the tile names both files and offers
+        // no act, and the old rows do not stay as if they were tonight's.
+        let rescan = |shell: &mut Shell| {
+            shell.update(|root, _, cx| {
+                root.app.sessions.scan_folder_now();
+                root.app.sessions.check_disk_now();
+                cx.notify();
+            });
+            shell.settle();
+        };
+        let second = tonight.with_file_name("Tonight (conflict).md");
+        fs::copy(&tonight, &second).expect("a second file of tonight's note");
+        rescan(&mut shell);
+        assert!(
+            encounter_rows(&mut shell).is_empty()
+                && painted(&mut shell).contains("Two files claim tonight’s session note: ")
+                && painted(&mut shell).contains(" and Sessions/Tonight (conflict).md."),
+            "two files of tonight's note: {}",
+            painted(&mut shell)
+        );
+        shell.capture(&format!("screen-encounters__09c-two-note-files__{suffix}"));
+        fs::remove_file(&second).expect("the second file goes");
+        rescan(&mut shell);
+        assert_eq!(
+            encounter_rows(&mut shell),
+            rows,
+            "one file again: tonight's rows"
+        );
+        // Tonight's plan changes on Sessions and is saved; with the older session chosen again,
+        // the tile reads the new plan, not the one it read before.
+        shell.update(|root, _, cx| {
+            root.app.sessions.select(played);
+            root.app.sessions.add_to_plan(GROUP_LOST);
+            root.app.sessions.flush();
+            root.app.sessions.select(Some(older));
+            cx.notify();
+        });
+        shell.settle();
+        assert!(
+            bare(&encounter_rows(&mut shell)).contains(&GROUP_LOST.to_owned()),
+            "the tile reads tonight's plan as saved: {:?}",
+            encounter_rows(&mut shell)
+        );
+        shell.update(|root, _, cx| {
+            root.app.sessions.select(played);
+            cx.notify();
+        });
+        shell.settle();
+        shell.click("DM screen");
         // A group's name shows its target where the DM looks: the Sessions page with that
         // group's editor open, as the plan's own link does; while another draft is unsaved,
         // the DM screen stays and this tile's footer says why.
@@ -1872,6 +2132,83 @@ fn lookup_follows_the_grid_and_the_page() {
         "the search across a change of page"
     );
     assert_eq!(lookup_entry(&mut shell).as_deref(), Some(goblin.as_str()));
+    // #1016: a found session note keeps its reading place when Lookup changes host (the tile
+    // on `Table`, the side panel on `Notes`): its scroll is kept by the note, not by the
+    // result's place. A frame where nothing changed builds none of its found lines and compares
+    // none of its words.
+    new_session(&mut shell);
+    let long: String = (1..=80)
+        .map(|at| format!("Line {at}: the ferry waits at the Quillback ford.\n\n"))
+        .collect();
+    load_session(&mut shell, &format!("# Session\n\n{long}"));
+    // The tile reads the found notes again when it comes into view.
+    shell.press("ctrl-2");
+    shell.press("ctrl-1");
+    assert_eq!(lookup_place(&mut shell), Place::Tile);
+    shell.update(|root, _, cx| {
+        root.app.lookup.set_query("quillback");
+        cx.notify();
+    });
+    shell.settle();
+    let written = |shell: &mut Shell| {
+        shell.read(|root| {
+            matches!(
+                root.app.lookup.showing(),
+                crate::lookup::panel_view::Showing::Written(_)
+            )
+        })
+    };
+    assert!(written(&mut shell), "the found note is open in the tile");
+    let scroll = |shell: &mut Shell| {
+        shell.read(|root| {
+            let view = root
+                .pages
+                .lookup
+                .written
+                .as_ref()
+                .expect("the found note's view");
+            (view.scroll.offset().y, view.scroll.max_offset().y)
+        })
+    };
+    let (_, most) = scroll(&mut shell);
+    assert!(
+        most > px(300.0),
+        "the note is long enough to scroll: {most:?}"
+    );
+    shell.update(|root, _, cx| {
+        let view = root
+            .pages
+            .lookup
+            .written
+            .as_ref()
+            .expect("the found note's view");
+        view.scroll.set_offset(gpui::point(px(0.0), px(-240.0)));
+        cx.notify();
+    });
+    shell.settle();
+    shell.capture("screen-lookup-grids__02-found-note-tile__1920x1080");
+    shell.press("ctrl-2");
+    shell.press("ctrl-k");
+    assert_eq!(lookup_place(&mut shell), Place::Panel);
+    assert!(written(&mut shell), "the found note is open in the panel");
+    assert_eq!(
+        scroll(&mut shell).0,
+        px(-240.0),
+        "the found note keeps its reading place in the panel"
+    );
+    shell.capture("screen-lookup-grids__03-found-note-panel__1920x1080");
+    let found = crate::gui::pages::lookup::FOUND_LINES.with(std::cell::Cell::get);
+    let compared = crate::gui::kit::markdown::WORDS_COMPARED.with(std::cell::Cell::get);
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    assert_eq!(
+        (
+            crate::gui::pages::lookup::FOUND_LINES.with(std::cell::Cell::get),
+            crate::gui::kit::markdown::WORDS_COMPARED.with(std::cell::Cell::get),
+        ),
+        (found, compared),
+        "a frame where nothing changed builds no found lines and compares no words"
+    );
 }
 
 /// The Lookup tile at its least span and on a tall span, and a second Lookup tile on one grid,
