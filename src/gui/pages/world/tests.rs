@@ -1361,7 +1361,7 @@ fn world_at_960() {
         "npc",
         "  in: '[[Ashfall Keep]]'\n",
     );
-    entry(
+    let keep = entry(
         &mut shell,
         "Locations/Ashfall Keep.md",
         "Ashfall Keep",
@@ -1369,6 +1369,43 @@ fn world_at_960() {
         "",
     );
     reload(&mut shell, Some(rook));
+    // The list's keys (`kit::Keys`): Down from the search goes into the list, Enter opens the
+    // row; a group's heading is no stop, so Down and Enter open the other note. Shift+F10 opens
+    // the row's menu with Copy link on the keyboard; Enter copies the note's `[[link]]`. A
+    // right-click opens the same menu, and a middle click opens the note in Lookup.
+    let selected = |shell: &mut Shell| shell.read(|root| root.app.world_page.selected());
+    shell.click("Search the world");
+    shell.press("down enter");
+    let first = selected(&mut shell).expect("Enter opened a note");
+    assert!(first == rook || first == keep, "a note, not a heading");
+    shell.press("down enter");
+    let second = selected(&mut shell).expect("a note is open");
+    assert!(
+        second != first && (second == rook || second == keep),
+        "Down skipped the heading to the other note"
+    );
+    shell.press("shift-f10");
+    assert!(shell.bounds("Open in Lookup").is_some(), "the row’s menu is open");
+    shell.press("enter");
+    let link = shell.read(move |root| {
+        let index = root.app.lookup.index().expect("the notes");
+        index.link_to(index.position(second).expect("the note"))
+    });
+    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(clipboard, Some(link), "Copy link had the keyboard");
+    let row = |note: uuid::Uuid| format!("id:world-note-{}", note.as_u128() as u64);
+    shell.right_click(&row(first));
+    assert!(shell.bounds("Open in Lookup").is_some(), "a right-click opens it");
+    shell.press("escape");
+    let at = shell.scroll_into_view(&row(first));
+    shell.button_at(at, gpui::MouseButton::Middle, gpui::Modifiers::default());
+    let beside = shell.read(move |root| {
+        let index = root.app.lookup.index().expect("the notes");
+        let at = index.position(first).expect("the note");
+        matches!(root.app.lookup.showing(), crate::lookup::panel_view::Showing::Entry(shown) if shown == at)
+    });
+    assert!(beside, "a middle click opens the note in Lookup");
+    assert_eq!(selected(&mut shell), Some(second), "and the open note stays");
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__960x640");
     shell.click("Edit Rook Ambry");

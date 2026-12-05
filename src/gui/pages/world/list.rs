@@ -74,6 +74,8 @@ pub(super) struct ListCache {
     key: Option<Key>,
     rows: Rc<Vec<Flat>>,
     state: ListState,
+    /// The list's keys (`kit::KeyList`): its active row, by the row's note or file.
+    keys: kit::KeyList,
 }
 
 impl Default for ListCache {
@@ -82,6 +84,7 @@ impl Default for ListCache {
             key: None,
             rows: Rc::new(Vec::new()),
             state: ListState::new(0, ListAlignment::Top, px(400.0)),
+            keys: kit::KeyList::default(),
         }
     }
 }
@@ -155,6 +158,11 @@ pub(super) fn render(
     let state = cache.state.clone();
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
+    let open = rows.iter().position(|flat| match flat {
+        Flat::Note(note) => root.app.world_page.row_selected(note.id),
+        _ => false,
+    });
+    let keys = keys(rows.len()).start_at(open);
     div()
         .flex()
         .flex_col()
@@ -177,13 +185,15 @@ pub(super) fn render(
                         }));
                     // Escape clears the words first; in an empty field it is the window's
                     // (it closes Lookup).
-                    if search.is_empty() {
+                    let field = if search.is_empty() {
                         field
                     } else {
                         field.on_escape(super::on_key(cx, |root, _, _, _, _| {
                             root.app.world_page.set_search("");
                         }))
-                    }
+                    };
+                    // Down from the search goes into the list (`kit::Keys`).
+                    keys.field(field, cx)
                 }))
                 .when(!search.is_empty(), |line| {
                     line.child(kit::Button::quiet("world-search-clear", "Clear").on_click(
@@ -194,32 +204,120 @@ pub(super) fn render(
                     ))
                 }),
         )
-        .child(div().flex_1().min_h_0().child(kit::measured_column(
-            "world-list",
-            &state,
-            move |at, _, cx| row(&rows[at], at, &entity, cx),
-        )))
+        .child(div().flex_1().min_h_0().child({
+            let row_keys = keys.clone();
+            keys.measured(
+                "world-list",
+                "Notes",
+                root,
+                &state,
+                move |at, _, cx| row(&rows[at], at, (&entity, &row_keys), cx),
+                cx,
+            )
+        }))
         .into_any_element()
 }
 
-/// A press handler on a row: it acts on the root with the open campaign and notes.
+/// The list's rows as the keys see them: a note, a check row, a file that cannot be read and
+/// a repair draft are each a stop, known by its note or file; a heading is not.
+fn row_id(flat: &Flat) -> Option<SharedString> {
+    match flat {
+        Flat::Check(_, title, _) => Some(format!("check:{title}").into()),
+        Flat::Note(note) => Some(note.id.to_string().into()),
+        Flat::Broken { path, .. } => Some(format!("broken:{path}").into()),
+        Flat::Draft(path) => Some(format!("draft:{path}").into()),
+        Flat::Nothing | Flat::Heading { .. } | Flat::BrokenHeading(_) | Flat::DraftHeading(_) => {
+            None
+        }
+    }
+}
+
+/// The list's keys (`kit::Keys`): Up and Down move over the rows (headings are no stop), Enter
+/// opens the row as a press does. A note's row copies its `[[link]]` on Ctrl+C and opens in
+/// Lookup on Ctrl+click or a middle click; its menu (Shift+F10, right-click) lists both.
+fn keys(count: usize) -> kit::Keys<SplatRoot> {
+    let rows = |root: &mut SplatRoot| root.pages.world.list.rows.clone();
+    kit::Keys::new(
+        count,
+        10,
+        |root: &mut SplatRoot| &mut root.pages.world.list.keys,
+        move |root: &mut SplatRoot, at, _, cx| {
+            let Some(flat) = rows(root).get(at).cloned() else {
+                return;
+            };
+            let Some((campaign, _)) = super::world(root) else {
+                return;
+            };
+            let page = &mut root.app.world_page;
+            match flat {
+                Flat::Check(view, ..) => page.press_check_row(view),
+                Flat::Note(note) => page.press_note(note.id),
+                Flat::Broken { path, .. } | Flat::Draft(path) => {
+                    page.press_repair(&campaign, &path);
+                }
+                _ => return,
+            }
+            cx.notify();
+        },
+    )
+    .rows(
+        move |root: &mut SplatRoot, at| rows(root).get(at).and_then(row_id),
+        move |root: &mut SplatRoot, id| {
+            rows(root)
+                .iter()
+                .position(|flat| row_id(flat).as_deref() == Some(id))
+        },
+        move |root: &mut SplatRoot, at| {
+            let Some(Flat::Note(note)) = rows(root).get(at).cloned() else {
+                return Vec::new();
+            };
+            let id = note.id;
+            vec![
+                kit::RowCommand::keyed(
+                    kit::RowKey::CopyLink,
+                    "Copy link",
+                    move |root: &mut SplatRoot, _, cx| {
+                        let Some((_, index)) = super::world(root) else {
+                            return;
+                        };
+                        if let Some(position) = index.position(id) {
+                            let link = index.link_to(position);
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                        }
+                    },
+                ),
+                kit::RowCommand::keyed(
+                    kit::RowKey::Beside,
+                    "Open in Lookup",
+                    move |root: &mut SplatRoot, _, cx| {
+                        root.app.open_in_lookup(id);
+                        cx.notify();
+                    },
+                ),
+            ]
+        },
+    )
+}
+
+/// A press on row `at`: what Enter does to it (`keys`), and the row has the keyboard's place.
 fn press(
     entity: &WeakEntity<SplatRoot>,
-    f: impl Fn(&mut SplatRoot, &crate::persistence::Campaign, &ContentIndex) + 'static,
+    keys: &kit::Keys<SplatRoot>,
+    at: usize,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-    let entity = entity.clone();
-    move |_, _, cx| {
-        let _ = entity.update(cx, |root, cx| {
-            if let Some((campaign, index)) = super::world(root) {
-                f(root, &campaign, &index);
-                cx.notify();
-            }
-        });
+    let (entity, keys) = (entity.clone(), keys.clone());
+    move |_, window, cx| {
+        let _ = entity.update(cx, |root, cx| keys.act(root, at, window, cx));
     }
 }
 
 /// One row, laid out when it is in view.
-fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> AnyElement {
+fn row(
+    flat: &Flat,
+    at: usize,
+    (entity, keys): (&WeakEntity<SplatRoot>, &kit::Keys<SplatRoot>),
+    cx: &mut App,
+) -> AnyElement {
     let c = theme::colors();
     let page = entity
         .upgrade()
@@ -232,10 +330,9 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
             let view = *view;
             let open = page == Some(view);
             kit::two_line_row(("world-check", at), *title, detail.clone(), open)
+                .listed()
                 .height(px(40.0))
-                .on_click(press(entity, move |root, _, _| {
-                    root.app.world_page.press_check_row(view);
-                }))
+                .on_click(press(entity, keys, at))
                 .into_any_element()
         }
         Flat::Heading {
@@ -281,7 +378,7 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
             let selected = entity
                 .upgrade()
                 .is_some_and(|root| root.read(cx).app.world_page.row_selected(note.id));
-            note_row(note, selected, entity).into_any_element()
+            note_row(note, selected, press(entity, keys, at)).into_any_element()
         }
         Flat::BrokenHeading(count) => kit::heading(
             kit::Heading::Group {
@@ -295,7 +392,7 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
             let open = entity
                 .upgrade()
                 .is_some_and(|root| root.read(cx).app.world_page.repair_open(path));
-            broken_row(at, path, cause, hover, open, entity)
+            broken_row(at, path, cause, hover, open, press(entity, keys, at))
         }
         Flat::DraftHeading(count) => kit::heading(
             kit::Heading::Group {
@@ -306,12 +403,10 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
         )
         .into_any_element(),
         Flat::Draft(path) => {
-            let path = path.clone();
             kit::two_line_row(("world-draft", at), path.clone(), "Unsaved repair", false)
+                .listed()
                 .height(px(40.0))
-                .on_click(press(entity, move |root, campaign, _| {
-                    root.app.world_page.press_repair(campaign, &path);
-                }))
+                .on_click(press(entity, keys, at))
                 .into_any_element()
         }
     }
@@ -322,7 +417,7 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
 fn note_row(
     note: &ListRowData,
     selected: bool,
-    entity: &WeakEntity<SplatRoot>,
+    press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let c = theme::colors();
     let id = note.id;
@@ -342,10 +437,9 @@ fn note_row(
     )
     .truncate();
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
+        .listed()
         .selected(selected)
-        .on_click(press(entity, move |root, _, _| {
-            root.app.world_page.press_note(id);
-        }));
+        .on_click(press);
     let row = if note.detail.is_empty() {
         row.height(theme::Density::Read.row()).child(title)
     } else {
@@ -393,10 +487,9 @@ fn broken_row(
     cause: &str,
     hover: &str,
     open: bool,
-    entity: &WeakEntity<SplatRoot>,
+    press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let c = theme::colors();
-    let owned = path.to_owned();
     div()
         .id(("world-broken-place", at))
         .tooltip(kit::tooltip::tip(SharedString::from(hover.to_owned())))
@@ -404,10 +497,9 @@ fn broken_row(
             kit::Row::new(("world-broken", at), format!("{path} · {cause}"))
                 .height(px(40.0))
                 .grows()
+                .listed()
                 .selected(open)
-                .on_click(press(entity, move |root, campaign, _| {
-                    root.app.world_page.press_repair(campaign, &owned);
-                }))
+                .on_click(press)
                 .child(
                     div()
                         .flex()

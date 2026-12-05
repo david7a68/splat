@@ -32,6 +32,8 @@ pub struct KeyList {
     menu: Option<SharedString>,
     /// The list's element id, as it last drew: its rows' menus are named from it.
     id: Option<ElementId>,
+    /// A list of rows of their own heights (`Keys::measured`): its state, which a move scrolls.
+    measured: Option<gpui::ListState>,
 }
 
 /// What a key did to the list.
@@ -105,8 +107,12 @@ impl KeyList {
     /// Open a list on this row and bring it into view.
     pub fn select(&mut self, row: usize) {
         self.active = Some(row);
-        self.scroll
-            .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+        match &self.measured {
+            Some(state) => state.scroll_to_reveal_item(row),
+            None => self
+                .scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Nearest),
+        }
     }
 
     /// A dialog can choose this list as its first focus.
@@ -451,6 +457,32 @@ impl<V: 'static> Keys<V> {
         }
     }
 
+    /// The nearest row from `row` that is an object, going `down` first, then the other way: a
+    /// group's heading is no stop for the keyboard. Costs the headings it passes.
+    fn object_row(&self, view: &mut V, row: usize, down: bool) -> usize {
+        let Some(rows) = self.rows.clone() else {
+            return row;
+        };
+        let is_object = |view: &mut V, at: usize| (rows.id)(view, at).is_some();
+        if is_object(view, row) {
+            return row;
+        }
+        let ahead: Box<dyn Iterator<Item = usize>> = if down {
+            Box::new(row + 1..self.count)
+        } else {
+            Box::new((0..row).rev())
+        };
+        let behind: Box<dyn Iterator<Item = usize>> = if down {
+            Box::new((0..row).rev())
+        } else {
+            Box::new(row + 1..self.count)
+        };
+        ahead
+            .chain(behind)
+            .find(|&at| is_object(view, at))
+            .unwrap_or(row)
+    }
+
     /// Do `key` to row `row` (the active row when `None`); true when the list took it.
     fn command(
         &self,
@@ -572,7 +604,9 @@ impl<V: 'static> Keys<V> {
                 match list.key(keystroke, keys.count, keys.page, from_field) {
                     None => return,
                     Some(ListKey::Moved) => {
+                        let down = !matches!(keystroke.key.as_str(), "up" | "pageup" | "home");
                         if let Some(row) = (keys.owner)(view).active {
+                            let row = keys.object_row(view, row, down);
                             keys.choose(view, row);
                         }
                     }
@@ -712,6 +746,65 @@ impl<V: 'static> Keys<V> {
         let rows = self.framed(&id, view, rows, cx);
         let handler = self.handler(false, cx);
         (self.owner)(view).fill(id, name, self.count, rows, handler)
+    }
+
+    /// `fill`, for rows of their own heights (World's headings and notes): `state` is the
+    /// page's `ListState`, spliced when the rows change; `row` makes one row as it comes into
+    /// view. A row whose object is `None` (a heading) is no stop for the keys.
+    pub fn measured(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        view: &mut V,
+        state: &gpui::ListState,
+        row: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
+        let id = id.into();
+        let name = name.into();
+        let list = (self.owner)(view);
+        list.measured = Some(state.clone());
+        list.id = Some(id.clone());
+        self.follow(view);
+        let rows = self.framed(
+            &id,
+            view,
+            move |range: Range<usize>, window: &mut Window, cx: &mut App| {
+                range.map(|at| row(at, window, cx)).collect::<Vec<_>>()
+            },
+            cx,
+        );
+        let handler = self.handler(false, cx);
+        let list = (self.owner)(view);
+        let c = colors();
+        let element = div()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(id.clone()),
+                "keys".into(),
+            ))
+            .focusable()
+            .tab_stop(true)
+            .when_some(list.focus.as_ref(), |element, focus| element.track_focus(focus))
+            .role(gpui::Role::ListBox)
+            .aria_label(name.clone())
+            .rounded(RADIUS_CONTROL)
+            .border(FOCUS_WIDTH)
+            .border_color(gpui::transparent_black())
+            .when(list.active(self.count).is_none(), |element| {
+                element.focus_visible(|style| style.border_color(c.focus))
+            })
+            .capture_key_down(handler)
+            .size_full()
+            .child(super::virtual_list::measured_column(
+                id,
+                state,
+                move |at, window, cx| {
+                    rows(at..at + 1, window, cx)
+                        .pop()
+                        .unwrap_or_else(|| div().into_any_element())
+                },
+            ));
+        super::target(element, name).into_any_element()
     }
 }
 
