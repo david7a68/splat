@@ -81,7 +81,7 @@ impl NoteFile for WorldFile {
     /// splits by its own name.
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
         let name = splat::content::Entry::parse("note.md", text)
-            .map_or_else(|_| self.name.clone(), |entry| entry.name);
+            .map_or_else(|_| self.name.clone(), |entry| entry.name.clone());
         super::edit::split_text(text, &name)
     }
 

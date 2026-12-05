@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 import yaml
 from convert_srd import load_note
-from convert_srd_definitions import (SOURCE, OUTPUT, CONTRACTS, spell_fields,
+from convert_srd_definitions import (SOURCE, SOURCE_PDF, OUTPUT, CONTRACTS, spell_fields,
                                     creature_fields, equipment_tables, progression_tables)
 
 
@@ -17,7 +17,7 @@ class DefinitionTests(unittest.TestCase):
         from convert_srd_definitions import section_sources
         with tempfile.TemporaryDirectory() as scratch:
             xml = Path(scratch)/'source.xml'
-            subprocess.run(['pdftohtml','-xml','-hidden','-i',str(SOURCE/'source.pdf'),str(xml)],
+            subprocess.run(['pdftohtml','-xml','-hidden','-i',str(SOURCE_PDF),str(xml)],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             sources = {s['slug']: s for s in section_sources(positioned_lines(xml.read_text()))}
         ammunition = sources['ammunition_varies']
