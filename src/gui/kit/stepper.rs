@@ -8,7 +8,9 @@
 //! range stays as typed, and never jumps back to the old number between keys. Each whole number
 //! typed is the value at once, or with `.on_enter_or_leave()` only on Enter or when the well loses
 //! the keyboard (one command for a running fight). Escape, − and + drop the typed words; so does
-//! leaving the well. Up and Down in the well do what + and − do, and nothing at a limit.
+//! leaving the well. Up and Down in the well do what + and − do, and nothing at a limit. So does
+//! the wheel over the stepper while its well has the keyboard, a notch or a touchpad's control
+//! height a step; without the keyboard the wheel scrolls the page (`wheel_steps`).
 //!
 //! ```ignore
 //! kit::Stepper::new(("hp", id), "Current HP", hp, 0..=max)
@@ -20,7 +22,7 @@ use crate::gui::icons;
 use crate::gui::theme::{Density, Type, XS};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, Window, div, px,
+    ScrollDelta, SharedString, Styled, Window, div, px,
 };
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -191,6 +193,29 @@ impl Shown {
     }
 }
 
+/// The stepper's wheel: whether its well has the keyboard, and the part of a touchpad's move
+/// that has not made a step yet.
+#[derive(Default)]
+struct Wheel {
+    focused: bool,
+    rest: Pixels,
+}
+
+/// The steps a wheel or touchpad move gives (up is more), with the touchpad's rest for the next
+/// move: one step a notch, and one a control height of a touchpad's move.
+fn wheel_steps(delta: ScrollDelta, rest: Pixels) -> (i64, Pixels) {
+    match delta {
+        ScrollDelta::Lines(lines) if lines.y != 0.0 => (lines.y.signum() as i64, px(0.0)),
+        ScrollDelta::Lines(_) => (0, rest),
+        ScrollDelta::Pixels(moved) => {
+            let height = Density::Read.control();
+            let total = rest + moved.y;
+            let steps = (total / height).trunc();
+            (steps as i64, total - height * steps)
+        }
+    }
+}
+
 impl RenderOnce for Stepper {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let value = self.value;
@@ -266,9 +291,35 @@ impl RenderOnce for Stepper {
             }
         };
         let (up, down) = (key_step(more), key_step(less));
+        // The wheel steps it only while the well has the keyboard (the well's focus and blur keep
+        // `focused`); else it goes on to the scroll the stepper stands in.
+        let wheel = window.use_keyed_state(child("wheel"), cx, |_, _| Wheel::default());
+        let on_wheel = {
+            let (wheel, typed, on_change) = (wheel.clone(), typed.clone(), self.on_change.clone());
+            let (disabled, step) = (self.disabled, self.step);
+            move |event: &gpui::ScrollEvent, window: &mut Window, cx: &mut App| {
+                if disabled || !wheel.read(cx).focused {
+                    return;
+                }
+                cx.stop_propagation();
+                let rest = wheel.read(cx).rest;
+                let (steps, rest) = wheel_steps(event.delta, rest);
+                wheel.update(cx, |wheel, _| wheel.rest = rest);
+                let by = if steps > 0 { step } else { -step };
+                let to = (0..steps.abs()).fold(value, |at, _| shown.step(at, by).clamp(low, high));
+                if to != value {
+                    typed.update(cx, |typed, _| *typed = None);
+                    if let Some(on_change) = &on_change {
+                        on_change(&to, window, cx);
+                    }
+                    window.refresh();
+                }
+            }
+        };
         div()
             .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| up(window, cx))
             .capture_action(move |_: &gpui_component::input::MoveDown, window, cx| down(window, cx))
+            .on_scroll(on_wheel)
             .flex()
             .flex_row()
             .flex_none()
@@ -302,7 +353,16 @@ impl RenderOnce for Stepper {
                         let settle = settle.clone();
                         move |window, cx| settle(window, cx)
                     })
-                    .on_blur(move |window, cx| settle(window, cx))
+                    .on_focused({
+                        let wheel = wheel.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            wheel.update(cx, |wheel, _| wheel.focused = true)
+                        }
+                    })
+                    .on_blur(move |window: &mut Window, cx: &mut App| {
+                        wheel.update(cx, |wheel, _| *wheel = Wheel::default());
+                        settle(window, cx)
+                    })
                     .on_escape({
                         let typed = typed.clone();
                         move |window, cx| {
@@ -342,5 +402,22 @@ mod tests {
         assert_eq!(Shown::Signed.words(0), "+0");
         assert_eq!(Shown::Signed.step(1, -1), 0);
         assert_eq!(Shown::Plain.step(72, 4), 76);
+    }
+
+    /// A notch is a step whatever lines it reports; a touchpad's move steps once a control
+    /// height and keeps the rest for the next move.
+    #[test]
+    fn wheel_steps_by_notch_and_by_control_height() {
+        let lines = |y| ScrollDelta::Lines(gpui::point(0.0, y));
+        let moved = |y| ScrollDelta::Pixels(gpui::point(px(0.0), px(y)));
+        let height = f32::from(Density::Read.control());
+        assert_eq!(wheel_steps(lines(3.0), px(5.0)), (1, px(0.0)));
+        assert_eq!(wheel_steps(lines(-1.0), px(0.0)), (-1, px(0.0)));
+        assert_eq!(
+            wheel_steps(moved(height - 1.0), px(0.0)),
+            (0, px(height - 1.0))
+        );
+        assert_eq!(wheel_steps(moved(2.0), px(height - 1.0)), (1, px(1.0)));
+        assert_eq!(wheel_steps(moved(-2.0 * height), px(0.0)), (-2, px(0.0)));
     }
 }

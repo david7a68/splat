@@ -334,6 +334,29 @@ fn party_sync_editor_edits() {
         5,
         "Down in the well stepped it down"
     );
+    // The wheel steps it while the well has the keyboard, and not once the keyboard left.
+    let well = shell.bounds("Temporary HP").expect("the well").center();
+    let notch = |y| gpui::ScrollDelta::Lines(gpui::point(0.0, y));
+    shell.scroll(well, notch(1.0), gpui::Modifiers::default());
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        6,
+        "the wheel up stepped it up"
+    );
+    shell.scroll(well, notch(-1.0), gpui::Modifiers::default());
+    shell.scroll(well, notch(-1.0), gpui::Modifiers::default());
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        4,
+        "the wheel down stepped it down"
+    );
+    shell.press("tab");
+    shell.scroll(well, notch(1.0), gpui::Modifiers::default());
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        4,
+        "without the keyboard the wheel leaves the number"
+    );
     shell.click("Has inspiration");
     assert_eq!(values(&mut shell, "inspiration", "inspiration"), false);
     shell.click("Sheet conditions");
