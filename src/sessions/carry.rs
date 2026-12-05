@@ -2287,15 +2287,21 @@ mod tests {
         for kind in [Kind::Day, Kind::Travel, Kind::LongRest] {
             book.add(kind, Some(tonight.id));
         }
+        // A fight played with no session, which a sync later moves into tonight.
+        let elsewhere = book.add(Kind::Encounter, None);
+        book.event_mut(&elsewhere).unwrap().run = Some(Uuid::new_v4());
         let (view, _) = carry_frame(&mut prepared, &book, &fights);
         assert!(
             view.unwrap().carry.is_some(),
             "a planned Travel or rest keeps Carry over"
         );
-        // A sync moves the last session's played fight into tonight: as many events as before.
-        // The press, from a line one frame old, writes nothing; the next frame offers none.
+        // A sync moves that played fight into tonight: as many events as before, and the last
+        // session's words as they were. The press, from a line one frame old, writes nothing;
+        // the next frame offers none.
         let count = book.events().len();
-        book.events_mut()[0].set_own_session(Some(tonight.id));
+        book.event_mut(&elsewhere)
+            .unwrap()
+            .set_own_session(Some(tonight.id));
         book.touch();
         assert_eq!(book.events().len(), count, "no event was added");
         let before_move = read();
