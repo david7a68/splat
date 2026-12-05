@@ -137,10 +137,12 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         .iter()
         .position(|id| *id == active)
         .filter(|_| active.is_some());
-    let mut dropdown = kit::Dropdown::new(
+    // Each choice is its campaign's id: two campaigns of one name stay two.
+    let keys = ids.iter().map(|id| format!("{id:?}"));
+    let mut dropdown = kit::Dropdown::keyed(
         "active-campaign",
         format!("Active campaign: {label}"),
-        options,
+        keys.zip(options),
         chosen,
     )
     .placeholder(label)

@@ -788,10 +788,14 @@ pub(crate) fn link_dropdown(
         .collect();
     // A campaign already linked elsewhere is a blocked choice with its reason on its row, as
     // `Dropdown::blocked` draws it.
-    let mut dropdown = Dropdown::new(
+    let keys = ids
+        .iter()
+        .map(|(id, _)| format!("{id:?}"))
+        .collect::<Vec<_>>();
+    let mut dropdown = Dropdown::keyed(
         id("ddb_link", campaign.id),
         "D&D Beyond campaign link",
-        names,
+        keys.into_iter().zip(names),
         chosen,
     );
     for (at, lock) in locks {

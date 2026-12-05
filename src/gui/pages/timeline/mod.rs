@@ -639,10 +639,10 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
         .and_then(|id| ids.iter().position(|known| *known == id))
         .map_or(0, |at| at + 1);
     let session_ids = ids.clone();
-    let session = kit::Dropdown::new(
+    let session = kit::Dropdown::keyed(
         "timeline-session-filter",
         "Show one session",
-        shown,
+        session_keys(&ids).zip(shown),
         Some(session_at),
     )
     .width(px(150.0))
@@ -669,10 +669,10 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
         .gap(S)
         .child(kit::text(Type::Small, c.muted, "Adds to"))
         .child(
-            kit::Dropdown::new(
+            kit::Dropdown::keyed(
                 "timeline-new-events-session",
                 "Session for new events",
-                new_shown,
+                session_keys(&new_ids).zip(new_shown),
                 Some(new_at),
             )
             .width(READER_MEASURE / 4.0)
@@ -717,4 +717,10 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
 
 fn tabs_box(tabs: AnyElement) -> impl IntoElement {
     div().flex_none().mr(M).child(tabs)
+}
+
+/// Each choice of a session drop-down by its value: `none`, then each session's id, so two
+/// sessions of one label stay two choices.
+pub(super) fn session_keys(ids: &[uuid::Uuid]) -> impl Iterator<Item = String> + '_ {
+    std::iter::once("none".to_owned()).chain(ids.iter().map(uuid::Uuid::to_string))
 }

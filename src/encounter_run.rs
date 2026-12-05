@@ -2987,6 +2987,13 @@ impl Run {
             steps: self.dm_steps,
         }
     }
+    /// Whether the newest Undo step is a Next turn, by the words the step was named with
+    /// (`describe_named`): the run strip offers its Undo only then.
+    pub fn newest_is_next_turn(&self) -> bool {
+        !self.history.is_empty()
+            && self.history_labels.last() == Some(&self.describe_named(&Command::Next).0)
+    }
+
     /// The strip's Next turn, usable from any page.
     pub fn next_turn(&mut self) {
         if let Err(error) = self.apply(Command::Next) {
