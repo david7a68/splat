@@ -1776,12 +1776,15 @@ mod tests {
         std::fs::write(&copy, &saved).unwrap();
         party.edit(Field::Level, "4");
         party.save();
-        let draft = party.form.as_ref().unwrap();
+        let draft = party.form.as_ref();
         assert_eq!(
-            (draft.error.as_deref(), draft.form.level.as_str()),
+            (
+                draft.and_then(|d| d.error.as_deref()),
+                draft.map(|d| d.form.level.as_str())
+            ),
             (
                 Some("Two notes hold Ana. Keep one and delete the other, then save."),
-                "4"
+                Some("4")
             ),
             "a disputed character is not written"
         );
