@@ -55,7 +55,8 @@ pub struct ListRow {
     pub title: String,
     /// The note's file name, when another row has the same title and date.
     pub file: Option<String>,
-    /// The second line: the date or a recording state, then `Playing` for the current session.
+    /// The second line: the date, a recording state after it, then `Playing` for the current
+    /// session.
     pub detail: String,
     /// The state's icon, word and colour (a live recording, a processed result), if any.
     pub state: Option<super::RecordingStatus>,
@@ -338,11 +339,7 @@ impl Sessions {
                             .to_string_lossy()
                             .into_owned()
                     }),
-                    detail: if state.is_some() {
-                        String::new()
-                    } else {
-                        note.date.clone()
-                    },
+                    detail: note.date.clone(),
                     state,
                     playing: current == Some(note.id),
                     selected: self.selected == Some(note.id),
@@ -1246,14 +1243,24 @@ impl Sessions {
 pub enum ReadPart {
     /// Markdown to read.
     Words(String),
-    /// An embedded heading of another session's note, under `From <session>`.
+    /// An embedded note, or a note's heading, under `From <note>`.
     Embed {
-        from: Uuid,
+        from: EmbedFrom,
         label: String,
         words: String,
     },
     /// An embed whose source is gone: what Read says in its place.
     Gone(String),
+}
+
+/// Where an embed's `From` link goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmbedFrom {
+    /// A session's note: the session opens.
+    Session(Uuid),
+    /// Another note, by its id: it opens as a note link to that id does, the note the embed
+    /// showed even when another note takes its name later.
+    Note(Uuid),
 }
 
 /// The note's Read view.
@@ -1558,6 +1565,11 @@ impl Sessions {
 
     /// Whether the note's editor should ask for the keyboard now (the Notes panel opened, words
     /// typed elsewhere wait), without taking the request.
+    /// A session was just made: the plan's first Add action takes the keyboard, once.
+    pub fn gv_take_plan_focus(&mut self) -> bool {
+        std::mem::take(&mut self.focus_plan)
+    }
+
     pub fn gv_wants_focus(&self) -> bool {
         self.focus_notes || self.refocus_note
     }
@@ -1610,6 +1622,11 @@ impl Sessions {
     pub fn gv_write(&mut self) {
         self.write_in_note();
         self.focus_notes = true;
+    }
+
+    /// An embed's `From` link to a note: that note opens in Lookup, by its id.
+    pub fn gv_open_entry(&mut self, id: Uuid) {
+        self.wants_lookup_id = Some(id);
     }
 
     /// A link pressed in the note: an event opens in the Timeline, a name in Lookup.
@@ -1687,7 +1704,7 @@ impl Sessions {
     }
 
     pub fn gv_panel_press(&mut self, press: FooterPress) {
-        self.panel_press(press.id);
+        self.panel_press(press);
     }
 }
 
@@ -2007,6 +2024,8 @@ pub struct PlanView {
     pub menus: std::sync::Arc<super::plan::AddNames>,
     /// The Scene field is open, with its words.
     pub scene_field: Option<String>,
+    /// The Scene field takes the keyboard in this frame.
+    pub scene_focus: bool,
     /// The first primary action is free (no run open, no recording step).
     pub primary_free: bool,
     pub open_run: bool,
@@ -2236,6 +2255,7 @@ impl Sessions {
                 std::sync::Arc::new(super::plan::AddNames::new(plan))
             })),
             scene_field: self.scenes.field.as_ref().map(|field| field.words.clone()),
+            scene_focus: std::mem::take(&mut self.scenes.focus_now),
             primary_free: plan.open_run.is_none() && !self.confirm_record,
             open_run: plan.open_run.is_some(),
             fold: fold_line.then_some((projection.scene_count, folded)),
@@ -2735,13 +2755,9 @@ impl Sessions {
                 };
                 // The row after the new one comes into view.
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
-                self.record_plan_add(&id, book, ctx);
+                self.record_plan_add(&id, book);
             }
-            PlanAct::OpenScene => {
-                let mut field = crate::design::AddField::default();
-                field.focus = true;
-                self.scenes.field = Some(field);
-            }
+            PlanAct::OpenScene => self.scenes.open_field(),
             PlanAct::SceneWords(words) => {
                 if let Some(field) = &mut self.scenes.field {
                     field.words = words;
@@ -2771,8 +2787,8 @@ impl Sessions {
             }
             PlanAct::RemoveEvent(id) => self.remove_plan_event(&id, book),
             PlanAct::AddToNotes(link) => {
-                if session.is_some() && self.add_to_note(&link) {
-                    self.end_plan_add();
+                if session.is_some() {
+                    self.add_to_note(&link);
                 }
             }
             PlanAct::StartFight(path) => self.wants_fight = Some(path),
@@ -2857,7 +2873,6 @@ impl Sessions {
             }
             PlanAct::RestRuling(id, restores) => {
                 crate::timeline::page::RestRulingAction::Set(restores).apply(book, &id);
-                self.end_plan_add();
             }
             PlanAct::Travel(id, act) => {
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
@@ -3285,7 +3300,7 @@ impl Sessions {
                         act: RecordingAct::Process,
                     });
                     if let Some(reason) = reason.as_ref().filter(|_| !live && self.job.is_none()) {
-                        let speech = crate::processing::host(&settings.config.speech_url);
+                        let speech = crate::processing::host(&settings.in_use().speech_url);
                         let key = reason.starts_with("Save an API key for this speech service");
                         let named = if key {
                             format!(
@@ -3304,13 +3319,20 @@ impl Sessions {
                 }
                 let destination = (destination_at == Some(index))
                     .then(|| super::recording_destination(settings, recording));
-                let confirm_again = (self
+                let confirm_again = self
                     .confirm_again
                     .as_ref()
-                    .is_some_and(|replace| replace.recording() == recording.path))
-                    .then(|| {
+                    .filter(|replace| replace.recording() == recording.path)
+                    .map(|replace| {
+                        // Where a review or warning goes that the new result has no place
+                        // for: the words come from the same `Bin` the job uses.
+                        let gone = if replace.to_trash() {
+                            "A review or warning that the new result does not have goes to the Trash."
+                        } else {
+                            "This disk has no Trash, so a review or warning that the new result does not have is deleted for good. You cannot undo this."
+                        };
                         format!(
-                            "This sends the raw transcript, this session’s name, notes and events to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. Events you added stay on the timeline.",
+                            "This sends the raw transcript, this session’s name, notes and events to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. {gone} Events you added stay on the timeline.",
                             super::processing_llm(settings)
                         )
                     });
@@ -3595,6 +3617,14 @@ impl Sessions {
             .map(|shown| crate::sessions::recording_title(&shown.path))
     }
 
+    /// Whether the delete dialog's recording goes to the system Trash (else its disk has no
+    /// Trash, and the delete is for good).
+    pub fn gv_delete_to_trash(&self) -> bool {
+        self.confirm_delete
+            .as_ref()
+            .is_some_and(|shown| shown.bin.is_trash())
+    }
+
     /// `Keep the recording`.
     pub fn gv_keep_recording(&mut self) {
         self.confirm_delete = None;
@@ -3613,15 +3643,9 @@ impl Sessions {
             self.job_done = false;
             self.job_warned = false;
         }
-        let (tone, words) = match crate::sessions::delete_recording(&shown) {
-            Ok(deleted) if deleted.kept.is_empty() => {
-                (crate::design::Tone::Success, deleted.words())
-            }
-            // A file that changed since the ask keeps its words, and the DM reads its name.
-            Ok(deleted) => (crate::design::Tone::Warning, deleted.words()),
-            Err(error) => (crate::design::Tone::Error, error),
-        };
-        self.say(tone, words, None);
+        // The words name what became of each file: what went, what stayed and why.
+        let deleted = crate::sessions::delete_recording(&shown);
+        self.say(deleted.tone(), deleted.words(), None);
         self.refresh_recordings();
     }
 }
@@ -3807,7 +3831,11 @@ impl Sessions {
         let campaign = self.campaign.as_ref().ok_or("Open a campaign first.")?;
         crate::world::create_generated(campaign, generated)?;
         self.wants_content_refresh = true;
-        Ok(crate::world::new_entry_link(index, &generated.name, "npc"))
+        Ok(crate::world::new_entry_link(
+            index,
+            &generated.name,
+            &crate::world::WorldType::NPC,
+        ))
     }
 }
 

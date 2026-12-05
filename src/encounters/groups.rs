@@ -29,7 +29,8 @@ pub use view::{GroupFields, MemberRow};
 
 const FOLDER: &str = "Encounter Groups";
 const DEFAULT_SIDE: &str = "enemies";
-const ANY_ENCOUNTER: &str = "Any encounter";
+/// Belongs to's words for no encounter: a run of any encounter offers the group.
+pub const ANY_ENCOUNTER: &str = "Any encounter";
 const MISSING_ENCOUNTER: &str = "Deleted encounter";
 /// G122: the one message for a group whose encounter is gone, under Belongs to: the cause and
 /// the repair together. Save's check refuses with the same words, in place, so the footer does
@@ -483,7 +484,8 @@ impl GroupDraft {
         draft
     }
     pub(super) fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let text = fs::read_to_string(note_path(root, path)?).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(note_path(root, path)?)
+            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let mut entry = Entry::parse(path, &text)?;
         let (entries, _) = splat::content::read_directory(root)?;
         splat::content::list_formats::resolve(&mut entry, &entries, "");
@@ -688,7 +690,9 @@ impl GroupDraft {
             return Ok(());
         };
         let path = note_path(&campaign.path, &self.path)?;
-        if fs::read_to_string(&path).map_err(|e| e.to_string())? != *baseline {
+        if fs::read_to_string(&path).map_err(splat_content::file_fault::on_read(&path))?
+            != *baseline
+        {
             return Err(format!(
                 "{} changed on disk. Reload before deleting it.",
                 self.name
@@ -955,8 +959,8 @@ impl GroupDraft {
     }
     pub(super) fn write(&mut self, campaign: &Campaign, text: &str) -> Result<(), String> {
         let path = note_path(&campaign.path, &self.path)?;
-        fs::create_dir_all(path.parent().ok_or("Missing group folder")?)
-            .map_err(|e| e.to_string())?;
+        let folder = path.parent().ok_or("Missing group folder")?;
+        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         #[allow(
             clippy::disallowed_methods,
             reason = "an encounter or group note, not a world note"
@@ -1006,8 +1010,8 @@ pub(super) fn shown_name(block: &Mapping, name: String) -> String {
 
 /// A group's own reason when it has no member fault to show.
 const NONE_CAN_JOIN: &str = "No members can join.";
-/// Why a member with a D&D Beyond sheet cannot join from a group.
-const LINKED_CAUSE: &str = "it has a D&D Beyond sheet, so it joins from the roster";
+/// Why a party member or a D&D Beyond sheet cannot join from a group.
+const LINKED_CAUSE: &str = "it is a character, so it joins from the roster";
 /// Why a member with no maximum HP cannot join. Its Edit button sets one.
 pub const NO_MAX_HP_CAUSE: &str = "it has no maximum HP. Set it with this member’s Edit button";
 
@@ -1402,6 +1406,8 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
 /// never against a read made at the click.
 pub(super) struct Shown {
     path: String,
+    /// The note's id: a removal's result belongs to the note, its id and its path.
+    id: Uuid,
     kind: &'static str,
     name: String,
     print: splat_campaign::file_batch::Print,
@@ -1417,6 +1423,7 @@ impl Shown {
         {
             return Some(Self {
                 path: path.to_owned(),
+                id: template.id,
                 kind: "encounter",
                 name: template.name.clone(),
                 print: template.seen?,
@@ -1426,6 +1433,7 @@ impl Shown {
         let text = snapshot.catalogue.text_of(group.id)?;
         Some(Self {
             path: path.to_owned(),
+            id: group.id,
             kind: "encounter_group",
             name: group.name.clone(),
             print: splat_campaign::file_batch::Print::of(text.as_bytes()),
@@ -1433,10 +1441,17 @@ impl Shown {
     }
 }
 
-/// A removed note stays in memory until the DM leaves this campaign or removes another. A saved
-/// group and an encounter are removed alike.
+/// A removed note stays in memory until its Undo, a reload of the campaign, or until its id or
+/// its path is in the campaign again (`Encounters::end_reused_removals`). A saved group and an
+/// encounter are removed alike.
 pub(super) struct RemovedNote {
     path: std::path::PathBuf,
+    /// The note's id and its path in the campaign, as the list showed them: what owns the
+    /// result, and what ends it when it is used again.
+    pub(super) id: Uuid,
+    pub(super) shown_path: String,
+    /// A group (`encounter_group`) or an encounter, for its result's words.
+    group: bool,
     /// The exact bytes removed, for Undo.
     bytes: Vec<u8>,
     pub(super) name: String,
@@ -1469,10 +1484,21 @@ impl RemovedNote {
         };
         Ok(Self {
             path,
+            id: shown.id,
+            shown_path: shown.path.clone(),
+            group: kind == "encounter_group",
             bytes,
             name: shown.name.clone(),
             unsynced,
         })
+    }
+    /// `group` or `encounter`, as the result and its Undo name it.
+    pub(super) fn noun(&self) -> &'static str {
+        if self.group { "group" } else { "encounter" }
+    }
+    /// Whether a file has the note's path now.
+    pub(super) fn path_taken(&self) -> bool {
+        self.path.exists()
     }
     /// Write the note back, only where no file has its path now.
     pub(super) fn restore(&self) -> Result<(), String> {
@@ -1549,7 +1575,7 @@ pub(super) fn shown_detail(
 ) -> String {
     shown_changes(block, entry, side).map_or_else(
         || creature.detail.clone(),
-        |resolved| super::creature_detail(entry, creature.party, Some(&resolved)),
+        |resolved| super::creature_detail(entry, creature.member.as_ref(), Some(&resolved)),
     )
 }
 
@@ -2286,6 +2312,7 @@ mod tests {
             root: active.path.clone(),
             draft: draft.results_key.id(),
             kind: DraftResult::Replacement,
+            slot: None,
         };
         page.record_editor_results();
         assert!(
@@ -3480,10 +3507,14 @@ mod tests {
     }
 
     fn encounter(root: &std::path::Path, name: &str) -> Uuid {
+        encounter_at(root, &format!("{name}.md"), name)
+    }
+
+    fn encounter_at(root: &std::path::Path, path: &str, name: &str) -> Uuid {
         let id = Uuid::new_v4();
         splat_content_ui::test_support::write_note_fixture(
             root,
-            &format!("{name}.md"),
+            path,
             None,
             &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"), "").expect("schema-2 fixture"),
         )
@@ -3522,6 +3553,86 @@ mod tests {
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         assert_eq!(snapshot.groups[0].encounter, None);
         assert_eq!(snapshot.groups[0].encounter_name, None);
+
+        use view::{BelongsDetail, GroupAt};
+        // Review 1115 (4): Belongs to's rows tell apart two encounters of one name in two
+        // folders by their paths, and the open encounter's draft renamed to another's name.
+        let north = encounter_at(dir.path(), "North/Ambush.md", "Ambush");
+        let south = encounter_at(dir.path(), "South/Ambush.md", "Ambush");
+        let mut encounters = Encounters {
+            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
+            ..Encounters::default()
+        };
+        let rows = |encounters: &Encounters, at: GroupAt| {
+            let matches = encounters.belongs_find(at, "ambush");
+            encounters.belongs_rows(at, &matches, 0..matches.len())
+        };
+        // Two of one name come in load order, so the checks sort them; `position` must
+        // name the place each one was drawn at.
+        let sorted = |found: &[view::BelongsRow]| {
+            let mut pairs = found
+                .iter()
+                .map(|row| (row.detail.clone(), row.id))
+                .collect::<Vec<_>>();
+            pairs.sort_by_key(|(detail, _)| format!("{detail:?}"));
+            pairs
+        };
+        let place =
+            |found: &[view::BelongsRow], id: Uuid| found.iter().position(|row| row.id == id);
+        let found = rows(&encounters, GroupAt::Open);
+        let file = |path: &str| Some(BelongsDetail::File(path.to_owned()));
+        assert_eq!(
+            sorted(&found),
+            [
+                (file("North/Ambush.md"), north),
+                (file("South/Ambush.md"), south)
+            ],
+            "two of one name show their folders"
+        );
+        let matches = encounters.belongs_find(GroupAt::Open, "ambush");
+        for id in [north, south] {
+            assert_eq!(
+                encounters.belongs_position(GroupAt::Open, &matches, id),
+                place(&found, id)
+            );
+        }
+        // The Arena encounter is open, renamed Ambush: its draft is a row of its own, which
+        // says its saved file, and the other two keep theirs.
+        let mut open = super::super::Draft::open(dir.path(), "Arena.md").unwrap();
+        open.name = "Ambush".into();
+        encounters.draft = Some(open);
+        let found = rows(&encounters, GroupAt::Owned(0));
+        assert_eq!(
+            sorted(&found),
+            [
+                (file("Arena.md"), arena),
+                (file("North/Ambush.md"), north),
+                (file("South/Ambush.md"), south),
+            ],
+            "the renamed draft and the two it clashes with each say their file"
+        );
+        assert_eq!(
+            found.last().map(|row| row.id),
+            Some(arena),
+            "the draft comes last"
+        );
+        let matches = encounters.belongs_find(GroupAt::Owned(0), "ambush");
+        for id in [north, south, arena] {
+            assert_eq!(
+                encounters.belongs_position(GroupAt::Owned(0), &matches, id),
+                place(&found, id)
+            );
+        }
+        // A new encounter, never saved, of that name says so.
+        let mut new = super::super::Draft::new();
+        new.name = "Ambush".into();
+        let new_id = new.id;
+        encounters.draft = Some(new);
+        let found = rows(&encounters, GroupAt::Owned(0));
+        assert_eq!(
+            found.last().map(|row| (row.id, row.detail.clone())),
+            Some((new_id, Some(BelongsDetail::Unsaved)))
+        );
     }
 
     #[test]

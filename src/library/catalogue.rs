@@ -37,6 +37,8 @@ use std::{
 use uuid::Uuid;
 
 pub const BUILTIN_NAME: &str = "D&D 2024 · SRD 5.2.1";
+/// The built-in entries' source on a list row beside an entry of the same name.
+pub const BUILTIN_SHORT: &str = "SRD";
 
 /// The choice after a package copy's registration names what it changes, in its result's words.
 pub const USE_COPY: &str = "Use the copy in encounters";
@@ -52,15 +54,10 @@ pub const UNREAD_EDIT: design::outcome::Sentence =
 /// A read fault's first sentence in the reader, below the file line that names the file: it
 /// says `this file`, so the path shows once. Messages away from the reader keep the path.
 fn fault_here(fault: &FileFault) -> String {
-    use crate::world::file_fault::Kind;
-    match fault.kind {
-        Kind::NotText => "Splat cannot read this file as text.".to_owned(),
-        Kind::ReadDenied => "Splat has no permission to read this file.".to_owned(),
-        Kind::Gone => "Splat cannot find this file.".to_owned(),
-        Kind::CannotRead => "Splat cannot open this file.".to_owned(),
-        Kind::WriteDenied | Kind::ReadOnly | Kind::Exists | Kind::DiskFull | Kind::CannotWrite => {
-            fault.headline()
-        }
+    // The words are the owner's (`file_fault`), naming `this file`.
+    match fault.act {
+        crate::world::file_fault::Act::Read => fault.headline_naming("this file"),
+        _ => fault.headline(),
     }
 }
 
@@ -993,6 +990,117 @@ impl std::ops::Deref for DependentNames {
     }
 }
 
+/// How one note uses another entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum UseKind {
+    /// It needs the entry (`splat_requires` and the other reference fields).
+    Requires,
+    /// Its body links to the entry (`[[Name]]`).
+    Link,
+    /// It is a copy of the entry (`splat_origin`).
+    Origin,
+}
+
+/// What a note may point at: an entry's id or key, or a link's words in lower case.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum UseTarget {
+    Id(Uuid),
+    Key(String),
+    Link(String),
+}
+
+/// What uses each entry, kept with the notes ([`Loaded::users`]): each note's uses (its
+/// reference fields, the links in its body and its `splat_origin`) by what they point at, and the
+/// notes that do not parse, which may use any entry. Made once at the load; [`Loaded::apply`]
+/// moves one note's uses at a time, so a change costs its own uses, never a read of every note.
+#[derive(Default)]
+pub struct UsersIndex {
+    by: std::collections::HashMap<UseTarget, std::collections::HashSet<(usize, UseKind)>>,
+    unread: std::collections::BTreeSet<usize>,
+}
+
+/// The uses of note `note`, each once.
+fn uses_of(note: &Note) -> Vec<(UseTarget, UseKind)> {
+    let Some(entry) = &note.entry else {
+        return Vec::new();
+    };
+    let mut uses = Vec::new();
+    let reference = |reference: content::Reference| match reference {
+        content::Reference::Id(id) => UseTarget::Id(id),
+        content::Reference::Key(key) => UseTarget::Key(key),
+    };
+    if let Ok(references) = content::required_references(entry) {
+        uses.extend(
+            references
+                .into_iter()
+                .map(|r| (reference(r), UseKind::Requires)),
+        );
+    }
+    uses.extend(
+        crate::world::links_in(&note.text)
+            .into_iter()
+            .map(|link| (UseTarget::Link(link), UseKind::Link)),
+    );
+    if let Some(origin) = entry.fields.get("splat_origin") {
+        if let Some(id) = origin
+            .get("id")
+            .and_then(|id| id.as_str())
+            .and_then(|id| id.parse().ok())
+        {
+            uses.push((UseTarget::Id(id), UseKind::Origin));
+        }
+        if let Some(key) = origin.get("key").and_then(|key| key.as_str()) {
+            uses.push((UseTarget::Key(key.to_owned()), UseKind::Origin));
+        }
+    }
+    uses.sort_unstable();
+    uses.dedup();
+    uses
+}
+
+impl UsersIndex {
+    fn new(notes: &[Note]) -> Self {
+        let mut index = Self::default();
+        for (at, note) in notes.iter().enumerate() {
+            index.list(note, at);
+        }
+        index
+    }
+
+    /// Note `note`, number `at`, joins the index.
+    fn list(&mut self, note: &Note, at: usize) {
+        if note.entry.is_none() {
+            self.unread.insert(at);
+        }
+        for (target, kind) in uses_of(note) {
+            self.by.entry(target).or_default().insert((at, kind));
+        }
+    }
+
+    /// Note `note`, number `at`, leaves the index.
+    fn unlist(&mut self, note: &Note, at: usize) {
+        self.unread.remove(&at);
+        for (target, kind) in uses_of(note) {
+            if let Some(users) = self.by.get_mut(&target) {
+                users.remove(&(at, kind));
+                if users.is_empty() {
+                    self.by.remove(&target);
+                }
+            }
+        }
+    }
+}
+
+/// What uses one entry, by kind: the names of the notes that need it, link to it and were
+/// copied from it, and the files Splat could not read (they may use it too).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntryUsers {
+    pub requires: Vec<String>,
+    pub links: Vec<String>,
+    pub copies: Vec<String>,
+    pub unread: Vec<String>,
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many times the notes were read to count a rename's links.
@@ -1202,6 +1310,8 @@ pub struct Loaded {
     pub counts: std::sync::OnceLock<Vec<(Section, usize)>>,
     duplicate_ids: std::sync::OnceLock<std::collections::HashSet<Uuid>>,
     duplicates: std::sync::OnceLock<DuplicateIndex>,
+    /// What uses each entry (`users_of`): made at the load, kept by [`Loaded::apply`].
+    users: std::sync::OnceLock<UsersIndex>,
     /// Each note's creature facts, for search and the creature filter.
     facets: std::sync::OnceLock<Vec<Option<Facets>>>,
     /// The list's index of these notes (`index::LibraryIndex`): made at its first read, and
@@ -1417,12 +1527,17 @@ impl Loaded {
         }
         #[cfg(any(test, feature = "test-support"))]
         RENAME_LINK_SCANS.with(|scans| scans.set(scans.get() + 1));
-        let count = self
-            .notes
-            .iter()
-            .filter(|note| note.owner.root().is_some())
-            .map(|note| crate::world::rename_note_links(&note.text, old, new).1)
-            .sum();
+        let rule = crate::link_rename::by_name(old, new);
+        let count = crate::link_rename::LinkEdits::count(
+            self.notes
+                .iter()
+                .filter(|note| note.owner.root().is_some())
+                .map(|note| (note.path.as_str(), note.text.as_str())),
+            crate::link_rename::Renames {
+                link: &rule,
+                markdown: None,
+            },
+        );
         *cache = Some(((old.to_owned(), new.to_owned()), count));
         count
     }
@@ -1525,6 +1640,69 @@ impl Loaded {
         cache.insert(known, names.clone());
         names
     }
+    /// The note that is the file `path` of `owner`, by the path index: a lookup, not a scan of
+    /// the notes (two owners can each have a note at one path).
+    pub fn file(&self, owner: OwnerKey, path: &str) -> Option<usize> {
+        self.duplicate_index()
+            .paths
+            .get(path)?
+            .iter()
+            .copied()
+            .find(|&at| self.notes[at].owner.key() == owner)
+    }
+
+    /// The index of what uses each entry.
+    fn users(&self) -> &UsersIndex {
+        self.users.get_or_init(|| UsersIndex::new(&self.notes.0))
+    }
+
+    /// What uses note `at`'s entry, from the index: its id, its key, and a link to its name,
+    /// its file name or its path. A note that does not parse is named in `unread`.
+    pub fn users_of(&self, at: usize) -> EntryUsers {
+        let note = &self.notes[at];
+        let Some(entry) = &note.entry else {
+            return EntryUsers::default();
+        };
+        let path = note.path.trim_end_matches(".md").to_lowercase();
+        let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        let mut targets = vec![
+            UseTarget::Id(entry.id),
+            UseTarget::Link(entry.name.to_lowercase()),
+            UseTarget::Link(entry.id.to_string()),
+            UseTarget::Link(stem),
+            UseTarget::Link(path),
+        ];
+        targets.extend(entry.key.clone().map(UseTarget::Key));
+        let index = self.users();
+        let mut found: Vec<(usize, UseKind)> = targets
+            .iter()
+            .filter_map(|target| index.by.get(target))
+            .flatten()
+            .copied()
+            .filter(|&(user, _)| user != at)
+            .collect();
+        found.sort_unstable_by_key(|&(user, kind)| (kind, user));
+        found.dedup();
+        let names = |kind: UseKind| {
+            found
+                .iter()
+                .filter(|&&(_, of)| of == kind)
+                .map(|&(user, _)| self.notes[user].name().to_owned())
+                .collect::<Vec<_>>()
+        };
+        EntryUsers {
+            requires: names(UseKind::Requires),
+            links: names(UseKind::Link),
+            copies: names(UseKind::Origin),
+            unread: index
+                .unread
+                .iter()
+                .filter(|&&user| user != at)
+                .map(|&user| self.notes[user].path.clone())
+                .collect(),
+        }
+    }
+
     fn duplicate_index(&self) -> &DuplicateIndex {
         self.duplicates.get_or_init(|| {
             let mut index = DuplicateIndex::default();
@@ -1970,6 +2148,12 @@ impl Loaded {
     /// list's index follow it.
     fn followed(&mut self, at: usize, old: Option<Note>) {
         let also = self.patch_maps(at, old.as_ref());
+        if let Some(users) = self.users.get_mut() {
+            if let Some(old) = &old {
+                users.unlist(old, at);
+            }
+            users.list(&self.notes.0[at], at);
+        }
         let facets = self.notes[at].entry.as_ref().and_then(Facets::of);
         let old_facets = match self.facets.get_mut() {
             Some(kept) if at < kept.len() => std::mem::replace(&mut kept[at], facets),
@@ -2009,6 +2193,13 @@ impl Loaded {
     /// key with the one that left are read.
     fn remove_note(&mut self, at: usize) {
         let last = self.notes.len() - 1;
+        if let Some(users) = self.users.get_mut() {
+            users.unlist(&self.notes.0[at], at);
+            if at != last {
+                users.unlist(&self.notes.0[last], last);
+                users.list(&self.notes.0[last], at);
+            }
+        }
         let mut also = Vec::new();
         if let Some(maps) = self.duplicates.get_mut() {
             unlist_all(maps, &self.notes.0[at], at, &mut also);
@@ -2201,12 +2392,26 @@ impl Loaded {
         self.index.take();
     }
     pub fn build_subtitles(&self) -> Vec<String> {
+        // The names a built-in entry shares with an entry of a package or the campaign (a copy
+        // that kept its name): there each row names its source, so the two rows differ.
+        let mut shared_names = std::collections::HashMap::<String, (bool, bool)>::new();
+        for note in &self.notes {
+            let seen = shared_names.entry(note.name().to_lowercase()).or_default();
+            if note.owner == Owner::Builtin {
+                seen.0 = true;
+            } else {
+                seen.1 = true;
+            }
+        }
         let mut subtitles: Vec<_> = self
             .notes
             .iter()
             .map(|note| {
                 let source = match &note.owner {
-                    Owner::Builtin => None,
+                    Owner::Builtin => shared_names
+                        .get(&note.name().to_lowercase())
+                        .is_some_and(|&(_, other)| other)
+                        .then_some(BUILTIN_SHORT),
                     Owner::Package(module) => Some(module.name.as_str()),
                     Owner::Campaign(_) => Some("Campaign"),
                 };
@@ -2811,21 +3016,22 @@ pub struct OfferSource {
 
 /// A link update's result and its Undo. It belongs to the renamed entry and shows only in its
 /// reader: while another entry is open it is hidden, not ended. It ends on its owner's next link
-/// update or saved edit, its Undo, or a change on disk to a file it wrote. Its Undo gives back
+/// update or saved edit, its Undo, or when its Undo owns no file: a file leaves its Undo for
+/// good at the first reload that sees other bytes in it (`link_rename::LinkEdits::check`). Its Undo gives back
 /// the rename's offer, so the links that say the old name again can be changed again (round 26
 /// FD6).
 pub struct LinkResult {
     pub owner: Uuid,
     /// The offer's source version, which its Undo gives back to the offer.
     pub source: OfferSource,
-    pub edits: crate::content_workspace::ContentEdits,
+    pub edits: crate::link_rename::LinkEdits,
     pub old: String,
     pub new: String,
 }
 
 impl design::results::Kept for LinkResult {
     type Owner = LinkOwner;
-    /// A saved edit of its entry ends it; a reload keeps it while its files hold what it wrote;
+    /// A saved edit of its entry ends it; a reload keeps it while its Undo owns a file;
     /// it leaves by its Undo only when the Undo works.
     const ENDS: design::results::Ends = design::results::Ends {
         owner_changed: design::results::OwnerChanged::Ends,
@@ -2944,7 +3150,9 @@ pub fn row_line_without_fault(line: &str) -> String {
 }
 
 pub fn local_module(path: &Path) -> Result<Module, String> {
-    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    let path = path
+        .canonicalize()
+        .map_err(splat_content::file_fault::on_read(path))?;
     let (entries, _) = content::read_directory(&path)?;
     module_from_entries(path, &entries)
 }
@@ -3121,7 +3329,7 @@ pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module,
             "Enter a name, a new absolute folder path, and a namespace such as my_homebrew.".into(),
         );
     }
-    fs::create_dir(path).map_err(|e| format!("Could not create a new package folder: {e}"))?;
+    fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
     #[allow(
         clippy::disallowed_methods,
@@ -3148,9 +3356,7 @@ pub(crate) fn note_path_rule(relative: &str) -> Option<&'static str> {
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if fs::symlink_metadata(root)
-        .map_err(|error| {
-            crate::world::file_fault::FileFault::read(&root.display().to_string(), &error).message()
-        })?
+        .map_err(|error| crate::world::file_fault::FileFault::read(root, &error).message())?
         .file_type()
         .is_symlink()
     {
@@ -3198,6 +3404,16 @@ impl ReadOnly {
             Self::Folder => "The campaign folder is read only. Make it writable, then Save again.",
         }
     }
+
+    /// Why Delete entry wrote nothing.
+    pub fn delete_reason(self) -> &'static str {
+        match self {
+            Self::File => "This file is read only. Make it writable, then delete it again.",
+            Self::Folder => {
+                "The campaign folder is read only. Make it writable, then delete the entry again."
+            }
+        }
+    }
 }
 
 pub fn write_note(
@@ -3239,7 +3455,7 @@ pub fn write_note_bytes(
             Refusal::Unreadable(error) => {
                 crate::world::file_fault::FileFault::read(relative, &error).message()
             }
-            Refusal::Io(error) => crate::world::file_fault::write_error(relative)(error),
+            Refusal::Io(failed) => failed.fault(relative).message(),
             Refusal::NotRestored(words) => words,
         })
         .map(|wrote| (entry, wrote))
@@ -3297,7 +3513,10 @@ fn problem_note(
 pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
     let mut notes = Vec::new();
     if let Some(module) = module {
-        let path = module.path.canonicalize().map_err(|e| e.to_string())?;
+        let path = module
+            .path
+            .canonicalize()
+            .map_err(splat_content::file_fault::on_read(&module.path))?;
         let folder = content::read_folder(&path)?;
         let (entries, mut errors) = (folder.entries.clone(), folder.errors.clone());
         let manifest_path = crate::content_workspace::manifest_path_in(&folder, module);
@@ -3458,6 +3677,8 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     }
     all.notes.0.sort_by_cached_key(|n| natural_key(n.name()));
     all.refresh_diagnostics();
+    // What uses each entry: made here, at the load, so Delete reads an index.
+    let _ = all.users();
     // The list's index is made here, on the load's thread, so no frame waits for it.
     let _ = all.index();
     Ok(all)

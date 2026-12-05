@@ -4,7 +4,7 @@ use splat_content::content;
 #[cfg(feature = "test-support")]
 use splat_content_ui::requests;
 use splat_content_ui::{
-    campaigns, content_workspace, design, hermetic, history, lookup, matching, persistence,
+    campaigns, content_workspace, design, hermetic, link_rename, lookup, matching, persistence,
     roll_table, world,
 };
 use splat_design::{choice, create_reasons, sentence, state_context};

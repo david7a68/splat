@@ -32,7 +32,7 @@ pub struct State {
 /// Ctrl+S on the Campaign page (`pages::save_key`): the shown tab's save, exactly when its button
 /// can (`Save selections`, `Save run settings`, `Save folder`).
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
-    match root.app.campaign_tab {
+    match root.app.campaign_tab() {
         crate::CampaignTab::Packages => {
             if let Some(active) = root.app.campaigns.active_campaign() {
                 packages::save_key(root, &active);
@@ -54,6 +54,10 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
             }
         }
         crate::CampaignTab::Link => {
+            // The details form while it owns the key (`campaign_save`), else the folder.
+            if crate::gui::pages::settings::campaign_list::save_details_key(root) {
+                return;
+            }
             let lock = crate::campaigns::Campaigns::link_lock(root.app.blocked_switch());
             let crate::Splat {
                 sessions, timeline, ..

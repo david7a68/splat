@@ -911,7 +911,8 @@ impl Draft {
         }
     }
     fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let text = fs::read_to_string(note_path(root, path)?).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(note_path(root, path)?)
+            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let entry = Entry::parse(path, &text)?;
         if entry.kind != "encounter" {
             return Err("Select an encounter note.".into());
@@ -991,6 +992,23 @@ impl Draft {
     fn undo_result(&mut self, undo: &DraftUndo) {
         match undo {
             DraftUndo::Replacement { before, .. } => self.setup.roster = before.clone(),
+            DraftUndo::RemovedRow {
+                index,
+                before,
+                after,
+                slot,
+                ..
+            } => {
+                let roster = &mut self.setup.roster;
+                let at_key = |key: &Option<String>| {
+                    key.as_ref()
+                        .and_then(|key| roster.iter().position(|slot| slot.key == *key))
+                };
+                let at = at_key(after)
+                    .or_else(|| at_key(before).map(|at| at + 1))
+                    .unwrap_or((*index).min(roster.len()));
+                roster.insert(at, (**slot).clone());
+            }
             DraftUndo::RemovedGroup {
                 index,
                 group,
@@ -1205,8 +1223,8 @@ impl Draft {
             ));
         }
         let path = note_path(&campaign.path, &self.path)?;
-        fs::create_dir_all(path.parent().ok_or("Missing encounter folder")?)
-            .map_err(|e| e.to_string())?;
+        let folder = path.parent().ok_or("Missing encounter folder")?;
+        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         // A change to a group alone leaves the encounter's note as it is.
         if self.baseline.as_deref() != Some(text.as_str()) {
             changes.push(crate::file_batch::Change::text(
@@ -1566,7 +1584,8 @@ struct CreatureEditor {
 }
 impl CreatureEditor {
     fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let text = fs::read_to_string(note_path(root, path)?).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(note_path(root, path)?)
+            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let entry = Entry::parse(path, &text)?;
         let stat = |name: &str| {
             entry
@@ -1689,12 +1708,26 @@ struct Creature {
     source: Option<String>,
     party: bool,
     origin: crate::lookup::Origin,
-    /// A character whose sheet is on D&D Beyond. A sheet cannot be two participants.
+    /// Where a party member comes from (`members::source`); `None` for any other creature.
+    member: Option<splat_party::members::Source>,
+    /// A party member, or a character whose sheet is on D&D Beyond. A character cannot be two
+    /// participants, or an NPC's stat block.
     linked: bool,
     /// The D&D Beyond character a party copy is of.
     character: Option<String>,
     /// Habitat, type, size and the other facts that search and the filter use.
     facets: Option<Facets>,
+}
+
+impl Creature {
+    /// A copy of a D&D Beyond sheet: in a fight with combat sync on, the sheet decides its HP.
+    /// The one test of Begin combat (`start_run`) and the roster editor.
+    pub(crate) fn synced_sheet(&self) -> bool {
+        matches!(
+            self.member,
+            Some(splat_party::members::Source::Linked { .. })
+        )
+    }
 }
 
 const STILL_READING: &str = "Still reading this campaign.";
@@ -1706,13 +1739,24 @@ pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
     changed.map_or_else(|| entry.fields.stat("max_hp"), |changed| changed.max_hp)
 }
 
-fn creature_detail(entry: &Entry, party: bool, changed: Option<&Resolved>) -> String {
+fn creature_detail(
+    entry: &Entry,
+    member: Option<&splat_party::members::Source>,
+    changed: Option<&Resolved>,
+) -> String {
     let stat = |name: &str| entry.fields.stat(name);
     let cr = crate::library::presentation::challenge_text(entry)
         .and_then(|text| text.split_whitespace().next());
     let mut parts = Vec::new();
-    if party {
-        parts.push("Party copy".to_owned());
+    match member {
+        Some(splat_party::members::Source::Linked { .. }) => parts.push("Party copy".to_owned()),
+        Some(splat_party::members::Source::ByHand { guest: false }) => {
+            parts.push("Party".to_owned());
+        }
+        Some(splat_party::members::Source::ByHand { guest: true }) => {
+            parts.push("Guest".to_owned());
+        }
+        None => {}
     }
     if let Some(cr) = cr {
         parts.push(format!("CR {cr}"));
@@ -1757,10 +1801,13 @@ fn campaign_party(
     let unreadable = catalogue
         .unreadable
         .iter()
-        .filter(|(_, note)| !note.duplicate && note.path.starts_with(&campaign.path))
+        .filter(|(_, note)| !note.duplicate)
         .filter(|(_, note)| {
-            fs::read_to_string(&note.path)
-                .is_ok_and(|text| text.contains("splat_character") && text.contains("dndbeyond"))
+            // Its path in the campaign: a by-hand note counts only in the by-hand folder.
+            note.path.strip_prefix(&campaign.path).is_ok_and(|path| {
+                fs::read_to_string(&note.path)
+                    .is_ok_and(|text| splat_party::members::looks_like_member(path, &text))
+            })
         })
         .map(|(id, _)| (*id, None));
     readable.chain(unreadable).collect()
@@ -2433,6 +2480,8 @@ struct Snapshot {
     /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
     plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
     run_creatures: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
+    /// The party members (`members::source`) a run can let join late, from Arrivals.
+    run_party: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
 }
@@ -2504,7 +2553,9 @@ impl Snapshot {
                     return None;
                 }
                 let world = npc.fields.get("splat_world")?;
-                if world.get("type")?.as_str()? != "npc" {
+                if crate::world::WorldType::from_words(world.get("type")?.as_str()?)
+                    != crate::world::WorldType::NPC
+                {
                     return None;
                 }
                 let reference: EntryRef =
@@ -2536,6 +2587,26 @@ impl Snapshot {
         })
     }
 
+    fn run_party(&self) -> &Arc<Vec<Arc<crate::encounter_run::RunCreature>>> {
+        self.run_party.get_or_init(|| {
+            Arc::new(
+                self.creatures
+                    .iter()
+                    .filter(|creature| creature.member.is_some())
+                    .map(|creature| {
+                        Arc::new(crate::encounter_run::RunCreature {
+                            entry: Arc::new(self.catalogue.entries[&creature.id].entry.clone()),
+                            source: self.catalogue.run_source(creature.id),
+                            lower: creature.lower.clone(),
+                            detail: creature.detail.clone(),
+                            hp_missing: creature.hp_missing,
+                        })
+                    })
+                    .collect(),
+            )
+        })
+    }
+
     fn load(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
         let document = CampaignDocument::load_with_modules(campaign, modules)?;
         let catalogue = Catalogue::load(modules, Some(campaign))?;
@@ -2551,22 +2622,23 @@ impl Snapshot {
                         || closure.required.contains_key(id))
             })
             .map(|(id, e)| {
-                let party = e.private
-                    && e.entry
-                        .fields
-                        .get("splat_external")
-                        .is_some_and(|external| {
-                            external.get("provider").and_then(Value::as_str) == Some("dndbeyond")
-                                && external.get("campaign_id").and_then(Value::as_str)
-                                    == campaign.dndbeyond_campaign_id.as_deref()
-                        });
+                let member = e
+                    .private
+                    .then(|| {
+                        splat_party::members::source(
+                            &e.entry,
+                            campaign.dndbeyond_campaign_id.as_deref(),
+                        )
+                    })
+                    .flatten();
+                let party = member.is_some();
                 Creature {
                     unavailable: None,
                     id: *id,
                     name: e.entry.name.clone(),
                     lower: e.entry.name.to_lowercase(),
                     facets: Facets::of(&e.entry),
-                    detail: creature_detail(&e.entry, party, None),
+                    detail: creature_detail(&e.entry, member.as_ref(), None),
                     hp_missing: max_hp(&e.entry, None).is_none(),
                     origin: crate::lookup::entry_origin(Some(&e.entry), e.private),
                     source: match (party, e.private) {
@@ -2576,15 +2648,14 @@ impl Snapshot {
                         (false, false) => Some(catalogue.package_name(e.owner)),
                     },
                     party,
-                    linked: e.entry.fields.contains_key("splat_external"),
-                    character: e
-                        .entry
-                        .fields
-                        .get("splat_external")
-                        .and_then(|external| external.get("character_id"))
-                        .and_then(Value::as_str)
-                        .filter(|_| party)
-                        .map(str::to_owned),
+                    linked: party || e.entry.fields.contains_key("splat_external"),
+                    character: match &member {
+                        Some(splat_party::members::Source::Linked { character_id }) => {
+                            Some(character_id.clone())
+                        }
+                        Some(splat_party::members::Source::ByHand { .. }) | None => None,
+                    },
+                    member,
                 }
             })
             .collect();
@@ -2629,6 +2700,7 @@ impl Snapshot {
                     origin: crate::lookup::entry_origin(Some(npc), entry.private),
                     source: None,
                     party: false,
+                    member: None,
                     linked: false,
                     character: None,
                 })
@@ -2674,6 +2746,7 @@ impl Snapshot {
                     summary: setup.as_ref().map(|setup| {
                         history::Roster::new(
                             roster_summary(setup, &catalogue, &known_creature_names),
+                            setup.roster.len(),
                             &difficulty,
                         )
                     }),
@@ -2718,6 +2791,7 @@ impl Snapshot {
             plan_groups,
             known_creature_names,
             run_creatures: OnceLock::new(),
+            run_party: OnceLock::new(),
             scale: Arc::new(scale),
             options: options.clone(),
             saved_options: options,
@@ -2773,15 +2847,18 @@ impl Snapshot {
 pub enum DraftResult {
     RemovedGroup,
     Replacement,
+    RemovedRow,
 }
 
-/// Whose editor result it is: the campaign, the encounter draft's content (`results_key`), and
-/// its kind (one of each per draft; a newer one of a kind replaces it).
+/// Whose editor result it is: the campaign, the encounter draft's content (`results_key`), its
+/// kind, and for a removed roster row the row's own key (`Slot::key`). So a draft has one
+/// result of each kind, but one per removed row: removing another row keeps a row's Undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct EditorOwner {
     root: std::path::PathBuf,
     draft: Uuid,
     kind: DraftResult,
+    slot: Option<String>,
 }
 
 impl design::results::Owner for EditorOwner {
@@ -2819,6 +2896,16 @@ enum DraftUndo {
         /// The replaced creature, as the rows named it: its Undo names it.
         replaced: String,
     },
+    /// A roster row the row menu's Remove took out, with the name it showed. Its place is
+    /// kept by its neighbours' keys, so it comes back at its place after other rows were
+    /// removed or put back; `index` only when both neighbours are gone.
+    RemovedRow {
+        index: usize,
+        before: Option<String>,
+        after: Option<String>,
+        slot: Box<Slot>,
+        name: String,
+    },
 }
 
 impl DraftUndo {
@@ -2826,13 +2913,21 @@ impl DraftUndo {
         match self {
             Self::RemovedGroup { .. } => DraftResult::RemovedGroup,
             Self::Replacement { .. } => DraftResult::Replacement,
+            Self::RemovedRow { .. } => DraftResult::RemovedRow,
+        }
+    }
+    /// The removed row's own key, which owns its result with the draft.
+    fn slot(&self) -> Option<String> {
+        match self {
+            Self::RemovedRow { slot, .. } => Some(slot.key.clone()),
+            Self::RemovedGroup { .. } | Self::Replacement { .. } => None,
         }
     }
     /// Whether it still holds: a replacement ends at an edit of the replaced rows.
     fn holds(&self, draft: &Draft) -> bool {
         match self {
             Self::Replacement { after, .. } => *after == draft.setup.roster,
-            Self::RemovedGroup { .. } => true,
+            Self::RemovedGroup { .. } | Self::RemovedRow { .. } => true,
         }
     }
     /// Its footer line, from its own value. FF7: a group removed with its draft after its file
@@ -2871,6 +2966,10 @@ impl DraftUndo {
                         .pressed_as(FooterPress::UndoEditor),
                 )
                 .into(),
+            // As a removed group member says it: nothing is on disk until Save.
+            Self::RemovedRow { name, .. } => Said::new(crate::sentence!("Removed {}.", name))
+                .undo(UndoStep::of(Verb::Remove, name.clone()).pressed_as(FooterPress::UndoEditor))
+                .into(),
         }
     }
 }
@@ -2892,21 +2991,28 @@ impl design::results::Kept for EditorMark {
 
 /// A kept result with its own Undo, on the Encounters page or in an editor's footer. Each is
 /// owned by the state that holds its data (`discarded`, `discarded_group`, `deleted_run`,
-/// `removed_saved_group`, `removed_encounter`) and ends with it (FI1, FJ4). Its footer order is
-/// issued when its action is done (`stamp_kept`).
+/// `removed`) and ends with it (FI1, FJ4). Its footer order is issued when its action is done
+/// (`stamp_kept`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum KeptResult {
     Discarded,
     GroupDiscarded,
     RunDeleted,
-    GroupRemoved,
-    EncounterRemoved,
+    /// One removed group or encounter: each removed note is its own object, with its own Undo,
+    /// so a removal of another note never ends this one's (AGENTS.md: one Undo per object).
+    Removed(Removal),
     /// `Encounter saved.` or `Group saved.` (`message`), with no Undo.
     Saved,
     /// `Rules and runs draft discarded.` with its Undo (`discarded_options`): only Rules and runs
     /// shows it (`run_settings`).
     OptionsDiscarded,
 }
+
+/// Whose removal a `KeptResult::Removed` is: the removed note's id (`Encounters::removed`). A
+/// new removal of that note replaces its result; its path is held with it, and the result ends
+/// when the id or the path is in the campaign again (`end_reused_removals`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct Removal(Uuid);
 
 /// Whose kept result it is: the campaign and its kind. One of each kind per campaign, as each
 /// kind's data is held once (`discarded`, `deleted_run`, …). A campaign switch hides it.
@@ -3068,6 +3174,8 @@ fn outcome_words(words: &str) -> design::outcome::Sentence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterPress {
     Undo,
+    /// The Undo of a removed group or encounter (`removals`).
+    UndoRemoval,
     /// The Undo of the encounter draft's own result (`editor_results`).
     UndoEditor,
     ChooseFolder,
@@ -3327,9 +3435,19 @@ pub struct Encounters {
     pub carry: Option<crate::encounter_run::Carry>,
     /// The saved run `Delete` last removed, for one step of undo.
     deleted_run: Option<crate::encounter_run::DeletedRun>,
-    removed_saved_group: Option<groups::RemovedNote>,
-    /// The encounter `Remove` last removed, for `Undo remove encounter`.
-    removed_encounter: Option<groups::RemovedNote>,
+    /// Each group and encounter `Remove` took away this visit, by the note's id, with its own
+    /// Undo (`Undo remove encounter <name>`). An entry leaves when its Undo works, at a reload,
+    /// and when its note's id or path is in the campaign again (`end_reused_removals`). Only a
+    /// removal of the same note replaces one. Its result in `removals` ends with it
+    /// (`end_gone_removals`).
+    removed: std::collections::BTreeMap<Removal, groups::RemovedNote>,
+    /// The removals' results, newest first, apart from `kept`: there can be one per removed
+    /// note, so only the list walks them, once per frame, a line each; the editors and the
+    /// other kinds' ends never do.
+    removals: design::Results<KeptOwner, KeptMark>,
+    /// The store's revision, the held data of each other kind and the campaign at the last end
+    /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
+    kept_seen: Option<(design::memo::Revision, [bool; 5], std::path::PathBuf)>,
     /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
     /// footers show them newest first. The store itself lives as long as the page; a result
     /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
@@ -3932,6 +4050,16 @@ impl Encounters {
     pub fn take_refusal(&mut self) -> Option<String> {
         self.error.take()
     }
+    /// Whether `row` is the open run's own fight: its file and its id, as the saved runs tell
+    /// two fights apart (`runs::covers`). A sync can put another fight at the open run's
+    /// path; that one is not the open fight. The editor's `Go to the run` and its press both
+    /// ask this one question.
+    pub(super) fn open_run_is(&self, row: &crate::encounter_run::SavedRunInfo) -> bool {
+        self.run
+            .as_ref()
+            .and_then(crate::encounter_run::Run::live_info)
+            .is_some_and(|open| runs::covers(&open, row))
+    }
     /// Reopen a saved run, to read it or go on with it.
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
         match crate::encounter_run::fight_summary(path, active.id) {
@@ -4304,6 +4432,62 @@ impl Encounters {
         Ok(())
     }
 
+    /// The saved encounter open in the editor, for the window's Back and Forward (`places`). A
+    /// new encounter that was never saved is no place to return to.
+    pub fn open_encounter(&self) -> Option<Uuid> {
+        self.draft
+            .as_ref()
+            .filter(|draft| draft.baseline.is_some())
+            .map(|draft| draft.id)
+    }
+
+    /// Whether the campaign still has the encounter `id`, by the templates' id index. While
+    /// the campaign is read nothing is known to be gone.
+    pub fn has_encounter(&self, id: Uuid) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.templates.first_with_id(id).is_some())
+    }
+
+    /// Whether the campaign's encounters are read: the page is settled.
+    pub fn is_read(&self) -> bool {
+        self.snapshot.is_some()
+    }
+
+    /// The window's Back or Forward to this page: the encounter `id` opens in the editor, or,
+    /// with `None`, the editor closes to the list. While a draft is unsaved nothing changes and
+    /// the page says why, as for a fight from the plan; every draft is kept. True when the page
+    /// shows the place.
+    pub fn return_to(&mut self, id: Option<Uuid>, active: &Campaign) -> bool {
+        if self.open_encounter() == id {
+            return true;
+        }
+        if self.replacement_held().is_some() {
+            return false;
+        }
+        match id {
+            Some(id) => match self.edit_from_plan(id, None, active) {
+                Ok(()) => true,
+                Err(reason) => {
+                    self.error = Some(reason);
+                    false
+                }
+            },
+            None => {
+                if self.draft.is_some() {
+                    self.clear_notice();
+                    self.draft = None;
+                    self.message = None;
+                    self.error = None;
+                    self.creature = None;
+                    self.from_session = None;
+                    self.plan_on_save = false;
+                }
+                true
+            }
+        }
+    }
+
     /// The DM left the editor by another way than its own way back (the rail, another page):
     /// `Back to session` would no longer lead to the session the DM came from.
     pub fn end_session_route(&mut self) {
@@ -4511,8 +4695,8 @@ impl Encounters {
         }
         // Its path can be out of date after this, so undo could put it where nothing lists it.
         self.deleted_run = None;
-        self.removed_saved_group = None;
-        self.removed_encounter = None;
+        self.removed.clear();
+        self.end_gone_removals();
         self.active = Some(campaign.clone());
         self.draft = None;
         self.group_draft = None;
@@ -4726,6 +4910,7 @@ impl Encounters {
                         name: draft.name.clone(),
                         summary: Some(history::Roster::new(
                             roster_summary(&draft.setup, &s.catalogue, &s.known_creature_names),
+                            draft.setup.roster.len(),
                             &difficulty,
                         )),
                         difficulty,
@@ -4834,6 +5019,7 @@ impl Encounters {
                 snapshot.basis = Some(basis);
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
+                self.end_reused_removals();
                 // A run saved after the read listed the folder (the read's other folders had no
                 // change): the runs are read again before any frame draws the list.
                 self.follow_run_folder();
@@ -4901,6 +5087,7 @@ impl Encounters {
                 // Every new snapshot, however it was read, says the same about the run folder.
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
+                self.end_reused_removals();
                 self.note_run_facts();
             }
             Err(e) => {
@@ -4988,8 +5175,11 @@ impl Encounters {
                     .insert("splat_run_npc_name".into(), name.into());
             }
             // A synced player's sheet decides these, so the run starts from its copy of the sheet.
-            let synced =
-                fresh.setup.combat_sync && snapshot.creatures.iter().any(|c| c.id == id && c.party);
+            let synced = fresh.setup.combat_sync
+                && snapshot
+                    .creatures
+                    .iter()
+                    .any(|c| c.id == id && c.synced_sheet());
             let starting = if synced {
                 Mapping::new()
             } else {
@@ -5113,6 +5303,7 @@ impl Encounters {
             run.set_roster_names(snapshot.revision, &snapshot.known_creature_names);
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
             run.creatures = Some(Arc::clone(snapshot.run_creatures()));
+            run.party = Some(Arc::clone(snapshot.run_party()));
         }
         run.planned.clone_from(&self.planned_groups);
     }
@@ -5267,16 +5458,6 @@ impl Encounters {
                 self.group_undo_ready(),
             ),
             (KeptResult::RunDeleted, self.deleted_run.is_some(), page),
-            (
-                KeptResult::GroupRemoved,
-                self.removed_saved_group.is_some(),
-                page,
-            ),
-            (
-                KeptResult::EncounterRemoved,
-                self.removed_encounter.is_some(),
-                page,
-            ),
             (KeptResult::Saved, self.message.is_some(), page),
             // Only Rules and runs shows it (`run_settings`).
             (
@@ -5288,18 +5469,45 @@ impl Encounters {
         let Some(root) = self.active.as_ref().map(|active| active.path.clone()) else {
             return Vec::new();
         };
-        for (kind, held, _) in alive {
-            if !held {
-                self.kept.owner_changed(&KeptOwner {
-                    root: root.clone(),
-                    kind,
-                });
+        // A result ends when its data went. That can only change with the store or the data
+        // held, so a frame where neither changed ends nothing.
+        let held = alive.map(|(_, held, _)| held);
+        if self.kept_seen.as_ref().is_none_or(|(revision, seen, at)| {
+            *revision != self.kept.revision() || *seen != held || *at != root
+        }) {
+            for (kind, held, _) in alive {
+                if !held {
+                    self.kept.owner_changed(&KeptOwner {
+                        root: root.clone(),
+                        kind,
+                    });
+                }
             }
+            self.kept_seen = Some((self.kept.revision(), held, root.clone()));
         }
+        // Removals are in their own store (`removals`), which only the list walks.
         self.kept
             .newest_first(root.as_path())
             .map(|shown| shown.value().0.kind)
             .filter(|kind| alive.iter().any(|(k, _, here)| k == kind && *here))
+            .collect()
+    }
+
+    /// The removals' results as footer lines for this frame, newest first: one pass, a visit
+    /// and a line each. Only the list shows them.
+    fn removal_lines<'f>(
+        &self,
+        frame: &'f design::outcome::PaneFrame,
+    ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
+        let Some(root) = self.active.as_ref() else {
+            return Vec::new();
+        };
+        self.removals
+            .newest_first(root.path.as_path())
+            .map(|shown| {
+                let kind = shown.value().0.kind;
+                shown.outcome(frame, |_| self.kept_outcome(kind))
+            })
             .collect()
     }
 
@@ -5341,23 +5549,20 @@ impl Encounters {
                     .into(),
                 }
             }
-            KeptResult::GroupRemoved => Said::new(crate::sentence!(
-                "Removed group {}.",
-                self.removed_saved_group
-                    .as_ref()
-                    .map_or("", |removed| removed.name.as_str())
-            ))
-            .undo(UndoStep::of(Verb::Remove, "group").pressed_as(FooterPress::Undo))
-            .into(),
-            // V6: a finished change has the success tone, as a removed group's result has.
-            KeptResult::EncounterRemoved => Said::new(crate::sentence!(
-                "Removed encounter {}.",
-                self.removed_encounter
-                    .as_ref()
-                    .map_or("", |removed| removed.name.as_str())
-            ))
-            .undo(UndoStep::of(Verb::Remove, "encounter").pressed_as(FooterPress::Undo))
-            .into(),
+            // V6: a finished change has the success tone. Its name tells two removals' Undos
+            // apart.
+            KeptResult::Removed(id) => {
+                let (noun, name) = self.removed.get(&id).map_or(("encounter", ""), |removed| {
+                    (removed.noun(), removed.name.as_str())
+                });
+                Said::new(crate::sentence!("Removed {} {}.", noun, name))
+                    .undo(
+                        UndoStep::of(Verb::Remove, noun)
+                            .tell_apart(name)
+                            .pressed_as(FooterPress::UndoRemoval),
+                    )
+                    .into()
+            }
             KeptResult::Saved => Said::new(
                 self.message
                     .as_deref()
@@ -5402,6 +5607,9 @@ impl Encounters {
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
+        for line in self.removal_lines(frame) {
+            messages.kept(line);
+        }
         if let Some(error) = &self.error {
             let fault = design::outcome::FaultMessage::new(&EncounterFault::Failed(error.clone()));
             messages.outcome(fault);
@@ -5441,6 +5649,64 @@ impl Encounters {
         self.kept = kept;
     }
 
+    /// The Undo of a removal its line names by its ticket (`removals`).
+    fn undo_removal(
+        &mut self,
+        ticket: design::results::Ticket,
+        campaign: Option<(&Campaign, &[Module])>,
+    ) {
+        let mut removals = std::mem::take(&mut self.removals);
+        let _ = removals.undo_by(ticket, |mark| {
+            if self.undo_kept(mark.0.kind, campaign) {
+                Ok(())
+            } else {
+                Err(())
+            }
+        });
+        self.removals = removals;
+        // The Undo reads the campaign again, which can end other removals.
+        self.end_gone_removals();
+    }
+
+    /// End each removal whose note is in the campaign again: a note with its id (a sync put
+    /// it back, or at another path), or a file at its path. Its Undo would put a second note
+    /// with that id, or old words over newer ones. Runs when a read of the notes lands.
+    fn end_reused_removals(&mut self) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        if self.removed.is_empty() {
+            return;
+        }
+        let mut ids = std::collections::HashSet::new();
+        let mut paths = std::collections::HashSet::new();
+        for template in snapshot.templates.iter() {
+            ids.insert(template.id);
+            paths.insert(template.path.as_str());
+        }
+        for group in snapshot.groups.iter() {
+            ids.insert(group.id);
+            paths.insert(group.path.as_str());
+        }
+        self.removed.retain(|_, removed| {
+            !(ids.contains(&removed.id)
+                || paths.contains(removed.shown_path.as_str())
+                || removed.path_taken())
+        });
+        self.end_gone_removals();
+    }
+
+    /// End the result of each removal that `removed` no longer holds, in every campaign's
+    /// scope: its Undo worked, a reload dropped it, or its note is back. Runs where `removed`
+    /// changes, never on a frame.
+    fn end_gone_removals(&mut self) {
+        let removed = &self.removed;
+        self.removals.end_unreachable(|mark| match mark.0.kind {
+            KeptResult::Removed(id) => removed.contains_key(&id),
+            _ => true,
+        });
+    }
+
     /// Move the encounter draft's new results into the store, with their data (the order is
     /// issued now, in the frame of the act), and end those whose data went: a Save, or an edit
     /// of the replaced rows. A discarded draft's results stay in the store, hidden (its
@@ -5455,34 +5721,33 @@ impl Encounters {
         };
         let key = draft.results_key.id();
         let watch = draft.results_key.clone();
-        let owner = |kind| EditorOwner {
+        let owner = |kind, slot| EditorOwner {
             root: root.clone(),
             draft: key,
             kind,
+            slot,
         };
-        // A Save ends the results from before it; a result made after it is new.
+        // A Save ends the results from before it, one per removed row too; a result made after
+        // it is new.
         if std::mem::take(&mut draft.results_ended) {
-            for kind in [DraftResult::RemovedGroup, DraftResult::Replacement] {
-                self.editor_results.owner_changed(&owner(kind));
-            }
+            self.editor_results
+                .end_unreachable(|mark| mark.owner.root != root || mark.owner.draft != key);
         }
         for undo in draft.take_new_results() {
             self.editor_results.record(EditorMark {
-                owner: owner(undo.kind()),
+                owner: owner(undo.kind(), undo.slot()),
                 draft: watch.watch(),
                 undo,
             });
         }
         // A replacement ends at an edit of its rows (made by the body or by another Undo).
-        for kind in [DraftResult::RemovedGroup, DraftResult::Replacement] {
-            let owner = owner(kind);
-            if self
-                .editor_results
-                .get(&owner)
-                .is_some_and(|shown| !shown.value().undo.holds(draft))
-            {
-                self.editor_results.owner_changed(&owner);
-            }
+        let owner = owner(DraftResult::Replacement, None);
+        if self
+            .editor_results
+            .get(&owner)
+            .is_some_and(|shown| !shown.value().undo.holds(draft))
+        {
+            self.editor_results.owner_changed(&owner);
         }
     }
 
@@ -5494,17 +5759,12 @@ impl Encounters {
         let (Some(root), Some(draft)) = (self.active.as_ref(), self.draft.as_ref()) else {
             return Vec::new();
         };
-        [DraftResult::RemovedGroup, DraftResult::Replacement]
-            .into_iter()
-            .filter_map(|kind| {
-                self.editor_results
-                    .get(&EditorOwner {
-                        root: root.path.clone(),
-                        draft: draft.results_key.id(),
-                        kind,
-                    })
-                    .map(|shown| shown.outcome(frame, |mark| mark.undo.outcome()))
-            })
+        // One pass over the store: a draft has one result of each kind, and one per removed row.
+        let key = draft.results_key.id();
+        self.editor_results
+            .newest_first(root.path.as_path())
+            .filter(|shown| shown.value().owner.draft == key)
+            .map(|shown| shown.outcome(frame, |mark| mark.undo.outcome()))
             .collect()
     }
 
@@ -5603,6 +5863,7 @@ impl Encounters {
         };
         match press.id {
             FooterPress::Undo => self.undo_by_ticket(ticket, Some((active, modules))),
+            FooterPress::UndoRemoval => self.undo_removal(ticket, Some((active, modules))),
             FooterPress::UndoSeparation => self.undo_separation(ctx, ticket, active),
             FooterPress::UndoMember => self.undo_member(ticket),
             FooterPress::UndoEditor => self.undo_editor(ticket),
@@ -5712,7 +5973,8 @@ impl Encounters {
     /// It runs when the page hears of a disk change (`refresh_content`, `reload`), never per
     /// frame: each check reads a note.
     fn refresh_separations(&mut self) {
-        self.separations.disk_changed(Separation::holds);
+        self.separations
+            .disk_changed(|separation| separation.holds());
     }
 
     /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's
@@ -5816,32 +6078,25 @@ impl Encounters {
                     }
                 }
             }
-            KeptResult::GroupRemoved => {
-                let Some(removed) = &self.removed_saved_group else {
+            KeptResult::Removed(id) => {
+                let Some(noun) = self.removed.get(&id).map(groups::RemovedNote::noun) else {
                     return false;
                 };
-                match removed.restore() {
-                    Ok(()) => {
-                        self.removed_saved_group = None;
-                        if let Some((active, modules)) = campaign {
-                            self.reload_snapshot(active, modules);
-                        }
-                        self.saved = true;
-                        true
-                    }
-                    Err(error) => {
-                        self.error = Some(format!("The group did not come back: {error}"));
-                        false
-                    }
+                // The note must still be the one removed: read the campaign now, and refuse
+                // when a note with its id or a file at its path is there.
+                if let Some((active, modules)) = campaign {
+                    self.reload_snapshot(active, modules);
                 }
-            }
-            KeptResult::EncounterRemoved => {
-                let Some(removed) = &self.removed_encounter else {
+                let Some(removed) = self.removed.get(&id) else {
+                    self.error = Some(format!(
+                        "The {noun} did not come back: a note with its id or its path is in \
+                         the campaign now."
+                    ));
                     return false;
                 };
                 match removed.restore() {
                     Ok(()) => {
-                        self.removed_encounter = None;
+                        self.removed.remove(&id);
                         if let Some((active, modules)) = campaign {
                             self.reload_snapshot(active, modules);
                         }
@@ -5849,7 +6104,8 @@ impl Encounters {
                         true
                     }
                     Err(error) => {
-                        self.error = Some(format!("The encounter did not come back: {error}"));
+                        self.error =
+                            Some(format!("The {} did not come back: {error}", removed.noun()));
                         false
                     }
                 }
@@ -5883,6 +6139,29 @@ impl Encounters {
             .ok_or("The note changed on disk. Nothing was removed.")?;
         groups::RemovedNote::remove(active, &shown, kind)
     }
+    /// Remove a group or an encounter the list shows: a new removal with its own Undo. An
+    /// earlier removal keeps its own.
+    fn remove_note(&mut self, active: &Campaign, campaigns: &Campaigns, path: &str, kind: &str) {
+        match self.remove_shown(active, path, kind) {
+            Ok(removed) => {
+                let unsynced = removed.unsynced.clone();
+                // The note owns its result: a new removal of it replaces the old one.
+                let id = Removal(removed.id);
+                self.removed.insert(id, removed);
+                Self::record_kept(
+                    &mut self.removals,
+                    self.active.as_ref(),
+                    KeptResult::Removed(id),
+                );
+                self.reload_snapshot(active, campaigns.modules());
+                self.saved = true;
+                if unsynced.is_some() {
+                    self.error = unsynced;
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
     pub fn list_act(&mut self, action: ListAction, active: &Campaign, campaigns: &Campaigns) {
         self.clear_notice();
         match action {
@@ -5899,36 +6178,10 @@ impl Encounters {
                 Err(e) => self.error = Some(e),
             },
             ListAction::RemoveGroup(path) => {
-                match self.remove_shown(active, &path, "encounter_group") {
-                    Ok(removed) => {
-                        let unsynced = removed.unsynced.clone();
-                        self.removed_saved_group = Some(removed);
-                        self.removed_encounter = None;
-                        self.stamp_kept(KeptResult::GroupRemoved);
-                        self.reload_snapshot(active, campaigns.modules());
-                        self.saved = true;
-                        if unsynced.is_some() {
-                            self.error = unsynced;
-                        }
-                    }
-                    Err(error) => self.error = Some(error),
-                }
+                self.remove_note(active, campaigns, &path, "encounter_group");
             }
             ListAction::RemoveEncounter(path) => {
-                match self.remove_shown(active, &path, "encounter") {
-                    Ok(removed) => {
-                        let unsynced = removed.unsynced.clone();
-                        self.removed_encounter = Some(removed);
-                        self.removed_saved_group = None;
-                        self.stamp_kept(KeptResult::EncounterRemoved);
-                        self.reload_snapshot(active, campaigns.modules());
-                        self.saved = true;
-                        if unsynced.is_some() {
-                            self.error = unsynced;
-                        }
-                    }
-                    Err(error) => self.error = Some(error),
-                }
+                self.remove_note(active, campaigns, &path, "encounter");
             }
             ListAction::Resume(path) => self.open_saved_run(&path, active),
             ListAction::ContinueFight(path) => self.continue_saved_run(&path, active),
@@ -7756,6 +8009,237 @@ mod tests {
             (250, None),
             "{unreadable:?}"
         );
+        // Both kinds: a member made by hand joins the linked copies. Three at level 3 give
+        // 450 / 675 / 1200.
+        fs::write(&path, text).unwrap();
+        let mira = hand_member(dir.path(), "Mira", "3");
+        let both = Snapshot::load(&campaign, &[]).unwrap();
+        let kinds: Vec<_> = both
+            .creatures
+            .iter()
+            .filter_map(|c| c.member.clone())
+            .collect();
+        assert!(
+            kinds.contains(&splat_party::members::Source::ByHand { guest: false })
+                && kinds
+                    .iter()
+                    .any(|k| matches!(k, splat_party::members::Source::Linked { .. })),
+            "{kinds:?}"
+        );
+        assert_eq!(
+            weigh().rating.unwrap().budgets,
+            [450, 675, 1200],
+            "both kinds weigh the difficulty"
+        );
+        // Finding 9 of the review of PR 1110: with combat sync on, the linked copy's roster row
+        // leaves its HP to D&D Beyond, and the member made by hand keeps Starting HP and Temp
+        // HP: the roster asks the test Begin combat asks (`Creature::synced_sheet`).
+        let mut editor = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: Some(both),
+            ..Default::default()
+        };
+        editor.start_new_draft();
+        editor.draft.as_mut().unwrap().setup.combat_sync = true;
+        let ctx = StateContext::new();
+        let party = splat_party::party::Party::default();
+        let mut values = |id: Uuid| {
+            let snapshot = editor.snapshot.as_ref().unwrap();
+            let key = editor
+                .draft
+                .as_ref()
+                .unwrap()
+                .setup
+                .roster
+                .iter()
+                .find(|slot| {
+                    slot.creature
+                        .as_ref()
+                        .and_then(|r| snapshot.catalogue.resolve_ref(r).ok())
+                        == Some(id)
+                })
+                .map(|slot| slot.key.clone())
+                .unwrap();
+            editor.expanded = Some(key.clone());
+            editor
+                .roster_view(&ctx, &party, true)
+                .unwrap()
+                .rows
+                .into_iter()
+                .find(|row| row.key == key)
+                .and_then(|row| row.form)
+                .map(|form| form.values.len())
+        };
+        assert_eq!(
+            (values(pc), values(mira)),
+            (Some(0), Some(2)),
+            "only the linked copy's HP waits for D&D Beyond"
+        );
+    }
+
+    /// A member made on the Party page, as the page writes it.
+    fn hand_member(root: &std::path::Path, name: &str, level: &str) -> Uuid {
+        let form = splat_party::members::Form {
+            name: name.into(),
+            level: level.into(),
+            class: "Fighter".into(),
+            armor_class: "16".into(),
+            max_hp: "28".into(),
+            initiative: "+2".into(),
+            ..Default::default()
+        };
+        let (path, text) = splat_party::members::new_note(&form).unwrap();
+        fs::create_dir_all(root.join(splat_party::members::FOLDER)).unwrap();
+        fs::write(root.join(&path), &text).unwrap();
+        Entry::parse(&path, &text).unwrap().id
+    }
+
+    /// T7: a campaign with no D&D Beyond link and only members made by hand has a party: they
+    /// weigh the difficulty by their levels, a new fight starts with them, and Begin combat takes
+    /// their HP, AC and initiative bonus. A hand-made note outside the Characters folder is not
+    /// a member, as the Party page does not read it.
+    #[test]
+    fn a_party_made_by_hand_weighs_and_begins_a_fight() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut campaign = campaign(dir.path());
+        campaign.dndbeyond_campaign_id = None;
+        let ana = hand_member(dir.path(), "Ana", "3");
+        let bex = hand_member(dir.path(), "Bex", "3");
+        // Copies outside the folder: one at the top, one moved to a `Characters` folder
+        // elsewhere, and one there that Splat cannot read. None of them is a member.
+        let text = fs::read_to_string(dir.path().join("Characters/Ana.md")).unwrap();
+        let retired = dir.path().join("Retired/Characters");
+        fs::create_dir_all(&retired).unwrap();
+        for (path, text) in [
+            (dir.path().join("Stray.md"), text.clone()),
+            (retired.join("Cal.md"), text.clone()),
+            (
+                retired.join("Dee.md"),
+                text.replace("level: 3", "level: three"),
+            ),
+        ] {
+            fs::write(
+                path,
+                text.replace(&ana.to_string(), &Uuid::new_v4().to_string()),
+            )
+            .unwrap();
+        }
+        let monster = creature(dir.path(), "Monster", false);
+        let snapshot = Snapshot::load(&campaign, &[]).unwrap();
+        let party: Vec<_> = snapshot
+            .creatures
+            .iter()
+            .filter(|c| c.party)
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(party, [ana, bex], "the party made by hand");
+        assert_eq!(
+            snapshot
+                .scale
+                .party
+                .keys()
+                .copied()
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([ana, bex]),
+            "the party that weighs the difficulty, with no copy outside the folder"
+        );
+        assert_eq!(
+            snapshot
+                .scale
+                .weigh(&[], [Some(250)])
+                .rating
+                .unwrap()
+                .budgets,
+            [300, 450, 800]
+        );
+        let mut editor = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: Some(snapshot),
+            ..Default::default()
+        };
+        editor.start_new_draft();
+        let draft = editor.draft.as_mut().unwrap();
+        assert_eq!(
+            draft.setup.roster.len(),
+            2,
+            "a new fight starts with the party"
+        );
+        draft.add(monster, false);
+        draft.name = "Ambush".into();
+        draft.save(&campaign, &[]).unwrap();
+        let mut run = editor.start_run(&campaign, &[]).unwrap();
+        let first = &run.state.participants[0];
+        assert_eq!(
+            (
+                first.name.as_str(),
+                first.max_hp,
+                first.hp(),
+                first.armor_class,
+                first.initiative_bonus
+            ),
+            ("Ana", Some(28), Some(28), Some(16), Some(2))
+        );
+
+        // Finding 2 of the review of PR 1110: in and after the fight she is a party member, as a
+        // linked copy is (`encounter_run::is_player`). Damage takes her to 7 HP.
+        use crate::encounter_run::Command;
+        for index in 0..run.state.participants.len() {
+            let total = 20 - i64::try_from(index).unwrap();
+            run.apply(Command::Initiative(index, Some(total))).unwrap();
+        }
+        run.apply(Command::Begin).unwrap();
+        let runs = dir.path().join("Runs");
+        fs::create_dir_all(&runs).unwrap();
+        run.configure_storage(campaign.id, &runs, Default::default())
+            .unwrap();
+        run.apply(Command::Damage(0, 21)).unwrap();
+        // The party bar and the DM screen's party tile read her HP from the fight.
+        let now = run.party_now();
+        let mut party = splat_party::party::Party::default();
+        party
+            .by_hand
+            .sync(Some((campaign.id, dir.path().to_path_buf())));
+        let glance = party.glances(&now).into_iter().find(|g| g.name == "Ana");
+        assert_eq!(
+            glance.map(|g| g.hp),
+            Some(Some(7)),
+            "the bar and the tile show the fight's HP"
+        );
+        run.apply(Command::End("Won".into())).unwrap();
+        run.save().unwrap();
+        let path = run.path().unwrap().to_path_buf();
+        let summary = crate::encounter_run::fight_summary(&path, campaign.id).unwrap();
+        assert!(
+            summary
+                .rows
+                .iter()
+                .any(|row| row.id == ana && row.player && row.hp == Some(7)),
+            "the summary names her as a player at 7 HP: {:?}",
+            summary.rows
+        );
+        // The next fight starts her where this one left her, by the rule of every player
+        // (`Participant::carry_over`): the HP at the end of the session's last fight, unless a
+        // long rest since restored everyone or the encounter sets a starting HP.
+        let values = crate::encounter_run::party_at_end(&path, campaign.id).unwrap();
+        assert_eq!(values.get(&ana), Some(&(7, 0)), "her HP at the end");
+        editor.carry = Some(crate::encounter_run::Carry {
+            rest_order: 0,
+            from: "Ambush".into(),
+            full: false,
+            values,
+            missing: Vec::new(),
+        });
+        let second = editor.start_run(&campaign, &[]).unwrap();
+        assert_eq!(
+            second
+                .state
+                .participants
+                .iter()
+                .find(|p| p.definition.id == ana)
+                .and_then(|p| p.hp()),
+            Some(7),
+            "a second fight starts her at 7"
+        );
     }
     /// X2, review 290: a typed reason with no name known still says what is not known.
     #[test]
@@ -8599,6 +9083,16 @@ mod tests {
             "an unchanged poll keeps the revision and copies no fact of the run"
         );
         let current = editor.run().unwrap().live_info().unwrap().id;
+        // Review of PR 1080: the open fight is known by its file and its id. Another fight
+        // that a sync put at its path is not it, so its editor offers no `Go to the run`.
+        let open = editor.run().unwrap().live_info().unwrap();
+        assert!(editor.open_run_is(&open));
+        let mut other = open.clone();
+        other.id = Some(Uuid::new_v4());
+        assert!(
+            !editor.open_run_is(&other),
+            "another fight at the open run's path is not the open fight"
+        );
         editor.open_saved_run(&path, &campaign);
         assert_eq!(editor.run().unwrap().live_info().unwrap().id, current);
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -9054,6 +9548,50 @@ mod tests {
             .text()
         };
         assert_eq!(summary(&d), "1 party · Changed");
+        // Review of PR 1080: Start fight asks the roster's count of rows, in Ready and in
+        // History alike: one creature, on a side the DM named, is enough.
+        d.setup.roster[0].overrides = Mapping::new();
+        d.setup.roster[0].side = "rivals".into();
+        // Keep in Ready, so the played encounter is in both lists.
+        d.setup.repeatable = true;
+        d.keep_sides();
+        d.save(&campaign, &[]).unwrap();
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            draft: Some(Draft::open(&campaign.path, &d.path).unwrap()),
+            ..Default::default()
+        };
+        let mut run = page.start_run(&campaign, &[]).unwrap();
+        run.apply(crate::encounter_run::Command::Initiative(0, Some(10)))
+            .unwrap();
+        run.apply(crate::encounter_run::Command::Begin).unwrap();
+        run.apply(crate::encounter_run::Command::End("Won".into()))
+            .unwrap();
+        run.save().unwrap();
+        drop(run);
+        page.draft = None;
+        page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
+        let mut book = crate::timeline::Book::default();
+        let story = Story {
+            events: book.run_events(),
+            sessions: &[],
+            revision: None,
+        };
+        let body = page.ledger_data(&story);
+        let model::Body::Ledger(ledger) = &*body else {
+            panic!("the ledger is read");
+        };
+        let ready = &ledger.ready[0];
+        assert_eq!(
+            ready.start_blocked, None,
+            "Ready starts a fight whose roster has one row"
+        );
+        let past = &ledger.history.sessions[0].1[0];
+        assert_eq!(
+            past.template.as_ref().map(|(_, blocked)| *blocked),
+            Some(None),
+            "History starts a fight whose roster has one row"
+        );
         slot_override(&mut d, 0, "{side: ' party '}");
         assert_eq!(summary(&d), "1 party · Changed");
         // iter-26-B FL2: the members in a group's form: each with its count, also one, joined

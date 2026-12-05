@@ -41,7 +41,7 @@ pub(super) fn render(
             .into_any_element();
     }
     let mut dots = div().flex().flex_row().items_center().flex_none();
-    if shown.grids.len() > 1 {
+    if shown.grids.len() > 1 && theme::MIN_TARGET * (shown.grids.len() as f32) < grid_width / 3.0 {
         while root.pages.screen.dots.len() < shown.grids.len() {
             root.pages
                 .screen
@@ -53,38 +53,57 @@ pub(super) fn render(
             dots = dots.child(dot(root, shown, at, grid_width, row_height, window, cx));
         }
     }
-    band.child(div().flex_1().min_w_0().child(kit::text::one_line(
-        Type::Small,
-        c.muted,
-        shown.grid.name.clone(),
-    )))
-    .child(dots)
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .gap(S)
-            // A blocked `Arrange` says why without a hover, whole: the end takes its width, and
-            // the dots give up the centre.
-            .when(stacked, |end| {
-                end.flex_none()
-                    .child(div().min_w_0().child(kit::text::one_line(
-                        Type::Small,
-                        c.muted,
-                        super::arrange::STACKED,
-                    )))
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .child(super::arrange::arrange_button(stacked, cx)),
-            ),
-    )
-    .into_any_element()
+    let name = if shown.grids.len() > 1 {
+        let trigger = kit::Button::quiet("screen-grid-picker-button", shown.grid.name.clone())
+            .line_start()
+            .fit()
+            .name("Switch grid")
+            .icon_after(crate::gui::icons::EXPAND)
+            .density(Density::Read);
+        let mut menu = kit::MenuButton::new("screen-grid-picker", trigger);
+        for (at, (id, name)) in shown.grids.iter().enumerate() {
+            let (id, campaign) = (id.clone(), shown.campaign);
+            menu = menu.item(
+                kit::MenuItem::keyed(id.0.clone(), name.clone())
+                    .checked(at == shown.at)
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        super::show_grid(root, campaign, &id);
+                        cx.notify();
+                    })),
+            );
+        }
+        menu.into_any_element()
+    } else {
+        kit::text::one_line(Type::Small, c.muted, shown.grid.name.clone()).into_any_element()
+    };
+    band.child(div().flex_1().min_w_0().child(name))
+        .child(dots)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap(S)
+                // A blocked `Arrange` says why without a hover, whole: the end takes its width, and
+                // the dots give up the centre.
+                .when(stacked, |end| {
+                    end.flex_none()
+                        .child(div().min_w_0().child(kit::text::one_line(
+                            Type::Small,
+                            c.muted,
+                            super::arrange::stacked_reason(root, window, cx),
+                        )))
+                })
+                .child(div().flex_none().child(super::keys::button()))
+                .child(div().flex_none().child(super::arrange::arrange_button(
+                    stacked.then(|| super::arrange::stacked_reason(root, window, cx)),
+                    cx,
+                ))),
+        )
+        .into_any_element()
 }
 
 /// Grid `at`'s dot: a 24 px target that shows the grid, with its preview on hover and focus.

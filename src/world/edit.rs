@@ -1205,9 +1205,15 @@ mod tests {
             dndbeyond_campaign_id: None,
             dndbeyond_campaign_name: None,
         };
-        super::super::create_entry(&campaign, "Zarel", "npc").unwrap();
-        super::super::create_entry(&campaign, "Arena Guild", "faction").unwrap();
-        let id = super::super::create_entry(&campaign, "Rook", "npc").unwrap();
+        super::super::create_entry(&campaign, "Zarel", &super::super::WorldType::NPC).unwrap();
+        super::super::create_entry(
+            &campaign,
+            "Arena Guild",
+            &super::super::WorldType::from_words("faction"),
+        )
+        .unwrap();
+        let id =
+            super::super::create_entry(&campaign, "Rook", &super::super::WorldType::NPC).unwrap();
         let path = dir.path().join("NPCs/Rook.md");
         let missing = Uuid::new_v4();
         let file = format!(
@@ -1263,8 +1269,14 @@ mod tests {
             dndbeyond_campaign_id: None,
             dndbeyond_campaign_name: None,
         };
-        let id = super::super::create_entry(&campaign, "Rook", "npc").unwrap();
-        super::super::create_entry(&campaign, "Arena Guild", "faction").unwrap();
+        let id =
+            super::super::create_entry(&campaign, "Rook", &super::super::WorldType::NPC).unwrap();
+        super::super::create_entry(
+            &campaign,
+            "Arena Guild",
+            &super::super::WorldType::from_words("faction"),
+        )
+        .unwrap();
         let file = format!(
             "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_part_of: # Keep these exact bytes.\n- '[[Zarel|the Archdevil]]'\n- {{id: {}, link: '[[Lost Guild|the lost]]'}}\nsplat_status: alive\n---\n\n# Rook\n\nKeeps the gate.\n",
             Uuid::new_v4()
@@ -1634,8 +1646,18 @@ mod tests {
             dndbeyond_campaign_id: None,
             dndbeyond_campaign_name: None,
         };
-        super::super::create_entry(&campaign, "Added Guild", "faction").unwrap();
-        super::super::create_entry(&campaign, "Outside Guild", "faction").unwrap();
+        super::super::create_entry(
+            &campaign,
+            "Added Guild",
+            &super::super::WorldType::from_words("faction"),
+        )
+        .unwrap();
+        super::super::create_entry(
+            &campaign,
+            "Outside Guild",
+            &super::super::WorldType::from_words("faction"),
+        )
+        .unwrap();
         let id = Uuid::new_v4();
         let readable = format!(
             "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Safe Rook\nsplat_type: npc\nsplat_part_of: # Keep the stored groups.\n- \"[[Zarel|the Archdevil]]\" # Keep the alias.\nsplat_status: alive\n---\n\n# Safe Rook\n\nKeeps the gate.\n"
@@ -1909,7 +1931,7 @@ mod tests {
         };
         let (home_dir, other_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (home, other) = (campaign(home_dir.path()), campaign(other_dir.path()));
-        let id = super::super::create_entry(&home, "Rook", "npc").unwrap();
+        let id = super::super::create_entry(&home, "Rook", &super::super::WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&home)).unwrap();
         let entry = &index.items[index.position(id).unwrap()].entry;
         let mut draft = EditDraft::open(&home, entry).unwrap();
@@ -1951,7 +1973,12 @@ mod tests {
             dndbeyond_campaign_id: None,
             dndbeyond_campaign_name: None,
         };
-        let place = super::super::create_entry(&campaign, "Watch House", "location").unwrap();
+        let place = super::super::create_entry(
+            &campaign,
+            "Watch House",
+            &super::super::WorldType::LOCATION,
+        )
+        .unwrap();
         let id = super::super::create_generated(
             &campaign,
             &crate::npc_generator::Generated {

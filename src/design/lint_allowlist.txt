@@ -26,8 +26,11 @@ src/world/lines.rs fact-owner 1
 # bytes dropped (one guarded write, its Undo record unused). Each allow of the Library writers'
 # ban stands on the one statement that calls them (#1028): `ContentEdits::apply_checked` and the
 # Library's `undo_dependency` each write and, on a fault, write back, so each has two.
+# `members::ByHand::save` writes a party member made by hand: one guarded write, new or over the
+# bytes it read.
 crates/campaign/src/file_batch.rs ban-allow 9
 crates/campaign/src/file_batch/owned.rs ban-allow 2
+crates/campaign/src/file_batch/trash.rs ban-allow 3
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 3
 src/campaign_content.rs ban-allow 5
@@ -45,6 +48,7 @@ src/library.rs ban-allow 5
 src/library/catalogue.rs ban-allow 3
 src/library/model.rs ban-allow 3
 src/party.rs ban-allow 1
+src/party_support/members.rs ban-allow 1
 src/processing/settings.rs ban-allow 2
 src/sessions.rs ban-allow 1
 src/sessions/page.rs ban-allow 1
@@ -57,12 +61,14 @@ src/world.rs ban-allow 2
 src/world/repair.rs ban-allow 1
 src/world/texts.rs ban-allow 1
 # Raw file writes by their spelling (`raw-write`, #1028): only the files of `file_batch` (its
-# swaps, moves, creations and the test builds' outside write; the owned list; the WAV lengths) and
+# swaps, moves, creations and the test builds' outside write; the owned list; the WAV lengths; the
+# system Trash: its new records, a record that a refused move takes back, its probe's own file) and
 # the writers outside every campaign folder (the character cache, the device id, the UI state and
 # its lock, the processing settings, a GUI test process's cache folder: its lock file, its rename
 # into place, its removal by the next process).
 crates/campaign/src/file_batch.rs raw-write 12
 crates/campaign/src/file_batch/owned.rs raw-write 2
+crates/campaign/src/file_batch/trash.rs raw-write 3
 crates/campaign/src/file_batch/wav.rs raw-write 1
 crates/character/src/character/cache.rs raw-write 4
 src/gui/harness.rs raw-write 3
@@ -75,12 +81,15 @@ src/ui_state.rs raw-write 2
 # or an element counted on the same line or made focusable just before it.
 # Library: the entry list's row handle, on the row's cell (Up and Down move it).
 src/gui/pages/library/list.rs page-focus 2
-# Lookup: its frame in the side panel or its tile, so Alt+Left goes to Lookup beside the Library.
+# Lookup: its frame in the side panel or its tile, so a press in Lookup gives it its keys.
 src/gui/pages/lookup/mod.rs page-focus 2
 # Party bar: the `N more` count, a Tab stop that shows the hidden members.
 src/gui/pages/party/bar.rs page-focus 3
 # Reader: each control in an entry (a link, a dice number) is a Tab stop with its own handle.
 src/gui/pages/reader/entry/mod.rs page-focus 3
+# Run: Begin combat's button (Enter after the last initiative goes there) and the first
+# Conditions toggle (C moves the keyboard there).
+src/gui/pages/run/mod.rs page-focus 2
 # DM screen: the band's grid dots (Tab stops), each tile's box and its rows' parts (the tile
 # contract's focus rule), and the shared strip's unselected tabs (Tab stops).
 src/gui/pages/screen/band.rs page-focus 3
@@ -90,8 +99,18 @@ src/gui/pages/screen/tabs.rs page-focus 2
 # Session page: the `/` menu's search and the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
 src/gui/pages/sessions/note.rs page-focus 2
+# Session plan: the Add strip's Fight button's handle, so a new session's keyboard starts there.
+src/gui/pages/sessions/plan.rs page-focus 1
 src/gui/pages/sessions/session.rs page-focus 2
 src/gui/pages/sessions/slash.rs page-focus 1
 # World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field.
 src/gui/pages/world/panes.rs page-focus 1
 src/gui/pages/world/reader.rs page-focus 3
+# A system error turned straight into words (`raw-io-error`): the GUI tests' fixtures stop a
+# test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
+src/commands.rs raw-io-error 1
+src/fixtures.rs raw-io-error 16
+# A selected fill by hand (`selected-fill`): Party's open sheet entry (its state is the chevron,
+# not a selection) and the run dock's panel under the selected participant are no list rows.
+src/gui/pages/party/sheet.rs selected-fill 1
+src/gui/pages/run/dock.rs selected-fill 1

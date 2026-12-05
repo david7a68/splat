@@ -437,3 +437,97 @@ impl Run {
         (matches, shown)
     }
 }
+
+/// A party member who is not in the fight now (`members_to_join`): not in the run at all, or
+/// in it and absent, at this row.
+pub struct MemberToJoin {
+    pub member: Arc<RunCreature>,
+    pub absent: Option<usize>,
+}
+
+impl Run {
+    /// The campaign's party members who are not present in this fight, in the party's order:
+    /// each one Arrivals offers. One pass over the rows, then one over the party.
+    pub fn members_to_join(&self) -> Vec<MemberToJoin> {
+        let Some(party) = &self.party else {
+            return Vec::new();
+        };
+        let mut rows = std::collections::BTreeMap::new();
+        for (index, p) in self.state.participants.iter().enumerate() {
+            let row = rows.entry(p.definition.id).or_insert(index);
+            if p.present {
+                *row = index;
+            }
+        }
+        party
+            .iter()
+            .filter_map(|member| match rows.get(&member.entry.id) {
+                Some(&index) if self.state.participants[index].present => None,
+                row => Some(MemberToJoin {
+                    member: member.clone(),
+                    absent: row.copied(),
+                }),
+            })
+            .collect()
+    }
+
+    /// A party member joins the fight late, as a group does, from Arrivals: a member who is in
+    /// the run as absent is marked present; one who is not in it joins on the total typed
+    /// beside them, or by rolling, with the HP `carry` gives them (the session's last fight or
+    /// rest, by the one carry-over rule). Either way it is one step, Undo takes it back, and
+    /// the fight's one rule (`unfit_for_combat`) refuses an arrival with no valid HP.
+    pub fn member_joins(&mut self, id: uuid::Uuid, carry: Option<&super::Carry>) {
+        if !self.takes_arrivals() {
+            self.error = Some("This encounter has ended. Undo the ending to continue.".into());
+            return;
+        }
+        let Some(join) = self
+            .members_to_join()
+            .into_iter()
+            .find(|join| join.member.entry.id == id)
+        else {
+            return;
+        };
+        if let Some(index) = join.absent {
+            self.run_command(Command::Presence(index, true));
+            return;
+        }
+        let typed = self.member_totals.get(&id).map_or("", String::as_str);
+        let total = match super::view::arrival_total(typed) {
+            Ok(total) => total,
+            Err(reason) => {
+                self.error = Some(reason.into());
+                return;
+            }
+        };
+        let entry = join.member.entry.clone();
+        let group = Arc::new(RunGroup {
+            id: crate::hermetic::new_uuid(),
+            path: String::new(),
+            name: entry.name.clone(),
+            side: PARTY_SIDE.to_owned(),
+            members: vec![GroupMember {
+                entry,
+                count: 1,
+                overrides: Overrides::default(),
+            }],
+            notes: String::new(),
+            xp: 0,
+            xp_unknown: Vec::new(),
+            unavailable: 0,
+            unavailable_members: Vec::new(),
+            warnings: Vec::new(),
+            problem: None,
+            encounter: None,
+            encounter_name: None,
+        });
+        self.run_command(Command::MemberJoins(group, total, carry.cloned()));
+        if self.error.is_none() {
+            self.member_totals.remove(&id);
+            self.return_focus = self.lookup_open;
+        }
+    }
+}
+
+/// The side a party member joins on.
+const PARTY_SIDE: &str = "party";

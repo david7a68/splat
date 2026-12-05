@@ -107,6 +107,8 @@ pub struct Tile {
 
 impl Tile {
     pub const EMPTY_TITLE: &str = "Empty tile";
+    /// What `Add tile` says an empty tile is.
+    pub const EMPTY_ABOUT: &str = "A tile with no tabs. Add them in play.";
 
     /// A new tile, with no fields this Splat does not know.
     pub fn new(id: TileId, place: Place, kind: Kind) -> Self {
@@ -256,11 +258,7 @@ impl Grid {
                 Kind::Lookup if tabs.has_lookup() => {
                     return Err(super::Why::Grid(Refused::SecondLookup));
                 }
-                Kind::Entry(pin)
-                    if tabs.as_slice().iter().any(
-                        |tab| matches!(tab.kind(), Kind::Entry(held) if held.entry == pin.entry),
-                    ) =>
-                {
+                Kind::Entry(pin) if tabs.entry_ref_taken(pin, None) => {
                     return Err(super::Why::Grid(Refused::SameEntry));
                 }
                 _ => {}

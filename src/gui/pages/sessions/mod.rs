@@ -68,6 +68,8 @@ pub struct State {
     /// Each Add menu's list of names (Fight, Group): its scroll and its active row. A new
     /// search or a new opening clears the row.
     pub(super) add_menu: [crate::gui::kit::KeyList; 2],
+    /// The Add strip's Fight button: a new session's keyboard starts there.
+    pub(super) add_fight_focus: Option<gpui::FocusHandle>,
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
     /// facts stay the same (`with_plan`).
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
@@ -425,10 +427,11 @@ fn notes_view(
             root.app.sessions.gv_open_form();
             cx.notify();
         }));
-        return kit::empty_state(
+        return super::page_empty(
+            crate::Page::Sessions,
             icons::SESSIONS,
             "No session notes yet",
-            "Start a session from a template. It holds tonight’s plan and your notes.",
+            Some("Start the first one from a template."),
             Some(button),
         )
         .into_any_element();

@@ -74,8 +74,12 @@ pub struct Event {
     /// What the encounter run recorded. Splat keeps this up to date, not the DM.
     #[serde(default, skip_serializing_if = "is_empty")]
     pub result: String,
+    /// The session the event was planned or first played in. It is private: a question "is
+    /// this event in that session" goes through [`Event::is_in`], which also counts a fight
+    /// that went on in a later session. [`Event::own_session`] reads it for the few questions
+    /// that are about the first session only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<Uuid>,
+    session: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Uuid>,
     /// The marker this came from, so that a rename does not offer it again.
@@ -183,6 +187,40 @@ impl<'a> Stored<'a> {
 }
 
 impl Event {
+    /// A new event with no title and no fields yet, in its own session.
+    pub fn new(id: String, kind: Kind, session: Option<Uuid>) -> Self {
+        Self {
+            id,
+            kind,
+            title: String::new(),
+            duration: String::new(),
+            place: String::new(),
+            notes: String::new(),
+            result: String::new(),
+            session,
+            run: None,
+            marker: String::new(),
+            restores: false,
+            continued_in: None,
+            played_order: 0,
+            checks_table: None,
+            checks: Vec::new(),
+            within: None,
+            extra: Default::default(),
+        }
+    }
+
+    /// The session the event was planned or first played in, never a later one it went on in.
+    /// To ask whether the event is in a session, use [`Event::is_in`].
+    pub fn own_session(&self) -> Option<Uuid> {
+        self.session
+    }
+
+    /// Give the event its own session (a new event, or a move to another session).
+    pub fn set_own_session(&mut self, session: Option<Uuid>) {
+        self.session = session;
+    }
+
     /// Does this event belong to this session, or go on in it?
     pub fn is_in(&self, session: Option<Uuid>) -> bool {
         self.session == session || (session.is_some() && self.continued_in == session)

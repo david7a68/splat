@@ -168,9 +168,12 @@ pub(super) fn render(
         }
         _ => reading(),
     };
-    let footer_lines = footer("encounter-editor-footer", lines, cx);
-    div()
-        .relative()
+    // The editor's head, both panes and its footer share one scope: its results are the
+    // whole editor's.
+    let scope = kit::UndoScope::new("encounter-editor");
+    let footer_lines = footer("encounter-editor-footer", &scope, lines, cx);
+    scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()
@@ -566,7 +569,7 @@ fn roster_column(
         .child(
             kit::Checkbox::new(
                 "encounter-repeatable",
-                "Keep in Ready during a run",
+                "Keep in Ready when played",
                 roster.repeatable,
             )
             .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
@@ -575,7 +578,7 @@ fn roster_column(
             })),
         )
         .child(kit::help(
-            "Lists this encounter under Ready to run while a fight from it is unfinished. Start fight waits until no fight is open.",
+            "Lists this encounter under Ready to run while a fight from it is unfinished, and after it ends. Without it, a played encounter leaves Ready; History keeps it. Start fight waits until no fight is open.",
         ))
         .child(loot_block(root, view, roster, cx))
         .child(kit::gap(M))
@@ -673,11 +676,8 @@ fn owned_groups(
         let mut move_to = Vec::new();
         for (id, name) in &card.move_to {
             move_to.push(
-                kit::MenuItem::new(format!("Move to {name}")).on_click(owned_act(
-                    cx,
-                    index,
-                    OwnedAct::MoveTo(*id),
-                )),
+                kit::MenuItem::keyed(format!("move-to-{id}"), format!("Move to {name}"))
+                    .on_click(owned_act(cx, index, OwnedAct::MoveTo(*id))),
             );
         }
         let mut items = move_to;
@@ -989,14 +989,11 @@ fn roster_row(
             .on_click(roster_act(cx, RosterAct::Down(index))),
         kit::MenuItem::new("Duplicate").on_click(roster_act(cx, RosterAct::Duplicate(index))),
     ];
-    if row.make_yours {
+    if let Some(label) = row.make_yours {
         items.push(
-            kit::MenuItem::new("Make it yours").on_click(on_page(
-                cx,
-                move |page, _, active, campaigns| {
-                    page.make_yours(index, active, campaigns.modules())
-                },
-            )),
+            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, campaigns| {
+                page.make_yours(index, active, campaigns.modules())
+            })),
         );
     }
     items.push(

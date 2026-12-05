@@ -4,7 +4,7 @@
 //! the dot under the pointer).
 //!
 //! - `tile`: the one tile contract every kind plugs into (title line, focus look, a `Pane` body
-//!   with its own footer, the wrong-reference state).
+//!   and the wrong-reference state).
 //! - `tiles`: one module for each kind.
 //! - `band`: the grid's name, its dots and their preview.
 //! - `keys`: F6, Shift+F6, Alt+1 to Alt+9, Ctrl+PageUp and Ctrl+PageDown, Ctrl+1 to Ctrl+9.
@@ -13,7 +13,7 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{self, ShownGrid, TabId, TabKey, Tile, TileKey, View};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    ScrollHandle, Styled, UniformListScrollHandle, Window, div, px,
+    ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ use std::path::PathBuf;
 mod arrange;
 mod band;
 mod keys;
-pub(crate) use keys::{key_down, notes_key, save_key};
+pub(crate) use keys::{key_down, save_key};
 pub(crate) use tiles::session_editor;
 mod settings;
 mod tabs;
@@ -35,7 +35,6 @@ mod tests;
 /// Frame and strip state, keyed by the box on the grid.
 pub(crate) struct TileState {
     pub(crate) focus: FocusHandle,
-    pub(crate) undo_widths: crate::gui::kit::messages::UndoWidths,
     tabs: tabs::State,
     presented: Option<tabs::Presentation>,
 }
@@ -70,7 +69,10 @@ pub struct State {
     pub(crate) dots: Vec<FocusHandle>,
     /// The dot under the pointer: its grid's preview shows.
     pub(crate) hovered_dot: Option<usize>,
-    /// The page's mode in this window, with what only Arrange holds (a drag, the form open).
+    /// Lines that Lookup contributes from its tile or side panel this frame.
+    embedded_results: Vec<tile::PageLine>,
+    undo_widths: kit::messages::UndoWidths,
+    /// The page's mode in this window, with its open form or Arrange drag.
     /// It is read through `PageMode::at` ([`ground`]).
     pub(crate) mode: screen::PageMode<Form>,
     /// Arrange mode's own GPUI state (the grid's geometry, the cells in use).
@@ -86,20 +88,29 @@ pub struct State {
     pub(crate) test_rows: tiles::test_rows::Kept,
 }
 
-/// The one small form Arrange mode can hold open (`screen::Mode::open`): it goes, with its
-/// words and no write, when Arrange ends.
+/// The one small form the DM screen can hold open (`screen::Mode::open`).
 pub(crate) enum Form {
     /// A tile's settings.
     Settings(settings::Open),
     /// `Rename` of a grid.
     Rename(arrange::RenameOpen),
+    Due(settings::DueOpen),
 }
 
-impl screen::ArrangeForm for Form {
+impl screen::ScreenForm for Form {
+    fn opens_in_play(&self) -> bool {
+        match self {
+            Self::Settings(open) => open.opens_in_play(),
+            Self::Due(_) => true,
+            Self::Rename(_) => false,
+        }
+    }
+
     fn grid(&self) -> Option<&screen::GridId> {
         match self {
-            Self::Settings(open) => open.target().map(TabKey::grid),
+            Self::Settings(open) => Some(open.grid()),
             Self::Rename(open) => open.pending.target().map(screen::GridKey::grid),
+            Self::Due(open) => Some(open.tab.grid()),
         }
     }
 
@@ -107,6 +118,7 @@ impl screen::ArrangeForm for Form {
         match self {
             Self::Settings(open) => open.read_again(),
             Self::Rename(open) => open.read_again(),
+            Self::Due(_) => {}
         }
     }
 }
@@ -179,7 +191,6 @@ impl State {
             .entry(key.clone())
             .or_insert_with(|| TileState {
                 focus: cx.focus_handle(),
-                undo_widths: crate::gui::kit::messages::UndoWidths::default(),
                 tabs: tabs::State::default(),
                 presented: None,
             })
@@ -257,14 +268,31 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     }
 }
 
-/// What the page shows now: the one decision that drawing and the keys both take.
+/// What the page shows now: the one decision that drawing and the keys both take. The grid
+/// shows while a session is played, and in Arrange (`Mode::holds_grid`), which needs none.
 pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
+    let arranging = root.pages.screen.mode.last().holds_grid();
+    view_with(root, arranging)
+}
+
+/// The view as it is with Arrange on (`arranging`) or as the mode is.
+fn view_with(root: &mut SplatRoot, arranging: bool) -> Option<View> {
     let played = root.app.sessions.played_session() != crate::sessions::page::Played::No;
     root.app.screen.view(
         root.app.campaigns.active_id(),
-        played,
+        played || arranging,
         &root.app.screen_kept,
     )
+}
+
+/// The ground `Arrange` starts on: the grid, played or not.
+pub(super) fn ground_to_arrange(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+) -> screen::Ground {
+    let view = view_with(root, true);
+    ground_of(root, view.as_ref(), window, cx)
 }
 
 /// What the page stands on now (`screen::Ground`): the grid it shows and whether its room
@@ -359,6 +387,9 @@ impl Left {
 pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
     if matches!(left, Left::Removed { tiles, tabs } if tiles.is_empty() && tabs.is_empty()) {
         return;
+    }
+    if *left == Left::All {
+        root.pages.screen.mode.left_play(&root.app.screen);
     }
     if let Left::Removed { tabs, .. } = left {
         for key in tabs {
@@ -573,25 +604,37 @@ pub(crate) fn render(
     // A tile's refusal ends with the grid it was said in, and in Arrange.
     root.app.screen.refusal_stands(ground.grid(), arranging);
     let (body, band, tiles) = match view {
-        None => (div().into_any_element(), None, Footed::default()),
-        Some(View::NotPlayed) => (not_played(cx), None, Footed::default()),
-        Some(View::Fault(unreadable)) => {
-            (self::unreadable(root, &unreadable), None, Footed::default())
-        }
+        None => (div().into_any_element(), None, Vec::new()),
+        Some(View::NotPlayed) => (not_played(root, window, cx), None, Vec::new()),
+        Some(View::Fault(unreadable)) => (self::unreadable(root, &unreadable), None, Vec::new()),
         Some(View::Grid(shown)) => {
             let (area, band, tiles) = grid(root, shown, window, cx);
             (area, Some(band), tiles)
         }
     };
-    // The page's result area is the shell's, drawn in every view: the answer to an act never
-    // goes unseen because the view changed under it (a file that became unreadable). A tile drawn
-    // this frame split its own lines (`tile::FooterShape::split`) and gave the rest here; a
-    // line of a tile not drawn now shows here too.
-    let results = footer(root, tiles, cx);
-    let dialog = settings::dialog(root, window, cx).or_else(|| arrange::rename_dialog(root, cx));
-    div()
-        .id("screen-page")
-        .key_context("DmScreen")
+    // A result a tile asked for is in that tile's scope: Lookup's copy of it (Trackers beside the
+    // grid shows the same result) gives way, so Ctrl+Z in the tile reaches it.
+    let mut asked = tiles;
+    if let Some(from @ crate::trackers::view::AskedIn::Tile { .. }) =
+        root.app.trackers.result_origin().cloned()
+    {
+        asked.extend(tracker_result(root, from, window, cx));
+    }
+    let mut lines: Vec<_> = std::mem::take(&mut root.pages.screen.embedded_results)
+        .into_iter()
+        .filter(|line| {
+            line.order
+                .is_none_or(|order| asked.iter().all(|tile| tile.order != Some(order)))
+        })
+        .collect();
+    lines.extend(encounter_result(root, window, cx));
+    lines.extend(asked);
+    let results = footer(root, lines, window, cx);
+    let dialog = settings::dialog(root, window, cx)
+        .or_else(|| arrange::rename_dialog(root, cx))
+        .or_else(|| settings::due_dialog(root, window, cx));
+    page_scope()
+        .surface_in(div().id("screen-page"), "DmScreen")
         .flex()
         .flex_col()
         .size_full()
@@ -602,8 +645,77 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// No session is being played: the page's empty state, with `Go to Sessions`.
-fn not_played(cx: &mut Context<SplatRoot>) -> AnyElement {
+/// No session is being played: the page's empty state. It says when a session is played (the
+/// rule of `Sessions::played_session`), then the next steps: `Resume fight` while one fight is
+/// paused, `New session` (on Sessions, as the Notes panel's), and `Arrange`, which needs no
+/// session (`Mode::holds_grid`). `Arrange` waits, and says why under the steps, while the
+/// room is stacked (`arrange::stacked_reason`) or `DM screen.json` cannot be read; then the
+/// file's fault follows, as the page's fault view says it ([`fault_message`]).
+fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let fault = root.app.screen.screen().err().cloned();
+    let waits = if fault.is_some() {
+        Some(ARRANGE_WAITS_FOR_FILE)
+    } else if stacked(room_width(root, window, cx)) {
+        Some(arrange::stacked_reason(root, window, cx))
+    } else {
+        None
+    };
+    let paused = root.app.encounters.paused_run().map(|run| {
+        (
+            run.path.clone(),
+            run.encounter.clone(),
+            root.app.encounters.paused_run_count(),
+        )
+    });
+    let resumes = paused.is_some();
+    let mut steps = div().flex().flex_row().flex_wrap().items_center().gap(S);
+    if let Some((path, name, fights)) = paused {
+        let words = if fights == 1 {
+            format!("Resume “{name}”")
+        } else {
+            crate::design::count(fights, "paused fight", "paused fights")
+        };
+        steps = steps.child(
+            kit::Button::primary("screen-resume", "Resume fight")
+                .icon(icons::RUN)
+                .hint(words)
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    if fights > 1 {
+                        root.show_page(crate::Page::Encounters, cx);
+                    } else if let Some(active) = root.app.campaigns.active_campaign() {
+                        root.app.encounters.open_saved_run(&path, &active);
+                        cx.notify();
+                    }
+                })),
+        );
+    }
+    let new = if resumes {
+        kit::Button::secondary("screen-new-session", "New session")
+    } else {
+        kit::Button::primary("screen-new-session", "New session")
+    };
+    steps = steps
+        .child(
+            new.icon(icons::ADD)
+                .blocked(
+                    root.app
+                        .sessions
+                        .gv_locked()
+                        .then_some("Other sessions wait until you choose what to keep."),
+                )
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.app.sessions.gv_start_new_session();
+                    root.show_page(crate::Page::Sessions, cx);
+                })),
+        )
+        .child(
+            kit::Button::secondary("screen-empty-state-arrange", "Arrange")
+                .name("Arrange the DM screen")
+                .blocked(waits)
+                .on_click(cx.listener(|root, _, window, cx| {
+                    arrange::go(root, screen::Move::Arrange { stacked: false }, window, cx);
+                })),
+        );
     div()
         .flex()
         .flex_col()
@@ -613,23 +725,61 @@ fn not_played(cx: &mut Context<SplatRoot>) -> AnyElement {
             None,
             Vec::new(),
         ))
-        .child(kit::empty_state(
+        .child(crate::gui::pages::page_empty(
+            crate::Page::Screen,
             icons::SCREEN,
             "No session is being played",
-            "It holds the party, the fight and your notes while you play.",
+            Some(NOT_PLAYED_RULE),
             Some(
-                kit::Button::primary("screen-go-sessions", "Go to Sessions").on_click(
-                    cx.listener(|root, _, _, cx| root.show_page(crate::Page::Sessions, cx)),
-                ),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(S)
+                    .child(steps)
+                    .children(waits.map(|why| kit::text(Type::Small, colors().muted, why))),
             ),
         ))
+        .children(fault.map(|fault| {
+            div()
+                .pt(L)
+                .max_w(theme::READER_MEASURE)
+                .child(fault_message(root, &fault))
+        }))
         .into_any_element()
 }
+
+/// Why the empty state's `Arrange` waits while `DM screen.json` cannot be read.
+const ARRANGE_WAITS_FOR_FILE: &str = "Fix DM screen.json to arrange tiles.";
+
+/// When the DM screen shows a session, after the page's purpose (`Page::purpose`).
+pub(crate) const NOT_PLAYED_RULE: &str = "It shows the session you play. A session plays \
+    while a fight is open, a recording is live, or its note is dated today or later.";
 
 /// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
 /// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
 /// `Open the folder`. The rest of the campaign works.
 fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(kit::page_header(
+            crate::Page::Screen.name(),
+            None,
+            Vec::new(),
+        ))
+        .child(
+            div()
+                .max_w(theme::READER_MEASURE)
+                .child(fault_message(root, unreadable)),
+        )
+        .into_any_element()
+}
+
+/// What is wrong with `DM screen.json` and where, the parser's words, the next step and
+/// `Open the folder`: the one message of the file's fault, in the fault view and under the
+/// empty state.
+fn fault_message(root: &SplatRoot, unreadable: &screen::Unreadable) -> kit::Message {
     let c = colors();
     let (first, next) = match unreadable.line {
         Some(line) => (
@@ -654,64 +804,192 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
                 .on_click(move |_, _, cx| cx.open_url(&url)),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(kit::page_header(
-            crate::Page::Screen.name(),
-            None,
-            Vec::new(),
-        ))
-        .child(div().max_w(theme::READER_MEASURE).child(message))
-        .into_any_element()
+    message
 }
 
-/// The tiles drawn this frame, and the footer lines their rooms gave to the page's footer, in
-/// the tiles' order, each with its tile's press handler (`tile::Drawn`).
-#[derive(Default)]
-struct Footed {
-    drawn: Vec<TileKey>,
-    to_page: Vec<tile::PageLine>,
+/// The Undo scope of the page outside every tile (the Arrange band, the page itself): the page's
+/// own results are in it (`kit::undo_key`).
+fn page_scope() -> kit::UndoScope {
+    kit::UndoScope::new("screen-page")
 }
 
-/// The page's footer of the DM screen: the last write's result with its Undo, and a write that
-/// did not land, when no tile drawn this frame owns them (a tile owns its own lines and split
-/// them, `tile::FooterShape::split`); then the lines the drawn tiles gave the page. `None` while
-/// it holds nothing.
-fn footer(root: &SplatRoot, tiles: Footed, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+/// `scope`: the scope the lines belong to (a tile's, `tile::scope`; Lookup's; the page's),
+/// whose Ctrl+Z presses their Undo though they are drawn in the page's footer.
+fn result_elements<A: Clone + 'static>(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+    id: impl Into<gpui::ElementId>,
+    scope: &kit::UndoScope,
+    lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
+    press: impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static,
+) -> Vec<tile::PageLine> {
+    let orders: Vec<_> = lines.iter().map(|line| line.ticket_order()).collect();
+    let width = root.page_width(window, cx).min(theme::LIST_MEASURE);
+    let rendered = kit::messages::lines_in(
+        id,
+        scope,
+        lines,
+        kit::messages::Room {
+            width,
+            widths: &mut root.pages.screen.undo_widths,
+        },
+        window,
+        cx,
+        press,
+    );
+    orders
+        .into_iter()
+        .zip(rendered)
+        .map(|(order, element)| tile::PageLine { order, element })
+        .collect()
+}
+
+pub(crate) fn begin_results(root: &mut SplatRoot) {
+    root.pages.screen.embedded_results.clear();
+    root.pages.screen.undo_widths.frame();
+}
+
+/// Send lines from Lookup or Trackers to the shared footer while the DM screen is open. They are
+/// in Lookup's scope where Lookup is drawn (`lookup::State::undo_scope`): its tile's, or its
+/// panel's.
+pub(crate) fn embedded_results<A: Clone + 'static>(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+    id: impl Into<gpui::ElementId>,
+    lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
+    press: impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static,
+) -> Vec<AnyElement> {
+    let scope = root.pages.lookup.undo_scope();
+    if root.app.page == crate::Page::Screen {
+        let lines = result_elements(root, window, cx, id, &scope, lines, press);
+        root.pages.screen.embedded_results.extend(lines);
+        Vec::new()
+    } else {
+        kit::messages::lines(id, &scope, lines, press)
+    }
+}
+
+/// The shared footer reads the run's result and sends Undo to the run by ticket.
+fn encounter_result(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<tile::PageLine> {
+    use crate::design::outcome::{Messages, PaneFrame};
+
+    let frame = PaneFrame::new();
+    let Some(line) = tiles::encounter_result(root, &frame) else {
+        return Vec::new();
+    };
+    let mut messages = Messages::new();
+    messages.kept(line);
+    if let Some(refusal) = root
+        .app
+        .encounters
+        .run()
+        .and_then(crate::encounter_run::Run::undo_refusal_message)
+    {
+        messages.outcome(refusal);
+    }
+    result_elements(
+        root,
+        window,
+        cx,
+        "screen-encounter-result",
+        &page_scope(),
+        messages.into_plain(),
+        cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
+            if root.app.page == crate::Page::Screen
+                && let Some(ticket) = pressed.take().and_then(|press| press.ticket)
+                && let Some(run) = root.app.encounters.run_mut()
+            {
+                let _ = run.undo_plan_join(ticket);
+                cx.notify();
+            }
+        }),
+    )
+}
+
+/// Keep the result reachable when its originating tab leaves the grid.
+fn tracker_result(
+    root: &mut SplatRoot,
+    from: crate::trackers::view::AskedIn,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<tile::PageLine> {
+    use crate::design::outcome::{Messages, PaneFrame};
+    use crate::trackers::view::{self, AskedIn, TrackerPress};
+
+    // The tile that asked: Ctrl+Z in it presses this result's Undo.
+    let scope = match &from {
+        AskedIn::Tile { grid, tile } => tile::scope_of(grid, tile),
+        _ => return Vec::new(),
+    };
+
+    let frame = PaneFrame::new();
+    let Some(line) = view::kept(&frame, &root.app.trackers, view::Room::Short) else {
+        return Vec::new();
+    };
+    let mut messages = Messages::new();
+    messages.kept(line);
+    let lines = messages.into_plain();
+    result_elements(
+        root,
+        window,
+        cx,
+        "screen-tracker-result",
+        &scope,
+        lines,
+        cx.listener(
+            move |root, pressed: &kit::messages::Pressed<TrackerPress>, _, cx| {
+                if root.app.page == crate::Page::Screen
+                    && let Some(press) = pressed.take()
+                    && let Some(ticket) = press.ticket
+                {
+                    let asker = root.app.trackers.asker(from.clone());
+                    root.app.trackers.press_footer(press.id, &ticket, asker);
+                    cx.notify();
+                }
+            },
+        ),
+    )
+}
+
+/// The shared result area under the grid, with each data owner's own Undo.
+fn footer(
+    root: &mut SplatRoot,
+    contributed: Vec<tile::PageLine>,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     use crate::design::outcome::{Messages, PaneFrame};
     let frame = PaneFrame::new();
     let mut messages = Messages::new();
-    root.app.screen.footer(
-        &frame,
-        &mut messages,
-        &screen::Footer::Page,
-        |grid, tile| {
-            tiles
-                .drawn
-                .iter()
-                .any(|key| key.grid() == grid && key.tile() == tile)
-        },
-        screen::FooterAct::Undo,
-    );
+    root.app
+        .screen
+        .footer(&frame, &mut messages, screen::FooterAct::Undo);
     let lines = messages.into_plain();
-    if lines.is_empty() && tiles.to_page.is_empty() {
+    if lines.is_empty() && contributed.is_empty() {
         return None;
     }
-    // Each line once, the first tile's (`tile::PageLine`).
     let mut shown = std::collections::HashSet::new();
-    let to_page = tiles
-        .to_page
+    let to_page = contributed
         .into_iter()
-        .filter(|line| shown.insert(line.key.clone()))
+        .filter(|line| line.order.is_none_or(|order| shown.insert(order)))
         .map(|line| line.element);
-    let lines = kit::messages::lines(
-        "screen-footer".to_owned(),
+    let lines = result_elements(
+        root,
+        window,
+        cx,
+        "screen-footer",
+        &page_scope(),
         lines,
         cx.listener(
             |root, pressed: &kit::messages::Pressed<screen::FooterAct>, window, cx| {
-                if let Some(press) = pressed.take()
+                if root.app.page == crate::Page::Screen
+                    && let Some(press) = pressed.take()
                     && let Some(ticket) = press.ticket
                 {
                     match press.id {
@@ -723,17 +1001,23 @@ fn footer(root: &SplatRoot, tiles: Footed, cx: &mut Context<SplatRoot>) -> Optio
         ),
     );
     Some(
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(S)
-            .py(S)
-            .border_t(theme::HAIRLINE_WIDTH)
-            .border_color(colors().hairline)
-            .children(lines)
-            .children(to_page)
-            .into_any_element(),
+        kit::target(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(S)
+                .py(S)
+                .border_t(theme::HAIRLINE_WIDTH)
+                .border_color(colors().hairline)
+                .id("screen-results")
+                .role(gpui::Role::Group)
+                .aria_label("DM screen results")
+                .children(lines.into_iter().map(|line| line.element))
+                .children(to_page),
+            "DM screen results",
+        )
+        .into_any_element(),
     )
 }
 
@@ -744,7 +1028,7 @@ fn grid(
     shown: ShownGrid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, AnyElement, Footed) {
+) -> (AnyElement, AnyElement, Vec<tile::PageLine>) {
     let width = room_width(root, window, cx);
     let stacked = stacked(width);
     // `render` brought the mode up to date with this grid and room.
@@ -775,12 +1059,20 @@ fn grid(
         }
     }
     let mut tiles = Vec::with_capacity(laid.len());
-    let mut footed = Footed::default();
+    let mut tab_results = Vec::new();
     let has_lookup = shown.grid.has_lookup();
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
         let drawn = tile::render(root, key, tile, rect, (number + 1, has_lookup), window, cx);
-        footed.drawn.push(key.clone());
-        footed.to_page.extend(drawn.to_page);
+        if let Some(selected) = selected(root, key, tile) {
+            let tab = selected.tab();
+            tab_results.extend(tile::result_lines_at(
+                root,
+                &key.tab_key(tab),
+                tab.kind(),
+                window,
+                cx,
+            ));
+        }
         tiles.push(
             div()
                 .absolute()
@@ -788,7 +1080,7 @@ fn grid(
                 .top(px(rect.y))
                 .w(px(rect.width))
                 .h(px(rect.height))
-                .child(drawn.element)
+                .child(drawn)
                 .into_any_element(),
         );
     }
@@ -817,7 +1109,12 @@ fn grid(
     } else if tiles.is_empty() {
         // The next step: `Arrange`, or why it is blocked while the grid is stacked.
         let next = if stacked {
-            kit::text(Type::Small, colors().muted, arrange::STACKED).into_any_element()
+            kit::text(
+                Type::Small,
+                colors().muted,
+                arrange::stacked_reason(root, window, cx),
+            )
+            .into_any_element()
         } else {
             kit::Button::secondary("screen-empty-arrange", "Arrange")
                 .name("Arrange this grid")
@@ -872,6 +1169,6 @@ fn grid(
     (
         area,
         band::render(root, &shown, width, stacked, window, cx),
-        footed,
+        tab_results,
     )
 }

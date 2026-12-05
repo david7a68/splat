@@ -13,6 +13,10 @@ use splat::content::{Entry, Reference};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Why Setup's `Heal` did nothing.
+pub const HEAL_AMOUNT: &str = "Type a whole number above 0 to heal.";
+/// Why Setup's `Heal` does nothing at full HP.
+pub const HEAL_FULL: &str = "Already at full HP.";
 pub const READ_ALOUD: &str = "Read-aloud and notes";
 /// FI10: Arrivals says what the fight becomes when a group joins.
 pub const FIGHT_AFTER: &str = "Fight after: ";
@@ -32,7 +36,7 @@ const NAME_ROOM: f32 = 8.0;
 /// X8: the Conditions field's words while the dock has no room for `Effect`.
 pub const OTHER_EFFECT_TIMED: &str = "Other effect, such as Bless 10 rounds";
 /// X7: what the Conditions tab records, and what Splat does with a time the DM types.
-pub const CONDITIONS_HELP: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Other effects stay local and do not sync.";
+pub const CONDITIONS_HELP: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -74,7 +78,13 @@ pub fn condition_press(p: &Participant, index: usize, name: &str) -> Command {
 
 /// The effects and unofficial conditions the Conditions tab lists under `Other effects`, by
 /// their place: an effect whose count the toggles show (`counts`) stays on its toggle.
-pub fn other_effects(p: &Participant, counts: bool) -> Vec<(usize, String)> {
+/// An effect moved by a turn says which (`Condition::clock_words`), with `name_of` giving a
+/// participant's name by its key: `Hold Person 9 · goes down at the end of Mara’s turn`.
+pub fn other_effects(
+    p: &Participant,
+    counts: bool,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> Vec<(usize, String)> {
     p.conditions
         .iter()
         .enumerate()
@@ -82,7 +92,10 @@ pub fn other_effects(p: &Participant, counts: bool) -> Vec<(usize, String)> {
             super::recognized_condition(c.name()).is_none()
                 || (c.is_effect() && !(counts && c.count().is_some()))
         })
-        .map(|(at, c)| (at, c.words()))
+        .map(|(at, c)| match c.clock_words(&name_of) {
+            Some(clock) => (at, format!("{} · {clock}", c.words())),
+            None => (at, c.words()),
+        })
         .collect()
 }
 
@@ -101,7 +114,7 @@ pub fn other_effect_command(p: &Participant, index: usize, typed: String) -> Com
 }
 
 /// Blank means roll; invalid text must never silently request a roll.
-fn arrival_total(text: &str) -> Result<Option<i64>, &'static str> {
+pub(super) fn arrival_total(text: &str) -> Result<Option<i64>, &'static str> {
     let text = text.trim();
     if text.is_empty() {
         Ok(None)
@@ -363,27 +376,23 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
     }
 }
 
-/// The run's keyboard commands.
-pub const KEYS: [(&str, &str); 13] = [
-    ("N", "Next turn"),
-    ("Enter", "Damage the selected rows by the amount"),
-    ("Shift+Enter", "Heal the selected rows by the amount"),
-    ("Ctrl+click", "Add a row to the targets of one amount"),
-    ("Escape", "Select the current turn again"),
-    ("U or Ctrl+Z", "Undo"),
-    ("Up, Down", "Select another row"),
-    ("A", "Focus the amount"),
-    ("C", "Conditions"),
-    (
-        "Ctrl+1 to 9",
-        "Arm an action; click a row to target it; Escape stops",
-    ),
-    ("Ctrl+G", "Add to fight"),
-    ("Ctrl+K", "Open or close Lookup. Escape also closes it"),
-    ("Ctrl+J", "Open or close Notes. Escape also closes them"),
-];
+/// The key held on a click of a live row (`Run::row_click`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowClick {
+    Plain,
+    Shift,
+    Ctrl,
+}
 
 impl Run {
+    /// The last refused Undo as a message for the footer that shows the run's result.
+    pub fn undo_refusal_message<A>(&self) -> Option<crate::design::outcome::FaultMessage<A>> {
+        use crate::design::outcome::FaultMessage;
+
+        let refusal = self.undo_refused.as_ref()?;
+        Some(FaultMessage::new(&RunFault::Refused(refusal.clone())))
+    }
+
     pub fn run_command(&mut self, command: Command) {
         let follow = matches!(command, Command::Next | Command::Begin | Command::Continue);
         // A field that reports each key keeps the keyboard, or the next digit lands in the
@@ -417,12 +426,129 @@ impl Run {
     }
 
     pub fn clear_targets(&mut self) {
+        self.move_offer(super::rolling::OfferMove::Targets);
         self.also.clear();
         self.halved.clear();
+        self.keyboard_row = None;
+    }
+
+    /// The row the keyboard acts on: the one Ctrl+Up or Ctrl+Down reached, else the selected
+    /// row.
+    pub fn key_row(&self) -> usize {
+        self.keyboard_row
+            .as_ref()
+            .and_then(|key| self.state.participants.iter().position(|p| &p.key == key))
+            .unwrap_or(self.selected)
+    }
+
+    /// The row Ctrl+Up or Ctrl+Down moved the keyboard to, when it is not the selected row:
+    /// the roster marks it.
+    pub fn keyboard_mark(&self) -> Option<usize> {
+        Some(self.key_row()).filter(|row| *row != self.selected)
+    }
+
+    fn set_key_row(&mut self, row: usize) {
+        self.keyboard_row = self.state.participants.get(row).map(|p| p.key.clone());
+    }
+
+    /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
+    /// targets stay.
+    pub fn step_key_row(&mut self, delta: isize) {
+        let order = &self.state.order;
+        let Some(position) = order.iter().position(|i| *i == self.key_row()) else {
+            return;
+        };
+        let next = position
+            .saturating_add_signed(delta)
+            .min(order.len().saturating_sub(1));
+        self.set_key_row(order[next]);
+        self.scroll_to_selected = true;
+    }
+
+    /// Space: the keyboard's row joins the targets of one amount, or leaves them.
+    pub fn toggle_key_row_target(&mut self) {
+        let row = self.key_row();
+        // The selected row alone is already the one target: nothing to add or take back.
+        if row == self.selected && self.also.is_empty() {
+            return;
+        }
+        self.toggle_target(row);
+        self.set_key_row(row);
+    }
+
+    /// H: the keyboard's row takes half or full damage again, while several rows are targets
+    /// and it is one of them.
+    pub fn toggle_key_row_half(&mut self) {
+        let row = self.key_row();
+        if !self.also.is_empty() && (row == self.selected || self.also.contains(&row)) {
+            let key = self.state.participants[row].key.clone();
+            self.toggle_half(&key);
+        }
+    }
+
+    /// Enter: Amount applies by its press; with an action armed and Amount empty, the armed
+    /// action goes at the keyboard's row instead, once (a row that shows this action's result
+    /// already takes nothing more from Enter).
+    pub fn enter(&mut self, press: super::dock::Press) {
+        if press == super::dock::Press::Enter
+            && self.amount.trim().is_empty()
+            && self.armed.is_some()
+        {
+            let row = self.key_row();
+            let save = self.armed.as_ref().is_some_and(|armed| {
+                matches!(
+                    armed.link,
+                    splat::content::dice_text::RollLink::SaveDc { .. }
+                )
+            });
+            if save || !self.badges.contains_key(&row) {
+                self.target(row, None);
+            }
+            return;
+        }
+        self.use_amount(press);
+    }
+
+    /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
+    /// keyboard goes on to the first row still without a total.
+    pub fn roll_npcs(&mut self, mode: Grouping) {
+        self.run_command(Command::RollNpcs(mode));
+        self.focus_field = self
+            .state
+            .participants
+            .iter()
+            .position(|p| p.initiative.is_none() && p.present);
+        if self.focus_field.is_none() {
+            self.after_last_initiative();
+        }
+    }
+
+    /// Enter in a row's initiative field: on to the next row without a total; after the last,
+    /// to Begin combat, so one more Enter begins.
+    pub fn initiative_entered(&mut self, index: usize) {
+        let count = self.state.participants.len();
+        self.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
+            let p = &self.state.participants[*i];
+            p.initiative.is_none() && p.present
+        });
+        if self.focus_field.is_none() {
+            self.after_last_initiative();
+        }
+    }
+
+    /// Every total is in: the keyboard goes to Begin combat when it can begin, else back to
+    /// the panel beside the run.
+    fn after_last_initiative(&mut self) {
+        if self.setup_blocked().is_none() {
+            self.focus_begin = true;
+        } else {
+            self.return_focus = self.lookup_open;
+        }
     }
 
     /// Add or take back one row, for one amount on several targets.
     pub fn toggle_target(&mut self, index: usize) {
+        self.move_offer(super::rolling::OfferMove::Targets);
         if index == self.selected {
             if let Some(next) = self.also.pop_first() {
                 self.selected = next;
@@ -441,6 +567,48 @@ impl Run {
         self.focus_amount = true;
     }
 
+    /// A click on a live row, by the key held. With an action armed every click rolls against
+    /// the row (Shift with advantage, Ctrl with disadvantage) and adds no target; with none,
+    /// Ctrl+click adds or takes back a target and another click selects. One meaning per
+    /// state, so a Ctrl+click never does both.
+    pub fn row_click(&mut self, index: usize, click: RowClick) {
+        let mode = match click {
+            RowClick::Plain => None,
+            RowClick::Shift => Some(crate::rolls::Mode::Advantage),
+            RowClick::Ctrl => Some(crate::rolls::Mode::Disadvantage),
+        };
+        if self.target(index, mode) {
+            return;
+        }
+        match click {
+            RowClick::Ctrl => self.toggle_target(index),
+            RowClick::Plain | RowClick::Shift => self.select(index),
+        }
+    }
+
+    /// What a click on this live row does now, for its hover (`row_click`).
+    pub fn row_click_words(&self, index: usize) -> &'static str {
+        match &self.armed {
+            Some(armed) if armed.actor == index => "This row is acting. Click another row.",
+            Some(_) => {
+                "Click to roll against it. Shift+click: advantage. Ctrl+click: disadvantage."
+            }
+            None => "Ctrl+click adds it to the targets, or takes it back.",
+        }
+    }
+
+    /// Give a target half or full damage again (its ½ mark, or H on its row).
+    pub fn toggle_half(&mut self, key: &str) {
+        let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
+            return;
+        };
+        self.move_offer(super::rolling::OfferMove::Targets);
+        if !self.halved.remove(&index) {
+            self.halved.insert(index);
+        }
+        self.focus_amount = true;
+    }
+
     /// The selected row and every other target, in turn order, as the log reads.
     pub fn targets(&self) -> Vec<usize> {
         let mut targets: Vec<usize> = self
@@ -456,17 +624,17 @@ impl Run {
 
     /// The same step on the selected row and on every other target, as one step of undo. Half
     /// is for damage, and it rounds down.
-    pub fn amount_command(&self, amount: i64, make: fn(usize, i64) -> Command) -> Command {
+    pub fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
         if self.also.is_empty() {
-            return make(self.selected, amount);
+            return act.command(self, self.selected, amount);
         }
-        let halves = matches!(make(0, 0), Command::Damage(..));
+        let halves = act == super::dock::Act::Damage;
         Command::Several(
             self.targets()
                 .into_iter()
                 .map(|index| {
                     let half = halves && self.halved.contains(&index);
-                    make(index, if half { amount / 2 } else { amount })
+                    act.command(self, index, if half { amount / 2 } else { amount })
                 })
                 .collect(),
         )
@@ -630,13 +798,11 @@ impl Run {
         // #1020: a refused Undo of a step says what was not undone, why and the next step,
         // until its attempt ends. A changed file also stops saving, so it stands beside that
         // fault, whose choices are its next step.
-        if let Some(refusal) = &self.undo_refused {
-            messages.outcome(
-                FaultMessage::new(&RunFault::Refused(refusal.clone())).choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    RunPress::DismissRefusal,
-                )),
-            );
+        if let Some(refusal) = self.undo_refusal_message() {
+            messages.outcome(refusal.choice(Choice::new(
+                MessageChoice::Dismiss(Lost::Nothing),
+                RunPress::DismissRefusal,
+            )));
         }
         // Said once: the Log keeps the line, and the next save leaves the steps out.
         if !disk && self.undo_unread {
@@ -747,16 +913,12 @@ impl Run {
         })
     }
 
-    /// A row marked Conc that the newest step damaged: the DC of its save, 10 or half the
-    /// damage dealt if that is more, and at most 30. The step keeps its own damage in memory,
-    /// so the DC lasts until the next step; the run file gains no field, and after a restart
-    /// the row has no DC. Splat does not roll it.
+    /// A row marked Conc with a concentration save due: its DC (`State::conc_check`). It
+    /// lasts until that save is recorded, its concentration ends or new damage gives a new
+    /// DC; the run file gains no field, and after a restart the row has no DC. Splat does
+    /// not roll it.
     pub fn conc_save_dc(&self, index: usize) -> Option<u32> {
-        let p = self.state.participants.get(index)?;
-        // The newest step's own damage to this row, as dealt: nothing is read from words.
-        let damage = *self.state.damage.get(&index)?;
-        (p.concentration && damage > 0 && self.history_from_sheet.last() != Some(&true))
-            .then(|| (damage / 2).clamp(10, 30) as u32)
+        self.state.conc_check(index)
     }
 
     /// What a long roster's line under it says (both views): how many rows are out of view
@@ -772,7 +934,7 @@ impl Run {
             let count = |test: &dyn Fn(usize) -> bool| rows.iter().filter(|i| test(**i)).count();
             let state = |i: usize| {
                 design::hp_state(
-                    self.state.participants[i].hp,
+                    self.state.participants[i].hp(),
                     self.state.participants[i].max_hp,
                 )
             };
@@ -815,6 +977,7 @@ impl Run {
     pub fn open_conditions_tab(&mut self) {
         self.panel = Panel::Conditions;
         self.close_lookup = true;
+        self.focus_conditions = true;
     }
 
     /// `E`: the dock's effect field for the selected row; when `Effect` has no room there, or
@@ -1178,12 +1341,7 @@ impl Run {
     /// Whether `arrival_result` has a result to show: the newest step added an arrival, or it
     /// settled a tie.
     pub fn arrival_result_shown(&self) -> bool {
-        let last = self.state.log.last();
-        (!self.history.is_empty()
-            && last.is_some_and(|line| {
-                line.starts_with(super::GROUP_ADDED) || line.starts_with(super::ONE_ADDED)
-            }))
-            || last.is_some_and(|line| line.contains(" moved before "))
+        self.arrival_now().is_some()
     }
 
     /// The newest arrival's result, as data: who joined and at what total, with
@@ -1193,11 +1351,11 @@ impl Run {
     /// `arrival_result_shown` says when it shows.
     fn arrival_said(&mut self) -> Option<design::outcome::Said<ArrivalPress>> {
         use design::outcome::{Choice, Said};
-        if let Some(previous) = self.history.last().filter(|_| {
-            self.state.log.last().is_some_and(|line| {
-                line.starts_with(super::GROUP_ADDED) || line.starts_with(super::ONE_ADDED)
-            })
-        }) {
+        if let Some(previous) = self
+            .history
+            .last()
+            .filter(|_| self.arrival_now() == Some(super::Arrival::Joined))
+        {
             let start = previous.participants.len();
             let tied = self
                 .state
@@ -1270,10 +1428,11 @@ impl Run {
                 Said::new(line).choice(Choice::named(words, ArrivalPress::Move(first, before)))
             });
         }
+        // A move's own log line is its result.
         self.state
             .log
             .last()
-            .filter(|line| line.contains(" moved before "))
+            .filter(|_| self.arrival_now() == Some(super::Arrival::Moved))
             .and_then(|line| outside_words(line.clone()))
             .map(Said::new)
     }
@@ -1528,7 +1687,47 @@ impl Run {
         }
     }
 
-    /// The same step for the button and for a drop: the total typed beside it, or a roll.
+    /// What Setup's `Heal` would do for the row with this key: its row and the amount to heal,
+    /// or why it heals nothing. The ONE check for the button and for Enter. The words are read
+    /// by Amount's reader (`dock::Amount::read`) as a heal, so `1.5` or `7a` is refused, never
+    /// read as another number.
+    pub fn setup_heal(&self, key: &str) -> Result<(usize, i64), String> {
+        let index = self
+            .state
+            .participants
+            .iter()
+            .position(|p| p.key == key)
+            .ok_or("This participant is no longer here.")?;
+        let p = &self.state.participants[index];
+        if p.hp().is_some() && p.hp() == p.max_hp {
+            return Err(HEAL_FULL.to_owned());
+        }
+        let words = self.heal_fields.get(key).map_or("", String::as_str);
+        match super::dock::Amount::read(words)?.act(super::dock::Press::Heal)? {
+            (super::dock::Act::Heal, amount) if amount > 0 => Ok((index, amount)),
+            _ => Err(HEAL_AMOUNT.to_owned()),
+        }
+    }
+
+    /// A heal before combat (a short rest) for the row with this key, by the one heal step
+    /// (`Command::Heal`, which sets HP through `set_hp` and stops at the maximum), when
+    /// `setup_heal` allows it; else the footer says why, and nothing changes. The run's Undo
+    /// takes a heal back.
+    pub fn heal_in_setup(&mut self, key: &str) {
+        match self.setup_heal(key) {
+            Ok((index, amount)) => {
+                self.run_command(Command::Heal(index, amount));
+                if self.error.is_none() {
+                    self.heal_fields.remove(key);
+                    self.return_focus = self.lookup_open;
+                }
+            }
+            Err(reason) => self.error = Some(reason),
+        }
+    }
+
+    /// The one step for the button, a drop and Enter in the total: the total typed beside it,
+    /// or a roll. A group whose Add waits (`add_waits`) does not join, and the footer says why.
     pub fn add_group_from_panel(&mut self, id: Uuid) {
         let Some(group) = self
             .groups
@@ -1539,6 +1738,10 @@ impl Run {
         else {
             return;
         };
+        if let Some(waits) = self.add_waits_words(&group) {
+            self.error = Some(waits);
+            return;
+        }
         let total = match arrival_total(self.group_totals.get(&id).map_or("", String::as_str)) {
             Ok(total) => total,
             Err(reason) => {
@@ -1865,7 +2068,7 @@ pub fn snapshot_notice(
         .unwrap_or_default()
         .to_string_lossy();
     // The card says first what it shows: the copy the run took at its start.
-    let kind = if snapshot.fields.contains_key("splat_external") {
+    let kind = if crate::encounter_run::party_member(snapshot) {
         "sheet"
     } else {
         "stat block"
@@ -2803,7 +3006,7 @@ mod tests {
     #[test]
     fn closing_lists_changes_with_their_targets() {
         let mut run = super::super::tests::run();
-        run.state.participants[0].hp = Some(11);
+        run.state.participants[0].set_hp(Some(11));
         run.state.participants[0].temporary_hp = 0;
         let name = run.state.participants[0].name.clone();
         run.apply(Command::Damage(0, 3)).unwrap();
@@ -3187,7 +3390,7 @@ mod tests {
                 p.definition = std::sync::Arc::new(definition);
             }
             p.side = side.into();
-            p.hp = Some(0);
+            p.set_hp(Some(0));
             p.successes = successes;
             p.failures = failures;
             assert_eq!(

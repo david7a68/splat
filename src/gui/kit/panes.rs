@@ -8,7 +8,8 @@
 //!   gpui-component's `ResizableState`, kept under the columns' id. A column `saved` under its
 //!   id keeps the DM's width after a restart (`kit::edge::ColumnWidths`, `ui_state`). Each
 //!   splitter is a tab stop too: with the keyboard on it, it shows the focus colour, Left and Right
-//!   move it by `L`, and Home gives the column back its default width.
+//!   move it by `L`, and Home gives the column back its default width; so does a double-click on
+//!   it (`reset_column`).
 //!
 //! Keep targets clear of a splitter: a pane's content has `M` padding at its sides.
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, S, SPLITTER_WIDTH, colors};
@@ -30,9 +31,11 @@ pub struct Pane {
     scrolls: bool,
     padded: bool,
     handle: Option<ScrollHandle>,
-    /// The most room the footer takes (`footer_room`).
-    footer_room: Option<Pixels>,
     ruled: bool,
+    /// The find in the pane's text: its bar above the scroll (`find`).
+    find: Option<(super::FindHandle, SharedString)>,
+    /// The Undo scope it is the surface of (`scope`).
+    scope: Option<super::UndoScope>,
 }
 
 impl Pane {
@@ -45,9 +48,18 @@ impl Pane {
             scrolls: true,
             padded: true,
             handle: None,
-            footer_room: None,
             ruled: false,
+            find: None,
+            scope: None,
         }
+    }
+
+    /// The pane is the focus surface of `scope` (`kit::undo_key`): with the keyboard on a
+    /// control in it, or after a press on its blank room, Ctrl+Z presses the newest Undo of that
+    /// scope, its own footer's or one drawn elsewhere for it.
+    pub fn scope(mut self, scope: &super::UndoScope) -> Self {
+        self.scope = Some(scope.clone());
+        self
     }
 
     /// The body scrolls by a handle the page keeps: a reader's typed jump to a heading
@@ -71,6 +83,14 @@ impl Pane {
         self
     }
 
+    /// The pane's text has a find (`kit::find`): Ctrl+F with the keyboard in the pane, or on a
+    /// part of the window with no search field, opens its bar above the scroll, with
+    /// `placeholder` as its faint words. The text's documents take the same handle.
+    pub fn find(mut self, find: &super::FindHandle, placeholder: impl Into<SharedString>) -> Self {
+        self.find = Some((find.clone(), placeholder.into()));
+        self
+    }
+
     /// The pane's messages, under its scroll (`kit::Message`).
     pub fn footer(mut self, message: impl IntoElement) -> Self {
         self.footer.push(message.into_any_element());
@@ -80,13 +100,6 @@ impl Pane {
     /// A body that does not scroll (it fills the pane and scrolls inside itself).
     pub fn fixed(mut self) -> Self {
         self.scrolls = false;
-        self
-    }
-
-    /// The footer takes at most `room` (a DM screen tile's room less one `Read` row for its
-    /// body): a footer taller than that is cut at its end, so it never takes the body's room.
-    pub fn footer_room(mut self, room: Pixels) -> Self {
-        self.footer_room = Some(room);
         self
     }
 
@@ -132,13 +145,34 @@ impl RenderOnce for Pane {
         } else {
             body.size_full().into_any_element()
         };
-        div()
-            .flex()
+        let find = self.find.map(|(find, placeholder)| {
+            let id = ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                SharedString::new_static("find"),
+            );
+            let bar = super::FindBar::new(id, &find).placeholder(placeholder);
+            (find, bar)
+        });
+        let (find, bar) = find.unzip();
+        let pane = div();
+        // The pane is its scope's surface (`scope`): Ctrl+Z with the keyboard in it presses that
+        // scope's Undo (`kit::undo_key`).
+        let pane = match &self.scope {
+            Some(scope) => scope.surface(pane),
+            None => pane,
+        };
+        pane.flex()
             .flex_col()
             .size_full()
             .min_h_0()
             .when(self.padded, |pane| pane.px(M))
+            .when_some(find, |pane, find| {
+                pane.relative()
+                    .on_action(find.on_find())
+                    .child(find.region())
+            })
             .when_some(self.header, |pane, header| pane.child(header))
+            .children(bar)
             .child(
                 div()
                     .relative()
@@ -159,9 +193,6 @@ impl RenderOnce for Pane {
                         .pb(S)
                         .border_t(HAIRLINE_WIDTH)
                         .border_color(colors().hairline)
-                        .when_some(self.footer_room, |footer, room| {
-                            footer.flex_none().max_h(room).overflow_hidden()
-                        })
                         .children(self.footer),
                 )
             })
@@ -300,7 +331,7 @@ impl RenderOnce for Columns {
             .collect();
         // Where each splitter's band was laid out in this frame, for the press that gives it the
         // keyboard (`press_layer`).
-        let mut presses: Vec<(Band, FocusHandle)> = Vec::new();
+        let mut presses: Vec<(Band, FocusHandle, ElementId, Reset)> = Vec::new();
         for (at, (column, splitter)) in self.columns.into_iter().zip(splitters).enumerate() {
             // A saved column is a harness target by its key (`column world_list_panel`).
             let content = match column.key {
@@ -313,9 +344,18 @@ impl RenderOnce for Columns {
             };
             let content = match splitter {
                 Some(splitter) => {
+                    let key = splitter.key;
+                    let band_id = ElementId::NamedChild(
+                        std::sync::Arc::new(self.id.clone()),
+                        SharedString::from(format!("splitter-{at}")),
+                    );
                     let (band, laid, focus) =
                         splitter.render(&self.id, at, (&state, &save), window, cx);
-                    presses.push((laid, focus));
+                    let reset: Reset = {
+                        let state = state.clone();
+                        std::rc::Rc::new(move |window, cx| reset_column(key, &state, window, cx))
+                    };
+                    presses.push((laid, focus, band_id, reset));
                     // The band first: its Tab stop comes before the pane's own controls, as the
                     // edge stands left of them.
                     div()
@@ -401,17 +441,39 @@ fn splitter_look(
 /// Where a splitter's band was laid out in this frame.
 type Band = std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>;
 
+use super::edge::Reset;
+
+/// The column's own width, in the columns as a fresh page lays them out: the saved width goes,
+/// and the panels start again from their widths (the others' saved ones stay). A resize to the
+/// default instead would be scaled again when the page's room follows the saved width. Home on
+/// the splitter and a double-click on it both come here.
+fn reset_column(
+    key: Option<&'static str>,
+    state: &Entity<ResizableState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(key) = key {
+        super::edge::set_column_width(key, None, cx);
+    }
+    state.update(cx, |state, cx| {
+        state.clear();
+        cx.notify();
+    });
+    window.refresh();
+}
+
 /// A press on gpui-component's handle (which takes the pointer) gives the splitter's band the
 /// keyboard too, as a press on an edge column's splitter does; the drag goes on. Each band gets a
 /// hitbox over the handle's grab band, laid out after the panels so the handle is under it: a
 /// layer drawn over the columns (a dialog's backdrop, a menu) covers it too, and then the press
-/// is the layer's.
-fn press_layer(presses: Vec<(Band, FocusHandle)>) -> impl IntoElement {
+/// is the layer's. The second press of a double-click gives the column back its default width.
+fn press_layer(presses: Vec<(Band, FocusHandle, ElementId, Reset)>) -> impl IntoElement {
     canvas(
         move |_, window, _| {
             presses
                 .iter()
-                .filter_map(|(band, focus)| {
+                .filter_map(|(band, focus, id, reset)| {
                     let band = band.get()?;
                     let grab = gpui::Bounds::new(
                         gpui::point(band.left() - SPLITTER_WIDTH / 2.0, band.top()),
@@ -420,12 +482,15 @@ fn press_layer(presses: Vec<(Band, FocusHandle)>) -> impl IntoElement {
                     Some((
                         window.insert_hitbox(grab, gpui::HitboxBehavior::Normal),
                         focus.clone(),
+                        id.clone(),
+                        reset.clone(),
                     ))
                 })
                 .collect::<Vec<_>>()
         },
         |_, hitboxes, window, _| {
-            for (hitbox, focus) in hitboxes {
+            for (hitbox, focus, id, reset) in hitboxes {
+                super::edge::watch_double_press(id, hitbox.clone(), reset, window);
                 window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
                         // After the whole press: no part behind takes the keyboard back.
@@ -521,19 +586,8 @@ impl Splitter {
                     "right" => now + L * self.sign,
                     "left" => now - L * self.sign,
                     "home" => {
-                        // The column's own width, in the columns as a fresh page lays them out:
-                        // the saved width goes, and the panels start again from their widths
-                        // (the others' saved ones stay). A resize to the default instead would
-                        // be scaled again when the page's room follows the saved width.
-                        if let Some(key) = self.key {
-                            super::edge::set_column_width(key, None, cx);
-                        }
-                        state.update(cx, |state, cx| {
-                            state.clear();
-                            cx.notify();
-                        });
+                        reset_column(self.key, &state, window, cx);
                         cx.stop_propagation();
-                        window.refresh();
                         return;
                     }
                     _ => return,
@@ -565,4 +619,5 @@ impl Splitter {
 }
 
 /// A splitter's key help.
-pub const KEY_HELP: &str = "Left and Right move the edge. Home restores the natural width.";
+pub const KEY_HELP: &str =
+    "Left and Right move the edge. Home or a double-click restores the natural width.";

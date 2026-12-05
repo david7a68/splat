@@ -24,16 +24,75 @@ fn the_shell_at_its_sizes() {
     shell.capture("gpui-shell__01-encounters__960x640");
 }
 
-/// With no campaign, a page that needs one says so and offers Add campaign, which opens
-/// Settings on its account tab.
+/// A first launch (no campaign, no page kept) opens on the no-campaign state: the page's purpose
+/// line, what a campaign is, then Add campaign with the Library beside it. Every page that needs
+/// a campaign starts with its own line (`Page::purpose`), and so does each empty page of a
+/// campaign, with its first step. Add campaign opens Settings on its account tab.
 #[test]
-fn no_campaign_leads_to_settings() {
-    let mut shell = Shell::new("gpui-empty", Seed::Empty);
-    shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
-    shell.capture("gpui-empty__01-encounters-no-campaign__1200x800");
-    shell.click("Add campaign");
-    assert_eq!(shell.read(|root| root.app.page), Page::Settings);
-    assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Account));
+fn each_page_says_what_it_is_for() {
+    let shows = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with(words))
+    };
+    let slug = |page: Page| page.name().to_lowercase().replace(' ', "-");
+    for (w, h) in [(960.0, 1080.0), (1920.0, 1080.0)] {
+        let mut shell = Shell::with_size("gpui-empty", Seed::Empty, size(px(w), px(h)));
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Encounters,
+            "a first launch opens on the no-campaign state"
+        );
+        for page in [
+            Page::Encounters,
+            Page::Screen,
+            Page::Sessions,
+            Page::Timeline,
+            Page::World,
+            Page::Party,
+            Page::Campaign,
+        ] {
+            assert!(page.needs_campaign(), "{page:?}");
+            shell.update(|root, _, cx| root.show_page(page, cx));
+            assert!(
+                shows(&mut shell, page.purpose()),
+                "{page:?} says what it is for"
+            );
+            assert!(
+                shell.bounds("id:no-campaign-library").is_some(),
+                "{page:?} offers the Library"
+            );
+            shell.capture(&format!(
+                "gpui-empty__01-{}-no-campaign__{w}x{h}",
+                slug(page)
+            ));
+        }
+        shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
+        shell.click("Open the Library");
+        assert_eq!(shell.read(|root| root.app.page), Page::Library);
+        shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
+        shell.click("Add campaign");
+        assert_eq!(shell.read(|root| root.app.page), Page::Settings);
+        assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Account));
+        // A campaign with no sessions, events or World notes: each page's empty state starts
+        // with the same line, and its first step is a control.
+        let mut shell = Shell::with_size("gpui-empty-pages", Seed::Campaign, size(px(w), px(h)));
+        shell.wait_for_index();
+        for (page, first) in [
+            (Page::Sessions, "id:session-empty-new"),
+            (Page::Timeline, "id:timeline-start"),
+            (Page::World, "id:world-empty-new-0"),
+        ] {
+            shell.update(|root, _, cx| root.show_page(page, cx));
+            assert!(
+                shows(&mut shell, page.purpose()),
+                "{page:?} says what it is for"
+            );
+            assert!(shell.bounds(first).is_some(), "{page:?} offers {first}");
+            shell.capture(&format!("gpui-empty-pages__01-{}__{w}x{h}", slug(page)));
+        }
+    }
 }
 
 /// The rail switches pages, and the Settings tabs switch tabs.
@@ -213,14 +272,81 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     assert!(!form_open(&mut shell), "Escape cancels the form");
 }
 
-/// The campaign switcher's menu opens from the rail and changes the campaign.
+/// The campaign switcher's menu opens from the rail and changes the campaign. At the smallest
+/// window, with 12 campaigns and a long name: the campaigns come first, one line each and
+/// inside the window, then `No campaign` and `Add campaign` after them.
 #[test]
 fn the_switcher_changes_the_campaign() {
-    let mut shell = Shell::new("gpui-switcher", Seed::Campaign);
+    let mut shell = Shell::with_size("gpui-switcher", Seed::Campaign, size(px(960.0), px(1080.0)));
     let before = shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(before.as_deref(), Some("The Emberfall Marches"));
+    const LONG: &str = "The Lanterns Under the Ninefold Bridges of the Ashen Reach";
+    let names: Vec<String> = std::iter::once(LONG.to_owned())
+        .chain((1..=8).map(|n| format!("Campaign {n:02}")))
+        .collect();
+    shell.update(|root, _, cx| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        let parent = active.path.parent().expect("its parent folder").to_owned();
+        for (at, name) in names.iter().enumerate() {
+            let campaign = crate::persistence::Campaign {
+                id: uuid::Uuid::new_v4(),
+                name: name.clone(),
+                path: parent.join(format!("more-{at}")),
+                dndbeyond_campaign_id: None,
+                dndbeyond_campaign_name: None,
+            };
+            std::fs::create_dir_all(&campaign.path).expect("its folder");
+            crate::content_workspace::CampaignDocument::new(&campaign)
+                .expect("its manifest")
+                .save()
+                .expect("its Campaign.md");
+            root.app.campaigns.open_for_test(&campaign);
+        }
+        root.app.campaigns.choose(Some(active.id));
+        cx.notify();
+    });
+    let all: Vec<String> = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.name.clone())
+            .collect()
+    });
+    assert_eq!(all.len(), 12);
+    // The room the menu has: the rail's column, up to its splitter, and the window's height.
+    let splitter = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
     shell.click("id:active-campaign");
-    shell.capture("gpui-switcher__01-menu__1200x800");
+    shell.capture("gpui-switcher__01-menu__960x1080");
+    let row = |shell: &mut Shell, name: &str| {
+        shell
+            .bounds(name)
+            .unwrap_or_else(|| panic!("the menu row {name}"))
+    };
+    // One line of a menu row: the token's height, not another row's.
+    let one_line = super::theme::Density::Read.control();
+    let none = row(&mut shell, "No campaign");
+    let add = row(&mut shell, "Add campaign");
+    assert!(none.bottom() <= add.top(), "Add campaign is the last item");
+    for (name, bounds) in all
+        .iter()
+        .map(|name| (name.as_str(), row(&mut shell, name)))
+        .chain([("No campaign", none), ("Add campaign", add)])
+    {
+        if name != "No campaign" && name != "Add campaign" {
+            assert!(
+                bounds.bottom() <= none.top(),
+                "{name} comes before No campaign"
+            );
+        }
+        assert_eq!(bounds.size.height, one_line, "{name} keeps one line");
+        assert!(
+            bounds.right() <= splitter.left() && bounds.bottom() <= px(1080.0),
+            "{name} stays inside the rail's room {splitter:?} and the window: {bounds:?}"
+        );
+    }
     shell.click("Quiet Harbor");
     let after = shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(after.as_deref(), Some("Quiet Harbor"));
@@ -291,6 +417,76 @@ fn the_kit_parts_work() {
         undo.top() < text.bottom() && undo.left() - text.right() == super::theme::L,
         "the Undo after the words keeps its place: {text:?} {undo:?}"
     );
+    // Ctrl+Z presses the newest Undo of the scope the keyboard is in (`kit::undo_key`), as its
+    // button does. Each line is in a pane of its own, each pane its scope; Rook's is newer.
+    let undone = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let gallery = root.gallery.as_mut().expect("the gallery");
+            std::mem::take(&mut gallery.pressed).join(",")
+        })
+    };
+    // The label as it is drawn: `Ctrl+Z` laid out inside the Undo's button.
+    let labelled = |shell: &mut Shell, undo: &str| {
+        let at = shell.bounds(undo).expect("its Undo");
+        shell
+            .texts()
+            .iter()
+            .any(|(words, seen)| words == "Ctrl+Z" && at.contains(&seen.center()))
+    };
+    let (ash, rook) = ("Undo remove Ash", "Undo remove Rook");
+    // The keyboard in Rook's pane: Rook's Undo shows the key and takes it. An Undo out of view
+    // takes no key: the panes come into view first.
+    shell.scroll_into_view("Undo remove Rook");
+    shell.click("id:g-in-rook");
+    undone(&mut shell);
+    assert!(
+        labelled(&mut shell, rook) && !labelled(&mut shell, ash),
+        "Rook's line shows Ctrl+Z"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-rook", "the pane's own Undo");
+    // From there to blank room in Ash's pane: the page has the keyboard, and the press says
+    // whose scope it is. Ash's Undo, never Rook's newer one.
+    shell.scroll_into_view("Undo remove Ash");
+    let edit = shell.bounds("id:g-in-ash").expect("Ash's button");
+    shell.click_at(point(edit.left() + px(4.0), edit.bottom() + px(12.0)));
+    assert!(
+        labelled(&mut shell, ash) && !labelled(&mut shell, rook),
+        "Ash's line shows Ctrl+Z"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-ash", "the scope of the press");
+    // A control in Ash's pane has the keyboard: Ash's.
+    shell.click("id:g-in-ash");
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-ash");
+    // A text field (in no pane) keeps Ctrl+Z for its own edits.
+    shell.click("Campaign name");
+    assert!(
+        !labelled(&mut shell, ash) && !labelled(&mut shell, rook),
+        "no line shows the key"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "", "a field's Ctrl+Z is its own");
+    // From there the keyboard to the page, whose last press was in no scope: no Undo shows the
+    // key or takes it.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.settle();
+    assert!(
+        !labelled(&mut shell, ash) && !labelled(&mut shell, rook),
+        "no scope, no key"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "", "no scope, no press");
+    // An open menu takes it from every result.
+    shell.click("Packages");
+    shell.press("ctrl-z");
+    assert_eq!(
+        undone(&mut shell),
+        "",
+        "an open menu takes no result's Undo"
+    );
+    shell.press("escape");
     let gallery = |shell: &mut Shell, read: fn(&Gallery) -> String| {
         shell.read(|root| read(root.gallery.as_ref().expect("the gallery")))
     };
@@ -308,17 +504,36 @@ fn the_kit_parts_work() {
     shell.click("id:g-kind");
     shell.click("Spell");
     assert_eq!(gallery(&mut shell, |g| format!("{:?}", g.kind)), "Some(1)");
-    // A press on another menu's trigger while one is open closes the first and opens the second
-    // with the same press.
+    // A press outside an open menu closes it and does nothing else: on another menu's trigger it
+    // opens nothing, and on a control it does not press it.
     shell.click("Packages");
     assert!(shell.bounds("Rename").is_some(), "the menu is open");
     shell.click("id:g-kind");
     assert!(shell.bounds("Rename").is_none(), "the menu closed");
     assert!(
-        shell.bounds("Spell").is_some(),
-        "the drop-down opened with the same press"
+        shell.bounds("Spell").is_none(),
+        "the press that closed the menu opened nothing"
     );
-    shell.press("escape");
+    shell.click("Packages");
+    shell.click("Remember my sign-in");
+    assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    assert_eq!(
+        gallery(&mut shell, |g| g.remember.to_string()),
+        "false",
+        "the press that closed the menu pressed nothing"
+    );
+    // Nor does it give a splitter the keyboard: Right after it moves no edge.
+    let rail = |shell: &mut Shell| shell.update(|root, window, cx| root.rail_width(window, cx));
+    let before = rail(&mut shell);
+    shell.click("Packages");
+    shell.click("Resize navigation column");
+    assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    shell.press("right");
+    assert_eq!(
+        rail(&mut shell),
+        before,
+        "the press that closed the menu gave the splitter no keyboard"
+    );
     // A pane that overflows shows its scroll bar all the time.
     assert_eq!(
         shell.update(|_, _, cx| gpui_component::Theme::global(cx).scrollbar_mode),
@@ -329,10 +544,97 @@ fn the_kit_parts_work() {
     shell.click("Rename");
     assert_eq!(gallery(&mut shell, |g| g.pressed.join(",")), "rename");
     assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    // A menu that opens from code (`LayerMenu`, a row's Shift+F10): the same keys. Its first
+    // item has the keyboard; Enter picks by key and closes it; Escape closes it.
+    for (keys, acted) in [
+        ("enter", "roll"),
+        ("down enter", "skip"),
+        ("up up enter", "roll"),
+    ] {
+        shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").pressed.clear());
+        shell.click("Row actions");
+        assert!(shell.bounds("Skip the bite").is_some(), "the menu opened");
+        shell.press(keys);
+        assert_eq!(
+            gallery(&mut shell, |g| g.pressed.join(",")),
+            acted,
+            "{keys} in the menu from code"
+        );
+        assert!(shell.bounds("Skip the bite").is_none(), "{keys} closed it");
+    }
+    shell.click("Row actions");
+    shell.press("escape");
+    assert!(shell.bounds("Skip the bite").is_none(), "Escape closed it");
+    // A menu's keys: the first enabled item has the keyboard as it opens; Down and Up skip a
+    // blocked item and wrap; End and Home go to the ends; a letter goes to the next item that
+    // starts with it; Enter acts and closes the menu.
+    for (keys, acted) in [
+        ("down enter", "remove"),
+        ("up enter", "remove"),
+        ("end up enter", "rename"),
+        ("r enter", "remove"),
+        ("end home enter", "rename"),
+    ] {
+        shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").pressed.clear());
+        shell.click("Packages");
+        shell.press(keys);
+        assert_eq!(
+            gallery(&mut shell, |g| g.pressed.join(",")),
+            acted,
+            "{keys} in the menu"
+        );
+        assert!(shell.bounds("Rename").is_none(), "{keys} closed the menu");
+    }
+    // Escape gives the keyboard back to the button that opened the menu: Enter opens it again.
+    shell.click("Packages");
+    shell.press("down");
+    shell.capture("gpui-kit__02b-menu-keys__1200x800");
+    shell.press("escape");
+    assert!(shell.bounds("Rename").is_none(), "Escape closed the menu");
+    shell.press("enter");
+    assert!(
+        shell.bounds("Rename").is_some(),
+        "Enter on its button opened it"
+    );
+    shell.press("escape");
+    // A drop-down opens on its chosen item: Down goes to the one after it.
+    shell.click("id:g-kind");
+    shell.press("down enter");
+    assert_eq!(
+        gallery(&mut shell, |g| format!("{:?}", g.kind)),
+        "Some(2)",
+        "the drop-down opened on its chosen item"
+    );
     shell.click("Remember my sign-in");
     assert_eq!(gallery(&mut shell, |g| g.remember.to_string()), "true");
     shell.click("Rules and runs");
     assert_eq!(gallery(&mut shell, |g| g.tab.to_string()), "1");
+    // With the keyboard on a tab, Right and Left choose the next and the one before, and wrap.
+    let tab = |shell: &mut Shell| gallery(shell, |g| g.tab.to_string());
+    shell.press("right");
+    assert_eq!(tab(&mut shell), "2", "Right chose the next tab");
+    shell.press("right");
+    assert_eq!(
+        tab(&mut shell),
+        "0",
+        "Right on the last tab wrapped to the first"
+    );
+    shell.press("left");
+    assert_eq!(
+        tab(&mut shell),
+        "2",
+        "Left on the first tab wrapped to the last"
+    );
+    // A text field keeps its own Left and Right: Left moves its caret, and chooses no tab.
+    shell.click("Campaign name");
+    shell.press("end left");
+    shell.type_text("X");
+    assert_eq!(tab(&mut shell), "2", "Left in a field chose no tab");
+    let name = gallery(&mut shell, |g| g.name.clone());
+    assert!(
+        name.ends_with("X!"),
+        "Left moved the field's caret back one: {name:?}"
+    );
     shell.click("Open dialog");
     shell.capture("gpui-kit__03-dialog__1200x800");
     // The safe action has the keyboard when the dialog opens: Enter keeps editing.
@@ -372,13 +674,256 @@ fn the_kit_parts_work() {
         gallery(&mut shell, |g| g.pressed.join(",")),
         "rename,primary"
     );
+    the_picker_works(&mut shell);
     shell.wait(std::time::Duration::from_millis(200));
+    // The picker at the smallest window and at a whole 1080p one: matches, none (with Create),
+    // and Clear.
+    for (w, h) in [(960.0, 1080.0), (1920.0, 1080.0)] {
+        let mut shell = Shell::with_size("gpui-kit", Seed::Campaign, size(px(w), px(h)));
+        shell.update(|root, _, cx| {
+            root.gallery = Some(Gallery::default());
+            cx.notify();
+        });
+        shell.click("id:g-picker");
+        shell.type_text("ambush");
+        shell.capture(&format!("gpui-kit__07-picker-matches__{w}x{h}"));
+        shell.type_text("zzz");
+        shell.capture(&format!("gpui-kit__08-picker-no-match__{w}x{h}"));
+        shell.press("escape");
+        shell.click("id:g-picker");
+        shell.capture(&format!("gpui-kit__09-picker-clear__{w}x{h}"));
+    }
+}
+
+/// The kit's searchable picker (`kit::picker`), on the gallery's `Fight`: as it opens its search
+/// has the keyboard and the chosen row is active (`No fight`, then a fight at 5,000 rows, in
+/// view); typing filters and makes the first match active; Down goes on from the search; Enter
+/// picks by the row's id (the second of two `Bridge Ambush`es, told apart by their folders); an
+/// input method's Enter commits its words and picks nothing; no match says so and offers
+/// `Create`; Escape gives the keyboard back to the trigger; a press outside closes it and does
+/// nothing else; a row a sync removes under the keyboard is not picked; a second picker keeps
+/// nothing of the first's; and an open, typing, a redraw or a key cost as much at 10,000 rows
+/// as at 5,000, a redraw and an arrow with no search.
+fn the_picker_works(shell: &mut Shell) {
+    use super::gallery::{FIGHT_FINDS, FIGHT_ROWS_ASKED};
+    use super::kit::Pick;
+    let picked = |shell: &mut Shell| {
+        shell.read(|root| root.gallery.as_ref().expect("the gallery").picked.clone())
+    };
+    let set = |shell: &mut Shell, change: fn(&mut Gallery)| {
+        shell.update(move |root, _, cx| {
+            change(root.gallery.as_mut().expect("the gallery"));
+            cx.notify();
+        });
+    };
+    let search = "Find a fight";
+    shell.click("id:g-picker");
+    assert!(shell.bounds(search).is_some(), "the picker opened");
+    // The search has the keyboard: the words land in it (one input, as an input method commits
+    // them), and the first match is active.
+    shell.insert_text("ambush");
+    let (north, south) = (
+        "Bridge Ambush · Encounters/North",
+        "Bridge Ambush · Encounters/South",
+    );
+    assert!(
+        shell.bounds(north).is_some() && shell.bounds(south).is_some(),
+        "two fights of one name are two rows, told apart by their folders"
+    );
+    assert!(shell.bounds("Fight 7").is_none(), "typing filters");
+    shell.capture("gpui-kit__04-picker-matches__1200x800");
+    shell.press("down enter");
+    assert_eq!(
+        picked(shell),
+        Some(Pick::Row(1)),
+        "Down from the search, then Enter, picks the second Bridge Ambush by its id"
+    );
+    assert!(shell.bounds(search).is_none(), "a pick closes the picker");
+    // Opened again, it starts afresh on the chosen row; an input method's Enter commits its
+    // words in the field and picks nothing.
+    shell.click("id:g-picker");
+    assert!(
+        shell.bounds(&format!("{south} (checked)")).is_some(),
+        "the chosen fight shows its check"
+    );
+    shell.update(|_, window, cx| super::kit::field::compose_in_focused_field("fi", window, cx));
+    shell.press("enter");
+    assert!(
+        shell.bounds(search).is_some(),
+        "the composing Enter kept the picker open"
+    );
+    assert_eq!(picked(shell), Some(Pick::Row(1)), "and picked nothing");
+    shell.press("escape");
+    // With no match it says so, and Enter creates.
+    shell.click("id:g-picker");
+    shell.type_text("zzz");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Nothing matches “zzz”."),
+        "no match says so"
+    );
+    shell.capture("gpui-kit__05-picker-no-match__1200x800");
+    shell.press("enter");
+    assert_eq!(picked(shell), Some(Pick::Create("zzz".to_owned())));
+    // Nothing chosen: Clear is active as it opens, and Enter picks it.
+    shell.click("id:g-picker");
+    shell.capture("gpui-kit__06-picker-clear__1200x800");
+    shell.press("enter");
+    assert_eq!(picked(shell), Some(Pick::Clear));
+    // Escape closes it and gives the keyboard back to its trigger: Enter opens it again.
+    shell.click("id:g-picker");
+    shell.press("escape");
+    assert!(shell.bounds(search).is_none(), "Escape closed the picker");
+    shell.press("enter");
+    assert!(
+        shell.bounds(search).is_some(),
+        "Enter on its trigger opened it"
+    );
+    // A press outside closes it and presses nothing.
+    let pressed = gallery_pressed(shell);
+    shell.click("Start fight");
+    assert!(
+        shell.bounds(search).is_none(),
+        "the press outside closed it"
+    );
+    assert_eq!(
+        gallery_pressed(shell),
+        pressed,
+        "the press that closed the picker pressed nothing"
+    );
+    // At 5,000 rows the chosen fight, near the end, is active and in view as it opens.
+    set(shell, |gallery| {
+        gallery.fights = Some(5_000);
+        gallery.fight = Some(4_990);
+        gallery.revision += 1;
+    });
+    shell.click("id:g-picker");
+    let list = shell.bounds("Fight choices").expect("the list");
+    let chosen = shell
+        .bounds("Fight 4990 (checked)")
+        .expect("the chosen row is drawn");
+    assert!(
+        chosen.top() >= list.top() && chosen.bottom() <= list.bottom() + px(1.0),
+        "the chosen row is in view: {chosen:?} in {list:?}"
+    );
+    shell.press("pagedown");
+    assert!(
+        shell.bounds("Fight 4998").is_some(),
+        "Page Down moved the active row a page and kept it in view"
+    );
+    shell.press("pageup pageup enter");
+    assert_eq!(
+        picked(shell),
+        Some(Pick::Row(4_982)),
+        "the chosen row was active"
+    );
+    // A sync removes the row with the keyboard: Enter picks nothing in its place.
+    set(shell, |gallery| {
+        gallery.picked = None;
+        gallery.fight = None;
+    });
+    shell.click("id:g-picker");
+    shell.press("down down");
+    set(shell, |gallery| {
+        gallery.gone = Some(1);
+        gallery.revision += 1;
+    });
+    shell.press("enter");
+    assert_eq!(
+        picked(shell),
+        None,
+        "the removed row's place is not picked by a key meant for it"
+    );
+    shell.press("escape");
+    // A second picker is its own owner: the first's words, matches and active row stay out of
+    // it, and its Enter picks into it alone.
+    set(shell, |gallery| gallery.gone = None);
+    shell.click("id:g-picker");
+    shell.type_text("ambush");
+    shell.press("escape");
+    shell.click("id:g-picker-rematch");
+    assert!(
+        shell.bounds("Fight 2").is_some(),
+        "the second picker's rows are not filtered by the first's words"
+    );
+    shell.type_text("fight 3");
+    shell.press("enter");
+    let (fight, rematch) = shell.read(|root| {
+        let gallery = root.gallery.as_ref().expect("the gallery");
+        (gallery.fight, gallery.rematch)
+    });
+    assert_eq!(
+        (fight, rematch),
+        (None, Some(3)),
+        "Enter picked into the second"
+    );
+    shell.click("id:g-picker");
+    assert!(
+        shell.bounds("Fight 2").is_some(),
+        "the first opens afresh, with no words"
+    );
+    shell.press("escape");
+    // The cost of an open, typing, a redraw and an arrow does not grow with the rows: 5,000,
+    // then 10,000, counted from before the open.
+    let count = || {
+        (
+            FIGHT_ROWS_ASKED.with(std::cell::Cell::get),
+            FIGHT_FINDS.with(std::cell::Cell::get),
+        )
+    };
+    let mut costs = Vec::new();
+    for fights in [5_000, 10_000] {
+        shell.update(move |root, _, cx| {
+            let gallery = root.gallery.as_mut().expect("the gallery");
+            gallery.fights = Some(fights);
+            gallery.revision += 1;
+            cx.notify();
+        });
+        let mut steps = vec![count()];
+        shell.click("id:g-picker");
+        steps.push(count());
+        shell.type_text("fight");
+        steps.push(count());
+        shell.update(|_, _, cx| cx.notify());
+        steps.push(count());
+        shell.press("down");
+        steps.push(count());
+        shell.press("escape");
+        let step: Vec<(usize, usize)> = steps
+            .windows(2)
+            .map(|pair| (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
+            .collect();
+        costs.push(step);
+    }
+    assert_eq!(
+        costs[0], costs[1],
+        "an open, typing, a redraw and a key cost as much at 10,000 rows as at 5,000: {costs:?}"
+    );
+    let [_, _, (redraw_rows, redraw_finds), (_, key_finds)] = costs[0][..] else {
+        panic!("four steps: {costs:?}");
+    };
+    assert_eq!(
+        (redraw_finds, key_finds),
+        (0, 0),
+        "a redraw and an arrow search nothing: {costs:?}"
+    );
+    // A settle draws a few frames, each of the rows in view (and one over).
+    assert!(
+        redraw_rows > 0 && redraw_rows <= 6 * (super::kit::picker::PAGE + 1),
+        "a redraw asks only for the rows in view: {costs:?}"
+    );
+}
+
+fn gallery_pressed(shell: &mut Shell) -> Vec<&'static str> {
+    shell.read(|root| root.gallery.as_ref().expect("the gallery").pressed.clone())
 }
 
 /// The rail, the side panel and a page's columns keep the widths the DM drags them to
 /// (`design::Column`): the side panel's natural width is the window's share (`side_panel_width`,
 /// 432 px at 1200), a drag stops at the column's range, the widths are saved for the next start
-/// under their column ids, and Home on a splitter gives the natural width back.
+/// under their column ids, and Home or a double-click on a splitter gives the natural width back.
 #[test]
 fn columns_keep_the_widths_the_dm_drags() {
     let mut shell = Shell::new("gpui-columns", Seed::Campaign);
@@ -433,8 +978,50 @@ fn columns_keep_the_widths_the_dm_drags() {
         px(136.0)
     );
     assert_eq!(saved(&mut shell, "navigation"), None);
-    // Lookup beside the page at the window's share; dragged wider; Left on its splitter.
+    // A double-click on the splitter does what Home does.
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.drag(edge.center(), point(px(200.0), y));
+    assert_eq!(saved(&mut shell, "navigation"), Some(200.0));
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.click_at_count(edge.center(), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(
+        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        px(136.0),
+        "a double-click gives back the rail's natural width"
+    );
+    assert_eq!(saved(&mut shell, "navigation"), None);
+    // A press beside the splitter, then a quick one on it, is no double-click on it: the width
+    // the DM dragged stays.
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.drag(edge.center(), point(px(200.0), y));
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.click_at_count(point(edge.right() + px(2.0), y), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(
+        saved(&mut shell, "navigation"),
+        Some(200.0),
+        "a press beside the splitter and one on it keep the width"
+    );
+    shell.click_at_count(edge.center(), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(saved(&mut shell, "navigation"), None);
+    // Lookup beside the page at the window's share; dragged wider; Left on its splitter. Its
+    // rail toggle gives its state apart from its name.
+    assert!(shell.bounds("Lookup (open)").is_none(), "Lookup is closed");
     shell.press("ctrl-k");
+    assert!(
+        shell.bounds("Lookup (open)").is_some(),
+        "the toggle's state is open"
+    );
     assert_eq!(
         shell.update(|root, window, cx| root.side_width(window, cx)),
         Some(px(432.0))
@@ -538,6 +1125,25 @@ fn columns_keep_the_widths_the_dm_drags() {
     assert!(
         (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
         "Home gives back the default width: {:?}",
+        list.size.width
+    );
+    // A double-click on the splitter does what Home does.
+    let splitter = point(list.right(), list.center().y);
+    shell.drag(splitter, point(splitter.x + px(50.0), splitter.y));
+    assert!(saved(&mut shell, "library_entries").is_some());
+    let list = shell.bounds("column library_entries").expect("the list");
+    let splitter = point(list.right(), list.center().y);
+    shell.click_at_count(splitter, 1);
+    shell.click_at_count(splitter, 2);
+    assert_eq!(
+        saved(&mut shell, "library_entries"),
+        None,
+        "a double-click forgets the dragged width"
+    );
+    let list = shell.bounds("column library_entries").expect("the list");
+    assert!(
+        (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
+        "a double-click gives back the default width: {:?}",
         list.size.width
     );
 }
@@ -969,20 +1575,64 @@ fn frame_cost_report() {
 #[test]
 fn a_menu_closes_when_its_trigger_goes() {
     use super::kit::{Button, Dropdown, MenuButton, MenuItem};
-    use gpui::{IntoElement, ParentElement};
+    use gpui::{IntoElement, ParentElement, Styled};
     use std::cell::Cell;
     use std::rc::Rc;
     let mut shell = Shell::new("gpui-menu-gone", Seed::Campaign);
     let shown = Rc::new(Cell::new(true));
     let focus = Rc::new(Cell::new(false));
+    // What the menus below chose, by the id of what they act on.
+    let acted: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    // The sessions of a drop-down that a sync can change while it is open.
+    let sessions: Rc<std::cell::RefCell<Vec<(&str, &str)>>> = Rc::new(
+        vec![
+            ("s1", "Session 1"),
+            ("s2", "Session 2"),
+            ("s3", "Session 3"),
+        ]
+        .into(),
+    );
     let (draws, focuses) = (shown.clone(), focus.clone());
+    let (acts, listed) = (acted.clone(), sessions.clone());
     shell.update(move |root, _, cx| {
         let (draws, focuses) = (draws.clone(), focuses.clone());
+        let (acts, listed) = (acts.clone(), listed.clone());
         root.pages.reader.preview = Some(Rc::new(move |_, _, _| {
-            let mut page = gpui::div().child(
-                Dropdown::new("focus-kind", "Kind", ["Creature", "Spell"], None)
-                    .focus(focuses.take()),
+            let act = |id: &'static str| {
+                let acts = acts.clone();
+                move |_: &gpui::ClickEvent, _: &mut gpui::Window, _: &mut gpui::App| {
+                    acts.borrow_mut().push(id.to_owned())
+                }
+            };
+            // Two encounters of one name: two items, each its own encounter's.
+            let same = MenuButton::new("same-menu", Button::secondary("same-more", "Move"))
+                .item(MenuItem::keyed("enc-a", "Move to Ambush").on_click(act("enc-a")))
+                .item(MenuItem::keyed("enc-b", "Move to Ambush").on_click(act("enc-b")));
+            let list = listed.borrow().clone();
+            let chose = acts.clone();
+            let session = Dropdown::keyed("sync-session", "Session", list.clone(), None).on_select(
+                move |at, _, _| {
+                    chose.borrow_mut().push(list[*at].0.to_owned());
+                },
             );
+            let long = Dropdown::new(
+                "long-choice",
+                "Long",
+                (1..=80).map(|n| format!("Choice {n}")),
+                None,
+            );
+            let mut page = gpui::div()
+                .flex()
+                .flex_row()
+                .child(
+                    gpui::div().child(
+                        Dropdown::new("focus-kind", "Kind", ["Creature", "Spell"], None)
+                            .focus(focuses.take()),
+                    ),
+                )
+                .child(gpui::div().w(gpui::px(140.0)).child(same))
+                .child(gpui::div().w(gpui::px(140.0)).child(session))
+                .child(gpui::div().w(gpui::px(140.0)).child(long));
             if draws.get() {
                 page = page.child(
                     MenuButton::new("gone-menu", Button::secondary("gone-more", "More"))
@@ -1011,6 +1661,54 @@ fn a_menu_closes_when_its_trigger_goes() {
         shell.bounds("Spell").is_some(),
         "the focused drop-down opened on Enter"
     );
+    shell.press("escape");
+    // Two items of one name are two: Down and Enter act on the second one's encounter.
+    shell.click("Move");
+    shell.press("down enter");
+    assert_eq!(
+        acted.borrow().as_slice(),
+        ["enc-b"],
+        "Down and Enter moved to the second encounter of the name"
+    );
+    acted.borrow_mut().clear();
+    // A sync changes the list while the keyboard is in it: the keyboard stays on its session.
+    shell.click("id:sync-session");
+    shell.press("down");
+    sessions.borrow_mut().remove(0);
+    shell.update(|_, _, cx| cx.notify());
+    shell.press("enter");
+    assert_eq!(
+        acted.borrow().as_slice(),
+        ["s2"],
+        "Enter chose the session the keyboard was on, not the one in its place"
+    );
+    acted.borrow_mut().clear();
+    // The session with the keyboard goes: the menu closes, and Enter chooses nothing.
+    shell.click("id:sync-session");
+    shell.press("down");
+    sessions.borrow_mut().remove(1);
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        shell.bounds("Session 2").is_none(),
+        "the menu closed when its focused choice went"
+    );
+    shell.press("enter");
+    assert!(
+        !acted.borrow().iter().any(|id| id.starts_with('s')),
+        "Enter chose no other session: {:?}",
+        acted.borrow()
+    );
+    shell.press("escape");
+    // A long menu: the row the keyboard goes to comes into view, here the last.
+    shell.click("Long");
+    shell.press("end");
+    let height = shell.size().height;
+    let last = shell.bounds("Choice 80").expect("the last choice");
+    assert!(
+        last.top() >= gpui::px(0.0) && last.bottom() <= height,
+        "the row End went to is in view: {last:?}"
+    );
+    shell.press("escape");
 }
 
 /// A text editor's own edit (a command's result, words put in at the caret) keeps the DM's Undo
@@ -1271,6 +1969,10 @@ fn dialogs() {
     });
     assert_eq!(destination(&mut shell), first);
     shell.click("Copy name");
+    // Ctrl+F in the dialog finds only in it: the keyboard stays in Copy name, and the Library's
+    // search under the dialog keeps its words.
+    let query = shell.read(|root| root.app.library.search_text().to_owned());
+    shell.press("ctrl-f");
     shell.press("ctrl-a");
     shell.type_text("Watch Aboleth");
     wait_for(&mut shell, "the plan names the new file", |root| {
@@ -1279,6 +1981,11 @@ fn dialogs() {
             .as_ref()
             .is_some_and(|dialog| dialog.name() == "Watch Aboleth" && dialog.plan().is_some())
     });
+    assert_eq!(
+        shell.read(|root| root.app.library.search_text().to_owned()),
+        query,
+        "Ctrl+F in the dialog leaves the Library's search"
+    );
     shell.capture("dialogs__03-copy-renamed__1200x800");
     let before = shell.read(|root| root.app.library.total());
     shell.click("Create copy");
@@ -1549,7 +2256,7 @@ fn nav_state() {
     );
     shell.click("Campaign");
     assert!(
-        shell.read(|root| root.app.campaign_tab == CampaignTab::RunSettings),
+        shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings),
         "the Campaign page reopens its last tab"
     );
     // A drop-down's value is in `Body`, as a text field's is.

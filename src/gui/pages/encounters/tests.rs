@@ -139,6 +139,12 @@ fn first_target(shell: &mut Shell, prefix: &str) -> String {
         .unwrap_or_else(|| panic!("no target starts with {prefix:?}"))
 }
 
+/// Whether the words `words` are laid out in view, whole.
+fn shown(shell: &mut Shell, words: &str) -> bool {
+    shell.settle();
+    shell.texts().iter().any(|(text, _)| text == words)
+}
+
 /// Choose `Other…` in the side choice whose id starts with `id`, and type `words` one key at a
 /// time (each key draws a frame), then Enter.
 fn other_side(shell: &mut Shell, id: &str, words: &str) {
@@ -257,6 +263,36 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert_eq!(after.len() + 1, saved.len(), "only that encounter goes");
     shell.capture("encounter-build__14-encounter-removed__1200x800");
+    // Review of PR 1080: a quiet frame visits each removal's result once for each footer it
+    // draws, for its line, and no more: two removals cost twice what one does, never a search
+    // of the others for each.
+    let looked = |shell: &mut Shell| {
+        shell.settle();
+        let before = crate::design::results::projection_work().looked;
+        shell.frame_cost(5);
+        crate::design::results::projection_work().looked - before
+    };
+    let one = looked(&mut shell);
+    // R5: removing another encounter, an unrelated object, keeps the first one's Undo: each
+    // removal has its own result and its own Undo (a group's removal is the same act).
+    let menu = first_target(&mut shell, "id:menu:Encounters/Shrine of Cinders");
+    shell.click(&menu);
+    shell.click("Remove");
+    let both_gone = shell.read(|root| root.app.encounters.saved_names());
+    assert_eq!(both_gone.len() + 2, saved.len(), "{both_gone:?}");
+    assert!(shown(&mut shell, "Removed encounter Shrine of Cinders."));
+    assert!(
+        shown(&mut shell, "Removed encounter Ashfall Crossing."),
+        "the first removal's result stays beside the second's"
+    );
+    shell.capture("encounter-build__14b-two-encounters-removed__1200x800");
+    let two = looked(&mut shell);
+    assert!(one > 0, "a quiet frame draws the removal's line");
+    assert_eq!(
+        two,
+        2 * one,
+        "quiet frames visit each removal's result once a footer: {one} then {two}"
+    );
     // A turn between the removal and its Undo stays.
     shell.update(|root, _, cx| root.show_page(Page::Run, cx));
     let turn = shell.read(|root| root.app.encounters.run().unwrap().strip().current);
@@ -264,13 +300,113 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let next = shell.read(|root| root.app.encounters.run().unwrap().strip().current);
     assert_ne!(next, turn, "Next turn moves the turn");
     ready(&mut shell);
-    let undo = first_target(&mut shell, "Undo ");
-    shell.click(&undo);
+    shell.click("Undo remove encounter Ashfall Crossing");
+    let back: Vec<String> = saved
+        .iter()
+        .filter(|name| *name != "Shrine of Cinders")
+        .cloned()
+        .collect();
+    assert_eq!(
+        shell.read(|root| root.app.encounters.saved_names()),
+        back,
+        "Ashfall Crossing is back; Shrine of Cinders stays removed"
+    );
+    // The other removal's result stays, with its Undo; the first one's words go with its data.
+    assert!(shown(&mut shell, "Removed encounter Shrine of Cinders."));
+    assert!(!shown(&mut shell, "Removed encounter Ashfall Crossing."));
+    shell.click("Undo remove encounter Shrine of Cinders");
     assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().strip().current),
         next,
         "Undo remove encounter leaves the turn taken between"
+    );
+    // Review of PR 1080: a removal's result belongs to the note, its id and its path. A sync
+    // that puts the note back with other words ends it, so the next removal's Undo puts back
+    // the newer words; a sync of its id to another path ends it too, and no Undo makes a
+    // second note with that id.
+    let ashfall = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        campaign.path.join("Encounters/Ashfall Crossing.md")
+    });
+    let words = std::fs::read_to_string(&ashfall).expect("Ashfall Crossing's file");
+    let synced = format!("{words}Synced words.\n");
+    let remove_ashfall = |shell: &mut Shell| {
+        let menu = first_target(shell, "id:menu:Encounters/Ashfall Crossing");
+        shell.click(&menu);
+        shell.click("Remove");
+        assert!(!ashfall.exists(), "Remove takes the file away");
+    };
+    remove_ashfall(&mut shell);
+    std::fs::write(&ashfall, &synced).unwrap();
+    reload(&mut shell);
+    assert!(
+        !shown(&mut shell, "Removed encounter Ashfall Crossing."),
+        "a note put back at its path ends its removal's result"
+    );
+    remove_ashfall(&mut shell);
+    shell.click("Undo remove encounter Ashfall Crossing");
+    assert_eq!(
+        std::fs::read_to_string(&ashfall).unwrap(),
+        synced,
+        "Undo puts back the words its own removal took"
+    );
+    remove_ashfall(&mut shell);
+    let moved = ashfall.with_file_name("Ashfall Moved.md");
+    std::fs::write(&moved, &synced).unwrap();
+    reload(&mut shell);
+    assert!(
+        !shown(&mut shell, "Removed encounter Ashfall Crossing."),
+        "its id at another path ends its removal's result"
+    );
+    std::fs::rename(&moved, &ashfall).unwrap();
+    reload(&mut shell);
+    assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
+    // A Ready row's name opens the encounter, as Edit does.
+    shell.click("Open Shrine of Cinders");
+    assert!(
+        shell.read(|root| root.app.encounters.editor_open()),
+        "the name opens the encounter"
+    );
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    // The editor of the encounter whose run is open says what is true, and offers the next
+    // step: Go to the run, not `Close the open run first.`.
+    let edit = first_target(&mut shell, "id:edit:");
+    shell.click(&edit);
+    assert!(shell.read(|root| root.app.encounters.editor_open()));
+    assert!(
+        !shown(&mut shell, "Close the open run first."),
+        "the editor of the open run's encounter offers Go to the run"
+    );
+    assert!(
+        shell.bounds("Go to the run").is_some(),
+        "a clean draft goes back"
+    );
+    // Keep in Ready brings it to Ready during its run. A changed draft is saved on the way,
+    // and the word says so.
+    shell.click("Keep in Ready when played");
+    assert!(
+        shell.bounds("Go to the run").is_none(),
+        "a changed draft does not only go back"
+    );
+    shell.click("Save and go to the run");
+    shell.settle();
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Run);
+    // T6: Remove stays in the menu of an encounter that a saved run keeps, blocked: a press
+    // removes nothing.
+    ready(&mut shell);
+    // The editor stays open behind the run, saved.
+    assert!(!shell.read(|root| root.app.encounters.encounter_dirty()));
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    let menu = first_target(&mut shell, "id:menu:Encounters/Bridge Ambush");
+    shell.click(&menu);
+    shell.click("Remove");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.saved_names()),
+        saved,
+        "a blocked Remove removes nothing"
     );
 }
 
@@ -360,6 +496,71 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.click(&menu);
     shell.click("Duplicate");
     assert_eq!(roster_len(&mut shell), names.len() + 1);
+    let duplicated = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    let menu = first_target(&mut shell, "id:roster-menu:");
+    shell.click(&menu);
+    shell.click("Remove");
+    assert_eq!(roster_len(&mut shell), names.len());
+    // T5: the removed row has its Undo, as a group member's removal has: the row comes back at
+    // its place.
+    assert!(
+        shown(&mut shell, &format!("Removed {}.", duplicated[0])),
+        "a removed roster row has its result"
+    );
+    shell.click(&format!("Undo remove {}", duplicated[0]));
+    assert_eq!(
+        shell.read(|root| root.app.encounters.roster_names().unwrap_or_default()),
+        duplicated,
+        "Undo puts the row back at its place"
+    );
+    // Review of PR 1080: each removed row owns its result with the draft, by its own key.
+    // Remove two rows and edit a row that stays; Undo of the first removal puts it back at its
+    // place, the second stays removed with its own Undo, and the edit stays.
+    let rows = shell.read(|root| root.app.encounters.roster_slots());
+    assert!(rows.len() >= 4, "{rows:?}");
+    let key = |at: usize| rows[at].0.clone();
+    let (a, b, survivor) = (key(2), key(3), key(0));
+    let (a_name, b_name) = (duplicated[2].clone(), duplicated[3].clone());
+    assert_ne!(a_name, b_name, "two rows the Undos can name apart");
+    for row in [&a, &b] {
+        shell.click(&format!("id:roster-menu:{row}-button"));
+        shell.click("Remove");
+    }
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .edit_draft(|edit| edit.initiative_group(&survivor, "Wolves"));
+    });
+    assert!(shown(&mut shell, &format!("Removed {b_name}.")));
+    assert!(
+        shown(&mut shell, &format!("Removed {a_name}.")),
+        "removing another row keeps the first row's result"
+    );
+    shell.click(&format!("Undo remove {a_name}"));
+    let slots = shell.read(|root| root.app.encounters.roster_slots());
+    let keys: Vec<&String> = slots.iter().map(|(key, _)| key).collect();
+    let without_b: Vec<&String> = rows
+        .iter()
+        .map(|(key, _)| key)
+        .filter(|key| **key != b)
+        .collect();
+    assert_eq!(
+        keys, without_b,
+        "the first row is back at its place; the second stays out"
+    );
+    assert_eq!(
+        slots[0].1.as_deref(),
+        Some("Wolves"),
+        "the edit of a row that stayed stays"
+    );
+    assert!(shown(&mut shell, &format!("Removed {b_name}.")));
+    shell.click(&format!("Undo remove {b_name}"));
+    let slots = shell.read(|root| root.app.encounters.roster_slots());
+    assert_eq!(
+        slots.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+        rows.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+        "both rows are back, each at its place"
+    );
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
     shell.click("Remove");
@@ -398,6 +599,68 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert!(
         !shell.read(|root| root.app.encounters.encounter_dirty()),
         "Ctrl+S saves"
+    );
+    // The window's Back and Forward go between two saved encounters and the list. Unsaved
+    // words hold the editor: a step refuses, says why, and the history does not move.
+    let open = |shell: &mut Shell| shell.read(|root| root.app.encounters.open_encounter());
+    let first = open(&mut shell).expect("the saved encounter");
+    shell.click("id:encounter-back");
+    shell.settle();
+    let other = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:edit:"))
+        .find(|name| *name != edit)
+        .expect("a second encounter");
+    shell.click(&other);
+    let second = open(&mut shell).expect("the second encounter");
+    assert_ne!(first, second);
+    shell.press("alt-left");
+    assert_eq!(
+        open(&mut shell),
+        None,
+        "Alt+Left closes the editor to the list"
+    );
+    shell.press("alt-left");
+    assert_eq!(
+        open(&mut shell),
+        Some(first),
+        "Alt+Left opens the first encounter"
+    );
+    shell.press("alt-right");
+    shell.press("alt-right");
+    assert_eq!(
+        open(&mut shell),
+        Some(second),
+        "Alt+Right returns to the second"
+    );
+    // Back to the first, with the list and the second ahead; unsaved words hold it.
+    shell.press("alt-left");
+    shell.press("alt-left");
+    assert_eq!(
+        open(&mut shell),
+        Some(first),
+        "Back twice returns to the first"
+    );
+    let menu = first_target(&mut shell, "id:roster-menu:");
+    shell.click(&menu);
+    shell.click("Move down");
+    assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
+    shell.press("alt-right");
+    assert_eq!(
+        open(&mut shell),
+        Some(first),
+        "Forward keeps the encounter with unsaved changes"
+    );
+    assert!(
+        shell.read(|root| root.app.encounters.encounter_dirty()),
+        "the changes stay"
+    );
+    shell.press("ctrl-s");
+    shell.press("alt-right");
+    assert_eq!(
+        open(&mut shell),
+        None,
+        "after the save, Forward goes where it would have: the list"
     );
 }
 
@@ -518,11 +781,33 @@ fn a_group_is_edited_and_saved() {
     );
     assert_eq!(member_ac(&mut shell), changed, "and with its own change");
     assert_eq!(notes(&mut shell), typed, "the notes typed after it stay");
+    // Belongs to is a searchable picker: part of a name, then Enter, and the group belongs to
+    // that encounter. The shrine's id is the one in its note.
+    let belongs = first_target(&mut shell, "id:group-belongs:");
+    shell.click(&belongs);
+    shell.type_text("cind");
+    assert!(
+        shell.bounds("Bridge Ambush").is_none(),
+        "the search filters the encounters"
+    );
+    shell.capture("encounter-groups__11-belongs-to-search__1200x800");
+    shell.press("enter");
     shell.click("Save group");
     assert_eq!(
         shell.read(|root| root.app.encounters.group_open()),
         Some(false),
         "saved"
+    );
+    let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let shrine = std::fs::read_to_string(root.join("Encounters/Shrine of Cinders.md")).unwrap();
+    let shrine = splat_content::content::Entry::parse("Encounters/Shrine.md", &shrine).unwrap();
+    let text = std::fs::read_to_string(root.join("Encounter Groups/Rival Team.md")).unwrap();
+    let group =
+        splat_content::content::Entry::parse("Encounter Groups/Rival Team.md", &text).unwrap();
+    assert_eq!(
+        group.fields["splat_encounter_group"]["encounter"]["id"].as_str(),
+        Some(shrine.id.to_string().as_str()),
+        "the saved group belongs to the shrine: {text}"
     );
     shell.click("id:group-back");
     assert_eq!(shell.read(|root| root.app.encounters.group_open()), None);

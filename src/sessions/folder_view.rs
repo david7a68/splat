@@ -28,6 +28,17 @@ impl Sessions {
         }
     }
 
+    /// The field differs from the folder in use: the form is a draft
+    /// (`crate::SettingsForm::SessionFolder`).
+    pub fn folder_unsaved(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|campaign| {
+            super::super::resolve(campaign, &self.folder_text)
+                .ok()
+                .as_deref()
+                != self.folder.as_deref()
+        })
+    }
+
     /// The folder in use now.
     pub fn folder_now(&self) -> Option<&std::path::Path> {
         self.folder.as_deref()
@@ -40,9 +51,8 @@ impl Sessions {
         book: &Book,
         locked: Option<&'a str>,
     ) -> Option<(design::DraftState<'a>, bool)> {
-        let campaign = self.campaign.clone()?;
-        let changed =
-            super::super::resolve(&campaign, &self.folder_text).ok() != self.folder.clone();
+        self.campaign.as_ref()?;
+        let changed = self.folder_unsaved();
         let files = self.folder_files();
         let has_files = self.folder_move_counts(book, &files).is_some();
         let mut state = design::DraftState::new(

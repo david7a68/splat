@@ -71,6 +71,7 @@ pub struct Dialog {
     destructive: Option<super::Button>,
     actions: Vec<super::Button>,
     on_escape: Option<super::OnAct>,
+    initial_focus: Option<FocusHandle>,
 }
 
 impl Dialog {
@@ -82,6 +83,7 @@ impl Dialog {
             destructive: None,
             actions: Vec::new(),
             on_escape: None,
+            initial_focus: None,
         }
     }
 
@@ -94,6 +96,12 @@ impl Dialog {
     /// An action at the line's right, in reading order: the safe action first, the commit last.
     pub fn action(mut self, action: super::Button) -> Self {
         self.actions.push(action);
+        self
+    }
+
+    /// Give the keyboard to a list or field when the dialog opens.
+    pub fn initial_focus(mut self, focus: FocusHandle) -> Self {
+        self.initial_focus = Some(focus);
         self
     }
 
@@ -144,7 +152,11 @@ impl RenderOnce for Dialog {
             .collect();
         if !keyboard.read(cx).taken {
             keyboard.update(cx, |keyboard, _| keyboard.taken = true);
-            let first = if safe_at.is_some() { &safe } else { &focus };
+            let first = self.initial_focus.as_ref().unwrap_or(if safe_at.is_some() {
+                &safe
+            } else {
+                &focus
+            });
             window.focus(first, cx);
         }
         let viewport = window.viewport_size();
@@ -227,6 +239,8 @@ impl RenderOnce for Dialog {
         deferred(
             anchored().position(point(px(0.0), px(0.0))).child(
                 backdrop
+                    // Ctrl+F finds only in the dialog while it is open (`kit::find`).
+                    .child(super::find::layer_start())
                     .flex()
                     .flex_col()
                     .items_center()

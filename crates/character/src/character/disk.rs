@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 /// checks the very file it replaces or removes.
 pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) -> Written {
     if let Err(error) = point() {
-        return Written::Refused(Refusal::Io(error));
+        return Written::Refused(Refusal::Io(splat_campaign::file_batch::Failed::new(
+            splat_campaign::file_batch::Act::Save,
+        )(error)));
     }
     let written = file_batch::write(path, expected, after);
     match &written {
@@ -484,7 +486,11 @@ mod tests {
             .split("\n#[cfg(test)]\nmod tests")
             .next()
             .unwrap_or(source);
-        for (call, allowed) in [("read_directory(", 3), ("required_references(", 1)] {
+        for (call, allowed) in [
+            ("read_directory(", 2),
+            ("read_folder(", 1),
+            ("required_references(", 1),
+        ] {
             assert_eq!(
                 code.matches(call).count(),
                 allowed,

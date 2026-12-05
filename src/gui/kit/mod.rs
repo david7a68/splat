@@ -19,8 +19,10 @@ pub mod edge;
 pub mod empty;
 pub mod fact;
 pub mod field;
+pub mod find;
 pub mod hp;
 pub mod key_list;
+pub mod key_table;
 pub mod layer;
 pub mod link;
 pub mod list;
@@ -33,10 +35,12 @@ pub mod nav;
 pub mod note_editor;
 pub mod outcome;
 pub mod panes;
+pub mod picker;
 pub mod portrait;
 pub mod quiet_section;
 pub mod reveal;
 pub mod roll_link;
+pub mod save_row;
 pub mod scroll;
 pub mod section;
 pub mod status;
@@ -45,6 +49,7 @@ pub mod tabs;
 pub mod text;
 pub mod title;
 pub mod tooltip;
+pub mod undo_key;
 pub mod value_block;
 pub mod virtual_list;
 
@@ -56,18 +61,22 @@ pub use dialog::Dialog;
 pub use edge::EdgeColumn;
 pub use empty::empty_state;
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
-pub use key_list::{KeyList, Keys};
+pub use find::{FindBar, FindHandle};
+pub use key_list::{KeyList, Keys, ListKey};
+pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
-pub use list::{Row, two_line_row};
+pub use list::{Row, selected_look, selected_mark, two_line_row};
 pub use markdown::{Markdown, markdown};
-pub use menu::{Dropdown, MenuButton, MenuItem, Popover, StatusMenu, raised};
+pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
 pub use note_editor::{EditAnswer, NoteEditor, NoteHandle, NoteRead};
 pub use outcome::{Message, Tone};
 pub use panes::{Columns, Pane};
+pub use picker::{Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use quiet_section::QuietSection;
 pub use roll_link::RollNumber;
+pub use save_row::{APPLIES_AT_ONCE, SaveRow};
 pub use scroll::scroll_column;
 pub use section::Section;
 pub use status::{Status, status, status_link};
@@ -76,6 +85,7 @@ pub use tabs::Segmented;
 pub use text::{Heading, gap, heading, icon, label, rule, ruled_heading, text};
 pub use title::{page_header, page_header_with};
 pub use tooltip::WithTooltip;
+pub use undo_key::{Undo, UndoScope};
 pub use value_block::{HeadingNote, HeadingRow, ValueBlock};
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
 
@@ -104,6 +114,23 @@ pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E 
     }
     #[cfg(not(test))]
     element
+}
+
+/// An element that opens a panel or a section: its expanded state for assistive technology and,
+/// for tests, the same state as the target `<name> (open)`. One function sets both from one
+/// value, so a test of the target reads the state assistive technology gets (the test platform
+/// builds no accessibility tree to read).
+pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
+    element: E,
+    name: &str,
+    open: bool,
+) -> E {
+    let element = element.aria_expanded(open);
+    if open {
+        target(element, format!("{name} (open)"))
+    } else {
+        element
+    }
 }
 
 /// Tests only: note that `element` lays out `words`, so a test can check that they are laid out

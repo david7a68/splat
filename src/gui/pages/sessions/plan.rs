@@ -208,7 +208,13 @@ pub(super) fn render(
         } else {
             Vec::new()
         };
-        let footer = footer::lines("plan-footer", lines, super::session::on_session_press(), cx);
+        let footer = footer::lines(
+            "plan-footer",
+            &plan_scope(),
+            lines,
+            super::session::on_session_press(),
+            cx,
+        );
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
         return pane(editor, footer, None);
     }
@@ -248,13 +254,23 @@ pub(super) fn render(
             sessions.gv_plan_press(press, book, plan);
         });
     });
-    let footer = footer::lines("plan-footer", lines, on_press, cx);
+    let footer = footer::lines("plan-footer", &plan_scope(), lines, on_press, cx);
     let travel = travel_block(root, window, cx);
     let fight = fight_block(root, last.width, window, cx);
     let scroll = root.pages.sessions.plan.scroll.clone();
+    // A new session is for prep: the keyboard starts at the Add strip's Fight.
+    let fight_focus = root
+        .pages
+        .sessions
+        .add_fight_focus
+        .get_or_insert_with(|| cx.focus_handle())
+        .clone();
+    if root.app.sessions.gv_take_plan_focus() {
+        window.focus(&fight_focus, cx);
+    }
     let menus = [
-        add_menu(root, AddMenu::FIGHT, &view, cx),
-        add_menu(root, AddMenu::GROUP, &view, cx),
+        add_menu(root, AddMenu::FIGHT, &view, Some(&fight_focus), cx),
+        add_menu(root, AddMenu::GROUP, &view, None, cx),
     ];
     let body = body(
         view,
@@ -269,6 +285,11 @@ pub(super) fn render(
         cx,
     );
     pane(body, footer, Some(&probes))
+}
+
+/// The Undo scope of the plan's pane (`kit::undo_key`).
+fn plan_scope() -> kit::UndoScope {
+    kit::UndoScope::new("session-plan")
 }
 
 /// The plan's pane: its body, and its message footer under a rule when it has lines. With
@@ -298,8 +319,8 @@ fn pane(
         .left_0()
         .size_full()
     });
-    div()
-        .relative()
+    plan_scope()
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()
@@ -414,11 +435,13 @@ fn body(
         kit::empty_state(
             icons::SESSIONS,
             "Nothing planned yet",
-            "Use Add to plan a fight, a group, or an event.",
+            "A plan holds tonight’s fights, groups, scenes and events. Use Add to plan one.",
             None::<Div>,
         )
     });
-    let scene = view.scene_field.map(|words| scene_field(words, cx));
+    let scene = view
+        .scene_field
+        .map(|words| scene_field(words, view.scene_focus, cx));
     let header = probed(
         div().flex().flex_col().child(heading).child(strip),
         probes,
@@ -479,8 +502,8 @@ fn plan_heading(view: &PlanView, cx: &mut Context<SplatRoot>) -> AnyElement {
         .into_any_element()
 }
 
-/// `Add`: Fight and Group (menus of what the campaign has), Long rest, and the rarer kinds and
-/// Scene under `⋯`.
+/// `Add`: Fight and Group (menus of what the campaign has), Scene, Long rest, and the rarer
+/// kinds under `⋯`.
 fn add_strip(
     view: &PlanView,
     [fight, group]: [AnyElement; 2],
@@ -488,6 +511,11 @@ fn add_strip(
 ) -> AnyElement {
     let c = colors();
     let blocked = view.add_blocked;
+    let scene = kit::Button::quiet("plan-add-scene", "Scene")
+        .icon(icons::CHECK_SQUARE)
+        .name("Add a scene")
+        .density(Density::Read)
+        .on_click(on(cx, PlanAct::OpenScene));
     let rest = kit::Button::quiet("plan-add-long-rest", Kind::LongRest.word())
         .icon(bridge_icon(Kind::LongRest))
         .name("Add Long rest")
@@ -509,11 +537,6 @@ fn add_strip(
                 .on_click(on(cx, PlanAct::Add(kind))),
         );
     }
-    more = more.item(
-        kit::MenuItem::new("Scene")
-            .icon(icons::CHECK_SQUARE)
-            .on_click(on(cx, PlanAct::OpenScene)),
-    );
     div()
         .flex()
         .flex_row()
@@ -523,6 +546,7 @@ fn add_strip(
         .child(kit::text(Type::Small, c.muted, "Add").pr(XS))
         .child(fight)
         .child(group)
+        .child(scene)
         .child(rest)
         .child(more)
         .into_any_element()
@@ -578,6 +602,7 @@ fn add_menu(
     root: &mut SplatRoot,
     menu: AddMenu,
     view: &PlanView,
+    focus: Option<&gpui::FocusHandle>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -589,10 +614,13 @@ fn add_menu(
         &mut root.pages.sessions.add_menu_open[usize::from(group)],
         open,
     );
-    let trigger = kit::Button::quiet(id(format!("{}-button", menu.id)), menu.word)
+    let mut trigger = kit::Button::quiet(id(format!("{}-button", menu.id)), menu.word)
         .icon(menu.icon)
         .name(menu.name)
         .density(Density::Read);
+    if let Some(focus) = focus {
+        trigger = trigger.focus_handle(focus);
+    }
     if !open {
         return kit::Popover::new(menu_id, trigger, div()).into_any_element();
     }
@@ -970,7 +998,8 @@ fn event_row(
             );
         }
         items.push(
-            kit::MenuItem::new("Remove").on_click(on(cx, PlanAct::RemoveEvent(event.clone()))),
+            kit::MenuItem::new("Delete event")
+                .on_click(on(cx, PlanAct::RemoveEvent(event.clone()))),
         );
         actions.push(
             primary_or_secondary(primary_free, format!("plan-resume-{event}"), "Resume")
@@ -1012,7 +1041,7 @@ fn event_row(
             );
         }
         items.push(
-            kit::MenuItem::new("Remove")
+            kit::MenuItem::new("Delete event")
                 .blocked(running.then_some("This run is open. Close it first."))
                 .on_click(on(cx, PlanAct::RemoveEvent(event.clone()))),
         );
@@ -1199,6 +1228,7 @@ fn fight_block(
         FightBlockView::Fault(line) => {
             let lines = kit::messages::lines(
                 id(format!("plan-fight-fault-{event}")),
+                &plan_scope(),
                 vec![line],
                 |_: &kit::messages::Pressed<()>, _: &mut Window, _: &mut gpui::App| {},
             );
@@ -1648,9 +1678,10 @@ fn log_keeps_rows(window: &Window, plain: &str, width: Option<Pixels>) -> bool {
 }
 
 /// The Scene field: `Plan a scene`, with Add and Cancel.
-fn scene_field(words: String, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn scene_field(words: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let entity = cx.entity().downgrade();
     let field = kit::TextField::new("plan-scene-field", words)
+        .focus(focus)
         .name("Plan a scene: words, a person or a place")
         .placeholder("Plan a scene")
         .on_change(cx.listener(|root, words: &str, _, cx| {

@@ -26,7 +26,7 @@ pub(super) fn render(
         let crate::gui::SplatRoot { app, ctx, .. } = root;
         let ready = app.campaign_content.prepare(ctx, &app.campaigns);
         if std::mem::take(&mut app.campaign_content.open_run_settings) {
-            app.campaign_tab = crate::CampaignTab::RunSettings;
+            app.set_campaign_tab(crate::CampaignTab::RunSettings);
         }
         ready
     };
@@ -64,8 +64,10 @@ pub(super) fn render(
         .campaign_content
         .footer_lines(&root.app.campaigns, &active, &|path| open.contains(path));
     let footer_active = active.clone();
+    let scope = kit::UndoScope::new("campaign-content");
     let footer = kit::messages::lines(
         "campaign-content-footer",
+        &scope,
         lines,
         settings::on_press(cx, move |root, press, cx| {
             let crate::gui::SplatRoot { app, ctx, .. } = root;
@@ -106,18 +108,33 @@ pub(super) fn render(
     }
     column = column.children(repairs(root, &active, cx));
     if !active.path.exists() {
-        let folder = active.clone();
+        // A moved folder is the usual cause: choosing where it is now comes first. The choice
+        // opens the details form on Link and folder with that folder, for Save details.
+        let (moved, folder) = (active.clone(), active.clone());
         column = column.child(
-            Message::new(Tone::Error, "The campaign folder is missing.").action(
-                Button::secondary("content-create-folder", "Create campaign folder").on_click(
-                    cx.listener(move |root, _, _, cx| {
-                        let crate::gui::SplatRoot { app, ctx, .. } = root;
-                        app.campaign_content
-                            .create_folder(ctx, &app.campaigns, &folder);
-                        cx.notify();
-                    }),
+            Message::new(Tone::Error, "The campaign folder is missing.")
+                .action(
+                    Button::secondary("content-choose-folder", "Choose its new folder…").on_click(
+                        cx.listener(move |root, _, _, cx| {
+                            let campaigns = &mut root.app.campaigns;
+                            campaigns.start_edit(&moved, true);
+                            campaigns.browse_folder();
+                            campaigns.details_edited();
+                            root.app.set_campaign_tab(crate::CampaignTab::Link);
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .action(
+                    Button::quiet("content-create-folder", "Create campaign folder").on_click(
+                        cx.listener(move |root, _, _, cx| {
+                            let crate::gui::SplatRoot { app, ctx, .. } = root;
+                            app.campaign_content
+                                .create_folder(ctx, &app.campaigns, &folder);
+                            cx.notify();
+                        }),
+                    ),
                 ),
-            ),
         );
     }
     if root.app.campaign_content.loading() {
@@ -135,10 +152,14 @@ pub(super) fn render(
         if root.app.campaign_content.save_bar().is_some() {
             column = column
                 .child(kit::rule())
+                .child(add_package(cx))
                 .child(lists(root, &active, window, cx));
         }
     }
-    let mut pane = Pane::new("campaign-content").flush().child(column);
+    let mut pane = Pane::new("campaign-content")
+        .flush()
+        .scope(&scope)
+        .child(column);
     for line in footer {
         pane = pane.footer(line);
     }
@@ -149,6 +170,31 @@ pub(super) fn render(
         .key_context("CampaignPackages")
         .size_full()
         .child(pane)
+        .into_any_element()
+}
+
+/// What a package is, in the Library's words (one owner: `PACKAGE_MEANS`), and the step that
+/// adds one: `Add package…` opens Manage packages in the Library.
+fn add_package(cx: &mut Context<SplatRoot>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(XS)
+        .pt(S)
+        .child(kit::help(crate::library::presentation::PACKAGE_MEANS))
+        .child(
+            Button::quiet("content-add-package", "Add package…")
+                .icon(icons::ADD)
+                .line_start()
+                .hint("Opens Manage packages in the Library")
+                .on_click(cx.listener(|root, _, _, cx| {
+                    if !root.app.library.forms().0 {
+                        root.app.library.toggle_package_form();
+                    }
+                    root.show_page(crate::Page::Library, cx);
+                })),
+        )
         .into_any_element()
 }
 
@@ -174,8 +220,12 @@ pub(super) fn save_key(root: &mut SplatRoot, active: &crate::persistence::Campai
         Some(path) => app
             .campaign_content
             .save_repair(ctx, &app.campaigns, active, &path),
-        None if app.campaign_content.repair_paths().is_empty()
-            && app.campaign_content.save_bar().is_some_and(|bar| bar.dirty) =>
+        // Ctrl+S saves the choices when Save selections would: not while a repair draft is
+        // changed (the key is its), and not while a note of unknown content blocks Save.
+        None if app
+            .campaign_content
+            .save_bar()
+            .is_some_and(|bar| bar.dirty && bar.repair.is_none() && !bar.reload_blocked) =>
         {
             app.campaign_content.save_now()
         }
@@ -349,9 +399,10 @@ fn save_bar(
                     })),
             );
     } else {
+        // Its subject named: the review below has changes of its own (`Apply 1 change`).
         row = row.child(kit::status(&kit::Status::new(
             icons::OK,
-            "No changes",
+            "Selections saved",
             c.muted,
         )));
     }
@@ -568,7 +619,7 @@ fn issues(
             message = message.action(
                 Button::secondary(("content-choose-rules", at), "Choose in Rules and runs")
                     .on_click(cx.listener(|root, _, _, cx| {
-                        root.app.campaign_tab = crate::CampaignTab::RunSettings;
+                        root.app.set_campaign_tab(crate::CampaignTab::RunSettings);
                         cx.notify();
                     })),
             );
@@ -789,7 +840,7 @@ fn search(
     field: ElementId,
     name: &'static str,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> TextField {
     TextField::new(field, root.app.campaign_content.search_words().to_owned())
         .search()
         .placeholder("Find an entry…")
@@ -799,7 +850,6 @@ fn search(
             root.pages.campaigns.needed.reset();
             cx.notify();
         }))
-        .into_any_element()
 }
 
 /// The needed list's greatest height, in rows.

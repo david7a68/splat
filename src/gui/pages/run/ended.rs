@@ -62,7 +62,9 @@ pub(super) fn render(
             Type::Small,
             c.muted,
             format!("Outcome: {outcome}"),
-        ));
+        ))
+        // The XP line `Add rewards` writes in the session note, from the same rewards.
+        .child(kit::text(Type::Small, c.muted, run.rewards().xp_words()));
     let close_reason = run.close_reason();
     let close = div()
         .flex()
@@ -183,12 +185,17 @@ fn undo_or_continue(run: &Run, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     if !run.history.is_empty() && run.undo_blocked().is_none() {
         let label = run.undo_label();
         parts.push(
-            super::undo_button(run, "run-undo", label, Density::Glance)
-                .on_click(on_run(cx, |run| {
+            super::undo_button(
+                run,
+                &super::page_scope(),
+                ("run-undo", label),
+                Density::Glance,
+                super::on_run_plain(cx, |run| {
                     run.undo();
                     run.return_focus = run.lookup_open;
-                }))
-                .into_any_element(),
+                }),
+            )
+            .into_any_element(),
         );
     }
     parts
@@ -211,7 +218,7 @@ fn ended_panel(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> i
         );
     }
     column = column
-        .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run)));
+        .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run, cx)));
     div()
         .flex()
         .flex_col()
@@ -353,7 +360,7 @@ pub(super) fn card_loot(
         key: p.key.clone(),
         name: p.name.clone(),
         lines,
-        open: p.hp == Some(0),
+        open: p.hp() == Some(0),
     };
     if !holder.open {
         let summary: Vec<String> = holder
@@ -405,14 +412,8 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         .collect();
     let left = unrolled.len();
     let copied = run.loot_copied == Some(*run.revision);
-    let copy_holders: Vec<Holder> = open
-        .iter()
-        .chain(standing.iter().filter(|holder| {
-            (0..holder.lines.len()).any(|at| run.state.loot.contains_key(&place(&holder.key, at)))
-        }))
-        .cloned()
-        .collect();
-    let markdown = run.loot_markdown(&copy_holders);
+    // The fight's rewards, as `Add rewards` writes them: one list for both.
+    let markdown = run.loot_markdown(&run.reward_holders());
     let mut heading = div()
         .flex()
         .flex_row()

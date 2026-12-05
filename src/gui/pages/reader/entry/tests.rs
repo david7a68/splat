@@ -408,15 +408,42 @@ fn the_end_sections_open_on_a_press() {
         "Spell · Level 3 · D&D 2024 · SRD 5.2.1",
         Rc::new(Cell::new(None)),
     );
+    // The support line: `Implemented`, `Reference only` and the like.
+    let support = |shell: &mut Shell| {
+        shell.texts().iter().any(|(words, _)| {
+            [
+                "Implemented",
+                "Incomplete",
+                "Reference only",
+                "Conversion incomplete",
+                "Not established",
+            ]
+            .contains(&words.as_str())
+        })
+    };
+    assert!(!support(&mut shell), "the section starts closed");
+    // One name for what Splat reads from the entry, as the docs name it: an end section of its
+    // own, not inside Source and identifiers, and no second "Technical details".
+    let key = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("dnd2024:spells/fireball"))
+    };
+    assert!(shell.bounds("Technical details").is_none());
+    scroll_to(&mut shell, &scroll, "What Splat applies");
+    shell.click("What Splat applies");
     assert!(
-        shell.bounds("What Splat applies").is_none(),
-        "the section starts closed"
+        support(&mut shell) && !key(&mut shell),
+        "What Splat applies opens on its own, with Source and identifiers closed"
     );
+    shell.click("What Splat applies");
+    assert!(!support(&mut shell), "a second press closes it");
     scroll_to(&mut shell, &scroll, "Source and identifiers");
     shell.click("Source and identifiers");
     assert!(
-        shell.bounds("What Splat applies").is_some(),
-        "the open section shows what is inside it"
+        key(&mut shell) && !support(&mut shell),
+        "where the entry comes from does not hold what Splat applies"
     );
 }
 
@@ -550,7 +577,7 @@ fn an_entry_link_finds_its_entry_by_id_and_file() {
         dndbeyond_campaign_name: None,
     };
     for name in ["Amber Gate", "Cinder Well"] {
-        crate::world::create_entry(&campaign, name, "location").unwrap();
+        crate::world::create_entry(&campaign, name, &crate::world::WorldType::LOCATION).unwrap();
     }
     let drawn = ContentIndex::load(&[], Some(&campaign)).unwrap();
     let named = |index: &ContentIndex, name: &str| {

@@ -7,8 +7,16 @@
 //!
 //! One layer is open at a time. The kit keeps which one in a GPUI global (`OpenPopup`), so a
 //! caller keeps no open flag: a press on the trigger opens or closes it, a press outside closes
-//! it, a choice closes it, and the root's Escape closes it (`escape_open_popup`; a layer with
-//! levels of its own closes its inner one first, `on_inner_escape`). The layer opens
+//! it and does nothing else, a choice closes it, and the root's Escape closes it
+//! (`escape_open_popup`; a layer with levels of its own closes its inner one first,
+//! `on_inner_escape`). A close by a key gives the keyboard back to what had it when the layer
+//! opened.
+//!
+//! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
+//! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
+//! the first and the last, a typed letter or digit goes to the next item whose words start with
+//! it, and Enter or Space acts. Each item keeps its own focus under its key, so the keyboard stays
+//! on the same item when the items around it change. The layer opens
 //! under its trigger, or above it when there is more room there, inside the pane or column that
 //! holds the trigger (`kit::layer`); a long one scrolls.
 use super::{OnClick, button::element_name, target, tooltip::tip};
@@ -18,25 +26,39 @@ use crate::gui::theme::{
     TypeExt, XS, colors,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Global, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Global, InteractiveElement,
+    IntoElement, KeyboardButton, KeyboardClickEvent, Keystroke, ParentElement, Pixels, Point,
+    RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
+    div, prelude::*, px,
 };
 use std::rc::Rc;
 
 /// The drop-down frame's padding above and below its words (a two-line name fills 39 px).
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
-/// Which layer is open, and the layer that the last press outside closed with that press's
-/// place (so that press, when it lands on the same layer's trigger, does not open it again; on
-/// another trigger it opens that one).
+/// Which layer is open, what had the keyboard when it opened, and the open menu's keys.
 #[derive(Default)]
 pub struct OpenPopup {
     open: Option<ElementId>,
     /// What Escape closes first inside the open layer, as the layer last drew it
     /// (`on_inner_escape`).
     inner_escape: Option<(ElementId, InnerEscape)>,
-    closed: Option<(ElementId, Point<Pixels>)>,
+    /// What had the keyboard as the layer opened: it gets the keyboard back when the layer
+    /// closes (`close_layer`).
+    opener: Option<FocusHandle>,
+    /// The layer opened and its menu has not yet given the keyboard to an item (`items`).
+    focus_in: bool,
+    /// The open menu's enabled items, as the menu last drew them (`watch_keys`).
+    rows: Option<(ElementId, Rc<[MenuRow]>)>,
+    /// The open layer's scroll, so the row with the keyboard can be brought into view.
+    scroll: ScrollHandle,
+    /// The row with the keyboard is to be brought into view as it is next placed: as the layer
+    /// opens, and after each key that moves the keyboard.
+    reveal: bool,
+    /// Each layer drawn open in this frame (a kit layer, the note's `/` menu): the place it
+    /// covers and how it closes. A press outside all of them closes them and does nothing else
+    /// (`press_outside`).
+    outside: Vec<(gpui::Bounds<Pixels>, Dismiss)>,
     /// The open layer was drawn from its trigger, in view, in the last frame.
     drawn: bool,
     /// The open layer opened since the last frame began, so it has not been drawn yet.
@@ -48,6 +70,9 @@ impl Global for OpenPopup {}
 /// One level inside an open layer that Escape closes first; true when it closed one.
 type InnerEscape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
+/// How an open layer closes on a press outside it.
+type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// As each frame starts (the root calls it): a layer that stayed open but was not drawn in the
 /// last frame closes. Its trigger left the window (a row a reload removed, a form that closed)
 /// or was scrolled out of its room. So no invisible menu keeps the global keys refused or eats the
@@ -56,12 +81,62 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     let popup = cx.default_global::<OpenPopup>();
     if popup.open.is_some() && !popup.fresh && !popup.drawn {
         popup.open = None;
+        popup.rows = None;
         window.refresh();
     }
     popup.drawn = false;
     popup.fresh = false;
-    // The open layer gives its inner Escape again as it draws.
+    // The open layers give their inner Escape and their places again as they draw. The rows
+    // stay until the menu draws again, which compares them with its new ones (`items`).
     popup.inner_escape = None;
+    popup.outside.clear();
+}
+
+/// An open layer's mark of the place it covers (its last child, in a `relative` layer): while
+/// it is drawn, a press outside it calls `dismiss` and goes nowhere else (`press_outside`). Every
+/// layer over the page uses it, the kit's own and a page's (the note's `/` menu).
+pub fn dismiss_outside(dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    let dismiss: Dismiss = Rc::new(dismiss);
+    canvas(
+        move |bounds, _, cx| {
+            cx.default_global::<OpenPopup>()
+                .outside
+                .push((bounds, dismiss));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The root's press, before any control under it hears it (the capture phase, from the root):
+/// a press outside every open layer closes them. True when it did, and the press then goes
+/// nowhere else: it presses no control and takes the keyboard to no splitter.
+pub fn press_outside(position: Point<Pixels>, window: &mut Window, cx: &mut App) -> bool {
+    let Some(popup) = cx.try_global::<OpenPopup>() else {
+        return false;
+    };
+    if popup.outside.is_empty()
+        || popup
+            .outside
+            .iter()
+            .any(|(bounds, _)| bounds.contains(&position))
+    {
+        return false;
+    }
+    let dismiss: Vec<Dismiss> = cx
+        .default_global::<OpenPopup>()
+        .outside
+        .drain(..)
+        .map(|(_, dismiss)| dismiss)
+        .collect();
+    for dismiss in dismiss {
+        dismiss(window, cx);
+    }
+    window.refresh();
+    true
 }
 
 /// While the open layer `id` draws: what Escape closes inside it first (a filter menu's open
@@ -118,59 +193,179 @@ pub fn any_open(cx: &App) -> bool {
 
 /// Close the open layer, if any; true when one closed. The root calls it on Escape first.
 pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
+    close_layer(window, cx)
+}
+
+/// Open the layer of `id` from code (a key that opens a menu).
+pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
+    open_layer(id.into(), window, cx);
+}
+
+/// The one way a layer opens: it keeps what had the keyboard, and its menu takes the keyboard
+/// as it draws.
+fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
+    let opener = window.focused(cx);
+    let popup = cx.default_global::<OpenPopup>();
+    popup.open = Some(id);
+    popup.opener = opener;
+    popup.focus_in = true;
+    popup.rows = None;
+    popup.scroll = ScrollHandle::new();
+    popup.reveal = true;
+    popup.fresh = true;
+    window.refresh();
+}
+
+/// The one way a layer closes on the DM's act (a choice, a press outside, Escape, its trigger).
+/// A close by a key (Escape, Enter or Space on an item) gives the keyboard back to what had it as
+/// the layer opened; a close by the pointer leaves the keyboard where the pointer put it (on a
+/// press that no control took, the page: a scope chosen with the mouse, then Down walks the list).
+/// True when a layer was open.
+fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     let popup = cx.default_global::<OpenPopup>();
     let closed = popup.open.take().is_some();
+    let opener = popup.opener.take();
+    popup.focus_in = false;
+    popup.rows = None;
     if closed {
+        if let Some(opener) = opener.filter(|_| window.last_input_was_keyboard()) {
+            window.focus(&opener, cx);
+        }
         window.refresh();
     }
     closed
 }
 
-/// Open the layer of `id` from code (a key that opens a menu).
-pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
-    let popup = cx.default_global::<OpenPopup>();
-    popup.open = Some(id.into());
-    popup.fresh = true;
-    window.refresh();
+pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
+    if is_open(id, cx) {
+        close_layer(window, cx);
+    } else {
+        open_layer(id.clone(), window, cx);
+    }
 }
 
-fn toggle(id: &ElementId, event: &ClickEvent, window: &mut Window, cx: &mut App) {
+/// One enabled item of the open menu, for its keys.
+struct MenuRow {
+    /// The item's identity in its menu (`MenuItem::keyed`, `Dropdown::keyed`).
+    key: SharedString,
+    focus: FocusHandle,
+    /// The first letter or digit of its words, in lower case (type-ahead).
+    initial: Option<char>,
+    act: Option<OnClick>,
+}
+
+/// The open menu's keys, before any binding of a page or a part (so the Library's Up, Down and
+/// Space, or the run's letters, do not take them): only while one of its items has the keyboard.
+/// The root keeps the subscription.
+pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
+    cx.intercept_keystrokes(|event, window, cx| {
+        if menu_key(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    })
+}
+
+/// The open menu's answer to `keystroke`; true when it took the key.
+fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+    let Some(rows) = cx
+        .try_global::<OpenPopup>()
+        .and_then(|popup| popup.rows.as_ref().map(|(_, rows)| rows.clone()))
+    else {
+        return false;
+    };
+    let Some(at) = rows.iter().position(|row| row.focus.is_focused(window)) else {
+        return false;
+    };
+    let mods = keystroke.modifiers;
+    if mods.control || mods.alt || mods.platform || mods.function {
+        return false;
+    }
+    let count = rows.len();
+    let to = match keystroke.key.as_str() {
+        "down" if !mods.shift => (at + 1) % count,
+        "up" if !mods.shift => (at + count - 1) % count,
+        "home" if !mods.shift => 0,
+        "end" if !mods.shift => count - 1,
+        key @ ("enter" | "space") if !mods.shift => {
+            let button = if key == "enter" {
+                KeyboardButton::Enter
+            } else {
+                KeyboardButton::Space
+            };
+            if let Some(act) = rows[at].act.clone() {
+                let event = ClickEvent::Keyboard(KeyboardClickEvent {
+                    button,
+                    bounds: gpui::Bounds::default(),
+                });
+                act(&event, window, cx);
+            }
+            return true;
+        }
+        _ => {
+            let Some(typed) = keystroke
+                .key_char
+                .as_deref()
+                .or(Some(keystroke.key.as_str()))
+                .and_then(single_char)
+                .filter(|c| c.is_alphanumeric())
+            else {
+                return false;
+            };
+            let typed = typed.to_lowercase().next().unwrap_or(typed);
+            let Some(to) = (1..=count)
+                .map(|step| (at + step) % count)
+                .find(|index| rows[*index].initial == Some(typed))
+            else {
+                // A letter no item starts with: the menu keeps it, so it acts on nothing under it.
+                return true;
+            };
+            to
+        }
+    };
+    window.focus(&rows[to].focus, cx);
+    cx.default_global::<OpenPopup>().reveal = true;
+    window.refresh();
+    true
+}
+
+/// The row with the keyboard was placed at `row`: when it is to be revealed, the layer scrolls
+/// so the whole row is in view.
+fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let popup = cx.default_global::<OpenPopup>();
-    let this_press = event.down_position();
-    if popup
-        .closed
-        .take()
-        .is_some_and(|(closed, at)| closed == *id && Some(at) == this_press)
-    {
-        // The press that closed this layer: it stays closed.
-        window.refresh();
+    if !popup.reveal {
         return;
     }
-    popup.open = if popup.open.as_ref() == Some(id) {
-        None
-    } else {
-        popup.fresh = true;
-        Some(id.clone())
-    };
-    window.refresh();
-}
-
-fn close(window: &mut Window, cx: &mut App) {
-    cx.default_global::<OpenPopup>().open = None;
-    window.refresh();
-}
-
-trait DownPosition {
-    fn down_position(&self) -> Option<Point<Pixels>>;
-}
-
-impl DownPosition for ClickEvent {
-    fn down_position(&self) -> Option<Point<Pixels>> {
-        match self {
-            ClickEvent::Mouse(mouse) => Some(mouse.down.position),
-            _ => None,
-        }
+    let view = popup.scroll.bounds();
+    if view.size.height <= px(0.0) {
+        // The layer's own place is not known yet: the next frame tries again.
+        window.on_next_frame(|window, _| window.refresh());
+        return;
     }
+    popup.reveal = false;
+    let mut offset = popup.scroll.offset();
+    if row.bottom() > view.bottom() {
+        offset.y -= row.bottom() - view.bottom();
+    } else if row.top() < view.top() {
+        offset.y += view.top() - row.top();
+    } else {
+        return;
+    }
+    popup.scroll.set_offset(offset);
+    // GPUI drops a `refresh` asked for while it draws; a next-frame callback it keeps.
+    window.on_next_frame(|window, _| window.refresh());
+}
+
+fn single_char(words: &str) -> Option<char> {
+    let mut chars = words.chars();
+    chars.next().filter(|_| chars.next().is_none())
+}
+
+/// The first letter or digit of `words`, in lower case.
+fn initial(words: &str) -> Option<char> {
+    words
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .and_then(|c| c.to_lowercase().next())
 }
 
 /// The raised surface of a layer over the page (a menu, a popover, the note's `/` menu): the
@@ -187,78 +382,177 @@ pub fn raised() -> Div {
 }
 
 /// The raised layer's frame around `content`: at most as wide and tall as its room allows, and
-/// it scrolls past that. A press outside it closes it.
-fn frame(id: ElementId, content: AnyElement, widest: Pixels, tallest: Pixels) -> AnyElement {
+/// it scrolls past that. A press outside it closes it and does nothing else (`dismiss_outside`).
+fn frame(
+    id: ElementId,
+    content: AnyElement,
+    scroll: ScrollHandle,
+    widest: Pixels,
+    tallest: Pixels,
+) -> AnyElement {
     let layer = id.clone();
     raised()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id),
             SharedString::new_static("layer"),
         ))
+        .relative()
         .max_w(widest)
         .max_h(tallest)
         .overflow_y_scroll()
+        .track_scroll(&scroll)
         .p(XS)
         .occlude()
         .role(gpui::Role::Menu)
-        .on_mouse_down_out(move |event, window, cx| {
-            let popup = cx.default_global::<OpenPopup>();
-            popup.open = None;
-            popup.closed = Some((layer.clone(), event.position));
-            window.refresh();
-        })
         .child(content)
+        .child(dismiss_outside(move |window, cx| {
+            if is_open(&layer, cx) {
+                close_layer(window, cx);
+            }
+        }))
         .into_any_element()
 }
 
 /// `container` (the trigger's box) with the layer of `id` open from it (`kit::layer::attach`).
 /// `match_width`: the layer is at least as wide as the trigger (a drop-down's list).
-fn open_from(container: Div, id: &ElementId, match_width: bool, content: impl IntoElement) -> Div {
+pub(super) fn open_from(
+    container: Div,
+    id: &ElementId,
+    match_width: bool,
+    content: impl IntoElement,
+    cx: &mut App,
+) -> Div {
     let layer = id.clone();
     let content = content.into_any_element();
+    let scroll = cx.default_global::<OpenPopup>().scroll.clone();
     super::layer::attach(container, id, match_width, move |widest, tallest| {
-        frame(layer, content, widest, tallest)
+        frame(layer, content, scroll, widest, tallest)
     })
 }
 
 /// The raised layer of `id` for a menu that opens from code, such as a row's right-click menu
 /// (`open_popup`): draw it after the element it belongs to while `is_open(id)`. It opens under the
 /// place it is drawn, or above it when there is more room there.
-pub fn layer_for(id: &ElementId, content: impl IntoElement) -> impl IntoElement {
-    open_from(div().w_full().h(px(0.0)), id, false, content)
+pub fn layer_for(id: &ElementId, content: impl IntoElement, cx: &mut App) -> impl IntoElement {
+    open_from(div().w_full().h(px(0.0)), id, false, content, cx)
+}
+
+/// A menu that opens from code (`open_popup`), such as a run row's right-click menu: what it
+/// asks (`top`) above its items, drawn through `layer_for` and keyed by `items` as every kit
+/// menu is (arrows, Home, End, type-ahead, Enter, Escape, a press outside). Draw it after the
+/// element it belongs to while `is_open(id)`.
+#[derive(IntoElement)]
+pub struct LayerMenu {
+    id: ElementId,
+    top: Option<AnyElement>,
+    items: Vec<MenuItem>,
+}
+
+impl LayerMenu {
+    pub fn new(id: ElementId) -> Self {
+        Self {
+            id,
+            top: None,
+            items: Vec::new(),
+        }
+    }
+
+    /// Words above the items, such as the question its choices answer.
+    pub fn top(mut self, top: impl IntoElement) -> Self {
+        self.top = Some(top.into_any_element());
+        self
+    }
+
+    pub fn item(mut self, item: MenuItem) -> Self {
+        self.items.push(item);
+        self
+    }
+}
+
+impl RenderOnce for LayerMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let column = div()
+            .flex()
+            .flex_col()
+            .children(self.top)
+            .child(items(&self.id, self.items, window, cx));
+        layer_for(&self.id, column, cx).into_any_element()
+    }
 }
 
 /// One choice in a menu: its words, an optional icon, and a reason when it is blocked (shown as
 /// a note under its words, as `choice_note` does).
 pub struct MenuItem {
+    /// Its identity in its menu: its element, its keyboard focus and its place in the menu's
+    /// keys. No two items of one menu share it (`items` asserts it).
     id: SharedString,
+    /// Its element's name for the tests, when it is not its identity (a drop-down's
+    /// `choice-<n>`).
+    element: Option<SharedString>,
     label: SharedString,
     icon: Option<&'static str>,
     checked: Option<bool>,
     blocked: Option<SharedString>,
+    /// One muted line under its words that says what the choice is.
+    detail: Option<SharedString>,
     destructive: bool,
     rule_before: bool,
+    /// Its words keep one line, cut at the end, and are whole on hover (`one_line`).
+    one_line: bool,
+    /// Its words in `Small` (a small drop-down's list).
+    small: bool,
+    /// A muted heading above this item, which starts a named group (`heading_before`).
+    heading_before: Option<SharedString>,
+    key: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
 impl MenuItem {
+    /// An item of the app's own fixed words, which are its identity in its menu.
     pub fn new(label: impl Into<SharedString>) -> Self {
         let label = label.into();
+        Self::keyed(label.clone(), label)
+    }
+
+    /// An item built from the DM's data (an encounter, a note): `id` is that object's id, so two
+    /// objects of one name stay two items, and the keyboard stays on its object when the list
+    /// changes.
+    pub fn keyed(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         Self {
-            id: label.clone(),
-            label,
+            id: id.into(),
+            element: None,
+            label: label.into(),
             icon: None,
             checked: None,
             blocked: None,
+            detail: None,
             destructive: false,
             rule_before: false,
+            one_line: false,
+            small: false,
+            heading_before: None,
+            key: None,
             on_click: None,
         }
+    }
+
+    /// The key that does the same outside the menu (`Ctrl+S`), shown at the row's end in faint
+    /// `Small`, as a button's key is.
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 
     /// A rule above this item: it starts a new group.
     pub fn rule_before(mut self) -> Self {
         self.rule_before = true;
+        self
+    }
+
+    /// A heading in muted `Small` above this item: it starts a named group (a run row's
+    /// `Concentration save, DC 15`).
+    pub fn heading_before(mut self, words: impl Into<SharedString>) -> Self {
+        self.heading_before = Some(words.into());
         self
     }
 
@@ -270,6 +564,13 @@ impl MenuItem {
     /// A choice that is on or off (a filter): a check before its words when on.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
+        self
+    }
+
+    /// One muted `Small` line under its words that says what the choice is (a tile kind's
+    /// `about`). A blocked item shows its reason in that place instead.
+    pub fn detail(mut self, words: impl Into<SharedString>) -> Self {
+        self.detail = Some(words.into());
         self
     }
 
@@ -285,6 +586,14 @@ impl MenuItem {
         self
     }
 
+    /// Its words keep one line in any room: a long name is cut at its end, and is whole on
+    /// hover and in its accessible name (the DM's names in a narrow menu, such as the rail's
+    /// campaign switcher).
+    pub fn one_line(mut self) -> Self {
+        self.one_line = true;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -293,10 +602,38 @@ impl MenuItem {
         self
     }
 
-    fn render(self, menu: &ElementId, icon_slot: bool) -> AnyElement {
+    /// The item's element, and its row for the menu's keys while it is enabled. `take`: it takes
+    /// the keyboard as the menu opens; `reveal`: the row with the keyboard is to come into view.
+    fn render(
+        self,
+        menu: &ElementId,
+        icon_slot: bool,
+        (take, reveal): (bool, bool),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (AnyElement, Option<MenuRow>) {
         let c = colors();
         let enabled = self.blocked.is_none();
-        let id = ElementId::NamedChild(std::sync::Arc::new(menu.clone()), self.id.clone());
+        let key = ElementId::NamedChild(std::sync::Arc::new(menu.clone()), self.id.clone());
+        let id = match &self.element {
+            Some(element) => {
+                ElementId::NamedChild(std::sync::Arc::new(menu.clone()), element.clone())
+            }
+            None => key.clone(),
+        };
+        // The item's own keyboard focus, kept under its identity, so the menu's keys move it by
+        // the item and not by its place.
+        let focus = window
+            .use_keyed_state(
+                ElementId::NamedChild(std::sync::Arc::new(key), SharedString::new_static("focus")),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone()
+            .tab_stop(enabled);
+        // The row to bring into view: the one with the keyboard, or the one that takes it now.
+        let reveal = enabled && reveal && (take || focus.is_focused(window));
         let words_color = if !enabled {
             c.disabled
         } else if self.destructive {
@@ -308,6 +645,13 @@ impl MenuItem {
         // all made from, here.
         let checked = self.checked;
         let mark = self.icon.or(checked.filter(|on| *on).map(|_| icons::OK));
+        // The line under the words (a blocked reason, else the detail) is part of the item: in
+        // its one target, its one focus place and its accessible name.
+        let note = self.blocked.clone().or(self.detail.clone());
+        let spoken: SharedString = match &note {
+            Some(note) => format!("{}. {note}", self.label).into(),
+            None => self.label.clone(),
+        };
         let mut row = div()
             .id(id.clone())
             .flex()
@@ -317,11 +661,11 @@ impl MenuItem {
             .px(S)
             .rounded(RADIUS_CONTROL)
             .text_color(words_color)
-            .focusable()
-            .tab_stop(enabled)
+            .track_focus(&focus)
             .role(gpui::Role::MenuItem)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
-            .aria_label(self.label.clone())
+            .when(note.is_some(), |row| row.py(XS))
+            .aria_label(spoken)
             // A checked item says so to assistive technology, as its painted mark does.
             .when_some(checked, |row, on| {
                 row.aria_toggled(gpui::accesskit::Toggled::from(on))
@@ -337,59 +681,161 @@ impl MenuItem {
                         }),
                 )
             })
-            // The words keep one line while the layer's room allows; a narrow room wraps them
-            //.
+            // The words keep one line while the layer's room allows; a narrow room wraps them,
+            // or cuts them at their end for a one-line item, whole on hover.
+            .when(self.one_line, |row| row.tooltip(tip(self.label.clone())))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .ty(Type::Body)
-                    .child(self.label.clone()),
-            );
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .ty(if self.small { Type::Small } else { Type::Body })
+                            .when(self.one_line, |words| words.truncate())
+                            .child(self.label.clone()),
+                    )
+                    .when_some(note, |words, note| {
+                        words.child(super::text::text(Type::Small, c.muted, note))
+                    }),
+            )
+            .when_some(self.key, |row, key| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .pl(S)
+                        .ty(Type::Small)
+                        .text_color(c.faint)
+                        .child(key),
+                )
+            })
+            .when(reveal, |row| {
+                row.relative().child(
+                    canvas(reveal_row, |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
+            });
+        // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
+        // by a press, or by Enter or Space from the menu's keys.
+        let act: Option<OnClick> = self.on_click.map(|on_click| {
+            Rc::new(
+                move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    close_layer(window, cx);
+                    on_click(event, window, cx);
+                },
+            ) as OnClick
+        });
         if enabled {
             row = row.cursor_pointer().hover(|s| s.bg(c.hover));
-            if let Some(on_click) = self.on_click {
-                row = row.on_click(move |event, window, cx| {
-                    close(window, cx);
-                    on_click(event, window, cx);
-                });
+            if let Some(act) = act.clone() {
+                row = row.on_click(move |event, window, cx| act(event, window, cx));
             }
         }
-        let mut item = div()
+        let keys = enabled.then(|| MenuRow {
+            key: self.id.clone(),
+            focus,
+            initial: initial(&self.label),
+            act,
+        });
+        let item = div()
             .flex()
             .flex_col()
             .when(self.rule_before, |item| {
                 item.child(div().py(XS).child(super::rule()))
             })
+            .when_some(self.heading_before, |item, words| {
+                item.child(
+                    div()
+                        .px(S)
+                        .py(XS)
+                        .child(super::text(Type::Small, c.muted, words)),
+                )
+            })
             .child(target(row, self.label.clone()));
-        if let Some(reason) = self.blocked {
-            item = item.child(
-                div()
-                    .pl(S + if icon_slot { ICON_SLOT } else { px(0.0) })
-                    .pr(S)
-                    .pb(XS)
-                    .child(super::text::text(Type::Small, c.muted, reason)),
-            );
-        }
         // Tests: the checked value the mark and the accessible state are made from, by the
         // item's words. The accessibility tree itself cannot be read in the headless window.
         let item = match checked {
             Some(true) => target(item, format!("{} (checked)", self.label)),
             _ => item,
         };
-        target(item, element_name(&id)).into_any_element()
+        (target(item, element_name(&id)).into_any_element(), keys)
     }
 }
 
-/// The menu's column of items.
-fn items(menu: &ElementId, items: Vec<MenuItem>) -> Div {
+/// The menu's column of items. While the menu is open, it gives its enabled items to the menu's
+/// keys (`watch_keys`), and as it opens its chosen item, else its first enabled one, takes the
+/// keyboard.
+///
+/// Each item is known by its identity, never by its place: two items of one menu with one
+/// identity are a fault of the caller (an object's words used where its id belongs), and a
+/// debug build stops on it. When the item with the keyboard leaves the menu (a sync removed its
+/// object), the menu closes before a key can act on another item.
+fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> Div {
     let icon_slot = items
         .iter()
         .any(|item| item.icon.is_some() || item.checked.is_some());
-    div()
-        .flex()
-        .flex_col()
-        .children(items.into_iter().map(|item| item.render(menu, icon_slot)))
+    let (open, take, reveal) = cx
+        .try_global::<OpenPopup>()
+        .filter(|popup| popup.open.as_ref() == Some(menu))
+        .map_or((false, false, false), |popup| {
+            (true, popup.focus_in, popup.reveal)
+        });
+    // The item that takes the keyboard as the menu opens: the chosen one, else the first enabled.
+    let target = take
+        .then(|| {
+            let enabled = |item: &&MenuItem| item.blocked.is_none();
+            items
+                .iter()
+                .filter(enabled)
+                .find(|item| item.checked == Some(true))
+                .or_else(|| items.iter().find(enabled))
+                .map(|item| item.id.clone())
+        })
+        .flatten();
+    let mut keys = std::collections::HashSet::with_capacity(items.len());
+    let mut elements = Vec::with_capacity(items.len());
+    let mut rows = Vec::new();
+    for item in items {
+        let fresh = keys.insert(item.id.clone());
+        debug_assert!(
+            fresh,
+            "two items of the menu {menu:?} share the identity {:?}: give each its object's id \
+             (MenuItem::keyed, Dropdown::keyed)",
+            item.id
+        );
+        let takes = target.as_ref() == Some(&item.id);
+        let (element, row) = item.render(menu, icon_slot, (takes, reveal), window, cx);
+        elements.push(element);
+        rows.extend(row);
+    }
+    if open {
+        let popup = cx.default_global::<OpenPopup>();
+        let lost = popup.rows.as_ref().is_some_and(|(at, before)| {
+            at == menu
+                && before
+                    .iter()
+                    .any(|row| row.focus.is_focused(window) && !keys.contains(&row.key))
+        });
+        if lost {
+            // The choice with the keyboard went: no key may act on the one in its place.
+            close_layer(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+        } else {
+            popup.focus_in = false;
+            let first = target
+                .and_then(|target| rows.iter().find(|row| row.key == target))
+                .map(|row| row.focus.clone());
+            popup.rows = Some((menu.clone(), rows.into()));
+            if let Some(first) = first {
+                window.focus(&first, cx);
+            }
+        }
+    }
+    div().flex().flex_col().children(elements)
 }
 
 /// A button that opens a menu under it.
@@ -401,10 +847,15 @@ fn items(menu: &ElementId, items: Vec<MenuItem>) -> Div {
 #[derive(IntoElement)]
 pub struct MenuButton {
     id: ElementId,
-    trigger: super::Button,
+    trigger: MenuTrigger,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
     match_width: bool,
+}
+
+enum MenuTrigger {
+    Button(super::Button),
+    Icon(super::IconButton),
 }
 
 impl MenuButton {
@@ -412,7 +863,18 @@ impl MenuButton {
     pub fn new(id: impl Into<ElementId>, trigger: super::Button) -> Self {
         Self {
             id: id.into(),
-            trigger,
+            trigger: MenuTrigger::Button(trigger),
+            heading: None,
+            items: Vec::new(),
+            match_width: false,
+        }
+    }
+
+    /// A square icon trigger for a menu in a compact row.
+    pub fn icon(id: impl Into<ElementId>, trigger: super::IconButton) -> Self {
+        Self {
+            id: id.into(),
+            trigger: MenuTrigger::Icon(trigger),
             heading: None,
             items: Vec::new(),
             match_width: false,
@@ -438,12 +900,15 @@ impl MenuButton {
 }
 
 impl RenderOnce for MenuButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
         let id = self.id.clone();
-        let trigger = self
-            .trigger
-            .on_click(move |event, window, cx| toggle(&id, event, window, cx));
+        let toggle =
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
+        let trigger = match self.trigger {
+            MenuTrigger::Button(button) => button.on_click(toggle).into_any_element(),
+            MenuTrigger::Icon(button) => button.on_click(toggle).into_any_element(),
+        };
         let heading = self.heading.map(|words| {
             div()
                 .px(S)
@@ -462,7 +927,8 @@ impl RenderOnce for MenuButton {
                     .flex()
                     .flex_col()
                     .children(heading)
-                    .child(items(&self.id, self.items)),
+                    .child(items(&self.id, self.items, window, cx)),
+                cx,
             )
         } else {
             menu
@@ -476,7 +942,8 @@ impl RenderOnce for MenuButton {
 #[derive(IntoElement)]
 pub struct Dropdown {
     id: ElementId,
-    options: Vec<SharedString>,
+    /// Each choice's identity (its value) and words.
+    options: Vec<(SharedString, SharedString)>,
     chosen: Option<usize>,
     placeholder: SharedString,
     name: SharedString,
@@ -489,19 +956,44 @@ pub struct Dropdown {
     locked_look: bool,
     focus: bool,
     small: bool,
+    one_line: bool,
     on_select: Option<super::OnIndex>,
 }
 
 impl Dropdown {
+    /// A choice among the app's own fixed words, which are each choice's identity.
     pub fn new(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
         options: impl IntoIterator<Item = impl Into<SharedString>>,
         chosen: Option<usize>,
     ) -> Self {
+        Self::keyed(
+            id,
+            name,
+            options.into_iter().map(|words| {
+                let words: SharedString = words.into();
+                (words.clone(), words)
+            }),
+            chosen,
+        )
+    }
+
+    /// A choice among the DM's data (sessions, campaigns, events): each choice's value (its id)
+    /// and words, so two choices of one name stay two, and the keyboard stays on its value when
+    /// the list changes.
+    pub fn keyed(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        options: impl IntoIterator<Item = (impl Into<SharedString>, impl Into<SharedString>)>,
+        chosen: Option<usize>,
+    ) -> Self {
         Self {
             id: id.into(),
-            options: options.into_iter().map(Into::into).collect(),
+            options: options
+                .into_iter()
+                .map(|(key, words)| (key.into(), words.into()))
+                .collect(),
             chosen,
             placeholder: SharedString::default(),
             name: name.into(),
@@ -514,14 +1006,22 @@ impl Dropdown {
             locked_look: false,
             focus: false,
             small: false,
+            one_line: false,
             on_select: None,
         }
     }
 
-    /// Its words in `Small` (the rail's campaign switcher, two lines of a long name); by
-    /// default they are `Body`, as a text field's are.
+    /// Its words in `Small`, in the control and in its list (the rail's campaign switcher, two
+    /// lines of a long name); by default they are `Body`, as a text field's are.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// Each choice keeps one line, cut at its end and whole on hover (`MenuItem::one_line`): a
+    /// list of the DM's names in a narrow column.
+    pub fn one_line(mut self) -> Self {
+        self.one_line = true;
         self
     }
 
@@ -590,8 +1090,25 @@ impl Dropdown {
     }
 }
 
-impl RenderOnce for Dropdown {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+/// What a choice's field-like trigger shows (`Dropdown`, `kit::picker::Picker`).
+pub(super) struct ChoiceFrame {
+    pub id: ElementId,
+    pub name: SharedString,
+    /// The chosen words; `None` shows the placeholder in faint.
+    pub words: Option<SharedString>,
+    pub placeholder: SharedString,
+    pub blocked: Option<SharedString>,
+    pub width: Option<Pixels>,
+    pub density: Density,
+    pub locked_look: bool,
+    pub focus: bool,
+    pub small: bool,
+}
+
+impl ChoiceFrame {
+    /// The trigger in its column: the chosen words and a caret in a field-like frame, with its
+    /// keyboard focus kept under the id. A press on it opens or closes the layer of `id`.
+    pub(super) fn column(self, window: &mut Window, cx: &mut App) -> Div {
         let c = colors();
         let open = is_open(&self.id, cx);
         let enabled = self.blocked.is_none();
@@ -612,10 +1129,7 @@ impl RenderOnce for Dropdown {
         if self.focus && enabled {
             window.focus(&keyboard, cx);
         }
-        let shown = self
-            .chosen
-            .and_then(|index| self.options.get(index).cloned());
-        let (words, words_color) = match shown {
+        let (words, words_color) = match self.words.clone() {
             Some(words) => (words, c.text),
             None => (self.placeholder.clone(), c.faint),
         };
@@ -674,7 +1188,7 @@ impl RenderOnce for Dropdown {
             trigger = trigger
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
-                .on_click(move |event, window, cx| toggle(&toggle_id, event, window, cx));
+                .on_click(move |_, window, cx| toggle(&toggle_id, window, cx));
         }
         let trigger = target(trigger, self.name.clone());
         let trigger = target(trigger, element_name(&self.id));
@@ -684,15 +1198,47 @@ impl RenderOnce for Dropdown {
         } else {
             trigger
         };
+        div()
+            .flex()
+            .flex_col()
+            .when_some(self.width, |column, width| column.w(width))
+            .when(self.width.is_none(), |column| column.w_full())
+            .child(trigger)
+    }
+}
+
+impl RenderOnce for Dropdown {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = is_open(&self.id, cx);
+        let enabled = self.blocked.is_none();
+        let column = ChoiceFrame {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            words: self
+                .chosen
+                .and_then(|index| self.options.get(index).map(|(_, words)| words.clone())),
+            placeholder: self.placeholder.clone(),
+            blocked: self.blocked.clone(),
+            width: self.width,
+            density: self.density,
+            locked_look: self.locked_look,
+            focus: self.focus,
+            small: self.small,
+        }
+        .column(window, cx);
         let mut choices: Vec<MenuItem> = self
             .options
             .iter()
             .enumerate()
-            .map(|(index, option)| {
+            .map(|(index, (key, words))| {
                 let on_select = self.on_select.clone();
-                let mut item = MenuItem::new(option.clone()).checked(self.chosen == Some(index));
-                item.id = format!("choice-{index}").into();
+                let mut item =
+                    MenuItem::keyed(key.clone(), words.clone()).checked(self.chosen == Some(index));
+                // The tests' name for the row; its identity stays its value.
+                item.element = Some(format!("choice-{index}").into());
                 item.rule_before = index > 0 && self.groups.contains(&index);
+                item.one_line = self.one_line;
+                item.small = self.small;
                 item.blocked = self
                     .locks
                     .iter()
@@ -705,15 +1251,14 @@ impl RenderOnce for Dropdown {
                 })
             })
             .collect();
-        choices.extend(self.extra);
-        let column = div()
-            .flex()
-            .flex_col()
-            .when_some(self.width, |column, width| column.w(width))
-            .when(self.width.is_none(), |column| column.w_full())
-            .child(trigger);
+        let small = self.small;
+        choices.extend(self.extra.into_iter().map(|mut item| {
+            item.small = small;
+            item
+        }));
         if open && enabled {
-            open_from(column, &self.id, true, items(&self.id, choices))
+            let choices = items(&self.id, choices, window, cx);
+            open_from(column, &self.id, true, choices, cx)
         } else {
             column
         }
@@ -778,9 +1323,8 @@ impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
         let id = self.id.clone();
-        let toggle = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-            toggle(&id, event, window, cx)
-        };
+        let toggle =
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let trigger = match self.trigger {
             Trigger::Button(button) => button.on_click(toggle).into_any_element(),
             Trigger::Status(link) => link.on_click(toggle).into_any_element(),
@@ -791,7 +1335,7 @@ impl RenderOnce for Popover {
                 Content::Made(content) => content,
                 Content::WhenOpen(make) => make(window, cx),
             };
-            open_from(popover, &self.id, false, content)
+            open_from(popover, &self.id, false, content, cx)
         } else {
             popover
         }
@@ -824,17 +1368,23 @@ impl StatusMenu {
 }
 
 impl RenderOnce for StatusMenu {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
         let id = self.id.clone();
         let trigger = super::status_link(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "trigger".into()),
             self.status,
         )
-        .on_click(move |event, window, cx| toggle(&id, event, window, cx));
+        .on_click(move |_, window, cx| toggle(&id, window, cx));
         let menu = div().flex().flex_col().child(trigger);
         if open {
-            open_from(menu, &self.id, false, items(&self.id, self.items))
+            open_from(
+                menu,
+                &self.id,
+                false,
+                items(&self.id, self.items, window, cx),
+                cx,
+            )
         } else {
             menu
         }

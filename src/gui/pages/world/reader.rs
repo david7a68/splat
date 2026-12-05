@@ -91,9 +91,12 @@ pub(super) fn render(
     let footer = footer::render(lines, cx);
     let body = render_reader(root, Host::World, (item, at), index, campaign, window, cx);
     let scroll = root.pages.world.jump.scroll(item.entry.id);
+    let find = root.pages.world.jump.find.clone();
     let mut pane = kit::Pane::new(("world-reader", item.entry.id.as_u128() as u64))
         .flush()
-        .scroll(&scroll);
+        .scope(&super::detail_scope())
+        .scroll(&scroll)
+        .find(&find, "Find in note");
     for line in footer {
         pane = pane.footer(line);
     }
@@ -172,6 +175,9 @@ pub(crate) struct Jump {
     /// takes it. It ends as `kit::markdown::jump` says, or when the reader no longer shows that
     /// note (`pages::end_heading_asks`).
     pub(crate) asked: kit::markdown::PaneJump<Uuid>,
+    /// This reader's find in the note it shows (`kit::find`): the pane's bar and the note's
+    /// documents share it.
+    pub(crate) find: kit::FindHandle,
     /// The fields of the reader that own Escape while they have the keyboard (the Log field,
     /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
     /// the reader asks whether one of them holds the keyboard.
@@ -333,6 +339,7 @@ pub(crate) fn render_reader(
     let jump = host.jump(root);
     let scroll = jump.scroll(id);
     let landing = jump.asked.landing().clone();
+    let find = jump.find.clone();
     let log_focused = jump.focused(&[Field::Log], window, cx);
     let form_focused = jump.focused(&[Field::Status], window, cx);
     let text_focused = jump.focused(&[Field::Text], window, cx);
@@ -412,10 +419,18 @@ pub(crate) fn render_reader(
         .filter(|shared| shared.generation() == index.generation())
         .map(|shared| (shared, at));
     if facts.plain_note {
-        column =
-            column.children(shared.map(|shown| {
-                note_text(host, item, shown, &facts, compact, (&scroll, &landing), cx)
-            }));
+        column = column.children(properties(host, item));
+        column = column.children(shared.map(|shown| {
+            note_text(
+                host,
+                item,
+                shown,
+                &facts,
+                compact,
+                (&scroll, &landing, &find),
+                cx,
+            )
+        }));
         column = column.child(related(host, item, index, cx));
         if facts.make_type {
             column = column.child(make_type(root, host, item, cx));
@@ -432,8 +447,17 @@ pub(crate) fn render_reader(
             Some(index) => crate::gui::pages::reader::entry::index_links(index),
             None => std::rc::Rc::new(crate::library::view::NoLinks),
         };
-        let text = writable
-            .then(|| text_editor(root, host, item, campaign, (&scroll, &landing), window, cx));
+        let text = writable.then(|| {
+            text_editor(
+                root,
+                host,
+                item,
+                campaign,
+                (&scroll, &landing, &find),
+                window,
+                cx,
+            )
+        });
         column = column.children(shared.map(|shown| {
             entry_text(
                 host,
@@ -442,7 +466,7 @@ pub(crate) fn render_reader(
                 links,
                 (empty_value_block, text),
                 related,
-                (&scroll, &landing),
+                (&scroll, &landing, &find),
                 cx,
             )
         }));
@@ -462,7 +486,11 @@ fn entry_text(
     links: std::rc::Rc<dyn crate::library::view::Links>,
     (empty_value_block, text): (bool, Option<AnyElement>),
     related: impl IntoElement,
-    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
+    (scroll, landing, find): (
+        &gpui::ScrollHandle,
+        &kit::markdown::Landing,
+        &kit::FindHandle,
+    ),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let item = &index.items[at];
@@ -528,6 +556,7 @@ fn entry_text(
     .on_note(follow)
     .jump_in(scroll)
     .lands(landing)
+    .find(find)
     .into_any_element()
 }
 
@@ -555,7 +584,11 @@ fn text_editor(
     host: Host,
     item: &Item,
     campaign: &Campaign,
-    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
+    (scroll, landing, find): (
+        &gpui::ScrollHandle,
+        &kit::markdown::Landing,
+        &kit::FindHandle,
+    ),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -577,6 +610,14 @@ fn text_editor(
         texts.writing(campaign_id, id);
     }
     let focus = host.jump(root).field(Field::Text, cx);
+    // An empty note at rest offers one clear way in: `Write` puts the keyboard in its text.
+    let write = (view.snapshot.words.trim().is_empty() && !handle.focused(window, cx)).then(|| {
+        let handle = handle.clone();
+        kit::Button::quiet(host.id(("world-write", id.as_u128() as u64)), "Write")
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(move |_, window, cx| handle.focus(window, cx))
+    });
     let (failed, missing) = match view.state {
         TextState::Conflict { draft, disk } => {
             return text_conflict(host, item, (draft, disk), cx);
@@ -611,6 +652,7 @@ fn text_editor(
     .managed(crate::world::texts::managed_block)
     .scroll_in(scroll)
     .lands(landing)
+    .find(find)
     .on_note_link(follow)
     .on_edit(move |edit, base, _, cx| {
         on_edit
@@ -658,6 +700,7 @@ fn text_editor(
         .gap(theme::S)
         .w_full()
         .children(warning)
+        .children(write)
         .child(
             div()
                 .w_full()
@@ -987,8 +1030,8 @@ fn faults(
                 format!("Rename the note to {stem}"),
             )
             .density(theme::Density::Read)
-            .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                page.reader.rename_note(campaign, item, &to_note)
+            .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
+                page.reader.rename_note(campaign, item, index, &to_note)
             })),
         );
         if let Some(to) = file {
@@ -1000,9 +1043,14 @@ fn faults(
                     format!("Rename the file to {name}"),
                 )
                 .density(theme::Density::Read)
-                .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                    page.reader.rename_file(campaign, item, &to)
-                })),
+                .on_click(on_item(
+                    cx,
+                    host,
+                    id,
+                    move |page, item, index, campaign| {
+                        page.reader.rename_file(campaign, item, index, &to)
+                    },
+                )),
             );
         }
         column = column.child(message);
@@ -1706,7 +1754,11 @@ fn note_text(
     shown: (std::sync::Arc<ContentIndex>, usize),
     facts: &BodyFacts,
     compact: bool,
-    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
+    (scroll, landing, find): (
+        &gpui::ScrollHandle,
+        &kit::markdown::Landing,
+        &kit::FindHandle,
+    ),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
@@ -1750,6 +1802,7 @@ fn note_text(
                 on_named: None,
                 at_top: false,
                 landing: Some(landing.clone()),
+                find: Some(find.clone()),
             },
         ))
         .into_any_element()
@@ -1764,6 +1817,8 @@ pub(crate) struct Links {
     /// The pane's side of its typed jump to a heading, when the reader is a pane's that
     /// navigates (World's, Lookup's): only its own jump lands here.
     pub landing: Option<kit::markdown::Landing>,
+    /// The pane's find, whose matches the note's words mark (`kit::find`).
+    pub find: Option<kit::FindHandle>,
     /// The words start the reader's body (no title above them): the first heading takes no
     /// room above it, so the body's first line stands at the body's top gap.
     pub at_top: bool,
@@ -1841,6 +1896,7 @@ impl RenderOnce for NoteSections {
                     on_note,
                     on_named,
                     landing,
+                    find,
                     at_top,
                 },
             tile,
@@ -1867,6 +1923,7 @@ impl RenderOnce for NoteSections {
             .when_some(landing.as_ref(), |markdown, landing| {
                 markdown.lands(landing)
             })
+            .when_some(find.as_ref(), |markdown, find| markdown.find(find))
             .on_note(move |note, window, cx| on_note(note, window, cx));
         if tile {
             markdown = markdown.wide_tables().unruled_headings();
@@ -1879,6 +1936,29 @@ impl RenderOnce for NoteSections {
 }
 
 /// What is here, its members, its history, and the lines other notes hold about it.
+/// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
+/// section, each property a fact line. Its open state is the note's (its id is in the section's).
+fn properties(host: Host, item: &Item) -> Option<AnyElement> {
+    let shown = crate::world::properties::shown(&item.entry.fields);
+    (item.is_world_note() && !shown.is_empty()).then(|| {
+        div()
+            .pb(theme::S)
+            .max_w(theme::READER_MEASURE)
+            .child(
+                kit::QuietSection::new(
+                    host.id(format!("world-properties-{}", item.entry.id)),
+                    "Properties",
+                )
+                .children(
+                    shown
+                        .iter()
+                        .map(|(name, values)| kit::fact::fact_line(name, values)),
+                ),
+            )
+            .into_any_element()
+    })
+}
+
 fn related(
     host: Host,
     item: &Item,
@@ -2029,8 +2109,8 @@ fn make_type(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    let other = host.reader(root).other_type().trim().to_lowercase();
-    let make = move |cx: &mut Context<SplatRoot>, kind: String| {
+    let other = crate::world::WorldType::from_words(host.reader(root).other_type());
+    let make = move |cx: &mut Context<SplatRoot>, kind: crate::world::WorldType| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, _, campaign| {
             page.reader.make_type(campaign, item, &kind)
         })
@@ -2043,10 +2123,10 @@ fn make_type(
     .child(kit::button::line([
         kit::Button::quiet(host.id("world-make-npc"), "Make NPC")
             .density(theme::Density::Read)
-            .on_click(make(cx, "npc".to_owned())),
+            .on_click(make(cx, crate::world::WorldType::NPC)),
         kit::Button::quiet(host.id("world-make-location"), "Make location")
             .density(theme::Density::Read)
-            .on_click(make(cx, "location".to_owned())),
+            .on_click(make(cx, crate::world::WorldType::LOCATION)),
     ]))
     .child(
         div().max_w(theme::FORM_WIDTH).child(kit::field(
@@ -2063,12 +2143,15 @@ fn make_type(
             })),
         )),
     );
-    if !other.is_empty() {
+    if !other.as_str().is_empty() {
         section = section.child(
-            kit::Button::quiet(host.id("world-make-other"), format!("Make {other}"))
-                .density(theme::Density::Read)
-                .line_start()
-                .on_click(make(cx, other.clone())),
+            kit::Button::quiet(
+                host.id("world-make-other"),
+                format!("Make {}", other.as_str()),
+            )
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(make(cx, other.clone())),
         );
     }
     section = section.child(

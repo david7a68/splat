@@ -172,6 +172,16 @@ impl Shell {
 
     /// The app over a state the test built itself.
     pub(crate) fn over(app: Splat, home: tempfile::TempDir, window: Size<Pixels>) -> Self {
+        // A Trash of the shell's own, beside its campaigns (on their disk), never this
+        // computer's: a deleted recording goes there.
+        let data = home.path().join(".data");
+        std::fs::create_dir_all(&data).expect("the data folder of the shell");
+        splat_campaign::file_batch::trash::set_test_trash(
+            splat_campaign::file_batch::trash::TestTrash {
+                data: Some(data),
+                top: None,
+            },
+        );
         let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
             super::theme::family::UI,
         ));
@@ -605,16 +615,26 @@ impl Shell {
 
     /// Press at a place in the window with `modifiers` held (a Ctrl+click), then settle.
     pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {
+        self.button_at(position, MouseButton::Left, modifiers);
+    }
+
+    /// Press and let go `button` at a place in the window (a side button's Back), then settle.
+    pub(crate) fn button_at(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        button: MouseButton,
+        modifiers: Modifiers,
+    ) {
         for input in [
             PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
+                button,
                 position,
                 modifiers,
                 click_count: 1,
                 first_mouse: false,
             }),
             PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
+                button,
                 position,
                 modifiers,
                 click_count: 1,
@@ -834,6 +854,65 @@ impl Shell {
             })
             .expect("the window");
         self.settle();
+    }
+
+    /// Whether a press on the target `name` and a move with the button held start a drag. The
+    /// button comes up where it went down, so nothing is dropped anywhere, then settle.
+    pub(crate) fn drag_starts(&mut self, name: &str) -> bool {
+        let from = self
+            .bounds(name)
+            .unwrap_or_else(|| panic!("No target named {name:?}"))
+            .center();
+        let moved = point(from.x + px(40.0), from.y + px(40.0));
+        let mut started = false;
+        for (input, check) in [
+            (
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: from,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                false,
+            ),
+            (
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: moved,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }),
+                true,
+            ),
+            (
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: from,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }),
+                false,
+            ),
+            (
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: from,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }),
+                false,
+            ),
+        ] {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(input, cx);
+                })
+                .expect("the window");
+            self.settle();
+            if check {
+                started = self.cx.update(|cx| cx.has_active_drag());
+            }
+        }
+        started
     }
 
     /// Drag the target `from` to the middle of the target `to` with the left button (a row or a

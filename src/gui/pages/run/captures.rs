@@ -330,11 +330,18 @@ fn run_rolls() {
         with_run(&mut shell, |run| run.asking.is_some()),
         "the attack asks its question"
     );
+    assert!(
+        shell.bounds("Cancel").is_some(),
+        "the question opens its menu under the row"
+    );
     shell.capture("run-rolls__06-damage-question__1200x800");
-    on_run(&mut shell, |run| {
-        run.row_choice(target, crate::encounter_run::rolling::RowChoice::Cancel);
-        run.disarm();
-    });
+    // Escape closes the question's menu, and the question with it.
+    shell.press("escape");
+    assert!(
+        with_run(&mut shell, |run| run.asking.is_none()),
+        "a closed question is cancelled"
+    );
+    on_run(&mut shell, |run| run.disarm());
 
     // A save: each clicked row is a target.
     select(&mut shell, CASTER);
@@ -345,16 +352,16 @@ fn run_rolls() {
     shell.capture("run-rolls__07-save-targets__1200x800");
     let before = with_run(&mut shell, |run| {
         (
-            run.state.participants[index_in(run, ATTACKER)].hp,
-            run.state.participants[target].hp,
+            run.state.participants[index_in(run, ATTACKER)].hp(),
+            run.state.participants[target].hp(),
         )
     });
     shell.click("Roll damage");
     shell.press("enter");
     let after = with_run(&mut shell, |run| {
         (
-            run.state.participants[index_in(run, ATTACKER)].hp,
-            run.state.participants[target].hp,
+            run.state.participants[index_in(run, ATTACKER)].hp(),
+            run.state.participants[target].hp(),
         )
     });
     assert_ne!(before, after, "the save’s damage is applied");
@@ -689,7 +696,7 @@ fn run_add_creature() {
     let ghost = index(&mut shell, "Ghost of the Mill");
     on_run(&mut shell, |run| run.run_command(Command::Damage(ghost, 5)));
     assert_eq!(
-        with_run(&mut shell, |run| run.state.participants[ghost].hp),
+        with_run(&mut shell, |run| run.state.participants[ghost].hp()),
         Some(17)
     );
     shell.capture("run-add-creature__06-made-up-creature-after-damage__1200x800");
@@ -1052,9 +1059,17 @@ fn run_effects() {
     shell.capture("run-effects__03-effects-beside-lookup__1200x800");
 
     shell.press("escape");
+    // An effect on the caster's clock says whose turn moves it.
+    effect(
+        &mut shell,
+        ISELLE,
+        &format!("Hold Person 10 rounds, end of {CASTER}’s turn"),
+    );
     on_run(&mut shell, Run::open_conditions_tab);
     assert_eq!(with_run(&mut shell, |run| run.panel), Panel::Conditions);
     shell.capture("run-effects__04-effects-in-conditions__1200x800");
+    on_run(&mut shell, |run| run.panel = Panel::Log);
+    shell.capture("run-effects__05-log__1200x800");
 
     let mut shell = small("run-effects", Seed::Campaign);
     effects_on_its_turn(&mut shell);
@@ -1069,6 +1084,8 @@ fn run_effects() {
         "{alert:?} runs over the roster at {roster_top:?}"
     );
     shell.capture("run-effects__01-effects-on-its-turn__960x640");
+    on_run(&mut shell, |run| run.panel = Panel::Log);
+    shell.capture("run-effects__05-log__960x640");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1164,6 +1181,42 @@ fn run_lookup() {
     );
     shell.capture("run-lookup__07-spell-from-stat-block__1200x800");
 
+    // With the keyboard outside Lookup, Alt+Left and Alt+Right step the window between the
+    // pages, and Lookup keeps its spell.
+    let page = |shell: &mut Shell| shell.read(|root| root.app.page);
+    let spell = |shell: &mut Shell| {
+        shell.read(|root| {
+            let crate::lookup::panel_view::Showing::Entry(at) = root.app.lookup.showing() else {
+                return None;
+            };
+            let index = root.app.lookup.index()?;
+            Some(index.items.get(at)?.entry.name.clone())
+        })
+    };
+    let beside = spell(&mut shell);
+    assert_eq!(beside.as_deref(), Some("Ashfall"));
+    shell.click("Timeline");
+    shell.press("alt-left");
+    assert_eq!(
+        page(&mut shell),
+        crate::Page::Run,
+        "Alt+Left returns to the run"
+    );
+    shell.press("alt-right");
+    assert_eq!(
+        page(&mut shell),
+        crate::Page::Timeline,
+        "Alt+Right on the run steps the window, not Lookup"
+    );
+    shell.press("alt-left");
+    assert_eq!(page(&mut shell), crate::Page::Run);
+    assert_eq!(spell(&mut shell), beside, "Lookup keeps the spell");
+    // Ctrl+K moves the keyboard into the open Lookup; there Alt+Left is Lookup's Back.
+    shell.press("ctrl-k");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Ctrl+K keeps the open Lookup open"
+    );
     shell.press("alt-left");
     let shown = shell.read(|root| {
         let crate::lookup::panel_view::Showing::Entry(at) = root.app.lookup.showing() else {

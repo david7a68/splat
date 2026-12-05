@@ -9,10 +9,11 @@
 //! - Tab leaves the list. The active row always comes into view.
 use super::virtual_list::uniform_column;
 use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, InteractiveElement, IntoElement, KeyDownEvent,
-    Keystroke, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, div,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, Keystroke, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
+    Styled, UniformListScrollHandle, Window, div,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -22,6 +23,7 @@ use std::rc::Rc;
 pub struct KeyList {
     scroll: UniformListScrollHandle,
     active: Option<usize>,
+    focus: Option<FocusHandle>,
 }
 
 /// What a key did to the list.
@@ -72,10 +74,70 @@ impl KeyList {
             ("end", _) if !from_field => last,
             _ => return None,
         };
+        self.select(row);
+        Some(ListKey::Moved)
+    }
+
+    /// The list's scroll, for a page that moves it itself (a reveal, a restored place).
+    pub fn scroll(&self) -> &UniformListScrollHandle {
+        &self.scroll
+    }
+
+    /// The rows in view, from the list's last layout; `fallback` before it has one.
+    pub fn page(&self, row_height: Pixels, fallback: usize) -> usize {
+        let height = self.scroll.0.borrow().base_handle.bounds().size.height;
+        if height > Pixels::ZERO {
+            ((height / row_height).floor() as usize).max(1)
+        } else {
+            fallback
+        }
+    }
+
+    /// Open a list on this row and bring it into view.
+    pub fn select(&mut self, row: usize) {
         self.active = Some(row);
         self.scroll
             .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
-        Some(ListKey::Moved)
+    }
+
+    /// A dialog can choose this list as its first focus.
+    pub fn focus_handle(&mut self, cx: &App) -> FocusHandle {
+        self.focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// Draw the rows that fit. The caller supplies a handler for this list's keys.
+    pub fn draw<R: IntoElement + 'static>(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        row_height: Pixels,
+        (count, page): (usize, usize),
+        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let c = colors();
+        let id = id.into();
+        let name = name.into();
+        let list = div()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(id.clone()),
+                "keys".into(),
+            ))
+            .focusable()
+            .tab_stop(true)
+            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
+            .role(gpui::Role::ListBox)
+            .aria_label(name.clone())
+            .rounded(RADIUS_CONTROL)
+            .border(FOCUS_WIDTH)
+            .border_color(gpui::transparent_black())
+            .focus_visible(|style| style.border_color(c.focus))
+            .capture_key_down(handler)
+            .h(row_height * count.min(page) as f32 + FOCUS_WIDTH * 2.0)
+            .child(uniform_column(id, &self.scroll, count, rows));
+        super::target(list, name).into_any_element()
     }
 }
 
@@ -147,9 +209,10 @@ impl<V: 'static> Keys<V> {
         })
     }
 
-    /// `field` (the list's search) with the list's keys: Up, Down, Page Up, Page Down and Enter.
-    pub fn field(&self, field: impl IntoElement, cx: &mut Context<V>) -> Div {
-        div().capture_key_down(self.handler(true, cx)).child(field)
+    /// `field` (the list's search) with the list's keys: Up, Down, Page Up, Page Down and Enter
+    /// (`TextField::list_keys`: none while an input method composes).
+    pub fn field(&self, field: super::TextField, cx: &mut Context<V>) -> Div {
+        div().child(field.list_keys(self.handler(true, cx)))
     }
 
     /// The list: `rows` makes the rows in view (`Row::listed`, the active one `selected`), each
@@ -164,27 +227,14 @@ impl<V: 'static> Keys<V> {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         cx: &mut Context<V>,
     ) -> AnyElement {
-        let c = colors();
-        let id = id.into();
-        let scroll = (self.owner)(view).scroll.clone();
-        let name = name.into();
-        let list = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .role(gpui::Role::ListBox)
-            .aria_label(name.clone())
-            .rounded(RADIUS_CONTROL)
-            .border(FOCUS_WIDTH)
-            .border_color(gpui::transparent_black())
-            .focus_visible(|s| s.border_color(c.focus))
-            .capture_key_down(self.handler(false, cx))
-            .h(row_height * self.count.min(self.page) as f32 + FOCUS_WIDTH * 2.0)
-            .child(uniform_column(id, &scroll, self.count, rows));
-        super::target(list, name).into_any_element()
+        (self.owner)(view).draw(
+            id,
+            name,
+            row_height,
+            (self.count, self.page),
+            rows,
+            self.handler(false, cx),
+        )
     }
 }
 

@@ -484,10 +484,10 @@ fn form(
     options.extend(sessions.iter().map(|session| session.label.clone()));
     let ids: Vec<uuid::Uuid> = sessions.iter().map(|session| session.id).collect();
     let chosen = event
-        .session
+        .own_session()
         .and_then(|session| ids.iter().position(|known| *known == session))
         .map(|at| at + 1)
-        .or(event.session.is_none().then_some(0));
+        .or(event.own_session().is_none().then_some(0));
     let owner = id.to_owned();
     let choice_ids = ids.clone();
     form = form.child(
@@ -495,21 +495,21 @@ fn form(
             "Session",
             None,
             None,
-            kit::Dropdown::new(
+            kit::Dropdown::keyed(
                 part(id, "session"),
                 "Session of this event",
-                options,
+                super::session_keys(&ids).zip(options),
                 chosen,
             )
             .on_select(cx.listener(move |root, at: &usize, _, cx| {
                 let session = at.checked_sub(1).and_then(|at| choice_ids.get(at).copied());
-                edit(root, &owner, |event| event.session = session);
+                edit(root, &owner, |event| event.set_own_session(session));
                 cx.notify();
             })),
         )
         .pb(XS),
     );
-    if let Some(session) = event.session.filter(|session| ids.contains(session)) {
+    if let Some(session) = event.own_session().filter(|session| ids.contains(session)) {
         form = form.child(
             kit::Link::new(part(id, "open-session"), "Open this session").on_click(cx.listener(
                 move |root, _, _, cx| {
@@ -610,10 +610,12 @@ fn form(
         "Place after",
         None,
         None,
-        kit::Dropdown::new(
+        kit::Dropdown::keyed(
             part(id, "place-after"),
             "Place this event after",
-            options,
+            std::iter::once("start".to_owned())
+                .chain(others.iter().map(|at| event_ids[*at].clone()))
+                .zip(options),
             Some(chosen),
         )
         .on_select(cx.listener(move |root, at: &usize, _, cx| {

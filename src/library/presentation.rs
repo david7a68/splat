@@ -53,6 +53,25 @@ impl Section {
         }
     }
 
+    /// The kind whose facts this section filters by, or None for a section with no filter.
+    pub fn filtered(self) -> Option<splat::content::creature_filter::Filtered> {
+        use splat::content::creature_filter::Filtered;
+        match self {
+            Self::Creatures => Some(Filtered::Creature),
+            Self::Spells => Some(Filtered::Spell),
+            Self::Items => Some(Filtered::Item),
+            Self::All
+            | Self::Characters
+            | Self::Rules
+            | Self::Glossary
+            | Self::Encounters
+            | Self::World
+            | Self::Other
+            | Self::Unreadable
+            | Self::PackageDetails => None,
+        }
+    }
+
     pub fn for_entry(entry: &Entry) -> Self {
         Self::for_kind(category(entry))
     }
@@ -74,6 +93,10 @@ impl Section {
         }
     }
 }
+
+/// The one table of kind words and the package line live with the content, so every crate that
+/// names a kind (the Library, the package change review) reads the same words.
+pub use splat::content::dm_words::{NEW_KINDS, PACKAGE_MEANS, kind_help, kind_word};
 
 pub(crate) fn category(entry: &Entry) -> &str {
     entry
@@ -98,27 +121,21 @@ pub fn subtitle(entry: &Entry) -> String {
         return "Package".into();
     }
     if entry.kind == "world" {
-        let kind = crate::world::type_label(crate::world::world_type(entry));
+        let kind = crate::world::type_label(&crate::world::world_type(entry));
         return match crate::world::status(entry) {
             "" => kind,
             status => format!("{kind} · {status}"),
         };
     }
-    let category = if entry
+    let mut category = if entry
         .fields
         .get("splat_item")
         .and_then(|item| item.get("rarity"))
         .is_some()
     {
-        "magic item".into()
+        "Magic item".into()
     } else {
-        category(entry).replace('_', " ")
-    };
-    let mut category = {
-        let mut letters = category.chars();
-        letters.next().map_or_else(String::new, |first| {
-            first.to_uppercase().collect::<String>() + letters.as_str()
-        })
+        kind_word(category(entry))
     };
     if let Some(fact) = list_fact(entry) {
         category.push_str(" · ");

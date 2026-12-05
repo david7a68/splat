@@ -95,6 +95,7 @@ pub struct Colors {
     pub well: Hsla,
     pub hover: Hsla,
     pub selected: Hsla,
+    pub selected_mark: Hsla,
     pub current_row: Hsla,
     pub hairline: Hsla,
     pub rule: Hsla,
@@ -116,6 +117,9 @@ pub struct Colors {
     pub shadow: Hsla,
     /// Selected text behind the caret.
     pub selection: Hsla,
+    /// A find's match behind its words, and the current match's, stronger (`kit::find`).
+    pub found: Hsla,
+    pub found_current: Hsla,
     pub turn: Turn,
     pub hp: Hp,
     pub participant: Participant,
@@ -155,6 +159,7 @@ static DARK: LazyLock<Colors> = LazyLock::new(|| {
         well: color(t.well),
         hover: color(t.hover),
         selected: color(t.selected),
+        selected_mark: color(t.selected_mark),
         current_row: color(t.current_row),
         hairline: color(t.hairline),
         rule: color(t.rule),
@@ -176,6 +181,14 @@ static DARK: LazyLock<Colors> = LazyLock::new(|| {
         selection: Hsla {
             a: 0.28,
             ..color(t.accent)
+        },
+        found: Hsla {
+            a: 0.22,
+            ..color(t.result.warning)
+        },
+        found_current: Hsla {
+            a: 0.5,
+            ..color(t.result.warning)
         },
         turn: Turn {
             current: color(t.turn.current),
@@ -765,6 +778,7 @@ mod tests {
             ("well", g.well, e.well),
             ("hover", g.hover, e.hover),
             ("selected", g.selected, e.selected),
+            ("selected_mark", g.selected_mark, e.selected_mark),
             ("current_row", g.current_row, e.current_row),
             ("hairline", g.hairline, e.hairline),
             ("rule", g.rule, e.rule),

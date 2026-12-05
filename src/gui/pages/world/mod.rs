@@ -108,6 +108,12 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
+/// The Undo scope of the page's right side (the open note, the forms, the checks): its results
+/// and its controls share it, whichever view it shows (`kit::undo_key`).
+pub(super) fn detail_scope() -> kit::UndoScope {
+    kit::UndoScope::new("world-detail")
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -142,10 +148,11 @@ pub(crate) fn render(
     root.app.world_page.refresh(&index, &campaign);
     if root.app.world_page.is_empty(&index) {
         return page
-            .child(kit::empty_state(
+            .child(super::page_empty(
+                crate::Page::World,
                 icons::WORLD,
                 "No world notes yet",
-                "World notes are the Markdown files in this campaign’s World folder.",
+                Some("World notes are Markdown files."),
                 Some(new_menu("world-empty-new", false, cx)),
             ))
             .into_any_element();
@@ -250,10 +257,11 @@ fn header(
         for &at in index.note_faults().listed().iter().filter(|_| open) {
             let id = index.items[at].entry.id;
             menu = menu.item(
-                kit::MenuItem::new(index.items[at].entry.name.clone())
-                    .on_click(act(cx, move |root, _, _, _, _| {
+                kit::MenuItem::keyed(id.to_string(), index.items[at].entry.name.clone()).on_click(
+                    act(cx, move |root, _, _, _, _| {
                         root.app.world_page.press_note(id)
-                    })),
+                    }),
+                ),
             );
         }
         line = line.child(menu);

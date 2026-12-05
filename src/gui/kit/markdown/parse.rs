@@ -7,6 +7,7 @@ use crate::gui::theme::{L, M, S, Type, XL, XS, colors};
 use crate::markdown_view::{FILE_LINK, LinkTarget};
 use gpui::{Hsla, Pixels};
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Tag, TagEnd};
+use splat_content_ui::note_editor::callout;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -115,6 +116,7 @@ impl Words {
         }
     }
 
+    /// Only `shorten` calls this: it cuts the paragraph's links with the words.
     fn truncate(&mut self, len: usize) {
         self.text.truncate(len);
         self.looks
@@ -561,6 +563,15 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
         // A line with a link is a full target tall.
         words.line = words.line.max(XL);
     }
+    if let Some((caret, id)) = block_id(&words, &links) {
+        // A `[[Note#^id]]` jump lands here, as on a heading. Read leaves the id out; Write
+        // draws it as written.
+        if !blocks.written {
+            let len = words.text[..caret].trim_end().len();
+            shorten(&mut words, &mut links, len);
+        }
+        blocks.push_at(Block::Heading(format!("^{id}")), span.clone());
+    }
     blocks.push_at(
         Block::Paragraph(Box::new(Paragraph {
             words,
@@ -770,6 +781,15 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
                     title,
                     id,
                 }) => {
+                    // A relative link to a note (`[Gate](Gate.md)`) is a note link, as Obsidian
+                    // follows it.
+                    let dest_url = match self
+                        .index
+                        .and_then(|index| relative_note(&dest_url, index, self.from))
+                    {
+                        Some(note) => CowStr::from(note),
+                        None => dest_url,
+                    };
                     let dest_url = match self.index {
                         Some(index) => match index.reader_destination(&dest_url, self.from) {
                             Cow::Owned(marked) => CowStr::from(marked),
@@ -815,6 +835,272 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
                 event => return Some((event, range)),
             }
         }
+    }
+}
+
+/// A callout's title line (`note_editor::callout`), drawn in place of its first line's words:
+/// the title in the strong prose face, after the kind in muted words when the title is its own
+/// (`Warning · Bridge out`), and a folded one's caret before them. The kind maps to the marker's
+/// bytes and the title to its own. A comment in the line (`comments`, the note's one answer) is
+/// left out as the Reader leaves it out everywhere: Read draws none of its words, and Write draws
+/// its mark in its place; a line whose marker is in a comment draws nothing.
+#[allow(clippy::too_many_arguments)]
+fn callout_title(
+    words: &mut Words,
+    found: &callout::Callout,
+    start: usize,
+    parsed: &str,
+    (prose, line): (Type, Pixels),
+    blocks: &Blocks,
+    folded: bool,
+    comments: &[Range<usize>],
+) {
+    let c = colors();
+    let quote = &parsed[start..];
+    let at = |range: &Range<usize>| start + range.start..start + range.end;
+    let marker = at(&found.marker);
+    if !outside(marker.clone(), comments).eq([marker.clone()]) {
+        return;
+    }
+    let muted = Look::plain(prose, c.muted);
+    let mut draw = |text: &str, look: Look, range: Range<usize>| {
+        words.append_event(text, look, line, parsed, range, blocks.offsets.as_ref());
+    };
+    if folded {
+        let icon = Look {
+            icon: true,
+            ..muted
+        };
+        draw(icons::NEXT, icon, marker.start..marker.start);
+        draw(" ", muted, marker.start..marker.start);
+    }
+    let strong = Look {
+        strong: true,
+        ..Look::plain(Type::ProseStrong, c.text)
+    };
+    // The title's words outside the comments, each piece at its own bytes.
+    let title = found.title.as_ref().map(|title| {
+        let title = at(title);
+        outside(title.clone(), comments).collect::<Vec<_>>()
+    });
+    let title_words = title.as_ref().map(|pieces| {
+        pieces
+            .iter()
+            .map(|piece| &parsed[piece.clone()])
+            .collect::<String>()
+    });
+    if blocks.written {
+        // Write draws the line as written, its marker faint as markup is: each drawn letter is
+        // its own source byte, as the Markdown keys' guard reads the words; a comment draws its
+        // mark at its start, as the Reader's comments do (`Uncommented`).
+        let end = found
+            .title
+            .as_ref()
+            .map_or(marker.end, |title| at(title).start);
+        draw(&parsed[marker.start..end], muted, marker.start..end);
+        if let Some(title) = &found.title {
+            let title = at(title);
+            let mark = Look::plain(Type::Small, c.muted);
+            let mut from = title.start;
+            for piece in outside(title.clone(), comments) {
+                if piece.start > from {
+                    draw(COMMENT_MARK, mark, from..from);
+                }
+                draw(&parsed[piece.clone()], strong, piece.clone());
+                from = piece.end;
+            }
+            if from < title.end {
+                draw(COMMENT_MARK, mark, from..from);
+            }
+        }
+        return;
+    }
+    match (title, title_words) {
+        (Some(pieces), Some(title_words)) if !title_words.trim().is_empty() => {
+            let kind = found.kind_words(quote);
+            if !kind.eq_ignore_ascii_case(title_words.trim()) {
+                draw(&format!("{kind} \u{b7} "), muted, marker);
+            }
+            for piece in pieces {
+                draw(&parsed[piece.clone()], strong, piece);
+            }
+        }
+        _ => draw(&found.kind_words(quote), strong, marker),
+    }
+}
+
+/// The parts of `range` outside the comments (in order and apart, as `comments` gives them),
+/// in order: one search for the first comment that can touch it, then only the ones that do.
+fn outside(range: Range<usize>, comments: &[Range<usize>]) -> impl Iterator<Item = Range<usize>> {
+    let first = comments.partition_point(|comment| comment.end <= range.start);
+    let touching = comments[first..]
+        .iter()
+        .take_while(move |comment| comment.start < range.end);
+    let mut at = range.start;
+    let mut pieces = Vec::new();
+    for comment in touching {
+        if comment.start > at {
+            pieces.push(at..comment.start);
+        }
+        at = at.max(comment.end);
+    }
+    if at < range.end {
+        pieces.push(at..range.end);
+    }
+    pieces.into_iter()
+}
+
+/// The Reader's events with Obsidian's comments (`note_editor::comments`) taken out: a word in
+/// a comment draws nothing. In Read every event wholly inside a comment is left out, so a
+/// comment over whole blocks draws none of them. In Write (`Source::Written`) every source line
+/// keeps its line: only the comment's words go, and its start draws the folded comment's mark,
+/// as an HTML comment's does.
+struct Uncommented<'a, 'c, I> {
+    events: I,
+    words: &'a str,
+    comments: &'c [Range<usize>],
+    written: bool,
+    queued: std::collections::VecDeque<(Event<'a>, Range<usize>)>,
+}
+
+impl<'a, 'c, I: Iterator<Item = (Event<'a>, Range<usize>)>> Uncommented<'a, 'c, I> {
+    fn new(events: I, words: &'a str, comments: &'c [Range<usize>], written: bool) -> Self {
+        Self {
+            events,
+            words,
+            comments,
+            written,
+            queued: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Iterator for Uncommented<'a, '_, I> {
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(event) = self.queued.pop_front() {
+                return Some(event);
+            }
+            let (event, range) = self.events.next()?;
+            if self.comments.is_empty() {
+                return Some((event, range));
+            }
+            // The comments that share bytes with the event, or hold its empty place.
+            let first = self
+                .comments
+                .partition_point(|comment| comment.end <= range.start);
+            let touching = self.comments[first..]
+                .iter()
+                .take_while(|comment| {
+                    comment.start < range.end || (range.is_empty() && comment.start <= range.start)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if touching.is_empty() {
+                return Some((event, range));
+            }
+            let whole = touching
+                .iter()
+                .any(|comment| comment.start <= range.start && range.end <= comment.end);
+            match event {
+                Event::Text(_) => {
+                    let mut at = range.start;
+                    for comment in touching {
+                        if comment.start > at {
+                            self.queued.push_back((
+                                Event::Text(CowStr::Borrowed(&self.words[at..comment.start])),
+                                at..comment.start,
+                            ));
+                        }
+                        if self.written && comment.start >= range.start {
+                            self.queued.push_back((
+                                Event::InlineHtml(CowStr::Borrowed("<!--")),
+                                comment.start..comment.start,
+                            ));
+                        }
+                        at = at.max(comment.end);
+                    }
+                    if at < range.end {
+                        self.queued.push_back((
+                            Event::Text(CowStr::Borrowed(&self.words[at..range.end])),
+                            at..range.end,
+                        ));
+                    }
+                }
+                Event::Code(_) | Event::InlineHtml(_) if whole => {}
+                _ if whole && !self.written => {}
+                event => return Some((event, range)),
+            }
+        }
+    }
+}
+
+/// The destination a relative Markdown link to a note (`Gate.md`, `Places/Gate%20House.md#Door`,
+/// `../Gate`) draws, as Obsidian follows it: its `%` escapes read, its path taken from the folder
+/// of the note it is in (`from`; the campaign's root without one). A note at that path is a note
+/// link to its path, with the heading. A path that starts with `./` or `../` names only that
+/// place: none there, or a path that leaves the campaign's folder, is a missing link. Any other
+/// path that names no note there is then read from the campaign's root, and then as a name, as
+/// a `[[link]]` is. None for a link with a scheme (`https:`, `splat-note:`), one to a place in
+/// the same note (`#Door`), and one to a file that is not a note (`map.png`).
+fn relative_note(
+    destination: &str,
+    index: &crate::lookup::ContentIndex,
+    from: Option<uuid::Uuid>,
+) -> Option<String> {
+    use crate::lookup::RelativeLink;
+    Some(match index.relative_link(destination, from)? {
+        RelativeLink::Note(at, section) => {
+            let found = index.items[at].entry.path.as_str();
+            let found = found.strip_suffix(".md").unwrap_or(found);
+            format!("{}{found}{section}", crate::markdown_view::NOTE_LINK)
+        }
+        RelativeLink::Missing(shown, section) => {
+            format!("{}{shown}{section}", crate::lookup::MISSING_LINK)
+        }
+        RelativeLink::Name(path, section) => {
+            format!("{}{path}{section}", crate::markdown_view::NOTE_LINK)
+        }
+    })
+}
+
+/// Where an Obsidian block id (` ^id` at the end of a paragraph or a list item) starts in drawn
+/// `words`: a `[[Note#^id]]` link lands on its block. The id is the paragraph's own plain words
+/// after its last inline part: after every link (`links`, so never in a link's words), and in
+/// words with no mark (no code, emphasis, strong, struck or icon look).
+fn block_id(words: &Words, links: &[Link]) -> Option<(usize, String)> {
+    let text = words.text.trim_end();
+    let caret = text.rfind('^')?;
+    let id = &text[caret + 1..];
+    let alone = caret == 0 || text[..caret].ends_with([' ', '\t']);
+    let after_links = links.iter().all(|link| link.range.end <= caret);
+    let plain = words
+        .looks
+        .iter()
+        .filter(|(range, _)| range.end > caret && range.start < text.len())
+        .all(|(_, look)| {
+            look.role != Type::Mono
+                && !(look.strong || look.emphasis || look.struck || look.icon || look.underline)
+                && look.fill.is_none()
+        });
+    (alone
+        && after_links
+        && plain
+        && !id.is_empty()
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    .then(|| (caret, id.to_owned()))
+}
+
+/// The paragraph's words cut to their first `len` bytes, together with every range over them:
+/// the looks, the map to the source (`Words::truncate`) and the links, so no range can reach
+/// past the words. The one way a paragraph's words get shorter.
+fn shorten(words: &mut Words, links: &mut Vec<Link>, len: usize) {
+    words.truncate(len);
+    links.retain(|link| link.range.start < len);
+    for link in links {
+        link.range.end = link.range.end.min(len);
     }
 }
 
@@ -1035,9 +1321,68 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mark_look = Look::plain(prose, c.muted);
     // A managed block's end: the events inside it draw nothing of their own.
     let mut skip_to = 0;
-    for (event, range) in ReaderEvents::new(markdown, inputs) {
+    // The end of a callout's first line (`callout_title`): its own words are drawn as the
+    // callout's title, so the parse's inline events before it draw nothing, and the line break
+    // after it always breaks the line.
+    let mut callout_line: Option<usize> = None;
+    // The note's comments, found once (`note_editor::comments`): the events and the callout
+    // titles both ask this one answer.
+    let comments = splat_content_ui::note_editor::comments::comments(markdown);
+    let events = Uncommented::new(
+        ReaderEvents::new(markdown, inputs),
+        markdown,
+        &comments,
+        inputs.source.written(),
+    );
+    for (event, range) in events {
         if range.start < skip_to {
             continue;
+        }
+        if let Some(line_end) = callout_line {
+            let inline = !matches!(
+                event,
+                Event::Start(_) | Event::End(_) | Event::SoftBreak | Event::HardBreak
+            ) || matches!(
+                event,
+                Event::Start(
+                    Tag::Link { .. }
+                        | Tag::Image { .. }
+                        | Tag::Emphasis
+                        | Tag::Strong
+                        | Tag::Strikethrough
+                ) | Event::End(
+                    TagEnd::Link
+                        | TagEnd::Image
+                        | TagEnd::Emphasis
+                        | TagEnd::Strong
+                        | TagEnd::Strikethrough
+                )
+            );
+            if inline && range.start < line_end {
+                if let Some(span) = &mut target.span {
+                    span.end = span.end.max(range.end);
+                }
+                continue;
+            }
+            if matches!(event, Event::SoftBreak | Event::HardBreak) && range.start >= line_end {
+                callout_line = None;
+                words.append_event(
+                    "\n",
+                    Look::plain(prose, text_color),
+                    line,
+                    parsed,
+                    range,
+                    blocks.offsets.as_ref(),
+                );
+                continue;
+            }
+            // The title ends with its paragraph, or at a block after its line (a list).
+            if !inline
+                && (matches!(event, Event::End(TagEnd::Paragraph))
+                    || (matches!(event, Event::Start(_)) && range.start >= line_end))
+            {
+                callout_line = None;
+            }
         }
         if inputs.source.written()
             && quote_depth == 0
@@ -1160,9 +1505,16 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 }
                 if let Some(name) = dest_url.strip_prefix(crate::lookup::MISSING_LINK) {
                     let name = name.to_owned();
+                    // The warning is in the link's marks, as its words are: a key's style
+                    // around the link holds it too.
+                    let marked = Look {
+                        strong: strong > 0,
+                        emphasis: italic,
+                        ..Look::plain(prose, c.result.warning)
+                    };
                     let icon = Look {
                         icon: true,
-                        ..Look::plain(prose, c.result.warning)
+                        ..marked
                     };
                     words.append_event(
                         icons::WARN,
@@ -1174,7 +1526,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     );
                     words.append_event(
                         " ",
-                        Look::plain(prose, c.result.warning),
+                        marked,
                         line,
                         parsed,
                         range.start..range.start,
@@ -1387,12 +1739,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         } else if breaks >= lines
                             && let Some((at, _)) = words.text.match_indices('\n').nth(lines - 1)
                         {
-                            words.truncate(at);
+                            shorten(&mut words, &mut target.links, at);
                         }
                     }
                 } else {
                     // The block's last line break would draw an empty line under it.
-                    words.truncate(words.text.trim_end_matches('\n').len());
+                    let len = words.text.trim_end_matches('\n').len();
+                    shorten(&mut words, &mut target.links, len);
                 }
                 paragraph(&mut blocks, &mut words, &mut target, Type::Mono.size());
                 code = false;
@@ -1442,8 +1795,34 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::End(TagEnd::Strikethrough) => struck = false,
             Event::Start(Tag::BlockQuote(_)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                blocks.quote(Block::QuoteStart, range);
+                let found = callout::callout(&parsed[range.clone()]);
+                blocks.quote(Block::QuoteStart, range.clone());
                 quote_depth += 1;
+                if let Some(found) = found {
+                    let folded = found.fold == callout::Fold::Folded && !inputs.source.written();
+                    callout_title(
+                        &mut words,
+                        &found,
+                        range.start,
+                        parsed,
+                        (prose, line),
+                        &blocks,
+                        folded,
+                        &comments,
+                    );
+                    let line_end = range.start + found.line_end;
+                    if folded {
+                        // A folded callout shows its title only, as Obsidian's Reading view
+                        // draws it closed.
+                        target.span = Some(range.start..line_end);
+                        paragraph(&mut blocks, &mut words, &mut target, size);
+                        blocks.quote(Block::QuoteEnd, range.clone());
+                        quote_depth = quote_depth.saturating_sub(1);
+                        skip_to = range.end;
+                    } else {
+                        callout_line = Some(line_end);
+                    }
+                }
             }
             Event::End(TagEnd::BlockQuote(_)) => {
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
@@ -1962,6 +2341,143 @@ mod tests {
             );
             assert_eq!(leaf.line_count, original.lines().count());
         }
+        // A callout (`note_editor::callout`) draws its title line in place of its marker; a
+        // folded one shows only its title in Read. Write draws all its words, the marker as
+        // written.
+        let callouts = "> [!warning] Bridge out\n> The ford is deep.\n\n> [!tip]-\n> Hidden words.\n\n> > [!NOTE]\n> > Inner.\n";
+        let read = tracked(callouts, false);
+        assert_eq!(
+            kinds(&read.blocks),
+            [
+                "quote",
+                "Warning \u{b7} Bridge out\nThe ford is deep.",
+                "end quote",
+                "quote",
+                &format!("{} Tip", icons::NEXT),
+                "end quote",
+                "quote",
+                "quote",
+                "Note\nInner.",
+                "end quote",
+                "end quote",
+            ]
+        );
+        assert_eq!(look_of(&read.blocks, "Bridge out").role, Type::ProseStrong);
+        let title = paragraphs(&read.blocks).next().unwrap();
+        let shown = title.words.text.find("Bridge out").unwrap();
+        assert_eq!(
+            title
+                .words
+                .source
+                .as_ref()
+                .unwrap()
+                .at(ShownByte(shown), false),
+            Some(source::SourceByte(callouts.find("Bridge out").unwrap())),
+            "a callout's title points at its own words",
+        );
+        let written = tracked(callouts, true);
+        assert!(
+            kinds(&written.blocks).contains(&"[!tip]-\nHidden words.".to_owned()),
+            "Write draws a folded callout whole: {:?}",
+            kinds(&written.blocks)
+        );
+        // A block id (` ^id`) is a landing for `[[Note#^id]]`, as a heading is: Read leaves
+        // the id out, Write draws it as written.
+        let marked = "The ford is deep. ^ford-1\n\n- Bring rope ^rope\n\nNo id^here.\n";
+        assert_eq!(
+            kinds(&tracked(marked, false).blocks),
+            [
+                "heading ^ford-1",
+                "The ford is deep.",
+                "heading ^rope",
+                "[• ]Bring rope",
+                "No id^here.",
+            ]
+        );
+        assert!(
+            kinds(&tracked(marked, true).blocks).contains(&"The ford is deep. ^ford-1".to_owned())
+        );
+        // The id is the paragraph's own plain words after its last inline part: an id-like end
+        // of a link's words, of emphasis or of code is words, and a link before an id keeps its
+        // whole range in the shorter words.
+        let inside = "See [the ford ^ford](https://a.example)\n\nIt is *deep ^deep*\n\nCode `x ^code`\n\n\
+                      See [the ford](https://a.example) ^after\n";
+        let read = tracked(inside, false);
+        assert_eq!(
+            kinds(&read.blocks),
+            [
+                "See the ford ^ford",
+                "It is deep ^deep",
+                "Code x ^code",
+                "heading ^after",
+                "See the ford",
+            ]
+        );
+        assert_eq!(
+            links_of(&read.blocks)
+                .into_iter()
+                .map(|(words, _)| words)
+                .collect::<Vec<_>>(),
+            ["the ford ^ford", "the ford"],
+            "each link keeps its own whole words"
+        );
+        // Obsidian's `%%` comments (`note_editor::comments`): Read draws none of their words,
+        // nor the blocks inside one; Write keeps each line and folds the comment to its mark.
+        let commented =
+            "Seen %% hidden %% seen.\n\n%%\nA hidden block.\n\n# Hidden head\n%%\n\nAfter.\n";
+        let drawn = kinds(&tracked(commented, false).blocks);
+        assert_eq!(drawn, ["Seen  seen.", "After."], "Read hides comments");
+        let written = kinds(&tracked(commented, true).blocks).join("|");
+        assert!(
+            written.contains(&format!("Seen {COMMENT_MARK} seen."))
+                && !written.contains("hidden")
+                && written.contains("After."),
+            "Write folds comments to their mark: {written:?}"
+        );
+        // Each drawn paragraph keeps its source lines' count, and the caret after a folded
+        // comment maps to the byte after the comment.
+        let written = tracked(commented, true);
+        let origin = written.source.as_ref().unwrap();
+        let mut checked = 0;
+        for (block, origin) in written.blocks.iter().zip(origin) {
+            if let (Block::Paragraph(drawn), Some(leaf)) = (block, origin) {
+                assert_eq!(
+                    drawn.words.text.split('\n').count(),
+                    leaf.line_count,
+                    "{:?} keeps its lines",
+                    drawn.words.text
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 3, "the comment's lines were drawn: {checked}");
+        let seen = paragraphs(&written.blocks).next().unwrap();
+        let map = seen.words.source.as_ref().unwrap();
+        let after = seen.words.text.find(" seen.").unwrap();
+        assert_eq!(
+            map.at(ShownByte(after), false),
+            Some(source::SourceByte(commented.find(" seen.").unwrap())),
+            "the caret after the mark is after the comment"
+        );
+        assert_eq!(
+            map.at(
+                ShownByte(seen.words.text.find(COMMENT_MARK).unwrap()),
+                false
+            ),
+            Some(source::SourceByte(commented.find("%%").unwrap())),
+            "the mark is at the comment's start"
+        );
+        // A comment in a callout's title is the same comment: Read leaves it out, Write draws
+        // its mark (the one answer, `comments`, not the title's raw words).
+        let titled = "> [!warning] Bridge %% secret %% out\n> The ford is deep.\n";
+        assert_eq!(
+            kinds(&tracked(titled, false).blocks)[1],
+            "Warning \u{b7} Bridge  out\nThe ford is deep."
+        );
+        assert_eq!(
+            kinds(&tracked(titled, true).blocks)[1],
+            format!("[!warning] Bridge {COMMENT_MARK} out\nThe ford is deep.")
+        );
     }
 
     #[test]
@@ -2289,6 +2805,22 @@ mod tests {
             links_of(&indexed("Cast [[Fireball]].")),
             [("Fireball".into(), LinkTarget::Note("Fireball".into()))]
         );
+        // A relative Markdown link to a note is a note link (`relative_note`), and one to a
+        // note no one wrote is marked missing; a picture's file and a web page are not notes.
+        assert_eq!(
+            links_of(&indexed(
+                "Cast [it](Fireball.md), [this](../spells/Fire%20Wall.md#Damage), [map](map.png) \
+                 and [web](https://a.example)."
+            )),
+            [
+                ("it".into(), LinkTarget::Note("Fireball".into())),
+                (
+                    "this".into(),
+                    LinkTarget::Missing("../spells/Fire Wall#Damage".into())
+                ),
+                ("web".into(), LinkTarget::Url("https://a.example".into())),
+            ]
+        );
         // Issue 994: the Reader draws the one parse of the words (`note_editor::parse`), so the
         // index changes no block, and the note's model reads the same blocks. A link's `|` in a
         // table row is a cell's bar, as Obsidian reads it: the lines are a paragraph. With the
@@ -2334,7 +2866,7 @@ mod tests {
         let row = "| Place | Cost |\n|---|---|\n| [[Fireball|Bridge]] | 2 gp |\n";
         let row_escaped = row.replacen("Fireball|", "Fireball\\|", 1);
         for source in [row, row_escaped.as_str(), example, escaped.as_str()] {
-            let written = crate::world::with_links(source, &std::collections::HashMap::new());
+            let written = crate::world::with_links(source, &crate::world::Images::default());
             let (view, editor) = (indexed(&written), indexed(source));
             assert_eq!(
                 shape(&view),

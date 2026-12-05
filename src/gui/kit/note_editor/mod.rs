@@ -157,10 +157,14 @@ pub struct NoteEditor {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The caller marks the keyboard, not the editor's ring (`marked_by_caller`).
     marked_by_caller: bool,
+    /// Words typed on the page come here (`typed_here`): the ring shows.
+    typed_here: bool,
     /// A heading draws its rule (`unruled_headings` leaves it out).
     heading_rules: bool,
     /// The pane's side of its typed jump to a heading (`lands`).
     landing: Option<super::markdown::Landing>,
+    /// The find whose matches the drawn blocks mark (`find`).
+    find: Option<super::find::FindHandle>,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -191,8 +195,10 @@ impl NoteEditor {
             entry: None,
             managed: None,
             marked_by_caller: false,
+            typed_here: false,
             heading_rules: true,
             landing: None,
+            find: None,
         }
     }
 
@@ -205,6 +211,14 @@ impl NoteEditor {
     /// The accessible name.
     pub fn name(mut self, name: impl Into<SharedString>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    /// Words typed while the keyboard is with the page (no control holds it) come to this note
+    /// (the Notes panel's). It shows the focus ring as if it had the keyboard, so the DM sees
+    /// where the words go.
+    pub fn typed_here(mut self, typed_here: bool) -> Self {
+        self.typed_here = typed_here;
         self
     }
 
@@ -292,6 +306,14 @@ impl NoteEditor {
     /// across it (a DM screen tile: `Markdown::unruled_headings`).
     pub fn unruled_headings(mut self) -> Self {
         self.heading_rules = false;
+        self
+    }
+
+    /// The host's find (`kit::find`): the drawn blocks mark its matches while its bar is open,
+    /// and its current match comes into the note's view. The open block shows its source as
+    /// typed, unmarked.
+    pub fn find(mut self, find: &super::find::FindHandle) -> Self {
+        self.find = Some(find.clone());
         self
     }
 
@@ -429,7 +451,13 @@ impl RenderOnce for NoteEditor {
                     self.managed,
                     self.heading_rules,
                 ),
-                (&state, &probe, &scroll, self.landing.as_ref()),
+                (
+                    &state,
+                    &probe,
+                    &scroll,
+                    self.landing.as_ref(),
+                    self.find.as_ref(),
+                ),
             )
         };
         // In the caller's page (`scroll_in`) the note is part of the page: no box, no fill, its
@@ -543,11 +571,12 @@ impl RenderOnce for NoteEditor {
         };
         // The frame is a Tab stop at rest; once open, Tab goes to the text area and the drawn
         // links in their order, not back through the frame.
+        let marked = focused || self.typed_here;
         let mut frame = if in_page {
-            page_frame(focused && !self.marked_by_caller)
+            page_frame(marked && !self.marked_by_caller)
         } else {
             // The open block's text area stays clear of the focus edge drawn over the frame's.
-            field::frame(focused, Type::Prose.line())
+            field::frame(marked, Type::Prose.line())
                 .px(XS + FOCUS_WIDTH - HAIRLINE_WIDTH)
                 .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         }
@@ -626,11 +655,12 @@ fn document(
         Option<splat_content_ui::note_editor::Managed>,
         bool,
     ),
-    (state, probe, scroll, landing): (
+    (state, probe, scroll, landing, find): (
         &Entity<NoteState>,
         &SourceProbe,
         &ScrollHandle,
         Option<&super::markdown::Landing>,
+        Option<&super::find::FindHandle>,
     ),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
@@ -645,6 +675,7 @@ fn document(
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .when_some(landing, |reader, landing| reader.lands(landing))
+        .when_some(find, |reader, find| reader.find(find))
         .source_probe(probe)
         // The Reader says only what the press is on; the byte comes from the editor's one
         // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.

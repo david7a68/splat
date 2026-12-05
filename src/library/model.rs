@@ -7,6 +7,7 @@ use crate::design::outcome::Fault as _;
 pub use crate::design::outcome::plain::PlainLine as FooterLine;
 pub use crate::matching::CLOSE_NAMES;
 use crate::state_context::StateContext;
+use splat::content::creature_filter::{Facet, Filtered};
 use std::sync::Arc;
 
 // ---------------------------------------------------------------------------------------------
@@ -66,20 +67,37 @@ pub fn row_subtitle(
 
 /// The empty list's sentence, and whether `Search Everything` follows it (a wider scope can find
 /// more).
+/// `filtered`: the entries a filter in force finds (`creatures`, `entries`), or None.
 pub fn list_empty_words(
     campaigns: &Campaigns,
     scope: Scope,
-    filtered: bool,
+    (filtered, kinds): (Option<&str>, &[Filtered]),
     searching: bool,
 ) -> (String, bool) {
-    let wider = (filtered || searching) && scope != Scope::All;
-    let text = if filtered && wider {
+    let wider = (filtered.is_some() || searching) && scope != Scope::All;
+    let text = if filtered.is_some() && kinds.len() > 1 {
+        // A search applies every kind's chosen facts, and an entry is of one kind: the words
+        // name the kinds, so the DM knows which filter to remove.
+        let names: Vec<&str> = kinds.iter().map(|kind| kind.plural()).collect();
+        let (last, before) = names.split_last().expect("two kinds");
         format!(
-            "No creatures match these filters in {}. Remove a filter, or search Everything.",
+            "These filters are for {} and {last}, and no entry is {}. Remove a filter.",
+            before.join(", "),
+            if kinds.len() == 2 {
+                "both"
+            } else {
+                "more than one"
+            }
+        )
+    } else if let Some(entries) = filtered
+        && wider
+    {
+        format!(
+            "No {entries} match these filters in {}. Remove a filter, or search Everything.",
             scope_name(campaigns, scope)
         )
-    } else if filtered {
-        "No creatures match these filters. Remove a filter.".to_owned()
+    } else if let Some(entries) = filtered {
+        format!("No {entries} match these filters. Remove a filter.")
     } else if scope == Scope::Campaign && !searching {
         "No campaign entries yet. Copy an entry here with Copy to…, or create one with New entry."
             .to_owned()
@@ -193,9 +211,11 @@ pub struct ListView {
     pub empty: Option<EmptyList>,
     pub rows: usize,
     pub selected_row: Option<usize>,
-    /// The list should scroll to the selected row (it arrived by a link).
-    pub reveal: bool,
-    pub creatures_or_search: bool,
+    /// How the list moves on this draw, once (`ListMove`).
+    pub list_move: Option<ListMove>,
+    /// The filter bar's facts and the entries they find (`creatures`, `entries`): a search's
+    /// every fact, or the section's kind's. None: the list shows no bar.
+    pub filter_bar: Option<(&'static [Facet], &'static str)>,
     /// The list is hidden: a changed file or a narrow draft needs the room.
     pub list_hidden: bool,
 }
@@ -241,7 +261,6 @@ pub struct Toolbar {
     pub source_label: &'static str,
     /// The mode switch waits: the body states the file's fault.
     pub mode_blocked: Option<String>,
-    pub back: bool,
     /// Each extra: its words, what it does and why it waits.
     pub actions: Vec<(&'static str, ReaderAct, Option<String>)>,
     /// Steady causes said once under the toolbar.
@@ -250,12 +269,54 @@ pub struct Toolbar {
     pub draft_reason: Option<String>,
 }
 
+/// Why `Make NPC note` waits on a creature that is not the campaign's own, with the step that
+/// makes it possible.
+const MAKE_NEEDS_COPY: &str =
+    "Copy it to this campaign first. An NPC note links to a creature the campaign owns.";
+/// Why `Make NPC note` waits with no campaign open.
+const MAKE_NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
+
+/// Why `Compare in Lookup` waits: Lookup shows only what the active campaign can use.
+pub const COMPARE_NEEDS_USE: &str =
+    "Lookup shows only what this campaign can use. Choose this entry for the campaign first.";
+
+/// Why Open in World, Open in Encounters or Compare in Lookup waits: another file has the
+/// entry's id.
+pub const OPEN_NEEDS_ONE_FILE: &str =
+    "Another file has this entry’s id. Make one of them a separate entry first.";
+
+/// How the entry list moves on its next draw. One state, so a reveal and a restore never both
+/// ask.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ListMove {
+    /// The selected row comes into view, centred: it arrived by a link, a search or a create.
+    Reveal,
+    /// The list goes back to this scroll offset (Back or Forward): where the DM left it.
+    Restore(f32),
+}
+
 /// A reader toolbar extra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReaderAct {
     Copy,
     Make,
     Choose,
+    /// A World note opens on the World page (`open_elsewhere`).
+    OpenWorld,
+    /// An encounter opens in the Encounters editor (`open_elsewhere`).
+    OpenEncounter,
+    /// An entry the campaign owns goes, with Undo (`delete_entry`).
+    Delete,
+    /// A creature opens in Lookup beside the Library, so the DM can open another one here and
+    /// read the two side by side (`peek`).
+    Compare,
+}
+
+/// A Library entry that the app opens on its own page, by its id (`Library::open_elsewhere`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenElsewhere {
+    World(Uuid),
+    Encounter(Uuid),
 }
 
 /// The owner and file line.
@@ -375,6 +436,46 @@ pub enum EditorFocus {
     Select(std::ops::Range<usize>),
 }
 
+/// Where an entry's own words start in its Markdown: past a byte-order mark, the properties (the
+/// front matter between `---` lines), the blank lines after them and the title heading, so Edit
+/// Markdown opens on the words the DM writes, not on `splat_id`. Lines end in `\n` or `\r\n`; a
+/// closing `---` may end the file. 0 when the text has no properties.
+pub fn body_start(text: &str) -> usize {
+    let bom = if text.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let is_rule = |line: &str| line.trim_end_matches(['\r', '\n']) == "---";
+    let mut lines = text[bom..].split_inclusive('\n');
+    let mut at = bom;
+    match lines.next() {
+        Some(line) if is_rule(line) => at += line.len(),
+        _ => return 0,
+    }
+    // The properties, through their closing rule.
+    loop {
+        let Some(line) = lines.next() else {
+            return 0;
+        };
+        at += line.len();
+        if is_rule(line) {
+            break;
+        }
+    }
+    let mut skipped_title = false;
+    for line in lines {
+        let blank = line.trim().is_empty();
+        let title = !skipped_title && line.starts_with("# ");
+        if !blank && !title {
+            break;
+        }
+        skipped_title |= title;
+        at += line.len();
+    }
+    at.min(text.len())
+}
+
 impl Library {
     /// Whether the Library is loading.
     pub fn loading(&self) -> bool {
@@ -460,28 +561,48 @@ impl Library {
         &self.search
     }
 
-    /// The creature filter. The list shows its bar while it shows creatures or search results
-    /// (`ListView::creatures_or_search`), and filters by it then.
-    pub fn filter(&self) -> &Filter {
-        &self.filter
+    /// The list's scroll offset as the list drew it: the place a trail step records, so Back
+    /// shows the list where the DM left it.
+    pub fn note_list_top(&mut self, top: f32) {
+        self.list_top = top;
     }
 
-    /// The creature filter after a change in its bar.
-    pub fn set_filter(&mut self, filter: Filter) {
-        self.filter = filter;
+    /// The facts the list filters by now, and the entries they find: in a search every fact
+    /// (`entries`); in Creatures, Spells or Items that kind's facts. None elsewhere: the list
+    /// shows no bar and filters by nothing. The one rule for the bar, the list and its words.
+    fn filter_facts(&self) -> Option<(&'static [Facet], &'static str)> {
+        if !self.search.trim().is_empty() {
+            return Some((&Facet::ALL, "entries"));
+        }
+        self.section
+            .filtered()
+            .map(|filtered| (filtered.facets(), filtered.plural()))
     }
 
-    /// The filter menu's choices: each fact's values among the creatures in scope, with how
-    /// many have each. Asked only while the menu is open; the index works them out once for
-    /// each scope (`LibraryIndex::choices`).
-    pub fn filter_choices(
-        &self,
-    ) -> std::collections::BTreeMap<splat::content::creature_filter::Facet, Vec<(String, usize)>>
-    {
+    /// The filter in force: the part of the kept filter that the list's facts name
+    /// (`filter_facts`). The bar shows it and the list filters by it.
+    pub fn filter(&self) -> Filter {
+        self.filter_facts()
+            .map_or_else(Filter::default, |(facts, _)| self.filter.part(facts))
+    }
+
+    /// The bar changed the filter in force to `part`. Another kind's chosen facts stay, for
+    /// when the DM goes back to that kind.
+    pub fn set_filter(&mut self, part: Filter) {
+        if let Some((facts, _)) = self.filter_facts() {
+            self.filter.set_part(facts, part);
+        }
+    }
+
+    /// The filter menu's choices: each fact's values among the entries in scope, with how many
+    /// have each. Asked only while the menu is open; the index keeps them from change to change
+    /// and shares them (`LibraryIndex::choices`). The menu shows the facts in force
+    /// (`filter_facts`).
+    pub fn filter_choices(&self) -> std::sync::Arc<splat::content::creature_filter::Choices> {
         self.loaded
             .as_ref()
             .map_or_else(Default::default, |loaded| {
-                loaded.index().choices(loaded, self.scope)
+                loaded.index().choices(self.scope)
             })
     }
 
@@ -648,7 +769,7 @@ impl Library {
             return;
         };
         self.open_entry(at);
-        self.reveal_row = true;
+        self.list_move = Some(ListMove::Reveal);
     }
 
     /// `Add campaign` or `Choose a campaign` under the header.
@@ -701,8 +822,8 @@ impl Library {
         // The matches, kept by what they were found for: the index, the scope, the section,
         // the words and the filter.
         let query = self.search.trim().to_lowercase();
-        let filtering =
-            (self.section == Section::Creatures || searching) && !self.filter.is_empty();
+        let filter = self.filter();
+        let filtering = !filter.is_empty();
         if self.matches_scope != Some(scope)
             || self
                 .matches
@@ -710,16 +831,22 @@ impl Library {
                 .is_none_or(|(section, cached_query, found)| {
                     *section != self.section || *cached_query != query || !found.of(notes)
                 })
-            || self.matched_filter != self.filter
+            || self.matched_filter != filter
         {
-            self.matched_filter = self.filter.clone();
-            self.reveal_row |= self.matches_scope != Some(scope);
+            self.matched_filter = filter.clone();
+            // A new scope shows the selected row, unless Back or Forward already asked for the
+            // place the DM left (`ListMove::Restore`).
+            if self.matches_scope != Some(scope)
+                && !matches!(self.list_move, Some(ListMove::Restore(_)))
+            {
+                self.list_move = Some(ListMove::Reveal);
+            }
             self.matches_scope = Some(scope);
             let found = notes.find(
                 loaded,
                 (scope, self.section, self.unreadable_kind),
                 &query,
-                &self.filter,
+                &filter,
             );
             self.matches = Some((self.section, query.clone(), found));
         }
@@ -833,15 +960,19 @@ impl Library {
                 form: self.new_form,
             },
             _ => {
-                let filtered =
-                    !self.filter.is_empty() && (searching || self.section == Section::Creatures);
-                let (words, wider) = list_empty_words(campaigns, scope, filtered, searching);
+                let filtered = self
+                    .filter_facts()
+                    .map(|(_, entries)| entries)
+                    .filter(|_| filtering);
+                let kinds = self.filter().kinds();
+                let (words, wider) =
+                    list_empty_words(campaigns, scope, (filtered, &kinds), searching);
                 EmptyList::Words { words, wider }
             }
         });
         let rows = matches.len();
         let close_names = searching && !matches.is_empty() && matches.typo_from() == 0;
-        let creatures_or_search = self.section == Section::Creatures || searching;
+        let filter_bar = self.filter_facts();
         if let Some(i) = select {
             self.select(i);
             // The list opened it by itself: no act of the DM's (`end_remove_on_selection`).
@@ -864,7 +995,10 @@ impl Library {
             self.selected_row = row;
             row
         });
-        let reveal = std::mem::take(&mut self.reveal_row) && selected_row.is_some();
+        let list_move = self.list_move.take().filter(|step| match step {
+            ListMove::Reveal => selected_row.is_some(),
+            ListMove::Restore(_) => true,
+        });
         self.list_hidden = list_hidden;
         let _ = index;
         Some(ListView {
@@ -877,8 +1011,8 @@ impl Library {
             empty,
             rows,
             selected_row,
-            reveal,
-            creatures_or_search,
+            list_move,
+            filter_bar,
             list_hidden,
         })
     }
@@ -905,11 +1039,6 @@ impl Library {
 
     /// A list press, a link or a reload's choice opens note `i` (`show`'s `select`).
     pub(super) fn select(&mut self, i: usize) {
-        // Round 26 SF1, SB1: a list click leaves the open entry as a link does, so Back
-        // returns to it and Forward ends.
-        if self.selected() != Some(i) {
-            self.trail.leave(self.here());
-        }
         self.set_open(Some(i));
         let _ = self
             .draft
@@ -1016,16 +1145,6 @@ impl Library {
         let Some(index) = loaded.at(note) else {
             return;
         };
-        // Round 26 SB1: a list click records the trail, as a link does.
-        if self.selected() != Some(index) {
-            self.trail.leave(place(
-                loaded,
-                self.selected(),
-                self.scope,
-                self.section,
-                &self.search,
-            ));
-        }
         let text = loaded.notes[index].text.as_str().to_owned();
         self.set_open(Some(index));
         let _ = self.draft.replace(text);
@@ -1079,6 +1198,9 @@ impl Library {
     /// with no line to go to takes nothing.
     pub fn take_editor_focus(&mut self, repair_line: Option<usize>) -> Option<EditorFocus> {
         let mut focus = std::mem::take(&mut self.focus_markdown).then_some(EditorFocus::Keep);
+        if std::mem::take(&mut self.focus_body) {
+            focus = Some(EditorFocus::Caret(body_start(self.draft.as_str())));
+        }
         if std::mem::take(&mut self.focus_repair)
             && let Some(line) = repair_line
         {
@@ -1569,6 +1691,25 @@ impl Library {
         let copy_waits = Places::of(campaigns).copy();
         let mut actions: Vec<(&'static str, ReaderAct, Option<String>)> = Vec::new();
         let mut reasons = Vec::new();
+        // Another page finds an entry by its id: World, Encounters and Lookup. A second file with
+        // the same id (a sync conflict) makes each action that sends it there wait until the two
+        // are separate entries, so no page opens the other file.
+        let one_file = (!self.loaded.as_ref().unwrap().duplicates(i).is_empty())
+            .then_some(OPEN_NEEDS_ONE_FILE);
+        // A World note or an encounter of the open campaign has its own page, made for it: the
+        // first action opens it there.
+        if let (Owner::Campaign(owner), Some(entry)) = (&note.owner, &note.entry)
+            && campaigns.active_id() == Some(owner.id)
+        {
+            let open_reason = one_file.or(draft_reason).map(str::to_owned);
+            match entry.kind.as_str() {
+                "world" => actions.push(("Open in World", ReaderAct::OpenWorld, open_reason)),
+                "encounter" => {
+                    actions.push(("Open in Encounters", ReaderAct::OpenEncounter, open_reason))
+                }
+                _ => {}
+            }
+        }
         if can_copy {
             let reason = match &copy_waits {
                 Some(reason) => {
@@ -1579,17 +1720,52 @@ impl Library {
             };
             actions.push(("Copy to…", ReaderAct::Copy, reason));
         }
-        if can_make {
+        if let Some(waits) = can_make {
             actions.push((
                 "Make NPC note",
                 ReaderAct::Make,
-                draft_reason.map(str::to_owned),
+                waits.or(draft_reason).map(str::to_owned),
             ));
         }
         if let Some(label) = choose {
             actions.push((label, ReaderAct::Choose, draft_reason.map(str::to_owned)));
         }
-        let cites = can_make || choose.is_some() || (can_copy && copy_waits.is_none());
+        // Compare in Lookup: the creature stays in Lookup while the DM opens another one here.
+        if note
+            .entry
+            .as_ref()
+            .is_some_and(|entry| entry.kind == "creature")
+        {
+            let usable = campaigns.active_id().is_none()
+                || self.loaded.as_ref().unwrap().in_scope(note, Scope::Uses);
+            if !usable {
+                reasons.push(COMPARE_NEEDS_USE.to_owned());
+            }
+            let reason = one_file.or((!usable).then_some(COMPARE_NEEDS_USE));
+            actions.push((
+                "Compare in Lookup",
+                ReaderAct::Compare,
+                reason.map(str::to_owned),
+            ));
+        }
+        // The reason shows once, first, when an action waits for it.
+        if let Some(reason) = one_file
+            && actions
+                .iter()
+                .any(|(_, _, why)| why.as_deref() == Some(reason))
+        {
+            reasons.insert(0, reason.to_owned());
+        }
+        // Delete entry, last: an entry the campaign owns. Its result has Undo.
+        if matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some() && editable {
+            actions.push((
+                "Delete entry",
+                ReaderAct::Delete,
+                draft_reason.map(str::to_owned),
+            ));
+        }
+        let cites =
+            can_make == Some(None) || choose.is_some() || (can_copy && copy_waits.is_none());
         let save_row = editable && (self.source || dirty) && !conflict;
         let toolbar = Toolbar {
             source: self.source,
@@ -1599,7 +1775,6 @@ impl Library {
                 "Markdown source"
             },
             mode_blocked: fault.as_ref().map(|_| UNREAD_EDIT.as_str().to_owned()),
-            back: self.trail.peek(Step::Back).is_some(),
             actions,
             reasons,
             draft_reason: (!save_row && cites && held).then(|| long.to_owned()),
@@ -2036,6 +2211,7 @@ impl Library {
         self.source = source;
         let _ = self.kept.take_scope_notice();
         self.focus_repair = self.source && error;
+        self.focus_body = self.source && !error;
     }
 
     /// The draft's new words, from the editor.
@@ -2100,30 +2276,6 @@ impl Library {
         );
     }
 
-    /// Back (Alt+Left): while a draft is open, the entry Back would open goes beside it in
-    /// Lookup.
-    pub fn back(&mut self) {
-        self.step(Step::Back);
-    }
-
-    /// Forward (Alt+Right): to the entry Back left, until another link; beside a draft, in
-    /// Lookup.
-    pub fn forward(&mut self) {
-        self.step(Step::Forward);
-    }
-
-    /// Back or Forward, as `editor_pane` takes its step.
-    fn step(&mut self, step: Step) {
-        if self.dirty() {
-            self.peek = self.trail.peek(step).and_then(|target| {
-                let notes = &self.loaded.as_ref()?.notes;
-                notes[target.find(notes)?].entry.as_ref().map(|e| e.id)
-            });
-        } else {
-            self.go(step);
-        }
-    }
-
     /// A toolbar extra.
     pub fn reader_act(&mut self, act: ReaderAct, campaigns: &Campaigns) {
         let Some(note) = self.open_note() else {
@@ -2165,13 +2317,24 @@ impl Library {
                     }
                 }
             }
+            ReaderAct::OpenWorld | ReaderAct::OpenEncounter => {
+                if let Some(entry) = &note.entry {
+                    self.open_elsewhere = Some(match act {
+                        ReaderAct::OpenWorld => OpenElsewhere::World(entry.id),
+                        _ => OpenElsewhere::Encounter(entry.id),
+                    });
+                }
+            }
+            ReaderAct::Delete => self.delete_entry(),
+            ReaderAct::Compare => self.peek = note.entry.as_ref().map(|entry| entry.id),
             ReaderAct::Choose => {
                 if let Owner::Package(module) = &note.owner {
                     if note.entry.as_ref().is_some_and(|e| e.kind == "package") {
                         let module = module.clone();
                         self.choose_all(&module, campaigns);
                     } else if let Some(entry) = &note.entry {
-                        self.use_entry = Some((module.id, entry.id));
+                        let (module, entry) = (module.clone(), entry.clone());
+                        self.choose_entry(&module, &entry, campaigns);
                     }
                 }
             }
@@ -2309,7 +2472,7 @@ impl Library {
         } else {
             self.open_entry(index);
             // Followed from the text, so the list may not show it yet.
-            self.reveal_row = true;
+            self.list_move = Some(ListMove::Reveal);
             true
         }
     }
@@ -2358,7 +2521,8 @@ pub(super) struct ReaderPrep {
     pub failed: Option<String>,
     pub draft_state: design::DraftState<'static>,
     pub can_copy: bool,
-    pub can_make: bool,
+    /// `Make NPC note` shows (a creature), and why it waits (not the campaign's own).
+    pub can_make: Option<Option<&'static str>>,
     /// The campaign choice on the toolbar (`Choose all`, `Choose for this campaign`).
     pub choose: Option<&'static str>,
 }
@@ -2592,8 +2756,17 @@ impl Library {
             .entry
             .as_ref()
             .is_some_and(|e| !["package", "campaign", "reference"].contains(&e.kind.as_str()));
-        let can_make = matches!(note.owner, Owner::Campaign(_))
-            && note.entry.as_ref().is_some_and(|e| e.kind == "creature");
+        // Every creature shows `Make NPC note`; one that is not the campaign's own says why it
+        // waits and what step makes it possible.
+        let can_make = note
+            .entry
+            .as_ref()
+            .is_some_and(|e| e.kind == "creature")
+            .then(|| match note.owner {
+                Owner::Campaign(_) => None,
+                _ if campaigns.active_campaign().is_none() => Some(MAKE_NEEDS_CAMPAIGN),
+                _ => Some(MAKE_NEEDS_COPY),
+            });
         // Round 25 FF3: the campaign choice is a toolbar action, so it never sends the file line's
         // path to a second row: the title keeps one place for chosen and not-chosen entries.
         let choose = match &note.owner {
@@ -2739,13 +2912,9 @@ impl Library {
             return None;
         }
         let (place, _) = self.new_place_now(&places);
-        let word = |kind: &str| {
-            let word = kind.replace('_', " ");
-            format!("{}{}", word[..1].to_uppercase(), &word[1..])
-        };
-        let kinds = ["creature", "spell", "item", "effect", "rule", "rule_group"]
-            .into_iter()
-            .map(|kind| (kind.to_owned(), word(kind)))
+        let kinds = presentation::NEW_KINDS
+            .iter()
+            .map(|(kind, word, _)| ((*kind).to_owned(), (*word).to_owned()))
             .collect();
         let blocked = if self.dirty() {
             Some("Save or discard this entry first.")
@@ -2849,7 +3018,6 @@ impl Library {
         let text = note_text(name, &self.new_kind, None);
         let owner = places[place].clone();
         let root = owner.root().expect("a writable owner").to_path_buf();
-        let left = self.here();
         #[allow(
             clippy::disallowed_methods,
             reason = "a Library note, not a world note"
@@ -2858,6 +3026,22 @@ impl Library {
         match result {
             Ok(entry) => {
                 let used = self.choose_new_entry(&owner, entry.id, campaigns);
+                // What Create entry made, for its Undo: the note, then the choice.
+                if let Ok(file) = note_path(&root, &path) {
+                    let made = crate::content_workspace::Made::notes(vec![(file, text.clone())]);
+                    self.kept.set_made((
+                        match used.as_ref().ok().cloned().flatten() {
+                            Some(choice) => made.with_choice(choice),
+                            None => made,
+                        },
+                        crate::sentence!("{} created.", entry.name),
+                        crate::design::outcome::UndoStep::of(
+                            crate::design::outcome::Verb::Add,
+                            entry.name.clone(),
+                        ),
+                        campaigns.active_id(),
+                    ));
+                }
                 let l = self.loaded.as_mut().unwrap();
                 if !self.new_not_used
                     && used.is_ok()
@@ -2878,15 +3062,13 @@ impl Library {
                 let opened = at.note();
                 self.matches = None;
                 self.open_note = opened.map(|i| OpenNote::new(l.note_at(i)));
-                if opened.is_some() {
-                    self.trail.leave(left);
-                }
-                self.reveal_row = true;
+                self.list_move = Some(ListMove::Reveal);
                 self.search.clear();
                 self.section = Section::All;
                 self.source = true;
                 let _ = self.draft.replace(text);
                 self.focus_hp = self.new_kind == "creature";
+                self.focus_body = !self.focus_hp;
                 self.new_name.clear();
                 self.new_error = None;
                 self.new_folder.clear();
@@ -3133,8 +3315,9 @@ impl Library {
         }
         let namespace = Self::namespace(&self.name);
         let root = self.package_parent(campaigns).join(&namespace);
-        let created = fs::create_dir_all(root.parent().unwrap_or(Path::new("")))
-            .map_err(|e| e.to_string())
+        let parent = root.parent().unwrap_or(Path::new(""));
+        let created = fs::create_dir_all(parent)
+            .map_err(splat_content::file_fault::on_make_folder(parent))
             .and_then(|()| create_module(&root, &self.name, &namespace))
             .and_then(|module| {
                 campaigns.register_module(module.clone())?;
@@ -3240,12 +3423,14 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
         package: crate::content_workspace::EntryRef::id(module.id),
         selection: crate::content_workspace::Selection::Selected { entries: entry_ids },
     };
-    let users = selection.campaign_users(&catalogue);
+    let users = selection
+        .campaign_users(&catalogue, catalogue.campaign_files.as_deref(), None)
+        .notes;
     if users.is_empty() {
         return None;
     }
     let mut names = Vec::new();
-    for (id, _) in &users {
+    for id in users.iter().filter_map(|(id, _)| id.as_ref()) {
         if let Some(user) = catalogue.entries.get(id) {
             for reference in content::required_references(&user.entry).unwrap_or_default() {
                 if let Ok(id) = catalogue.resolve(&reference)
@@ -3260,10 +3445,16 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
     names.sort();
     names.dedup();
     let users: Vec<_> = users.into_iter().map(|(_, name)| name).collect();
+    // A link names no field: then the entries are the package's.
+    let used = if names.is_empty() {
+        "its entries".to_owned()
+    } else {
+        name_list(&names)
+    };
     Some(format!(
         "{} uses {}, in {}.",
         campaign.name,
-        name_list(&names),
+        used,
         name_list(&users)
     ))
 }

@@ -35,6 +35,7 @@ use gpui::{
 };
 use theme::{Type, colors};
 
+pub(crate) use keys::side_listener;
 pub(crate) use strip::render_strip;
 
 impl State {
@@ -72,10 +73,17 @@ pub struct State {
     roster_whole: std::rc::Rc<std::cell::Cell<f32>>,
     /// Lookup or Notes was open beside the run last frame.
     side_open: bool,
+    /// Begin combat's keyboard place: Enter after the last initiative total goes there.
+    begin_focus: Option<gpui::FocusHandle>,
+    /// The Conditions tab's first toggle: `C` puts the keyboard there.
+    conditions_focus: Option<gpui::FocusHandle>,
 }
 
 /// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
+pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
+    root.pages.run.begin_focus = Some(cx.focus_handle());
+    root.pages.run.conditions_focus = Some(cx.focus_handle());
+}
 
 /// Once per frame, before anything draws: the requests the last frame's acts left, the save,
 /// and the keyboard for the page when nothing else has it.
@@ -88,6 +96,35 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_portraits();
         run.autosave();
+        // A question opens its row's menu once; when that menu closes (Escape, a press outside,
+        // another menu) the question is cancelled.
+        let asked = run
+            .asking
+            .as_ref()
+            .map(|asking| asking.row)
+            .and_then(|row| {
+                let key = run.state.participants.get(row)?.key.clone();
+                Some((row, roster::row_menu_id(&key)))
+            });
+        if let Some((row, id)) = asked {
+            if run.take_ask_menu() {
+                kit::menu::open_popup(id, window, cx);
+            } else if !kit::menu::is_open(&id, cx) {
+                run.row_choice(row, crate::encounter_run::rolling::RowChoice::Cancel);
+            }
+        }
+        // A key asked for the keyboard on Begin combat or on the Conditions tab.
+        let begin = std::mem::take(&mut run.focus_begin);
+        let conditions = std::mem::take(&mut run.focus_conditions);
+        let pages = &root.pages.run;
+        if let Some(handle) = begin.then_some(pages.begin_focus.as_ref()).flatten() {
+            window.focus(handle, cx);
+        } else if let Some(handle) = conditions
+            .then_some(pages.conditions_focus.as_ref())
+            .flatten()
+        {
+            window.focus(handle, cx);
+        }
     }
     // When Lookup or Notes closes, the keyboard comes back to the page area, so the run's
     // letters work again (the closed panel's field no longer holds it); a hidden editor keeps
@@ -103,11 +140,13 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 /// The run's keys, on the shell's page area (`pages::keys`): they hear a key while the page area
 /// or any control of the run holds the keyboard.
 pub(crate) fn page_keys(
+    root: &SplatRoot,
     area: gpui::Stateful<gpui::Div>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
-    area.key_context("RunPage")
-        .on_key_down(cx.listener(keys::key_down))
+    page_scope()
+        .surface_claimed(area, "RunPage", claims_undo_key(root))
+        .on_key_down(keys::listener(cx, keys::key_down))
 }
 
 /// The page.
@@ -147,6 +186,7 @@ pub(crate) fn render(
         run.focus_outcome = false;
         run.focus_field = None;
         run.focus_other_effect = false;
+        run.focus_heal = false;
         run.ad_hoc.focus_hp = false;
         for field in run.effect_fields.values_mut() {
             field.focus = false;
@@ -314,23 +354,44 @@ fn save_status(run: &Run) -> impl IntoElement {
     element
 }
 
-/// An Undo action with the run's rules: its key while the keys work, blocked with the reason
-/// when there is nothing to undo (`undo_action`).
-fn undo_button(run: &Run, id: &'static str, words: String, density: theme::Density) -> kit::Button {
-    undo_button_keyed(run, id, words, density, true)
+/// The Undo scope of the Run page (`kit::undo_key`): the page area is its surface
+/// (`page_keys`), and the run's Undo controls on the page are in it.
+fn page_scope() -> kit::UndoScope {
+    kit::UndoScope::new("run-page")
+}
+
+/// The run claims Ctrl+Z on its page while it runs: its key handler (`keys::take`) presses the
+/// run's one Undo, and no other Undo control there takes the key (`kit::undo_key`).
+fn claims_undo_key(root: &SplatRoot) -> bool {
+    root.app
+        .encounters
+        .run()
+        .is_some_and(|run| matches!(run.state.phase, Phase::Running))
+}
+
+/// The run's Undo (`kit::Undo`, in `scope`) with the run's rules: its key while the keys work,
+/// blocked with the reason when there is nothing to undo (`undo_action`). `press` runs on a
+/// click, and on Ctrl+Z where the run does not claim the key.
+fn undo_button(
+    run: &Run,
+    scope: &kit::UndoScope,
+    (id, words): (&'static str, String),
+    density: theme::Density,
+    press: OnPlain,
+) -> kit::Undo {
+    undo_button_keyed(run, scope, (id, words), (density, true), press)
 }
 
 /// `undo_button`, whose key letter may give up its room (`key` false) before its words shorten.
 fn undo_button_keyed(
     run: &Run,
-    id: &'static str,
-    words: String,
-    density: theme::Density,
-    key: bool,
-) -> kit::Button {
+    scope: &kit::UndoScope,
+    (id, words): (&'static str, String),
+    (density, key): (theme::Density, bool),
+    press: OnPlain,
+) -> kit::Undo {
     let label = run.undo_label();
     let button = kit::Button::secondary(id, words)
-        .icon(crate::gui::icons::UNDO)
         .density(density)
         .name(label.clone())
         .hint(label);
@@ -339,11 +400,21 @@ fn undo_button_keyed(
     } else {
         button
     };
-    button.blocked(
+    kit::Undo::new(scope, None, button, press).blocked(
         run.history
             .is_empty()
             .then(|| run.empty_undo_reason().to_owned()),
     )
+}
+
+/// A handler with no event that acts on the run, as `on_run` does for a click.
+fn on_run_plain(cx: &mut Context<SplatRoot>, act: impl Fn(&mut Run) + 'static) -> OnPlain {
+    plain(cx, move |root, _, cx| {
+        if let Some(run) = root.app.encounters.run_mut() {
+            act(run);
+        }
+        cx.notify();
+    })
 }
 
 /// A handler with no event (a field's Enter, a dialog's Escape) that acts on the root.

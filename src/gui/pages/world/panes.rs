@@ -75,7 +75,7 @@ fn pane(
     footer: Vec<AnyElement>,
     body: impl IntoElement,
 ) -> AnyElement {
-    let mut pane = kit::Pane::new(id).flush();
+    let mut pane = kit::Pane::new(id).flush().scope(&super::detail_scope());
     for line in footer {
         pane = pane.footer(line);
     }
@@ -174,18 +174,27 @@ fn new_form(
         .on_click(act(cx, |root, campaign, _, _, _| {
             root.app.world_page.create(campaign);
         }));
-    let enter = on_key(cx, |root, campaign, _, _, _| {
-        root.app.world_page.create(campaign)
-    });
+    // Each field of the form: Enter creates, Escape cancels.
+    let enter = |cx: &mut Context<SplatRoot>| {
+        on_key(cx, |root, campaign, _, _, _| {
+            root.app.world_page.create(campaign)
+        })
+    };
+    let escape = |cx: &mut Context<SplatRoot>| {
+        on_key(cx, |root, _, _, _, _| root.app.world_page.cancel_new())
+    };
+    let focus_name = root.app.world_page.take_focus_new_name();
     let name_field = kit::TextField::new(
         gpui::ElementId::Name(format!("world-new-name-{kind}").into()),
         name.clone(),
     )
     .name("Name")
+    .focus(focus_name)
     .on_change(on_words(cx, |root, words| {
         root.app.world_page.set_new_name(words)
     }))
-    .on_enter(enter);
+    .on_enter(enter(cx))
+    .on_escape(escape(cx));
     // A field and its form's Create are one row, one control high: the button stands beside the
     // field itself, not beside its caption and help.
     let field_line = |caption: &'static str,
@@ -215,7 +224,9 @@ fn new_form(
             .name("Type (optional)")
             .on_change(on_words(cx, |root, words| {
                 root.app.world_page.set_note_type(words)
-            }));
+            }))
+            .on_enter(enter(cx))
+            .on_escape(escape(cx));
         form = form.child(field_line(
             "Type (optional)",
             Some("Leave empty for a plain note. For example: faction or quest.".into()),
@@ -229,7 +240,7 @@ fn new_form(
         (Some(reason), _) => Some(reason.to_owned()),
         (None, "npc") => Some(format!(
             "Will create {}",
-            crate::world::new_entry_path(Some(index), &name, "npc")
+            crate::world::new_entry_path(Some(index), &name, &crate::world::WorldType::NPC)
         )),
         _ => None,
     };
@@ -287,10 +298,17 @@ fn card_view(
             },
             true,
         ))
-        .child(kit::text(
-            theme::Type::Strong,
-            c.text,
-            card.npc.name.clone(),
+        .child(kit::field(
+            "Name",
+            None,
+            None,
+            div().max_w(theme::FORM_WIDTH).child(
+                kit::TextField::new("world-npc-name", card.npc.name.clone())
+                    .name("NPC name")
+                    .on_change(on_words(cx, |root, words| {
+                        root.app.world_page.set_generated_name(words)
+                    })),
+            ),
         ));
     for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
         .iter()
@@ -713,6 +731,7 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
     };
     let footer = kit::messages::lines(
         "world-repair-footer",
+        &super::detail_scope(),
         lines,
         cx.listener(
             |root: &mut SplatRoot,

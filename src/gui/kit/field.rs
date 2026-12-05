@@ -191,7 +191,11 @@ pub struct TextField {
     search: bool,
     tight: bool,
     trailing: Option<gpui::AnyElement>,
+    list_keys: Option<ListKeys>,
 }
+
+/// The keys of a list under a search field (`TextField::list_keys`).
+type ListKeys = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
 impl TextField {
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
@@ -213,7 +217,19 @@ impl TextField {
             search: false,
             tight: false,
             trailing: None,
+            list_keys: None,
         }
+    }
+
+    /// The keys of the list this field searches (`kit::Keys`, `kit::Picker`), heard before the
+    /// field's own. While an input method composes, every key is the field's: Enter commits
+    /// the words and picks nothing. The handler stops only the keys it takes.
+    pub fn list_keys(
+        mut self,
+        handler: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.list_keys = Some(Rc::new(handler));
+        self
     }
 
     /// A search field: the magnifier in muted at its left, then the words.
@@ -361,6 +377,10 @@ impl RenderOnce for TextField {
             None => {}
         }
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        #[cfg(test)]
+        if focused {
+            FOCUSED_INPUT.with(|kept| *kept.borrow_mut() = Some(input.clone()));
+        }
         if focused && let Some(on_focused) = &self.on_focused {
             on_focused(window, cx);
         }
@@ -406,6 +426,13 @@ impl RenderOnce for TextField {
             None => frame.child(element),
         };
         frame = frame.child(caret_mark(input_caret(input.clone())));
+        // A search field is where Ctrl+F puts the keyboard in its part of the window
+        // (`find::fallback`).
+        if self.search {
+            frame = frame.child(super::find::register(super::find::Target::Search(
+                input.clone(),
+            )));
+        }
         // For tests: the words' own room, inside the frame's edge and padding, under
         // `<name> words` (a narrow field's placeholder must fit it whole).
         #[cfg(test)]
@@ -424,6 +451,18 @@ impl RenderOnce for TextField {
             frame = frame.on_key_down(move |event, window, cx| {
                 if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
                     enter(window, cx);
+                }
+            });
+        }
+        if let Some(keys) = self.list_keys.clone() {
+            let input = input.clone();
+            frame = frame.capture_key_down(move |event, window, cx| {
+                use gpui::EntityInputHandler as _;
+                let composing = input
+                    .update(cx, |input, cx| input.marked_text_range(window, cx))
+                    .is_some();
+                if !composing {
+                    keys(event, window, cx);
                 }
             });
         }
@@ -1114,6 +1153,26 @@ pub(super) fn caret_mark(caret: CaretAt) -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The one-line field that last drew with the keyboard (tests: an input method's text).
+    static FOCUSED_INPUT: std::cell::RefCell<Option<Entity<InputState>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Start or go on with an input method's composition in the one-line field that has the
+/// keyboard: `text` is marked, not yet committed (tests).
+#[cfg(test)]
+pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut App) {
+    use gpui::EntityInputHandler as _;
+    let input = FOCUSED_INPUT
+        .with(|kept| kept.borrow().clone())
+        .expect("a field with the keyboard");
+    input.update(cx, |input, cx| {
+        input.replace_and_mark_text_in_range(None, text, None, window, cx);
+    });
 }
 
 /// The key context of every field the kit draws (`frame`), which tells a page's keys that the

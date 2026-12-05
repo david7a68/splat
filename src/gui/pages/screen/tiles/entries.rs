@@ -5,7 +5,7 @@ use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
 use crate::screen::resolved::Resolved;
-use crate::screen::{Found, Kind, Pin, TabKey, Tabs, TileKey};
+use crate::screen::{Found, Kind, OnTab, Pending, Pin, Reason, TabKey, Tabs, TileKey};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
     SharedString, Styled, Window, div,
@@ -16,7 +16,12 @@ use std::sync::Arc;
 /// The most results the `+` search lists.
 const RESULTS: usize = 8;
 /// The search field's hint.
-const SEARCH_HINT: &str = "Search entries to pin…";
+const SEARCH_HINT: &str = "Search entries to pin";
+
+enum Purpose {
+    Pin,
+    Replace(Box<Pending<TabKey, ()>>),
+}
 
 #[derive(Default)]
 pub(in crate::gui::pages::screen) struct Picker(Option<(Tabs, Search)>);
@@ -29,6 +34,8 @@ impl Picker {
 
 /// The `+` search: its own words, the chosen result by its entry, and the results for the words.
 struct Search {
+    purpose: Purpose,
+    refused: Option<Reason>,
     words: String,
     /// The chosen result's entry: the first result while it is none or not among them.
     chosen: Option<uuid::Uuid>,
@@ -51,8 +58,10 @@ thread_local! {
 }
 
 impl Search {
-    fn new() -> Self {
+    fn new(purpose: Purpose) -> Self {
         Self {
+            purpose,
+            refused: None,
             words: String::new(),
             chosen: None,
             found: None,
@@ -166,10 +175,10 @@ pub(super) fn view(
                 .gap(S)
                 .child(tile::missing_words(words))
                 .child(
-                    kit::Button::quiet(id(key.tile_key(), "close-missing"), "Close tab")
+                    kit::Button::quiet(id(key.tile_key(), "replace-missing"), "Replace entry")
                         .line_start()
-                        .on_click(tile::on(root, &room.key, cx, move |root, _, window, cx| {
-                            super::super::tabs::close(root, &key, window, cx);
+                        .on_click(tile::on(root, &room.key, cx, move |root, _, _, cx| {
+                            open_replacement(root, &key, cx);
                             cx.notify();
                         })),
                 )
@@ -209,9 +218,25 @@ pub(in crate::gui::pages::screen) fn open_search(
     let tabs = data.tabs().clone();
     let picker = &mut root.pages.screen.tile(tile, cx).tabs.search;
     match picker.0.as_mut() {
-        Some((stamp, search)) if stamp == &tabs => search.focus = true,
-        _ => picker.0 = Some((tabs, Search::new())),
+        Some((stamp, search)) if stamp == &tabs && matches!(search.purpose, Purpose::Pin) => {
+            search.focus = true
+        }
+        _ => picker.0 = Some((tabs, Search::new(Purpose::Pin))),
     }
+}
+
+fn open_replacement(root: &mut SplatRoot, key: &TabKey, cx: &mut Context<SplatRoot>) {
+    let Some(pending) = root.app.screen.pending(key.clone(), |tab| {
+        matches!(tab.kind(), Kind::Entry(_)).then_some(())
+    }) else {
+        return;
+    };
+    let Some(tile) = root.app.screen.tile(key.tile_key()) else {
+        return;
+    };
+    let tabs = tile.tabs().clone();
+    root.pages.screen.tile(key.tile_key(), cx).tabs.search.0 =
+        Some((tabs, Search::new(Purpose::Replace(Box::new(pending)))));
 }
 
 pub(in crate::gui::pages::screen) fn picker(
@@ -244,34 +269,26 @@ pub(in crate::gui::pages::screen) fn search_button(
         .into_any_element()
 }
 
-pub(in crate::gui::pages::screen) fn pin_first(
-    key: &TileKey,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let tile = key.clone();
-    kit::Button::secondary(id(key, "pin-first"), "Pin an entry")
-        .on_click(tile::on_tile(key, cx, move |root, _, _, cx| {
-            open_search(root, &tile, cx);
-            cx.notify();
-        }))
-        .into_any_element()
-}
-
 /// The `+` search's field, in the tabs' place.
 fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>) -> AnyElement {
     let search = search_of(root, tile, cx).expect("open");
     let focus = std::mem::take(&mut search.focus);
     let words = search.words.clone();
+    let label = match search.purpose {
+        Purpose::Pin => SEARCH_HINT,
+        Purpose::Replace(_) => "Search for a replacement entry",
+    };
     let (change, enter, escape, keys) = (tile.clone(), tile.clone(), tile.clone(), tile.clone());
     let field = kit::TextField::new(id(tile, "search"), words)
         .search()
-        .placeholder(SEARCH_HINT)
-        .name("Search entries to pin")
+        .placeholder(format!("{label}…"))
+        .name(label)
         .focus_selected(focus)
         .on_change(tile::on_tile(tile, cx, move |root, words: &str, _, cx| {
             if let Some(search) = search_of(root, &change, cx) {
                 search.words = words.to_owned();
                 search.chosen = None;
+                search.refused = None;
             }
             cx.notify();
         }))
@@ -336,6 +353,7 @@ fn results(
     let search = search_of(root, tile, cx).expect("open");
     let chosen = search.chosen_row(index);
     let empty = search.words.trim().is_empty();
+    let refused = search.refused.clone();
     let rows = search.rows(index).to_vec();
     if empty {
         return div().into_any_element();
@@ -351,7 +369,12 @@ fn results(
         .border_color(c.rule)
         .rounded(crate::gui::theme::RADIUS_LAYER)
         .shadow_lg()
-        .occlude();
+        .occlude()
+        .children(
+            refused
+                .as_ref()
+                .map(|why| super::super::settings::refusal(why, "tab")),
+        );
     if rows.is_empty() {
         return layer
             .child(kit::text(
@@ -487,9 +510,31 @@ fn pin_entry(
     let Some(index) = root.app.lookup.index() else {
         return;
     };
-    close_search(root, tile, window, cx);
     let resolved = crate::screen::resolve(&index, &splat_content::content::Reference::Id(entry));
-    pin(root, tile, &index, resolved, window, cx);
+    let state = root.pages.screen.tile(tile, cx);
+    let (_, search) = state.tabs.search.0.as_mut().expect("the open search");
+    match &mut search.purpose {
+        Purpose::Pin => {
+            close_search(root, tile, window, cx);
+            pin(root, tile, &index, resolved, window, cx);
+        }
+        Purpose::Replace(pending) => {
+            let (Resolved::One(one), Some(data)) = (resolved, root.app.screen.tile(tile)) else {
+                return;
+            };
+            if data.tabs().entry(&index, one).is_some() {
+                return;
+            }
+            match root
+                .app
+                .screen
+                .commit_pending(pending, OnTab::ReplaceEntry(Pin::of(&index, one)))
+            {
+                Ok(_) => close_search(root, tile, window, cx),
+                Err(reason) => search.refused = Some(reason),
+            }
+        }
+    }
 }
 
 /// Escape while `tile` holds the keyboard with its `+` search open: the search closes, before
@@ -514,7 +559,7 @@ pub(in crate::gui::pages::screen) fn take_escape(
 }
 
 /// The search closes (Enter, a result, Escape) and the tile takes the keyboard back, so its
-/// keys (Alt+N, Ctrl+Tab, Ctrl+W) work on.
+/// keys (Alt+N, Ctrl+Tab) work on.
 fn close_search(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mut gpui::App) {
     let state = root.pages.screen.tile(tile, cx);
     state.tabs.search.close();
@@ -678,6 +723,7 @@ fn reader(
                 on_named: Some(bold),
                 // A tile does not navigate by heading: no jump lands in it.
                 landing: None,
+                find: None,
                 at_top: true,
             },
         )

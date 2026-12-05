@@ -291,6 +291,10 @@ pub(crate) fn add_form(
         .on_change(cx.listener(|root, words: &str, _, cx| {
             root.app.campaigns.set_form_path(words);
             cx.notify();
+        }))
+        .on_enter(super::act(cx, |root, _, cx| {
+            commit(root);
+            cx.notify();
         }));
     let create = if primary {
         Button::primary("campaign-add", "Add campaign")
@@ -321,11 +325,16 @@ pub(crate) fn add_form(
         );
     }
     if let Some(preview) = preview {
-        kept = kept.child(kit::text(
-            Type::Small,
-            c.muted,
-            format!("Will create {preview}"),
-        ));
+        // The whole folder, cut at its start when it does not fit; whole on hover.
+        let words = format!("Will create {preview}");
+        kept = kept.child(
+            div()
+                .id("campaign-add-preview")
+                .flex_1()
+                .min_w_0()
+                .child(kit::text::path_line(Type::Small, c.muted, words.clone()))
+                .with_tooltip(words),
+        );
     }
     if let Some(reason) = locked.or(reason) {
         kept = kept.child(kit::text(Type::Small, c.muted, reason));
@@ -366,6 +375,51 @@ fn list_lock(root: &SplatRoot) -> Option<&'static str> {
     root.app.campaigns.list_lock(root.app.blocked_switch())
 }
 
+/// Which form on screen Ctrl+S saves, among the campaign forms: the one place that decides,
+/// for the key and for the `Ctrl+S` shown on a Save button.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CampaignSave {
+    /// The open details form's Save details.
+    Details,
+    /// Link and folder's Save folder.
+    SessionFolder,
+    /// No campaign form on screen.
+    Nothing,
+}
+
+/// The owner of Ctrl+S now. On Settings, the details form while it is open on the Account tab
+/// (on another tab it is not on screen). On Link and folder, the details form while it holds
+/// changes, else the session folder: an open, unchanged details form does not take the key
+/// from the folder the DM edits. The add form takes Enter instead.
+pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
+    let editing = root.app.campaigns.editing().is_some();
+    match root.app.page {
+        crate::Page::Settings
+            if root.app.settings_tab == crate::SettingsTab::Account && editing =>
+        {
+            CampaignSave::Details
+        }
+        crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
+            if editing && !root.app.campaigns.form_unchanged() {
+                CampaignSave::Details
+            } else {
+                CampaignSave::SessionFolder
+            }
+        }
+        _ => CampaignSave::Nothing,
+    }
+}
+
+/// Ctrl+S for the details form, while it owns the key (`campaign_save`): its Save details,
+/// exactly when its button can. `false`: it does not own the key.
+pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
+    if campaign_save(root) != CampaignSave::Details {
+        return false;
+    }
+    commit(root);
+    true
+}
+
 /// Add campaign or Save details: a new campaign's form closes.
 fn commit(root: &mut SplatRoot) {
     if root.app.campaigns.form_reason_words().is_some() || list_lock(root).is_some() {
@@ -385,7 +439,6 @@ pub(crate) fn details_form(
     locked: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let focus = root.app.campaigns.take_focus_name();
     let campaigns = &root.app.campaigns;
     let editing = campaigns.editing().unwrap_or_default();
@@ -407,36 +460,37 @@ pub(crate) fn details_form(
             root.app.campaigns.details_edited();
             cx.notify();
         }));
-    let state = if unchanged {
-        Status::new(icons::OK, "No changes", c.muted)
-    } else {
-        Status::new(icons::DRAFT, "Unsaved", c.document.unsaved)
-    };
-    let undo = if unchanged {
-        Button::quiet("campaign-details-cancel", "Cancel")
-            .line_start()
-            .on_click(cx.listener(|root, _, _, cx| {
-                root.app.campaigns.cancel_form();
-                cx.notify();
-            }))
-    } else {
-        Button::quiet("campaign-details-discard", "Discard").on_click(cx.listener(
-            |root, _, _, cx| {
-                root.app.campaigns.discard_details();
-                cx.notify();
-            },
-        ))
-    };
-    let save = if primary {
-        Button::primary("campaign-details-save", "Save details")
-    } else {
-        Button::secondary("campaign-details-save", "Save details")
+    let mut state = crate::design::DraftState::new(
+        crate::design::save_row::DraftOrigin::Saved,
+        if unchanged {
+            crate::design::save_row::Changed::No
+        } else {
+            crate::design::save_row::Changed::Yes
+        },
+        if primary {
+            crate::design::save_row::Primary::Draft
+        } else {
+            crate::design::save_row::Primary::Elsewhere
+        },
+    )
+    .cancels(None);
+    if let Some(why) = locked.or(reason) {
+        state = state.waits(why);
     }
-    .blocked(locked.or(reason))
-    .on_click(cx.listener(|root, _, _, cx| {
-        commit(root);
-        cx.notify();
-    }));
+    let save = kit::SaveRow::new(crate::SettingsForm::CampaignDetails, "Save details", &state)
+        .key(campaign_save(root) == CampaignSave::Details)
+        .on_save(cx.listener(|root, _, _, cx| {
+            commit(root);
+            cx.notify();
+        }))
+        .on_discard(cx.listener(|root, _, _, cx| {
+            root.app.campaigns.discard_details();
+            cx.notify();
+        }))
+        .on_cancel(cx.listener(|root, _, _, cx| {
+            root.app.campaigns.cancel_form();
+            cx.notify();
+        }));
     div()
         .flex()
         .flex_col()
@@ -468,23 +522,7 @@ pub(crate) fn details_form(
             .pb(XS),
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(S)
-                .py(XS)
-                .child(kit::status(&state))
-                .child(undo)
-                .child(div().flex_1())
-                .children(
-                    locked
-                        .or(reason.filter(|_| !unchanged))
-                        .map(|words| kit::text(Type::Small, c.muted, words)),
-                )
-                .child(save),
-        )
+        .child(save)
         .into_any_element()
 }
 
@@ -627,6 +665,13 @@ fn import(
         .iter()
         .map(|(_, name)| f32::from(kit::text::width(window, Type::Strong, name)))
         .fold(0.0, f32::max);
+    // The open campaign with no link yet: a remote campaign is offered to it as a link first,
+    // and Add… (a second, new campaign) comes after.
+    let unlinked = root
+        .app
+        .campaigns
+        .active_campaign()
+        .filter(|campaign| campaign.dndbeyond_campaign_id.is_none());
     for (at, (remote_id, name)) in remotes.into_iter().enumerate() {
         let added = root.app.campaigns.is_added(&remote_id);
         let importing = root.app.campaigns.importing(&remote_id);
@@ -648,6 +693,31 @@ fn import(
         if added {
             row = row.child(kit::status(&Status::new(icons::OK, "Added", c.muted)));
         } else if !importing {
+            if let Some(local) = &unlinked {
+                let remote = remote_id.clone();
+                row = row.child(
+                    Button::secondary(("ddb-link", at), format!("Link to {}", local.name))
+                        .name(format!("Link {name} to {}", local.name))
+                        .blocked(unwritable)
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            // The campaign open at the press, while it still has no link.
+                            let unlinked_now = root
+                                .app
+                                .campaigns
+                                .active_campaign()
+                                .is_some_and(|open| open.dndbeyond_campaign_id.is_none());
+                            if list_lock(root).is_none() && unlinked_now {
+                                let SplatRoot { app, .. } = root;
+                                app.dndbeyond
+                                    .choose_link(&mut app.campaigns, Some(remote.clone()));
+                                // The link's result, with its Undo, is Link and folder's.
+                                app.set_campaign_tab(crate::CampaignTab::Link);
+                                root.show_page(crate::Page::Campaign, cx);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
             let (remote, remote_name) = (remote_id.clone(), name.clone());
             row = row.child(
                 Button::secondary(("ddb-add", at), "Add…")
@@ -696,28 +766,43 @@ pub(crate) fn link_dropdown(
         .collect();
     // A campaign already linked elsewhere is a blocked choice with its reason on its row, as
     // `Dropdown::blocked` draws it.
-    let mut dropdown = Dropdown::new(
+    let keys = ids
+        .iter()
+        .map(|(id, _)| format!("{id:?}"))
+        .collect::<Vec<_>>();
+    let mut dropdown = Dropdown::keyed(
         id("ddb_link", campaign.id),
         "D&D Beyond campaign link",
-        names,
+        keys.into_iter().zip(names),
         chosen,
     );
     for (at, lock) in locks {
         dropdown = dropdown.blocked_choice(at, lock);
     }
+    let dropdown = dropdown
+        .width(FORM_WIDTH)
+        .blocked(blocked)
+        .on_select(cx.listener(move |root, index: &usize, _, cx| {
+            if let Some((id, locked)) = ids.get(*index)
+                && !locked
+            {
+                let SplatRoot { app, .. } = root;
+                app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
+                cx.notify();
+            }
+        }));
+    // A link is an act on the campaign with its own Undo, not a form: it does not wait for a
+    // Save, and says so beside it.
     Some(
-        dropdown
-            .width(FORM_WIDTH)
-            .blocked(blocked)
-            .on_select(cx.listener(move |root, index: &usize, _, cx| {
-                if let Some((id, locked)) = ids.get(*index)
-                    && !locked
-                {
-                    let SplatRoot { app, .. } = root;
-                    app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
-                    cx.notify();
-                }
-            }))
+        div()
+            .flex()
+            .flex_col()
+            .gap(XS)
+            .child(dropdown)
+            .child(kit::help(format!(
+                "{} Each change has Undo.",
+                kit::APPLIES_AT_ONCE
+            )))
             .into_any_element(),
     )
 }

@@ -120,17 +120,7 @@ fn marker(raw: &str) -> Result<Option<Marker>, String> {
     {
         return Err("Invalid Markdown data path".into());
     }
-    if [
-        "splat_schema",
-        "splat_id",
-        "splat_key",
-        "splat_kind",
-        "splat_name",
-        "splat_origin",
-        "splat_sources",
-    ]
-    .contains(&parts[0])
-    {
+    if super::IDENTITY_FIELDS.contains(&parts[0]) {
         return Err("Identity and provenance belong in frontmatter".into());
     }
     Ok(Some(Marker {

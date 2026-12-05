@@ -111,7 +111,8 @@ pub fn render(
 }
 
 /// The campaign switcher (`Campaigns::selector`): the active campaign's name, a lock while the
-/// campaign cannot change, and `Add campaign` when there is none.
+/// campaign cannot change. Its menu lists the campaigns, one line each, then after a rule
+/// `No campaign` and `Add campaign` (its last item).
 fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
@@ -123,26 +124,31 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         .map(|campaign| (campaign.id, campaign.name.clone()))
         .collect();
     let active = campaigns.active_id();
+    // The DM's campaigns first; `No campaign` and `Add campaign` last, after a rule.
     let mut options: Vec<SharedString> = Vec::new();
     let mut ids = Vec::new();
-    if !all.is_empty() {
-        options.push("No campaign".into());
-        ids.push(None);
-    }
     for (id, name) in &all {
         options.push(name.clone().into());
         ids.push(Some(*id));
+    }
+    if !all.is_empty() {
+        options.push("No campaign".into());
+        ids.push(None);
     }
     let chosen = ids
         .iter()
         .position(|id| *id == active)
         .filter(|_| active.is_some());
-    let mut dropdown = kit::Dropdown::new(
+    // Each choice is its campaign's id: two campaigns of one name stay two.
+    let keys = ids.iter().map(|id| format!("{id:?}"));
+    let mut dropdown = kit::Dropdown::keyed(
         "active-campaign",
         format!("Active campaign: {label}"),
-        options,
+        keys.zip(options),
         chosen,
     )
+    .group_at(all.len())
+    .one_line()
     .placeholder(label)
     .small()
     .blocked(lock)
@@ -156,15 +162,14 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         }
         cx.notify();
     }));
-    if all.is_empty() {
-        dropdown = dropdown.command(kit::MenuItem::new("Add campaign").on_click(cx.listener(
-            |root, _, _, cx| {
-                root.app.campaigns.focus_add();
-                root.app.settings_tab = SettingsTab::Account;
-                root.show_page(Page::Settings, cx);
-            },
-        )));
-    }
+    // The last item, with or without campaigns: it opens the add form.
+    dropdown = dropdown.command(kit::MenuItem::new("Add campaign").on_click(cx.listener(
+        |root, _, _, cx| {
+            root.app.campaigns.focus_add();
+            root.app.settings_tab = SettingsTab::Account;
+            root.show_page(Page::Settings, cx);
+        },
+    )));
     div()
         .h(px(SELECTOR_HEIGHT))
         .flex_none()
@@ -390,10 +395,11 @@ fn rail_status(
     let full = match word {
         world::page::UNSAVED_NPC => held.unwrap_or_else(|| word.to_owned()),
         "Signed out" => "Signed out of D&D Beyond".to_owned(),
-        "Sync stopped" => {
-            "Party sync stopped when D&D Beyond disconnected. Connect, then turn sync on in Party."
+        crate::settings::RAIL_NOT_CONNECTED => {
+            "Not connected to D&D Beyond. Splat works without it; connect in Settings to read a party."
                 .to_owned()
         }
+        "Sync stopped" => splat_party::party::SyncStopped::hover().to_owned(),
         _ => word.to_owned(),
     };
     let updating = account && app.party.connected() && app.party.busy();
@@ -470,10 +476,7 @@ fn rail_status(
                     app.page = Page::Sessions;
                     app.sessions.show_group_plan();
                 } else {
-                    app.page = page;
-                    if let Some(tab) = tab {
-                        app.campaign_tab = tab;
-                    }
+                    app.go_to(page, tab);
                 }
             }
             cx.notify();
@@ -481,7 +484,7 @@ fn rail_status(
         .into_any_element()
 }
 
-/// Lookup, Notes, Settings and the account line, at the rail's bottom edge.
+/// Lookup, Trackers, Notes, Settings and the account line, at the rail's bottom edge.
 fn lower_group(
     root: &mut SplatRoot,
     page: Option<Page>,
@@ -507,6 +510,20 @@ fn lower_group(
         )
         .child(
             kit::NavToggle::new(
+                "nav-trackers",
+                icons::BELL,
+                "Trackers",
+                // The word fills the rail's natural width: the key is in its hint.
+                "",
+                app.lookup.on_trackers(),
+            )
+            .hint("The house rules’ trackers, beside this page (Ctrl+T)")
+            .on_click(cx.listener(|root, _, window, cx| {
+                root.toggle_trackers(&super::ToggleTrackers, window, cx);
+            })),
+        )
+        .child(
+            kit::NavToggle::new(
                 "nav-notes",
                 icons::DRAFT,
                 "Notes",
@@ -514,10 +531,7 @@ fn lower_group(
                 app.sessions.notes_open && app.page != Page::Sessions,
             )
             .hint("This session’s notes, beside this page (Ctrl+J)")
-            .on_click(cx.listener(|root, _, _, cx| {
-                root.app.toggle_notes();
-                cx.notify();
-            })),
+            .on_click(cx.listener(|root, _, _, cx| root.notes_key(cx))),
         )
         .child(
             kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())

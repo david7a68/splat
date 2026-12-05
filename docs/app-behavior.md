@@ -9,17 +9,35 @@ This reference describes how Splat behaves across pages. The
 - The campaign switcher stays above the sidebar pages. **DM screen** comes
   first: while a session is played it shows the party and the open fight as
   tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
-  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid.
+  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** in its band lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
-  Splat reopens on the last page or the open run.
-- **Lookup** (Ctrl+K) opens beside any page. It keeps up to five results above
+  Splat reopens on the last page or the open run, with the window at the size
+  and place you left it (on a screen that is still there). The window's title
+  names the open campaign and the page. `splat --version` prints the version,
+  and Settings shows it. On a first launch it opens
+  on Encounters. With no campaign, each page that needs one says what it is
+  for and offers **Add campaign** (or **Choose a campaign**) and **Open the
+  Library**.
+- **Lookup** (Ctrl+K) opens beside any page. While it is open and the keyboard
+  is outside it, Ctrl+K gives it the keyboard with its search selected; from
+  inside it, Ctrl+K closes it. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
-  Use Alt+Left and Alt+Right, or the mouse Back and Forward buttons, in Lookup
-  and Library.
-- While a fight is open, other pages show the turn, **Next turn** and
-  **Back to run**.
-- Drag a pane divider to resize it. With its divider focused, use Left or Right
-  to resize it in 16 px steps or Home to reset it. Splat remembers your widths.
+  While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
+  and Forward buttons over it, go back and forward in Lookup.
+- Alt+Left and Alt+Right, or the mouse Back and Forward buttons, go back and
+  forward through the pages and notes you visited in this window: a World
+  note, a session, an encounter or a Library entry. Unsaved work stays.
+- While a fight is open, other pages show the turn, **Next turn**, **Undo**
+  and **Back to run**.
+- Ctrl+Z, with no text field in use, presses the newest **Undo …** of the
+  pane, panel, tile or form you are working in, and that Undo shows
+  **Ctrl+Z**. After a click on empty room, the place you clicked counts. It
+  never presses an Undo of another pane. In a text field Ctrl+Z undoes your
+  typing. An open menu or dialog takes no Undo. During a fight the Run page
+  keeps Ctrl+Z for the run's own Undo.
+- Drag a pane divider to resize it. Double-click it to reset it. With its divider
+  focused, use Left or Right to resize it in 16 px steps or Home to reset it.
+  Splat remembers your widths.
 - At narrow widths, the Session plan and note have separate tabs. The same
   **More** menu holds overflow actions on Session and Timeline. Party tabs and
   Library reader actions also move into **More** when space runs out.
@@ -32,6 +50,15 @@ This reference describes how Splat behaves across pages. The
 - The session note's Write draws the note as Read does, line for line, and
   shows the block with the caret as Markdown in its place. The keys and the
   mouse move through the whole note; Undo covers the whole note.
+- Ctrl+F finds where the keyboard is. In a note (Write or Read) or a Library or
+  Lookup entry, a find bar opens above the text: it marks every match of the
+  words the page shows (not a link's target or a hidden comment), ignoring
+  case, and says `3 of 12`. Enter and Shift+Enter go to the next and previous
+  match and bring it into view; Escape closes the bar and gives the keyboard
+  back. After a press in a note or an entry, Ctrl+F finds in it. Elsewhere,
+  Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
+  Lookup has the keyboard), its words selected. While a dialog or a menu is
+  open, Ctrl+F finds only in it, and does nothing to the page under it.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a
@@ -39,12 +66,24 @@ This reference describes how Splat behaves across pages. The
 - A bold phrase opens Lookup when it resolves to an entry. Markdown and wiki
   links keep their destinations. Tab reaches each link. Enter or Space opens it.
   Each link has its own target, at least 24 px square.
-- Creature filters are available in Library browsing, Library search and
-  encounter search. Filter by habitat, type, size, alignment, challenge, movement,
-  senses, languages, resistances, immunities or vulnerabilities. Remove a filter
-  by selecting its chip. Search also accepts terms such as `darkvision`,
-  `habitat:forest`, `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire` and
-  `lang:"deep speech"`. Habitat `Any` matches every habitat.
+- In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
+  **Delete entry** (on an entry the campaign owns) each leave a result with
+  Undo. Undo refuses, with its reason, when a file or the campaign's choices
+  changed since. In the search field, Down moves into the list; the list takes
+  Home, End, Page Up and Page Down, and Escape clears the search's words. Back
+  shows the list where you left it. A World note or an encounter of the open
+  campaign has **Open in World** or **Open in Encounters**. A creature has
+  **Compare in Lookup**: it stays in Lookup while you open another creature in
+  the Library, so you read the two side by side.
+- Filters are available in the Library's Creatures, Spells and Items, in Library
+  search and in encounter search. Filter creatures by habitat, type, size,
+  alignment, challenge, movement, senses, languages, resistances, immunities or
+  vulnerabilities; spells by level and class; items by rarity. Each kind keeps
+  its own filters; a search applies all of them. Remove a filter by selecting
+  its chip. Search also accepts terms such as `darkvision`, `habitat:forest`,
+  `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire`, `lang:"deep speech"`,
+  `level:3`, `class:ranger` and `rarity:rare`. Habitat `Any` matches every
+  habitat.
 - Stat block readers show each set value once. A creature's CR supplies missing
   XP and proficiency bonus. Mismatches get a warning unless they describe a
   lair. Built-in creatures get habitat data from `scripts/srd_inputs/habitats.yaml`.
@@ -75,6 +114,15 @@ This reference describes how Splat behaves across pages. The
   remaining parts. Replacing a processed result requires confirmation.
 - The sidebar keeps **Processed** and any warning until a later job replaces the
   result. Opening the session clears the unread notice.
+- **Delete…** asks first. It moves the recording and the files made from it to
+  the system Trash, and the result names each file that moved, stayed or was
+  gone. Splat has no Undo for it: put the files back from the Trash. When the
+  disk has no Trash, the dialog says that the delete is for good and cannot be
+  undone, and its button is **Delete for good**. A delete that the system
+  refuses stops at that file, and the result says which files moved.
+- **Process again…** moves a review or warning that the new result does not have
+  to the Trash, and its message says so (or that it is deleted for good where the
+  disk has no Trash).
 - The run notice leaves room for Undo. The short label keeps the action, amount
   and copy number. Hover for the full text. Sync conflicts appear before
   recording silence, which appears before connection notices.
@@ -102,6 +150,23 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
+- **Rename the file** in World, and **Update links** after a rename in the
+  Library, change the links and embeds that named the old name, and keep their
+  words, heading and block. A note that changed on disk since Splat read it
+  keeps its words and is named in the result. Undo puts back each note that
+  still holds what the rename wrote. A note that held other bytes at a reload
+  since leaves the Undo for good, and Undo names it.
+- **Rename the file** first saves typed words and reads the campaign's files
+  again, then follows each link as the reader does. It changes a link that
+  names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)
+  and leads to it, in a note's words and in its properties, in every kind of
+  campaign note and in the note itself, and a relative Markdown link to the
+  file (`[map](Old.md#Door)`). A bare link that also means another note stays
+  as it is; a link by an alias stays. Properties that would not read after the
+  change stay, and so does a property that names the note without a link; a
+  file that cannot be read stays. The result names each of them.
+- **Rename the note to** the file's name does not change links by the old name.
+  When other notes name the note, the result says so.
 - Before a World group change, Splat checks **Part of** on disk. If the field is
   unreadable, it shows the source line. Saving other fields keeps that group
   text intact.

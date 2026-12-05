@@ -469,7 +469,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                 7 if step % 2 == 0 && !tabs.is_empty() => {
                     let held = tabs.swap_remove(dice.roll(tabs.len() as u64) as usize);
                     let changed = !screen.still_as_held(&held);
-                    let made = checked(&mut screen, &path, held, OnTab::Close, seed);
+                    let made = checked(&mut screen, &path, held, OnTab::Remove, seed);
                     if changed {
                         assert!(made.is_err(), "seed {seed}: a changed tab is refused");
                         refused_changed += 1;
@@ -1305,25 +1305,12 @@ fn following() -> (tempfile::TempDir, DmScreen) {
     (dir, screen)
 }
 
-/// The footer lines of `footer`: each line's words, and the press of the first Undo. A tile's
-/// footer is asked as drawn; the page's as with no tile drawing its own.
-fn footer_of(
-    screen: &DmScreen,
-    footer: &Footer,
-) -> (Vec<String>, Option<crate::design::results::Ticket>) {
-    let drawn = matches!(footer, Footer::Tile { .. });
-    footer_drawn(screen, footer, drawn)
-}
-
-fn footer_drawn(
-    screen: &DmScreen,
-    footer: &Footer,
-    drawn: bool,
-) -> (Vec<String>, Option<crate::design::results::Ticket>) {
+/// The shared footer's text and first Undo ticket.
+fn footer_of(screen: &DmScreen) -> (Vec<String>, Option<crate::design::results::Ticket>) {
     use crate::design::outcome::{Messages, PaneFrame};
     let frame = PaneFrame::new();
     let mut messages = Messages::new();
-    screen.footer(&frame, &mut messages, footer, |_, _| drawn, FooterAct::Undo);
+    screen.footer(&frame, &mut messages, FooterAct::Undo);
     let lines = messages.into_plain();
     let ticket = lines
         .iter()
@@ -1409,7 +1396,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
             ),
         };
         assert_eq!(made, Ok(Committed::Written));
-        let (words, ticket) = footer_of(&screen, &Footer::Page);
+        let (words, ticket) = footer_of(&screen);
         assert_eq!(words.len(), 1, "one result line: {words:?}");
         tickets.push(ticket.expect("its Undo"));
         assert_eq!(
@@ -1418,7 +1405,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
             "what shows is what the file holds"
         );
     }
-    let (words, _) = footer_of(&screen, &Footer::Page);
+    let (words, _) = footer_of(&screen);
     assert_eq!(words, ["Added “Grid 2”."]);
     // D: a new span for the party: a column wider, up to the section tile.
     let held = disk();
@@ -1432,7 +1419,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     );
     assert_ne!(disk(), held);
     befores.push(held);
-    tickets.push(footer_of(&screen, &Footer::Page).1.unwrap());
+    tickets.push(footer_of(&screen).1.unwrap());
     // A refused act writes nothing.
     let held = disk();
     assert_eq!(
@@ -1454,7 +1441,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     );
     assert_eq!(disk(), held, "a refused act writes nothing");
     assert!(
-        footer_of(&screen, &Footer::Page).1.is_some(),
+        footer_of(&screen).1.is_some(),
         "and keeps the Undo it found"
     );
     // The older acts' Undos ended at the next write: their presses change nothing.
@@ -1469,7 +1456,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     );
     assert_eq!(disk(), befores[3], "the exact bytes from before the act");
     assert!(
-        footer_of(&screen, &Footer::Page).0.is_empty(),
+        footer_of(&screen).0.is_empty(),
         "an Undo is the end of its line"
     );
     // The first act's Undo takes the file away again.
@@ -1482,7 +1469,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
     .unwrap();
     let file = dir2.path().join(FILE);
     assert!(file.exists());
-    let ticket = footer_of(&fresh, &Footer::Page).1.unwrap();
+    let ticket = footer_of(&fresh).1.unwrap();
     assert_eq!(fresh.undo(ticket), Undone::PutBack(Shows::Nothing));
     assert!(!file.exists(), "no file, as before the first act");
     assert_eq!(fresh.screen().unwrap().clone(), built_in());
@@ -1503,13 +1490,13 @@ fn a_write_keeps_a_change_from_outside() {
         )
     };
     rename(&mut screen, "Night").unwrap();
-    let ticket = footer_of(&screen, &Footer::Page).1.unwrap();
+    let ticket = footer_of(&screen).1.unwrap();
     let outside = fs::read_to_string(&path).unwrap().replace("Night", "Dawn");
     fs::write(&path, &outside).unwrap();
     // The Undo finds other bytes than its act wrote: nothing goes back.
     assert_eq!(screen.undo(ticket), Undone::NothingPutBack);
     assert_eq!(fs::read_to_string(&path).unwrap(), outside);
-    let (words, ticket) = footer_of(&screen, &Footer::Page);
+    let (words, ticket) = footer_of(&screen);
     assert!(
         words.first().is_some_and(
             |words| words.starts_with("Nothing was put back. DM screen.json changed since.")
@@ -1526,7 +1513,7 @@ fn a_write_keeps_a_change_from_outside() {
         true,
         &crate::state_context::StateContext::new(),
     );
-    assert!(footer_of(&screen, &Footer::Page).1.is_none());
+    assert!(footer_of(&screen).1.is_none());
     // A write over a change Splat has not read yet keeps it and says so.
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
@@ -1552,7 +1539,7 @@ fn a_write_keeps_a_change_from_outside() {
         "the outside bytes stay"
     );
     assert_eq!(screen.screen().unwrap().grids()[0].name, "Dawn", "and show");
-    let (words, ticket) = footer_of(&screen, &Footer::Page);
+    let (words, ticket) = footer_of(&screen);
     assert_eq!(
         words,
         ["DM screen.json changed outside Splat. Your last change was not saved."],
@@ -1567,7 +1554,7 @@ fn a_write_keeps_a_change_from_outside() {
         let path = dir.path().join(FILE);
         rename(&mut screen, "Night").unwrap();
         let written = fs::read(&path).unwrap();
-        let ticket = footer_of(&screen, &Footer::Page).1.unwrap();
+        let ticket = footer_of(&screen).1.unwrap();
         let open = fs::metadata(dir.path()).unwrap().permissions();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
         let undone = screen.undo(ticket);
@@ -1576,12 +1563,25 @@ fn a_write_keeps_a_change_from_outside() {
         if undone != Undone::PutBack(Shows::Nothing) {
             assert_eq!(undone, Undone::NotSaved);
             assert_eq!(fs::read(&path).unwrap(), written, "nothing changed");
-            let (words, again) = footer_of(&screen, &Footer::Page);
+            let (words, again) = footer_of(&screen);
             assert!(
                 words
                     .iter()
                     .any(|words| words.starts_with("Splat could not put DM screen.json back")),
                 "in its own words: {words:?}"
+            );
+            // The cause in plain words, from the error's kind: never the system's number. The
+            // rename made the file, so its Undo deletes it: the words name that act.
+            assert!(
+                words
+                    .iter()
+                    .any(|words| words.contains("Splat has no permission to delete ")
+                        && words.contains("DM screen.json. Give your user account permission")),
+                "plain-cause: {words:?}"
+            );
+            assert!(
+                words.iter().all(|words| !words.contains("os error")),
+                "no-number: {words:?}"
             );
             assert!(
                 !words
@@ -1601,7 +1601,7 @@ fn a_write_keeps_a_change_from_outside() {
         let path = dir.path().join(FILE);
         rename(&mut screen, "Night").unwrap();
         let written = fs::read(&path).unwrap();
-        let ticket = footer_of(&screen, &Footer::Page).1.unwrap();
+        let ticket = footer_of(&screen).1.unwrap();
         let readable = fs::metadata(&path).unwrap().permissions();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
         // A user who may read anything (root) reads it: then there is nothing to check.
@@ -1622,12 +1622,22 @@ fn a_write_keeps_a_change_from_outside() {
             );
             fs::set_permissions(&path, readable).unwrap();
             assert_eq!(fs::read(&path).unwrap(), written, "nothing was written");
-            let (words, again) = footer_of(&screen, &Footer::Page);
+            let (words, again) = footer_of(&screen);
             assert!(
                 words
                     .iter()
                     .any(|words| words.starts_with("Splat could not read DM screen.json")),
                 "in its own words: {words:?}"
+            );
+            assert!(
+                words
+                    .iter()
+                    .any(|words| words.contains("Splat has no permission to do this.")),
+                "plain-read-cause: {words:?}"
+            );
+            assert!(
+                words.iter().all(|words| !words.contains("os error")),
+                "no-read-number: {words:?}"
             );
             assert_eq!(
                 screen.undo(again.expect("an Undo over a file it cannot read stays")),
@@ -1996,7 +2006,7 @@ fn an_undo_never_reaches_another_campaigns_file() {
         OnGrid::Rename("Night".into()),
     )
     .unwrap();
-    let ticket = footer_of(&screen, &Footer::Page).1.expect("its Undo");
+    let ticket = footer_of(&screen).1.expect("its Undo");
     let b = tempfile::tempdir().unwrap();
     let bytes = fs::read(a.path().join(FILE)).unwrap();
     fs::write(b.path().join(FILE), &bytes).unwrap();
@@ -2078,32 +2088,18 @@ fn the_follow_asks_for_the_frame_that_reads() {
     );
 }
 
-/// Where a line shows is worked out from the view when it is drawn: an answer of a tile's act
-/// shows in that tile's footer while the tile draws its own footer, and in the page's footer
-/// while it does not (another grid, Arrange, the tile gone), with no move made at a read.
 #[test]
-fn an_answer_shows_where_its_place_is_drawn_now() {
+fn a_refused_write_has_one_result_line_and_no_undo() {
     let (_dir, mut screen) = following();
-    let own = Footer::Tile {
-        grid: grid_id(&screen, 0),
-        tile: TileId("party".into()),
-    };
     screen.answer = Some(super::write::Answer {
-        footer: own.clone(),
         said: super::write::Said::ChangedOutside,
     });
-    let said = ["DM screen.json changed outside Splat. Your last change was not saved."];
-    assert_eq!(footer_drawn(&screen, &own, true).0, said, "in its tile");
-    assert!(
-        footer_drawn(&screen, &Footer::Page, true).0.is_empty(),
-        "not twice"
-    );
-    assert!(footer_drawn(&screen, &own, false).0.is_empty());
+    let (words, ticket) = footer_of(&screen);
     assert_eq!(
-        footer_drawn(&screen, &Footer::Page, false).0,
-        said,
-        "on the page while its tile does not draw its footer"
+        words,
+        ["DM screen.json changed outside Splat. Your last change was not saved."]
     );
+    assert!(ticket.is_none());
 }
 
 #[test]

@@ -63,6 +63,20 @@ pub struct Template {
     pub seen: Option<splat_campaign::file_batch::Print>,
 }
 
+/// Why Start fight waits for an encounter's roster.
+pub const NO_PARTICIPANTS: &str = "Add participants first.";
+
+impl Template {
+    /// Why Start fight waits for this encounter's roster: it has no participant. Read from the
+    /// roster's count, never from its words, which leave out a side that counts for neither.
+    pub fn start_blocked(&self) -> Option<&'static str> {
+        self.summary
+            .as_ref()
+            .is_none_or(|roster| roster.participants == 0)
+            .then_some(NO_PARTICIPANTS)
+    }
+}
+
 /// G118: an encounter's roster summary as the list holds it. The typed parts go to its
 /// difficulty line (so a member the summary shows is not named again after `XP not known`); the
 /// same parts as words are its hover and the plan's text. Built once, where the template is
@@ -70,6 +84,8 @@ pub struct Template {
 pub struct Roster {
     pub parts: crate::difficulty::Summary,
     pub words: String,
+    /// How many rows the roster has, on any side: what Start fight asks.
+    pub participants: usize,
     /// The row's hover: the words, then the difficulty's form (`… · XP not known`).
     pub hover: String,
     /// The Ready row's and the plan's kept lines are keyed by it (ruling M6): a new revision
@@ -81,10 +97,12 @@ pub struct Roster {
 impl Roster {
     pub fn new(
         parts: crate::difficulty::Summary,
+        participants: usize,
         difficulty: &crate::difficulty::Difficulty,
     ) -> Self {
         let words = parts.text();
         Self {
+            participants,
             hover: match difficulty.form() {
                 Some(form) if !words.is_empty() => format!("{words} · {form}"),
                 _ => words.clone(),
@@ -98,35 +116,216 @@ impl Roster {
 }
 
 /// The encounter notes the page lists, in its order (by name, in any case), with where they are
-/// by id and by name, made with the rows (issue #1048). The rows are private: a walk of them goes
-/// through [`Templates::iter`], which counts each row (`walks::rows_walked`), and a run's
-/// encounter is a look-up.
-#[derive(Default)]
+/// by id, by name and by file, and a search of their names (issue #1048). The rows are private:
+/// a walk of them goes through [`Templates::iter`], which counts each row
+/// (`walks::rows_walked`), and a run's encounter is a look-up.
 pub struct Templates {
     rows: Vec<Template>,
     /// The first row with each id: two files can hold one id (a sync conflict's copy).
     by_id: std::collections::HashMap<Uuid, usize>,
     /// The row with each name; `None` when two rows have it.
     by_name: std::collections::HashMap<String, Option<usize>>,
+    /// The row of each file.
+    by_path: std::collections::HashMap<String, usize>,
+    /// The names' words, kept across saves ([`NameSearch`]).
+    names: NameSearch,
+    /// This build of the rows: a kept search of them is good while it is the same.
+    revision: splat_design::ownership::Revision,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many names the name search lowered and indexed: a test counts the work.
+    static NAMES_INDEXED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn indexed(count: usize) {
+    #[cfg(test)]
+    NAMES_INDEXED.with(|indexed| indexed.set(indexed.get() + count));
+    let _ = count;
+}
+
+/// A search of the rows' names that a save keeps. A read of the rows indexes every name once
+/// (`index`, by the file of each of its entries). A save that keeps a row's name changes nothing
+/// here; one that gives a row a new name, or adds one, puts that one row beside the index
+/// (`since`) and leaves its old entry out (`stale`), so a save costs O(1) here. A search reads
+/// the index and tests the few rows saved since one by one. The next read builds it whole.
+#[derive(Default)]
+struct NameSearch {
+    /// The names as the read found them, by their entries.
+    index: splat_content::matching::NameList,
+    /// Each entry's file.
+    files: Vec<Box<str>>,
+    /// The entry of each file.
+    entries: std::collections::HashMap<Box<str>, u32>,
+    /// Entries whose row has another name now.
+    stale: std::collections::HashSet<u32>,
+    /// Rows given a new name, or added, since the read: each file's name in lower case.
+    since: std::collections::HashMap<Box<str>, Box<str>>,
+}
+
+impl NameSearch {
+    fn new(rows: &[Template]) -> Self {
+        indexed(rows.len());
+        let files: Vec<Box<str>> = rows.iter().map(|row| row.path.as_str().into()).collect();
+        let entries = files
+            .iter()
+            .enumerate()
+            .map(|(at, file)| {
+                (
+                    file.clone(),
+                    u32::try_from(at).expect("fewer than 2^32 rows"),
+                )
+            })
+            .collect();
+        Self {
+            index: splat_content::matching::NameList::new(rows.iter().map(|row| row.name.as_str())),
+            files,
+            entries,
+            stale: std::collections::HashSet::new(),
+            since: std::collections::HashMap::new(),
+        }
+    }
+
+    /// The row of `file` is saved with `name`; `old` is its name before, if it was a row.
+    fn saved(&mut self, file: &str, old: Option<&str>, name: &str) {
+        if old.is_some_and(|old| old.to_lowercase() == name.to_lowercase()) {
+            return;
+        }
+        indexed(1);
+        if let Some(&entry) = self.entries.get(file) {
+            self.stale.insert(entry);
+        }
+        self.since.insert(file.into(), name.to_lowercase().into());
+    }
+
+    /// The files whose names hold `words` (lower case, not empty).
+    fn files_holding<'a>(&'a self, words: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        let found = self.index.holding(words);
+        (0..found.len())
+            .filter_map(move |row| found.at(row))
+            .filter(|&entry| !self.stale.contains(&(entry as u32)))
+            .map(|entry| &*self.files[entry])
+            .chain(
+                self.since
+                    .iter()
+                    .filter(move |(_, name)| name.contains(words))
+                    .map(|(file, _)| &**file),
+            )
+    }
+}
+
+/// The rows a name search found: places in the page's order, ascending. Cheap to clone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    every: usize,
+    /// None: every row.
+    kept: Option<std::sync::Arc<[u32]>>,
+}
+
+impl Held {
+    pub fn len(&self) -> usize {
+        self.kept.as_ref().map_or(self.every, |kept| kept.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The place in the page's order of found row `row`.
+    pub fn at(&self, row: usize) -> Option<usize> {
+        match &self.kept {
+            None => (row < self.every).then_some(row),
+            Some(kept) => kept.get(row).map(|&at| at as usize),
+        }
+    }
+
+    /// The found row that is the place `place`: a binary search.
+    pub fn row_of(&self, place: usize) -> Option<usize> {
+        match &self.kept {
+            None => (place < self.every).then_some(place),
+            Some(kept) => kept.binary_search(&(place as u32)).ok(),
+        }
+    }
+}
+
+impl Default for Templates {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 impl Templates {
-    pub fn new(mut rows: Vec<Template>) -> Self {
+    pub fn new(rows: Vec<Template>) -> Self {
+        Self::with_names(rows, None)
+    }
+
+    /// The rows in the page's order with their look-ups; the name search kept from before a
+    /// save, or a new one.
+    fn with_names(mut rows: Vec<Template>, names: Option<NameSearch>) -> Self {
         rows.sort_by_key(|template| template.name.to_lowercase());
         crate::walks::walked(rows.len());
         let mut by_id = std::collections::HashMap::new();
         let mut by_name = std::collections::HashMap::new();
+        let mut by_path = std::collections::HashMap::new();
         for (at, template) in rows.iter().enumerate() {
             by_id.entry(template.id).or_insert(at);
             by_name
                 .entry(template.name.clone())
                 .and_modify(|only: &mut Option<usize>| *only = None)
                 .or_insert(Some(at));
+            by_path.insert(template.path.clone(), at);
         }
+        let names = names.unwrap_or_else(|| NameSearch::new(&rows));
         Self {
             rows,
             by_id,
             by_name,
+            by_path,
+            names,
+            revision: splat_design::ownership::Revised::new(()).revision(),
+        }
+    }
+
+    /// This build of the rows: it changes whenever they can.
+    pub fn revision(&self) -> splat_design::ownership::Revision {
+        self.revision
+    }
+
+    /// The rows whose names hold `words` (in lower case; empty: every row), in the page's
+    /// order: an index read, and a test of each row saved with a new name since the read.
+    pub fn holding(&self, words: &str) -> Held {
+        if words.is_empty() {
+            return Held {
+                every: self.rows.len(),
+                kept: None,
+            };
+        }
+        let mut kept: Vec<u32> = self
+            .names
+            .files_holding(words)
+            .filter_map(|file| self.by_path.get(file))
+            .filter_map(|&at| u32::try_from(at).ok())
+            .collect();
+        kept.sort_unstable();
+        kept.dedup();
+        Held {
+            every: self.rows.len(),
+            kept: Some(kept.into()),
+        }
+    }
+
+    /// The place of the first row with the id `id`.
+    pub fn place_of(&self, id: Uuid) -> Option<usize> {
+        self.by_id.get(&id).copied()
+    }
+
+    /// How many rows have the name `name` (2 for two or more).
+    pub fn named_count(&self, name: &str) -> usize {
+        match self.by_name.get(name) {
+            None => 0,
+            Some(Some(_)) => 1,
+            Some(None) => 2,
         }
     }
 
@@ -149,11 +348,18 @@ impl Templates {
     }
 
     /// `template` in place of the row of its file, or added, in the page's order.
+    /// The name search keeps its index: a save that keeps the name changes nothing in it.
     pub fn put(&mut self, template: Template) {
+        let old = self
+            .by_path
+            .get(&template.path)
+            .map(|&at| self.rows[at].name.as_str());
+        let mut names = std::mem::take(&mut self.names);
+        names.saved(&template.path, old, &template.name);
         let mut rows = std::mem::take(&mut self.rows);
         rows.retain(|row| row.path != template.path);
         rows.push(template);
-        *self = Self::new(rows);
+        *self = Self::with_names(rows, Some(names));
     }
 
     /// The template a run came from. A save with no record of it matches by name, but only
@@ -222,5 +428,83 @@ pub fn run_state_word(run: &SavedRunInfo, paused: bool) -> String {
         format!("{state} · Paused")
     } else {
         state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NAMES_INDEXED, Template, Templates};
+    use uuid::Uuid;
+
+    fn template(path: &str, name: &str) -> Template {
+        Template {
+            path: path.to_owned(),
+            id: Uuid::new_v4(),
+            name: name.to_owned(),
+            summary: None,
+            difficulty: Default::default(),
+            repeatable: false,
+            seen: None,
+        }
+    }
+
+    fn indexed() -> usize {
+        NAMES_INDEXED.with(std::cell::Cell::get)
+    }
+
+    /// A read indexes every name once; a save of one encounter indexes at most that one name,
+    /// whatever the count: none when it keeps its name (a roster change), one when it takes a
+    /// new name or is new. The search then finds each row by its name now, and no row by a name
+    /// it left.
+    #[test]
+    fn a_save_indexes_only_the_name_it_changed() {
+        let mut work = Vec::new();
+        for count in [5_000, 10_000] {
+            let mut templates = Templates::new(
+                (0..count)
+                    .map(|n| template(&format!("Encounters/Fight {n}.md"), &format!("Fight {n}")))
+                    .collect(),
+            );
+            let keep = &templates[7];
+            let kept_name = keep.name.clone();
+            let mut roster = template(&keep.path, &keep.name);
+            roster.id = keep.id;
+            roster.repeatable = true;
+            let start = indexed();
+            templates.put(roster);
+            let kept = indexed() - start;
+            let mut renamed = template("Encounters/Fight 12.md", "Bridge Ambush");
+            renamed.id = Uuid::new_v4();
+            templates.put(renamed);
+            templates.put(template("Encounters/Shrine.md", "Shrine of Cinders"));
+            let changed = indexed() - start - kept;
+            work.push((kept, changed));
+            let found = |words: &str| {
+                let held = templates.holding(words);
+                (0..held.len())
+                    .map(|row| templates[held.at(row).unwrap()].name.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(found("bridge"), ["Bridge Ambush"]);
+            assert_eq!(found("shrine"), ["Shrine of Cinders"]);
+            assert!(
+                !found("fight 12").contains(&"Bridge Ambush".to_owned()),
+                "the renamed row is not found by the name it left"
+            );
+            assert!(
+                found(&kept_name.to_lowercase()).contains(&kept_name),
+                "a roster save keeps the row found"
+            );
+            let held = templates.holding("fight 99");
+            assert!(
+                (1..held.len()).all(|row| held.at(row - 1) < held.at(row)),
+                "the rows are in the page's order"
+            );
+        }
+        assert_eq!(
+            work,
+            [(0, 2), (0, 2)],
+            "the index work of the saves: {work:?}"
+        );
     }
 }

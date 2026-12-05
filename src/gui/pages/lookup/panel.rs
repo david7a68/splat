@@ -108,6 +108,10 @@ pub(crate) fn view(
             }
             if root.app.lookup.results_shown() {
                 root.app.lookup.move_highlight(key == "down");
+                keep_row_in_view(
+                    &root.pages.lookup.results_scroll,
+                    root.app.lookup.highlighted(),
+                );
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -134,12 +138,25 @@ pub(crate) fn view(
     };
     column = column.child(search);
     let lookup = &root.app.lookup;
+    // A failed read says why and offers Retry, over the content read before it if there is any.
     if let Some(error) = lookup.error() {
-        column = column.child(Message::new(Tone::Error, error.to_owned()));
+        column =
+            column.child(
+                Message::new(
+                    Tone::Error,
+                    format!("Lookup could not read the content: {error}"),
+                )
+                .action(Button::secondary("lookup-retry", "Retry").on_click(
+                    cx.listener(|root, _, _, cx| {
+                        root.app.lookup.retry_load();
+                        cx.notify();
+                    }),
+                )),
+            );
     }
-    if lookup.reading() {
-        return column
-            .child(
+    if lookup.index().is_none() {
+        if lookup.reading() {
+            column = column.child(
                 div()
                     .flex()
                     .flex_row()
@@ -147,8 +164,9 @@ pub(crate) fn view(
                     .gap(S)
                     .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
                     .child(kit::text(Type::Body, c.muted, "Reading content…")),
-            )
-            .into_any_element();
+            );
+        }
+        return column.into_any_element();
     }
     if let Some((count, _)) = lookup.broken() {
         column = column.child(
@@ -198,7 +216,7 @@ pub(crate) fn view(
         );
     }
     if lookup.results_shown() {
-        column = column.child(results(root, width, window, cx));
+        column = column.child(results(root, width, cx));
     }
     column = column.children(creation(root, cx));
     let lookup = &root.app.lookup;
@@ -254,7 +272,7 @@ pub(crate) fn view(
                 .pt(S)
             });
             let mut pane = kit::Pane::new("lookup-nothing").flush().children(help);
-            for line in super::entry::gone_lines(root, cx) {
+            for line in super::entry::gone_lines(root, window, cx) {
                 pane = pane.footer(line);
             }
             pane.into_any_element()
@@ -426,84 +444,40 @@ fn detail_line(fitted: &str) -> gpui::Div {
 }
 
 /// The result rows, `Nothing found`, and `Show all N`. `width` is the panel's content width.
-fn results(
-    root: &mut SplatRoot,
-    width: gpui::Pixels,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn results(root: &mut SplatRoot, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let lookup = &root.app.lookup;
-    let rows = lookup.result_rows();
+    let count = lookup.result_count();
     let mut list = div().flex().flex_col();
-    if rows.is_empty() {
+    if count == 0 {
         list = list.child(kit::text(
             Type::Body,
             c.muted,
             "Nothing found. Check the spelling, or try fewer words.",
         ));
     }
-    let mut column = div().flex().flex_col();
     // A row's room: the panel less the row's sides and the list's scroll bar lane.
     let room = width - S * 2.0 - crate::gui::theme::SCROLL_BAR_WIDTH;
     let room_px = f32::from(room).floor() as i32;
     if root.pages.lookup.fitted.0 != room_px {
         root.pages.lookup.fitted = (room_px, std::collections::HashMap::new());
     }
-    for (at, row) in rows.iter().enumerate() {
-        let full = format!("{} · {}", row.title, row.detail);
-        let key = (row.title.clone(), row.detail.clone());
-        let fitted = match root.pages.lookup.fitted.1.get(&key) {
-            Some(fitted) => fitted.clone(),
-            None => {
-                // The measure needs the window mutably; `fitted_detail` asks it many times.
-                let measured = std::cell::Cell::new(1usize);
-                let fitted = {
-                    let measure = std::cell::RefCell::new(&mut *window);
-                    let left =
-                        room - kit::text::width(&mut measure.borrow_mut(), Type::Body, &row.title);
-                    fitted_detail(&row.detail, &|words| {
-                        measured.set(measured.get() + 1);
-                        let words = format!("{DETAIL_SEPARATOR}{words}");
-                        kit::text::width(&mut measure.borrow_mut(), Type::Small, &words) <= left
-                    })
-                };
-                #[cfg(test)]
-                {
-                    root.pages.lookup.measured += measured.get();
-                }
-                root.pages.lookup.fitted.1.insert(key, fitted.clone());
-                fitted
-            }
-        };
-        column = column.child(
-            Row::new(("lookup-result", at), full.clone())
-                .height(RESULT_ROW)
-                .selected(row.selected)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    root.app.lookup.choose_result(at, false);
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_baseline()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(kit::text(Type::Body, c.text, row.title.clone()).flex_none())
-                        .when(!fitted.is_empty(), |line| line.child(detail_line(&fitted))),
-                ),
-        );
-    }
-    let listed = rows.len().min(crate::lookup::Lookup::rows_listed());
-    if !rows.is_empty() {
-        list = list.child(
-            div()
-                .h(RESULT_ROW * listed as f32)
-                .child(kit::scroll_column("lookup_results", column)),
-        );
+    // Only the rows in view are built, so a list after `Show all` costs what five rows do.
+    let column = kit::virtual_list::uniform_column(
+        "lookup_results",
+        &root.pages.lookup.results_scroll,
+        count,
+        cx.processor(
+            move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
+                range
+                    .filter_map(|at| result_row(root, at, room, window, cx))
+                    .collect::<Vec<_>>()
+            },
+        ),
+    );
+    let listed = count.min(crate::lookup::Lookup::rows_listed());
+    if count > 0 {
+        list = list.child(div().h(RESULT_ROW * listed as f32).child(column));
     }
     if lookup.more_results() {
         list = list.child(
@@ -523,6 +497,70 @@ fn results(
     list.into_any_element()
 }
 
+/// One result row, made when it comes into view: its title, and its detail fitted to `room`
+/// (measured once per row's words and room, `State::fitted`).
+fn result_row(
+    root: &mut SplatRoot,
+    at: usize,
+    room: gpui::Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let c = colors();
+    let row = root.app.lookup.result_row(at)?;
+    let full = format!("{} · {}", row.title, row.detail);
+    let key = (row.title.clone(), row.detail.clone());
+    let fitted = match root.pages.lookup.fitted.1.get(&key) {
+        Some(fitted) => fitted.clone(),
+        None => {
+            // The measure needs the window mutably; `fitted_detail` asks it many times.
+            let measured = std::cell::Cell::new(1usize);
+            let fitted = {
+                let measure = std::cell::RefCell::new(&mut *window);
+                let left =
+                    room - kit::text::width(&mut measure.borrow_mut(), Type::Body, &row.title);
+                fitted_detail(&row.detail, &|words| {
+                    measured.set(measured.get() + 1);
+                    let words = format!("{DETAIL_SEPARATOR}{words}");
+                    kit::text::width(&mut measure.borrow_mut(), Type::Small, &words) <= left
+                })
+            };
+            #[cfg(test)]
+            {
+                root.pages.lookup.measured += measured.get();
+            }
+            root.pages.lookup.fitted.1.insert(key, fitted.clone());
+            fitted
+        }
+    };
+    Some(
+        Row::new(("lookup-result", at), full.clone())
+            .height(RESULT_ROW)
+            .selected(row.selected)
+            .on_click(cx.listener(move |root, _, _, cx| {
+                root.app.lookup.choose_result(at, false);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(kit::text(Type::Body, c.text, row.title.clone()).flex_none())
+                    .when(!fitted.is_empty(), |line| line.child(detail_line(&fitted))),
+            )
+            .into_any_element(),
+    )
+}
+
+/// Scroll the result list just enough that `row` is in view (after an arrow key chose it).
+fn keep_row_in_view(scroll: &gpui::UniformListScrollHandle, row: usize) {
+    scroll.scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+}
+
 /// `New NPC “…”` and `New location “…”` for a name nothing has, or `Generate NPC`.
 fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let lookup = &root.app.lookup;
@@ -533,15 +571,18 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     }
     let mut actions = Vec::new();
     if let Some(name) = name {
-        for (at, (word, kind)) in [("New NPC", "npc"), ("New location", "location")]
-            .into_iter()
-            .enumerate()
+        for (at, (word, kind)) in [
+            ("New NPC", crate::world::WorldType::NPC),
+            ("New location", crate::world::WorldType::LOCATION),
+        ]
+        .into_iter()
+        .enumerate()
         {
             actions.push(
                 Button::quiet(("lookup-new", at), format!("{word} “{name}”"))
                     .density(Density::Read)
                     .on_click(cx.listener(move |root, _, _, cx| {
-                        root.app.lookup.create_named(kind);
+                        root.app.lookup.create_named(&kind);
                         cx.notify();
                     })),
             );
@@ -581,7 +622,17 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             },
             false,
         ))
-        .child(kit::text(Type::Strong, c.text, npc.name.clone()));
+        .child(kit::field(
+            "Name",
+            None,
+            None,
+            TextField::new("lookup-npc-name", npc.name.clone())
+                .name("NPC name")
+                .on_change(cx.listener(|root, words: &str, _, cx| {
+                    root.app.lookup.set_generated_name(words);
+                    cx.notify();
+                })),
+        ));
     for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
         .iter()
         .zip(&npc.attributes)

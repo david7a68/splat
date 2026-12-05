@@ -2,6 +2,8 @@
 //! page agents how each looks and the tests can drive the parts that keep state (a text field, a
 //! menu, a dialog). `Shell::update(|root, ..| root.gallery = Some(Gallery::default()))` shows it.
 use super::{SplatRoot, icons, kit, theme};
+use crate::design::outcome::plain::PlainLine;
+use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use theme::{L, Type, colors};
 
@@ -16,6 +18,115 @@ pub(crate) struct Gallery {
     pub kind: Option<usize>,
     pub dialog: bool,
     pub pressed: Vec<&'static str>,
+    /// The picker's rows (`Fights`): how many (40 when `None`), the one a sync removed, and
+    /// what the DM picked.
+    pub fights: Option<usize>,
+    pub gone: Option<u32>,
+    pub revision: u64,
+    pub fight: Option<u32>,
+    pub picked: Option<kit::Pick<u32>>,
+    /// The second picker's fight (`Rematch`): its own owner.
+    pub rematch: Option<u32>,
+}
+
+thread_local! {
+    /// How many rows the gallery's picker asked of its source, and how many searches: a test
+    /// counts the work, not the time.
+    pub(crate) static FIGHT_ROWS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static FIGHT_FINDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The gallery picker's fights: `Fight N`, except that the first two are both `Bridge Ambush`,
+/// in two folders, told apart by their files.
+struct Fights;
+
+/// A fight's words and file, while another has its words.
+fn fight(key: u32) -> (String, Option<String>) {
+    match key {
+        0 => (
+            "Bridge Ambush".to_owned(),
+            Some("Encounters/North/Bridge Ambush.md".to_owned()),
+        ),
+        1 => (
+            "Bridge Ambush".to_owned(),
+            Some("Encounters/South/Bridge Ambush.md".to_owned()),
+        ),
+        _ => (format!("Fight {key}"), None),
+    }
+}
+
+/// The fights that hold the words: every one, or the keys of those that do.
+enum FightMatches {
+    Every(usize),
+    Keys(Vec<u32>),
+}
+
+impl kit::PickerSource<SplatRoot> for Fights {
+    type Key = u32;
+    type Matches = FightMatches;
+    type Revision = u64;
+
+    fn revision(&self, root: &SplatRoot) -> u64 {
+        root.gallery.as_ref().map_or(0, |gallery| gallery.revision)
+    }
+
+    /// One pass over the fights for each change of the words: the gallery has no index.
+    fn find(&self, root: &SplatRoot, words: &str) -> FightMatches {
+        FIGHT_FINDS.with(|finds| finds.set(finds.get() + 1));
+        let Some(gallery) = &root.gallery else {
+            return FightMatches::Keys(Vec::new());
+        };
+        let count = u32::try_from(gallery.fights.unwrap_or(40)).unwrap_or(u32::MAX);
+        if words.is_empty() && gallery.gone.is_none() {
+            return FightMatches::Every(count as usize);
+        }
+        FightMatches::Keys(
+            (0..count)
+                .filter(|key| Some(*key) != gallery.gone)
+                .filter(|key| fight(*key).0.to_lowercase().contains(words))
+                .collect(),
+        )
+    }
+
+    fn count(&self, matches: &FightMatches) -> usize {
+        match matches {
+            FightMatches::Every(count) => *count,
+            FightMatches::Keys(keys) => keys.len(),
+        }
+    }
+
+    fn rows(
+        &self,
+        _: &SplatRoot,
+        matches: &FightMatches,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<u32>> {
+        let keys: Vec<u32> = match matches {
+            FightMatches::Every(count) => range
+                .filter(|at| at < count)
+                .filter_map(|at| u32::try_from(at).ok())
+                .collect(),
+            FightMatches::Keys(keys) => keys.get(range).unwrap_or_default().to_vec(),
+        };
+        FIGHT_ROWS_ASKED.with(|asked| asked.set(asked.get() + keys.len()));
+        keys.into_iter()
+            .map(|key| {
+                let (words, detail) = fight(key);
+                kit::PickerRow {
+                    key,
+                    words: words.into(),
+                    detail: detail.map(|path| kit::picker::Detail::Path(path.into())),
+                }
+            })
+            .collect()
+    }
+
+    fn position(&self, _: &SplatRoot, matches: &FightMatches, key: &u32) -> Option<usize> {
+        match matches {
+            FightMatches::Every(count) => (((*key) as usize) < *count).then_some(*key as usize),
+            FightMatches::Keys(keys) => keys.iter().position(|at| at == key),
+        }
+    }
 }
 
 fn press(
@@ -27,6 +138,45 @@ fn press(
         }
         cx.notify();
     }
+}
+
+/// Orders of the gallery's kept lines: later than any a test's results are issued.
+const GALLERY_ORDERS: u64 = u64::MAX / 2;
+
+/// A pane `name`, `width` wide, with a button in its body and `line` in its footer, whose Undo's press is
+/// `word` in `pressed`.
+fn undo_pane(
+    name: &'static str,
+    width: gpui::Pixels,
+    line: PlainLine<()>,
+    word: &'static str,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let scope = kit::UndoScope::new(gpui::ElementId::Name(format!("g-pane-{name}").into()));
+    let lines = kit::messages::lines(
+        gpui::ElementId::Name(format!("g-lines-{name}").into()),
+        &scope,
+        vec![line],
+        cx.listener(move |root, pressed: &kit::messages::Pressed<()>, _, cx| {
+            if pressed.take().is_some()
+                && let Some(gallery) = &mut root.gallery
+            {
+                gallery.pressed.push(word);
+            }
+            cx.notify();
+        }),
+    );
+    let mut pane = kit::Pane::new(gpui::ElementId::Name(format!("g-pane-{name}").into()))
+        .flush()
+        .scope(&scope)
+        .child(kit::Button::quiet(
+            gpui::ElementId::Name(format!("g-in-{name}").into()),
+            format!("Edit {name}"),
+        ));
+    for line in lines {
+        pane = pane.footer(line);
+    }
+    div().w(width).h(px(150.0)).child(pane).into_any_element()
 }
 
 /// Draw the gallery.
@@ -107,6 +257,55 @@ pub(crate) fn render(
                 })),
             )),
         );
+    let fights = div().w(px(240.0)).child(kit::field(
+        "Fight",
+        None,
+        None,
+        kit::Picker::new("g-picker", "Fight", Fights, cx)
+            .chosen(
+                gallery
+                    .fight
+                    .map_or_else(|| "No fight".to_owned(), |key| fight(key).0),
+                gallery.fight,
+            )
+            .search_name("Find a fight")
+            .clear("No fight")
+            .create("Create")
+            .on_pick(|root, pick, _, cx| {
+                if let Some(gallery) = &mut root.gallery {
+                    gallery.fight = match &pick {
+                        kit::Pick::Row(key) => Some(*key),
+                        _ => None,
+                    };
+                    gallery.picked = Some(pick);
+                }
+                cx.notify();
+            }),
+    ));
+    let rematch = div().w(px(240.0)).child(kit::field(
+        "Rematch",
+        None,
+        None,
+        kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx)
+            .chosen(
+                gallery
+                    .rematch
+                    .map_or_else(|| "No rematch".to_owned(), |key| fight(key).0),
+                gallery.rematch,
+            )
+            .search_name("Find a rematch")
+            .clear("No rematch")
+            .on_pick(|root, pick, _, cx| {
+                if let Some(gallery) = &mut root.gallery {
+                    gallery.rematch = match pick {
+                        kit::Pick::Row(key) => Some(key),
+                        _ => None,
+                    };
+                }
+                cx.notify();
+            }),
+    ));
+    let fields = fields.child(fights).child(rematch);
     let choices = row()
         .child(
             kit::Segmented::new(
@@ -149,15 +348,44 @@ pub(crate) fn render(
             .item(
                 kit::MenuItem::new("Rename")
                     .icon(icons::EDIT)
+                    .key("F2")
                     .on_click(cx.listener(press("rename"))),
             )
             .item(kit::MenuItem::new("Move up").blocked(Some("Already first.")))
             .item(
                 kit::MenuItem::new("Remove")
                     .icon(icons::REMOVE)
-                    .destructive(),
+                    .destructive()
+                    .on_click(cx.listener(press("remove"))),
             ),
-        );
+        )
+        .child({
+            // A menu that opens from code (a row's right-click or Shift+F10): `LayerMenu`.
+            let id = gpui::ElementId::Name("g-layer-menu".into());
+            let opener = id.clone();
+            let open = kit::menu::is_open(&id, cx);
+            div()
+                .flex()
+                .flex_col()
+                .child(kit::Button::quiet("g-layer-open", "Row actions").on_click(
+                    move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx),
+                ))
+                .when(open, |column| {
+                    column.child(
+                        kit::LayerMenu::new(id)
+                            .top(kit::text(Type::Small, c.muted, "Bite against the goblin"))
+                            .item(
+                                kit::MenuItem::keyed("row-1:roll", "Roll the bite")
+                                    .heading_before("Roll")
+                                    .on_click(cx.listener(press("roll"))),
+                            )
+                            .item(
+                                kit::MenuItem::keyed("row-1:skip", "Skip the bite")
+                                    .on_click(cx.listener(press("skip"))),
+                            ),
+                    )
+                })
+        });
     let messages = div()
         .flex()
         .flex_col()
@@ -190,32 +418,6 @@ pub(crate) fn render(
                     )),
             ),
         )
-        // A footer line's Undo: under its help it starts its line at the text; with no help it
-        // follows the words.
-        .children(kit::messages::lines(
-            "g-lines",
-            {
-                let mut helped = crate::design::outcome::plain::PlainLine::<()>::for_test(
-                    "Removed Ash.",
-                    Some(1),
-                );
-                helped.help = vec!["Its notes stay in the campaign folder.".to_owned()];
-                helped.undo = Some(crate::design::outcome::plain::PlainUndo {
-                    label: "Undo remove Ash".to_owned(),
-                    locked: None,
-                });
-                let mut plain = crate::design::outcome::plain::PlainLine::<()>::for_test(
-                    "Removed Rook.",
-                    Some(2),
-                );
-                plain.undo = Some(crate::design::outcome::plain::PlainUndo {
-                    label: "Undo remove Rook".to_owned(),
-                    locked: None,
-                });
-                vec![helped, plain]
-            },
-            |_, _, _| {},
-        ))
         .child(
             row()
                 .child(kit::status(&kit::Status::new(
@@ -254,6 +456,28 @@ pub(crate) fn render(
         "g-markdown",
         "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",
     ));
+    // A footer line's Undo: under its help it starts its line at the text; with no help it
+    // follows the words. Each is in a pane of its own, with a button in its body: Ctrl+Z
+    // presses the newest Undo of the pane that has the keyboard (`kit::undo_key`).
+    let ash_pane = undo_pane(
+        "ash",
+        px(320.0),
+        {
+            let mut helped =
+                PlainLine::for_test_undo("Removed Ash.", GALLERY_ORDERS, "Undo remove Ash", ());
+            helped.help = vec!["Its notes stay in the campaign folder.".to_owned()];
+            helped
+        },
+        "undo-ash",
+        cx,
+    );
+    let rook_pane = undo_pane(
+        "rook",
+        px(420.0),
+        PlainLine::for_test_undo("Removed Rook.", GALLERY_ORDERS + 1, "Undo remove Rook", ()),
+        "undo-rook",
+        cx,
+    );
     let mut page = div()
         .flex()
         .flex_col()
@@ -280,9 +504,23 @@ pub(crate) fn render(
                 .flex()
                 .flex_row()
                 .gap(theme::XL)
-                .child(messages)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(theme::S)
+                        .child(messages)
+                        .child(ash_pane),
+                )
                 .child(lists)
-                .child(markdown),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(L)
+                        .child(markdown)
+                        .child(rook_pane),
+                ),
         )
         .child(kit::empty_state(
             icons::CAMPAIGN,

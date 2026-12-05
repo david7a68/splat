@@ -551,18 +551,27 @@ fn fence_value(text: &str, marker: &str) -> Result<Option<std::ops::Range<usize>
 }
 
 /// The other names an entry answers to: a World note's `aliases`, or the top-level `aliases`
-/// (Obsidian's property) of any other entry, such as a built-in rule's old name after a rename.
+/// (Obsidian's property, or its older `alias`) of any other entry, such as a plain note or a
+/// built-in rule's old name after a rename. Obsidian takes one name or a list (`one_or_many`).
 pub fn aliases(entry: &Entry) -> Vec<&str> {
     entry
         .fields
         .get("splat_world")
         .and_then(|world| world.get("aliases"))
         .or_else(|| entry.fields.get("aliases"))
-        .and_then(Value::as_sequence)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect()
+        .or_else(|| entry.fields.get("alias"))
+        .map(one_or_many)
+        .unwrap_or_default()
+}
+
+/// The words of a property that Obsidian lets hold one value or a list of them (`aliases`,
+/// `tags`): `aliases: Champion` is one name, as `aliases: [Champion]` is. Other values hold none.
+pub fn one_or_many(value: &Value) -> Vec<&str> {
+    match value {
+        Value::String(one) => vec![one.as_str()],
+        Value::Sequence(many) => many.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Resolve a readable requirement without choosing an ambiguous catalogue name.
@@ -835,7 +844,8 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
         changes.push(("splat_pages", Some(pages.clone())));
     }
     if !fences.is_empty() {
-        let title = if character {
+        // A party member made by hand (its `splat_party` mark) is edited in Splat.
+        let title = if character && !entry.fields.contains_key("splat_party") {
             "Splat data (from D&D Beyond; do not edit)"
         } else {
             "Splat data"

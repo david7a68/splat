@@ -121,6 +121,223 @@ fn not_linked_leads_to_link_page() {
     assert_eq!(shell.read(|root| root.app.page), Page::Settings);
 }
 
+/// T7: a campaign with no D&D Beyond link has a party made by hand. `Add a character` opens a
+/// form; Ctrl+S writes the note, and the member is in the list and the party's glances. An edit
+/// whose file changed outside Splat keeps the outside words and the DM's values, with the
+/// reason. A wrong note in the folder is named and stops only itself.
+#[test]
+fn a_party_made_by_hand() {
+    // The smallest window is 960 px wide.
+    for (w, h) in [(1200.0, 800.0), (960.0, 1080.0)] {
+        let mut shell = Shell::with_size(
+            &format!("party-by-hand-{w}"),
+            Seed::Campaign,
+            gpui::size(px(w), px(h)),
+        );
+        shell.update(|root, _, _| {
+            let _ = root.app.campaigns.link(None);
+        });
+        shell.click("Party");
+        shell.settle();
+        shell.capture(&format!("party__12-no-party-yet__{w}x{h}"));
+        shell.click("id:party-empty-add");
+        let type_in = |shell: &mut Shell, field: &str, words: &str| {
+            shell.click(field);
+            shell.press("ctrl-a");
+            shell.type_text(words);
+        };
+        for (field, words) in [
+            ("Name", "Ana Brightwater"),
+            ("Level", "3"),
+            ("Class", "Fighter"),
+            ("Armor class", "16"),
+            ("Hit points", "28"),
+            ("Initiative", "+2"),
+            ("Passive Perception", "13"),
+        ] {
+            type_in(&mut shell, field, words);
+        }
+        shell.click("Guest");
+        shell.capture(&format!("party__13-new-character__{w}x{h}"));
+        shell.press("ctrl-s");
+        let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+        let file = root.join("Characters/Ana Brightwater.md");
+        assert!(file.exists(), "Ctrl+S writes the note");
+        let (glances, order, error) = shell.read(|root| {
+            let party = &root.app.party;
+            (
+                party
+                    .glances(&Default::default())
+                    .into_iter()
+                    .map(|g| (g.name, g.ac, g.max_hp, g.hp, g.perception))
+                    .collect::<Vec<_>>(),
+                party.order(),
+                party
+                    .by_hand
+                    .form
+                    .as_ref()
+                    .and_then(|draft| draft.error.clone()),
+            )
+        });
+        assert_eq!(error, None);
+        assert_eq!(
+            glances,
+            [(
+                "Ana Brightwater".to_owned(),
+                Some(16),
+                Some(28),
+                Some(28),
+                Some(13)
+            )],
+            "the party's glances hold the new member"
+        );
+        assert_eq!(order.len(), 1);
+        assert!(
+            crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with("Ana Brightwater · Guest · Fighter · Level 3")),
+            "the list's row"
+        );
+        shell.capture(&format!("party__14-character-saved__{w}x{h}"));
+
+        // An edit, then an outside change of the file: Save keeps the outside words.
+        type_in(&mut shell, "Level", "4");
+        let outside = format!(
+            "{}\nWords from another program.\n",
+            std::fs::read_to_string(&file).unwrap()
+        );
+        // Not yet read by the app: Save meets it.
+        splat_campaign::file_batch::outside::write(&file, outside.as_bytes()).unwrap();
+        shell.press("ctrl-s");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            outside,
+            "Save keeps the outside words"
+        );
+        let (error, level) = shell.read(|root| {
+            let draft = root.app.party.by_hand.form.as_ref().unwrap();
+            (draft.error.clone(), draft.form.level.clone())
+        });
+        assert!(error.is_some(), "Save says why");
+        assert_eq!(level, "4", "the DM's value stays");
+        // A new form waits for the unsaved one: the values stay, and the form says why.
+        shell.click("Add a character");
+        let (error, level) = shell.read(|root| {
+            let draft = root.app.party.by_hand.form.as_ref().unwrap();
+            (draft.error.clone(), draft.form.level.clone())
+        });
+        assert_eq!(
+            (error.as_deref(), level.as_str()),
+            (Some(splat_party::members::SAVE_OR_DISCARD), "4"),
+            "an unsaved form stays open"
+        );
+        shell.capture(&format!("party__15-changed-on-disk__{w}x{h}"));
+
+        // Discard reads the folder again. Then a note whose level is mistyped lands (a sync, found
+        // at the app's check of its files): it is named, and Ana stays.
+        shell.click("Discard");
+        shell.synced_change_of(
+        "Characters/Broken.md",
+        b"---\nsplat_schema: 2\nsplat_id: 0b6c2c58-8f3e-4d0e-9a51-6c6f1b9c0a11\nsplat_kind: creature\nsplat_name: Broken\nsplat_party: {guest: false}\nsplat_creature: {}\nsplat_character: {level: three, species: '', classes: [], checks: [], senses: [], defenses: {}, casting: {}, attacks: {}, features: {}, spells: {}}\n---\n",
+        |root| !root.app.party.by_hand.faults().is_empty(),
+    );
+        let (members, faults) = shell.read(|root| {
+            let by_hand = &root.app.party.by_hand;
+            (
+                by_hand
+                    .members()
+                    .iter()
+                    .map(|m| m.facts.name.clone())
+                    .collect::<Vec<_>>(),
+                by_hand
+                    .faults()
+                    .iter()
+                    .map(|f| f.path.clone())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        assert_eq!(members, ["Ana Brightwater"]);
+        // Discard shows what the file holds now: the outside words stay, and the level is 3.
+        let level = shell.read(|root| {
+            let draft = root.app.party.by_hand.form.as_ref().unwrap();
+            (
+                draft.form.level.clone(),
+                draft.of.as_ref().unwrap().2.clone(),
+            )
+        });
+        assert_eq!(level.0, "3");
+        assert!(level.1.contains("Words from another program."));
+        assert_eq!(faults, ["Characters/Broken.md"]);
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words.starts_with("Characters/Broken.md: ")),
+            "the page names the file"
+        );
+        // The discarded level keeps its Undo, also after another note's change.
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words == "Draft discarded."),
+            "Discard leaves its result"
+        );
+        shell.capture(&format!("party__16-wrong-note__{w}x{h}"));
+        shell.click("Undo discard of Ana Brightwater");
+        assert_eq!(
+            shell.read(|root| root
+                .app
+                .party
+                .by_hand
+                .form
+                .as_ref()
+                .unwrap()
+                .form
+                .level
+                .clone()),
+            "4",
+            "Undo discard puts the typed level back"
+        );
+
+        // Finding 10 of the review of PR 1110: at 960 px with Lookup open, the form takes the
+        // list's place with the page's width, and `Back to the party` gives the list back once
+        // the form holds no unsaved values.
+        if w < 1000.0 {
+            shell.press("ctrl-k");
+            assert!(
+                shell.update(|root, window, cx| root.side_width(window, cx).is_some()),
+                "Lookup is beside the page"
+            );
+            let name = shell.bounds("Name").expect("the form's Name field");
+            assert!(
+                name.size.width >= gpui::px(280.0),
+                "the form has room beside Lookup: {name:?}"
+            );
+            shell.capture(&format!("party__17-lookup-open__{w}x{h}"));
+            shell.click("Back to the party");
+            assert_eq!(
+                shell.read(|root| root
+                    .app
+                    .party
+                    .by_hand
+                    .form
+                    .as_ref()
+                    .and_then(|d| d.error.clone())),
+                Some(splat_party::members::SAVE_OR_DISCARD.to_owned()),
+                "Back waits for the unsaved level"
+            );
+            shell.click("Discard");
+            shell.click("Back to the party");
+            assert!(
+                shell.read(|root| root.app.party.by_hand.form.is_none()),
+                "Back gives the list back"
+            );
+            shell.capture(&format!("party__18-lookup-list__{w}x{h}"));
+        }
+    }
+}
+
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.
 fn sheet_ready(root: &crate::gui::SplatRoot) -> bool {
     let party = &root.app.party;
@@ -203,6 +420,131 @@ fn party_sync_editor() {
         shell.click("Short rest…");
         assert!(shell.bounds("Take short rest").is_some());
         shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
+        // At 960 × 640 the sheet scrolls: a wheel over a stepper whose well does not have the
+        // keyboard scrolls the sheet and leaves the number.
+        if h == 640.0 {
+            shell.click("Cancel");
+            let temp = values(&mut shell, "hp", "temporaryHitPoints");
+            let before = shell.bounds("Temporary HP").expect("the well");
+            shell.scroll(
+                before.center(),
+                gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
+                gpui::Modifiers::default(),
+            );
+            let after = shell.bounds("Temporary HP").expect("the well");
+            assert!(
+                after.top() < before.top(),
+                "the wheel scrolled the sheet: {before:?} to {after:?}"
+            );
+            assert_eq!(
+                values(&mut shell, "hp", "temporaryHitPoints"),
+                temp,
+                "the wheel left the number"
+            );
+            // With the keyboard, at its limit, the wheel in that direction is the sheet's again.
+            shell.click("Death save failures");
+            let saves = |shell: &mut Shell| {
+                shell.read(|root| root.app.party.combat.values().get("death").cloned())
+            };
+            let failures = saves(&mut shell);
+            let before = shell.bounds("Death save failures").expect("the well");
+            shell.scroll(
+                before.center(),
+                gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
+                gpui::Modifiers::default(),
+            );
+            let after = shell.bounds("Death save failures").expect("the well");
+            assert!(
+                after.top() < before.top(),
+                "at its limit the wheel scrolled the sheet: {before:?} to {after:?}"
+            );
+            assert_eq!(
+                saves(&mut shell),
+                failures,
+                "at its limit the wheel left it"
+            );
+            // A step the wheel takes does not also scroll the sheet.
+            let before = shell.bounds("Death save failures").expect("the well");
+            shell.scroll(
+                before.center(),
+                gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+                gpui::Modifiers::default(),
+            );
+            let after = shell.bounds("Death save failures").expect("the well");
+            assert_eq!(
+                after.top(),
+                before.top(),
+                "a step left the sheet where it was"
+            );
+            assert_ne!(saves(&mut shell), failures, "the wheel up stepped it");
+        }
+    }
+    // A member made by hand beside the linked ones (each row's HP source, sync per member).
+    // At 960 px with Lookup open, a chosen linked sheet takes the list's place, as the form
+    // does (finding 10 of the review of PR 1110).
+    for (w, h) in [(1920.0, 1080.0), (960.0, 1080.0)] {
+        let size = format!("{w}x{h}");
+        let mut shell = signed_in(
+            &format!("signed-in-hand-{w}"),
+            gpui::size(gpui::px(w), gpui::px(h)),
+        );
+        shell.click("Add a character");
+        for (field, words) in [
+            ("Name", "Bex Hand"),
+            ("Armor class", "15"),
+            ("Hit points", "22"),
+        ] {
+            shell.click(field);
+            shell.press("ctrl-a");
+            shell.type_text(words);
+        }
+        shell.press("ctrl-s");
+        assert_eq!(
+            shell.read(|root| root.app.party.by_hand.members().len()),
+            1,
+            "the member made by hand is saved"
+        );
+        shell.capture(&format!("signed-in__09-hand-beside-linked__{size}"));
+        // The party bar: the member made by hand's hover names where its HP comes from.
+        shell.update(|root, _, _| root.app.sessions.party_bar = Some(true));
+        shell.click("Session");
+        let item = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Bex Hand · HP 22/22"))
+            .expect("the bar holds the member made by hand");
+        assert!(
+            item.contains(splat_party::party_bar::HpFrom::Sheet.words()),
+            "its HP is the note's: {item}"
+        );
+        let at = shell.bounds(&item).expect("its item").center();
+        shell.update(move |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
+        });
+        for _ in 0..20 {
+            shell.wait(std::time::Duration::from_millis(50));
+        }
+        shell.capture(&format!("signed-in__11-hand-hp-hover__{size}"));
+        shell.click("Party");
+        if w < 1000.0 {
+            shell.press("ctrl-k");
+            shell.click("Back to the party");
+            let linked = shell.read(|root| root.app.party.reader.members[0].id.clone());
+            shell.click(&format!("id:party-member-{linked}"));
+            let overview = shell.bounds("Overview");
+            assert!(
+                shell.bounds("Back to the party").is_some()
+                    && overview.is_some_and(|tab| tab.left() < px(400.0)),
+                "the chosen sheet takes the list's place: {overview:?}"
+            );
+            shell.capture(&format!("signed-in__10-lookup-sheet__{size}"));
+        }
     }
     // At 960 the sheet's pages do not all fit beside the list: the tabs that fit, then `More sheet
     // pages` on the same line with the rest.
@@ -241,6 +583,8 @@ fn party_sync_editor() {
         vec!["Background (checked)".to_owned()],
         "only the chosen page's item is checked"
     );
+    // A press outside the open menu would only close it: Escape closes it first.
+    shell.press("escape");
     shell.click("Overview");
     shell.click("More sheet pages");
     assert!(
@@ -265,6 +609,29 @@ fn party_sync_editor() {
         more.size.width > before.size.width,
         "the menu shows the chosen page's longer name: {before:?} then {more:?}"
     );
+    // A linked party that was read and has no member yet: connected, the page offers no
+    // Connect, and the header's Refresh party reads it again.
+    shell.update(|root, _, cx| {
+        root.app.party.reader.members.clear();
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.party.reader.members.is_empty()),
+        "the party stays empty until a read"
+    );
+    assert!(shell.texts().iter().any(
+        |(text, _)| text == "No characters yet" || text == "This campaign has no party members"
+    ));
+    assert!(
+        shell.bounds("Connect D&D Beyond").is_none(),
+        "connected: no Connect"
+    );
+    assert!(
+        shell.bounds("Refresh party").is_some(),
+        "Refresh reads it again"
+    );
+    shell.capture("signed-in__08-party-empty__960x640");
 }
 
 /// Presses through the editor change the sync's values: HP, inspiration, a condition, a coin,
@@ -295,6 +662,80 @@ fn party_sync_editor_edits() {
     assert!(shell.read(|root| root.app.party.combat.dirty()));
     shell.click("Increase Temporary HP");
     assert_eq!(values(&mut shell, "hp", "temporaryHitPoints"), 6);
+    // Up and Down in a stepper's well step it, as + and − do.
+    shell.click("Temporary HP");
+    shell.press("up");
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        7,
+        "Up in the well stepped it up"
+    );
+    shell.press("down down");
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        5,
+        "Down in the well stepped it down"
+    );
+    // The wheel steps it while the well has the keyboard, and not once the keyboard left.
+    let well = shell.bounds("Temporary HP").expect("the well").center();
+    let notch = |y| gpui::ScrollDelta::Lines(gpui::point(0.0, y));
+    shell.scroll(well, notch(1.0), gpui::Modifiers::default());
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        6,
+        "the wheel up stepped it up"
+    );
+    shell.scroll(well, notch(-1.0), gpui::Modifiers::default());
+    shell.scroll(well, notch(-1.0), gpui::Modifiers::default());
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        4,
+        "the wheel down stepped it down"
+    );
+    // Two notches before the next frame are two steps.
+    let wheel = |delta, modifiers| {
+        gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position: well,
+            delta,
+            modifiers,
+            ..Default::default()
+        })
+    };
+    shell.pointer_batch(vec![
+        wheel(notch(1.0), gpui::Modifiers::default()),
+        wheel(notch(1.0), gpui::Modifiers::default()),
+    ]);
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        6,
+        "two notches in one frame stepped it twice"
+    );
+    // A touchpad's control height is one step, whatever the page's touchpad speed.
+    let height = crate::gui::theme::Density::Read.control();
+    shell.scroll(
+        well,
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), height)),
+        gpui::Modifiers::default(),
+    );
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        7,
+        "a touchpad's control height stepped it once"
+    );
+    // Ctrl+wheel is a zoom, never a step.
+    shell.scroll(well, notch(1.0), gpui::Modifiers::control());
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        7,
+        "Ctrl+wheel left the number"
+    );
+    shell.press("tab");
+    shell.scroll(well, notch(1.0), gpui::Modifiers::default());
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        7,
+        "without the keyboard the wheel leaves the number"
+    );
     shell.click("Has inspiration");
     assert_eq!(values(&mut shell, "inspiration", "inspiration"), false);
     shell.click("Sheet conditions");
@@ -336,6 +777,30 @@ fn party_sync_editor_edits() {
     assert!(!shell.read(|root| root.app.party.combat.enabled));
     shell.wait(std::time::Duration::from_millis(100));
     assert!(!shell.read(|root| root.app.party.combat.enabled));
+    // Off is this sheet's choice: another member's sheet still syncs, and this one stays off.
+    let members = shell.read(|root| {
+        let reader = &root.app.party.reader;
+        let first = reader.selected.clone().expect("a selected character");
+        let other = reader
+            .members
+            .iter()
+            .map(|member| member.id.clone())
+            .find(|id| *id != first && reader.sheets.contains_key(id))
+            .expect("a second member with a sheet");
+        (first, other)
+    });
+    shell.click(&format!("id:party-member-{}", members.1));
+    shell.wait(std::time::Duration::from_millis(100));
+    assert!(
+        shell.read(|root| root.app.party.combat.enabled),
+        "another sheet keeps its sync"
+    );
+    shell.click(&format!("id:party-member-{}", members.0));
+    shell.wait(std::time::Duration::from_millis(100));
+    assert!(
+        !shell.read(|root| root.app.party.combat.enabled),
+        "the sheet the DM turned off stays off"
+    );
 }
 
 /// The sheet's numbers roll: an ability's modifier, a save and a skill ask for their roll,
@@ -418,6 +883,31 @@ fn party_bar_holds_through_a_fight() {
         shell.bounds("From the open fight").is_some(),
         "the source shows in full"
     );
+    // A member out of the fight: its own hover names its own source, and the bar's source
+    // says the members' sources differ.
+    shell.read(|root| {
+        use splat_party::party_bar::HpFrom;
+        let party = &root.app.party;
+        let mut run = root.app.encounters.run().expect("the run").party_now();
+        let out = *run.keys().next().expect("a member in the fight");
+        run.remove(&out);
+        let glances = party.glances(&run);
+        assert!(glances.iter().any(|glance| glance.hp_from == HpFrom::Fight));
+        let apart = glances
+            .iter()
+            .find(|glance| glance.hp_from != HpFrom::Fight)
+            .expect("the member out of the fight");
+        assert!(
+            apart.facts()[0].ends_with(&format!(" · {}", apart.hp_from.words())),
+            "its hover names its own source: {}",
+            apart.facts()[0]
+        );
+        assert!(!apart.facts()[0].contains(HpFrom::Fight.words()));
+        assert_eq!(
+            party.glance_source(&glances).word,
+            "From the open fight, else as each sheet says"
+        );
+    });
     let widths = |shell: &mut Shell| {
         shell.read(|root| {
             let hold = root.pages.party.bar_hold.as_ref().expect("a fight's hold");
@@ -488,7 +978,7 @@ fn crowded_fight(shell: &mut Shell) {
                 .position(|p| p.name == name)
                 .expect("a party member");
             let p = &run.state.participants[at];
-            let (hp, max) = (p.hp.map(|hp| hp - damage), p.max_hp);
+            let (hp, max) = (p.hp().map(|hp| hp - damage), p.max_hp);
             run.run_command(crate::encounter_run::Command::Health(at, hp, max));
         }
         root.show_page(Page::Run, cx);

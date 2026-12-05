@@ -1,6 +1,6 @@
 //! The one checked write of `DM screen.json` ([`write_checked`]), what a written act leaves
-//! (its result with Undo, [`DmScreen::wrote`]), its Undo ([`DmScreen::undo`]) and the footers
-//! that show them. Every act reaches the write through one commit (`screen::hold`).
+//! (its result with Undo, [`DmScreen::wrote`]), its Undo ([`DmScreen::undo`]) and the shared footer
+//! that shows them. Every act reaches the write through one commit (`screen::hold`).
 //!
 //! - **Only over the bytes Splat read.** The file is replaced whole (the shared batch write: a
 //!   temporary file, then a rename) and only while it still holds the bytes expected. When it
@@ -12,10 +12,7 @@
 //!   (`DmScreen::read_file`), as does the end of the session.
 //! - **Exact bytes.** An Undo puts back the file's bytes from before its act (no file, when the
 //!   act made it), only while the file holds the bytes the act wrote: the same checked write.
-//! - **Answers at their place now.** A result or an answer names the footer of the place the DM
-//!   acted in; where it shows is worked out from the view when it is drawn
-//!   ([`DmScreen::footer`]), so a tile that is not drawn now hands its lines to the page.
-use super::{DmScreen, GridId, TileId};
+use super::{DmScreen, GridId};
 use crate::design::outcome::{
     Done, FaultMessage, KeptOutcome, Messages, PaneFrame, Sentence, Severity, Verb,
 };
@@ -62,26 +59,16 @@ impl Told {
     }
 }
 
-/// Whose footer a result shows in: the page's (an arrange act) or one tile's (its own change).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Footer {
-    Page,
-    Tile { grid: GridId, tile: TileId },
-}
-
 /// The press of a footer line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterAct {
     Undo,
 }
 
-/// The answer to an act that did not land, said in the footer of the place the DM acted in
+/// The answer to an act that did not land, said in the shared footer
 /// until the next write lands. It holds no ticket: nothing in it can be pressed again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
-    /// The footer of the place the DM acted in; where it shows is worked out when it is drawn
-    /// (`DmScreen::place_of`).
-    pub(super) footer: Footer,
     pub(super) said: Said,
 }
 
@@ -104,11 +91,11 @@ pub(super) enum Said {
 
 /// A tile's act that its data's owner refused (a plan whose fights cannot start now, a run that
 /// could not take a group), in the owner's words. Its owner is the tile that was pressed: it is
-/// said in that tile's footer only, never in the page's, and it ends by
+/// shown in the shared footer while the originating tab is active. It ends by
 /// [`DmScreen::end_refusal`] alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileRefusal {
-    key: super::TabKey,
+    tab: super::TabKey,
     said: TileAnswer,
 }
 
@@ -182,7 +169,6 @@ impl Owner for ScreenFile {
 /// The Undo of one written act: the bytes before it and the bytes it wrote.
 pub struct ScreenUndo {
     file: ScreenFile,
-    footer: Footer,
     told: Told,
     shows: Shows,
     before: Option<Vec<u8>>,
@@ -228,14 +214,13 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
             Said::ChangedOutside => crate::sentence!(
                 "DM screen.json changed outside Splat. Your last change was not saved."
             ),
-            Said::NotSaved(error) => crate::timeline::page::as_sentence(&format!(
-                "Splat could not save DM screen.json: {error}"
-            )),
+            // Each fault's words name the file and the cause (`file_fault`): no lead repeats them.
+            Said::NotSaved(error) => crate::timeline::page::as_sentence(error),
             Said::NotPutBack(error) => crate::timeline::page::as_sentence(&format!(
-                "Splat could not put DM screen.json back: {error}"
+                "Splat could not put DM screen.json back. {error}"
             )),
-            Said::NotRead(error) => crate::timeline::page::as_sentence(&format!(
-                "Splat could not read DM screen.json, so it changed nothing. Try again: {error}"
+            Said::NotRead(cause) => crate::timeline::page::as_sentence(&format!(
+                "Splat could not read DM screen.json, so it changed nothing. {cause} Try again."
             )),
             Said::NothingPutBack => Refusal::at_limit(
                 FailedAct::NothingPutBack,
@@ -261,7 +246,7 @@ pub(super) fn on_disk(path: &Path, expected: Option<&[u8]>) -> OnDisk {
     let now = match std::fs::read(path) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return OnDisk::Unread(error.to_string()),
+        Err(error) => return OnDisk::Unread(splat_content::file_fault::cause(&error)),
     };
     if now.as_deref() == expected {
         OnDisk::Same
@@ -339,11 +324,10 @@ pub enum Undone {
 
 impl DmScreen {
     /// A written act: the Undo over the file ends (the Undo rule), its result is kept with its
-    /// Undo in `footer`, and the bytes written are what Splat read.
+    /// Undo, and the bytes written are what Splat read.
     pub(super) fn wrote(
         &mut self,
         path: PathBuf,
-        footer: Footer,
         told: Told,
         shows: Shows,
         before: Option<Vec<u8>>,
@@ -353,7 +337,6 @@ impl DmScreen {
         self.undos.owner_changed(&file);
         self.undos.record(ScreenUndo {
             file,
-            footer,
             told,
             shows,
             before,
@@ -364,10 +347,10 @@ impl DmScreen {
     }
 
     /// The owner's refusal of the act pressed in tile `key`, typed or in its words: said in
-    /// that tile's footer, and in no other, until it ends (`end_refusal`).
+    /// the shared footer while the tab is shown, until it ends (`end_refusal`).
     pub fn refused(&mut self, key: &super::TabKey, said: impl Into<TileAnswer>) {
         self.refusal = Some(TileRefusal {
-            key: key.clone(),
+            tab: key.clone(),
             said: said.into(),
         });
     }
@@ -383,7 +366,7 @@ impl DmScreen {
         if self
             .refusal
             .as_ref()
-            .is_some_and(|refusal| &refusal.key == key)
+            .is_some_and(|refusal| refusal.tab == *key)
         {
             self.end_refusal();
         }
@@ -395,16 +378,16 @@ impl DmScreen {
         if self
             .refusal
             .as_ref()
-            .is_some_and(|refusal| arranging || shown != Some(refusal.key.grid()))
+            .is_some_and(|refusal| arranging || shown != Some(refusal.tab.grid()))
         {
             self.end_refusal();
         }
     }
 
     /// A tile's own act, for a test of where its result shows: `bytes` written by the checked
-    /// write, and its result with Undo kept in `footer`.
+    /// write, and its result with Undo kept.
     #[cfg(test)]
-    pub(crate) fn test_tile_act(&mut self, footer: Footer, name: &str, bytes: Vec<u8>) {
+    pub(crate) fn test_tile_act(&mut self, name: &str, bytes: Vec<u8>) {
         let path = self.path().expect("a campaign is open");
         let read = self.bytes.clone().expect("the file was read");
         assert!(matches!(
@@ -413,7 +396,6 @@ impl DmScreen {
         ));
         self.wrote(
             path,
-            footer,
             Told::of(Verb::Change, name),
             Shows::Nothing,
             read,
@@ -436,7 +418,7 @@ impl DmScreen {
             return Undone::Gone;
         };
         let undo = shown.value();
-        let (path, footer, shows) = (undo.file.0.clone(), undo.footer.clone(), undo.shows.clone());
+        let (path, shows) = (undo.file.0.clone(), undo.shows.clone());
         let (before, after) = (undo.before.clone(), undo.after.clone());
         if self.path().as_deref() != Some(path.as_path()) {
             return Undone::Gone;
@@ -455,7 +437,7 @@ impl DmScreen {
             Undone::PutBack(_) | Undone::NothingPutBack => Ok(()),
             Undone::NotSaved | Undone::NotRead | Undone::Gone => Err(()),
         });
-        self.answer = said.map(|said| Answer { footer, said });
+        self.answer = said.map(|said| Answer { said });
         match undone {
             Undone::PutBack(_) => self.take(before),
             Undone::NothingPutBack => self.read_file(),
@@ -464,37 +446,21 @@ impl DmScreen {
         undone
     }
 
-    /// Where a line that names `footer` shows now: there while `drawn` says that tile draws its
-    /// footer now, else in the page's footer.
-    fn place_of(footer: &Footer, drawn: &impl Fn(&GridId, &TileId) -> bool) -> Footer {
-        match footer {
-            Footer::Tile { grid, tile } if drawn(grid, tile) => footer.clone(),
-            _ => Footer::Page,
-        }
-    }
-
-    /// Each line of `footer`: the result of the last write with its Undo, and the answer to an
-    /// act that did not land, where they show now: `drawn` says whether a tile draws its own
-    /// footer now (the page asks the view it draws; a tile's footer is drawn).
+    /// The file's result and its Undo, and its latest refused write.
     pub fn footer<'f, A: Clone + 'static>(
         &self,
         frame: &'f PaneFrame,
         messages: &mut Messages<'f, A>,
-        footer: &Footer,
-        drawn: impl Fn(&GridId, &TileId) -> bool,
         undo: A,
     ) {
         if let Some(path) = self.path()
             && let Some(shown) = self.undos.get(&ScreenFile(path))
-            && Self::place_of(&shown.value().footer, &drawn) == *footer
         {
             messages.kept(shown.outcome(frame, |kept| {
                 KeptOutcome::Done(Done::new(kept.told.verb, kept.told.object.clone()).undo(undo))
             }));
         }
-        if let Some(answer) = &self.answer
-            && Self::place_of(&answer.footer, &drawn) == *footer
-        {
+        if let Some(answer) = &self.answer {
             messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
         }
     }
@@ -506,7 +472,7 @@ impl DmScreen {
         messages: &mut Messages<'_, A>,
     ) {
         if let Some(refusal) = &self.refusal
-            && &refusal.key == tab
+            && refusal.tab == *tab
         {
             messages.outcome(FaultMessage::new(&RefusalFault(&refusal.said)));
         }

@@ -20,14 +20,14 @@ impl InstanceLock {
     )]
     pub fn acquire(path: &Path) -> Result<Self, String> {
         let parent = path.parent().ok_or("Invalid lock location.")?;
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)
-            .map_err(|e| e.to_string())?;
+            .map_err(splat_content::file_fault::on_write(path))?;
         file.try_lock().map_err(|_| {
             "Splat is already open. Use the open window before starting another.".to_owned()
         })?;
@@ -73,6 +73,25 @@ pub struct UiState {
     /// The DM screen's row height on this computer and the grid shown in each campaign.
     #[serde(default)]
     pub dm_screen: crate::screen::Kept,
+    /// Each window's size and place, by the window's name (`MAIN_WINDOW` for now). A file
+    /// without it opens the window at its default size, centred.
+    #[serde(default)]
+    pub windows: BTreeMap<String, WindowPlace>,
+}
+
+/// The name of the app's one window for now, in `UiState::windows`.
+pub const MAIN_WINDOW: &str = "main";
+
+/// Where a window was and how large, in the screen's logical pixels: its size when not
+/// maximized, and whether it was maximized.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 #[derive(Default)]
@@ -133,11 +152,12 @@ impl Store {
 )]
 fn write(path: &Path, state: &UiState) -> Result<(), String> {
     let parent = path.parent().ok_or("No parent folder")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temp.write_all(&bytes).map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
+    let saving = splat_content::file_fault::on_write(path);
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(&saving)?;
+    temp.write_all(&bytes).map_err(&saving)?;
+    temp.persist(path).map_err(|e| saving(e.error))?;
     Ok(())
 }
 
@@ -195,6 +215,20 @@ mod tests {
                 )]);
                 kept
             },
+            windows: BTreeMap::new(),
+        };
+        let state = UiState {
+            windows: BTreeMap::from([(
+                MAIN_WINDOW.to_owned(),
+                WindowPlace {
+                    x: 40.0,
+                    y: 30.0,
+                    width: 1400.0,
+                    height: 900.0,
+                    maximized: true,
+                },
+            )]),
+            ..state
         };
         store.save(&state);
         assert_eq!(Store::at(path.clone()).load(), state);
@@ -208,6 +242,7 @@ mod tests {
         fs::write(&path, r#"{"page":"Party","touchpad_speed":4}"#).unwrap();
         let read = Store::at(path.clone()).load();
         assert_eq!(read.page.as_deref(), Some("Party"));
+        assert!(read.windows.is_empty(), "no place kept: the default size");
         assert_eq!(read.touchpad_speed, crate::touchpad::TouchpadSpeed::Four);
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());

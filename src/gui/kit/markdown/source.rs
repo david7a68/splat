@@ -1,4 +1,5 @@
 //! Source positions for a Reader that reports presses.
+use super::found::{Match, Place};
 use super::placed::Placement;
 use super::rows::RowAt;
 use gpui::{
@@ -308,6 +309,9 @@ pub(super) enum Pressed {
 #[derive(Default)]
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
+    /// The table cells drawn, by block, row and shown column: a find's match in a cell is marked
+    /// on it (`tint_found`).
+    cells: RefCell<Vec<CellHit>>,
     control: Cell<bool>,
     ignored: RefCell<Vec<Bounds<Pixels>>>,
     /// Which slots the frame placed, and where.
@@ -319,16 +323,33 @@ pub(super) struct Presses {
 pub(super) struct Recorder {
     presses: Rc<Presses>,
     row: RowAt,
+    /// The drawn block it records.
+    block: usize,
 }
 
 impl Recorder {
-    pub fn new(presses: Rc<Presses>, row: RowAt) -> Self {
-        Self { presses, row }
+    pub fn new(presses: Rc<Presses>, row: RowAt, block: usize) -> Self {
+        Self {
+            presses,
+            row,
+            block,
+        }
+    }
+
+    /// A table's cell at `row` in shown column `position`, drawn at `bounds`.
+    pub fn cell(&self, bounds: Bounds<Pixels>, row: usize, position: usize) {
+        self.presses.cells.borrow_mut().push(CellHit {
+            block: self.block,
+            row,
+            position,
+            bounds,
+        });
     }
 
     fn push(&self, bounds: Bounds<Pixels>, range: SourceRange, kind: HitKind) {
         self.presses.hits.borrow_mut().push(Hit {
             row: self.row,
+            block: self.block,
             bounds,
             range,
             kind,
@@ -381,9 +402,19 @@ impl Recorder {
     }
 }
 
+/// A table cell as one frame drew it (`Recorder::cell`).
+struct CellHit {
+    block: usize,
+    row: usize,
+    position: usize,
+    bounds: Bounds<Pixels>,
+}
+
 struct Hit {
     /// The row of the drawn block it is of.
     row: RowAt,
+    /// The drawn block it is of.
+    block: usize,
     bounds: Bounds<Pixels>,
     range: SourceRange,
     kind: HitKind,
@@ -810,6 +841,47 @@ impl Presses {
         let range = SourceByte(range.start)..SourceByte(range.end);
         tint(&self.hits.borrow(), source, &range, space)
     }
+
+    /// The boxes of each of a find's `found` matches (in draw order, by block) on the rows built,
+    /// as `each(index, box)`, from where each is drawn (`found::Place`): a paragraph's words by
+    /// their shown bytes, a cell by its bounds, a block drawn whole by its rows. One pass over the
+    /// frame's hits and cells, each finding its block's matches by a binary search: O(hits × log
+    /// matches + boxes), so the matches off the built rows are never visited.
+    pub fn tint_found(&self, found: &[Match], mut each: impl FnMut(usize, Bounds<Pixels>)) {
+        let of_block = |block: usize| {
+            found.partition_point(|found| found.block < block)
+                ..found.partition_point(|found| found.block <= block)
+        };
+        for hit in self.hits.borrow().iter() {
+            for at in of_block(hit.block) {
+                #[cfg(test)]
+                super::placed::VISITED.with(|visited| visited.set(visited.get() + 1));
+                match (&found[at].place, &hit.kind) {
+                    (Place::Words(shown), HitKind::Words(layout, text, _)) => {
+                        let origin = layout.bounds().origin;
+                        for bounds in super::words::line_boxes(layout, shown.clone(), text, origin)
+                        {
+                            each(at, Bounds::new(bounds.origin + origin, bounds.size));
+                        }
+                    }
+                    (Place::Whole, HitKind::Row(..) | HitKind::Block) => each(at, hit.bounds),
+                    _ => {}
+                }
+            }
+        }
+        for cell in self.cells.borrow().iter() {
+            for at in of_block(cell.block) {
+                if found[at].place
+                    == (Place::Cell {
+                        row: cell.row,
+                        position: cell.position,
+                    })
+                {
+                    each(at, cell.bounds);
+                }
+            }
+        }
+    }
 }
 
 /// The boxes that show `range` of `source` selected, from one frame's hits: the one rule for
@@ -827,15 +899,29 @@ fn tint(
     space: SpaceWidth<'_>,
 ) -> Vec<Bounds<Pixels>> {
     let mut boxes = Vec::new();
-    let meets = |bytes: &SourceRange| bytes.start < range.end && range.start < bytes.end;
-    let holds = |at: SourceByte| range.start <= at && at < range.end;
     #[cfg(test)]
     crate::gui::kit::note_editor::TINT_VISITS.with(|visits| visits.set(visits.get() + hits.len()));
-    for hit in hits.iter().filter(|hit| meets(&hit.range)) {
+    for hit in hits {
+        tint_hit(hit, source, range, space, &mut boxes);
+    }
+    boxes
+}
+
+/// The boxes of `range` on one hit (`tint`'s rule for each kind), added to `boxes`.
+fn tint_hit(
+    hit: &Hit,
+    source: &str,
+    range: &SourceRange,
+    space: SpaceWidth<'_>,
+    boxes: &mut Vec<Bounds<Pixels>>,
+) {
+    let meets = |bytes: &SourceRange| bytes.start < range.end && range.start < bytes.end;
+    let holds = |at: SourceByte| range.start <= at && at < range.end;
+    if meets(&hit.range) {
         match &hit.kind {
             HitKind::Words(layout, text, map) => {
                 let words = Drawn { layout, text, map };
-                words.tint((source, &hit.range), range, space, &mut boxes);
+                words.tint((source, &hit.range), range, space, boxes);
             }
             HitKind::Row(line, look) => match look {
                 Look::Whole => {
@@ -848,7 +934,7 @@ fn tint(
                         let width = space(None);
                         let cell =
                             Bounds::new(hit.bounds.origin, size(width, hit.bounds.size.height));
-                        add_cell(&mut boxes, cell);
+                        add_cell(boxes, cell);
                     }
                 }
             },
@@ -864,7 +950,6 @@ fn tint(
             }
         }
     }
-    boxes
 }
 
 /// The line break that ends source line `line`, if it has one.

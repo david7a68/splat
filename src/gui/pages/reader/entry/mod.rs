@@ -12,7 +12,7 @@
 //! (identity, vitals, the ability table whose numbers roll, detail rows, rules prose with its
 //! actions as tiles and its spells), or the common layout (an item's summary, a spell's facts,
 //! the source's facts and prose, each section under its heading), a class's traits and features,
-//! a reading's related entries, and then the closed end sections: Source text, Technical details,
+//! a reading's related entries, and then the closed end sections: Source text, What Splat applies,
 //! Source and identifiers.
 //!
 //! A pressed dice number asks for its roll in the app's state context (`rolls::take_ask`, taken
@@ -148,6 +148,8 @@ pub struct EntryView {
     on_named: Option<OnNote>,
     jump: Option<ScrollHandle>,
     landing: Option<kit::markdown::Landing>,
+    /// The pane's find: the entry's prose marks its matches (`find`).
+    find: Option<kit::FindHandle>,
     wide: bool,
     /// The caller's element in place of the drawn sections (`text`).
     text: Option<AnyElement>,
@@ -178,6 +180,7 @@ impl EntryView {
             on_named: None,
             jump: None,
             landing: None,
+            find: None,
             wide: false,
             text: None,
         }
@@ -303,6 +306,14 @@ impl EntryView {
         self
     }
 
+    /// The pane's find (`kit::find`): while its bar is open, the entry's prose (its sections,
+    /// summaries and rules text) marks the matches, and the current one comes into view. The
+    /// stat block's numbers and the tiles are not searched.
+    pub fn find(mut self, find: &kit::FindHandle) -> Self {
+        self.find = Some(find.clone());
+        self
+    }
+
     /// The entry drawn now with links the caller borrows (the Library's own notes, which it does
     /// not share), in place of the links given to `new`.
     pub fn render_with(self, links: &dyn Links, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -336,6 +347,8 @@ pub(super) struct Out<'w> {
     pub jump: Option<ScrollHandle>,
     /// The pane's side of its typed jump to a heading (`EntryView::lands`).
     pub landing: Option<kit::markdown::Landing>,
+    /// The pane's find (`EntryView::find`).
+    pub find: Option<kit::FindHandle>,
     /// Tables may pass the measure: every other part keeps it itself.
     pub wide: bool,
     items: Vec<AnyElement>,
@@ -479,6 +492,9 @@ impl Out<'_> {
         if let Some(landing) = &self.landing {
             markdown = markdown.lands(landing);
         }
+        if let Some(find) = &self.find {
+            markdown = markdown.find(find);
+        }
         self.notes_to_caller(markdown).into_any_element()
     }
 
@@ -487,7 +503,8 @@ impl Out<'_> {
         let markdown = kit::Markdown::new(id, text.clone())
             .fields()
             .document(self.document)
-            .entry(self.name.clone());
+            .entry(self.name.clone())
+            .when_some(self.find.as_ref(), |markdown, find| markdown.find(find));
         self.notes_to_caller(markdown).into_any_element()
     }
 
@@ -613,6 +630,7 @@ impl EntryView {
             on_named: self.on_named.clone(),
             jump: self.jump.clone(),
             landing: self.landing.clone(),
+            find: self.find.clone(),
             wide: self.wide,
             items: Vec::new(),
             count: 0,
@@ -744,7 +762,9 @@ fn reading_view(out: &mut Out<'_>, reading: &splat::content::Reading, links: &dy
     }
 }
 
-/// What is rarely wanted, closed: where the entry comes from, and how it is built.
+/// What is rarely wanted, closed: the source's words, what Splat applies from the entry (whether
+/// it does, its gaps, an item's fields and the data it reads), and where the entry comes from.
+/// "What Splat applies" is the one name for that data, here and in the docs.
 fn reference(out: &mut Out<'_>, text: &EntryText) {
     let entry = text.entry.as_ref();
     let source = &text.source;
@@ -757,59 +777,36 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
             .child(markdown);
         out.push(section);
     }
-    let technical = &text.reference.technical;
-    let item_details = entry.is_some_and(reader::has_item_details);
-    if (!styled && !technical.is_empty()) || item_details {
-        let mut body = Vec::new();
-        if let Some(entry) = entry.filter(|_| item_details) {
-            body.extend(details::item_details(out, entry));
-        }
-        for (title, words) in technical {
-            let id = out.next_id("technical");
-            let markdown = out.compact_markdown(id, words);
-            body.push(
-                kit::QuietSection::new(out.next_id("technical-section"), title.clone())
-                    .child(markdown)
-                    .into_any_element(),
-            );
-        }
-        let section = kit::QuietSection::new(out.next_id("technical-details"), "Technical details")
-            .children(body);
-        out.push(section);
-    }
-    // An unreadable file has no source or support details to report.
-    let Some(entry) = entry else {
-        return;
-    };
-    let conversion = entry.fields.get("splat_conversion");
-    let status = conversion
-        .and_then(|c| c.get("status"))
-        .and_then(|s| s.as_str());
-    let gap_list = |key: &'static str| {
-        conversion
-            .and_then(move |c| c.get(key))
-            .and_then(|v| v.as_sequence())
-            .into_iter()
-            .flatten()
-            .filter_map(|gap| gap.as_str())
-    };
-    let open_gaps: Vec<&str> = gap_list("engine_gaps")
-        // Only built-in rules can be on the implemented list. A note cannot claim it by name.
-        .filter(|gap| !source.builtin || !splat::content::adapters::is_implemented(gap))
-        .collect();
-    let support = match status {
-        Some("specified") if open_gaps.is_empty() => "Implemented",
-        Some("specified") => "Incomplete",
-        Some("informational") => "Reference only",
-        Some("partial") => "Conversion incomplete",
-        _ => "Not established",
-    };
     let c = colors();
     let line = |words: String| parts::item(kit::text(Type::Body, c.text, words));
     let mono = |words: String| parts::item(kit::text(Type::Mono, c.text, words));
-    let mut body: Vec<AnyElement> = Vec::new();
-    if !["world", "package"].contains(&entry.kind.as_str()) {
-        let mut applies: Vec<AnyElement> = vec![line(support.to_owned()).into_any_element()];
+    let mut applies: Vec<AnyElement> = Vec::new();
+    if let Some(entry) = entry.filter(|entry| !["world", "package"].contains(&entry.kind.as_str()))
+    {
+        let conversion = entry.fields.get("splat_conversion");
+        let status = conversion
+            .and_then(|c| c.get("status"))
+            .and_then(|s| s.as_str());
+        let gap_list = |key: &'static str| {
+            conversion
+                .and_then(move |c| c.get(key))
+                .and_then(|v| v.as_sequence())
+                .into_iter()
+                .flatten()
+                .filter_map(|gap| gap.as_str())
+        };
+        let open_gaps: Vec<&str> = gap_list("engine_gaps")
+            // Only built-in rules can be on the implemented list. A note cannot claim it by name.
+            .filter(|gap| !source.builtin || !splat::content::adapters::is_implemented(gap))
+            .collect();
+        let support = match status {
+            Some("specified") if open_gaps.is_empty() => "Implemented",
+            Some("specified") => "Incomplete",
+            Some("informational") => "Reference only",
+            Some("partial") => "Conversion incomplete",
+            _ => "Not established",
+        };
+        applies.push(line(support.to_owned()).into_any_element());
         if conversion.is_some() {
             for gap in gap_list("conversion_gaps").chain(open_gaps.iter().copied()) {
                 applies.push(mono(gap.to_owned()).into_any_element());
@@ -820,12 +817,33 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
                     .into_any_element(),
             );
         }
-        body.push(
-            kit::QuietSection::new(out.next_id("applies"), "What Splat applies")
-                .children(applies)
-                .into_any_element(),
-        );
     }
+    let item_details = entry.filter(|entry| reader::has_item_details(entry));
+    if let Some(entry) = item_details {
+        applies.extend(details::item_details(out, entry));
+    }
+    // A styled entry shows its data in its own layout; an item's data stays with its fields.
+    if !styled || item_details.is_some() {
+        for (title, words) in &text.reference.technical {
+            let id = out.next_id("technical");
+            let markdown = out.compact_markdown(id, words);
+            applies.push(
+                kit::QuietSection::new(out.next_id("technical-section"), title.clone())
+                    .child(markdown)
+                    .into_any_element(),
+            );
+        }
+    }
+    if !applies.is_empty() {
+        let section =
+            kit::QuietSection::new(out.next_id("applies"), "What Splat applies").children(applies);
+        out.push(section);
+    }
+    // An unreadable file has no source or support details to report.
+    let Some(entry) = entry else {
+        return;
+    };
+    let mut body: Vec<AnyElement> = Vec::new();
     body.push(line(source.owner.clone()).into_any_element());
     body.push(line(source.path.clone()).into_any_element());
     body.push(line(format!("{} · {}", entry.kind, entry.id)).into_any_element());

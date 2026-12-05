@@ -8,6 +8,21 @@ use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// The properties that say which note a file is and where it came from: its identity, kind,
+/// name and provenance. Only Splat writes them, for the note it makes; a copy of them in
+/// another file (a template made from a note) would make a second note with the same
+/// identity. Markdown data markers may not set them, and a template may not hold them
+/// (`note_template::note_from`).
+pub const IDENTITY_FIELDS: [&str; 7] = [
+    "splat_schema",
+    "splat_id",
+    "splat_key",
+    "splat_kind",
+    "splat_name",
+    "splat_origin",
+    "splat_sources",
+];
+
 /// A note's line that makes the table below it rollable. It holds no entry data.
 pub const ROLLS_MARKER: &str = "<!-- splat:rolls ";
 
@@ -25,6 +40,7 @@ pub mod contracts;
 pub mod creature_filter;
 pub mod definitions;
 pub mod dice_text;
+pub mod dm_words;
 pub mod encounter_group;
 pub mod inspiration;
 pub mod overrides;
@@ -41,6 +57,7 @@ pub mod loot;
 mod markdown;
 mod model;
 pub mod spell_rolls;
+pub mod uses;
 pub use markdown::{body_text, inline_text};
 mod shared;
 mod shared_text;
@@ -306,50 +323,79 @@ pub fn note_id(text: &str) -> Option<Uuid> {
     Uuid::parse_str(string(&fields, "splat_id").ok()?).ok()
 }
 
+/// A note that failed a check: why, and what Splat could still read of it (#973).
+#[derive(Debug, Clone)]
+pub struct Failed {
+    pub message: String,
+    /// The note as a valid one would read, when only a check after the reading failed and the
+    /// reading was whole ([`Entry::whole`]): its id, name, kind, key and every field, and each
+    /// thing it requires by id. None otherwise: then it may be any note and require anything.
+    pub known: Option<Box<Entry>>,
+}
+
+impl Failed {
+    fn unknown(message: String) -> Self {
+        Self {
+            message,
+            known: None,
+        }
+    }
+}
+
 impl Entry {
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
-        Self::parse_text(path, text, None)
+        Self::read(path, text).map_err(|failed| failed.message)
+    }
+
+    /// [`Entry::parse`] that keeps what it could read of a note that fails a check.
+    pub fn read(path: &str, text: &str) -> Result<Self, Failed> {
+        Self::read_text(path, text, None)
     }
 
     fn parse_embedded(path: &str, text: &'static str) -> Result<Self, String> {
         let source = SharedText::embedded(text);
-        Self::parse_text(path, text, Some(&source))
+        Self::read_text(path, text, Some(&source)).map_err(|failed| failed.message)
     }
 
-    fn parse_text(path: &str, text: &str, source: Option<&SharedText>) -> Result<Self, String> {
+    fn read_text(path: &str, text: &str, source: Option<&SharedText>) -> Result<Self, Failed> {
         #[cfg(any(test, feature = "test-support"))]
         work::entry_work(work::EntryWork::Parse);
         let Front {
             text,
             mut fields,
             end,
-        } = front(text)?;
+        } = front(text).map_err(Failed::unknown)?;
         let rest = &text["---\n".len()..];
         match fields.get("splat_schema").and_then(Value::as_u64) {
             Some(2) => {}
-            _ => return Err("Unsupported content schema; expected 2".into()),
+            _ => {
+                return Err(Failed::unknown(
+                    "Unsupported content schema; expected 2".into(),
+                ));
+            }
         }
         let Identity {
             id,
             name,
             kind,
             key,
-        } = identity(&fields)?;
+        } = identity(&fields).map_err(Failed::unknown)?;
         let body = rest.get(end + 5..).unwrap_or("");
         let tables = stat_blocks::owns(
             &kind,
             fields.contains_key("splat_character") || body.contains("path=splat_payload"),
         );
         if tables {
-            markdown::read(&stat_blocks::without_marked_stats(body, &kind), &mut fields)?;
+            markdown::read(&stat_blocks::without_marked_stats(body, &kind), &mut fields)
+                .map_err(Failed::unknown)?;
         } else {
-            markdown::read(body, &mut fields)?;
+            markdown::read(body, &mut fields).map_err(Failed::unknown)?;
         }
         let flags = formats::read(&text, &mut fields);
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
-        let (inventory, inventory_containers) = inventory(body)?;
+        let (inventory, inventory_containers) = inventory(body).map_err(Failed::unknown)?;
         let entry = Self::from(EntryData {
             path: path.into(),
             id,
@@ -372,11 +418,33 @@ impl Entry {
             inventory_containers,
             flags,
         });
-        entry.validate_shape()?;
-        entry.reading()?;
-        character::validate(&entry)?;
-        definitions::conversion(&entry)?;
-        Ok(entry)
+        // Every field is read: a fault from here on leaves the note's facts known.
+        let checked = entry
+            .validate_shape()
+            .and_then(|()| entry.reading())
+            .and_then(|_| character::validate(&entry))
+            .and_then(|()| definitions::conversion(&entry));
+        match checked {
+            Ok(_) => Ok(entry),
+            Err(message) => Err(Failed {
+                message,
+                known: entry.whole().then(|| Box::new(entry)),
+            }),
+        }
+    }
+
+    /// Whether a note's reading kept everything: no field or item was dropped or skipped (any
+    /// flag), it is not the campaign's manifest (whose rule choices are read later), and each
+    /// thing it requires is named by id, which needs no other note to read. Only such a broken
+    /// note's facts are known (#973); when in doubt it may require anything.
+    fn whole(&self) -> bool {
+        self.flags.is_empty()
+            && self.kind != "campaign"
+            && required_references(self).is_ok_and(|references| {
+                references
+                    .iter()
+                    .all(|reference| matches!(reference, Reference::Id(_)))
+            })
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
         self.fields
@@ -1117,7 +1185,7 @@ fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(crate::file_fault::cause(&error)),
     }
 }
 
@@ -1319,10 +1387,22 @@ pub struct Folder {
     by_path: std::collections::HashMap<String, usize>,
     pub entries: Vec<Entry>,
     pub errors: Vec<Diagnostic>,
+    /// What was read of each note in `errors` that failed a check after its fields were read
+    /// (`Failed::known`), by path. A note in `errors` that is not here is of unknown content.
+    broken: std::collections::BTreeMap<String, Entry>,
     /// Which reading this is: a new one each time the folder is parsed, the same while a
     /// reading is reused because no text changed. A cache built from readings compares these,
     /// never addresses, which a freed reading can hand to the next one.
     generation: u64,
+    /// What each file in `texts` uses (`uses::of_file`), in the same order. A file whose text
+    /// is the same as in the folder's last reading keeps that reading's list unread.
+    uses: Vec<Arc<[uses::UseTarget]>>,
+    /// The files in `texts` that use each target: the index `users` reads.
+    users: std::collections::HashMap<uses::UseTarget, Vec<usize>>,
+    /// How many files this reading read for their uses: the files that changed since the last.
+    uses_read: usize,
+    /// Each entry's place in `entries`, by path (`note`).
+    entry_at: std::collections::HashMap<String, usize>,
 }
 
 /// A file's text, or for an ordinary note only enough to see that it changed.
@@ -1354,6 +1434,47 @@ impl Folder {
         self.generation
     }
 
+    /// The notes in `errors` whose facts are known: each is what a valid note with its fields
+    /// would be. A caller asks them what it asks a valid note, and blocks what they name.
+    pub fn broken(&self) -> impl Iterator<Item = &Entry> {
+        self.broken.values()
+    }
+
+    /// The broken note at this path, when its facts are known.
+    pub fn known(&self, path: &str) -> Option<&Entry> {
+        self.broken.get(path)
+    }
+
+    /// The problems of files of which nothing is known: such a file may be any note and may
+    /// require anything, so it stops every answer that needs all notes.
+    pub fn unknown(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.errors
+            .iter()
+            .filter(|error| !self.broken.contains_key(&error.path))
+    }
+
+    /// The paths of the files that use `target` (`uses::of_file`): a note or a plain file.
+    pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
+        self.users
+            .get(target)
+            .into_iter()
+            .flatten()
+            .map(|&at| self.texts[at].0.as_str())
+    }
+
+    /// The note at this path: a valid entry, or a broken note whose facts are known.
+    pub fn note(&self, path: &str) -> Option<&Entry> {
+        self.entry_at
+            .get(path)
+            .map(|&at| &self.entries[at])
+            .or_else(|| self.broken.get(path))
+    }
+
+    /// How many files this reading read for their uses (tests): one after one file changed.
+    pub fn uses_read(&self) -> usize {
+        self.uses_read
+    }
+
     /// The text of a note, or of a file with a problem, as this reading saw it.
     pub fn text(&self, path: &str) -> Option<&str> {
         self.texts[*self.by_path.get(path)?].1.as_str()
@@ -1370,11 +1491,14 @@ impl Folder {
 
 /// [`read_directory`], shared: later reads of unchanged notes return the same `Folder`.
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
+    /// Each file's links as it was walked: `None` when the last reading had the same text.
+    type Links = Vec<Option<Vec<uses::UseTarget>>>;
     fn walk(
         root: &Path,
         current: &Path,
         files: &mut Vec<(String, Text, bool)>,
         errors: &mut Vec<Diagnostic>,
+        (previous, links): (Option<&Folder>, &mut Links),
     ) -> Result<(), String> {
         let mut report = |path: &Path, message: String| {
             errors.push(Diagnostic {
@@ -1388,9 +1512,9 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         };
         let listing = match std::fs::read_dir(current) {
             Ok(listing) => listing,
-            Err(error) if current == root => return Err(format!("{}: {error}", root.display())),
+            Err(error) if current == root => return Err(crate::file_fault::on_read(root)(error)),
             Err(error) => {
-                report(current, error.to_string());
+                report(current, crate::file_fault::cause(&error));
                 return Ok(());
             }
         };
@@ -1398,7 +1522,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         for entry in listing {
             match entry {
                 Ok(entry) => paths.push(entry.path()),
-                Err(error) => report(current, error.to_string()),
+                Err(error) => report(current, crate::file_fault::cause(&error)),
             }
         }
         paths.sort();
@@ -1428,7 +1552,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                 continue;
             }
             if meta.is_dir() {
-                walk(root, &path, files, errors)?
+                walk(root, &path, files, errors, (previous, &mut *links))?
             } else if path.extension().is_some_and(|x| x == "md") {
                 let text = match unless_vanished(std::fs::read_to_string(&path)) {
                     Ok(Some(text)) => text,
@@ -1483,12 +1607,21 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                     }
                 };
                 // A problem names this file, and a repair needs its text.
-                let text = if note || errors.len() != problems {
-                    Text::Kept(text.into())
+                let (kept, plain) = if note || errors.len() != problems {
+                    (Text::Kept(text.into()), None)
                 } else {
-                    Text::digest(&text)
+                    (Text::digest(&text), Some(text))
                 };
-                files.push((name, text, note));
+                let text = plain.as_deref().or(kept.as_str()).unwrap_or_default();
+                // Its links, unless the last reading read the same text.
+                let same = previous.is_some_and(|previous| {
+                    previous
+                        .by_path
+                        .get(&name)
+                        .is_some_and(|&at| previous.texts[at].1 == kept)
+                });
+                links.push((!same).then(|| uses::of_file(text, None)));
+                files.push((name, kept, note));
             }
         }
         Ok(())
@@ -1502,7 +1635,15 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut texts = Vec::new();
     let mut walked = Vec::new();
-    walk(root, root, &mut texts, &mut walked)?;
+    let previous = read_cache::last(&key);
+    let mut links = Vec::new();
+    walk(
+        root,
+        root,
+        &mut texts,
+        &mut walked,
+        (previous.as_deref(), &mut links),
+    )?;
     if let Some(found) = read_cache::find(&key, &texts, &walked) {
         return Ok(found);
     }
@@ -1518,18 +1659,22 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .par_iter()
         .map(|(path, text)| {
             let source = SharedText::from(Arc::clone(text));
-            Entry::parse_text(path, text, Some(&source)).map_err(|message| Diagnostic {
-                path: (*path).clone(),
-                message,
-            })
+            Entry::read_text(path, text, Some(&source))
         })
         .collect();
     let mut entries = Vec::new();
     let mut errors = walked.clone();
-    for result in parsed {
+    let mut known = Vec::new();
+    for (result, (path, _)) in parsed.into_iter().zip(&files) {
         match result {
             Ok(entry) => entries.push(entry),
-            Err(error) => errors.push(error),
+            Err(failed) => {
+                errors.push(Diagnostic {
+                    path: (*path).clone(),
+                    message: failed.message,
+                });
+                known.extend(failed.known.map(|entry| *entry));
+            }
         }
     }
     let by_path: std::collections::HashMap<_, _> = texts
@@ -1538,14 +1683,62 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .map(|(at, (path, _, _))| (path.clone(), at))
         .collect();
     let catalogue = entries.clone();
+    // A broken note is known only when it names what it requires by id (`Entry::whole`): it
+    // needs no link resolved, so its reading costs nothing per readable note.
     for entry in &mut entries {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
         list_formats::resolve(entry, &catalogue, source);
     }
     drop(catalogue);
+    let broken: std::collections::BTreeMap<String, Entry> = known
+        .into_iter()
+        .map(|entry| (entry.path.clone(), entry))
+        .collect();
+    // Each file's uses: a changed note adds its reference fields to its links; an unchanged
+    // file keeps the last reading's list. Then the index by target.
+    let notes: std::collections::HashMap<&str, &Entry> = entries
+        .iter()
+        .chain(broken.values())
+        .map(|entry| (entry.path.as_str(), entry))
+        .collect();
+    let mut uses_read = 0;
+    let file_uses: Vec<Arc<[uses::UseTarget]>> = texts
+        .iter()
+        .zip(links)
+        .map(|((path, _, _), links)| match links {
+            Some(mut links) => {
+                uses_read += 1;
+                if let Some(entry) = notes.get(path.as_str()) {
+                    let fields = uses::of_file("", Some(entry));
+                    links.extend(fields);
+                    links.sort_unstable();
+                    links.dedup();
+                }
+                Arc::from(links)
+            }
+            None => {
+                let previous = previous.as_deref().expect("a kept list has a last reading");
+                previous.uses[previous.by_path[path]].clone()
+            }
+        })
+        .collect();
+    drop(notes);
+    // Pack last: the uses above read the fields whole.
     let fields = fields::FieldPool::default();
     for entry in &mut entries {
         entry.fields.pack(&fields, false);
+    }
+    let entry_at = entries
+        .iter()
+        .enumerate()
+        .map(|(at, entry)| (entry.path.clone(), at))
+        .collect();
+    let mut users: std::collections::HashMap<uses::UseTarget, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (at, targets) in file_uses.iter().enumerate() {
+        for target in targets.iter() {
+            users.entry(target.clone()).or_default().push(at);
+        }
     }
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let folder = Arc::new(Folder {
@@ -1554,7 +1747,12 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         by_path,
         entries,
         errors,
+        broken,
         generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        uses: file_uses,
+        users,
+        uses_read,
+        entry_at,
     });
     read_cache::keep(key, folder.clone());
     Ok(folder)
@@ -1587,6 +1785,11 @@ mod read_cache {
             locks.retain(|_, lock| Arc::strong_count(lock) > 1);
         }
         locks.entry(key.clone()).or_default().clone()
+    }
+
+    /// The folder's last reading, whatever its texts.
+    pub(super) fn last(key: &Key) -> Option<Arc<Folder>> {
+        CACHE.lock().ok()?.as_ref()?.get(key).cloned()
     }
 
     pub(super) fn find(

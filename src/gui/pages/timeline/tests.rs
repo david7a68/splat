@@ -92,7 +92,7 @@ fn session_notes_timeline_steps() {
         (renamed.title.as_str(), renamed.place.as_str()),
         ("Rest at the mill", "Old mill")
     );
-    assert!(renamed.session.is_some(), "the rest is the session's");
+    assert!(renamed.own_session().is_some(), "the rest is the session's");
     // The title was typed letter by letter: the offer names only the old name the note's link
     // says.
     let old = shell.read(|root| {
@@ -286,6 +286,10 @@ fn add_name_rule_remove_and_save() {
     shell.click("Mark not at full");
     shell.settle();
     assert!(!restores(&mut shell));
+    // Its result is the list's, in the list's footer; the keyboard is in the open event's
+    // column, a scope of its own: Ctrl+Z there presses no Undo of the list (`kit::undo_key`).
+    shell.press("ctrl-z");
+    assert!(!restores(&mut shell), "no Undo of the other pane");
     crate::gui::pages::sessions::tests::capture(
         &mut shell,
         "session-plan__33-timeline-rest-ruling-off__1200x800",
@@ -479,6 +483,12 @@ fn a_journeys_checks() {
     shell.settle();
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     assert!(shell.bounds("Undo roll 1 travel check").is_some());
+    // The block is its Undo's scope: Ctrl+Z with the keyboard on Roll presses it.
+    shell.press("ctrl-z");
+    assert!(event(&mut shell).checks.is_empty(), "Ctrl+Z: Undo roll");
+    shell.click(&format!("id:timeline-checks-{journey}-roll-0"));
+    shell.settle();
+    assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     crate::gui::pages::sessions::tests::capture(
         &mut shell,
         "travel-checks__07-travel-checks-timeline__1200x800",
@@ -511,7 +521,7 @@ fn the_add_strip_shares_more_when_short() {
         shell.read(|root| root.app.lookup.open),
         "Lookup beside the page"
     );
-    for kept in ["Add Fight", "Add Long rest"] {
+    for kept in ["Add Fight event", "Add Long rest"] {
         assert!(shell.bounds(kept).is_some(), "{kept} stays on the line");
     }
     assert!(shell.bounds("Add Day").is_none(), "Day goes to More");

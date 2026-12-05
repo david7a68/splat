@@ -133,6 +133,21 @@ fn edit_details_discard_and_undo() {
     shell.click(&format!("id:campaign_name-{}", first.id));
     shell.type_text(" Draft");
     assert!(!shell.read(|root| root.app.campaigns.form_unchanged()));
+    // The details form is a registered form: the rail names its draft, and closing asks first.
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Campaign details draft")
+    );
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Campaign details have unsaved changes.")
+    );
+    shell.click("Keep editing");
     shell.click("Discard");
     assert_eq!(
         shell.read(|root| root.app.campaigns.form_words().0.to_owned()),
@@ -194,10 +209,22 @@ fn edit_details_discard_and_undo() {
         Some(other.id),
         "the form and its draft stay"
     );
-    // Without the block, Save details saves.
+    // Without the block, Ctrl+S in the field presses Save details: B's details change, and the
+    // open campaign stays open (a save of details opens nothing).
     shell.update(|root, _, _| root.app.lookup.discard_generated());
-    shell.click("Save details");
+    // On another tab the form is not on screen: Ctrl+S there saves nothing of it.
+    shell.click("Recording and processing");
+    shell.press("ctrl-s");
+    assert_eq!(
+        stored(&mut shell),
+        Some(other.name.clone()),
+        "Ctrl+S does not save a form that is not on screen"
+    );
+    shell.click("Account and campaigns");
+    shell.click(&format!("id:campaign_name-{}", other.id));
+    shell.press("ctrl-s");
     assert_eq!(stored(&mut shell), Some(format!("{} Renamed", other.name)));
+    assert_eq!(shell.read(|root| root.app.campaigns.active_id()), active);
 }
 
 /// Remove… opens the confirm dialog; Escape keeps the campaign; Remove from Splat forgets it.
@@ -205,6 +232,22 @@ fn edit_details_discard_and_undo() {
 fn remove_asks_first() {
     let mut shell = settings("settings", Seed::Campaign);
     after_the_account_steps(&mut shell);
+    // The version, as one quiet line.
+    let version = format!("Splat {}", crate::commands::VERSION);
+    assert!(shell.texts().iter().any(|(text, _)| *text == version));
+    // The switcher's last item opens the add form, also while there are campaigns.
+    shell.click("Library");
+    let switcher = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Active campaign: "))
+        .expect("the switcher");
+    shell.click(&switcher);
+    shell.click("Add campaign");
+    assert_eq!(shell.read(|root| root.app.page), Page::Settings);
+    assert!(
+        shell.read(|root| root.pages.settings.add_open),
+        "the add form opens"
+    );
     let second = shell.read(|root| root.app.campaigns.all()[1].clone());
     let count = shell.read(|root| root.app.campaigns.all().len());
     shell.click(&format!("id:campaign-more-{}", second.id));
@@ -220,6 +263,151 @@ fn remove_asks_first() {
     shell.click("Remove from Splat");
     assert_eq!(shell.read(|root| root.app.campaigns.all().len()), count - 1);
     assert!(shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)));
+    let order = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .campaigns
+                .all()
+                .iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let active = |shell: &mut Shell| shell.read(|root| root.app.campaigns.active_id());
+    // A: the open campaign's removal opens the first one left, and says so with Undo. The
+    // earlier removal's result (B, unrelated) stays, with its own Undo: one result per campaign.
+    let first = shell.read(|root| root.app.campaigns.active_campaign().expect("one is open"));
+    let before = order(&mut shell);
+    shell.click(&format!("id:campaign-more-{}", first.id));
+    shell.click("Remove…");
+    shell.click("Remove from Splat");
+    assert!(
+        active(&mut shell).is_some_and(|id| id != first.id),
+        "another opens"
+    );
+    assert!(
+        shell
+            .bounds(&format!("Undo remove {}", second.name))
+            .is_some(),
+        "B keeps its own Undo"
+    );
+    shell.capture("settings__15-campaign-removed__1200x800");
+    // B's folder: an editor renames B in its Campaign.md after the removal.
+    let manifest = second.path.join("Campaign.md");
+    let renamed = std::fs::read_to_string(&manifest).unwrap().replacen(
+        &format!("splat_name: {}", second.name),
+        "splat_name: Renamed By Hand",
+        1,
+    );
+    assert!(
+        renamed.contains("Renamed By Hand"),
+        "the fixture holds the name"
+    );
+    std::fs::write(&manifest, &renamed).unwrap();
+    // Ctrl+Z that comes after a change of page, before a frame shows it: the Undo drawn is of
+    // the page gone, so nothing is undone.
+    // The key comes in the same turn as the change, before any frame draws it.
+    let pressed = shell.update(|root, window, cx| {
+        root.show_page(Page::World, cx);
+        let keystroke = gpui::Keystroke::parse("ctrl-z").expect("a keystroke");
+        let down = gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let view = root.undo_view(cx);
+        let pressed = crate::gui::kit::undo_key::key_down(&down, &root.focus, view, window, cx);
+        crate::gui::kit::undo_key::key_up(&gpui::KeyUpEvent { keystroke }, window, cx);
+        pressed.flatten().is_some()
+    });
+    assert!(!pressed, "no Undo of a page gone");
+    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    // Undo of A by Ctrl+Z, which presses the newest Undo of the campaigns pane (A's, the newer
+    // of the two): its registration comes back at its place, open again; B stays removed. The
+    // key is held down across a frame: it acts once.
+    shell.key_down("ctrl-z");
+    shell.key_down("ctrl-z");
+    shell.key_up("ctrl-z");
+    assert!(
+        shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
+        "B stays removed"
+    );
+    assert_eq!(order(&mut shell), before);
+    assert_eq!(active(&mut shell), Some(first.id));
+    assert!(
+        shell
+            .bounds(&format!("Undo remove {}", first.name))
+            .is_none()
+    );
+    assert!(
+        shell
+            .bounds(&format!("Undo remove {}", second.name))
+            .is_some(),
+        "B's Undo stays"
+    );
+    // Undo of B: only the registration comes back; the editor's words stay in its file.
+    shell.click(&format!("Undo remove {}", second.name));
+    assert!(shell.read(|root| root.app.campaigns.all().iter().any(|c| c.id == second.id)));
+    assert_eq!(
+        std::fs::read_to_string(&manifest).unwrap(),
+        renamed,
+        "Undo writes no campaign file"
+    );
+    // After Splat's own later save, Undo puts back only that campaign's entry: the later save
+    // stays (a third campaign opened since), and the removed one does not open over it.
+    shell.click(&format!("id:campaign-more-{}", first.id));
+    shell.click("Remove…");
+    shell.click("Remove from Splat");
+    let third = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .find(|c| c.id != second.id && Some(c.id) != root.app.campaigns.active_id())
+            .map(|c| c.id)
+            .expect("a third campaign")
+    });
+    shell.update(|root, _, _| root.app.campaigns.open_campaign(third));
+    assert_eq!(active(&mut shell), Some(third));
+    shell.click(&format!("Undo remove {}", first.name));
+    assert!(
+        shell.read(|root| root.app.campaigns.all().iter().any(|c| c.id == first.id)),
+        "the removed campaign is back"
+    );
+    assert_eq!(active(&mut shell), Some(third), "the later save stays");
+    shell.update(|root, _, _| root.app.campaigns.open_campaign(first.id));
+    // A Campaign.md gone since the removal: Undo refuses, and makes no file.
+    shell.click(&format!("id:campaign-more-{}", second.id));
+    shell.click("Remove…");
+    shell.click("Remove from Splat");
+    std::fs::remove_file(&manifest).unwrap();
+    // Ctrl+Z does what the Undo does: it refuses, and says why.
+    shell.press("ctrl-z");
+    shell.settle();
+    let why = format!("Undo cannot put {} back", second.name);
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with(&why)),
+        "the refusal says why: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    assert!(
+        shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
+        "a removed campaign whose Campaign.md is gone stays removed"
+    );
+    assert!(!manifest.exists(), "Undo makes no Campaign.md");
+    assert!(
+        shell
+            .bounds(&format!("Undo remove {}", second.name))
+            .is_some(),
+        "a refused Undo stays"
+    );
+    // The window's title names the open campaign and the page.
+    assert_eq!(
+        shell.read(|root| root.title.clone()),
+        format!("{} · Settings — Splat", first.name)
+    );
 }
 
 /// With no campaign, the add form is open; Add waits for a name and a folder, then adds the
@@ -260,6 +448,85 @@ fn recording_tab() {
     assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Recording));
     assert!(shell.bounds("Speech API key").is_some());
     shell.capture("settings-recording__01-tab__1200x800");
+    // Reset puts Splat's own instructions back, and the DM's words wait in a result with Undo.
+    // A: the first pass; an unrelated B: the second pass. Undo of A brings A's words back on
+    // screen and in the settings, and B's reset stays.
+    // (A window tall enough for both editors: the tab does not scroll yet.)
+    drop(shell);
+    let mut shell = Shell::with_size(
+        "settings-recording-tall",
+        Seed::Campaign,
+        size(px(1200.0), px(1600.0)),
+    );
+    shell.click("Settings");
+    shell.click("Recording and processing");
+    use crate::processing::settings::view::Prompt;
+    let prompt = |shell: &mut Shell, which: Prompt| {
+        shell.read(move |root| root.app.processing.prompt(which).to_owned())
+    };
+    let defaults = (
+        prompt(&mut shell, Prompt::Clean),
+        prompt(&mut shell, Prompt::Review),
+    );
+    shell.click("Transcript and summary instructions");
+    shell.click("First pass: clean and mark");
+    shell.type_text(" Keep the bard’s rhymes.");
+    shell.click("Second pass: check and summarize");
+    shell.type_text(" Short.");
+    let mine = prompt(&mut shell, Prompt::Clean);
+    assert!(mine.contains("Keep the bard’s rhymes."), "{mine}");
+    shell.click("Reset: First pass: clean and mark");
+    shell.click("Reset: Second pass: check and summarize");
+    assert_eq!(prompt(&mut shell, Prompt::Clean), defaults.0);
+    assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1);
+    shell.capture("settings-recording__02-instructions-reset__1200x1600");
+    shell.click("Undo change to first pass instructions");
+    assert_eq!(prompt(&mut shell, Prompt::Clean), mine);
+    assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1, "B stays");
+    // The editor follows the setting (`kit::field`'s `follow`): A's words are back on screen.
+    shell.capture("settings-recording__03-reset-undone__1200x1600");
+    assert!(
+        shell
+            .bounds("Undo change to first pass instructions")
+            .is_none()
+    );
+    // An edit of the second pass ends its Reset's Undo: the Undo would write over the edit.
+    shell.click("Second pass: check and summarize");
+    shell.type_text("!");
+    assert!(
+        shell
+            .bounds("Undo change to second pass instructions")
+            .is_none()
+    );
+    // One rule for the tab: every change above waits for Save settings. Nothing is in use yet,
+    // the rail names the draft, and Ctrl+S saves it.
+    let in_use =
+        |shell: &mut Shell| shell.read(|root| root.app.processing.in_use().clean_prompt.clone());
+    let rail = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Recording settings draft")
+    };
+    assert_eq!(
+        in_use(&mut shell),
+        defaults.0,
+        "an edit is not in use before Save"
+    );
+    assert!(rail(&mut shell), "the rail names the draft");
+    shell.capture("settings-recording__04-unsaved__1200x1600");
+    // Closing asks first, and Keep editing comes back to this tab, from another one.
+    shell.click("Touchpad");
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    shell.click("Keep editing");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
+        "Keep editing opens the tab that holds the draft"
+    );
+    shell.click("Second pass: check and summarize");
+    shell.press("ctrl-s");
+    assert_eq!(in_use(&mut shell), mine, "Ctrl+S saved the form");
+    assert!(!rail(&mut shell), "no draft is left");
     // `Choose input` on a session's recording opens this tab with the keyboard on the input
     // drop-down: a key opens its list.
     shell.click("Account and campaigns");
@@ -275,6 +542,25 @@ fn recording_tab() {
         shell.bounds("Table microphone").is_some(),
         "the input drop-down has the keyboard: {:?}",
         crate::gui::kit::probe::names()
+    );
+    // The drop-down shows the form's choice, also before Save; the input in use changes on
+    // Save only.
+    shell.click("Table microphone");
+    let input = |shell: &mut Shell| shell.read(|root| root.app.processing.in_use().input.clone());
+    let shown = |shell: &mut Shell| {
+        shell.click("Recording input");
+        let shown = shell.bounds("Table microphone (checked)").is_some();
+        shell.press("escape");
+        shown
+    };
+    assert!(shown(&mut shell), "the drop-down shows the chosen input");
+    assert_eq!(input(&mut shell), None, "not in use before Save");
+    shell.press("ctrl-s");
+    assert!(shown(&mut shell), "and after Save");
+    assert_eq!(
+        input(&mut shell).as_deref(),
+        Some("table.mic"),
+        "in use after Save"
     );
 }
 
@@ -364,6 +650,49 @@ fn signed_in_remote_list_and_link() {
         current,
         "a blocked choice changes nothing"
     );
+    // An open campaign with no link: each remote campaign is offered to it as a link (not only
+    // as a second, new campaign), and the press leads to the link's result on Link and folder.
+    let open = shell.read(|root| root.app.campaigns.active_campaign().expect("one is open"));
+    shell.update(|root, _, _| {
+        root.app.campaigns.cancel_import();
+        root.app.campaigns.link(None).unwrap();
+    });
+    // The picker stays open after a blocked choice; a press outside it would only close it.
+    shell.press("escape");
+    shell.click("Settings");
+    shell.settle();
+    let salt = shell.read(|root| {
+        root.app
+            .dndbeyond
+            .remotes()
+            .find(|remote| remote.name == "Salt Road")
+            .map(|remote| remote.id.to_owned())
+            .expect("Salt Road")
+    });
+    shell.click(&format!("Link Salt Road to {}", open.name));
+    assert_eq!(
+        shell.read(|root| root
+            .app
+            .campaigns
+            .active_campaign()
+            .and_then(|campaign| campaign.dndbeyond_campaign_id)),
+        Some(salt)
+    );
+    assert!(shell.read(|root| root.app.page == Page::Campaign
+        && root.app.campaign_tab() == crate::CampaignTab::Link));
+    // The link's result there has Undo: the campaign has no link again.
+    assert!(shell.bounds("Campaign link saved.").is_some());
+    shell.click("Undo link campaign");
+    assert_eq!(
+        shell.read(|root| root
+            .app
+            .campaigns
+            .active_campaign()
+            .and_then(|campaign| campaign.dndbeyond_campaign_id)),
+        None,
+        "Undo puts back no link"
+    );
+    assert!(shell.bounds("Undo link campaign").is_none());
     // In a short window the import form opens below the fold: Add… brings it into view whole,
     // down to its Cancel, once (R30).
     let height = px(560.0);
@@ -407,7 +736,10 @@ fn signed_in_remote_list_and_link() {
 fn connect_from_the_add_form_comes_into_view() {
     let height = px(480.0);
     let mut shell = Shell::with_size("settings", Seed::Campaign, size(px(960.0), height));
-    shell.click("Settings");
+    // The window is shorter than the smallest Splat is built for (960 x 1080), so the rail's
+    // lower targets do not fit in it: the page opens as a link opens it.
+    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    shell.settle();
     if shell.bounds("connect your account").is_none() {
         shell.click("Add campaign");
     }

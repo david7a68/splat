@@ -14,8 +14,7 @@
 //! - **A refusal is said where the DM pressed.** [`run_act`] is the one way an act leaves the
 //!   tile: a plan that cannot start a fight now, a start that did not happen and an add the run
 //!   refused come back as the DM screen's answer for this tile's key (`DmScreen::refused`), in
-//!   this tile's footer only. The add's result with its Undo is the run's, shown in each
-//!   encounter tile.
+//!   the shared footer. The run issues the result and Undo when a group joins.
 //! - **Rows only through `tile::rows`.** The kind declares its rows once per change of the
 //!   plan's list (`RowList`, kept in [`Kept`]), each by its plan line's plain key and whether
 //!   its name is a link. The contract makes the rows' identities (two lines of one name are told
@@ -24,11 +23,9 @@
 //! - **Cost.** The rows are worked out once per change of what they read (`gv_coming`); a frame
 //!   with no change compares one revision, and only the rows in view are built. With no plan,
 //!   the empty state makes nothing.
-use super::super::tile::{
-    self, Body, Room, RowContent, RowControls, RowList, RowParts, TileAct, TileMessages, View,
-};
+use super::super::tile::{self, Body, Room, RowContent, RowControls, RowList, RowParts, View};
 use crate::design::memo::{Memo, Revised, Revision};
-use crate::design::outcome::{PaneFrame, Press, Said, UndoStep};
+use crate::design::outcome::{KeptLine, PaneFrame, Said, UndoStep};
 use crate::encounter_run::JoinRefused;
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
@@ -212,14 +209,14 @@ impl Act {
 /// Where an act's result is, as the DM sees it. There is no arm for a result on a page that is
 /// not shown: each act lands on the screen the DM looks at, or on the page the shell now shows.
 enum Outcome {
-    /// On this screen: the tile's footer line, or Lookup open over it.
+    /// On this screen: the shared footer, or Lookup open over it.
     Here,
     /// The shell now shows this page, which holds the target.
     Shows(crate::Page),
     /// A fight's start, asked of the plan with this tile as the asker: the shell then shows the
-    /// Run page, or this tile's footer says why the fight did not start (`App::plan_asker`).
+    /// Run page, or the shared footer says why the fight did not start (`App::plan_asker`).
     Asked,
-    /// Nothing happened, and this is why: in this tile's footer (`DmScreen::refused`), typed, or
+    /// Nothing happened, and this is why: in the shared footer (`DmScreen::refused`), typed, or
     /// in its source's words until that source has a typed cause.
     NotDone(TileAnswer),
 }
@@ -305,8 +302,10 @@ struct Line {
 fn line(row: &ComingRow) -> Line {
     let c = colors();
     match row {
+        // A fight that ended offers its result first: its line in the text colour, and its
+        // `Continue fight` as an icon until the row has the keyboard (`row`).
         ComingRow::Continue(row) => Line {
-            second: small(row.second.clone()),
+            second: kit::text::one_line(Type::Small, c.text, row.second.clone()).into_any_element(),
             act: Act::Plan("Continue fight", PlanAct::ContinueFight(row.run.clone())),
             link: row.encounter.map(Act::Read),
             hover: None,
@@ -414,6 +413,7 @@ fn row(
         hover,
     } = line(&item.row);
     let name = item.row.name().to_owned();
+    let result_first = matches!(item.row, ComingRow::Continue(_));
     let held = act.held(blocked);
     let word = act.word();
     // The name: cut with `…`, never under its least width; a link while it names one thing
@@ -453,9 +453,10 @@ fn row(
             .items_center()
             .gap(XS)
             .children(icon.map(|icon| kit::icon(icon, Type::Small, act_color)))
-            .when(!narrow || icon.is_none(), |part| {
-                part.child(kit::text::one_line(Type::Small, act_color, word))
-            })
+            .when(
+                (!narrow && (!result_first || chosen)) || icon.is_none(),
+                |part| part.child(kit::text::one_line(Type::Small, act_color, word)),
+            )
     });
     let first = div()
         .flex()
@@ -523,34 +524,13 @@ fn one_line(words: gpui::Div) -> AnyElement {
         .into_any_element()
 }
 
-/// The tile's footer: the run's result of the step that joined a planned group from an
-/// encounter tile, with its Undo, while that step is the run's newest. (A refusal is the DM
-/// screen's answer for the pressed tile, which the contract's footer says.)
-pub(super) fn footer<'f>(root: &SplatRoot, frame: &'f PaneFrame, lines: &mut TileMessages<'f>) {
-    let Some(run) = root.app.encounters.run() else {
-        return;
-    };
-    let Some((shown, name)) = run.plan_join_result() else {
-        return;
-    };
+/// The run owns this result and its ticket even after the originating tab leaves the grid.
+pub(in crate::gui::pages::screen) fn result<'f>(
+    root: &SplatRoot,
+    frame: &'f PaneFrame,
+) -> Option<KeptLine<'f, ()>> {
+    let (shown, name) = root.app.encounters.run()?.plan_join_result()?;
     let words = crate::sentence!("Added “{}” to the fight.", name);
     let step = UndoStep::act(format!("add {name}"));
-    lines.kept(shown.outcome(frame, |_| {
-        Said::new(words).undo(step.pressed_as(TileAct::Undo)).into()
-    }));
-}
-
-/// A press of the footer's `Undo`: back to the run, by its ticket. A refusal (the run file
-/// changed since) is said in this tile.
-pub(super) fn press(root: &mut SplatRoot, key: &TabKey, press: Press<TileAct>) {
-    if press.id == TileAct::Undo
-        && let Some(ticket) = press.ticket
-        && let Some(run) = root.app.encounters.run_mut()
-    {
-        let refused = run.undo_plan_join(ticket).err();
-        root.app.screen.end_refusal();
-        if let Some(refusal) = refused {
-            root.app.screen.refused(key, refusal);
-        }
-    }
+    Some(shown.outcome(frame, |_| Said::new(words).undo(step.pressed_as(())).into()))
 }

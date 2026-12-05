@@ -294,18 +294,29 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         Checked {
             applied: None,
             undone: None,
-            proposals: Ok(vec![Proposal::for_tests(
-                "c",
-                "Wand",
-                "item",
-                Move::Unknown,
-                Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
-            )]),
+            proposals: Ok(vec![
+                Proposal::for_tests(
+                    "c",
+                    "Wand",
+                    "item",
+                    Move::Unknown,
+                    Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
+                ),
+                Proposal::for_tests("d", "Hearth Rules", "rule_group", Move::Forget, None),
+            ]),
         },
     );
     let Some(view::Review::List { rows, .. }) = content.review() else {
         panic!("the review lists the row");
     };
+    // #1096: the kind in the DM's words (the one table of kinds), not the file's code word.
+    assert_eq!(
+        rows.rows
+            .iter()
+            .map(|row| row.words.as_str())
+            .find(|words| words.starts_with("Hearth Rules")),
+        Some("Hearth Rules (rule group): remove; no current entry uses it")
+    );
     assert_eq!(
         (
             rows.rows[0].words.as_str(),
@@ -336,6 +347,136 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     let _ = content.package_rows(&campaigns);
     let _ = content.footer_lines(&campaigns, &active, &|_| false);
     assert!(content.reconcile.pending.is_none());
+}
+
+/// #973: a broken note blocks only what it can affect. A note that fails a check after its fields
+/// read is known: one that names nothing leaves Save selections open, and one that requires an
+/// entry keeps that entry, and only it, chosen, needed by its name and file. A file of which
+/// nothing is known (properties that do not parse, bytes that are not text) may need anything: it
+/// locks Save, and no write of the choices (Save, Ctrl+S, Remove from this campaign) drops one.
+#[test]
+fn a_broken_note_blocks_only_what_it_requires() {
+    let temp = tempfile::tempdir().unwrap();
+    let active = campaign(temp.path());
+    fs::create_dir_all(temp.path().join("Notes")).unwrap();
+    let page = || {
+        let (repairs, snapshot) = load_snapshot(&active, &[]);
+        let snapshot = snapshot.unwrap();
+        let mut content = CampaignContent {
+            active: Some(active.clone()),
+            saved_selections: snapshot.document.selections.clone(),
+            snapshot: Some(snapshot),
+            repairs,
+            ..Default::default()
+        };
+        // The DM unticks every package.
+        content
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .document
+            .selections
+            .clear();
+        content
+    };
+    let load = || {
+        let mut content = page();
+        let bar = content.save_bar().expect("a save row");
+        let required = content
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .closure
+            .1
+            .required
+            .clone();
+        (content.repairs.len(), bar, required)
+    };
+    let note = |name: &str, fields: &str| {
+        format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_name: {name}\nsplat_kind: world\nsplat_type: place\nsplat_stats: 3\n{fields}---\n",
+            Uuid::new_v4()
+        )
+    };
+    // A built-in entry that requires nothing itself.
+    let catalogue = Catalogue::load(&[], None).unwrap();
+    let needed = catalogue.modules[0]
+        .entries
+        .iter()
+        .copied()
+        .find(|id| {
+            catalogue.selectable(*id)
+                && splat::content::required_references(&catalogue.entries[id].entry)
+                    .is_ok_and(|references| references.is_empty())
+        })
+        .expect("a built-in entry");
+
+    fs::write(temp.path().join("Notes/Plain.md"), note("Plain", "")).unwrap();
+    let (repairs, bar, required) = load();
+    assert_eq!(repairs, 1, "the broken note is in repair");
+    assert!(bar.changed && bar.repair.is_none(), "Save stays open");
+    assert!(required.is_empty(), "{required:?}");
+
+    fs::write(
+        temp.path().join("Notes/Tower.md"),
+        note("Old Tower", &format!("splat_needs:\n  id: {needed}\n")),
+    )
+    .unwrap();
+    let (repairs, bar, required) = load();
+    assert_eq!(repairs, 2);
+    assert!(bar.repair.is_none(), "Save stays open");
+    assert_eq!(
+        required.into_iter().collect::<Vec<_>>(),
+        [(
+            needed,
+            ["Old Tower (Notes/Tower.md)".to_owned()]
+                .into_iter()
+                .collect()
+        )],
+        "only what the broken note requires stays chosen, by its name and file"
+    );
+
+    // Bytes that are not text: no repair editor can open it, and it still locks Save.
+    let bad = temp.path().join("Notes/Bad.md");
+    fs::write(&bad, [0xff, 0xfe, 0x00]).unwrap();
+    let (repairs, bar, _) = load();
+    assert_eq!(repairs, 2, "no editor for bytes that are not text");
+    assert_eq!(
+        bar.repair.as_deref(),
+        Some("Fix Notes/Bad.md first."),
+        "a file that is not text locks Save"
+    );
+    fs::remove_file(&bad).unwrap();
+
+    fs::write(
+        temp.path().join("Notes/Broken.md"),
+        "---\nsplat_schema: 2\nsplat_id: [\n---\n",
+    )
+    .unwrap();
+    let (repairs, bar, _) = load();
+    assert_eq!(repairs, 3);
+    assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Broken.md first."));
+    // Neither write of the choices drops one: Save (as Ctrl+S) and the removal of a package
+    // that is not available, which writes every pending choice too.
+    let manifest = temp.path().join("Campaign.md");
+    let before = fs::read(&manifest).unwrap();
+    let mut content = page();
+    let campaigns = Campaigns::at(temp.path().join("settings.json"));
+    content.snapshot.as_mut().unwrap().document.selections.push(
+        crate::content_workspace::PackageSelection {
+            name: Some("Gone".into()),
+            package: crate::content_workspace::EntryRef::id(Uuid::new_v4()),
+            selection: crate::content_workspace::Selection::All,
+        },
+    );
+    content.save_now();
+    content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
+    assert!(content.answer.is_some(), "the removal says why it waits");
+    assert_eq!(
+        fs::read(&manifest).unwrap(),
+        before,
+        "no write of the choices drops one while a file of unknown content stands"
+    );
 }
 
 #[test]
@@ -823,11 +964,11 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
             content,
             Payload::Removed(RemovedPackage {
                 name: "Gone".into(),
-                words: removal_words("Gone", &[]).0,
+                words: removal_words("Gone", &Default::default()).0,
                 warning: None,
                 before: Vec::new(),
                 after: Vec::new(),
-                users: Vec::new(),
+                users: Default::default(),
             })
         );
     }
@@ -901,11 +1042,11 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
             content,
             Payload::Removed(RemovedPackage {
                 name: "Gone".into(),
-                words: removal_words("Gone", &[]).0,
+                words: removal_words("Gone", &Default::default()).0,
                 warning: None,
                 before: selections.clone(),
                 after: selections,
-                users: Vec::new(),
+                users: Default::default(),
             })
         );
     }
@@ -1016,11 +1157,11 @@ fn iter14_e_changed_choices_end_undo_package_removal() {
     document.save().unwrap();
     let removed = || RemovedPackage {
         name: "Gone".into(),
-        words: removal_words("Gone", &[]).0,
+        words: removal_words("Gone", &Default::default()).0,
         warning: None,
         before: before.clone(),
         after: Vec::new(),
-        users: Vec::new(),
+        users: Default::default(),
     };
     let mut content = CampaignContent {
         active: Some(active.clone()),
@@ -1359,5 +1500,132 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
             .map(|answer| (answer.campaign, answer.words.as_str())),
         Some((first.id, "A sheet has local edits.")),
         "the Apply's failure answers in its own campaign"
+    );
+}
+
+/// #1117: Remove counts every note that uses the package, also after the package moved. The
+/// note links to a creature as Lookup inserts a link that no name finds (by id); the page keeps
+/// what the package held when it last saw it. A page that never saw the package says it cannot
+/// tell, never that nothing uses it.
+#[test]
+fn removal_of_a_moved_package_names_its_users() {
+    use crate::content_workspace::{CampaignDocument, PackageSelection, Selection};
+    use splat_content_ui::test_support::write_note_fixture;
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("ashen");
+    let camp = temp.path().join("camp");
+    fs::create_dir_all(folder.join("Creatures")).unwrap();
+    fs::create_dir_all(camp.join("Notes")).unwrap();
+    let manifest = crate::library::note_text("Ashen Marches", "package", Some("ashen"));
+    let package = write_note_fixture(&folder, "Package.md", None, &manifest).unwrap();
+    let wolf = crate::library::note_text("Cinder Wolf", "creature", None);
+    let wolf = write_note_fixture(&folder, "Creatures/Cinder Wolf.md", None, &wolf).unwrap();
+    let module = Module {
+        id: package.id,
+        name: "Ashen Marches".into(),
+        path: folder.clone(),
+    };
+    let active = campaign(&camp);
+    let choose = || {
+        let mut document = CampaignDocument::load(&active).unwrap();
+        document.selections = vec![PackageSelection {
+            name: Some("Ashen Marches".into()),
+            package: EntryRef::id(package.id),
+            selection: Selection::All,
+        }];
+        document.save().unwrap();
+    };
+    choose();
+    let ambush = format!(
+        "{}\nTwo [[{}|Cinder Wolf]] wait.\n",
+        crate::library::note_text("Ambush", "world", None),
+        wolf.id
+    );
+    write_note_fixture(&camp, "Notes/Ambush.md", None, &ambush).unwrap();
+    let modules = [module];
+    let load = |content: &mut CampaignContent| {
+        let (repairs, snapshot) = load_snapshot(&active, &modules);
+        let snapshot = snapshot.unwrap();
+        content.uses.loaded(&snapshot);
+        content.saved_selections = snapshot.document.selections.clone();
+        content.snapshot = Some(snapshot);
+        content.repairs = repairs;
+    };
+    let mut content = CampaignContent {
+        active: Some(active.clone()),
+        ..Default::default()
+    };
+    load(&mut content);
+    // An outside edit while the package choices have a draft: the page does not load, and what
+    // the notes use follows the edit all the same.
+    let saved = content.saved_selections.clone();
+    content
+        .snapshot
+        .as_mut()
+        .unwrap()
+        .document
+        .selections
+        .clear();
+    let den = format!(
+        "{}\n![[Cinder Wolf]]\n",
+        crate::library::note_text("Den", "world", None)
+    );
+    write_note_fixture(&camp, "Notes/Den.md", None, &den).unwrap();
+    content.refresh_destination(&camp);
+    assert!(
+        !content.refresh_pending,
+        "the draft keeps the page from loading"
+    );
+    let started = Instant::now();
+    loop {
+        content.uses.follow(&StateContext::new(), &active);
+        if content.uses.pending.is_none() && !content.uses.stale {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the reading ends"
+        );
+        std::thread::yield_now();
+    }
+    let users = content
+        .uses
+        .of(&saved[0], &content.snapshot.as_ref().unwrap().catalogue);
+    assert_eq!(
+        users.notes.len(),
+        2,
+        "the draft does not stop the answer: {users:?}"
+    );
+    content.snapshot.as_mut().unwrap().document.selections = saved;
+    // The package moves: Splat cannot find it, and the page still knows what it held.
+    fs::rename(&folder, temp.path().join("moved")).unwrap();
+    let mut fresh = CampaignContent {
+        active: Some(active.clone()),
+        ..Default::default()
+    };
+    load(&mut content);
+    let campaigns = Campaigns::at(temp.path().join("settings.json"));
+    let warning = |content: &mut CampaignContent| {
+        content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
+        let removed = content.removal(active.id).expect("the removal's result");
+        (
+            removed.users.clone(),
+            removed.warning.as_ref().map(|w| w.as_str().to_owned()),
+        )
+    };
+    let (users, words) = warning(&mut content);
+    assert_eq!(
+        (users.notes.len(), words.as_deref()),
+        (2, Some("Ambush and Den now use entries Splat cannot find.")),
+        "{users:?}"
+    );
+    // The choice again, for a page that never saw the package.
+    choose();
+    load(&mut fresh);
+    let (users, words) = warning(&mut fresh);
+    assert!(users.partial, "{users:?}");
+    assert_eq!(
+        words.as_deref(),
+        Some("Splat cannot tell which notes now use entries it cannot find.")
     );
 }

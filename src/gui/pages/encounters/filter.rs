@@ -24,7 +24,7 @@ pub(super) fn bar(
     choices: Option<&Choices>,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
-    let choices = choices.cloned().unwrap_or_default();
+    let choices = std::sync::Arc::new(choices.cloned().unwrap_or_default());
     kit::FilterBar::new(bar_id(), filter, move || choices, cx).on_change(cx.listener(
         |root: &mut SplatRoot, filter: &Filter, _, cx| {
             root.ctx.set(FILTER, filter.clone());
