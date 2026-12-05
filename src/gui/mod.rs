@@ -30,6 +30,7 @@ pub mod icons;
 )]
 pub mod kit;
 pub mod pages;
+mod places;
 mod rail;
 #[cfg(test)]
 mod tests;
@@ -197,6 +198,8 @@ pub struct SplatRoot {
     pub focus: FocusHandle,
     /// What `remember` last wrote, so an unchanged frame writes nothing.
     remembered: Option<crate::ui_state::UiState>,
+    /// This window's Back and Forward (`places`), for the session of the app only.
+    pub(crate) places: crate::places::Places,
     /// This window's size and place now, and the other windows' as last saved.
     windows: std::collections::BTreeMap<String, crate::ui_state::WindowPlace>,
     /// The title this window shows (`window_title`), set only when it changes.
@@ -225,6 +228,7 @@ impl SplatRoot {
             pages: pages::States::default(),
             focus,
             remembered: None,
+            places: Default::default(),
             windows: saved.windows.clone(),
             title: String::new(),
             _poll: None,
@@ -239,6 +243,7 @@ impl SplatRoot {
         // Before the pages' own interceptors, so the root sees a key before they act on it.
         root._keys = root.watch_keys(window, cx);
         pages::init(&mut root, window, cx);
+        places::init(cx);
         root.watch_close(window, cx);
         root._poll = Some(root.start_poll(window, cx));
         root
@@ -561,6 +566,16 @@ impl SplatRoot {
 
     fn toggle_lookup(&mut self, _: &ToggleLookup, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_open(cx) {
+            return;
+        }
+        // The open side panel takes the keyboard when the keyboard is outside it, so its own
+        // keys (Alt+Left) are in reach from any page; from inside, Ctrl+K closes it.
+        if self.app.lookup.open
+            && self.app.lookup.place() == crate::lookup::Place::Panel
+            && !pages::lookup::has_keyboard(self, window, cx)
+        {
+            self.app.lookup.take_keyboard();
+            cx.notify();
             return;
         }
         self.lookup_key(window, cx);
@@ -1053,6 +1068,8 @@ impl Render for SplatRoot {
             // The session banner sits at the bottom, so it never moves `Next turn` under a
             // pointer parked on it (`Sessions::banner`).
             .children(banner);
+        // After the page drew: its list answered its search, so the place is what was shown.
+        places::observe(self);
         let dialogs = [
             self.app
                 .copy_dialog
@@ -1100,6 +1117,8 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_session_list))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(places::back))
+            .on_action(cx.listener(places::forward))
             // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).
             .on_action(cx.listener(|root, _: &kit::find::Find, window, cx| {
                 let side = root.pages.lookup.panel_focus.clone();
@@ -1110,6 +1129,17 @@ impl Render for SplatRoot {
             }))
             .on_action(cx.listener(pages::lookup::back))
             .on_action(cx.listener(pages::lookup::forward))
+            // The mouse's side buttons step the window; over Lookup they are Lookup's.
+            .on_mouse_down(
+                gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
+                cx.listener(|root, _, _, cx| places::step(root, crate::history::Step::Back, cx)),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                cx.listener(|root, _, _, cx| {
+                    places::step(root, crate::history::Step::Forward, cx);
+                }),
+            )
             // The DM screen's keys, wherever the keyboard is while it is shown.
             .on_key_down(cx.listener(pages::screen::key_down))
             .relative()

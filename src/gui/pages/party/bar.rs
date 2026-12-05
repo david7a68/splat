@@ -418,6 +418,7 @@ fn item(
         .tooltip(kit::tooltip::tip(SharedString::from(hover)))
         .on_click(cx.listener(move |root, _, _, cx| {
             root.app.party.choose(id.clone());
+            root.pages.party.sheet_open = true;
             root.show_page(crate::Page::Party, cx);
         }));
     kit::target(row, label).into_any_element()
