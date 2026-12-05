@@ -68,7 +68,168 @@ pub struct ListRow {
     pub spoken: Option<String>,
 }
 
+/// What the session list was made for: the notes, their searched words and the search.
+#[derive(Clone, PartialEq)]
+pub struct ListKey {
+    notes: crate::design::memo::Revision,
+    words: u64,
+    search: String,
+}
+
+/// The session list as rows (#1092): the shown notes in the list's order, and the notes that
+/// share their label and date with another. Made once per change of the notes, their words or
+/// the search (`Sessions::gv_list`); a frame makes only the rows in view from it
+/// (`Sessions::gv_list_row`).
+pub struct ListModel {
+    /// The shown notes' places in the notes, rising.
+    rows: Vec<usize>,
+    /// The notes whose label and date another note has too: each one's file name shows.
+    twins: std::sync::Arc<std::collections::HashSet<Uuid>>,
+    /// The search has words and no note holds them.
+    pub nothing_found: bool,
+    /// Which build of the list this is: each build has a new one, so a place in one list
+    /// (the keyboard's row) is never taken for a place in the next.
+    pub made: u64,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times this thread made the session list's model or its rows (tests).
+    pub static LIST_MADE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+impl ListModel {
+    /// How many rows the list shows.
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
 impl Sessions {
+    // The session list.
+
+    /// The session list's search words.
+    pub fn gv_list_search(&self) -> &str {
+        &self.list_search
+    }
+
+    /// The DM typed in the session list's search.
+    pub fn gv_set_list_search(&mut self, words: &str) {
+        words.clone_into(&mut self.list_search);
+    }
+
+    /// The session list as rows, made again only when the notes, their words or the search
+    /// changed. The search reads the folder's word index (`SessionFolder::search`), never a
+    /// note.
+    pub fn gv_list(&mut self) -> std::rc::Rc<ListModel> {
+        let key = ListKey {
+            notes: self.notes.revision(),
+            words: self.folder_read.words_revision(),
+            search: self.list_search.trim().to_lowercase(),
+        };
+        if let Some((kept, model)) = &self.list_model
+            && *kept == key
+        {
+            return std::rc::Rc::clone(model);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        LIST_MADE.with(|made| {
+            let (models, rows) = made.get();
+            made.set((models + 1, rows));
+        });
+        let notes = &self.notes;
+        let twins = std::sync::Arc::clone(self.list_twins.get_or(notes.revision(), || {
+            let mut count: std::collections::HashMap<(String, &str), usize> =
+                std::collections::HashMap::with_capacity(notes.len());
+            for note in notes.iter() {
+                *count.entry((note.label(), note.date.as_str())).or_default() += 1;
+            }
+            std::sync::Arc::new(
+                notes
+                    .iter()
+                    .filter(|note| count[&(note.label(), note.date.as_str())] > 1)
+                    .map(|note| note.id)
+                    .collect(),
+            )
+        }));
+        let found = self.folder_read.search(&key.search);
+        let rows: Vec<usize> = match &found {
+            None => (0..self.notes.len()).collect(),
+            Some(ids) => {
+                let places = self.note_places();
+                let mut rows: Vec<usize> = ids
+                    .iter()
+                    .filter_map(|id| places.get(id).copied())
+                    .collect();
+                rows.sort_unstable();
+                rows
+            }
+        };
+        self.list_builds += 1;
+        let model = std::rc::Rc::new(ListModel {
+            made: self.list_builds,
+            nothing_found: found.is_some() && rows.is_empty(),
+            rows,
+            twins,
+        });
+        self.list_model = Some((key, std::rc::Rc::clone(&model)));
+        model
+    }
+
+    /// Where each note's id is in the notes, made once per change of them.
+    fn note_places(&mut self) -> &std::collections::HashMap<Uuid, usize> {
+        let notes = &self.notes;
+        self.ids.get_or(notes.revision(), || {
+            #[cfg(any(test, feature = "test-support"))]
+            super::NOTE_SCANS.with(|scans| scans.set(scans.get() + 1));
+            notes
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(at, note)| (note.id, at))
+                .collect()
+        })
+    }
+
+    /// The session being played (`current`), by the map of ids: O(1) on a frame.
+    pub fn gv_list_playing(&mut self) -> Option<Uuid> {
+        let to = self.events_to;
+        match to {
+            Some(None) => return None,
+            Some(Some(id)) if self.note_places().contains_key(&id) => return Some(id),
+            _ => {}
+        }
+        self.notes.first().map(|note| note.id)
+    }
+
+    /// The row of the list `model` at `row` (from `gv_list`), as `list_pane` words it;
+    /// `playing` from `gv_list_playing`.
+    pub fn gv_list_row(
+        &self,
+        model: &ListModel,
+        row: usize,
+        playing: Option<Uuid>,
+    ) -> Option<ListRow> {
+        let note = self.notes.get(*model.rows.get(row)?)?;
+        Some(self.list_row(note, model.twins.contains(&note.id), playing))
+    }
+
+    /// The list's row of the open session, if the list shows it.
+    pub fn gv_list_selected(&mut self, model: &ListModel) -> Option<usize> {
+        let selected = self.selected?;
+        let place = *self.note_places().get(&selected)?;
+        model.rows.binary_search(&place).ok()
+    }
+
+    /// The session of the list's row `row`.
+    pub fn gv_list_id(&self, model: &ListModel, row: usize) -> Option<Uuid> {
+        Some(self.notes.get(*model.rows.get(row)?)?.id)
+    }
+
     // The page and its header.
 
     pub fn gv_templates_shown(&self) -> bool {
@@ -107,21 +268,8 @@ impl Sessions {
     /// The note of session `id`, by the map of ids made once per change of the notes: O(1) on a
     /// frame with no change. The first note with the id wins, as in `gv_selected_note`.
     pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {
-        let notes = &self.notes;
-        let at = *self
-            .ids
-            .get_or(notes.revision(), || {
-                #[cfg(any(test, feature = "test-support"))]
-                super::NOTE_SCANS.with(|scans| scans.set(scans.get() + 1));
-                notes
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .map(|(at, note)| (note.id, at))
-                    .collect()
-            })
-            .get(&id)?;
-        notes.get(at)
+        let at = *self.note_places().get(&id)?;
+        self.notes.get(at)
     }
 
     pub fn gv_form_open(&self) -> bool {
@@ -273,88 +421,87 @@ impl Sessions {
 
     // The list.
 
-    /// The session list's rows, as `list_pane` words them.
-    pub fn gv_list_rows(&self) -> Vec<ListRow> {
+    /// One note's row of the list; `twin`: another note has its label and date.
+    fn list_row(&self, note: &Note, twin: bool, current: Option<Uuid>) -> ListRow {
+        // Counted inside the row: its note, and each recording alert it reads (at most one of
+        // each kind is kept, `alerts`).
+        #[cfg(any(test, feature = "test-support"))]
+        LIST_MADE.with(|made| {
+            let (models, rows) = made.get();
+            made.set((models, rows + 1 + self.alerts.len()));
+        });
         let live = self.live.as_ref().map(|live| live.session);
         let job = self.job.as_ref().map(|(_, session)| *session);
         let result = self.processed_session;
-        let current = self.current();
-        let unsaved = self.unsaved_note().map(|draft| draft.path.as_path());
-        self.notes
-            .iter()
-            .map(|note| {
-                let state = if live == Some(note.id) || job == Some(note.id) {
-                    self.rail_recording_status()
-                } else {
-                    self.alerts
-                        .iter()
-                        .rev()
-                        .find(|alert| alert.session == note.id)
-                        .map(|alert| {
-                            let cancelled = alert.word == super::PROCESSING_CANCELLED;
-                            let c = crate::design::colors();
-                            super::RecordingStatus::one(crate::design::Status {
-                                icon: if cancelled {
-                                    crate::design::icons::WARN
-                                } else {
-                                    crate::design::icons::ERROR
-                                },
-                                word: if cancelled {
-                                    "Cancelled"
-                                } else if alert.can_record {
-                                    "Stopped"
-                                } else {
-                                    "Failed"
-                                },
-                                color: if cancelled {
-                                    c.result.warning
-                                } else {
-                                    c.result.error
-                                },
-                            })
-                        })
-                };
-                let warned = state.is_none() && result == Some(note.id) && self.job_warned;
-                let clean = state.is_none() && result == Some(note.id) && !warned;
-                let state = if warned {
-                    Some(super::RecordingStatus::one(crate::design::Status {
-                        word: "Processed",
-                        ..super::processed_warning()
-                    }))
-                } else if clean {
-                    Some(super::RecordingStatus::one(super::processed_clean()))
-                } else {
-                    state
-                };
-                let spoken = if warned {
-                    Some(super::processed_warning().word.to_owned())
-                } else if clean {
-                    Some(super::processed_clean().word.to_owned())
-                } else {
-                    None
-                };
-                let duplicate = self.notes.iter().any(|other| {
-                    other.id != note.id && other.label() == note.label() && other.date == note.date
-                });
-                ListRow {
-                    id: note.id,
-                    title: note.label(),
-                    file: duplicate.then(|| {
-                        note.path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned()
-                    }),
-                    detail: note.date.clone(),
-                    state,
-                    playing: current == Some(note.id),
-                    selected: self.selected == Some(note.id),
-                    unsaved: unsaved == Some(note.path.as_path()),
-                    spoken,
-                }
-            })
-            .collect()
+        let state = if live == Some(note.id) || job == Some(note.id) {
+            self.rail_recording_status()
+        } else {
+            self.alerts
+                .iter()
+                .rev()
+                .find(|alert| alert.session == note.id)
+                .map(|alert| {
+                    let cancelled = alert.word == super::PROCESSING_CANCELLED;
+                    let c = crate::design::colors();
+                    super::RecordingStatus::one(crate::design::Status {
+                        icon: if cancelled {
+                            crate::design::icons::WARN
+                        } else {
+                            crate::design::icons::ERROR
+                        },
+                        word: if cancelled {
+                            "Cancelled"
+                        } else if alert.can_record {
+                            "Stopped"
+                        } else {
+                            "Failed"
+                        },
+                        color: if cancelled {
+                            c.result.warning
+                        } else {
+                            c.result.error
+                        },
+                    })
+                })
+        };
+        let warned = state.is_none() && result == Some(note.id) && self.job_warned;
+        let clean = state.is_none() && result == Some(note.id) && !warned;
+        let state = if warned {
+            Some(super::RecordingStatus::one(crate::design::Status {
+                word: "Processed",
+                ..super::processed_warning()
+            }))
+        } else if clean {
+            Some(super::RecordingStatus::one(super::processed_clean()))
+        } else {
+            state
+        };
+        let spoken = if warned {
+            Some(super::processed_warning().word.to_owned())
+        } else if clean {
+            Some(super::processed_clean().word.to_owned())
+        } else {
+            None
+        };
+        ListRow {
+            id: note.id,
+            title: note.label(),
+            file: twin.then(|| {
+                note.path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            }),
+            detail: note.date.clone(),
+            state,
+            playing: current == Some(note.id),
+            selected: self.selected == Some(note.id),
+            unsaved: self
+                .unsaved_note()
+                .is_some_and(|draft| draft.path == note.path),
+            spoken,
+        }
     }
 
     /// A press on a row of the list.
@@ -1731,7 +1878,12 @@ pub struct EventRow {
     pub id: String,
     pub icon: &'static str,
     pub label: String,
-    /// Its summary, and the part of it that is a warning (a length the clock cannot count).
+    /// The second line's facts, the same places on every kind's row: the day (a Day row's own
+    /// name says it), then the event's kind when titled, its length and its place, and the part
+    /// of them that is a warning (`warning`: a length the clock cannot count).
+    pub facts: String,
+    /// The second line's state, after the facts: the open run's state (a link back to it), a
+    /// paused run's, a played fight's, else the event's result.
     pub summary: String,
     pub warning: Option<String>,
     /// A long rest's ruling: whether it restores, as a status after the summary.
@@ -1842,15 +1994,21 @@ pub struct SceneRow {
 
 impl FightRow {
     /// The row's second line (the plan's and the encounter tile's): a paused run's state, or
-    /// the roster (with the party's size first when `with_party` and the fight has a party),
-    /// the difficulty and the day it is played on, with the ranges of the difficulty's word.
+    /// the facts in the plan rows' order, the day first (`Day 2 of Road to the ford`), then the
+    /// roster (with the party's size first when `with_party` and the fight has a party) and the
+    /// difficulty, with the ranges of the difficulty's word.
     pub fn second(&self, with_party: bool) -> SecondLine {
         if let Some(saved) = self.saved.as_ref().filter(|_| !self.running) {
             return SecondLine::State(crate::encounters::run_state_word(saved, true));
         }
-        let mut words = match (&self.roster_with_party, with_party) {
-            (Some(with_party), true) => with_party.clone(),
-            _ => self.roster.clone(),
+        let roster = match (&self.roster_with_party, with_party) {
+            (Some(with_party), true) => with_party.as_str(),
+            _ => self.roster.as_str(),
+        };
+        let mut words = match &self.day {
+            Some(day) if roster.is_empty() => day.clone(),
+            Some(day) => format!("{day} · {roster}"),
+            None => roster.to_owned(),
         };
         let mut strong = Vec::new();
         for (at, (part, is_word)) in self.difficulty.iter().enumerate() {
@@ -1866,12 +2024,6 @@ impl FightRow {
             }
             words.push_str(&part);
         }
-        if let Some(day) = &self.day {
-            if !words.is_empty() {
-                words.push_str(" · ");
-            }
-            words.push_str(day);
-        }
         SecondLine::Words { words, strong }
     }
 }
@@ -1880,7 +2032,7 @@ impl FightRow {
 pub enum SecondLine {
     /// A paused run of the fight: its state, in place of the roster.
     State(String),
-    /// The roster, the difficulty and the day, with the difficulty's word's ranges.
+    /// The day, the roster and the difficulty, with the difficulty's word's ranges.
     Words {
         words: String,
         strong: Vec<std::ops::Range<usize>>,
@@ -2154,6 +2306,18 @@ impl Sessions {
                 .run
                 .and_then(|run| plan.fight_of_run.get(&run))
                 .map(|&at| plan.fights[at].path.clone());
+            // One recipe for every kind's row: the day, then the event's own facts, then its
+            // state (`EventRow::facts`, `EventRow::summary`).
+            let warning = event.time_warning().filter(|_| event.run.is_none());
+            let own = crate::timeline::plan_facts(event, warning.is_some());
+            let facts = [
+                (event.kind != crate::timeline::Kind::Day && day > 0).then(|| format!("Day {day}")),
+                (!own.is_empty()).then_some(own),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
             let summary = if running {
                 plan.open_state.clone()
             } else if let Some(saved) = &saved {
@@ -2161,9 +2325,8 @@ impl Sessions {
             } else if event.run.is_some() {
                 crate::timeline::played_fight_line(event, running, projection.continues == Some(at))
             } else {
-                event.summary(None)
+                event.result.trim().to_owned()
             };
-            let warning = event.time_warning().filter(|_| event.run.is_none());
             let restores =
                 (event.kind == crate::timeline::Kind::LongRest && saved.is_none() && !running)
                     .then(|| crate::timeline::page::long_rest_status(event.restores));
@@ -2186,6 +2349,7 @@ impl Sessions {
                 id: event.id.clone(),
                 icon: crate::timeline::kind_icon(event.kind),
                 label,
+                facts,
                 summary,
                 warning,
                 restores,
@@ -3819,6 +3983,17 @@ impl Sessions {
     pub fn gv_cancel_new_template(&mut self) {
         self.new_template = None;
         self.template_error = None;
+    }
+
+    /// The empty page's footer (`deleted_messages`): the last session's delete, with its Undo.
+    pub fn gv_deleted_footer(&self) -> Vec<FooterLine> {
+        let frame = PaneFrame::new();
+        self.deleted_messages(&frame).into_plain()
+    }
+
+    /// A press in the empty page's footer (`deleted_press`).
+    pub fn gv_deleted_press(&mut self, press: FooterPress) {
+        self.deleted_press(press);
     }
 
     /// The templates list's footer (`list_messages`): a deleted template's Undo.

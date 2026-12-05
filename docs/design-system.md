@@ -2826,7 +2826,12 @@ Nothing to undo with full hover and accessible text. Every Undo of a step (the h
 bytes the run last wrote or read is the run without the step written whole, and only then does the step leave
 the roster. Otherwise Undo changes nothing and the run's footer says so: `Nothing was undone for add Frightened
 on Ember Cultist. The run file changed on disk. Choose how to keep this run first.`, beside the changed file's
-own message and its choices. Sheet updates name whose sheet changed; only sheet reads
+own message and its choices. Redo (`Run::redo`, Ctrl+Shift+Z, and a secondary `Redo` with the `REDO` icon after the
+header's Undo, its name `Redo: <step>`, shown only while there is a step to redo) puts back the step Undo took last,
+with the exact state and dice, by the same file check (`Nothing was redone for …`). Undo and Redo are one state
+machine (`Redo`, `Run::travelled`): a new step, a roll or any new Log line since, a sheet's change of the steps, and
+the Undo of an ending or of a planned group's add end it. Redo lasts the session and is not saved. Sheet updates
+name whose sheet changed; only sheet reads
 say sheet changed. Sync-panel choices stay in Log and Undo.
 
 Notice priority is conflict, recording silence, other sync notices, next name. Silence and short sync state
@@ -2923,11 +2928,13 @@ ready`, each the same command as the press. A press on a counter or a concentrat
 changes no selection, target, ½ mark or Amount. The row's
 hover and accessible name hold every whole word. After damage to a row marked Conc, `Conc save DC 12` ends
 its second line while that row's save is due, only in the room that the effects leave; else only in the hover and the
-accessible name. The save is the row's, in the run's state (`State::conc_checks`): it ends when the DM records it
+accessible name. The saves are the row's, saved with the run (`Participant::conc_saves`): each hit while the row
+concentrates adds one, and they are made oldest first; the DC shown is the oldest, and the row menu's heading says how
+many more are due (`Concentration save, DC 12, 1 more due after it`). One ends when the DM records it
 from the row's menu (`Roll the save (+3)` when the stat block gives a Constitution save, then `Save made`, or `Save
 failed: concentration ends`), or by a press on the DC, which rolls that save (or, with no bonus, opens the row's
-menu), when the row's concentration ends, or when
-new damage replaces it with a new DC. Another row's step never ends it, and Undo puts it back. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
+menu). A failed save and the end of the row's concentration end all of them. Another row's step never ends one, and
+Undo of a hit takes back the save it added. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
 the accessible name keep `Conc save DC 12`. R27 (amended): where the DC gives way and a roll's result follows the mark, the mark reads
 `✧ Conc save due`, never a bare `Conc` and never `Conc save` before a result word (`Conc Saved` reads as a save that
 passed); where `due` would not keep the row's place, the row shows its DC and the result takes its own line. The roll's
@@ -3274,6 +3281,21 @@ hidden, the session pane starts at the page's left edge. The list still shows wh
 chosen, or its file went), and the narrow page keeps its own `All sessions` link. The list's dragged width
 stays for when it shows again. Nothing is only in the list: another session's recording, processing and
 failures are also in the rail and the bottom banner.
+
+Session details (the `Details` form of a session that exists) ends its action line with a quiet `Delete
+session`, `L` after `Cancel`. It deletes the note's files only; events, runs and recordings keep the session's id.
+The note goes to the system Trash. With any of them, or on a disk with no Trash, it asks first (`Delete this
+session?`, the destructive `Delete session` or `Delete for good`, and `Keep the session`), naming where the note
+goes and what stays. The result `Deleted “<session>”.` with `Undo delete` stands in the footer of the session
+shown next, one per deleted session; when no session is left, it stands in the empty page's footer. A delete for
+good has no result.
+
+The list starts with a search (`Find a session`, with `Clear` beside it while it holds words). It shows the
+sessions whose label, date or note words hold every word typed, each as part of one word; a search with no
+match says `No session holds these words.` It reads the folder's word index, which follows each read of a
+note, never the notes. The list is a key list (Lists and rows): Down, Up, Page Down and Page Up in the search
+move the keyboard into the list (from the open session's row when it is shown), Enter or Space opens the
+active row's session, and Escape in the search clears its words. Only the rows in view are drawn.
 
 ### Notes and templates
 
@@ -3772,6 +3794,14 @@ Undo lasts while that note's words are the words it left, with no time limit. Th
 renamed, never a copy. A fragment that waits in the draft, unsaved, is taken back from the draft alone. A new act saves at once; with unsaved typed words and a changed file it writes nothing, and its place says
 `The note changed on disk. Choose in the note first.` Today's plan acts, a planned fight's line and Remove from
 tonight, join the draft as typed words do and save with them after the pause.
+
+A Timeline event's plan row has one recipe for every kind (`EventRow`): its name; then its second line, the same
+facts in the same places on every row: the day (`Day 3`; a Day row's name already says it), then the event's own
+facts (its kind when it has a title of its own, its length, its place, a length the clock cannot count in the
+warning colour), then its state (the open run's, as a link back to it; a paused run's; a played fight's; else the
+event's result), then a long rest's ruling as a status. Its actions stand at the right: one action, then its menu.
+A planned fight's row (`FightRow::second`, the encounter tile's too) keeps that order: the day it is played on
+(`Day 2 of Road to the ford`) first, then its roster and difficulty; a paused run's state takes the whole line.
 
 A task line in the `Plan for tonight` section (`sessions::section`) that links no encounter and no group is a **scene**: a plan row in the
 note's order among the fights still to come, also a line that the DM typed before scenes existed. A nested or
@@ -4733,9 +4763,10 @@ input when the input is missing, otherwise Record again. A blocked action never 
 stays visible in results after WAV deletion. A recording row's sentences (stop, failure, cancel and result
 warnings) keep READER_MEASURE; its rule, menu and events keep LIST_MEASURE; result readers
 keep READER_MEASURE for prose and its rules. The session list keeps the date on line two during recording, jobs or a processed result, with the state
-after it (`2026-11-01 · Processed`); the line wraps when the row is narrow. State and Playing
-share line two when they fit; otherwise Playing starts a line without a separator. Equal titles and dates show
-each note's file name on line two (it wraps at a space, and each of its lines starts at the first line's x) and in its accessible name. The rail says Processing cancelled; the list
+after it (`2026-11-01 · Processed`). Each row is two lines high, the title over line two, and both end in an
+ellipsis when the row is narrow; the row's hover and accessible name hold them whole. Line two holds the
+date, then each of these after a ` · `: a twin's file name, the state, Playing. Equal titles and dates show
+each note's file name on line two and in its accessible name. The rail says Processing cancelled; the list
 keeps Cancelled.
 
 ### Processing and results
