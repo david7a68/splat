@@ -29676,7 +29676,7 @@
         "first": 2424,
         "count": 1
       },
-      "sha256": "73ab5547c2d1c847c78cc39840f96576f03ab9c36846ccf75e213e3fde92c891"
+      "sha256": "c1da17540c6a6d73140950cb7aa189ee9c305776170880668bc6cdad5ffc8877"
     },
     {
       "key": "dnd2024:subclasses/barbarian_path_of_the_berserker",
@@ -30298,7 +30298,7 @@
         "first": 2822,
         "count": 1
       },
-      "sha256": "1f3e6ba9602cb592e8a007133fece96afe0631eee45ea8852af89d84be2135a6"
+      "sha256": "4382325dd209c1225a73e3a6b73de860d5738e47cad05540120ce7bd8d35c3ca"
     },
     {
       "key": "dnd2024:subclasses/bard_college_of_lore",
@@ -31544,7 +31544,7 @@
         "first": 3694,
         "count": 1
       },
-      "sha256": "d57fe125518e6ad851519b892f5ee6f921c334565dc9edc7fe904792f4938cb6"
+      "sha256": "fb17e0a003b5efb74823e8c90652b22ac974996a52b8e5ecf456e194ce99504e"
     },
     {
       "key": "dnd2024:subclasses/druid_circle_of_the_land",
@@ -45059,7 +45059,7 @@
         "first": 9055,
         "count": 12
       },
-      "sha256": "49b689b2eb6a85fade3511aa0b49aecdfc8758abb89a44b4648a78e0f75e4008"
+      "sha256": "a2a3131f42d762b0155356d6076c41fda0221197792db11aa80af51a549af838"
     },
     {
       "key": "dnd2024:rules/creating_a_background_2_choose_a_feat",
@@ -45085,7 +45085,7 @@
         "first": 9067,
         "count": 3
       },
-      "sha256": "8ed20fae22067065453ad76bfb1c4c494b3701a788ced7895673225967744c70"
+      "sha256": "b85996c184a08931db99de4b7f5929d2638460921a1dd421f6213ae6d21113cf"
     },
     {
       "key": "dnd2024:rules/creating_a_background_3_choose_skill_proficiencies",
@@ -45111,7 +45111,7 @@
         "first": 9070,
         "count": 5
       },
-      "sha256": "57e0938c580cc72f3667de533dff40eedcf2d37db675eb611655614a28e9aa39"
+      "sha256": "ecd61ac23dde3f063fdd38bb1c7f2732ca8b3b6c0cd12997e3e3cccae3f72c4a"
     },
     {
       "key": "dnd2024:rules/creating_a_background_4_choose_a_tool_proficiency",
@@ -45137,7 +45137,7 @@
         "first": 9075,
         "count": 3
       },
-      "sha256": "21d4731636b295a403529336175e766c8eeba4fdca2c114a527cf11f9b52b35a"
+      "sha256": "faaa9318dc28c9e4807ea9eee7ff30126d3e342fba3bc6e619d3360cf8fe647f"
     },
     {
       "key": "dnd2024:rules/creating_a_background_5_choose_equipment",
@@ -45163,7 +45163,7 @@
         "first": 9078,
         "count": 5
       },
-      "sha256": "a79af730d736d7511fbaba2296a60a12a2f77426aa77e74a9f2ea8f70e0702ab"
+      "sha256": "56f6ef6942eb21dc94b7f350bfcd733b8722850fb3e287606cc679ac207822ed"
     },
     {
       "key": "dnd2024:rules/curses_and",
