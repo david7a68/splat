@@ -251,7 +251,7 @@ fn matches(filter: Filter, search: &str, session: Option<Uuid>, event: &Event, d
     if !filter.includes(event.kind) {
         return false;
     }
-    if session.is_some() && event.session != session {
+    if session.is_some() && !event.is_in(session) {
         return false;
     }
     let search = search.trim().to_lowercase();
@@ -531,7 +531,7 @@ pub fn ruling_line<'f, A: 'static>(
 /// Timeline's removal notice: the plan's words, for the removed event's own session, then how
 /// many notes still link to it.
 fn timeline_removal_words(book: &Book, label: &str, mentions: usize) -> String {
-    let session = book.removed_event().and_then(|event| event.session);
+    let session = book.removed_event().and_then(|event| event.own_session());
     let days = day_numbers(book.events());
     let mut words = super::removed_event_words(book, session, &days, label, &[]);
     if mentions > 0 {
@@ -1044,7 +1044,7 @@ impl TimelinePage {
                     .map(|at| &book.events()[at])
                     .filter(|event| event.kind == Kind::LongRest && event.restores)
                     .map(|event| {
-                        super::fights_that_keep_hp(book.events(), event.session, saved_runs)
+                        super::fights_that_keep_hp(book.events(), event.own_session(), saved_runs)
                     });
                 // Timeline lists every session, so its result names only the event.
                 let words = as_sentence(&added_message(
@@ -1241,7 +1241,7 @@ pub fn event_labels(book: &Book, days: &[u32], sessions: &[SessionLink]) -> Vec<
         .zip(days)
         .map(|(event, day)| {
             let session = event
-                .session
+                .own_session()
                 .and_then(|id| sessions.iter().find(|session| session.id == id));
             let mut label = event.label(*day);
             if event.kind != Kind::Day && *day > 0 {
@@ -1312,6 +1312,22 @@ pub fn header_kind(event: &Event) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_filter_keeps_a_fight_that_went_on_in_it() {
+        let (first, later) = (Some(Uuid::new_v4()), Some(Uuid::new_v4()));
+        let mut book = Book::default();
+        let id = book.add(Kind::Encounter, first);
+        let fight = book.events_mut().iter_mut().find(|e| e.id == id).unwrap();
+        fight.record_play(later, 1);
+        let fight = &book.events()[0];
+        assert!(matches(Filter::All, "", first, fight, 0));
+        assert!(
+            matches(Filter::All, "", later, fight, 0),
+            "a fight that went on in the later session shows in its filter"
+        );
+        assert!(!matches(Filter::All, "", Some(Uuid::new_v4()), fight, 0));
+    }
 
     #[test]
     fn an_untitled_rest_names_its_kind_once_in_the_header() {
@@ -1714,11 +1730,12 @@ mod tests {
             let mut book = Book::default();
             book.add(Kind::Event, None);
             let blank = book.events_mut().remove(0);
-            book.events_mut().extend((0..size).map(|i| Event {
-                id: format!("filler-{i}"),
-                title: format!("Qzv {i}"),
-                notes: "Kjx vvq.".to_owned(),
-                ..blank.clone()
+            book.events_mut().extend((0..size).map(|i| {
+                let mut event = blank.clone();
+                event.id = format!("filler-{i}");
+                event.title = format!("Qzv {i}");
+                event.notes = "Kjx vvq.".to_owned();
+                event
             }));
             for title in ["The smugglers flee", "Mill burns"] {
                 let id = book.add(Kind::Event, None);

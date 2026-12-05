@@ -149,7 +149,7 @@ impl<'a> Told<'a> {
     /// The session of the first event that records `run`, if that event names one that exists.
     pub fn session_of(&self, run: &SavedRunInfo) -> Option<&'a SessionLink> {
         let (_, event) = self.events.of_run(run.id?).next()?;
-        self.session(event.session?)
+        self.session(event.own_session()?)
     }
 }
 
@@ -220,7 +220,9 @@ fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Rows<PastSession<'
         let id = run.id?;
         *places.entry(id).or_insert_with(|| {
             told.events.of_run(id).rev().find_map(|(index, event)| {
-                let session = event.session.filter(|id| told.session(*id).is_some())?;
+                let session = event
+                    .own_session()
+                    .filter(|id| told.session(*id).is_some())?;
                 Some((session, index))
             })
         })
@@ -298,25 +300,9 @@ mod tests {
         }
     }
     fn event(run: &SavedRunInfo, session: Option<Uuid>) -> Event {
-        Event {
-            id: Uuid::new_v4().to_string(),
-            kind: Kind::Encounter,
-            title: String::new(),
-            duration: String::new(),
-            place: String::new(),
-            notes: String::new(),
-            result: String::new(),
-            session,
-            run: run.id,
-            marker: String::new(),
-            restores: false,
-            continued_in: None,
-            played_order: 0,
-            checks_table: None,
-            checks: Vec::new(),
-            within: None,
-            extra: Default::default(),
-        }
+        let mut event = Event::new(Uuid::new_v4().to_string(), Kind::Encounter, session);
+        event.run = run.id;
+        event
     }
     fn link(label: &str) -> SessionLink {
         SessionLink {

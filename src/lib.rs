@@ -1628,7 +1628,7 @@ impl Splat {
                 .events()
                 .iter()
                 .find(|e| e.run == Some(fact.id))?;
-            Some((fact.name.clone(), event.session?))
+            Some((fact.name.clone(), event.own_session()?))
         });
         (epoch, session)
     }

@@ -1143,6 +1143,18 @@ fn written_prose(body: &str, found: &super::Headings) -> Option<String> {
 /// line before any section. `body` comes without the note's own title and date
 /// (`without_own_heading`); the line is never a heading, a line in a code block, the recap of
 /// the session before, or the plan: no section under either heading, however many there are.
+/// The recap's list of what the DM already recorded in `session`: each event in it, a fight
+/// that went on in it too, one per line.
+fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
+    let days = timeline::day_numbers(book.events());
+    book.events()
+        .iter()
+        .zip(&days)
+        .filter(|(event, _)| event.is_in(Some(session)))
+        .map(|(event, day)| format!("- {}", timeline::Stored::of(event).name(*day)))
+        .collect()
+}
+
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
     // The note's headings, read once for every section below.
     let found = super::headings(body);
@@ -1595,7 +1607,7 @@ impl Sessions {
         {
             self.removal_scans += 1;
         }
-        let owner = removed.session;
+        let owner = removed.own_session();
         let id = removed.id.clone();
         // The owner's words, while its note is the one open.
         let words = self.draft.as_ref().filter(|draft| {
@@ -3396,14 +3408,7 @@ impl Sessions {
             .iter()
             .find(|note| note.id == session)
             .map_or_else(String::new, Note::label);
-        let days = timeline::day_numbers(book.events());
-        let events: Vec<String> = book
-            .events()
-            .iter()
-            .zip(&days)
-            .filter(|(event, _)| event.session == Some(session))
-            .map(|(event, day)| format!("- {}", timeline::Stored::of(event).name(*day)))
-            .collect();
+        let events = recorded_events(book, session);
         let context = format!(
             "{note}\n\n{}\n\nEvents the DM already recorded:\n{}",
             if self.selected == Some(session) {
@@ -3691,7 +3696,7 @@ impl Sessions {
             .iter_mut()
             .find(|event| event.run == Some(run))?;
         let before = event.clone();
-        event.session = Some(session);
+        event.set_own_session(Some(session));
         event.continued_in = None;
         book.touch();
         let open_run = self.open_run.clone();
@@ -5116,24 +5121,12 @@ mod tests {
     #[test]
     fn iter10_c_removal_notice_names_the_removed_fight() {
         let session = Some(Uuid::new_v4());
-        let fight = |id: &str, result: &str| timeline::Event {
-            id: id.to_owned(),
-            kind: Kind::Encounter,
-            title: "Bridge Ambush".to_owned(),
-            duration: String::new(),
-            place: String::new(),
-            notes: String::new(),
-            result: result.to_owned(),
-            session,
-            run: Some(Uuid::new_v4()),
-            marker: String::new(),
-            restores: false,
-            continued_in: None,
-            played_order: 0,
-            checks_table: None,
-            checks: Vec::new(),
-            within: None,
-            extra: Default::default(),
+        let fight = |id: &str, result: &str| {
+            let mut event = timeline::Event::new(id.to_owned(), Kind::Encounter, session);
+            event.title = "Bridge Ambush".to_owned();
+            event.result = result.to_owned();
+            event.run = Some(Uuid::new_v4());
+            event
         };
         let mut book = Book::default();
         *book.events_mut() = vec![
@@ -5154,13 +5147,13 @@ mod tests {
         // A removal from another session (made on the Timeline page) is not "the other" fight of
         // a same-name fight in the session shown.
         let other = Some(Uuid::new_v4());
-        book.events_mut()[0].session = other;
+        book.events_mut()[0].set_own_session(other);
         assert_eq!(
             removed_event_words(&book, other, &days, "Bridge Ambush", &[]),
             "Removed “Bridge Ambush” (Round 2 · Paused).",
             "iter10-lead-other-session"
         );
-        book.events_mut()[0].session = session;
+        book.events_mut()[0].set_own_session(session);
         // A remaining fight with no result yet stays, with no result to name.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         book.events_mut()[1].result.clear();
@@ -5203,15 +5196,13 @@ mod tests {
         };
         let (note_a, note_b) = (note(a, "A"), note(b, "B"));
         let mut book = Book::default();
+        let in_session = |mut event: timeline::Event, session| {
+            event.set_own_session(Some(session));
+            event
+        };
         *book.events_mut() = vec![
-            timeline::Event {
-                session: Some(a),
-                ..fight("a", "Round 2")
-            },
-            timeline::Event {
-                session: Some(b),
-                ..fight("b", "")
-            },
+            in_session(fight("a", "Round 2"), a),
+            in_session(fight("b", ""), b),
         ];
         let mut sessions = Sessions {
             draft: Some(Draft::open(&note_b.path, note_b.id).unwrap()),
@@ -5251,7 +5242,7 @@ mod tests {
             Some("a")
         );
         assert_eq!(book.events()[0].id, "a");
-        assert_eq!(book.events()[0].session, Some(a));
+        assert_eq!(book.events()[0].own_session(), Some(a));
         assert!(book.removed().is_none(), "the words go with the Undo");
         book.remove("a");
         sessions.end_removal_on_note_edit(&mut book);
@@ -5991,6 +5982,19 @@ mod tests {
 
     #[test]
     fn recap_uses_prose_and_skips_link_only_lines() {
+        // The recap's list of recorded events keeps a fight that went on in the session.
+        let (first, later) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut book = Book::default();
+        let id = book.add(Kind::Encounter, Some(first));
+        let fight = book.events_mut().iter_mut().find(|e| e.id == id).unwrap();
+        fight.title = "Bridge Ambush".to_owned();
+        fight.record_play(Some(later), 1);
+        assert_eq!(recorded_events(&book, first), ["- Bridge Ambush"]);
+        assert_eq!(
+            recorded_events(&book, later),
+            ["- Bridge Ambush"],
+            "a fight that went on in the later session is in its recap input"
+        );
         let body = "## Recap of last time\n\n## What happened\n\n- [[Timeline#^t-rest|Long rest]]\n\nWe reached the mill.\n";
         let none = || None;
         assert_eq!(
@@ -6741,7 +6745,7 @@ mod tests {
         book.events_mut()[0].continued_in = Some(new);
         let before = book.events().to_vec();
         page.move_run_to_session(&mut book, run, new);
-        assert_eq!(book.events()[0].session, Some(new));
+        assert_eq!(book.events()[0].own_session(), Some(new));
         assert_eq!(book.events()[0].continued_in, None);
         // The act's result is kept in its store, owned by this campaign's page.
         assert!(page.moves.get(&page.page()).is_some());

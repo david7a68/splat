@@ -321,7 +321,7 @@ mod iter_2_c_tests {
         assert!(!words.contains("2026-01-01"));
         assert!(words.contains("Last: Added a wolf"));
         assert!(until.is_some(), "an age changes");
-        book.events_mut()[1].session = Some(sessions[0].id);
+        book.events_mut()[1].set_own_session(Some(sessions[0].id));
         let (words, until) = detail(&mut book, &refs);
         assert!(words.contains("Session 1 · 2026-01-01"));
         assert!(!words.contains("Saved "));

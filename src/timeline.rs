@@ -637,7 +637,7 @@ impl Book {
         let file = self.file();
         if self.results.removal.get(&file).is_some_and(|shown| {
             let removal = shown.value();
-            self.owned_events(removal.event.session) != removal.owned
+            self.owned_events(removal.event.own_session()) != removal.owned
         }) {
             self.results.removal.owner_changed(&file);
         }
@@ -1098,7 +1098,7 @@ impl Book {
             .and_then(|session| {
                 self.events
                     .iter()
-                    .rposition(|event| event.session == Some(session))
+                    .rposition(|event| event.own_session() == Some(session))
             })
             .map_or(self.events.len(), |index| index + 1)
     }
@@ -1118,7 +1118,7 @@ impl Book {
         };
         let mut event = self.events.remove(from);
         event.within = None;
-        let at = self.session_end(event.session);
+        let at = self.session_end(event.own_session());
         self.events.insert(at, event);
         self.touch();
         self.save();
@@ -1127,28 +1127,8 @@ impl Book {
     pub fn add(&mut self, kind: Kind, session: Option<Uuid>) -> String {
         let id = new_id();
         let at = self.session_end(session);
-        self.events.insert(
-            at,
-            Event {
-                id: id.clone(),
-                kind,
-                title: String::new(),
-                duration: String::new(),
-                place: String::new(),
-                notes: String::new(),
-                result: String::new(),
-                session,
-                run: None,
-                marker: String::new(),
-                restores: false,
-                continued_in: None,
-                played_order: 0,
-                checks_table: None,
-                checks: Vec::new(),
-                within: None,
-                extra: Default::default(),
-            },
-        );
+        self.events
+            .insert(at, Event::new(id.clone(), kind, session));
         self.touch();
         id
     }
@@ -1253,7 +1233,7 @@ impl Book {
                 action: REMOVAL_ACTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 index,
                 after,
-                owned: self.owned_events(event.session),
+                owned: self.owned_events(event.own_session()),
                 event,
                 label,
                 mentions,
@@ -1368,7 +1348,7 @@ impl Book {
         let file = self.file();
         let Some((session, run)) = self
             .removal()
-            .map(|removal| (removal.event.session, removal.event.run))
+            .map(|removal| (removal.event.own_session(), removal.event.run))
         else {
             return;
         };
@@ -2048,25 +2028,9 @@ mod tests {
     }
 
     fn event(kind: Kind, duration: &str) -> Event {
-        Event {
-            id: String::new(),
-            kind,
-            title: String::new(),
-            duration: duration.to_owned(),
-            place: String::new(),
-            notes: String::new(),
-            result: String::new(),
-            session: None,
-            run: None,
-            marker: String::new(),
-            restores: false,
-            continued_in: None,
-            played_order: 0,
-            checks_table: None,
-            checks: Vec::new(),
-            within: None,
-            extra: Default::default(),
-        }
+        let mut event = Event::new(String::new(), kind, None);
+        event.duration = duration.to_owned();
+        event
     }
 
     #[test]
@@ -2079,7 +2043,7 @@ mod tests {
         let mut e = event(Kind::Encounter, "");
         e.id = "t-fight".into();
         e.title = "Bridge".into();
-        e.session = Some(first);
+        e.set_own_session(Some(first));
         e.continued_in = Some(second);
         e.run = Some(run);
         e.result = "Round 2".into();
@@ -2096,7 +2060,7 @@ mod tests {
         };
         book.open(Some(dir.path()));
         book.run_open = true;
-        book.events[0].session = Some(second);
+        book.events[0].set_own_session(Some(second));
         book.events[0].continued_in = None;
         book.touch();
         book.record_run(
@@ -2114,7 +2078,7 @@ mod tests {
         book.save();
         assert!(book.error.is_none(), "{:?}", book.error);
         book.reload();
-        assert_eq!(book.events[0].session, Some(second));
+        assert_eq!(book.events[0].own_session(), Some(second));
         assert_eq!(book.events[0].continued_in, None);
         assert_eq!(book.events[0].result, "Round 3");
         assert!(std::fs::read_to_string(path).unwrap().contains("DM prose."));
@@ -2169,7 +2133,7 @@ mod tests {
     fn hp_fight(label: &str, standing: Standing) -> (Event, SavedRunInfo) {
         let mut fight = event(Kind::Encounter, "");
         fight.title = "Bridge Ambush".into();
-        fight.session = Some(Uuid::new_v4());
+        fight.set_own_session(Some(Uuid::new_v4()));
         fight.run = Some(Uuid::new_v4());
         let run = SavedRunInfo {
             path: PathBuf::new(),
@@ -2193,7 +2157,7 @@ mod tests {
         assert!(
             fights_that_keep_hp(
                 std::slice::from_ref(&fight),
-                fight.session,
+                fight.own_session(),
                 crate::saved_runs::SavedRuns::none()
             )
             .is_empty()
@@ -2213,7 +2177,7 @@ mod tests {
             assert!(
                 fights_that_keep_hp(
                     std::slice::from_ref(&fight),
-                    fight.session,
+                    fight.own_session(),
                     &crate::saved_runs::SavedRuns::new(vec![run])
                 )
                 .is_empty(),
@@ -2228,7 +2192,7 @@ mod tests {
         let events = std::slice::from_ref(&fight);
         let runs = &crate::saved_runs::SavedRuns::new(vec![run]);
         assert_eq!(
-            fights_that_keep_hp(events, fight.session, runs),
+            fights_that_keep_hp(events, fight.own_session(), runs),
             ["Bridge Ambush"]
         );
         assert!(fights_that_keep_hp(events, Some(Uuid::new_v4()), runs).is_empty());
@@ -2247,7 +2211,7 @@ mod tests {
         assert!(
             fights_that_keep_hp(
                 std::slice::from_ref(&fight),
-                fight.session,
+                fight.own_session(),
                 &crate::saved_runs::SavedRuns::new(vec![run])
             )
             .is_empty()
@@ -2260,7 +2224,7 @@ mod tests {
         assert_eq!(
             fights_that_keep_hp(
                 std::slice::from_ref(&fight),
-                fight.session,
+                fight.own_session(),
                 &crate::saved_runs::SavedRuns::new(vec![run])
             ),
             ["Bridge Ambush"]
@@ -2489,7 +2453,7 @@ mod tests {
         book.record_run(&fact(RunState::Running), Some(session), true);
         assert_eq!(book.events.len(), 1);
         assert_eq!(book.events[0].kind, Kind::Encounter);
-        assert_eq!(book.events[0].session, Some(session));
+        assert_eq!(book.events[0].own_session(), Some(session));
         assert_eq!(book.events[0].result, "Round 3");
 
         book.events[0].title = "The bridge at dusk".into();
@@ -2840,7 +2804,7 @@ mod tests {
         assert_eq!(party_state(&book.events, later), PartyState::default());
         book.record_run(&run, later, true);
         assert_eq!(book.events[0].continued_in, later);
-        assert_eq!(book.events[0].session, first);
+        assert_eq!(book.events[0].own_session(), first);
     }
 
     #[test]
@@ -3252,24 +3216,12 @@ mod tests {
     #[test]
     fn the_partys_state_follows_the_last_fight_or_a_rest_after_it() {
         let session = Some(Uuid::new_v4());
-        let event = |kind, run, restores| Event {
-            id: new_id(),
-            kind,
-            title: "A".into(),
-            duration: String::new(),
-            place: String::new(),
-            notes: String::new(),
-            result: String::new(),
-            session,
-            run,
-            marker: String::new(),
-            restores,
-            continued_in: None,
-            played_order: 0,
-            checks_table: None,
-            checks: Vec::new(),
-            within: None,
-            extra: Default::default(),
+        let event = |kind, run, restores| {
+            let mut event = Event::new(new_id(), kind, session);
+            event.title = "A".into();
+            event.run = run;
+            event.restores = restores;
+            event
         };
         let first = Uuid::new_v4();
         let mut events = vec![event(Kind::ShortRest, None, false)];

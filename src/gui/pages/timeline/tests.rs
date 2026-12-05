@@ -92,7 +92,7 @@ fn session_notes_timeline_steps() {
         (renamed.title.as_str(), renamed.place.as_str()),
         ("Rest at the mill", "Old mill")
     );
-    assert!(renamed.session.is_some(), "the rest is the session's");
+    assert!(renamed.own_session().is_some(), "the rest is the session's");
     // The title was typed letter by letter: the offer names only the old name the note's link
     // says.
     let old = shell.read(|root| {

@@ -2771,7 +2771,7 @@ impl Sessions {
             .events()
             .iter()
             .find(|event| event.id == journey)
-            .and_then(|event| event.session);
+            .and_then(|event| event.own_session());
         let Some((note, path)) = session.and_then(|id| {
             self.notes
                 .iter()
@@ -2831,7 +2831,7 @@ impl Sessions {
             .events()
             .iter()
             .find(|event| event.id == journey)
-            .and_then(|event| event.session);
+            .and_then(|event| event.own_session());
         let Some((note, path, number)) = session.and_then(|id| {
             self.notes
                 .iter()
