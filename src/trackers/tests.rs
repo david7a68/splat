@@ -785,7 +785,11 @@ fn day_marks_follow_the_campaigns_day_count() {
             0o644,
             crate::timeline::CHANGED_UNDER_DRAFT,
         ),
-        (&saved[..], 0o000, "Splat has no permission to read Timeline.md."),
+        (
+            &saved[..],
+            0o000,
+            "Splat has no permission to read Timeline.md.",
+        ),
     ] {
         fs::write(&timeline, text).unwrap();
         fs::set_permissions(&timeline, fs::Permissions::from_mode(mode)).unwrap();
