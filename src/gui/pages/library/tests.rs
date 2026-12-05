@@ -114,18 +114,20 @@ fn library_browse() {
     search(&mut shell, "dragon");
     open_row(&mut shell, "Adult Black Dragon · ");
     shell.capture("library-browse__03-creature-stat-block__960x640");
-    // F6 goes round the page's panes and back to the list, where the search field gets the
-    // keyboard again (a pane keeps its place); Shift+F6 goes the other way.
+    // F6 goes round the page's panes and back to the list, to the control it left there (not the
+    // list's first one: a pane keeps its place); Shift+F6 goes the other way.
     let pane = |shell: &mut Shell| {
         shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
     };
-    let typing =
-        |shell: &mut Shell| shell.update(|_, window, _| crate::gui::kit::field::typing(window));
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
     shell.click("id:library-search");
+    let first = focused(&mut shell);
+    shell.press("tab");
     let list = pane(&mut shell);
+    let left = focused(&mut shell);
     assert!(
-        list.is_some() && typing(&mut shell),
-        "the search field is in the list's pane"
+        list.is_some() && left.is_some() && left != first,
+        "a second control of the list's pane has the keyboard"
     );
     let mut round = Vec::new();
     for _ in 0..8 {
@@ -145,7 +147,10 @@ fn library_browse() {
         list,
         "F6 comes round to the list: {round:?}"
     );
-    assert!(typing(&mut shell), "and to the search field it left");
+    assert!(
+        focused(&mut shell) == left,
+        "and to the control it left there"
+    );
     shell.press("shift-f6");
     assert_eq!(
         pane(&mut shell),
