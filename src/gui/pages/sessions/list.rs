@@ -232,17 +232,17 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     } else {
         let playing = root.app.sessions.gv_list_playing();
         let keys = &mut root.pages.sessions.list_keys;
-        let focus = keys.focus_handle(cx);
+        // The list's keyboard place is the kit's (`KeyList::fill`); made here once.
+        let _ = keys.focus_handle(cx);
         let active = keys.active(count);
         let rows_model = std::rc::Rc::clone(&model);
-        let list_focus = focus.clone();
-        let rows = kit::uniform_column(
+        let list = keys.fill(
             "session-list",
-            keys.scroll(),
+            "Sessions",
             count,
             cx.processor(
                 move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
-                    let keyboard = list_focus.is_focused(window);
+                    let keyboard = root.pages.sessions.list_keys.focused(window);
                     range
                         .filter_map(|at| {
                             let shown = root.app.sessions.gv_list_row(&rows_model, at, playing)?;
@@ -251,28 +251,13 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                         .collect::<Vec<_>>()
                 },
             ),
-        );
-        let list = div()
-            .id("session-list-keys")
-            .flex_1()
-            .min_h_0()
-            .track_focus(&focus)
-            .rounded(theme::RADIUS_CONTROL)
-            .border(theme::FOCUS_WIDTH)
-            .border_color(gpui::transparent_black())
-            // The active row draws the ring once a key chose one; until then the list does.
-            .when(active.is_none(), |list| {
-                list.focus_visible(|style| style.border_color(c.focus))
-            })
-            .role(gpui::Role::ListBox)
-            .aria_label("Sessions")
-            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+            cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
                 if key(root, &event.keystroke, false, window, cx) {
                     cx.stop_propagation();
                 }
-            }))
-            .child(rows);
-        kit::target(list, "id:session-list-keys").into_any_element()
+            }),
+        );
+        kit::target(div().flex_1().min_h_0().child(list), "id:session-list-keys").into_any_element()
     };
     div()
         .flex()

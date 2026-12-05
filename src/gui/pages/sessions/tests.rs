@@ -91,6 +91,16 @@ fn load_note(shell: &mut Shell, words: &str) {
     assert_eq!(note_words(shell), words, "the disk check loaded the words");
 }
 
+/// The open note without the standard template's Secrets and clues section, saved, so the
+/// note's end is where it was before that section: for tests that write at the note's end and
+/// look at it at 1200 × 800.
+fn without_secrets(shell: &mut Shell) {
+    let words = note_words(shell);
+    assert!(words.contains("## Secrets and clues\n\n"), "the standard template");
+    set_note(shell, &words.replace("## Secrets and clues\n\n", ""));
+    shell.update(|root, _, _| root.app.sessions.flush());
+}
+
 /// The open note's words, as the DM's edit in the editor would leave them.
 fn set_note(shell: &mut Shell, words: &str) {
     shell.update(|root, _, cx| {
@@ -3757,6 +3767,9 @@ fn slash_menu_in_the_note() {
     });
     shell.click("Session");
     new_session(&mut shell, TITLE);
+    // The note's end stays in view at this size: the test writes at its end, and the standard
+    // template's Secrets and clues section would push those lines below the window.
+    without_secrets(&mut shell);
     shell.click("Note text");
     shell.press("ctrl-end");
     shell.type_text("Met /");
@@ -4076,6 +4089,7 @@ fn slash_menu_in_the_note() {
     {
         shell.click("Session");
         new_session(&mut shell, "East of the moss gate");
+        without_secrets(&mut shell);
         shell.click("Note text");
         shell.press("ctrl-end");
         shell.type_text("Birch /");
@@ -5560,6 +5574,9 @@ fn the_note_editor_on_the_page() {
     let mut shell = Shell::new("session-note-editor", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
+    // The note's end stays in view at this size: the test writes at its end, and the standard
+    // template's Secrets and clues section would push those lines below the window.
+    without_secrets(&mut shell);
     let path = shell
         .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the note's file");
