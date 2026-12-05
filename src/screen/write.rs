@@ -314,8 +314,10 @@ pub(super) fn write_checked(
 pub enum Shows {
     /// Nothing more than the file's bytes.
     Nothing,
-    /// The tile returns to its earlier selection.
+    /// The tile shows the tab put back by Undo.
     Tab(super::TabSelection),
+    /// If Undo removes the selected tab, the tile shows its earlier selection.
+    TabAdded(super::TabSelection),
 }
 
 /// What an Undo did.
@@ -421,7 +423,7 @@ impl DmScreen {
 
     pub fn undo_tab(&self, ticket: &Ticket) -> Option<&super::TabSelection> {
         match &self.undos.get_by(ticket)?.value().shows {
-            Shows::Tab(key) => Some(key),
+            Shows::Tab(key) | Shows::TabAdded(key) => Some(key),
             Shows::Nothing => None,
         }
     }

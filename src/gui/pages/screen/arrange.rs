@@ -336,9 +336,9 @@ pub(super) fn band(
                 })),
         );
     }
-    let entries_grid = grid.clone();
-    add_tile = add_tile.item(kit::MenuItem::new("Entries").on_click(
-        cx.listener(move |root, _, window, cx| add(root, &entries_grid, None, window, cx)),
+    let empty_grid = grid.clone();
+    add_tile = add_tile.item(kit::MenuItem::new(Tile::EMPTY_TITLE).on_click(
+        cx.listener(move |root, _, window, cx| add(root, &empty_grid, None, window, cx)),
     ));
     let height = screen::settings(&root.app.screen_kept).row_height;
     let row_height = kit::Stepper::new(
@@ -663,13 +663,9 @@ pub(super) fn stand_in(
                 .and_then(Kind::summary)
                 .or_else(|| {
                     let tabs = tile.tabs().as_slice();
-                    tabs.iter()
-                        .all(|tab| matches!(tab.kind(), Kind::Entry(_)))
-                        .then(|| match tabs.len() {
-                            0 => "No entries".to_owned(),
-                            1 => "1 entry".to_owned(),
-                            n => format!("{n} entries"),
-                        })
+                    (!tabs.is_empty()
+                        && tabs.iter().all(|tab| matches!(tab.kind(), Kind::Entry(_))))
+                    .then(|| crate::design::count(tabs.len(), "entry", "entries"))
                 })
                 .map(|line| kit::text(Type::Small, colors().muted, line)),
         )

@@ -481,13 +481,18 @@ pub(super) fn undo(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    if let Some(tab) = root.app.screen.undo_tab(&ticket)
-        && !tabs::can_leave(root, &tab.tile, window, cx)
-    {
-        return;
-    }
+    let shown = if let Some(tab) = root.app.screen.undo_tab(&ticket) {
+        if !tabs::can_leave(root, &tab.tile, window, cx) {
+            return;
+        }
+        current_tab(root, &tab.tile)
+    } else {
+        None
+    };
     match root.app.screen.undo(ticket) {
-        screen::Undone::PutBack(screen::Shows::Tab(tab)) => {
+        screen::Undone::PutBack(screen::Shows::TabAdded(_))
+            if shown.is_some_and(|key| root.app.screen.tab(&key).is_some()) => {}
+        screen::Undone::PutBack(screen::Shows::Tab(tab) | screen::Shows::TabAdded(tab)) => {
             select_tab(root, &tab.tile, tab.preferred, window, cx);
         }
         screen::Undone::PutBack(screen::Shows::Nothing)

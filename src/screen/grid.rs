@@ -106,6 +106,8 @@ pub struct Tile {
 }
 
 impl Tile {
+    pub const EMPTY_TITLE: &str = "Empty tile";
+
     /// A new tile, with no fields this Splat does not know.
     pub fn new(id: TileId, place: Place, kind: Kind) -> Self {
         Self::with_tabs(id, place, Tabs::single(kind), serde_json::Map::new())
@@ -135,7 +137,7 @@ impl Tile {
 
     pub fn title(&self) -> Title {
         match self.tabs.as_slice() {
-            [] => Title::Kind("Empty tile".to_owned()),
+            [] => Title::Kind(Self::EMPTY_TITLE.to_owned()),
             [one] => one.kind().title(),
             tabs if tabs.iter().all(|tab| matches!(tab.kind(), Kind::Entry(_))) => {
                 Title::Kind("Entries".to_owned())

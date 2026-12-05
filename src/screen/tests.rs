@@ -309,6 +309,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         made
     }
     let mut written = 0;
+    let mut closed = 0;
     let mut refused_changed = 0;
     let mut ended_with_a_drag = 0;
     // Releases of a resize that moved, and of those the ones whose pointer was over another
@@ -474,6 +475,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         refused_changed += 1;
                     }
                     if matches!(made, Ok(Committed::TabsChanged(_))) {
+                        closed += 1;
                         written += 1;
                         unread = false;
                     }
@@ -711,6 +713,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         }
     }
     assert!(written > 150, "the sequences write: {written}");
+    assert!(closed > 0, "the sequences close tabs");
     assert!(
         ended_with_a_drag > 4,
         "Done and a stacked grid meet drags: {ended_with_a_drag}"

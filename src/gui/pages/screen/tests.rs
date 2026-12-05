@@ -5263,8 +5263,8 @@ fn arrange_mode_grids_tiles_and_row_height() {
         crate::screen::Kind::Section(crate::screen::Section::this_session("What happened")),
         "Cancel keeps the tile as it was added"
     );
-    // Lookup and Entries are kinds `Add tile` offers; a grid with the Lookup tile blocks a second.
-    for kind in ["Lookup", "Entries"] {
+    // Add a Lookup and an empty tile; the grid then blocks a second Lookup.
+    for kind in ["Lookup", "Empty tile"] {
         shell.click("Add tile");
         shell.click(kind);
     }
@@ -5278,7 +5278,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     assert_eq!(
         kinds,
         ["Party", "What happened", "Lookup", "Empty tile"],
-        "Lookup and Entries added"
+        "Add tile creates a Lookup and an empty tile"
     );
     shell.click("Add tile");
     assert!(
@@ -7270,6 +7270,14 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
         assert!(
             shell.bounds("Close Lookup").is_some(),
             "Undo of Pin returns to the non-first tab shown before it"
+        );
+        shell.click("id:screen-table-mixed-tabs-add");
+        pin(&mut shell);
+        shell.click("tab Party");
+        shell.click("Undo pin “Gate Mechanics”");
+        assert!(
+            shell.bounds("Close Party").is_some(),
+            "Undo of Pin leaves a tab the DM chose later selected"
         );
         shell.click("id:screen-table-mixed-tabs-add");
         pin(&mut shell);

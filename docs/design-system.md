@@ -4057,7 +4057,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | Kind | Title | Least (columns × rows) | Default |
 | --- | --- | --- | --- |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
-| Entry | The entry's name | 3 × 3 | 4 × 6 |
+| Entry | The entry's name | 3 × 2 | 4 × 6 |
 | Lookup | `Lookup` | 4 × 6 | 4 × 8 |
 | Party | `Party` | 2 × 2 | 4 × 3 |
 | Encounters | `Fights and groups` | 3 × 2 | 4 × 4 |
@@ -4170,7 +4170,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - Ctrl+Tab and Ctrl+Shift+Tab cycle while the tile holds the keyboard. Ctrl+W and the active
   tab's close action close it with Undo. The next tab is selected, or the previous one at
   the end. The last close leaves an empty tile with **Add tab**. Undo restores and selects
-  the closed tab. Undo of Add or Pin restores the view shown before the new tab.
+  the closed tab. When Undo of Add or Pin removes the tab shown, it restores the previous view.
 - Ctrl+K selects a Lookup tab on this grid and focuses its search. When another tab is active,
   Lookup can also open as the side panel. Ctrl+J can select a tab on this session's note.
 - A tab keeps its own scroll position and editor caret. Menus and entry search close when
@@ -4196,7 +4196,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
   World reads it, every section with its roll tables. A plain press on a link opens it in Lookup, at
   the link's heading when it names one. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
-- With no pin the body is the empty state `No entries pinned` and `Pin an entry`.
+- With no tabs the tile says `No tabs` and offers `Pin an entry` if the tile can fit an entry.
 
 ### Party tile
 

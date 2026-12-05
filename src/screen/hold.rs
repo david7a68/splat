@@ -381,13 +381,15 @@ impl Target for TileKey {
 
     fn shows_after_undo(&self, act: &OnTile, was: &Tile) -> super::write::Shows {
         match act {
-            OnTile::AddTab(AddTab { preferred, .. }) => super::write::Shows::Tab(TabSelection {
-                tile: self.clone(),
-                preferred: was
-                    .tabs()
-                    .selected(preferred.as_ref())
-                    .map(|tab| tab.tab().id().clone()),
-            }),
+            OnTile::AddTab(AddTab { preferred, .. }) => {
+                super::write::Shows::TabAdded(TabSelection {
+                    tile: self.clone(),
+                    preferred: was
+                        .tabs()
+                        .selected(preferred.as_ref())
+                        .map(|tab| tab.tab().id().clone()),
+                })
+            }
             _ => super::write::Shows::Nothing,
         }
     }
