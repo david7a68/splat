@@ -68,17 +68,22 @@ pub(super) fn render(
             .items_center()
             .gap(S)
             .child(small_icon(icons::BUSY, colors().muted))
-            .child(kit::text(Type::Body, colors().muted, "Reading this campaign…"))
+            .child(kit::text(
+                Type::Body,
+                colors().muted,
+                "Reading this campaign…",
+            ))
             .into_any_element(),
         Body::Nothing => div().into_any_element(),
         Body::Empty { issues } => div()
             .flex()
             .flex_col()
             .children(issues_block(issues, issues_open, cx))
-            .child(kit::empty_state(
+            .child(crate::gui::pages::page_empty(
+                crate::Page::Encounters,
                 icons::ENCOUNTERS,
                 "No encounters yet",
-                "Build a roster from your party and the creatures this campaign can use. Then run it at the table.",
+                None,
                 Some(
                     div()
                         .flex()
