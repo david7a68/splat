@@ -11,7 +11,10 @@ This reference describes how Splat behaves across pages. The
   tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
   a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** in its band lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
-  Splat reopens on the last page or the open run. On a first launch it opens
+  Splat reopens on the last page or the open run, with the window at the size
+  and place you left it (on a screen that is still there). The window's title
+  names the open campaign and the page. `splat --version` prints the version,
+  and Settings shows it. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
   Library**.

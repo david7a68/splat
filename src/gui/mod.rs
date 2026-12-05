@@ -80,9 +80,8 @@ pub(crate) const POLL_EVERY: Duration = Duration::from_millis(50);
 pub fn run() {
     gpui_platform::application().run(|cx: &mut App| {
         init(cx);
-        let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(window_bounds(cx)),
             window_min_size: Some(size(px(WINDOW_MIN_SIZE.0), px(WINDOW_MIN_SIZE.1))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Splat".into()),
@@ -106,6 +105,48 @@ pub fn run() {
         })
         .detach();
     });
+}
+
+/// The main window's size and place as the DM left them, when it is still on a screen; else
+/// the default size, centred.
+fn window_bounds(cx: &App) -> WindowBounds {
+    let kept = crate::ui_state::Store::user()
+        .load()
+        .windows
+        .remove(crate::ui_state::MAIN_WINDOW)
+        .map(|place| {
+            let bounds = Bounds::new(
+                gpui::point(px(place.x), px(place.y)),
+                size(
+                    px(place.width.max(WINDOW_MIN_SIZE.0)),
+                    px(place.height.max(WINDOW_MIN_SIZE.1)),
+                ),
+            );
+            (bounds, place.maximized)
+        })
+        .filter(|(bounds, _)| {
+            cx.displays()
+                .iter()
+                .any(|display| display.bounds().intersects(bounds))
+        });
+    match kept {
+        Some((bounds, true)) => WindowBounds::Maximized(bounds),
+        Some((bounds, false)) => WindowBounds::Windowed(bounds),
+        None => WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)),
+            cx,
+        )),
+    }
+}
+
+/// The window's title: the open campaign and the page, then the app (`Emberfall · Encounters
+/// — Splat`); the page alone with no campaign.
+pub(crate) fn window_title(campaign: Option<&str>, page: Page) -> String {
+    match campaign {
+        Some(name) => format!("{name} · {} — Splat", page.name()),
+        None => format!("{} — Splat", page.name()),
+    }
 }
 
 /// Install the GPUI-wide parts: gpui-component, Splat's theme and fonts, and the global keys.
@@ -159,6 +200,10 @@ pub struct SplatRoot {
     remembered: Option<crate::ui_state::UiState>,
     /// This window's Back and Forward (`places`), for the session of the app only.
     pub(crate) places: crate::places::Places,
+    /// This window's size and place now, and the other windows' as last saved.
+    windows: std::collections::BTreeMap<String, crate::ui_state::WindowPlace>,
+    /// The title this window shows (`window_title`), set only when it changes.
+    title: String,
     _poll: Option<Task<()>>,
     /// The keyboard comes back to the root when the focused element leaves the window
     /// (`SplatRoot::new`), and the root's Escape runs before any page's own Escape binding.
@@ -184,6 +229,8 @@ impl SplatRoot {
             focus,
             remembered: None,
             places: Default::default(),
+            windows: saved.windows.clone(),
+            title: String::new(),
             _poll: None,
             _keys: Vec::new(),
             #[cfg(test)]
@@ -394,7 +441,42 @@ impl SplatRoot {
                 return;
             }
         }
+        self.follow_window(window);
         self.remember(cx);
+    }
+
+    /// This window's title and its size and place follow the app: each is set or kept only
+    /// when it changed.
+    fn follow_window(&mut self, window: &mut Window) {
+        let campaigns = &self.app.campaigns;
+        let active = campaigns.active_id();
+        let title = window_title(
+            campaigns
+                .all()
+                .iter()
+                .find(|campaign| Some(campaign.id) == active)
+                .map(|campaign| campaign.name.as_str()),
+            self.app.page,
+        );
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
+        let (bounds, maximized) = match window.window_bounds() {
+            WindowBounds::Windowed(bounds) => (bounds, false),
+            WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+        };
+        let place = crate::ui_state::WindowPlace {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+            maximized,
+        };
+        if self.windows.get(crate::ui_state::MAIN_WINDOW) != Some(&place) {
+            self.windows
+                .insert(crate::ui_state::MAIN_WINDOW.to_owned(), place);
+        }
     }
 
     /// Close the window, or, while an Apply writes, as soon as its result is in.
@@ -416,7 +498,8 @@ impl SplatRoot {
         if cx.has_active_drag() {
             return;
         }
-        let now = self.app.ui_state_now(kit::edge::column_widths(cx));
+        let mut now = self.app.ui_state_now(kit::edge::column_widths(cx));
+        now.windows = self.windows.clone();
         if self.remembered.as_ref() != Some(&now) {
             self.app.ui_store.save(&now);
             self.remembered = Some(now);

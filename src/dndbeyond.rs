@@ -113,11 +113,21 @@ fn fetch(session: Session) -> Result<Vec<RemoteCampaign>, String> {
     parse(&bytes)
 }
 
-/// The link's one kept result, `Campaign link saved.`, of the local campaign whose link was
-/// saved. It ends with the next refresh or link, a failed link attempt, an account change, and a
-/// change of the open campaign (`poll`, every frame, on any page).
+/// The owner of the link's one kept result, `Campaign link saved.`: the local campaign whose
+/// link was saved. It ends with the next refresh or link, a failed link attempt, an account
+/// change, a change of the open campaign (`poll`, every frame, on any page), and its Undo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinkSaved(uuid::Uuid);
+
+/// What a saved link changed: the campaign's link before it (and the remote name kept with it),
+/// and the link it saved. Its Undo puts the earlier link back while the campaign still has the
+/// one saved.
+pub struct SavedLink {
+    campaign: uuid::Uuid,
+    before: Option<String>,
+    before_name: Option<String>,
+    saved: Option<String>,
+}
 
 impl crate::design::results::Owner for LinkSaved {
     type Scope = ();
@@ -126,16 +136,17 @@ impl crate::design::results::Owner for LinkSaved {
     }
 }
 
-impl crate::design::results::Kept for LinkSaved {
+impl crate::design::results::Kept for SavedLink {
     type Owner = LinkSaved;
     const ENDS: crate::design::results::Ends = crate::design::results::Ends {
         // A refresh ends it (`owner_changed`); a new link is a new result.
         owner_changed: crate::design::results::OwnerChanged::Ends,
         disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Nothing,
+        // Undo leaves the store only when it works.
+        press: crate::design::results::Press::Undo,
     };
     fn owner(&self) -> LinkSaved {
-        *self
+        LinkSaved(self.campaign)
     }
 }
 
@@ -147,7 +158,7 @@ pub struct DndBeyond {
     loaded: bool,
     error: Option<String>,
     /// The link's result, with the order the link took for the footer (the store's).
-    message: crate::design::Results<LinkSaved, LinkSaved>,
+    message: crate::design::Results<LinkSaved, SavedLink>,
     /// The open local campaign as the last `poll` saw it: a change ends the link's result.
     open: Option<uuid::Uuid>,
     visible_last_frame: bool,
@@ -256,11 +267,17 @@ impl DndBeyond {
         }
     }
 
+    /// The DM's Refresh: a new list, and the link's result ends.
     fn refresh(&mut self, session: Session, ctx: &StateContext) {
+        self.end_link_result();
+        self.fetch(session, ctx);
+    }
+
+    /// A read of the list.
+    fn fetch(&mut self, session: Session, ctx: &StateContext) {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.error = None;
-        self.end_link_result();
         let ctx = ctx.waker();
         thread::spawn(move || {
             let _ = tx.send(fetch(session));
@@ -275,7 +292,7 @@ impl DndBeyond {
     /// the Link and folder pane, read when the footer is built, after the campaign switcher
     /// drew this frame (review of PR 665): only its own result shows, also in the frame of a
     /// switch, before `poll` ends the other's. `None` on Settings, which shows no link result.
-    pub fn footer_messages<'f, A: 'static>(
+    pub fn footer_messages<'f, A: From<crate::campaigns::CampaignAct> + 'static>(
         &self,
         frame: &'f crate::design::outcome::PaneFrame,
         messages: &mut crate::design::outcome::Messages<'f, A>,
@@ -290,7 +307,15 @@ impl DndBeyond {
             && let Some(shown) = self.message.get(&LinkSaved(open))
         {
             messages.kept(shown.outcome(frame, |_| {
-                crate::design::outcome::Said::new(crate::sentence!("Campaign link saved.")).into()
+                crate::design::outcome::Said::new(crate::sentence!("Campaign link saved."))
+                    .undo(
+                        crate::design::outcome::UndoStep::of(
+                            crate::design::outcome::Verb::Link,
+                            "campaign",
+                        )
+                        .pressed_as(A::from(crate::campaigns::CampaignAct::UndoLink)),
+                    )
+                    .into()
             }));
         }
     }
