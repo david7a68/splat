@@ -40,6 +40,7 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
 use std::ops::Range;
 
 pub mod callout;
+pub mod comments;
 pub mod history;
 pub mod markdown_keys;
 pub mod structure;

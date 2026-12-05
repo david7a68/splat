@@ -924,6 +924,93 @@ fn callout_title(
     }
 }
 
+/// The Reader's events with Obsidian's comments (`note_editor::comments`) taken out: a word in
+/// a comment draws nothing. In Read every event wholly inside a comment is left out, so a
+/// comment over whole blocks draws none of them. In Write (`Source::Written`) every source line
+/// keeps its line: only the comment's words go, and its start draws the folded comment's mark,
+/// as an HTML comment's does.
+struct Uncommented<'a, I> {
+    events: I,
+    words: &'a str,
+    comments: Vec<Range<usize>>,
+    written: bool,
+    queued: std::collections::VecDeque<(Event<'a>, Range<usize>)>,
+}
+
+impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Uncommented<'a, I> {
+    fn new(events: I, words: &'a str, written: bool) -> Self {
+        Self {
+            events,
+            words,
+            comments: splat_content_ui::note_editor::comments::comments(words),
+            written,
+            queued: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Iterator for Uncommented<'a, I> {
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(event) = self.queued.pop_front() {
+                return Some(event);
+            }
+            let (event, range) = self.events.next()?;
+            if self.comments.is_empty() {
+                return Some((event, range));
+            }
+            // The comments that share bytes with the event, or hold its empty place.
+            let first = self
+                .comments
+                .partition_point(|comment| comment.end <= range.start);
+            let touching = self.comments[first..]
+                .iter()
+                .take_while(|comment| {
+                    comment.start < range.end || (range.is_empty() && comment.start <= range.start)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if touching.is_empty() {
+                return Some((event, range));
+            }
+            let whole = touching
+                .iter()
+                .any(|comment| comment.start <= range.start && range.end <= comment.end);
+            match event {
+                Event::Text(_) => {
+                    let mut at = range.start;
+                    for comment in touching {
+                        if comment.start > at {
+                            self.queued.push_back((
+                                Event::Text(CowStr::Borrowed(&self.words[at..comment.start])),
+                                at..comment.start,
+                            ));
+                        }
+                        if self.written && comment.start >= range.start {
+                            self.queued.push_back((
+                                Event::InlineHtml(CowStr::Borrowed("<!--")),
+                                comment.start..comment.start,
+                            ));
+                        }
+                        at = at.max(comment.end);
+                    }
+                    if at < range.end {
+                        self.queued.push_back((
+                            Event::Text(CowStr::Borrowed(&self.words[at..range.end])),
+                            at..range.end,
+                        ));
+                    }
+                }
+                Event::Code(_) | Event::InlineHtml(_) if whole => {}
+                _ if whole && !self.written => {}
+                event => return Some((event, range)),
+            }
+        }
+    }
+}
+
 /// `text` without its first byte (`first`) or its last: an ASCII bracket.
 fn without_bracket(text: CowStr<'_>, first: bool) -> CowStr<'_> {
     let part = |words: &str| -> Range<usize> {
@@ -1145,7 +1232,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     // callout's title, so the parse's inline events before it draw nothing, and the line break
     // after it always breaks the line.
     let mut callout_line: Option<usize> = None;
-    for (event, range) in ReaderEvents::new(markdown, inputs) {
+    let events = Uncommented::new(
+        ReaderEvents::new(markdown, inputs),
+        markdown,
+        inputs.source.written(),
+    );
+    for (event, range) in events {
         if range.start < skip_to {
             continue;
         }
@@ -2182,6 +2274,19 @@ mod tests {
             kinds(&written.blocks).contains(&"[!tip]-\nHidden words.".to_owned()),
             "Write draws a folded callout whole: {:?}",
             kinds(&written.blocks)
+        );
+        // Obsidian's `%%` comments (`note_editor::comments`): Read draws none of their words,
+        // nor the blocks inside one; Write keeps each line and folds the comment to its mark.
+        let commented =
+            "Seen %% hidden %% seen.\n\n%%\nA hidden block.\n\n# Hidden head\n%%\n\nAfter.\n";
+        let drawn = kinds(&tracked(commented, false).blocks);
+        assert_eq!(drawn, ["Seen  seen.", "After."], "Read hides comments");
+        let written = kinds(&tracked(commented, true).blocks).join("|");
+        assert!(
+            written.contains(&format!("Seen {COMMENT_MARK} seen."))
+                && !written.contains("hidden")
+                && written.contains("After."),
+            "Write folds comments to their mark: {written:?}"
         );
     }
 

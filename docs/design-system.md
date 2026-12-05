@@ -1056,7 +1056,7 @@ mark in its own column, nested levels, #949), task boxes, tables, roll tables (`
 **Roll** and a typed roll under the table, the rolled row marked), inventory and `Field`/`Value` tables,
 figures (local art in place; a press, or Enter with the keyboard on it, opens one full size over a
 rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
-image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A folded one (`[!kind]-`) shows only its title, after a caret, in Read. Write draws all its words, the marker as written and faint, as markup is. A note link (`[[Name]]`, resolved in the link index) goes to Lookup.
+image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A folded one (`[!kind]-`) shows only its title, after a caret, in Read. Write draws all its words, the marker as written and faint, as markup is. An Obsidian comment (`%% … %%`, in a line or over many blocks; one with no closing `%%` runs to the note's end), as `note_editor::comments` finds it, draws nothing in Read: no word of it and no block inside it. Write keeps its lines and shows it as one muted mark, as an HTML comment. A note link (`[[Name]]`, resolved in the link index) goes to Lookup.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
 Reader words cannot be selected or copied yet (Known gaps). A reader link, number, tile or figure acts as a
@@ -3014,8 +3014,8 @@ failures are also in the rail and the bottom banner.
 Notes are Markdown in the campaign folder. Store exactly what was typed so Obsidian reads the same text.
 
 The session note's Write is one document (`NoteEditor`). Every block is drawn as the Reader draws it, in
-written spacing: each source line keeps its line, a blank line is a line of space, a comment is one muted
-mark. The parse decides which lines are blank, not their characters: a line in no paragraph, heading,
+written spacing: each source line keeps its line, a blank line is a line of space, a comment (`<!-- -->`, or
+Obsidian's `%% %%`) is one muted mark. The parse decides which lines are blank, not their characters: a line in no paragraph, heading,
 table, code block or HTML block is blank when it holds only spaces and tabs, or when it holds quote marks
 (`>`) too and a block quote holds it. Such a line in a quote is a blank run of its own, a line of space
 inside the quote's border, and opens as its `>`; a `>` that no quote holds (in a list item's words, say)
