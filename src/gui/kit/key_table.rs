@@ -247,7 +247,7 @@ pub fn bindings<A: Copy>(
                             None,
                             cx,
                         )
-                        .expect("a table's chord is a keystroke"),
+                        .expect("every chord of a table is a keystroke"),
                     );
                 }
             }
