@@ -65,6 +65,9 @@ This reference describes how Splat behaves across pages. The
   Home, End, Page Up and Page Down, and Escape clears the search's words. Back
   shows the list where you left it. A World note or an encounter of the open
   campaign has **Open in World** or **Open in Encounters**.
+- A value's **Change** in World's or Lookup's reader writes the note at once,
+  with a Log line and **Undo**. In the Edit form, **Choose** sets the form's
+  value only; **Save changes** writes every value together, with one Undo.
 - Creature filters are available in Library browsing, Library search and
   encounter search. Filter by habitat, type, size, alignment, challenge, movement,
   senses, languages, resistances, immunities or vulnerabilities. Remove a filter

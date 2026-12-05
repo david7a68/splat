@@ -2366,9 +2366,9 @@ fn world_empty_links() {
         );
         shell.click(&format!("Edit {name}"));
         let order = [
-            "Change Stat block",
-            "Change Place",
-            "Change Part of",
+            "Choose Stat block",
+            "Choose Place",
+            "Choose Part of",
             "Status",
             "Text",
         ]
@@ -2975,7 +2975,7 @@ fn world_part_of_safety() {
     );
     let pick_added = |shell: &mut Shell| {
         shell.click("Edit Safe Rook");
-        shell.click("Change Part of");
+        shell.click("Choose Part of");
         shell.type_text("Added Guild");
         shell.click("Added Guild");
     };
@@ -3028,7 +3028,7 @@ fn world_part_of_safety() {
     shell.click("Status");
     shell.press("ctrl-a");
     shell.type_text("ready");
-    shell.click("Change Part of");
+    shell.click("Choose Part of");
     shell.type_text("Added Guild");
     shell.click("Added Guild");
     write(&unread);

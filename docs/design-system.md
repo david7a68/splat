@@ -2088,7 +2088,10 @@ sentence, `Save or discard to add a Log line or switch campaign.` (`Cancel to ad
 form in the other reader, this pane's footer says `Save or discard your edit to add a Log line.`. The form never moves. A package's entry has no `Add to Log`. Edit replaces the value
 rows with one form; the entry's text stays below it. Read and Edit show Stat block, Place, Part of, then Status, so a value keeps its place when the DM
 presses Edit; conflict lines after Overwrite use the same order. The form has no Text field: the text is written where it
-is read (below). Stat block, In and Part of share one Change
+is read (below). One rule says what a value's button does, by its word (`world::model::ValueAct`): in a reader, World's
+or Lookup's, `Change` writes the note at once, with a Log line and Undo, as an act on the note leaves a result with Undo;
+in the Edit form, `Choose` sets the form's value only, as a form keeps a draft, and `Save changes` writes every value
+together under one Undo. Stat block, In and Part of share one Choose
 column, an `L` gap after the widest of their values, which wrap within it. The shared save row
 keeps the state at the left, then quiet `Cancel` while the form has no changes or quiet `Discard` while it
 has changes, and Save changes at that right edge. Save changes is primary unless a live run owns Next turn;

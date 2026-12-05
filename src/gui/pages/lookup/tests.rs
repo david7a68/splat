@@ -640,7 +640,7 @@ fn npc_in_lookup() {
         shell.bounds("Save changes").is_some(),
         "the edit form shows"
     );
-    shell.click("Change Place");
+    shell.click("Choose Place");
     shell.type_text("North");
     shell.click("North Gate");
     shell.click("Text");
