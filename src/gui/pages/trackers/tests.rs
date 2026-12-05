@@ -180,6 +180,19 @@ fn no_note_in_play_routes_to_the_rules() {
     );
     shell.click("id:nav-trackers");
     assert!(!shell.read(|root| root.app.lookup.on_trackers()));
+    // With Trackers in the panel, Ctrl+K gives its search field the keyboard, and Ctrl+K again
+    // closes the panel, as from Lookup's own field.
+    shell.press("ctrl-t");
+    shell.press("ctrl-k");
+    assert!(
+        shell.read(|root| root.app.lookup.open && root.app.lookup.on_trackers()),
+        "Ctrl+K first gives Trackers' field the keyboard"
+    );
+    shell.press("ctrl-k");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K in Trackers' field closes the panel"
+    );
     shell.press("ctrl-t");
     assert!(shell.read(|root| root.app.lookup.on_trackers()));
     assert!(

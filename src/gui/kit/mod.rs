@@ -55,7 +55,7 @@ pub use creature_filter::FilterBar;
 pub use dialog::Dialog;
 pub use edge::EdgeColumn;
 pub use empty::empty_state;
-pub use field::{EditorHandle, TextEditor, TextField, field, help};
+pub use field::{EditorHandle, FocusSlot, TextEditor, TextField, field, help};
 pub use key_list::{KeyList, Keys, ListKey};
 pub use link::{Link, link};
 pub use list::{Row, two_line_row};

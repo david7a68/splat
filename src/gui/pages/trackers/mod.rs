@@ -309,15 +309,19 @@ pub(crate) fn render_view(
     // Empty, with its placeholder, so it does not read as a filter of the trackers. Ctrl+K gives
     // it the keyboard as it gives Lookup's own field (`Lookup::focus_field`).
     let focus = root.app.lookup.take_focus_search();
-    let search = kit::TextField::new("trackers-search", "")
-        .search()
-        .focus_selected(focus != crate::lookup::SearchFocus::Keep)
-        .placeholder("Search entries and notes…")
-        .name(crate::lookup::SEARCH_NAME)
-        .on_change(cx.listener(|root, words: &str, _, cx| {
-            root.app.lookup.search_from_trackers(words);
-            cx.notify();
-        }));
+    // It tells Ctrl+K whether it has the keyboard as Lookup's field does.
+    let search = super::lookup::search_field(
+        &root.pages.lookup,
+        kit::TextField::new("trackers-search", ""),
+    )
+    .search()
+    .focus_selected(focus != crate::lookup::SearchFocus::Keep)
+    .placeholder("Search entries and notes…")
+    .name(crate::lookup::SEARCH_NAME)
+    .on_change(cx.listener(|root, words: &str, _, cx| {
+        root.app.lookup.search_from_trackers(words);
+        cx.notify();
+    }));
     // The view's sides and its room for its rows: the panel's, or the tile's (its text edge is
     // the tile's).
     let (sides, room) = match tile {
