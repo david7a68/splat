@@ -42,29 +42,33 @@ pub const AMOUNT_HELP: &str = "Try 7, 3+4, +5 to heal, or =20 to set HP.";
 
 impl Amount {
     /// The one reader of Amount's words: a whole number, or whole numbers joined by `+`, after
-    /// an optional `+`, `-` (or a true minus) or `=`. Spaces may stand between the parts.
+    /// an optional `+`, `-` (or a true minus) or `=`. Spaces may stand around the parts, never
+    /// inside a number. Anything else is refused with the reason, so no other number is used.
     pub fn read(text: &str) -> Result<Self, String> {
-        let text: String = text
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .map(|c| if c == '\u{2212}' { '-' } else { c })
-            .collect();
-        if text.is_empty() {
+        let words = text.trim();
+        if words.is_empty() {
             return Err("Type an amount first.".into());
         }
-        let (make, rest): (fn(i64) -> Self, &str) = match text.split_at(1) {
-            ("+", rest) => (Self::Heal, rest),
-            ("-", rest) => (Self::Damage, rest),
-            ("=", rest) => (Self::SetHp, rest),
-            _ => (Self::Plain, text.as_str()),
+        let unread = || format!("Splat cannot read \u{201c}{words}\u{201d}. {AMOUNT_HELP}");
+        let (make, rest): (fn(i64) -> Self, &str) = if let Some(rest) = words.strip_prefix('+') {
+            (Self::Heal, rest)
+        } else if let Some(rest) = words
+            .strip_prefix('-')
+            .or_else(|| words.strip_prefix('\u{2212}'))
+        {
+            (Self::Damage, rest)
+        } else if let Some(rest) = words.strip_prefix('=') {
+            // `=20` is one number, not a sum.
+            if rest.contains('+') {
+                return Err(unread());
+            }
+            (Self::SetHp, rest)
+        } else {
+            (Self::Plain, words)
         };
-        let unread = || format!("Splat cannot read \u{201c}{text}\u{201d}. {AMOUNT_HELP}");
-        // `=20` is one number, not a sum.
-        if make(0) == Self::SetHp(0) && rest.contains('+') {
-            return Err(unread());
-        }
         let mut total: i64 = 0;
         for part in rest.split('+') {
+            let part = part.trim();
             let digits = !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
             total = match digits
                 .then(|| part.parse::<i64>().ok())
@@ -202,7 +206,15 @@ mod tests {
         assert_eq!(read("-7"), Ok(Amount::Damage(7)));
         assert_eq!(read("\u{2212}7"), Ok(Amount::Damage(7)));
         assert_eq!(read("=20"), Ok(Amount::SetHp(20)));
+        assert_eq!(read("- 7"), Ok(Amount::Damage(7)), "spaces around a part");
         for unread in [
+            // A point, a space inside a number, a digit of another script, a letter: each is
+            // refused, never read as another number.
+            "1.5",
+            "1 2",
+            "\u{ff11}2",
+            "\u{ff0b}5",
+            "7a",
             "5-",
             "3-4",
             "+",

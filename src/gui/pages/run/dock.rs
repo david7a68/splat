@@ -57,9 +57,9 @@ pub(super) fn render(
             .focus(run.focus_amount)
             .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
                 if let Some(run) = root.app.encounters.run_mut() {
-                    let typed = amount_text(words);
-                    if run.amount != typed {
-                        run.amount = typed;
+                    // The words as typed: `dock::Amount::read` alone judges them.
+                    if run.amount != words {
+                        run.amount = words.to_owned();
                         run.amount_typed = true;
                     }
                 }
@@ -174,15 +174,6 @@ pub(super) fn render(
                 .child(first)
                 .child(second),
         )
-}
-
-/// Amount's words: the characters an amount can hold (`dock::Amount::read`): digits, `+`, `-`,
-/// a true minus, `=` and spaces. Other keys are the run's or the note's.
-fn amount_text(words: &str) -> String {
-    words
-        .chars()
-        .filter(|c| crate::design::number_char(*c) || *c == '=' || *c == ' ')
-        .collect()
 }
 
 /// Enter and Shift+Enter in Amount: damage and heal (Shift first, so a heal is never damage).

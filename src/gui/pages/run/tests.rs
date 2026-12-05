@@ -146,6 +146,26 @@ fn encounter_run_live() {
     shell.capture("encounter-run__05b-amount-refused__1200x800");
     shell.press("backspace backspace");
     assert!(!refused(&mut shell), "the reason ends with its words");
+    // Pasted words stay as they are, and Enter refuses what does not read: a point, a space
+    // inside a number, a digit of another script. No HP and no step change.
+    let steps = shell.read(|root| root.app.encounters.run().unwrap().history.len());
+    for pasted in ["1.5", "1 2", "\u{ff11}2"] {
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
+        });
+        shell.press("ctrl-v enter");
+        assert_eq!(
+            shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
+            pasted,
+            "the words as pasted"
+        );
+        assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+        assert_eq!(
+            shell.read(|root| root.app.encounters.run().unwrap().history.len()),
+            steps
+        );
+        shell.press("ctrl-a backspace");
+    }
     // The ½ mark acts on the mark only: the targets stay, and only its row's half changes.
     let other = shell.read(|root| {
         let run = root.app.encounters.run().unwrap();
