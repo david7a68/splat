@@ -548,6 +548,19 @@ fn signed_in_remote_list_and_link() {
         shell.read(|root| root.app.page == Page::Campaign
             && root.app.campaign_tab == crate::CampaignTab::Link)
     );
+    // The link's result there has Undo: the campaign has no link again.
+    assert!(shell.bounds("Campaign link saved.").is_some());
+    shell.click("Undo link campaign");
+    assert_eq!(
+        shell.read(|root| root
+            .app
+            .campaigns
+            .active_campaign()
+            .and_then(|campaign| campaign.dndbeyond_campaign_id)),
+        None,
+        "Undo puts back no link"
+    );
+    assert!(shell.bounds("Undo link campaign").is_none());
     // In a short window the import form opens below the fold: Add… brings it into view whole,
     // down to its Cancel, once (R30).
     let height = px(560.0);

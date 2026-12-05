@@ -682,7 +682,13 @@ fn import(
                         .name(format!("Link {name} to {}", local.name))
                         .blocked(unwritable)
                         .on_click(cx.listener(move |root, _, _, cx| {
-                            if list_lock(root).is_none() {
+                            // The campaign open at the press, while it still has no link.
+                            let unlinked_now = root
+                                .app
+                                .campaigns
+                                .active_campaign()
+                                .is_some_and(|open| open.dndbeyond_campaign_id.is_none());
+                            if list_lock(root).is_none() && unlinked_now {
                                 let SplatRoot { app, .. } = root;
                                 app.dndbeyond
                                     .choose_link(&mut app.campaigns, Some(remote.clone()));

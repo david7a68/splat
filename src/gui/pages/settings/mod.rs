@@ -149,7 +149,18 @@ pub(crate) fn footer(
         id,
         lines,
         on_press(cx, |root, press, cx| {
-            root.app.campaigns.footer_act(press);
+            if press.id == CampaignAct::UndoLink {
+                if let Some(ticket) = press.ticket {
+                    let crate::Splat {
+                        dndbeyond,
+                        campaigns,
+                        ..
+                    } = &mut root.app;
+                    dndbeyond.undo_link(campaigns, ticket);
+                }
+            } else {
+                root.app.campaigns.footer_act(press);
+            }
             cx.notify();
         }),
     )

@@ -13,6 +13,8 @@ pub enum CampaignAct {
     UndoDiscard,
     UndoRegister,
     UndoRemove,
+    /// `Undo link campaign` (D&D Beyond's link result: `DndBeyond::undo_link`).
+    UndoLink,
     BuildEncounter,
     RegisterAsNew,
 }
@@ -699,6 +701,32 @@ impl Campaigns {
         self.persist(data)
     }
 
+    /// Undo of a saved link: this campaign gets `before` back (with its kept remote name) while
+    /// its link is still `saved`; otherwise it refuses, with the reason.
+    pub fn put_link_back(
+        &mut self,
+        id: Uuid,
+        saved: Option<&str>,
+        before: Option<String>,
+        before_name: Option<String>,
+    ) -> Result<(), String> {
+        let mut data = self.data.clone();
+        let campaign = data
+            .campaigns
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or("That campaign is no longer in Splat.")?;
+        if campaign.dndbeyond_campaign_id.as_deref() != saved {
+            return Err(format!(
+                "The link of {} changed since, so Undo left it.",
+                campaign.name
+            ));
+        }
+        campaign.dndbeyond_campaign_id = before;
+        campaign.dndbeyond_campaign_name = before_name;
+        self.persist(data)
+    }
+
     pub fn cache_remote_name(
         &mut self,
         id: Uuid,
@@ -1087,6 +1115,8 @@ impl Campaigns {
                 CampaignAct::UndoDiscard | CampaignAct::UndoRegister | CampaignAct::UndoRemove,
                 None,
             ) => {}
+            // D&D Beyond's result: its host gives it to `DndBeyond::undo_link`.
+            (CampaignAct::UndoLink, _) => {}
             (CampaignAct::BuildEncounter, _) => self.build_encounter(),
             (CampaignAct::RegisterAsNew, _) => {
                 if let Err(error) = self.register_campaign_copy() {

@@ -4490,7 +4490,9 @@ two footers in one scroll would leave one in the middle of the page. So no messa
 the campaign rows. Campaign → Link and folder has the same footer for the details form and the link's result. The D&D Beyond list's
 Add or Added sits in one column, `L` after the widest remote name. While the open campaign has no link, each row
 not yet added also offers `Link to <campaign>` before Add…: it links the open campaign and opens Link and folder,
-where the link's result and its Undo stand. Import opens below its
+where the link's result `Campaign link saved.` stands with `Undo link campaign`. Undo puts the campaign's earlier
+link back while the campaign still has the one saved; otherwise it refuses with the reason. The link goes to the
+campaign open at the press, and only while that campaign still has no link. Import opens below its
 chosen row with a new sibling folder filled in. Keep campaign name in its field; omit remote ID, repeated
 heading and the open row's Add action. Removal dialogs use the shared `dialog` and its top anchor, as every dialog does. Reload from disk names the local reload
 action.
