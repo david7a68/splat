@@ -122,7 +122,8 @@ the field to roll using the campaign's initiative rule. A group that cannot
 join now does not drag; its hover says why, and so does Enter in its total.
 
 A party member who is not in the fight shows under **Party not in the
-fight**. Enter their total, or leave it blank to roll, and choose **Add**:
+fight**. Enter their total, or leave it blank to roll their own initiative,
+and choose **Add**:
 they join with the HP they had after the session's last fight or rest. A
 member who is in the fight as absent has **Mark present**.
 

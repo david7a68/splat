@@ -2599,7 +2599,8 @@ starts with this choice. You can change it there for one roll. Groups that arriv
 The roster is the screen. Fixed columns hold initiative, side mark, name, AC, temporary HP, HP and bar, then
 Bloodied, 0 HP and sync state. While several rows are targets, a target row's ½ mark (a check, or `½` once it saved)
 takes the side mark's and the picture's slot (`roster::half_mark`), so it covers neither the initiative nor the name
-at any width. A lone sync state sits beside HP; a second state uses line two. Sheet loading
+at any width. While it shows, that row's side mark and picture do not; the name, the side in the row's hover and
+the colours stay. A lone sync state sits beside HP; a second state uses line two. Sheet loading
 says Reading sheet…. When every linked row has sync off by the DM, header line two says Sync off for the party and the rows omit it. When linked rows differ, disabled rows retain Sync off and its icon. Sync that restarts by itself never says Sync off. Unlinked creatures have no sync word. Header and row conflict words are underlined review links. The sheet colours only its connection
 icon and Connected; sheet and HP facts use muted Small.
 
@@ -2652,8 +2653,11 @@ read`. Their file actions follow on the same line when they fit. Begin combat sa
 row menu opens Correct. A setup row's menu says what each choice does: `Correct…`, `Heal…` and `Change NPC and roll
 mode` (`Hide NPC and roll mode` while they show). `Heal…` opens Correct with the keyboard in its `Heal` field: in
 setup only, Correct HP has `Heal`, an amount and a `Heal` button, for a heal before combat (a short rest). Enter or the
-button heals by the run's one heal step (`Run::heal_in_setup`), up to the maximum, as one Undo step; words that are
-not a whole number above 0 heal nothing, and the footer says why. The amount belongs to its row, by its key. Unread-row notices use compact message type and the unused ready-line space
+button heals by the run's one heal step (`Run::heal_in_setup`), up to the maximum, as one Undo step. One check
+(`Run::setup_heal`) decides for both: it reads the words with Amount's reader as a heal, so words it cannot read
+(`1.5`), a number that is not above 0, or a row at full HP heal nothing, the button says why, and Enter puts the reason
+in the footer. The field keeps the words as typed. The amount belongs to its row, by its key. Shift+F10 or Menu
+opens the keyboard's row's Setup menu, as it opens the row menu in combat. Unread-row notices use compact message type and the unused ready-line space
 so the roster keeps its height. Overflow uses the live list's band and counts hidden missing initiatives and ties.
 
 A made-up creature shows current and maximum HP and typed initiative as a total, without printed values, in the
@@ -2963,12 +2967,16 @@ then its XP number do (`difficulty::Line::fight_after`), and it never widens the
 handle's accessible description says the group's totals, `Adds 400 XP. Fight after: Moderate.`, and its hover adds the
 budget line.
 Dragging outlines the roster in accent. A group whose Add waits (`add_waits`) does not drag and shows no grab
-cursor; its drag handle is muted, and its hover and accessible name say why (`Lost Patrol cannot join now …`).
+cursor; its drag handle is muted, and its hover and accessible name (`aria_label`) say why (`Lost Patrol cannot
+join now …`).
 Add, a drop and Enter in the total go through one step (`add_group_from_panel`), which refuses a waiting group with
 the same reason in the footer. Above the groups, `Party not in the fight` lists each party member
-(`members::source`) who is not present: one not in the run has Initiative and Add (blank rolls), and joins on the
-party side with the HP the session carries (`Participant::carry_over`), by one step (`Run::member_joins`); one in
-the run as absent has `Mark present`. The fight's one rule (`unfit_for_combat`) refuses an arrival with no valid HP.
+(`members::source`) who is not present: one not in the run has Initiative and Add (blank rolls that player's own
+initiative, never a side's total), and joins on the party side with the HP the session carries
+(`Participant::carry_over`), by one step (`Run::member_joins`); one in the run as absent has `Mark present`. The
+fight's one rule (`unfit_for_combat`) refuses an arrival with no valid HP. Each arrival step (a group, a creature
+added by hand, a late member, a tie's move) records what it was (`Run::arrival_steps`), and the footer's result
+and its Move read that, never the log's words. A late member's sheet reaches only the Undo steps that hold them.
 Added groups retain Add and name their joining round. Setup additions
 say Added in setup. A status that cannot fit the member slot whole takes a full-width line above the members
 and controls, and wraps there at its spaces, never inside a word. Every row keeps the shape of the widest join status
