@@ -484,8 +484,14 @@ impl Reader {
 
     /// `Rename the file to <name>.md`: the file takes the note's name, when the whole file is
     /// still the one the index read.
-    pub fn rename_file(&mut self, campaign: &Campaign, item: &Item, to: &str) -> Option<Nav> {
-        let go = self.file_renamed(campaign, item, to)?;
+    pub fn rename_file(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        to: &str,
+    ) -> Option<Nav> {
+        let go = self.file_renamed(campaign, item, index, to)?;
         self.settle(go)
     }
 
@@ -494,17 +500,52 @@ impl Reader {
         &mut self,
         campaign: &Campaign,
         item: &Item,
+        index: &ContentIndex,
         to: &str,
     ) -> Option<Go> {
         // Typed words go with the file: they are saved first, and then the file is the bytes
-        // the note's text draft holds.
+        // the note's text draft holds. So are the other notes' words, as their links may change.
         let texts = self.held.texts.clone();
         texts.save_now(campaign.id, item.entry.id);
+        texts.save_pending();
+        // The notes that link to it, by the link index (one look-up), read as they are now. A
+        // bare link changes only when its old and new names mean this note alone.
+        let at = index.position(item.entry.id);
+        let linking = at.map_or_else(Vec::new, |at| {
+            index
+                .linking_notes(at)
+                .into_iter()
+                .filter_map(|source| {
+                    let path = &index.items[source].entry.path;
+                    Some(crate::link_rename::Linking {
+                        root: campaign.path.clone(),
+                        path: path.clone(),
+                        text: file_fault::read_note(&campaign.path, path).ok()?,
+                    })
+                })
+                .collect()
+        });
+        let file_name = |path: &str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            name.trim_end_matches(".md").to_owned()
+        };
+        let bare = at.is_some_and(|at| {
+            index.names_only(&file_name(&item.entry.path), at)
+                && index.names_only(&file_name(to), at)
+        });
+        let names = moved_names(&item.entry.path, to, bare);
         let result = file_fault::read_note(&campaign.path, &item.entry.path).and_then(|text| {
             if item.source_text() == Some(crate::lookup::text_hash(&text))
                 || texts.holds(campaign, item.entry.id, &text)
             {
-                FileRename::apply(&texts, campaign, &item.entry.path, to, &text)
+                FileRename::apply(
+                    &texts,
+                    campaign,
+                    (&item.entry.path, to),
+                    &text,
+                    linking,
+                    &names,
+                )
             } else {
                 Err(format!(
                     "{} changed on disk. Nothing was renamed.",

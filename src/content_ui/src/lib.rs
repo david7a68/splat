@@ -27,6 +27,8 @@ pub mod hermetic;
 pub mod history;
 #[path = "../../library/catalogue.rs"]
 pub mod library;
+#[path = "../../link_rename.rs"]
+pub mod link_rename;
 #[path = "../../lookup.rs"]
 pub mod lookup;
 #[path = "../../markdown_source.rs"]
@@ -37,6 +39,8 @@ pub mod markdown_view;
 pub mod matching;
 #[path = "../../note_draft.rs"]
 pub mod note_draft;
+#[path = "../../note_template.rs"]
+pub mod note_template;
 #[path = "../../npc_generator.rs"]
 pub mod npc_generator;
 #[path = "../../persistence.rs"]

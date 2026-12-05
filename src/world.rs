@@ -14,6 +14,8 @@ pub mod file_fault;
 pub mod lines;
 #[path = "world/model.rs"]
 pub mod model;
+#[path = "world/properties.rs"]
+pub mod properties;
 #[path = "world/related.rs"]
 pub mod related;
 #[path = "world/repair.rs"]
@@ -75,6 +77,8 @@ pub struct PlainNote {
     pub name: String,
     pub role: Role,
     pub body: String,
+    /// A World note's front matter, as Splat read it (`properties`). Other roles keep none.
+    pub properties: properties::Properties,
 }
 
 #[derive(Default)]
@@ -210,6 +214,11 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
                 (stem, role)
             }
         };
+        let properties = if role == Role::World {
+            properties::Properties::read(front)
+        } else {
+            properties::Properties::None
+        };
         scan.notes.push(PlainNote {
             path: path
                 .strip_prefix(root)
@@ -219,6 +228,7 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             name,
             role,
             body: body.to_owned(),
+            properties,
         });
     }
     scan
@@ -368,7 +378,8 @@ pub fn redirect_links(text: &str, old: &Entry, new_id: Uuid) -> String {
     })
 }
 
-/// Rename note links outside code. Keep headings, aliases, and unrelated words.
+/// Rename note links and embeds outside code. Keep headings, blocks, aliases, and unrelated
+/// words. `link_rename` is its one caller that writes.
 pub fn rename_note_links(text: &str, old: &str, new: &str) -> (String, usize) {
     let mut count = 0;
     let (front, body) = crate::session_notes::split_note(text).unwrap_or(("", text));
@@ -381,9 +392,11 @@ pub fn rename_note_links(text: &str, old: &str, new: &str) -> (String, usize) {
                 .map_or((target.as_str(), String::new()), |(name, heading)| {
                     (name, format!("#{heading}"))
                 });
-            if !embed && name.eq_ignore_ascii_case(old) {
+            if name.eq_ignore_ascii_case(old) {
+                // An embed stays one: its `!` is in the link's range.
                 output.push_str(&format!(
-                    "[[{new}{heading}{}]]",
+                    "{}[[{new}{heading}{}]]",
+                    if embed { "!" } else { "" },
                     words.map_or(String::new(), |words| format!("|{words}"))
                 ));
                 count += 1;
@@ -916,6 +929,38 @@ fn entry_fields(id: Uuid, name: &str, kind: &str) -> Vec<(&'static str, Value)> 
     fields
 }
 
+/// A new World note of type `kind`: the campaign's template for the type (`note_template`,
+/// named as the type is, such as `NPC.md`) filled and with the entry's fields, when it has one;
+/// else the fields and the name's heading alone. The note starts with its name's heading.
+fn typed_text(campaign: &Campaign, id: Uuid, name: &str, kind: &str) -> Result<String, String> {
+    use crate::note_template::{Values, fill, named, note_from};
+    // The session folder as the index finds it (`ContentIndex::load`).
+    let folder =
+        sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
+    let template = named(&folder, &type_label(kind));
+    let Some(template) = template else {
+        return Ok(format!("{}\n# {name}\n", frontmatter(id, name, kind)?));
+    };
+    let stamp = crate::hermetic::local_stamp();
+    let mut filled = fill(&template.body, &Values::now(name, &stamp));
+    let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
+    let titled = body
+        .trim_start_matches(['\r', '\n'])
+        .lines()
+        .next()
+        .and_then(|line| line.trim_end().strip_prefix("# "))
+        .is_some_and(|title| title.trim().eq_ignore_ascii_case(name));
+    if !titled {
+        let at = front.len();
+        filled.insert_str(at, &format!("# {name}\n\n"));
+    }
+    let fields: Mapping = entry_fields(id, name, kind)
+        .into_iter()
+        .map(|(key, value)| (key.into(), value))
+        .collect();
+    note_from(&filled, &fields, &template.name)
+}
+
 fn frontmatter(id: Uuid, name: &str, kind: &str) -> Result<String, String> {
     let fields: Mapping = entry_fields(id, name, kind)
         .into_iter()
@@ -1263,7 +1308,7 @@ fn create_at(
     let mut text = if kind.is_empty() {
         format!("# {name}\n")
     } else {
-        format!("{}\n# {name}\n", frontmatter(id, name, kind)?)
+        typed_text(campaign, id, name, kind)?
     };
     if !details.is_empty() {
         text.push('\n');
@@ -1308,7 +1353,12 @@ pub fn make_entry(
     let name = &item.entry.name;
     // The plain note has no identity yet: this act gives it one.
     texts.write(campaign, relative, None, |text| {
-        if sessions::split_note(text).is_some() {
+        if let Some((front, _)) = sessions::split_note(text) {
+            // Splat writes nothing over properties it cannot read.
+            if let properties::Properties::Unread(words) = properties::Properties::read(Some(front))
+            {
+                return Err(words);
+            }
             let changes = entry_fields(id, name, kind)
                 .into_iter()
                 .map(|(key, value)| (key, Some(value)))
@@ -1660,34 +1710,60 @@ impl Change {
     }
 }
 
-/// A note's file renamed to match its name (FD5). Undo moves it back. Neither move replaces a
-/// file, and each checks that the file still holds the text the DM saw.
+/// A note's file renamed to match its name (FD5), and the links that named its old file now
+/// naming the new one (`link_rename`). Undo moves it back and puts back each linking file it
+/// still owns. Neither move replaces a file, and each checks that the file still holds the text
+/// the DM saw.
 pub(crate) struct FileRename {
     /// The campaign whose folder holds the file. Undo acts only there.
     campaign: Uuid,
     from: String,
     to: String,
     text: String,
+    links: crate::link_rename::LinkEdits,
+}
+
+/// The link names a file's move from `from` to `to` changes: its path without `.md`, and its
+/// file name when `bare` (no other note answers to the old or the new one).
+fn moved_names(from: &str, to: &str, bare: bool) -> Vec<(String, String)> {
+    let stem = |path: &str| path.trim_end_matches(".md").to_owned();
+    let name = |path: &str| stem(path.rsplit('/').next().unwrap_or(path));
+    let mut names = Vec::new();
+    if from.contains('/') {
+        names.push((stem(from), stem(to)));
+    }
+    if bare {
+        names.push((name(from), name(to)));
+    }
+    names
 }
 
 impl FileRename {
     /// `seen` is the file's text that produced the reader: the move refuses unless the file
-    /// still holds it.
+    /// still holds it. `linking` are the notes that link to it, as read now; `names` the link
+    /// names that change (`moved_names`).
     fn apply(
         texts: &texts::Texts,
         campaign: &Campaign,
-        from: &str,
-        to: &str,
+        (from, to): (&str, &str),
         seen: &str,
+        linking: Vec<crate::link_rename::Linking>,
+        names: &[(String, String)],
     ) -> Result<Self, String> {
         move_note(&campaign.path, from, to, seen, || {})?;
         // The note's text draft follows its file.
         texts.moved(campaign, splat::content::note_id(seen), to);
+        let names: Vec<(&str, &str)> = names
+            .iter()
+            .map(|(old, new)| (old.as_str(), new.as_str()))
+            .collect();
+        let links = crate::link_rename::LinkEdits::write(linking, &names, || Ok(()))?;
         Ok(Self {
             campaign: campaign.id,
             from: from.into(),
             to: to.into(),
             text: seen.into(),
+            links,
         })
     }
 
@@ -1696,18 +1772,34 @@ impl FileRename {
         self.campaign == campaign.id && self.to == path
     }
 
-    fn undo(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<(), String> {
+    /// Moves the file back, then puts back each linking file that still holds what the rename
+    /// wrote. Ok: the words that name each linking file that changed since, which keeps its words.
+    fn undo(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<Option<String>, String> {
         if campaign.id != self.campaign {
             return Err("This rename belongs to another campaign. Nothing was renamed.".into());
         }
         move_note(&campaign.path, &self.to, &self.from, &self.text, || {})?;
         texts.moved(campaign, splat::content::note_id(&self.text), &self.from);
-        Ok(())
+        Ok(match self.links.undo() {
+            Ok(kept) if kept.is_empty() => None,
+            Ok(kept) => Some(crate::link_rename::kept_words(&kept)),
+            Err(words) => Some(words),
+        })
     }
 
     fn message(&self) -> String {
         let file = self.to.rsplit('/').next().unwrap_or(&self.to);
-        format!("The file is now {file}.")
+        let mut words = format!("The file is now {file}.");
+        match self.links.files() {
+            0 => {}
+            1 => words.push_str(" Links in 1 note now name it."),
+            notes => words.push_str(&format!(" Links in {notes} notes now name it.")),
+        }
+        if !self.links.kept().is_empty() {
+            words.push(' ');
+            words.push_str(&crate::link_rename::kept_words(self.links.kept()));
+        }
+        words
     }
 }
 
@@ -3341,12 +3433,16 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<Go> {
         let texts = self.held.texts.clone();
+        // The linking files a rename's Undo left, named with why.
+        let kept_links = std::cell::RefCell::new(None);
         match self.held.results.undo_by(ticket, |result| match result {
             ReaderResult::Change(change) | ReaderResult::Name(change) => {
                 change.undo(&texts, campaign)
             }
             ReaderResult::Identity(_, change) => change.undo(&texts, campaign),
-            ReaderResult::FileRename(rename) => rename.undo(&texts, campaign),
+            ReaderResult::FileRename(rename) => rename
+                .undo(&texts, campaign)
+                .map(|kept| *kept_links.borrow_mut() = kept),
             ReaderResult::Discarded(..)
             | ReaderResult::Reloaded(_)
             | ReaderResult::TextReloaded(..) => Ok(()),
@@ -3380,7 +3476,7 @@ impl Reader {
                 Some(Go::Reload(note_id(&change.path)))
             }
             Ok(_) => {
-                self.error = None;
+                self.error = kept_links.into_inner();
                 open.map(Go::Reload)
             }
             Err(design::results::ByTicket::Failed(error)) => {
@@ -3458,9 +3554,10 @@ mod tests {
         let refused = FileRename::apply(
             &crate::world::texts::Texts::new(),
             &campaign,
-            "Notes/Broken.md",
-            "Notes/Rook.md",
+            ("Notes/Broken.md", "Notes/Rook.md"),
             text,
+            Vec::new(),
+            &[],
         );
         assert!(refused.is_err(), "fd5-target-exists");
         assert_eq!(std::fs::read_to_string(&to).unwrap(), "Another note.");
@@ -3664,9 +3761,10 @@ mod tests {
         let refused = FileRename::apply(
             &crate::world::texts::Texts::new(),
             &campaign,
-            "Notes/Broken.md",
-            "Notes/Rook.md",
+            ("Notes/Broken.md", "Notes/Rook.md"),
             "Old text",
+            Vec::new(),
+            &[],
         );
         assert!(refused.is_err() && !to.exists(), "fd5-changed");
         // The note moved away: nothing to rename.
@@ -3674,24 +3772,61 @@ mod tests {
             FileRename::apply(
                 &crate::world::texts::Texts::new(),
                 &campaign,
-                "Notes/Gone.md",
-                "Notes/Rook.md",
-                text
+                ("Notes/Gone.md", "Notes/Rook.md"),
+                text,
+                Vec::new(),
+                &[]
             )
             .is_err(),
             "fd5-gone"
         );
+        // Notes that link to it: by name, by path with words, by heading, and one that changes
+        // after Splat read it.
+        let linking = |path: &str, words: &str| {
+            std::fs::write(root.join(path), words).unwrap();
+            crate::link_rename::Linking {
+                root: root.into(),
+                path: path.into(),
+                text: words.into(),
+            }
+        };
+        let read = vec![
+            linking("A.md", "See [[Broken]] and [[Notes/Broken|the rook]].\n"),
+            linking("B.md", "B: [[broken#Wings]].\n"),
+            linking("C.md", "C: [[Broken]].\n"),
+        ];
+        std::fs::write(root.join("C.md"), "C: [[Broken]], changed.\n").unwrap();
         let rename = FileRename::apply(
             &crate::world::texts::Texts::new(),
             &campaign,
-            "Notes/Broken.md",
-            "Notes/Rook.md",
+            ("Notes/Broken.md", "Notes/Rook.md"),
             text,
+            read,
+            &moved_names("Notes/Broken.md", "Notes/Rook.md", true),
         )
         .unwrap();
         assert!(!from.exists(), "fd5-moved");
         assert_eq!(std::fs::read_to_string(&to).unwrap(), text, "fd5-bytes");
-        assert_eq!(rename.message(), "The file is now Rook.md.");
+        let on_disk = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+        assert_eq!(
+            on_disk("A.md"),
+            "See [[Rook]] and [[Notes/Rook|the rook]].\n"
+        );
+        assert_eq!(on_disk("B.md"), "B: [[Rook#Wings]].\n");
+        assert_eq!(
+            on_disk("C.md"),
+            "C: [[Broken]], changed.\n",
+            "a changed file keeps its words"
+        );
+        assert_eq!(
+            rename.message(),
+            "The file is now Rook.md. Links in 2 notes now name it. Kept C.md: It changed on disk since Splat read it, so its links stay as they are."
+        );
+        // A bare name another note also answers to stays: only the path names this note.
+        assert_eq!(
+            moved_names("Notes/Broken.md", "Notes/Rook.md", false),
+            [("Notes/Broken".to_owned(), "Notes/Rook".to_owned())]
+        );
         // Review repair 3: the Undo belongs to its campaign. Another campaign with a note at the
         // same relative path neither shows it nor moves anything.
         let other_dir = tempfile::tempdir().unwrap();
@@ -3738,12 +3873,25 @@ mod tests {
             "fd5-undo-changed"
         );
         assert!(!from.exists());
+        assert_eq!(
+            on_disk("A.md"),
+            "See [[Rook]] and [[Notes/Rook|the rook]].\n",
+            "a refused Undo leaves the links"
+        );
         std::fs::write(&to, text).unwrap();
-        rename
+        // A sync changes B after the rename: Undo puts A back and names B, which keeps its words.
+        std::fs::write(root.join("B.md"), "B: [[Rook#Wings]], synced.\n").unwrap();
+        let kept = rename
             .undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(std::fs::read_to_string(&from).unwrap(), text, "fd5-undo");
         assert!(!to.exists(), "fd5-undo-moved");
+        assert_eq!(
+            on_disk("A.md"),
+            "See [[Broken]] and [[Notes/Broken|the rook]].\n"
+        );
+        assert_eq!(on_disk("B.md"), "B: [[Rook#Wings]], synced.\n");
+        assert!(kept.is_some_and(|words| words.starts_with("Kept B.md: ")));
     }
 
     #[test]
@@ -4210,13 +4358,14 @@ mod tests {
 
     #[test]
     fn renaming_links_keeps_aliases_headings_code_and_other_targets() {
-        let text = "[[Cinder Wolf]] [[Cinder Wolf#Bite|fang]] [[Other/Cinder Wolf]] `[[Cinder Wolf]]`\n```md\n[[Cinder Wolf]]\n```\n";
+        let text = "[[Cinder Wolf]] [[Cinder Wolf#Bite|fang]] [[Other/Cinder Wolf]] ![[cinder wolf#^den]] `[[Cinder Wolf]]`\n```md\n[[Cinder Wolf]]\n```\n";
         let (after, count) = rename_note_links(text, "Cinder Wolf", "Ash Wolf");
-        assert_eq!(count, 2);
+        assert_eq!(count, 3);
         assert_eq!(
             after,
             text.replacen("[[Cinder Wolf]]", "[[Ash Wolf]]", 1)
                 .replace("[[Cinder Wolf#Bite|fang]]", "[[Ash Wolf#Bite|fang]]")
+                .replace("![[cinder wolf#^den]]", "![[Ash Wolf#^den]]")
         );
     }
 
@@ -4550,6 +4699,54 @@ mod tests {
         assert_eq!(
             scan(dir.path(), &dir.path().join("Sessions")).notes.len(),
             1
+        );
+        // A typed note starts from the template named for its type, filled when it is made. Its
+        // own properties stay; a type with no template starts with its heading alone.
+        let templates = dir.path().join("Sessions/Templates");
+        fs::create_dir_all(&templates).unwrap();
+        fs::write(
+            templates.join("npc.md"),
+            "---\ntags: [npc]\n---\nMet {{date:D MMMM YYYY}} ({{title}}). {{mood}}\n\n## Wants\n",
+        )
+        .unwrap();
+        let rook = create_entry(&campaign, "Rook", "npc").unwrap();
+        let text = fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap();
+        let date = crate::note_template::Date::parse(&crate::hermetic::today()).unwrap();
+        let met = format!(
+            "Met {} {} {} (Rook). {{{{mood}}}}",
+            date.day,
+            [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December"
+            ][date.month as usize - 1],
+            date.year
+        );
+        assert!(
+            text.starts_with("---\ntags: [npc]\nsplat_schema: 2\n")
+                && text.ends_with(&format!("---\n# Rook\n\n{met}\n\n## Wants\n")),
+            "{text}"
+        );
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(rook).unwrap()];
+        assert_eq!(
+            (item.entry.kind.as_str(), world_type(&item.entry)),
+            ("world", "npc")
+        );
+        create_entry(&campaign, "Gate", "location").unwrap();
+        assert!(
+            fs::read_to_string(dir.path().join("Locations/Gate.md"))
+                .unwrap()
+                .ends_with("---\n\n# Gate\n")
         );
     }
 

@@ -95,6 +95,18 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             .collect();
         ContentEdits::write(files).unwrap()
     };
+    // A link update that wrote the file `change_outside` changes.
+    let link_edit = |tag: &str| {
+        let before = fs::read_to_string(root.join(&paths[1])).unwrap();
+        let after = format!("{before}\n{tag}\n");
+        fs::write(root.join(&paths[1]), &after).unwrap();
+        crate::link_rename::LinkEdits::fixture(vec![(
+            root.clone(),
+            paths[1].clone(),
+            before,
+            after,
+        )])
+    };
     // Changes one file outside Splat, reloads, and returns the raw bytes left on disk.
     let change_outside = |library: &mut Library| {
         let target = root.join(&paths[1]);
@@ -182,7 +194,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             path: paths[0].clone(),
             text: String::new(),
         },
-        edits: edit("links"),
+        edits: link_edit("links"),
         old: "Cinder Wolf".into(),
         new: "Ash Wolf".into(),
     });
@@ -395,7 +407,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             path: paths[0].clone(),
             text: String::new(),
         },
-        edits: edit("links-b"),
+        edits: link_edit("links-b"),
         old: "Cinder Wolf".into(),
         new: "Ash Wolf".into(),
     };

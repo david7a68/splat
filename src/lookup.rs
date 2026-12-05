@@ -628,10 +628,25 @@ fn note_items(
         .unwrap_or(&note.body);
     let body = world::with_named_links(shown, images, session_names);
     let headings = world::headings(&body);
+    let mut entry = world::note_entry(&note.path, &note.name, body);
+    // A plain note's properties: its aliases name it for links (`link_names`, `files`) as a
+    // World entry's do, and its aliases and tags are words the search finds.
+    let mut lower_body = String::new();
+    if let Some(fields) = note.properties.fields() {
+        entry.fields = fields.clone().into();
+        for word in world::aliases(&entry)
+            .into_iter()
+            .chain(world::properties::tags(fields))
+        {
+            lower_body.push_str(word);
+            lower_body.push(' ');
+        }
+    }
+    lower_body.push_str(&note.body);
     let mut main = item(
-        world::note_entry(&note.path, &note.name, body),
+        entry,
         subtitle.to_owned(),
-        note.body.to_lowercase(),
+        lower_body.to_lowercase(),
         Source::Note(note.role),
     );
     main.lines = lines;
@@ -808,6 +823,8 @@ impl ContentIndex {
             })
             .collect();
         let files_seen = content_fingerprint(modules, campaign);
+        // Plain notes whose properties do not parse: each opens, and its reader names the fault.
+        let mut property_faults = Vec::new();
         if let Some(campaign) = campaign
             && let Some(scan) = scan
         {
@@ -840,6 +857,9 @@ impl ContentIndex {
             }
             let owner = owner_name(campaign.id, true);
             for note in scan.notes {
+                if let world::properties::Properties::Unread(words) = &note.properties {
+                    property_faults.push(format!("{}: {words}", note.path));
+                }
                 items.extend(note_items(note, &owner, &scan.images, &session_names));
             }
         }
@@ -868,7 +888,12 @@ impl ContentIndex {
                     )
                 })
                 .collect(),
-            errors: catalogue.errors.clone(),
+            errors: catalogue
+                .errors
+                .iter()
+                .cloned()
+                .chain(property_faults)
+                .collect(),
             files_seen,
             generation: next_generation(),
             ..Default::default()
@@ -1874,6 +1899,23 @@ impl ContentIndex {
         let mut pages: Vec<usize> = self.lines_about(id).iter().map(|m| m.source).collect();
         pages.dedup();
         pages
+    }
+
+    /// The campaign's notes that link to or name the note at `at`, other than it, for a rename
+    /// of its links (`link_rename`): its mentions, one look-up, never a walk of every note.
+    pub fn linking_notes(&self, at: usize) -> Vec<usize> {
+        self.mentions_of(self.items[at].entry.id)
+            .into_iter()
+            .filter(|&source| source != at && self.items[source].private)
+            .collect()
+    }
+
+    /// True when a link that names `name` can mean only the note at `at`: no other note has
+    /// that name, file name, path or alias (`link_names`).
+    pub fn names_only(&self, name: &str, at: usize) -> bool {
+        self.link_names
+            .get(&name.trim().to_lowercase())
+            .is_none_or(|positions| positions.iter().all(|&position| position == at))
     }
 
     /// What play changed in a session: each Log line of a world entry that links to the
@@ -4771,9 +4813,48 @@ mod tests {
             "  type: location\n  aliases: [Docks]",
         );
         std::fs::write(dir.path().join("Harbour.md"), aliased).unwrap();
+        // Plain notes, which Splat did not write: one alias as one string, a tag, and a second
+        // note whose properties do not parse.
+        std::fs::write(
+            dir.path().join("Gull Tower.md"),
+            "---\naliases: Lighthouse\ntags: [saltwatch]\n---\n# Gull Tower\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("Broken.md"),
+            "---\naliases: [Lighthouse\n---\n# Broken\nKept words.\n",
+        )
+        .unwrap();
         let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         assert!(
             matches!(index.resolve_link("Docks", None), Go::Item(at, _) if index.items[at].entry.name == "Harbour")
+        );
+        assert!(
+            matches!(index.resolve_link("lighthouse", None), Go::Item(at, _) if index.items[at].entry.name == "Gull Tower"),
+            "a plain note's alias names it"
+        );
+        let found: Vec<&str> = index
+            .search("saltwatch")
+            .into_iter()
+            .map(|at| index.items[at].entry.name.as_str())
+            .collect();
+        assert_eq!(found, ["Gull Tower"], "a plain note's tag is found");
+        // The note whose properties do not parse opens, and its fault names it.
+        let broken = index
+            .items
+            .iter()
+            .find(|item| item.entry.name == "Broken")
+            .unwrap();
+        assert!(broken.entry.body.contains("Kept words."));
+        assert_eq!(
+            index
+                .errors
+                .iter()
+                .filter(|error| error.starts_with("Broken.md: The properties"))
+                .count(),
+            1,
+            "{:?}",
+            index.errors
         );
         assert!(
             matches!(index.resolve_link("#Door", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "Door"),
