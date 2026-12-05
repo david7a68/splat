@@ -1566,6 +1566,14 @@ fn run_keys_after_lookup_and_notes() {
         current_name(&mut shell),
         "N in Lookup's search is a word"
     );
+    // Tab leaves the search for one of Lookup's controls, outside the run's page area: N is
+    // still the run's there, through the root's side listener.
+    shell.press("tab");
+    assert!(shell.read(|root| root.app.lookup.open));
+    shell.press("n");
+    let moved = current_name(&mut shell);
+    assert_ne!(before, moved, "N moves the turn from a Lookup control");
+    let before = moved;
     let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
     shell.click_at(blank);
     shell.press("n");
