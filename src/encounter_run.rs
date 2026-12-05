@@ -556,6 +556,9 @@ pub struct Run {
     pub party: Option<Arc<Vec<Arc<RunCreature>>>>,
     /// The total typed beside each party member in Arrivals, by the member's id, until used.
     pub member_totals: BTreeMap<Uuid, String>,
+    /// The Undo steps that were arrivals, by step: a step that leaves the stack leaves here
+    /// (`end_step_result`). Arrivals' footer reads the newest step's (`arrival_now`).
+    pub arrival_steps: BTreeMap<u64, Arrival>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Panel {
@@ -1020,6 +1023,7 @@ impl Run {
             group_totals: BTreeMap::new(),
             party: None,
             member_totals: BTreeMap::new(),
+            arrival_steps: BTreeMap::new(),
         })
     }
     /// Opened for this fight and closed again with nothing done.
@@ -1167,6 +1171,7 @@ impl Run {
     /// A step left the Undo stack (undone, dropped as the oldest, or taken out by a sheet's
     /// update): its result ends.
     pub fn end_step_result(&mut self, step: u64) {
+        self.arrival_steps.remove(&step);
         self.step_results.owner_changed(&StepOwner {
             run: self.results_scope,
             step,
@@ -1183,6 +1188,13 @@ impl Run {
                 })
             })
             .flatten()
+    }
+    /// What the newest Undo step was, when it was an arrival (`Arrival`).
+    pub fn arrival_now(&self) -> Option<Arrival> {
+        self.arrival_steps
+            .get(self.history_steps.last()?)
+            .copied()
+            .filter(|_| self.history_steps.len() == self.history.len())
     }
     /// The newest Undo step's name, if there is one.
     pub fn last_step(&self) -> Option<&str> {
@@ -1962,6 +1974,13 @@ impl Run {
         let cast = self.finished_cast(&roll_results);
         // Work on a copy so failed commands cannot partly change the run or dice stream.
         let began = matches!(command, Command::Begin);
+        let arrival = match &command {
+            Command::AddGroup(..) | Command::AddCreature(..) | Command::MemberJoins(..) => {
+                Some(Arrival::Joined)
+            }
+            Command::MoveArrivalBefore(..) => Some(Arrival::Moved),
+            _ => None,
+        };
         let follow_turn = matches!(command, Command::Begin | Command::Next | Command::Continue);
         let roster_ties = self.initiative.roster_ties;
         // Who it was, and whether its turn this round had come, before the change.
@@ -2143,8 +2162,13 @@ impl Run {
             }
             Command::MemberJoins(group, total, carry) => {
                 let first = next.participants.len();
-                let (added, initiative) =
-                    Self::join_group(&mut next, &group, total, &self.initiative)?;
+                // A player rolls their own initiative: a blank total is never a side's or a
+                // group's shared total.
+                let own = Initiative {
+                    grouping: Grouping::Individual,
+                    ..self.initiative.clone()
+                };
+                let (added, initiative) = Self::join_group(&mut next, &group, total, &own)?;
                 for p in &mut next.participants[first..] {
                     if let Some(from) = &mut p.added_from {
                         from.group.clear();
@@ -2211,6 +2235,7 @@ impl Run {
             roster_ties,
             live_initiative,
             initiative_edit,
+            arrival,
         })
     }
     /// The state before a staged step, as the Undo stack keeps it: the save as it stood.
@@ -2231,6 +2256,7 @@ impl Run {
             roster_ties,
             live_initiative,
             initiative_edit,
+            arrival,
         } = staged;
         self.notice = None;
         // The step keeps the save as it stood, and the save is finished: its tile disarms.
@@ -2238,6 +2264,9 @@ impl Run {
         self.state.cast = cast;
         let before = std::mem::replace(&mut self.state, next);
         self.keep_own_step(before, (undo_label, target), false);
+        if let (Some(arrival), Some(step)) = (arrival, self.history_steps.last()) {
+            self.arrival_steps.insert(*step, arrival);
+        }
         // X4: a recharge roll's result, which this act owns; the dice field's last total gives
         // its place to it.
         if let Some(roll) = recharged {
@@ -2694,6 +2723,8 @@ impl Run {
             .map(|p| p.key.as_str())
             .collect();
         self.effect_fields
+            .retain(|key, _| keys.contains(key.as_str()));
+        self.heal_fields
             .retain(|key, _| keys.contains(key.as_str()));
         if self
             .effect_open
@@ -3698,7 +3729,10 @@ impl Run {
                             (Some(a), Some(b)) => {
                                 Self::participant_edit(a) != Self::participant_edit(b)
                             }
-                            _ => true,
+                            // A row that joins (or leaves) is a change of who is in the
+                            // fight, not an edit of that row: a late arrival's sheet does not
+                            // reach steps from before it was here.
+                            _ => false,
                         }
                     })
                     .collect();
@@ -3720,7 +3754,8 @@ impl Run {
                     next.participants.get(*index),
                 ) {
                     (Some(a), Some(b)) => Self::participant_edit(a) != Self::participant_edit(b),
-                    _ => true,
+                    // Not in this snapshot, or joined in this step: a membership change.
+                    _ => false,
                 }
             });
             if touches {
@@ -3729,8 +3764,11 @@ impl Run {
                 continue;
             }
             let mut previous = previous.clone();
+            // The sheet's values go only to the snapshots that hold the row.
             for index in &indices {
-                previous.participants[*index] = self.state.participants[*index].clone();
+                if let Some(row) = previous.participants.get_mut(*index) {
+                    *row = self.state.participants[*index].clone();
+                }
             }
             kept.push(previous);
             labels.push(self.history_labels[at].clone());
@@ -3931,6 +3969,17 @@ struct Staged {
     roster_ties: bool,
     live_initiative: Option<(usize, i64, bool, bool)>,
     initiative_edit: Option<usize>,
+    /// What an arrival step is, for the Arrivals footer (`Run::arrival_steps`).
+    arrival: Option<Arrival>,
+}
+
+/// An Undo step that Arrivals' footer reports: someone joined (a group, a creature added by
+/// hand, a late party member), or a tied arrival moved. Each arrival command says it here, so
+/// the footer never reads the log's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    Joined,
+    Moved,
 }
 
 /// Why the encounter tile's join of a planned group did not happen (`Run::join_from_plan`).
@@ -4725,6 +4774,7 @@ impl Run {
             group_totals: BTreeMap::new(),
             party: None,
             member_totals: BTreeMap::new(),
+            arrival_steps: BTreeMap::new(),
         };
         Ok((run, saved_undo))
     }
@@ -9242,7 +9292,7 @@ mod tests {
         let id = Uuid::new_v4();
         let entry = Entry::parse(
             "Hero.md",
-            &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_kind: creature\nsplat_name: Hero\nsplat_creature: {{size: medium}}\nsplat_external: {{provider: test}}\nsplat_stats:\n  max_hp: {{value: 41}}\nsplat_initial:\n  hp: 11\n"), "").expect("schema-2 fixture"),
+            &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_kind: creature\nsplat_name: Hero\nsplat_creature: {{size: medium}}\nsplat_external: {{provider: test}}\nsplat_stats:\n  max_hp: {{value: 41}}\n  initiative: {{value: 3}}\nsplat_initial:\n  hp: 11\n"), "").expect("schema-2 fixture"),
         )
         .unwrap();
         let mut hero =
@@ -9305,10 +9355,15 @@ mod tests {
         // not offered again, and one marked absent arrives by the same press.
         let definition = run.state.participants[0].definition.clone();
         let mut late = super::tests::run();
+        // A creature on the party's side holds a total that a late player never takes.
+        late.state.participants[1].side = "party".into();
         for at in 0..3 {
             late.apply(Command::Initiative(at, Some(10))).unwrap();
         }
         late.apply(Command::Begin).unwrap();
+        late.apply(Command::Next).unwrap();
+        let goblin = late.state.participants[0].hp();
+        late.apply(Command::Damage(0, 2)).unwrap();
         late.party = Some(Arc::new(vec![Arc::new(RunCreature {
             entry: definition,
             lower: "hero".into(),
@@ -9321,8 +9376,18 @@ mod tests {
                 .map(|join| join.absent)
                 .collect()
         };
+        let footer = |run: &mut Run| -> Vec<String> {
+            let frame = crate::design::outcome::PaneFrame::new();
+            let mut messages = crate::design::outcome::Messages::new();
+            run.arrival_lines(&mut messages, &frame);
+            messages
+                .into_plain()
+                .into_iter()
+                .flat_map(|line| line.choices.into_iter().map(|choice| choice.words))
+                .collect()
+        };
         assert_eq!(offered(&late), [None], "the hero is not in the fight");
-        late.member_totals.insert(id, "12".into());
+        late.member_totals.insert(id, "10".into());
         late.member_joins(id, Some(&carry));
         assert_eq!(late.error, None);
         let hero = late.state.participants.last().unwrap();
@@ -9335,10 +9400,38 @@ mod tests {
                 hero.present,
                 hero.npc
             ),
-            ("Hero", Some(7), 2, Some(12), true, false),
+            ("Hero", Some(7), 2, Some(10), true, false),
             "the hero joins with the carried HP, on the typed total"
         );
         assert_eq!(late.undo_label(), "Undo: add Hero");
+        // A tie: the footer offers Move, as for any arrival. The move and its Undo keep the turn.
+        let choices = footer(&mut late);
+        assert!(
+            choices.iter().any(|words| words.starts_with("Move Hero")),
+            "a tied late member offers Move: {choices:?}"
+        );
+        let turn = late.current();
+        let place = |run: &Run, row: usize| run.state.order.iter().position(|i| *i == row);
+        late.apply(Command::MoveArrivalBefore(3, 2)).unwrap();
+        assert!(
+            place(&late, 3) < place(&late, 2),
+            "Move puts the hero first"
+        );
+        assert_eq!(late.current(), turn, "the move keeps the turn");
+        late.undo();
+        assert!(place(&late, 3) > place(&late, 2));
+        assert_eq!(late.current(), turn, "and so does its Undo");
+        // The hero's sheet arrives with other HP: only the steps that hold the hero take it,
+        // and the step from before the hero was here stays.
+        late.state.participants[3].set_hp(Some(30));
+        late.note_sheet_update(&["Hero: HP 30".to_owned()]);
+        assert!(
+            late.history_labels
+                .iter()
+                .any(|label| label.contains("damage")),
+            "the late sheet keeps an older step: {:?}",
+            late.history_labels
+        );
         assert!(
             offered(&late).is_empty(),
             "a hero who is here is not offered"
@@ -9354,6 +9447,24 @@ mod tests {
         }
         assert_eq!(late.state.participants.len(), 3, "Undo takes the join back");
         assert_eq!(offered(&late), [None]);
+        late.undo();
+        assert_eq!(
+            late.state.participants[0].hp(),
+            goblin,
+            "then Undo gives the goblin's HP back"
+        );
+        // A blank total, with initiative by side: the player rolls their own, never the
+        // party side's total.
+        late.initiative.grouping = Grouping::BySide;
+        late.member_joins(id, None);
+        assert_eq!(late.error, None);
+        let hero = late.state.participants.last().unwrap();
+        let line = late.state.log.last().unwrap();
+        assert_eq!(
+            (hero.shared_roll.as_deref(), line.contains("Hero: ")),
+            (None, true),
+            "a blank total rolls the hero's own initiative: {line}"
+        );
     }
     #[test]
     fn a_monster_does_not_carry_anything() {

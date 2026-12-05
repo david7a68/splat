@@ -1313,14 +1313,11 @@ pub(super) fn row(
             )
             .into_any_element()
     } else {
-        let number = kit::target(
-            div()
-                .ty(Type::Numeral)
-                .text_size(px(scale.stat))
-                .text_color(if current { c.turn.current } else { c.muted })
-                .child(initiative_words),
-            format!("Initiative of {}", p.name),
-        );
+        let number = div()
+            .ty(Type::Numeral)
+            .text_size(px(scale.stat))
+            .text_color(if current { c.turn.current } else { c.muted })
+            .child(initiative_words);
         let word = mark.map(|(word, color)| {
             div()
                 .ty(Type::Label)
@@ -1353,6 +1350,8 @@ pub(super) fn row(
                     .child(word)
             }))
         };
+        // The whole column, number and turn word, is the initiative's place in the row.
+        let column = kit::target(column, format!("Initiative of {}", p.name));
         if live && run.state.phase == Phase::Running && (!selected || run.also.is_empty()) {
             let key = p.key.clone();
             // The number's own press: the row under it does not also select, so the keyboard goes to the field, not to Amount.

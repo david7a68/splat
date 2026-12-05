@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 /// Why Setup's `Heal` did nothing.
 pub const HEAL_AMOUNT: &str = "Type a whole number above 0 to heal.";
+/// Why Setup's `Heal` does nothing at full HP.
+pub const HEAL_FULL: &str = "Already at full HP.";
 pub const READ_ALOUD: &str = "Read-aloud and notes";
 /// FI10: Arrivals says what the fight becomes when a group joins.
 pub const FIGHT_AFTER: &str = "Fight after: ";
@@ -1330,12 +1332,7 @@ impl Run {
     /// Whether `arrival_result` has a result to show: the newest step added an arrival, or it
     /// settled a tie.
     pub fn arrival_result_shown(&self) -> bool {
-        let last = self.state.log.last();
-        (!self.history.is_empty()
-            && last.is_some_and(|line| {
-                line.starts_with(super::GROUP_ADDED) || line.starts_with(super::ONE_ADDED)
-            }))
-            || last.is_some_and(|line| line.contains(" moved before "))
+        self.arrival_now().is_some()
     }
 
     /// The newest arrival's result, as data: who joined and at what total, with
@@ -1345,11 +1342,11 @@ impl Run {
     /// `arrival_result_shown` says when it shows.
     fn arrival_said(&mut self) -> Option<design::outcome::Said<ArrivalPress>> {
         use design::outcome::{Choice, Said};
-        if let Some(previous) = self.history.last().filter(|_| {
-            self.state.log.last().is_some_and(|line| {
-                line.starts_with(super::GROUP_ADDED) || line.starts_with(super::ONE_ADDED)
-            })
-        }) {
+        if let Some(previous) = self
+            .history
+            .last()
+            .filter(|_| self.arrival_now() == Some(super::Arrival::Joined))
+        {
             let start = previous.participants.len();
             let tied = self
                 .state
@@ -1422,10 +1419,11 @@ impl Run {
                 Said::new(line).choice(Choice::named(words, ArrivalPress::Move(first, before)))
             });
         }
+        // A move's own log line is its result.
         self.state
             .log
             .last()
-            .filter(|line| line.contains(" moved before "))
+            .filter(|_| self.arrival_now() == Some(super::Arrival::Moved))
             .and_then(|line| outside_words(line.clone()))
             .map(Said::new)
     }
@@ -1680,23 +1678,42 @@ impl Run {
         }
     }
 
-    /// A heal before combat (a short rest): the amount typed in Correct's `Heal` for the row
-    /// with this key, by the one heal step (`Command::Heal`, which sets HP through `set_hp`
-    /// and stops at the maximum). The run's Undo takes it back. Words that are not a whole
-    /// number above 0 heal nothing, and the footer says why.
+    /// What Setup's `Heal` would do for the row with this key: its row and the amount to heal,
+    /// or why it heals nothing. The ONE check for the button and for Enter. The words are read
+    /// by Amount's reader (`dock::Amount::read`) as a heal, so `1.5` or `7a` is refused, never
+    /// read as another number.
+    pub fn setup_heal(&self, key: &str) -> Result<(usize, i64), String> {
+        let index = self
+            .state
+            .participants
+            .iter()
+            .position(|p| p.key == key)
+            .ok_or("This participant is no longer here.")?;
+        let p = &self.state.participants[index];
+        if p.hp().is_some() && p.hp() == p.max_hp {
+            return Err(HEAL_FULL.to_owned());
+        }
+        let words = self.heal_fields.get(key).map_or("", String::as_str);
+        match super::dock::Amount::read(words)?.act(super::dock::Press::Heal)? {
+            (super::dock::Act::Heal, amount) if amount > 0 => Ok((index, amount)),
+            _ => Err(HEAL_AMOUNT.to_owned()),
+        }
+    }
+
+    /// A heal before combat (a short rest) for the row with this key, by the one heal step
+    /// (`Command::Heal`, which sets HP through `set_hp` and stops at the maximum), when
+    /// `setup_heal` allows it; else the footer says why, and nothing changes. The run's Undo
+    /// takes a heal back.
     pub fn heal_in_setup(&mut self, key: &str) {
-        let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
-            return;
-        };
-        let typed = self.heal_fields.get(key).map_or("", |words| words.trim());
-        let Some(amount) = typed.parse::<i64>().ok().filter(|amount| *amount > 0) else {
-            self.error = Some(HEAL_AMOUNT.to_owned());
-            return;
-        };
-        self.run_command(Command::Heal(index, amount));
-        if self.error.is_none() {
-            self.heal_fields.remove(key);
-            self.return_focus = self.lookup_open;
+        match self.setup_heal(key) {
+            Ok((index, amount)) => {
+                self.run_command(Command::Heal(index, amount));
+                if self.error.is_none() {
+                    self.heal_fields.remove(key);
+                    self.return_focus = self.lookup_open;
+                }
+            }
+            Err(reason) => self.error = Some(reason),
         }
     }
 

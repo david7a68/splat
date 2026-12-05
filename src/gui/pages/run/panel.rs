@@ -1363,7 +1363,8 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
     let heal_click = heal.clone();
     let typing = key.clone();
     let escaping = key;
-    let full = p.hp().is_some() && p.hp() == p.max_hp;
+    // The button and Enter act on one check (`setup_heal`).
+    let refused = run.setup_heal(&p.key).err();
     div()
         .flex()
         .flex_row()
@@ -1378,7 +1379,7 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
             div().key_context("RunField").w(px(72.0)).child(
                 kit::TextField::new(
                     ElementId::Name(format!("run-correct-heal-{}", p.key).into()),
-                    typed.clone(),
+                    typed,
                 )
                 .placeholder("Amount")
                 .name(format!("Heal {} by", p.name))
@@ -1386,8 +1387,7 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
                 .on_change(
                     cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
                         if let Some(run) = root.app.encounters.run_mut() {
-                            run.heal_fields
-                                .insert(typing.clone(), super::number_text(words));
+                            run.heal_fields.insert(typing.clone(), words.to_owned());
                         }
                         cx.notify();
                     }),
@@ -1408,13 +1408,7 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
             )
             .name(format!("Heal {}", p.name))
             .density(Density::Read)
-            .blocked(if full {
-                Some("Already at full HP.")
-            } else if typed.trim().is_empty() {
-                Some("Type a number first.")
-            } else {
-                None
-            })
+            .blocked(refused)
             .on_click(
                 cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
                     heal_click(root, cx)
@@ -2010,15 +2004,18 @@ fn group_row(
         .when(blocked.is_none(), |grip| {
             grip.cursor_grab()
                 .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-        })
-        .with_tooltip_words(hover);
+        });
+    // The handle's one name: its accessible name in the build, and the name tests find it by.
     let changed_words = if changed { ". Changed." } else { "" };
+    let grip_name = match &blocked {
+        Some(reason) => format!("{name} cannot join now{changed_words} {reason}"),
+        None => format!("Drag {name} to the initiative list{changed_words}"),
+    };
     let grip = kit::target(
-        grip,
-        match &blocked {
-            Some(reason) => format!("{name} cannot join now{changed_words} {reason}"),
-            None => format!("Drag {name} to the initiative list{changed_words}"),
-        },
+        grip.role(gpui::Role::Label)
+            .aria_label(grip_name.clone())
+            .with_tooltip_words(hover),
+        grip_name,
     );
     let mut heading = div().flex().flex_row().items_center().w(block).child(grip);
     let mut below = None;

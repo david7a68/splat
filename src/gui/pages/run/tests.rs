@@ -583,10 +583,13 @@ fn encounter_run_setup() {
         let (a, b) = (at(&a), at(&b));
         let max = run.state.participants[a].max_hp.unwrap();
         run.run_command(Command::Health(a, Some(max - 8), Some(max)));
-        run.heal_fields
-            .insert(run.state.participants[b].key.clone(), "3".into());
+        run.select(b);
+        run.panel = Panel::Record;
         max
     });
+    shell.settle();
+    shell.click(&format!("Heal {b} by"));
+    shell.type_text("3");
     shell.click(&format!("More actions for {a}"));
     shell.click("Heal…");
     shell.type_text("5");
@@ -601,11 +604,31 @@ fn encounter_run_setup() {
         (Some(max - 3), [(b_key, "3".to_owned())].into()),
         "Heal… heals {a} by 5, and {b}'s words stay"
     );
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().undo_label()),
-        format!("Undo: 5 healing to {a}")
-    );
-    shell.click(&format!("Heal {a} by"));
+    let undo =
+        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().undo_label());
+    assert_eq!(undo(&mut shell), format!("Undo: 5 healing to {a}"));
+    // Words that are not a whole number, and a heal at full HP, change nothing: not HP, not
+    // the log, not the last Undo step. The footer says why.
+    let refused = |shell: &mut Shell, words: &str| {
+        let log = shell.read(|root| root.app.encounters.run().unwrap().state.log.len());
+        let (hp, step) = (participant(shell, &a).hp(), undo(shell));
+        shell.click(&format!("Heal {a} by"));
+        shell.press("ctrl-a backspace");
+        shell.type_text(words);
+        shell.press("enter");
+        assert_eq!(
+            (
+                participant(shell, &a).hp(),
+                shell.read(|root| root.app.encounters.run().unwrap().state.log.len()),
+                undo(shell),
+                shell.read(|root| root.app.encounters.run().unwrap().error.is_some()),
+            ),
+            (hp, log, step, true),
+            "{words:?} heals nothing"
+        );
+    };
+    refused(&mut shell, "1.5");
+    shell.press("ctrl-a backspace");
     shell.type_text("20");
     shell.press("enter");
     assert_eq!(
@@ -613,6 +636,21 @@ fn encounter_run_setup() {
         Some(max),
         "a heal stops at the maximum"
     );
+    refused(&mut shell, "4");
+    // Shift+F10 opens the keyboard's row's Setup menu, as it opens the row menu in combat.
+    shell.press("shift-f10");
+    let menu = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state.participants[run.key_row()].key.clone()
+    });
+    assert!(
+        shell.update(|_, _, cx| crate::gui::kit::menu::is_open(
+            &super::setup::row_menu_id(&menu),
+            cx
+        )),
+        "Shift+F10 opens the Setup row menu"
+    );
+    shell.press("escape");
     shell.click(&format!("Undo: 20 healing to {a}"));
     assert_eq!(
         participant(&mut shell, &a).hp(),
