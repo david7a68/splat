@@ -14,6 +14,8 @@ pub mod file_fault;
 pub mod lines;
 #[path = "world/model.rs"]
 pub mod model;
+#[path = "world/properties.rs"]
+pub mod properties;
 #[path = "world/related.rs"]
 pub mod related;
 #[path = "world/repair.rs"]
@@ -75,6 +77,8 @@ pub struct PlainNote {
     pub name: String,
     pub role: Role,
     pub body: String,
+    /// A World note's front matter, as Splat read it (`properties`). Other roles keep none.
+    pub properties: properties::Properties,
 }
 
 #[derive(Default)]
@@ -210,6 +214,11 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
                 (stem, role)
             }
         };
+        let properties = if role == Role::World {
+            properties::Properties::read(front)
+        } else {
+            properties::Properties::None
+        };
         scan.notes.push(PlainNote {
             path: path
                 .strip_prefix(root)
@@ -219,6 +228,7 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             name,
             role,
             body: body.to_owned(),
+            properties,
         });
     }
     scan
@@ -1308,7 +1318,12 @@ pub fn make_entry(
     let name = &item.entry.name;
     // The plain note has no identity yet: this act gives it one.
     texts.write(campaign, relative, None, |text| {
-        if sessions::split_note(text).is_some() {
+        if let Some((front, _)) = sessions::split_note(text) {
+            // Splat writes nothing over properties it cannot read.
+            if let properties::Properties::Unread(words) = properties::Properties::read(Some(front))
+            {
+                return Err(words);
+            }
             let changes = entry_fields(id, name, kind)
                 .into_iter()
                 .map(|(key, value)| (key, Some(value)))
