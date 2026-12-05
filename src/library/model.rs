@@ -773,7 +773,11 @@ impl Library {
             || self.matched_filter != self.filter
         {
             self.matched_filter = self.filter.clone();
-            if self.matches_scope != Some(scope) {
+            // A new scope shows the selected row, unless Back or Forward already asked for the
+            // place the DM left (`ListMove::Restore`).
+            if self.matches_scope != Some(scope)
+                && !matches!(self.list_move, Some(ListMove::Restore(_)))
+            {
                 self.list_move = Some(ListMove::Reveal);
             }
             self.matches_scope = Some(scope);

@@ -942,6 +942,20 @@ fn library_keys() {
         place,
         "Back keeps the list where the DM left it, not the entry centred"
     );
+    // Back into another scope keeps that scope's place too: Forward, a scope with another
+    // place, then Back.
+    shell.press("alt-right");
+    shell.settle();
+    scope(&mut shell, "Ashen Marches");
+    assert_ne!(top(&mut shell), place, "the package's list has another place");
+    shell.press("alt-left");
+    shell.settle();
+    assert_eq!(open(&mut shell), left, "Back opens the entry left");
+    assert_eq!(
+        top(&mut shell),
+        place,
+        "Back into another scope keeps the list where the DM left it"
+    );
 }
 
 /// The list heading's count groups its thousands (`design::count`): a search that matches over a thousand entries says `SEARCH RESULTS 1,234`.
