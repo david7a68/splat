@@ -3273,7 +3273,8 @@ on hover. When another note shares that session's title, the link adds its file 
 prose under the last note's What happened, omitting link-only lines; then its newest processed recording's
 Recap, the one source that carry-over reads too; then the note's first written line outside its title, date,
 `Recap of last time` and `Plan for tonight`; with none of these, show the session link alone. While the
-session is the current one and has no event, no run and no live recording, and the last session holds a part
+session is the current one and has no played fight, no open run and no live recording (a Day, Travel or
+rest planned in prep keeps it), and the last session holds a part
 to carry, a quiet `Carry over` (`Action::in_line`, 24 px, so the line keeps its height) ends the line, `L` after
 the line's last word (the preview's, or the link's when no word of the preview fits) at every width, never at
 the pane's edge, with what it adds on hover. The preview gives it room first, to nothing, then the link's words

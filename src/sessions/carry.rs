@@ -837,7 +837,8 @@ impl Carries {
 
 impl Sessions {
     /// Whether this session is being prepared: it is the session that new events go to, and it
-    /// has no event, no run and no live recording. Carry-over is a prep act.
+    /// has no played fight, no open run and no live recording. Carry-over is a prep act, and so
+    /// is a Day, Travel or rest that the DM plans: those do not end it.
     /// The events are looked through only when their number changes, at a folder scan, or when
     /// another of these inputs changes; not on a quiet frame.
     pub(super) fn preparing(&mut self, session: Uuid, book: &Book) -> bool {
@@ -856,7 +857,10 @@ impl Sessions {
         let answer = key.1 == Some(session)
             && key.2 != Some(session)
             && key.3 != Some(session)
-            && !book.events().iter().any(|event| event.is_in(Some(session)));
+            && !book
+                .events()
+                .iter()
+                .any(|event| event.run.is_some() && event.is_in(Some(session)));
         self.carries.preparing = Some((key, answer));
         answer
     }
@@ -2257,11 +2261,25 @@ mod tests {
         // During play the line is as today: no action.
         let mut playing = open_page(tonight.id);
         let mut book = played(last.id);
-        book.add(Kind::Day, Some(tonight.id));
+        book.add(Kind::Encounter, Some(tonight.id));
+        book.events_mut().last_mut().unwrap().run = Some(Uuid::new_v4());
         let (view, _) = carry_frame(&mut playing, &book, &fights);
         let view = view.expect("the Last time line shows");
         assert_eq!(view.label, "Session 1: The Road");
         assert!(view.carry.is_none(), "no Carry over during play");
+
+        // A Day, Travel or rest planned in prep is not play: Carry over stays.
+        let mut prepared = open_page(tonight.id);
+        prepared.refresh();
+        let mut book = played(last.id);
+        for kind in [Kind::Day, Kind::Travel, Kind::LongRest] {
+            book.add(kind, Some(tonight.id));
+        }
+        let (view, _) = carry_frame(&mut prepared, &book, &fights);
+        assert!(
+            view.unwrap().carry.is_some(),
+            "a planned Travel or rest keeps Carry over"
+        );
 
         let book = played(last.id);
         let mut page = open_page(tonight.id);
