@@ -283,7 +283,7 @@ fn list() -> AnyElement {
             .child(group(When::Always, "On the DM screen"))
             .child(group(When::Play, "In a tile"))
             .child(group(When::Arrange, "In Arrange")),
-        "DM screen keys",
+        "Keys of the DM screen",
     )
     .into_any_element()
 }
