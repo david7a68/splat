@@ -443,7 +443,9 @@ fn class_rows(entry: &Entry) -> usize {
 /// is refused with the reason, and nothing is written.
 pub fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, String> {
     let values = form.check()?;
-    let original = Entry::parse("note.md", baseline)?;
+    // The note as Splat reads it, so a save writes `\n` lines and no byte-order mark.
+    let text = plain(baseline);
+    let original = Entry::parse("note.md", &text)?;
     let mut changes: Vec<in_place::Change> = Vec::new();
     use in_place::Step::{First, Key};
     if saved.name.trim() != form.name.trim() {
@@ -501,7 +503,10 @@ pub fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, 
             Some(values.guest.into()),
         ));
     }
-    in_place::patch(baseline, &original, &changes)
+    if changes.is_empty() {
+        return Ok(baseline.to_owned());
+    }
+    in_place::patch(&text, &original, &changes)
 }
 
 /// Changes to values of a note's data, each made on its own line(s), so every other byte stays.
@@ -901,13 +906,19 @@ fn file_name(name: &str) -> String {
     format!("{}.md", if safe.is_empty() { "Character" } else { safe })
 }
 
+/// A note's text as Splat reads it: `\n` line ends and no byte-order mark.
+fn plain(text: &str) -> String {
+    text.trim_start_matches('\u{feff}').replace("\r\n", "\n")
+}
+
 /// A by-hand member as its note holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub id: Uuid,
     /// Its path in the campaign.
     pub path: String,
-    /// The bytes Splat read: a save replaces the file only while it still holds them.
+    /// The bytes Splat read, as the file holds them (its line ends, a byte-order mark): a save
+    /// replaces the file only while it still holds them.
     pub text: String,
     pub facts: Facts,
     pub guest: bool,
@@ -945,8 +956,9 @@ pub fn read(root: &Path) -> Read {
             "{FOLDER}/{}",
             path.file_name().unwrap_or_default().to_string_lossy()
         );
+        // The file's own bytes stay for the guard of a save; Splat reads them as `\n` lines.
         let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text.replace("\r\n", "\n"),
+            Ok(text) => text,
             Err(error) => {
                 read.faults.push(Fault {
                     path: relative,
@@ -958,7 +970,7 @@ pub fn read(root: &Path) -> Read {
         if !text.contains("splat_party") {
             continue;
         }
-        match Entry::parse(&relative, &text) {
+        match Entry::parse(&relative, &plain(&text)) {
             Ok(entry) => match (source(&entry, None), Values::of(&entry)) {
                 (Some(Source::ByHand { guest }), Ok(values)) => read.members.push(Member {
                     id: entry.id,
@@ -1126,7 +1138,7 @@ impl ByHand {
     pub fn select(&mut self, id: Uuid) {
         self.selected = Some(id);
         self.form = self.member(id).and_then(|member| {
-            let entry = Entry::parse(&member.path, &member.text).ok()?;
+            let entry = Entry::parse(&member.path, &plain(&member.text)).ok()?;
             let form = Form::of(&entry);
             Some(Draft {
                 of: Some((id, member.path.clone(), member.text.clone())),
@@ -1516,5 +1528,21 @@ mod tests {
         let draft = party.form.as_ref().unwrap();
         assert!(draft.error.is_some(), "the save says why");
         assert_eq!(draft.form.level, "3", "the DM’s value stays");
+
+        // Finding 4 of the review of PR 1110: an editor saved the note with `\r\n` line ends and
+        // a byte-order mark. Splat reads it, and a save is not an outside change: it writes
+        // the note with `\n` line ends.
+        let windows = format!("\u{feff}{}", outside.replace('\n', "\r\n"));
+        std::fs::write(&file, &windows).unwrap();
+        party.discard();
+        assert_eq!(party.members().len(), 1, "the note reads");
+        party.edit(Field::Level, "3");
+        party.save();
+        assert_eq!(party.form.as_ref().and_then(|d| d.error.clone()), None);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            outside.replacen("level: 2", "level: 3", 2),
+            "the save writes the change with \\n line ends"
+        );
     }
 }
