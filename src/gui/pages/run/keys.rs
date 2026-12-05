@@ -20,6 +20,7 @@ pub(super) enum RunKey {
     Damage,
     Heal,
     Undo,
+    Redo,
     Select,
     KeyboardRow,
     Target,
@@ -81,6 +82,11 @@ pub(super) const KEYS: &[KeyRow<RunKey>] = &[
         action: RunKey::Undo,
         chords: &[Chord::Plain("u"), Chord::Ctrl("z")],
         words: "Undo",
+    },
+    KeyRow {
+        action: RunKey::Redo,
+        chords: &[Chord::CtrlShift("z")],
+        words: "Redo the step Undo took back",
     },
     KeyRow {
         action: RunKey::Select,
@@ -313,7 +319,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     }
     // Ctrl+Z is the run's only on its page, which claims it while the run runs (`page_keys`).
     // Beside it (Lookup), the key is the Undo of the scope the keyboard is in (`kit::undo_key`).
-    if place.beside && action == RunKey::Undo && key == "z" {
+    if place.beside && matches!(action, RunKey::Undo | RunKey::Redo) && key == "z" {
         return Took::No;
     }
     // Outside the page area only letters and Ctrl keys: arrows, Enter, Space, Escape and digits
@@ -361,6 +367,10 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         }
         RunKey::Undo => {
             run.undo();
+            run.follow_with_keyboard();
+        }
+        RunKey::Redo => {
+            run.redo();
             run.follow_with_keyboard();
         }
         RunKey::Next => run.run_command(crate::encounter_run::Command::Next),

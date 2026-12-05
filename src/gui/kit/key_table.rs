@@ -23,6 +23,8 @@ pub enum Chord {
     Shift(&'static str),
     /// The key with Ctrl (the platform's command key) only.
     Ctrl(&'static str),
+    /// The key with Ctrl (the platform's command key) and Shift.
+    CtrlShift(&'static str),
     /// A digit 0 to 9 with no modifier.
     Digit,
     /// Ctrl and a digit 1 to 9.
@@ -61,6 +63,7 @@ impl Chord {
             Self::Plain(key) => key_words(key),
             Self::Shift(key) => format!("Shift+{}", key_words(key)),
             Self::Ctrl(key) => format!("Ctrl+{}", key_words(key)),
+            Self::CtrlShift(key) => format!("Ctrl+Shift+{}", key_words(key)),
             Self::Digit => "0 to 9".to_owned(),
             Self::CtrlDigit => "Ctrl+1 to 9".to_owned(),
             Self::Alt(key) => format!("Alt+{}", key_words(key)),
@@ -81,6 +84,12 @@ impl Chord {
             Self::Plain(name) => plain && key == name,
             Self::Shift(name) => shift_only && key == name,
             Self::Ctrl(name) => ctrl && !modifiers.shift && !modifiers.alt && key == name,
+            Self::CtrlShift(name) => {
+                (modifiers.control || modifiers.platform)
+                    && modifiers.shift
+                    && !modifiers.alt
+                    && key == name
+            }
             Self::Digit => plain && digit('0'),
             Self::CtrlDigit => ctrl && !modifiers.shift && !modifiers.alt && digit('1'),
             Self::Alt(name) => {
