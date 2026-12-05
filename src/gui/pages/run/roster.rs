@@ -19,6 +19,9 @@ use gpui::{
 use splat_party::combat_sync::SyncState;
 use theme::{Density, RunScale, Type, TypeExt, colors};
 
+/// The current turn's bar at a row's left edge.
+const TURN_BAR: gpui::Pixels = gpui::px(6.0);
+
 /// An initiative field's width (`L` × 3): a whole total of three characters (`-12`) with the caret,
 /// inside a tight field's padding (`kit::TextField::tight`).
 pub(super) const INITIATIVE_FIELD: Pixels = px(48.0);
@@ -1542,9 +1545,7 @@ pub(super) fn row(
         .flex_none()
         .border_b(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
-        .when(selected && !current, |row| {
-            row.bg(c.selected).child(kit::selected_mark())
-        })
+        .when(selected && !current, kit::selected_look)
         .when(current, |row| {
             row.bg(c.current_row)
                 .border(theme::FOCUS_WIDTH)
@@ -1560,10 +1561,14 @@ pub(super) fn row(
                 .absolute()
                 .left_0()
                 .top_0()
-                .w(px(6.0))
+                .w(TURN_BAR)
                 .h_full()
                 .when(current, |bar| bar.bg(c.turn.current)),
         )
+        // A selected turn row keeps its turn look, with the selection's mark beside the bar.
+        .when(selected && current, |row| {
+            row.child(kit::selected_mark().left(TURN_BAR + theme::XS / 2.0))
+        })
         .child(first)
         .children(second)
         .children(badge);

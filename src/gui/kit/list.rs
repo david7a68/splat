@@ -120,9 +120,7 @@ impl RenderOnce for Row {
                     .border_color(gpui::transparent_black())
             })
             .relative()
-            .when(self.selected, |row| {
-                row.bg(c.selected).child(selected_mark())
-            })
+            .when(self.selected, selected_look)
             .aria_label(self.name.clone())
             .aria_selected(self.selected)
             .children(self.children)
@@ -147,8 +145,8 @@ impl RenderOnce for Row {
 
 /// The selected state's mark: a bar at the start of a selected row, over its fill. The fill alone
 /// differs from a hovered row's by little (faint words on it keep 4.5:1); the mark carries the
-/// state. Every list row that is selected draws it: the kit's [`Row`], a fight's roster and its
-/// setup rows. The parent is `relative`.
+/// state. Every list row that is selected draws it, through [`selected_look`]; a fight's turn row
+/// draws it beside its turn bar. The parent is `relative`.
 pub fn selected_mark() -> gpui::Div {
     div()
         .absolute()
@@ -158,6 +156,13 @@ pub fn selected_mark() -> gpui::Div {
         .w(MARK_WIDTH)
         .rounded(gpui::px(1.0))
         .bg(colors().selected_mark)
+}
+
+/// A selected row's look: the selected fill and its mark ([`selected_mark`]). A row that is not
+/// a [`Row`] (a fight's roster and setup rows) takes it here; the design lint bans a selected
+/// fill written by hand on a page (`selected-fill`). The row is `relative`.
+pub fn selected_look<E: Styled + ParentElement>(row: E) -> E {
+    row.bg(colors().selected).child(selected_mark())
 }
 
 /// How far a [`Row::steady`] row's content starts in from its edge: its padding, with its ring's

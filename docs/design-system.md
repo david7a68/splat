@@ -608,7 +608,10 @@ package, Register a copy; the Library's New entry):
 - A list row has a fixed height, or a least height when its words wrap. It paints hover in the current
   frame.
 - A row's states stand apart: hover is a fill, selected is a stronger fill and a `selected_mark` bar at the
-  row's start (`kit::selected_mark`; `MARK_WIDTH`), and the current turn is a blue fill, border and bar.
+  row's start (`kit::Row`, or `kit::selected_look` for a row that is not a `Row`; `MARK_WIDTH`), and the
+  current turn is a blue fill, border and bar. A selected turn row keeps its turn look, with the mark
+  beside the turn bar. The design lint counts a selected fill written by hand outside the kit
+  (`selected-fill`).
   The fill alone cannot carry selection: faint words on it keep 4.5:1, so it stays near hover, and the
   bar meets 3:1. `tokens::row_states_stand_apart` holds the floors (hover on the page and selected on
   hover at least 1.1:1, the current row on selected 1.2:1, the mark 3:1 on its fills).

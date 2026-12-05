@@ -800,6 +800,25 @@ fn page_focus(path: &str, line: &str) -> usize {
         .sum()
 }
 
+/// The selected fill written by hand on one line of code (`selected-fill`). A selected list row
+/// takes its look from the kit (`kit::Row`, `kit::selected_look`: the fill and its mark), so no
+/// page can draw the fill and leave the mark out. The kit's parts are outside the rule; a page's
+/// fill that is not a row's selection (an open row with its chevron, a panel) is in the allowlist.
+fn selected_fill(path: &str, line: &str) -> usize {
+    if path.starts_with("src/gui/kit/") {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    ["c.selected)", "colors().selected)"]
+        .iter()
+        .map(|pattern| {
+            code.match_indices(pattern)
+                .filter(|(at, _)| !code[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+                .count()
+        })
+        .sum()
+}
+
 /// The design system owns raw drawing values.
 fn design_or_capture(path: &str) -> bool {
     path.starts_with("src/design/")
@@ -1117,6 +1136,10 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
                     .entry(format!("{key} font-without-fallbacks"))
                     .or_default() += by_hand;
             }
+            let fills: usize = code.lines().map(|line| selected_fill(key, line)).sum();
+            if fills > 0 && !theme {
+                *counts.entry(format!("{key} selected-fill")).or_default() += fills;
+            }
             let focus: usize = code.lines().map(|line| page_focus(key, line)).sum();
             if focus > 0 {
                 *counts.entry(format!("{key} page-focus")).or_default() += focus;
@@ -1388,6 +1411,19 @@ fn the_lint_finds_what_it_should() {
     );
     assert_eq!(
         page_focus("src/gui/mod.rs", "div().track_focus(&self.focus)"),
+        0
+    );
+    // A selected fill by hand on a page; the kit's look, another name ending in it, the kit.
+    let page = "src/gui/pages/run/roster.rs";
+    assert_eq!(
+        selected_fill(page, ".when(on, |row| row.bg(c.selected))"),
+        1
+    );
+    assert_eq!(selected_fill(page, "div().bg(colors().selected)"), 1);
+    assert_eq!(selected_fill(page, ".when(on, kit::selected_look)"), 0);
+    assert_eq!(selected_fill(page, ".when(spec.selected)"), 0);
+    assert_eq!(
+        selected_fill("src/gui/kit/list.rs", "row.bg(colors().selected)"),
         0
     );
     assert_eq!(
