@@ -1340,10 +1340,15 @@ impl Splat {
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);
             }
-            if let Some((id, name, words)) = self.sessions.wants_log.take() {
+            if let Some(log) = self.sessions.wants_log.take() {
                 self.notes_give_way();
-                self.lookup.open_id(id);
-                self.lookup.reader.open_log(campaign.id, id, &name, &words);
+                self.lookup.open_id(log.entry);
+                self.lookup.reader.open_scene_log(
+                    (campaign.id, log.entry),
+                    &log.name,
+                    &log.words,
+                    log.session,
+                );
             }
             // Encounters shows why, and a button that seems dead tells the table nothing; a
             // DM screen tile that asked says why itself, and the DM stays at the table.

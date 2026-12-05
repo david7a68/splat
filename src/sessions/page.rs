@@ -589,6 +589,17 @@ struct WaitingWords {
     words: String,
 }
 
+/// A done scene's `Add to Log`: the entry to open in Lookup, its name, the scene's words outside
+/// its link, and the link to the scene's own session. The Log line names that session, not the
+/// one being played when the DM presses the button.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneLog {
+    pub entry: Uuid,
+    pub name: String,
+    pub words: String,
+    pub session: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Sessions {
     /// `<file> is now a separate session.` and its Undo.
@@ -864,8 +875,8 @@ pub struct Sessions {
     pub wants_lookup_id: Option<Uuid>,
     /// A scene's NPC or creature, by its ID, to start a fight that nobody planned with.
     pub wants_start_fight: Option<crate::world::StartFight>,
-    /// A done scene's entry, by its ID, to open in Lookup with its Log field and these words.
-    pub wants_log: Option<(Uuid, String, String)>,
+    /// A done scene's entry to open in Lookup with its Log field.
+    pub wants_log: Option<SceneLog>,
     /// A command wrote a file, so Lookup must read the campaign again.
     pub wants_content_refresh: bool,
     /// The session notes came, went or moved: Lookup's index reads them again.
@@ -2365,7 +2376,12 @@ impl Sessions {
         let Played::Session(played) = self.played_session() else {
             return None;
         };
-        let note = self.notes.iter().find(|note| note.id == played)?;
+        self.link_to(played)
+    }
+
+    /// The link to a session's note, `[[Session 1]]`, as a Log line's stamp names it.
+    pub(super) fn link_to(&self, session: Uuid) -> Option<String> {
+        let note = self.notes.iter().find(|note| note.id == session)?;
         note.path
             .file_stem()
             .map(|stem| format!("[[{}]]", stem.to_string_lossy()))

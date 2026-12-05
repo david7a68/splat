@@ -3594,8 +3594,13 @@ impl Sessions {
             self.wants_start_fight = Some(fight);
             return;
         }
-        if let SceneAct::AddToLog(id, name, words) = act {
-            self.wants_log = Some((id, name, words));
+        if let SceneAct::AddToLog(entry, name, words) = act {
+            self.wants_log = Some(super::SceneLog {
+                entry,
+                name,
+                words,
+                session: session.and_then(|session| self.link_to(session)),
+            });
             return;
         }
         let (Some(draft), Some(note)) = (&mut self.draft, session) else {

@@ -2409,6 +2409,8 @@ struct LogField {
     name: String,
     /// The words came from a done scene, so typing replaces them and Enter keeps them.
     select: bool,
+    /// The link to the done scene's own session, which the Log line names.
+    scene_session: Option<String>,
 }
 
 /// Where a reader's title-line actions go (round 27, one rule for World, Lookup and the
@@ -2720,6 +2722,35 @@ impl Reader {
             .or_else(|| self.day.map(|day| format!("Day {day}")))
     }
 
+    /// The stamp of the open field's line. A field a scene of another session opened names that
+    /// session alone: today's day is not that session's day.
+    fn line_stamp_of(&self, key: LogKey) -> Option<String> {
+        let scene = self
+            .held
+            .log_fields
+            .get(&key)
+            .and_then(|field| field.scene_session.as_ref());
+        match scene {
+            Some(scene) if self.played.as_ref() != Some(scene) => Some(scene.clone()),
+            _ => self.line_stamp(),
+        }
+    }
+
+    /// `open_log` from a done scene. `session` links the scene's own session, which its Log
+    /// line names.
+    pub fn open_scene_log(
+        &mut self,
+        (campaign, id): LogKey,
+        name: &str,
+        words: &str,
+        session: Option<String>,
+    ) {
+        self.open_log(campaign, id, name, words);
+        if let Some(field) = self.held.log_fields.get_mut(&(campaign, id)) {
+            field.scene_session = session;
+        }
+    }
+
     /// Open `Add to Log` for this entry of this campaign, as a done scene's `Add to Log` and the
     /// header's do. The field starts with `words`, selected, unless the DM already typed words
     /// there.
@@ -2992,7 +3023,7 @@ impl Reader {
     /// and writes only when the file still holds what it read. A failed write keeps the field
     /// and its words, and names the file.
     fn add_log_line(&mut self, campaign: &Campaign, item: &Item, words: &str) -> Option<Go> {
-        let line = match self.line_stamp() {
+        let line = match self.line_stamp_of((campaign.id, item.entry.id)) {
             Some(stamp) => format!("{stamp}: {words}"),
             None => words.to_owned(),
         };
@@ -5458,6 +5489,26 @@ mod tests {
         line.undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), before_log);
+        // A done scene of an earlier session names that session, not the one played now; a
+        // scene of the session played now keeps the day.
+        for (scene, stamp) in [
+            ("[[Session 0]]", "[[Session 0]]"),
+            ("[[Session 1]]", "[[Session 1]], Day 2"),
+        ] {
+            reader.open_scene_log((campaign.id, hob), "Hob", "", Some(scene.into()));
+            assert!(
+                reader
+                    .add_log_line(&campaign, item, "Paid the toll.")
+                    .is_some()
+            );
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{before_log}- {stamp}: Paid the toll.\n")
+            );
+            let line = reader.last_change().unwrap();
+            line.undo(&crate::world::texts::Texts::new(), &campaign)
+                .unwrap();
+        }
 
         // Undo takes back the field and its Log line together.
         group
