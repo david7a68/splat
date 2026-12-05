@@ -2070,7 +2070,10 @@ impl CampaignContent {
     /// is in the save. Only changed choices with no repair standing are saved, as Save's own
     /// lock says; else the key does nothing.
     fn save_choices(&mut self) {
-        let repairs = !self.repairs.is_empty();
+        let repairs = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.catalogue.unknown_note.is_some());
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
         };
