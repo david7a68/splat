@@ -30,6 +30,7 @@ src/world/lines.rs fact-owner 1
 # bytes it read.
 crates/campaign/src/file_batch.rs ban-allow 9
 crates/campaign/src/file_batch/owned.rs ban-allow 2
+crates/campaign/src/file_batch/trash.rs ban-allow 3
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 3
 src/campaign_content.rs ban-allow 5
@@ -60,12 +61,14 @@ src/world.rs ban-allow 2
 src/world/repair.rs ban-allow 1
 src/world/texts.rs ban-allow 1
 # Raw file writes by their spelling (`raw-write`, #1028): only the files of `file_batch` (its
-# swaps, moves, creations and the test builds' outside write; the owned list; the WAV lengths) and
+# swaps, moves, creations and the test builds' outside write; the owned list; the WAV lengths; the
+# system Trash: its new records, a record that a refused move takes back, its probe's own file) and
 # the writers outside every campaign folder (the character cache, the device id, the UI state and
 # its lock, the processing settings, a GUI test process's cache folder: its lock file, its rename
 # into place, its removal by the next process).
 crates/campaign/src/file_batch.rs raw-write 12
 crates/campaign/src/file_batch/owned.rs raw-write 2
+crates/campaign/src/file_batch/trash.rs raw-write 3
 crates/campaign/src/file_batch/wav.rs raw-write 1
 crates/character/src/character/cache.rs raw-write 4
 src/gui/harness.rs raw-write 3

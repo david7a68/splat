@@ -756,6 +756,23 @@ impl Splat {
             self.lookup.refresh();
             self.page = Page::World;
         }
+        // The Library's `Open in World` and `Open in Encounters`.
+        if let Some(open) = self.library.open_elsewhere.take()
+            && let Some(campaign) = self.campaigns.active_campaign()
+        {
+            match open {
+                library::model::OpenElsewhere::World(id) => {
+                    self.world_page.reveal(campaign.id, id);
+                    self.page = Page::World;
+                }
+                library::model::OpenElsewhere::Encounter(id) => {
+                    match self.encounters.edit_from_plan(id, None, &campaign) {
+                        Ok(()) => self.page = Page::Encounters,
+                        Err(reason) => self.library.report_error(reason),
+                    }
+                }
+            }
+        }
         let mut refresh = std::mem::take(&mut self.world_page.reload);
         // World texts: the timer's saves, a shown text's look at its file, and the index's
         // read of the notes the DM has left (`world::texts::Texts::poll`).
@@ -1136,6 +1153,10 @@ impl Splat {
         if let Some(id) = dialog.add_to_draft.take() {
             self.encounters.add_to_draft(id);
         }
+        if let Some((made, name)) = dialog.made.take() {
+            self.library
+                .copy_made(made, name, self.campaigns.active_id());
+        }
         if let Some(root) = dialog.refresh.take() {
             self.library
                 .refresh_destination(&root, ctx, &self.campaigns);
@@ -1162,11 +1183,7 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_note_link(&target, from, ctx);
         }
-        if let Some((package, entry)) = self
-            .library
-            .use_entry
-            .take()
-            .or_else(|| ctx.take(requests::USE_PACKAGE_ENTRY))
+        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
             && let Some(module) = self
                 .campaigns

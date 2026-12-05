@@ -824,6 +824,11 @@ pub struct RosterView {
     pub notes: String,
 }
 
+/// A roster row's menu choice that copies a package creature into the campaign to change it.
+pub const MAKE_IT_YOURS: &str = "Make it yours";
+/// A roster row's menu choice that opens the campaign's own creature to change it in place.
+pub const EDIT_OWN_CREATURE: &str = "Edit creature";
+
 pub struct RosterRow {
     pub key: String,
     pub index: usize,
@@ -841,7 +846,9 @@ pub struct RosterRow {
     pub repair: Option<(&'static str, PathBuf)>,
     /// `Edit`, or `Replace…` for a missing creature.
     pub edit_word: &'static str,
-    pub make_yours: bool,
+    /// The row's creature edit in its menu, by the one case it is: `Make it yours` copies a
+    /// package creature into the campaign; `Edit creature` opens the campaign's own in place.
+    pub make_yours: Option<&'static str>,
     pub first: bool,
     pub last: bool,
     pub form: Option<RowForm>,
@@ -1792,7 +1799,17 @@ fn roster_row(
         } else {
             "Edit"
         },
-        make_yours: creature.is_some_and(|c| !c.party),
+        // As `make_it_yours` acts: a creature the campaign owns opens in place, any other is copied.
+        make_yours: creature.filter(|c| !c.party).map(|_| {
+            let own = resolved
+                .and_then(|id| snapshot.catalogue.entries.get(&id))
+                .is_some_and(|indexed| indexed.private);
+            if own {
+                EDIT_OWN_CREATURE
+            } else {
+                MAKE_IT_YOURS
+            }
+        }),
         first: i == 0,
         last: i + 1 == count,
         form,

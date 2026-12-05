@@ -1023,25 +1023,38 @@ pub fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
     free_path(&directory, &crate::hermetic::local_stamp(), "wav")
 }
 
-/// Remove a recording and what was made from it.
 /// A removal the system refused, in plain words from the error's kind (round 30 B7e): what was
 /// not deleted, and the recovery of the World page's file faults. Never the system's words.
 pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
+    format!("Not deleted. {}", not_done(path, error, "delete"))
+}
+
+fn not_done(path: &Path, error: &std::io::Error, act: &str) -> String {
     use crate::world::file_fault::{FileFault, Kind};
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let fault = FileFault::write(&name, error);
-    let what = match fault.kind {
-        Kind::WriteDenied => format!("Splat has no permission to delete {name}."),
-        Kind::ReadOnly => format!("The disk is read-only, so Splat cannot delete {name}."),
-        _ => format!("Splat cannot delete {name}."),
+    let (head, tail) = act
+        .split_once(' ')
+        .map_or((act, ""), |(head, tail)| (head, tail));
+    let tail = if tail.is_empty() {
+        String::new()
+    } else {
+        format!(" {tail}")
     };
-    format!("Not deleted. {what} {}", fault.recovery())
+    let what = match fault.kind {
+        Kind::WriteDenied => format!("Splat has no permission to {head} {name}{tail}."),
+        Kind::ReadOnly => format!("The disk is read-only, so Splat cannot {head} {name}{tail}."),
+        _ => format!("Splat cannot {head} {name}{tail}."),
+    };
+    format!("{what} {}", fault.recovery())
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// A test's refused removals: removing a file that exists fails with this system error code.
     pub(crate) static FAILING_REMOVES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    /// When set, only the file of this name fails.
+    pub(crate) static FAILING_ONLY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// A test's refused removal of the file at `path`, when one is set and the file is there.
@@ -1049,6 +1062,11 @@ fn failing_remove(path: &Path) -> Option<std::io::Error> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_REMOVES.with(std::cell::Cell::get)
         && path.exists()
+        && FAILING_ONLY.with(|only| {
+            only.borrow()
+                .as_deref()
+                .is_none_or(|only| path.file_name() == Some(std::ffi::OsStr::new(only)))
+        })
     {
         return Some(std::io::Error::from_raw_os_error(code));
     }
@@ -1071,10 +1089,13 @@ fn made_from(recording: &Path) -> [PathBuf; 6] {
 /// A recording and the files made from it, as they were when the DM was asked to delete them.
 /// The delete removes only these: the audio by its identity (one `stat`, as a recording can be
 /// gigabytes), each made file by the print of its words (small text files, read once at the
-/// ask). The dialog holds it until the DM's choice.
+/// ask). The dialog holds it until the DM's choice. Splat has no Undo for a recording (it does
+/// not keep gigabytes), so the files go to the system Trash, or for good where its disk has none
+/// (`bin`, which the dialog's words come from).
 #[derive(Clone, Debug)]
 pub struct RecordingShown {
     pub path: PathBuf,
+    pub bin: file_batch::trash::Bin,
     audio: Option<file_batch::Identity>,
     made: Vec<(PathBuf, Option<file_batch::Print>)>,
 }
@@ -1084,6 +1105,7 @@ impl RecordingShown {
     pub fn of(path: &Path) -> Self {
         Self {
             path: path.to_owned(),
+            bin: file_batch::trash::Bin::of(path.parent().unwrap_or(path)),
             audio: file_batch::Identity::of(path).ok(),
             made: made_from(path)
                 .into_iter()
@@ -1098,10 +1120,12 @@ impl RecordingShown {
     }
 }
 
-/// Removes what the DM confirmed deleting (`RecordingShown`), and the recording's state file.
-/// A file that changed on disk since the ask, or that came since, stays: `Ok` names each such
-/// file. `Err`: the system refused a removal, in plain words; the rest stays.
-pub fn delete_recording(shown: &RecordingShown) -> Result<RecordingDeleted, String> {
+/// Deletes what the DM confirmed deleting (`RecordingShown`) into its `bin`, one file after
+/// another, and then removes the recording's state file (Splat's own words). A file that changed
+/// on disk since the ask, or that came since, stays; a file that is gone is named. A file the
+/// system refuses stops the delete there: the files after it stay. The result names each file
+/// by what became of it, so its words say what moved.
+pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
     use file_batch::{Refusal, Written};
     let name = |path: &Path| {
         path.file_name()
@@ -1109,47 +1133,78 @@ pub fn delete_recording(shown: &RecordingShown) -> Result<RecordingDeleted, Stri
             .to_string_lossy()
             .into_owned()
     };
-    let mut result = RecordingDeleted::default();
-    let keep = |path: &Path, result: &mut RecordingDeleted| {
-        if path.exists() {
-            if path == shown.path {
-                result.kept.insert(0, name(path));
-                result.audio_kept = true;
+    let trashed = shown.bin.is_trash();
+    let mut result = RecordingDeleted {
+        trashed,
+        ..RecordingDeleted::default()
+    };
+    let refused = |path: &Path, error: &std::io::Error| {
+        not_done(
+            path,
+            error,
+            if trashed {
+                "move to the Trash"
             } else {
-                result.kept.push(name(path));
-            }
+                "delete"
+            },
+        )
+    };
+    // The audio first in each list: the DM reads its name first.
+    let put = |list: &mut Vec<String>, path: &Path| {
+        if path == shown.path {
+            list.insert(0, name(path));
+        } else {
+            list.push(name(path));
         }
     };
     let recording = (shown.path.clone(), None);
-    for (path, print) in shown.made.iter().chain(std::iter::once(&recording)) {
+    let files: Vec<_> = shown
+        .made
+        .iter()
+        .chain(std::iter::once(&recording))
+        .collect();
+    for (at, (path, print)) in files.iter().enumerate() {
+        let stop = |result: &mut RecordingDeleted, words: String| {
+            result.stopped = Some(words);
+            result.left = files[at + 1..]
+                .iter()
+                .filter(|(path, _)| path.exists())
+                .count();
+        };
         if let Some(error) = failing_remove(path) {
-            return Err(not_deleted(path, &error));
+            stop(&mut result, refused(path, &error));
+            return result;
         }
         let removed = match (print, &shown.audio) {
-            (Some(print), _) => match file_batch::remove_seen(path, print) {
-                Written::Done(_) => Written::Done(()),
-                Written::Unsynced(_, error) => Written::Unsynced((), error),
-                Written::Refused(refusal) => Written::Refused(refusal),
-                Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
-            },
+            (Some(print), _) => file_batch::discard_seen(path, print, &shown.bin),
             (None, Some(audio)) if path == &shown.path => {
-                file_batch::remove_identified(path, audio)
+                file_batch::discard_identified(path, audio, &shown.bin)
             }
             // Nothing was there at the ask: a file there now is not what the DM chose.
             (None, _) => {
-                keep(path, &mut result);
+                if path.exists() {
+                    put(&mut result.kept, path);
+                }
                 continue;
             }
         };
         match removed {
-            Written::Done(()) | Written::Unsynced((), _) => result.deleted += 1,
-            // Changed since the ask, or gone: a file still there keeps its words.
-            Written::Refused(Refusal::Changed | Refusal::Exists) => keep(path, &mut result),
+            Written::Done(()) | Written::Unsynced((), _) => put(&mut result.gone, path),
+            // Changed since the ask: it keeps its words. Gone since the ask: named.
+            Written::Refused(Refusal::Changed | Refusal::Exists) if path.exists() => {
+                put(&mut result.kept, path);
+            }
+            Written::Refused(Refusal::Changed | Refusal::Exists) => put(&mut result.missing, path),
             Written::Refused(Refusal::Io(error) | Refusal::Unreadable(error)) => {
-                return Err(not_deleted(path, &error));
+                stop(&mut result, refused(path, &error));
+                return result;
             }
             Written::NotRestored { kept, error } => {
-                return Err(file_batch::not_restored_words(path, &kept, &error));
+                stop(
+                    &mut result,
+                    file_batch::not_restored_words(path, &kept, &error),
+                );
+                return result;
             }
         }
     }
@@ -1157,54 +1212,77 @@ pub fn delete_recording(shown: &RecordingShown) -> Result<RecordingDeleted, Stri
     let state = file_batch::owned::Owned::RecordingState {
         recording: &shown.path,
     };
-    if let Some(error) = failing_remove(&state.path()) {
-        return Err(not_deleted(&state.path(), &error));
+    let error = failing_remove(&state.path()).map_or_else(|| file_batch::owned::remove(state), Err);
+    if let Err(error) = error {
+        result.stopped = Some(not_done(&state.path(), &error, "delete"));
     }
-    file_batch::owned::remove(state).map_err(|error| not_deleted(&state.path(), &error))?;
-    Ok(result)
+    result
 }
 
-/// What a recording's delete did: the names of the files it kept (the audio first), and how
-/// many it deleted.
+/// What a recording's delete did, file by file: the names of the files that went (to the Trash
+/// or for good), that stayed because they changed or came after the ask, and that were gone
+/// already; and where it stopped, when the system refused a file. The audio comes first in each.
 #[derive(Debug, Default, PartialEq)]
 pub struct RecordingDeleted {
+    /// The files went to the system Trash (else they were deleted for good).
+    pub trashed: bool,
+    pub gone: Vec<String>,
     /// Files that changed on disk after the DM chose Delete, or came after it: they stay.
     pub kept: Vec<String>,
-    /// The audio is among `kept`, first.
-    pub audio_kept: bool,
-    pub deleted: usize,
+    /// Files that the ask showed and that were gone at the delete.
+    pub missing: Vec<String>,
+    /// The file the delete stopped at, and why, in plain words.
+    pub stopped: Option<String>,
+    /// The files after the stop that are still there.
+    pub left: usize,
 }
 
 impl RecordingDeleted {
-    /// The result in words: what was kept, the kept audio first, then what was deleted.
-    pub fn words(&self) -> String {
-        let them = |names: &[String]| if names.len() == 1 { "it" } else { "them" };
-        match (self.audio_kept, self.kept.split_first()) {
-            (_, None) => "Recording deleted.".to_owned(),
-            (true, Some((audio, others))) => {
-                let mut words = format!(
-                    "Splat kept the recording {audio}: it changed on disk after you chose Delete."
-                );
-                if !others.is_empty() {
-                    words.push_str(&format!(
-                        " {} changed on disk too, so Splat kept {}.",
-                        others.join(", "),
-                        them(others)
-                    ));
-                }
-                words.push_str(match self.deleted {
-                    0 => " Nothing was deleted.",
-                    1 => " One file made from it was deleted.",
-                    _ => " The files made from it were deleted.",
-                });
-                words
-            }
-            (false, Some(_)) => format!(
-                "Recording deleted. {} changed on disk after you chose Delete, so Splat kept {}.",
-                self.kept.join(", "),
-                them(&self.kept)
-            ),
+    /// The result's tone: an error when the delete stopped, a warning when a file stayed.
+    pub fn tone(&self) -> crate::design::Tone {
+        if self.stopped.is_some() {
+            crate::design::Tone::Error
+        } else if self.kept.is_empty() && self.missing.is_empty() {
+            crate::design::Tone::Success
+        } else {
+            crate::design::Tone::Warning
         }
+    }
+
+    /// The result in words, built from what became of each file: what went and where, what
+    /// stayed and why, and where the delete stopped.
+    pub fn words(&self) -> String {
+        fn names(list: &[String]) -> String {
+            match list {
+                [] => String::new(),
+                [one] => one.clone(),
+                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            }
+        }
+        let mut words = match (self.gone.is_empty(), self.trashed) {
+            (true, _) => "Nothing was deleted.".to_owned(),
+            (false, true) => format!("Moved {} to the Trash.", names(&self.gone)),
+            (false, false) => format!("Deleted {}.", names(&self.gone)),
+        };
+        if !self.kept.is_empty() {
+            let they = if self.kept.len() == 1 { "it" } else { "they" };
+            words.push_str(&format!(
+                " Splat kept {}: {they} changed on disk after you chose Delete.",
+                names(&self.kept)
+            ));
+        }
+        if !self.missing.is_empty() {
+            let is = if self.missing.len() == 1 { "is" } else { "are" };
+            words.push_str(&format!(" {} {is} no longer there.", names(&self.missing)));
+        }
+        if let Some(stopped) = &self.stopped {
+            words.push(' ');
+            words.push_str(stopped);
+            if self.left > 0 {
+                words.push_str(" Splat stopped there, so the other files stay.");
+            }
+        }
+        words
     }
 }
 
@@ -3521,13 +3599,15 @@ mod tests {
         // Round 30 B7e (review F3 of PR 431): a removal the system refuses says plain words,
         // never the system's, and the file it could not remove stays.
         FAILING_REMOVES.with(|code| code.set(Some(13)));
-        let refused = delete_recording(&RecordingShown::of(&rows[0].path)).unwrap_err();
+        let refused = delete_recording(&RecordingShown::of(&rows[0].path));
         FAILING_REMOVES.with(|code| code.set(None));
         assert_eq!(
-            refused,
-            "Not deleted. Splat has no permission to delete evening.transcript.md. Give your user \
-             account permission to change the file and its folder."
+            refused.words(),
+            "Nothing was deleted. Splat has no permission to delete evening.transcript.md. Give \
+             your user account permission to change the file and its folder. Splat stopped \
+             there, so the other files stay."
         );
+        assert_eq!(refused.tone(), crate::design::Tone::Error);
         assert_eq!(
             fs::read_to_string(folder.join("evening.transcript.md")).unwrap(),
             "Words"
@@ -3538,7 +3618,7 @@ mod tests {
         fs::write(folder.join("evening.summary.md"), "Synced summary").unwrap();
         fs::write(folder.join("evening.review.md"), "A review").unwrap();
         assert_eq!(
-            delete_recording(&shown).unwrap().kept,
+            delete_recording(&shown).kept,
             ["evening.summary.md", "evening.review.md"]
         );
         assert!(!folder.join("evening.transcript.md").exists());
@@ -3549,6 +3629,40 @@ mod tests {
         fs::remove_file(folder.join("evening.summary.md")).unwrap();
         fs::remove_file(folder.join("evening.review.md")).unwrap();
         assert!(list_recordings(dir.path(), id).is_empty());
+
+        // A delete that stops part-way says what moved, where it stopped and that the rest
+        // stays: the transcript is in the Trash, the summary and the review are not.
+        let data = dir.path().join("data");
+        file_batch::trash::set_test_trash(file_batch::trash::TestTrash {
+            data: Some(data.clone()),
+            top: None,
+        });
+        for (made, words) in [
+            ("transcript", "Words"),
+            ("summary", "Summary"),
+            ("review", "A review"),
+        ] {
+            fs::write(folder.join(format!("evening.{made}.md")), words).unwrap();
+        }
+        let shown = RecordingShown::of(&list_recordings(dir.path(), id)[0].path);
+        FAILING_REMOVES.with(|code| code.set(Some(13)));
+        FAILING_ONLY.with(|only| *only.borrow_mut() = Some("evening.summary.md".into()));
+        let stopped = delete_recording(&shown);
+        FAILING_REMOVES.with(|code| code.set(None));
+        FAILING_ONLY.with(|only| *only.borrow_mut() = None);
+        file_batch::trash::set_test_trash(file_batch::trash::TestTrash::default());
+        assert_eq!(
+            stopped.words(),
+            "Moved evening.transcript.md to the Trash. Splat has no permission to move \
+             evening.summary.md to the Trash. Give your user account permission to change the \
+             file and its folder. Splat stopped there, so the other files stay."
+        );
+        assert_eq!(
+            fs::read_to_string(data.join("Trash/files/evening.transcript.md")).unwrap(),
+            "Words"
+        );
+        assert!(folder.join("evening.summary.md").exists());
+        assert!(folder.join("evening.review.md").exists());
     }
 
     #[test]
@@ -5304,24 +5418,68 @@ mod tests {
         let other = folder.join("from another computer.wav");
         fs::write(&other, &wav).unwrap();
         fs::rename(&other, &list[0].path).unwrap();
-        let deleted = delete_recording(&shown).unwrap();
+        let deleted = delete_recording(&shown);
         assert_eq!(deleted.kept, ["2026-11-01 21-00.wav"]);
         assert_eq!(
             deleted.words(),
-            "Splat kept the recording 2026-11-01 21-00.wav: it changed on disk after you chose Delete. One file made from it was deleted.",
-            "a kept recording comes first, and the words do not say it was deleted"
+            "Deleted 2026-11-01 21-00.transcript.md. Splat kept 2026-11-01 21-00.wav: it changed on disk after you chose Delete.",
+            "the words name what went, and do not say the kept recording went"
         );
         assert!(list[0].path.exists());
         assert!(!folder.join("2026-11-01 21-00.transcript.md").exists());
         assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
         assert_eq!(
-            delete_recording(&RecordingShown::of(&list[0].path))
-                .unwrap()
-                .words(),
-            "Recording deleted."
+            delete_recording(&RecordingShown::of(&list[0].path)).words(),
+            "Deleted 2026-11-01 21-00.wav."
         );
         assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
         assert_eq!(list_recordings(dir.path(), session).len(), 1);
         assert!(list_recordings(dir.path(), Uuid::from_u128(4)).is_empty());
+
+        // With a Trash on the disk, the recording and the files made from it go there, and the
+        // result says so. (Above, the test gave no Trash: the delete was for good.)
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        file_batch::trash::set_test_trash(file_batch::trash::TestTrash {
+            data: Some(data.clone()),
+            top: None,
+        });
+        let last = &list_recordings(dir.path(), session)[0];
+        fs::write(last.path.with_extension("transcript.md"), "x").unwrap();
+        let shown = RecordingShown::of(&last.path);
+        assert!(shown.bin.is_trash());
+        // An audio-only recording that was renamed after the ask: nothing moved, and it is named.
+        let other = folder.join("2026-11-02 19-00.wav");
+        fs::write(&other, &wav).unwrap();
+        let renamed = RecordingShown::of(&other);
+        fs::rename(&other, folder.join("Renamed.wav")).unwrap();
+        let nothing = delete_recording(&renamed);
+        assert_eq!(
+            nothing.words(),
+            "Nothing was deleted. 2026-11-02 19-00.wav is no longer there."
+        );
+        assert_eq!(nothing.tone(), crate::design::Tone::Warning);
+        fs::remove_file(folder.join("Renamed.wav")).unwrap();
+        let deleted = delete_recording(&shown);
+        assert_eq!(
+            deleted.words(),
+            "Moved 2026-11-01 19-00.wav and 2026-11-01 19-00.transcript.md to the Trash."
+        );
+        assert_eq!(deleted.tone(), crate::design::Tone::Success);
+        assert!(list_recordings(dir.path(), session).is_empty());
+        let mut trashed: Vec<_> = fs::read_dir(data.join("Trash/files"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        trashed.sort();
+        assert_eq!(
+            trashed,
+            ["2026-11-01 19-00.transcript.md", "2026-11-01 19-00.wav"]
+        );
+        assert_eq!(
+            fs::read(data.join("Trash/files/2026-11-01 19-00.wav")).unwrap(),
+            wav
+        );
+        file_batch::trash::set_test_trash(file_batch::trash::TestTrash::default());
     }
 }
