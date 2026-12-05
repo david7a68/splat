@@ -2866,7 +2866,7 @@ mod tests {
         let row = "| Place | Cost |\n|---|---|\n| [[Fireball|Bridge]] | 2 gp |\n";
         let row_escaped = row.replacen("Fireball|", "Fireball\\|", 1);
         for source in [row, row_escaped.as_str(), example, escaped.as_str()] {
-            let written = crate::world::with_links(source, &std::collections::HashMap::new());
+            let written = crate::world::with_links(source, &crate::world::Images::default());
             let (view, editor) = (indexed(&written), indexed(source));
             assert_eq!(
                 shape(&view),
