@@ -94,8 +94,10 @@ const REQUEST: Slot<TableRoll> = Slot::new("roll_table_request");
 /// that reader only.
 /// The table that asked for the roll, its key, and its rows' results with their rows as written
 /// (`Rolls::rows`), which find the row the result matched.
-const REQUESTER: Slot<(TableKey, String, Vec<(i64, i64, usize)>)> =
-    Slot::new("roll_table_requester");
+const REQUESTER: Slot<Requester> = Slot::new("roll_table_requester");
+
+/// The table that asked for a roll, its key, and each row's results with its row as written.
+type Requester = (TableKey, String, Vec<(i64, i64, usize)>);
 
 pub fn take_roll(ctx: &StateContext) -> Option<TableRoll> {
     ctx.take(REQUEST)
