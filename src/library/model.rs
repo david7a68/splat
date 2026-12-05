@@ -262,11 +262,12 @@ const MAKE_NEEDS_COPY: &str =
 /// Why `Make NPC note` waits with no campaign open.
 const MAKE_NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
 
-/// Why Open in World or Open in Encounters waits: another file has the entry's id.
 /// Why `Compare in Lookup` waits: Lookup shows only what the active campaign can use.
 pub const COMPARE_NEEDS_USE: &str =
     "Lookup shows only what this campaign can use. Choose this entry for the campaign first.";
 
+/// Why Open in World, Open in Encounters or Compare in Lookup waits: another file has the
+/// entry's id.
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
 
@@ -1679,18 +1680,17 @@ impl Library {
         let copy_waits = Places::of(campaigns).copy();
         let mut actions: Vec<(&'static str, ReaderAct, Option<String>)> = Vec::new();
         let mut reasons = Vec::new();
+        // Another page finds an entry by its id: World, Encounters and Lookup. A second file with
+        // the same id (a sync conflict) makes each action that sends it there wait until the two
+        // are separate entries, so no page opens the other file.
+        let one_file = (!self.loaded.as_ref().unwrap().duplicates(i).is_empty())
+            .then_some(OPEN_NEEDS_ONE_FILE);
         // A World note or an encounter of the open campaign has its own page, made for it: the
-        // first action opens it there. That page finds it by its id, so a second file with the
-        // same id (a sync conflict) makes it wait until the two are separate entries.
+        // first action opens it there.
         if let (Owner::Campaign(owner), Some(entry)) = (&note.owner, &note.entry)
             && campaigns.active_id() == Some(owner.id)
         {
-            let open_reason = if self.loaded.as_ref().unwrap().duplicates(i).is_empty() {
-                draft_reason.map(str::to_owned)
-            } else {
-                reasons.push(OPEN_NEEDS_ONE_FILE.to_owned());
-                Some(OPEN_NEEDS_ONE_FILE.to_owned())
-            };
+            let open_reason = one_file.or(draft_reason).map(str::to_owned);
             match entry.kind.as_str() {
                 "world" => actions.push(("Open in World", ReaderAct::OpenWorld, open_reason)),
                 "encounter" => {
@@ -1730,11 +1730,18 @@ impl Library {
             if !usable {
                 reasons.push(COMPARE_NEEDS_USE.to_owned());
             }
+            let reason = one_file.or((!usable).then_some(COMPARE_NEEDS_USE));
             actions.push((
                 "Compare in Lookup",
                 ReaderAct::Compare,
-                (!usable).then(|| COMPARE_NEEDS_USE.to_owned()),
+                reason.map(str::to_owned),
             ));
+        }
+        // The reason shows once, first, when an action waits for it.
+        if let Some(reason) = one_file
+            && actions.iter().any(|(_, _, why)| why.as_deref() == Some(reason))
+        {
+            reasons.insert(0, reason.to_owned());
         }
         // Delete entry, last: an entry the campaign owns. Its result has Undo.
         if matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some() && editable {

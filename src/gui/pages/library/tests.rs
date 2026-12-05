@@ -697,6 +697,28 @@ fn library_scope() {
             && in_lookup(&mut shell).is_none(),
         "a creature Lookup cannot show waits, and says why"
     );
+    // A second file with the creature's id and another name (a sync conflict): Lookup finds a
+    // creature by its id, so Compare waits, and says why, until the two are separate entries.
+    let wolf = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");
+    let wolf_copy = wolf.with_file_name("Cinder Wolf (conflict).md");
+    let copy = crate::content_workspace::patch_fields(
+        &std::fs::read_to_string(&wolf).unwrap(),
+        &[("splat_name", Some("Alpha Wolf".into()))],
+    )
+    .unwrap();
+    std::fs::write(&wolf_copy, copy).unwrap();
+    reload(&mut shell);
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
+    shell.click("Compare in Lookup");
+    shell.wait_for_index();
+    assert!(
+        says(&mut shell, crate::library::model::OPEN_NEEDS_ONE_FILE)
+            && in_lookup(&mut shell).is_none(),
+        "Compare waits for one file with the id"
+    );
+    std::fs::remove_file(&wolf_copy).unwrap();
+    reload(&mut shell);
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
     shell.click("Compare in Lookup");
