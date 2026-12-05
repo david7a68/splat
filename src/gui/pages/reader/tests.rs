@@ -1279,6 +1279,24 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             "{name}: Shift+wheel moves the table sideways"
         );
         assert_eq!(column.offset().y, down, "{name}: and the note stays");
+        // At the table's end a Shift step stops there: it does not move down the note.
+        shell.scroll(
+            after.center(),
+            gpui::ScrollDelta::Lines(gpui::point(-1000.0, 0.0)),
+            gpui::Modifiers::shift(),
+        );
+        shell.settle();
+        shell.scroll(
+            after.center(),
+            gpui::ScrollDelta::Lines(gpui::point(-1.0, 0.0)),
+            gpui::Modifiers::shift(),
+        );
+        shell.settle();
+        assert_eq!(
+            column.offset().y,
+            down,
+            "{name}: the note stays at the table's end"
+        );
     }
 }
 
