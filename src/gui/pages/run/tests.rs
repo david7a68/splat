@@ -146,6 +146,43 @@ fn encounter_run_live() {
     shell.capture("encounter-run__05b-amount-refused__1200x800");
     shell.press("backspace backspace");
     assert!(!refused(&mut shell), "the reason ends with its words");
+    // The ½ mark acts on the mark only: the targets stay, and only its row's half changes.
+    let other = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state
+            .order
+            .iter()
+            .map(|i| run.state.participants[*i].name.clone())
+            .find(|name| name != "Ember Cultist")
+            .unwrap()
+    });
+    let at = shell.bounds(&other).unwrap().center();
+    shell.click_at_with(
+        at,
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    let targets = |shell: &mut Shell| {
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            (run.also.clone(), run.halved.clone(), run.selected)
+        })
+    };
+    let (also, halved, selected) = targets(&mut shell);
+    assert_eq!(also.len(), 1, "Ctrl+click adds {other} as a target");
+    assert!(halved.is_empty());
+    shell.click("Half damage for Ember Cultist");
+    assert_eq!(
+        targets(&mut shell),
+        (also.clone(), [selected].into(), selected),
+        "the mark halves its row and keeps the targets"
+    );
+    shell.click("Half damage for Ember Cultist");
+    assert_eq!(targets(&mut shell), (also, Default::default(), selected));
+    shell.press("escape");
+    shell.click("Ember Cultist");
 
     // Conditions: the dock opens the tab; a toggle adds one; U takes it back.
     shell.click("id:run-dock-conditions");

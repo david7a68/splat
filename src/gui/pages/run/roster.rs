@@ -11,7 +11,6 @@ use crate::encounter_run::rolling::RowChoice;
 use crate::encounter_run::view::{self, RowColumns};
 use crate::encounter_run::{Command, Condition, Participant, Phase, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::rolls::Mode;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, SharedString, Styled, Window, div, prelude::*, px,
@@ -1568,7 +1567,8 @@ pub(super) fn row(
     if selected && !run.also.is_empty() {
         let half = run.halved.contains(&index);
         let key = p.key.clone();
-        row = row.child(
+        let mark_name = format!("Half damage for {}", p.name);
+        row = row.child(kit::target(
             div()
                 .id(ElementId::Name(format!("run-row-{}-half", p.key).into()))
                 .absolute()
@@ -1586,18 +1586,20 @@ pub(super) fn row(
                 } else {
                     kit::icon(icons::OK, Type::Heading, c.accent)
                 })
-                .on_click(on_run(cx, move |run| {
-                    let Some(index) = run.state.participants.iter().position(|p| p.key == key)
-                    else {
-                        return;
-                    };
-                    if !run.halved.remove(&index) {
-                        run.halved.insert(index);
-                    }
-                    run.focus_amount = true;
-                }))
+                // The mark acts on the mark only: the row under it must not also take the
+                // click, which would select the row and clear every target and half.
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.toggle_half(&key);
+                        }
+                        cx.notify();
+                    }),
+                )
                 .with_tooltip_words("This target saved, so it takes half, rounded down."),
-        );
+            mark_name,
+        ));
     }
     // A name cut short is whole in hover; the effects' whole words and the save's DC too.
     let effects: Vec<String> = p
@@ -1615,7 +1617,15 @@ pub(super) fn row(
     } else {
         format!("{}\n{}", p.side, effects.join(" · "))
     };
-    let row = row.with_tooltip_words(format!("{}\n{side}", p.name));
+    let row = if live {
+        row.with_tooltip_words(format!(
+            "{}\n{side}\n{}",
+            p.name,
+            run.row_click_words(index)
+        ))
+    } else {
+        row.with_tooltip_words(format!("{}\n{side}", p.name))
+    };
     let name_words = row_name(p, turn, sync);
     if live {
         let key = p.key.clone();
@@ -1633,21 +1643,16 @@ pub(super) fn row(
                     run.live_initiative = None;
                 }
                 let modifiers = event.modifiers();
-                let ctrl = modifiers.secondary(cx);
-                let mode = if ctrl {
-                    Some(Mode::Disadvantage)
-                } else if modifiers.shift {
-                    Some(Mode::Advantage)
-                } else {
-                    None
-                };
-                if !run.target(index, mode) {
-                    if ctrl {
-                        run.toggle_target(index);
+                run.row_click(
+                    index,
+                    if modifiers.secondary(cx) {
+                        view::RowClick::Ctrl
+                    } else if modifiers.shift {
+                        view::RowClick::Shift
                     } else {
-                        run.select(index);
-                    }
-                }
+                        view::RowClick::Plain
+                    },
+                );
                 cx.notify();
             },
         ));

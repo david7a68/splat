@@ -363,6 +363,14 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
     }
 }
 
+/// The key held on a click of a live row (`Run::row_click`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowClick {
+    Plain,
+    Shift,
+    Ctrl,
+}
+
 /// The run's keyboard commands.
 pub const KEYS: [(&str, &str); 13] = [
     ("N", "Next turn"),
@@ -446,6 +454,47 @@ impl Run {
             self.halved.clear();
         }
         self.amount.clear();
+        self.focus_amount = true;
+    }
+
+    /// A click on a live row, by the key held. With an action armed every click rolls against
+    /// the row (Shift with advantage, Ctrl with disadvantage) and adds no target; with none,
+    /// Ctrl+click adds or takes back a target and another click selects. One meaning per
+    /// state, so a Ctrl+click never does both.
+    pub fn row_click(&mut self, index: usize, click: RowClick) {
+        let mode = match click {
+            RowClick::Plain => None,
+            RowClick::Shift => Some(crate::rolls::Mode::Advantage),
+            RowClick::Ctrl => Some(crate::rolls::Mode::Disadvantage),
+        };
+        if self.target(index, mode) {
+            return;
+        }
+        match click {
+            RowClick::Ctrl => self.toggle_target(index),
+            RowClick::Plain | RowClick::Shift => self.select(index),
+        }
+    }
+
+    /// What a click on this live row does now, for its hover (`row_click`).
+    pub fn row_click_words(&self, index: usize) -> &'static str {
+        match &self.armed {
+            Some(armed) if armed.actor == index => "This row is acting. Click another row.",
+            Some(_) => {
+                "Click to roll against it. Shift+click: advantage. Ctrl+click: disadvantage."
+            }
+            None => "Ctrl+click adds it to the targets, or takes it back.",
+        }
+    }
+
+    /// Give a target half or full damage again (its ½ mark, or H on its row).
+    pub fn toggle_half(&mut self, key: &str) {
+        let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
+            return;
+        };
+        if !self.halved.remove(&index) {
+            self.halved.insert(index);
+        }
         self.focus_amount = true;
     }
 

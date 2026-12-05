@@ -2170,7 +2170,26 @@ mod tests {
             run.armed.is_some(),
             "the action stays armed for the next attack"
         );
+        // One meaning per state: armed, a Ctrl+click rolls with disadvantage and adds no
+        // target; with nothing armed, it adds a target and rolls nothing.
+        let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
+        let disadvantage = |run: &Run| {
+            run.state
+                .log
+                .iter()
+                .filter(|line| line.contains("2d20kl1"))
+                .count()
+        };
+        run.state.random = Random::controlled([2, 9, 3, 4, 5, 6]);
+        run.row_click(other, super::super::view::RowClick::Ctrl);
+        assert_eq!(disadvantage(&run), 1);
+        assert!(run.also.is_empty(), "an armed Ctrl+click adds no target");
         run.disarm();
+        run.select(target);
+        run.row_click(other, super::super::view::RowClick::Ctrl);
+        assert_eq!(disadvantage(&run), 1, "an unarmed Ctrl+click rolls nothing");
+        assert!(run.also.contains(&other));
+        run.select(target);
         assert_eq!(run.panel_row(), target);
         run.apply(Command::Next).unwrap();
         assert!(run.badges.is_empty() && run.armed.is_none());
