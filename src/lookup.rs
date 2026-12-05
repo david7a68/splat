@@ -282,9 +282,16 @@ fn text_read() {
     TEXTS_READ.with(|count| count.set(count.get() + 1));
 }
 
+/// Counts each target that the mention scan visits for a text (`find_mentions`).
+fn target_visited() {
+    #[cfg(test)]
+    TARGETS_VISITED.with(|count| count.set(count.get() + 1));
+}
+
 #[cfg(test)]
 thread_local! {
     static TEXTS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TARGETS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A hash of a file's whole text, for comparing a file with the one the index read.
@@ -1158,26 +1165,50 @@ impl ContentIndex {
                 add(&mut by_name[at], target);
             }
         }
+        // Equal target lists are one group, so a name and a key of the same notes (`Inn` and
+        // `[[Inn]]`) are one walk.
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut group_of: HashMap<Vec<usize>, usize> = HashMap::new();
+        let mut group = |targets: Vec<usize>| {
+            let next = groups.len();
+            *group_of.entry(targets).or_insert_with_key(|targets| {
+                groups.push(targets.clone());
+                next
+            })
+        };
+        let key_group: HashMap<String, usize> = by_key
+            .into_iter()
+            .map(|(key, targets)| (key, group(targets)))
+            .collect();
+        let name_group: Vec<usize> = by_name.into_iter().map(&mut group).collect();
         #[allow(
             clippy::expect_used,
             reason = "a matcher fails only past its size limits, far above the names of a campaign"
         )]
         let matcher = AhoCorasick::new(&names).expect("the names make one matcher");
+        // The text each group was last walked for, so a name or link said many times in one
+        // text walks its targets once.
+        let mut walked = vec![usize::MAX; groups.len()];
+        let mut texts = 0;
         // Every target that `text` names in whole words, or that one of `links` stands for.
-        let each_target = |text: &str, links: &[String], found: &mut dyn FnMut(usize)| {
+        let mut each_target = |text: &str, links: &[String], found: &mut dyn FnMut(usize)| {
             text_read();
+            texts += 1;
+            let mut walk = |group: usize| {
+                if walked[group] != texts {
+                    walked[group] = texts;
+                    for &target in &groups[group] {
+                        target_visited();
+                        found(target);
+                    }
+                }
+            };
             for link in links {
-                by_key
-                    .get(link)
-                    .into_iter()
-                    .flatten()
-                    .for_each(|&t| found(t));
+                key_group.get(link).into_iter().for_each(|&g| walk(g));
             }
             for hit in matcher.find_overlapping_iter(text) {
                 if matching::whole_words_at(text, hit.range()) {
-                    by_name[hit.pattern().as_usize()]
-                        .iter()
-                        .for_each(|&t| found(t));
+                    walk(name_group[hit.pattern().as_usize()]);
                 }
             }
         };
@@ -5083,6 +5114,30 @@ mod tests {
         assert!(
             gate.iter().any(|m| m.line.is_none()) && gate.iter().any(|m| m.line.is_some()),
             "the campaign has mentions in lines and in code"
+        );
+
+        // A name and a link said many times in one text walk their notes once: 100 notes
+        // called Inn, and a session paragraph that says `Inn [[Inn]]` 100 times.
+        let mut items: Vec<Item> = (0..100)
+            .map(|at| world_item(&format!("Inn {at}/Inn.md"), "Inn", &[], "A room.\n"))
+            .collect();
+        let mut session = note_item("Session 1", &"Inn [[Inn]] ".repeat(100));
+        session.source = Source::Note(Role::Session);
+        session.lines = world::lines::lines(&session.entry.body, "Session 1", &HashMap::new());
+        items.push(session);
+        let index = index_of(items);
+        TARGETS_VISITED.with(|visited| visited.set(0));
+        let found = index.find_mentions();
+        let visited = TARGETS_VISITED.with(std::cell::Cell::get);
+        assert_eq!(
+            found,
+            mentions_by_pairs(&index),
+            "the mentions of the plain rule"
+        );
+        assert_eq!(found.len(), 100, "the paragraph mentions each Inn");
+        assert!(
+            visited <= 200,
+            "a repeated name walks its notes once a text: {visited} visits for one body and one line"
         );
 
         // The product bound: 20,000 World notes, each naming two others and linking one.
