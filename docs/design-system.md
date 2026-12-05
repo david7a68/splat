@@ -1659,7 +1659,8 @@ change; results explaining which entry an encounter will use are Small muted tex
 Campaign's header counts chosen entries only. Flags appear once in the content issue count. The count is a status:
 the warning icon and colour before its words (`⚠ 1 content issue to repair`), and it keeps its collapse. Encounters'
 count uses the same helper, words and size. Each flag's
-repair choice and file line start at its words. Packages keeps its save row directly below the tabs, before notices.
+repair choice and file line start at its words. Packages keeps its save row directly below the tabs, before notices. Its clean state says `Selections saved`, not
+`No changes`, because the review below it can hold changes of its own (`Apply 1 change`).
 The Packages page scrolls as one page and keeps the scroll bar's lane whether or not the bar shows. The package list
 and the chosen package beside it are one task (`PaneColumns::shared_task`): the two columns are as tall as the taller
 list, up to the room left, each list scrolls on its own when it is taller, and they keep room for a few rows, so tall
@@ -4465,13 +4466,18 @@ creation form: Add campaign on the Folder line after Browse…, quiet Cancel and
 layout with no account, `To import from D&D Beyond, connect your account first.` follows the open add form; it depends on
 the form, the session and the layout, never on what is in view, so it never moves the form. The edit form is a save
 row, with Cancel or Discard at the left and the commit at the right. An unchanged form blocks Save details with No changes to save.
+One key rule for both forms, in Settings and on Link and folder: Enter in either add field presses Add campaign (an
+inline creation form); Ctrl+S presses Save details (a save row), which shows the key.
 Details hides Edit details, uses a plain Details heading, and puts state and Discard at the left, Save details
 at the right. Discard restores saved details with Undo discard; clean forms use Cancel. In the wide tab (1000 px
 and wider), each column is its own pane with its own footer, `S` below its content, so a result stands under the
 column that owns it. The campaigns' footer holds the discard result with its live Undo first (while the form is
 open), then a registered copy with `Undo register campaign` (disabled with the reason while a run, a recording or an
 unsaved draft blocks a campaign change, as the list is), then the error (Save's error with its own recovery, the
-D&D Beyond list's error), then the add result with `Build an encounter`. The campaign link's result is not
+D&D Beyond list's error), then the add result with `Build an encounter`. `Remove from Splat` leaves
+`Removed <name> from Splat. Its folder stays.` with `Undo remove <name>` (locked as Undo register campaign is); the
+removal of the open campaign opens the first campaign left, and its Undo opens the removed one again while that
+campaign is still open. The campaign link's result is not
 here: it belongs to Link and folder. The account's footer holds the account's errors that are not a failed Connect. One column's result never moves the
 other column. The stacked narrow tab keeps one footer for all of them, in that order, then the account's errors:
 two footers in one scroll would leave one in the middle of the page. So no message moves the form, Connect or

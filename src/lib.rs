@@ -379,6 +379,8 @@ impl Splat {
             party_bar: self.sessions.party_bar,
             session_list_hidden: self.sessions.list_hidden,
             dm_screen: self.screen_kept.clone(),
+            // Each window's place is its root's (`SplatRoot::follow_window`).
+            windows: Default::default(),
             // With a run open, the page it began on: Close run goes back there after a restart.
             page: Some(
                 if self.page == Page::Run {
