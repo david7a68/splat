@@ -427,10 +427,11 @@ fn notes_view(
             root.app.sessions.gv_open_form();
             cx.notify();
         }));
-        return kit::empty_state(
+        return super::page_empty(
+            crate::Page::Sessions,
             icons::SESSIONS,
             "No session notes yet",
-            "Start a session from a template. It holds tonight’s plan and your notes.",
+            Some("Start the first one from a template."),
             Some(button),
         )
         .into_any_element();
