@@ -89,8 +89,8 @@ impl PartyHeader {
             .as_ref()
             .map(|name| format!(" · Sheets save on {name}"))
             .unwrap_or_default();
-        // A linked party once read may be empty (no member yet): Refresh reads it again.
-        let refresh = linked && (!reader.members.is_empty() || reader.loaded);
+        // A linked party with no member yet: connected, or once read, Refresh reads it (again).
+        let refresh = linked && (!reader.members.is_empty() || reader.loaded || connected);
         Self {
             context: format!("{icon} {word}{fetched}{writer}"),
             icon,

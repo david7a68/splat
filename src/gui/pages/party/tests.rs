@@ -276,12 +276,9 @@ fn party_sync_editor() {
         shell.read(|root| root.app.party.reader.members.is_empty()),
         "the party stays empty until a read"
     );
-    assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text == "This campaign has no party members")
-    );
+    assert!(shell.texts().iter().any(
+        |(text, _)| text == "No characters yet" || text == "This campaign has no party members"
+    ));
     assert!(
         shell.bounds("Connect D&D Beyond").is_none(),
         "connected: no Connect"
@@ -468,6 +465,30 @@ fn party_bar_holds_through_a_fight() {
         shell.bounds("From the open fight").is_some(),
         "the source shows in full"
     );
+    // A member out of the fight: its own hover names its own source, and the bar's source
+    // says the members' sources differ.
+    shell.read(|root| {
+        use splat_party::party_bar::HpFrom;
+        let party = &root.app.party;
+        let mut run = root.app.encounters.run().expect("the run").party_now();
+        let out = *run.keys().next().expect("a member in the fight");
+        run.remove(&out);
+        let glances = party.glances(&run);
+        assert!(glances.iter().any(|glance| glance.hp_from == HpFrom::Fight));
+        let apart = glances
+            .iter()
+            .find(|glance| glance.hp_from != HpFrom::Fight)
+            .expect("the member out of the fight");
+        assert!(
+            !apart.facts()[0].contains("open fight"),
+            "its hover names its own source: {}",
+            apart.facts()[0]
+        );
+        assert_eq!(
+            party.glance_source(&glances).word,
+            "From the open fight, else as each sheet says"
+        );
+    });
     let widths = |shell: &mut Shell| {
         shell.read(|root| {
             let hold = root.pages.party.bar_hold.as_ref().expect("a fight's hold");

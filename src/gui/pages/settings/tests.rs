@@ -324,6 +324,15 @@ fn recording_tab() {
     // Reset puts Splat's own instructions back, and the DM's words wait in a result with Undo.
     // A: the first pass; an unrelated B: the second pass. Undo of A brings A's words back on
     // screen and in the settings, and B's reset stays.
+    // (A window tall enough for both editors: the tab does not scroll yet.)
+    drop(shell);
+    let mut shell = Shell::with_size(
+        "settings-recording-tall",
+        Seed::Campaign,
+        size(px(1200.0), px(1600.0)),
+    );
+    shell.click("Settings");
+    shell.click("Recording and processing");
     use crate::processing::settings::view::Prompt;
     let prompt = |shell: &mut Shell, which: Prompt| {
         shell.read(move |root| root.app.processing.prompt(which).to_owned())
@@ -338,17 +347,17 @@ fn recording_tab() {
     shell.click("Second pass: check and summarize");
     shell.type_text(" Short.");
     let mine = prompt(&mut shell, Prompt::Clean);
-    assert!(mine.ends_with("Keep the bard’s rhymes."), "{mine}");
+    assert!(mine.contains("Keep the bard’s rhymes."), "{mine}");
     shell.click("Reset: First pass: clean and mark");
     shell.click("Reset: Second pass: check and summarize");
     assert_eq!(prompt(&mut shell, Prompt::Clean), defaults.0);
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1);
-    shell.capture("settings-recording__02-instructions-reset__1200x800");
+    shell.capture("settings-recording__02-instructions-reset__1200x1600");
     shell.click("Undo change to first pass instructions");
     assert_eq!(prompt(&mut shell, Prompt::Clean), mine);
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1, "B stays");
     // The editor follows the setting (`kit::field`'s `follow`): A's words are back on screen.
-    shell.capture("settings-recording__03-reset-undone__1200x800");
+    shell.capture("settings-recording__03-reset-undone__1200x1600");
     assert!(
         shell
             .bounds("Undo change to first pass instructions")

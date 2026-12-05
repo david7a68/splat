@@ -177,35 +177,31 @@ fn body(
     }
     let reader = &root.app.party.reader;
     if reader.members.is_empty() {
-        if reader.loaded {
-            // Connected, the header's Refresh party reads the party again; else connect first.
-            let connect = (!connected).then(|| {
-                Link::new("party-empty-connect", "Connect D&D Beyond")
-                    .on_click(cx.listener(|root, _, _, cx| {
-                        root.app.party_page.wants_settings = true;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            });
+        if reader.loading() && !reader.loaded {
+            return div().into_any_element();
+        }
+        // Connected, the header's Refresh party reads the party (again); no Connect is offered.
+        // Not connected, Connect is the one next step.
+        if connected {
             return kit::empty_state(
                 icons::PARTY,
-                "This campaign has no party members",
-                if connected {
-                    "Add characters to the campaign in D&D Beyond, then select Refresh party."
+                if reader.loaded {
+                    "This campaign has no party members"
                 } else {
-                    "Add characters to the campaign in D&D Beyond, then connect to read them."
+                    "No characters yet"
                 },
-                connect,
+                "Add characters to the campaign in D&D Beyond, then select Refresh party.",
+                None::<AnyElement>,
             )
             .into_any_element();
         }
-        if !reader.loading() {
+        if reader.loaded {
             return kit::empty_state(
                 icons::PARTY,
-                "No characters yet",
-                "Connect to D&D Beyond in Settings to load this party.",
+                "This campaign has no party members",
+                "Add characters to the campaign in D&D Beyond, then connect to read them.",
                 Some(
-                    button("party-none-connect", "Connect D&D Beyond")
+                    Link::new("party-empty-connect", "Connect D&D Beyond")
                         .on_click(cx.listener(|root, _, _, cx| {
                             root.app.party_page.wants_settings = true;
                             cx.notify();
@@ -215,7 +211,20 @@ fn body(
             )
             .into_any_element();
         }
-        return div().into_any_element();
+        return kit::empty_state(
+            icons::PARTY,
+            "No characters yet",
+            "Connect to D&D Beyond in Settings to load this party.",
+            Some(
+                button("party-none-connect", "Connect D&D Beyond")
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        root.app.party_page.wants_settings = true;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ),
+        )
+        .into_any_element();
     }
     let tonight = splat_party_page::tonight_words(&root.app.party).map(kit::help);
     // The list takes about half the page beside its portraits: the page's own width, which
