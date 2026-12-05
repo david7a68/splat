@@ -1,6 +1,6 @@
 //! The list column: the search
-//! field, the two check rows, the notes by group, the notes that cannot be read and the repair
-//! drafts.
+//! field, the filter, the two check rows, the notes by group, the notes that cannot be read and
+//! the repair drafts. Each group's heading folds it (`kit::FoldHeading`).
 //!
 //! The list can hold thousands of notes, so it is a virtual list (`kit::measured_column`):
 //! its rows are data (`Flat`), made again only when what they say changes (a new load of the
@@ -15,6 +15,7 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
     prelude::*, px,
 };
+use splat::content::creature_filter::Filter;
 use std::rc::Rc;
 
 /// One row of the list, as data.
@@ -23,10 +24,13 @@ enum Flat {
     Nothing,
     Check(View, &'static str, String),
     Heading {
+        key: (u8, String),
         title: String,
         count: usize,
         folder: bool,
         first: bool,
+        /// Whether the group is open; None while a search shows every group open.
+        open: Option<bool>,
     },
     Note(Rc<ListRowData>),
     BrokenHeading(usize),
@@ -59,21 +63,60 @@ impl Flat {
 #[derive(Clone, PartialEq)]
 struct ListRowData {
     id: uuid::Uuid,
+    position: usize,
     name: String,
     detail: String,
     depth: usize,
     path: String,
+    /// The fault or file that stays beside the match line (`ListRow::kept`).
+    kept: String,
+    /// The search's words, marked in the name and the match line.
+    terms: Rc<Vec<String>>,
+    /// The second line with the words around the match in the note's text, read the first time
+    /// the row is drawn (`ContentIndex::match_line`): rows are made again for new words, so it
+    /// is never stale.
+    line: std::cell::OnceCell<Option<String>>,
 }
 
-impl From<ListRow> for ListRowData {
-    fn from(row: ListRow) -> Self {
+#[cfg(test)]
+thread_local! {
+    /// Note rows made (`ListRowData::new`), for a check that a fold makes only its group's.
+    pub(super) static ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl ListRowData {
+    fn new(row: ListRow, terms: &Rc<Vec<String>>) -> Self {
+        #[cfg(test)]
+        ROWS_MADE.with(|made| made.set(made.get() + 1));
         Self {
             id: row.id,
+            position: row.position,
             name: row.name,
             detail: row.detail,
             depth: row.depth,
             path: row.path,
+            kept: row.kept,
+            terms: terms.clone(),
+            line: std::cell::OnceCell::new(),
         }
+    }
+
+    /// The row's second line: while a search has words, the words around its match in the
+    /// note's text after the fault or file the row keeps (`kept`); else its detail (a fault,
+    /// dates or status).
+    fn second_line(&self, index: Option<&ContentIndex>) -> Option<&str> {
+        let line = self.line.get_or_init(|| {
+            if self.terms.is_empty() {
+                return None;
+            }
+            let line = index.and_then(|index| index.match_line(self.position, &self.terms))?;
+            Some(match self.kept.as_str() {
+                "" => line,
+                kept => format!("{kept} · {line}"),
+            })
+        });
+        line.as_deref()
+            .or((!self.detail.is_empty()).then_some(self.detail.as_str()))
     }
 }
 
@@ -82,12 +125,15 @@ impl From<ListRow> for ListRowData {
 struct Key {
     generation: u64,
     search: String,
+    filter: Filter,
     small: Vec<Flat>,
 }
 
 /// The list's rows and its virtual state.
 pub(super) struct ListCache {
     key: Option<Key>,
+    /// The page's fold count the rows were made at (`WorldPage::fold_count`).
+    folds: u64,
     rows: Rc<Vec<Flat>>,
     state: ListState,
 }
@@ -96,6 +142,7 @@ impl Default for ListCache {
     fn default() -> Self {
         Self {
             key: None,
+            folds: 0,
             rows: Rc::new(Vec::new()),
             state: ListState::new(0, ListAlignment::Top, px(400.0)),
         }
@@ -134,35 +181,48 @@ pub(super) fn render(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    // A note opened by any way in shows its row: the filter lets it in, its group opens.
+    let reveal = root.app.world_page.take_reveal(index);
     let (before, after) = small_rows(root, index);
+    let page = &root.app.world_page;
     let key = Key {
         generation: index.generation(),
-        search: root.app.world_page.search().to_owned(),
+        search: page.search().to_owned(),
+        filter: page.filter(),
         small: before.iter().chain(&after).cloned().collect(),
     };
-    let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
-        .view(&root.app.world_page.search());
-    let cache = &mut root.pages.world.list;
-    if cache.key.as_ref() != Some(&key) {
+    let place =
+        kit::PlaceKey::new("world-list", root.app.campaigns.active_id()).view(&page.search());
+    let folds = page.fold_count();
+    let same = root.pages.world.list.key.as_ref() == Some(&key);
+    if same && root.pages.world.list.folds != folds {
+        refold(root, index);
+    } else if !same {
         // The splice below moves the list to its top: its kept place comes back.
         root.pages.lists.rebuilt(&place);
+        let cache = &mut root.pages.world.list;
+        let searching = !key.search.trim().is_empty();
+        let terms = Rc::new(crate::matching::search_terms(&key.search, true));
         let groups = root.app.world_page.list_groups(index);
         let mut rows = before;
         if groups.is_empty() && index.broken_world.is_empty() {
             rows.push(Flat::Nothing);
         }
         for (at, group) in groups.into_iter().enumerate() {
+            let open = (!searching).then(|| !root.app.world_page.folded(&group.key));
             rows.push(Flat::Heading {
+                key: group.key,
                 title: group.title,
-                count: group.rows.len(),
+                count: group.count,
                 folder: group.folder,
                 first: at == 0,
+                open,
             });
             rows.extend(
                 group
                     .rows
                     .into_iter()
-                    .map(|row| Flat::Note(Rc::new(row.into()))),
+                    .map(|row| Flat::Note(Rc::new(ListRowData::new(row, &terms)))),
             );
         }
         rows.extend(after);
@@ -170,15 +230,33 @@ pub(super) fn render(
         cache.state.splice(0..old, rows.len());
         cache.rows = Rc::new(rows);
         cache.key = Some(key);
+        cache.folds = folds;
     }
-    let rows = cache.rows.clone();
-    let state = cache.state.clone();
+    let rows = root.pages.world.list.rows.clone();
+    let state = root.pages.world.list.state.clone();
     // The list's place in the window, by the row at its top: a change to the notes keeps it.
+    // It comes first; a note opened by a way in then moves the list to its row.
     root.pages
         .lists
         .keep(&place, &state, rows.len(), |at| rows.get(at).map(Flat::key));
+    if let Some(id) = reveal
+        && let Some(at) = rows
+            .iter()
+            .position(|row| matches!(row, Flat::Note(note) if note.id == id))
+    {
+        state.scroll_to_reveal_item(at);
+    }
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
+    let filter = root.app.world_page.filter();
+    // The choices are read from the index's facts only while the menu is open.
+    let filter_bar = kit::FilterBar::new("world-filter", &filter, || index.world_choices(), cx)
+        .facts(splat::content::creature_filter::Filtered::World.facets())
+        .entries("notes")
+        .on_change(cx.listener(|root: &mut SplatRoot, filter: &Filter, _, cx| {
+            root.app.world_page.set_filter(filter.clone());
+            cx.notify();
+        }));
     div()
         .flex()
         .flex_col()
@@ -218,12 +296,77 @@ pub(super) fn render(
                     ))
                 }),
         )
+        .child(div().pb(theme::XS).child(filter_bar))
+        .when_some(
+            root.app.world_page.widened().map(str::to_owned),
+            |column, name| {
+                column.child(
+                    kit::text(
+                        theme::Type::Small,
+                        theme::colors().muted,
+                        format!("The filter now lets in \u{201c}{name}\u{201d} to show it."),
+                    )
+                    .pb(theme::XS),
+                )
+            },
+        )
         .child(div().flex_1().min_h_0().child(kit::measured_column(
             "world-list",
             &state,
             move |at, _, cx| row(&rows[at], at, &entity, cx),
         )))
         .into_any_element()
+}
+
+/// The page's folds changed and nothing else did: each group whose fold changed loses its rows
+/// or gets them, made for that group only; every other row stays as it is.
+fn refold(root: &mut SplatRoot, index: &ContentIndex) {
+    let cache = &mut root.pages.world.list;
+    let page = &mut root.app.world_page;
+    let terms = Rc::new(crate::matching::search_terms(page.search(), true));
+    let mut rows = std::mem::take(Rc::make_mut(&mut cache.rows));
+    let mut at = 0;
+    while at < rows.len() {
+        let Flat::Heading {
+            key,
+            open: Some(open),
+            ..
+        } = &rows[at]
+        else {
+            at += 1;
+            continue;
+        };
+        let now = !page.folded(key);
+        if now == *open {
+            at += 1;
+            continue;
+        }
+        let key = key.clone();
+        if let Flat::Heading { open, .. } = &mut rows[at] {
+            *open = Some(now);
+        }
+        let from = at + 1;
+        let to = from
+            + rows[from..]
+                .iter()
+                .take_while(|row| matches!(row, Flat::Note(_)))
+                .count();
+        let made: Vec<Flat> = if now {
+            page.group_rows(index, &key)
+                .into_iter()
+                .map(|row| Flat::Note(Rc::new(ListRowData::new(row, &terms))))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        cache.state.splice(from..to, made.len());
+        // The heading takes part in the state's splice: its height may change with its caret.
+        cache.state.splice(at..at + 1, 1);
+        at = from + made.len();
+        rows.splice(from..to, made);
+    }
+    cache.rows = Rc::new(rows);
+    cache.folds = page.fold_count();
 }
 
 /// A press handler on a row: it acts on the root with the open campaign and notes.
@@ -263,53 +406,20 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
                 .into_any_element()
         }
         Flat::Heading {
+            key,
             title,
             count,
             folder,
             first,
-        } => {
-            if *folder {
-                // A folder's heading: its icon, the folder's words and its count, muted `Small`.
-                let words = crate::design::FolderGroup::of_path(title).words();
-                div()
-                    .pt(if *first { theme::XS } else { theme::L })
-                    .pb(theme::XS)
-                    .flex()
-                    .flex_row()
-                    .gap(theme::XS)
-                    .items_center()
-                    .child(kit::icon(
-                        icons::phosphor::FOLDER,
-                        theme::Type::Small,
-                        c.muted,
-                    ))
-                    .child(kit::text(
-                        theme::Type::Small,
-                        c.muted,
-                        format!("{words}  {count}"),
-                    ))
-                    .into_any_element()
-            } else {
-                kit::heading(
-                    kit::Heading::Group {
-                        title,
-                        count: *count,
-                    },
-                    false,
-                )
-                .when(*first, |heading| heading.pt(theme::XS))
-                .into_any_element()
-            }
-        }
+            open,
+        } => heading((key, title, *count), (*folder, *first, *open), at, entity),
         Flat::Note(note) => {
-            let (selected, unsaved) = entity.upgrade().map_or((false, false), |root| {
-                let app = &root.read(cx).app;
-                (
-                    app.world_page.row_selected(note.id),
-                    app.world_note_unsaved(note.id),
-                )
-            });
-            note_row(note, selected, unsaved, entity).into_any_element()
+            let root = entity.upgrade();
+            let root = root.as_ref().map(|root| root.read(cx));
+            let selected = root.is_some_and(|root| root.app.world_page.row_selected(note.id));
+            let unsaved = root.is_some_and(|root| root.app.world_note_unsaved(note.id));
+            let index = root.and_then(|root| root.app.lookup.index());
+            note_row(note, selected, unsaved, index.as_deref(), entity).into_any_element()
         }
         Flat::BrokenHeading(count) => kit::heading(
             kit::Heading::Group {
@@ -345,49 +455,103 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
     }
 }
 
-/// A note's row: its name, and under it a muted detail whose warning mark has the warning's
-/// colour. A row with no detail is one `Read` row tall. Each level of depth sets it in by `S`.
+/// A group's heading: a folder's (its icon, the folder's words and its count, muted `Small`) or a
+/// type's (`Label` capitals and its count). With no search it folds the group (`FoldHeading`).
+fn heading(
+    (key, title, count): (&(u8, String), &str, usize),
+    (folder, first, open): (bool, bool, Option<bool>),
+    at: usize,
+    entity: &WeakEntity<SplatRoot>,
+) -> AnyElement {
+    let c = theme::colors();
+    let words = if folder {
+        crate::design::FolderGroup::of_path(title).words()
+    } else {
+        title.to_owned()
+    };
+    let body = if folder {
+        div()
+            .flex()
+            .flex_row()
+            .gap(theme::XS)
+            .items_center()
+            .child(kit::icon(
+                icons::phosphor::FOLDER,
+                theme::Type::Small,
+                c.muted,
+            ))
+            .child(kit::text(
+                theme::Type::Small,
+                c.muted,
+                format!("{words}  {count}"),
+            ))
+    } else {
+        kit::label(title.to_owned(), count)
+    };
+    let place = div()
+        .pt(if first { theme::XS } else { theme::L })
+        .pb(theme::XS);
+    let Some(open) = open else {
+        return place.child(body).into_any_element();
+    };
+    let key = key.clone();
+    let entity = entity.clone();
+    place
+        .child(
+            kit::FoldHeading::new(("world-fold", at), format!("{words} {count}"), open)
+                .on_toggle(move |open, _, cx| {
+                    let _ = entity.update(cx, |root, cx| {
+                        root.app.world_page.set_folded(&key, *open);
+                        cx.notify();
+                    });
+                })
+                .child(body),
+        )
+        .into_any_element()
+}
+
+/// A note's row: its name, and under it a muted second line: while a search has words, the words
+/// around the match in the note's text (`ListRowData::second_line`), else its detail, whose
+/// warning mark has the warning's colour. The search's words are marked (`kit::marked`). A row
+/// with no second line is one `Read` row tall. Each level of depth sets it in by `S`.
 fn note_row(
     note: &ListRowData,
     selected: bool,
     unsaved: bool,
+    index: Option<&ContentIndex>,
     entity: &WeakEntity<SplatRoot>,
 ) -> impl IntoElement {
     let c = theme::colors();
     let id = note.id;
-    let name = if note.detail.is_empty() {
-        format!("{} · ", note.name)
-    } else {
-        format!("{} · {}", note.name, note.detail)
-    };
-    let title = kit::text(
-        if selected && !note.detail.is_empty() {
+    let second = note.second_line(index).map(str::to_owned);
+    let name = format!("{} · {}", note.name, second.as_deref().unwrap_or_default());
+    let title = kit::marked(
+        if selected && second.is_some() {
             theme::Type::Strong
         } else {
             theme::Type::Body
         },
         c.text,
         note.name.clone(),
-    )
-    .truncate();
+        &note.terms,
+    );
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
         .selected(selected)
         .unsaved(unsaved)
         .on_click(press(entity, move |root, _, _| {
             root.app.world_page.press_note(id);
         }));
-    let row = if note.detail.is_empty() {
-        row.height(theme::Density::Read.row()).child(title)
-    } else {
-        row.height(px(40.0)).child(
+    let row = match second {
+        None => row.height(theme::Density::Read.row()).child(title),
+        Some(second) => row.height(px(40.0)).child(
             div()
                 .flex()
                 .flex_col()
                 .min_w_0()
                 .flex_1()
                 .child(title)
-                .child(marked_line(&note.detail)),
-        )
+                .child(marked_line(&second, &note.terms)),
+        ),
     };
     div()
         .id(("world-note-place", id.as_u128() as u64))
@@ -396,8 +560,9 @@ fn note_row(
         .child(row)
 }
 
-/// A detail line: a leading warning mark in the warning colour, the words muted, cut to one line.
-fn marked_line(detail: &str) -> impl IntoElement {
+/// A second line: a leading warning mark in the warning colour, the words muted with the search's
+/// words marked, cut to one line.
+fn marked_line(detail: &str, terms: &[String]) -> impl IntoElement {
     let c = theme::colors();
     let (mark, words) = match detail.strip_prefix(icons::WARN) {
         Some(rest) => (Some(icons::WARN), rest.trim_start().to_owned()),
@@ -412,7 +577,7 @@ fn marked_line(detail: &str) -> impl IntoElement {
         .when_some(mark, |line, mark| {
             line.child(kit::icon(mark, theme::Type::Small, c.result.warning))
         })
-        .child(kit::text(theme::Type::Small, c.muted, words).truncate())
+        .child(kit::marked(theme::Type::Small, c.muted, words, terms))
 }
 
 /// A note that cannot be read: its path whole (it wraps), and under it the error mark and its

@@ -70,78 +70,14 @@ pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize
     Needle::new(query).matches(text, within)
 }
 
-/// The DM's find words, made ready once for each change of them: in lower case, with their
-/// matcher (`memchr::memmem`, Two-Way). A find over many texts (each paragraph of a note) uses
-/// one, so a long pasted query is put in lower case and prepared once, not once per text.
-pub struct Needle {
-    words: String,
-    folded: String,
-    finder: memchr::memmem::Finder<'static>,
-}
-
-impl Needle {
-    pub fn new(words: &str) -> Self {
-        #[cfg(test)]
-        NEEDLES.with(|needles| needles.set(needles.get() + 1));
-        let folded: String = words.chars().flat_map(char::to_lowercase).collect();
-        let finder = memchr::memmem::Finder::new(folded.as_bytes()).into_owned();
-        Self {
-            words: words.to_owned(),
-            folded,
-            finder,
-        }
-    }
-
-    /// The matches in `text[within]`, in order and not overlapping, ignoring case (each
-    /// character compared in lower case, whole: a character whose lower case is two letters
-    /// matches only both). Empty for empty words.
-    ///
-    /// It costs O(length of `within` + length of the words): the text is put in lower case once,
-    /// with each lower-case byte's source character, and the matcher finds the words in it
-    /// (linear time for any text and words, a pasted query that nearly matches a long run too).
-    /// A find that lands inside one character's lower case is not a match, and the next search
-    /// starts one byte on.
-    pub fn matches(&self, text: &str, within: Range<usize>) -> Vec<Range<usize>> {
-        let mut found = Vec::new();
-        let (Some(hay), false) = (text.get(within.clone()), self.folded.is_empty()) else {
-            return found;
-        };
-        let (folded, source) = folded(hay);
-        let mut from = 0;
-        while let Some(at) = self.finder.find(&folded.as_bytes()[from..]) {
-            #[cfg(test)]
-            TRIED.with(|tried| tried.set(tried.get() + 1));
-            let (start, end) = (from + at, from + at + self.folded.len());
-            match (source[start], source[end]) {
-                (Some(first), Some(last)) => {
-                    found.push(within.start + first..within.start + last);
-                    from = end;
-                }
-                _ => from = start + 1,
-            }
-        }
-        found
-    }
-}
+/// The DM's find words, made ready (`matching::Needle`): the one finder of a find bar and a
+/// search's marked line.
+pub use crate::matching::Needle;
 
 /// The DM's words while the bar is open and holds some, made ready, as one version: a document
 /// keys its matches by its revision, so a frame that changes nothing neither copies nor compares
 /// the words.
 pub(super) type Query = Rc<Revised<Needle>>;
-
-/// `hay` in lower case, and for each of its bytes (and its end) the byte of `hay` whose
-/// character's lower case starts there; `None` inside one character's lower case.
-fn folded(hay: &str) -> (String, Vec<Option<usize>>) {
-    let mut folded = String::with_capacity(hay.len());
-    let mut source = Vec::with_capacity(hay.len() + 1);
-    for (at, letter) in hay.char_indices() {
-        folded.extend(letter.to_lowercase());
-        source.push(Some(at));
-        source.resize(folded.len(), None);
-    }
-    source.push(Some(hay.len()));
-    (folded, source)
-}
 
 /// The number of `held` in the documents drawn: the same match of its document, or the first
 /// of that document at or after its place (the last when none is). `None` when its document is
@@ -164,10 +100,6 @@ fn locate(held: &Held, drawing: &[Reported], starts: &HashMap<ElementId, usize>)
 
 #[cfg(test)]
 thread_local! {
-    /// The places `matches` tried a match at, for the near-miss bound.
-    pub(crate) static TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// The needles made (`Needle::new`), for the bound of one per query.
-    pub(crate) static NEEDLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The documents a find's reports and frame ends looked at, for the cost bound of a text
     /// of many documents.
     pub(crate) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -372,7 +304,7 @@ impl FindHandle {
             _ => None,
         };
         let same = match (&state.query, words) {
-            (Some(query), Some(words)) => query.words == words,
+            (Some(query), Some(words)) => query.words() == words,
             (None, None) => true,
             _ => false,
         };
@@ -916,10 +848,10 @@ mod tests {
         // here shows the matcher adds no try per place on top of it.
         let run = "a".repeat(20_000);
         let query = format!("{}b", "a".repeat(10_000));
-        TRIED.with(|tried| tried.set(0));
+        crate::matching::FIND_TRIED.with(|tried| tried.set(0));
         assert!(matches(&run, 0..run.len(), &query).is_empty());
         assert_eq!(
-            TRIED.with(std::cell::Cell::get),
+            crate::matching::FIND_TRIED.with(std::cell::Cell::get),
             0,
             "the near miss tries nothing"
         );
@@ -931,7 +863,7 @@ mod tests {
     #[test]
     fn the_words_are_made_ready_once_for_each_change() {
         let handle = FindHandle::default();
-        NEEDLES.with(|needles| needles.set(0));
+        crate::matching::FIND_NEEDLES.with(|needles| needles.set(0));
         handle.step(Move::Open(Origin::Outside(None)));
         assert!(handle.query().is_none(), "no words, no query");
         handle.step(Move::Words("Café 🐉".into()));
@@ -956,7 +888,7 @@ mod tests {
         handle.step(Move::Words("ash".into()));
         assert_ne!(handle.query().expect("the query").revision(), first);
         assert_eq!(
-            NEEDLES.with(std::cell::Cell::get),
+            crate::matching::FIND_NEEDLES.with(std::cell::Cell::get),
             2,
             "one needle per change"
         );

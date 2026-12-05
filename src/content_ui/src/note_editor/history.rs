@@ -347,9 +347,25 @@ pub enum Edit {
         after: Selection,
         joining: Joining,
     },
+    /// An act on a thing the DM saw drawn on the view's words: on other words it means nothing.
+    Exact(Exact),
+}
+
+/// An edit that holds only on the words its view drew (`Edit::Exact`). From older words (the
+/// view was behind: a sync, an own write, another view's edit came first) the draft makes no
+/// change, and the view takes the words from its base: the next frame shows the thing as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Exact {
     /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
     /// when it already is, or no box is there, nothing changes. The selection stays.
     SetTask { at: usize, done: bool },
+    /// The bytes `range` become `text`, a step of its own with the caret after it: a link the DM
+    /// picked from a list drawn for these bytes (the note editor's link picker).
+    Pick {
+        range: Range<usize>,
+        text: String,
+        before: Selection,
+    },
 }
 
 impl Edit {
@@ -357,7 +373,7 @@ impl Edit {
     pub fn typed(&self) -> Option<&str> {
         match self {
             Self::Replace { range, text, .. } if range.is_empty() && !text.is_empty() => Some(text),
-            Self::Replace { .. } | Self::SetTask { .. } => None,
+            Self::Replace { .. } | Self::Exact(_) => None,
         }
     }
 
@@ -365,7 +381,11 @@ impl Edit {
     pub fn after(&self) -> Option<Selection> {
         match self {
             Self::Replace { after, .. } => Some(*after),
-            Self::SetTask { .. } => None,
+            Self::Exact(Exact::Pick { range, text, .. }) => {
+                let end = range.start + text.len();
+                Some(Selection::of(end..end, false))
+            }
+            Self::Exact(Exact::SetTask { .. }) => None,
         }
     }
 }
@@ -380,6 +400,9 @@ pub struct Applied {
     pub revision: BodyRevision,
     pub from: BodyRevision,
     pub carried: bool,
+    /// The edit changed the words. False: nothing changed (an `Exact` edit from older words,
+    /// a box already so, a range outside the words).
+    pub made: bool,
 }
 
 /// What Undo or Redo did: the new revision, the change, and the selection it puts back (`None`:
@@ -667,18 +690,37 @@ impl Versions {
                     (range, text, before, after, joining)
                 }
             }
-            // A press acts on the box the DM saw, in the words the press was made in: across
-            // other words (its view was behind) the box is not certainly that one, so nothing
+            // A press acts on the thing the DM saw, in the words the press was made in: across
+            // other words (its view was behind) it is not certainly that one, so nothing
             // changes, and the view takes the words from its base (the next frame shows the
-            // box as it is).
-            Edit::SetTask { .. } if carried => {
+            // thing as it is).
+            Edit::Exact(_) if carried => {
                 return Applied {
                     revision: from,
                     from: base,
                     carried: true,
+                    made: false,
                 };
             }
-            Edit::SetTask { at, done } => {
+            Edit::Exact(Exact::Pick {
+                range,
+                text,
+                before,
+            }) => {
+                let fits = |at: usize| at <= words.len() && words.is_char_boundary(at);
+                if range.start > range.end || !fits(range.start) || !fits(range.end) {
+                    return Applied {
+                        revision: from,
+                        from,
+                        carried,
+                        made: false,
+                    };
+                }
+                let end = range.start + text.len();
+                let caret = Selection::of(end..end, false);
+                (range, text, before, caret, Joining::Alone)
+            }
+            Edit::Exact(Exact::SetTask { at, done }) => {
                 let state = words.get(at..at + 3);
                 let new = match (state, done) {
                     (Some("[ ]"), true) => "x",
@@ -688,6 +730,7 @@ impl Versions {
                             revision: from,
                             from,
                             carried,
+                            made: false,
                         };
                     }
                 };
@@ -696,6 +739,7 @@ impl Versions {
                         revision: from,
                         from,
                         carried,
+                        made: false,
                     };
                 }
                 let selection = Selection::default();
@@ -784,6 +828,7 @@ impl Versions {
             revision,
             from,
             carried: carried || restated,
+            made: true,
         }
     }
 
