@@ -357,6 +357,26 @@ fn no_session_played_is_the_empty_state() {
                 painted(&mut shell).contains("its note is dated today or later"),
                 "the empty state says when a session plays"
             );
+            // A file that does not parse is said here too, by file and line, and Arrange waits
+            // for it with its reason in words.
+            write_screen(
+                &mut shell,
+                "{\n  \"version\": 1,\n  \"grids\": [ { \"id\": 3 ] }\n",
+            );
+            let words = painted(&mut shell);
+            assert!(
+                words.contains("Splat cannot read line 3 of DM screen.json.")
+                    && words.contains("Fix DM screen.json to arrange tiles."),
+                "the empty state names the file's fault: {words}"
+            );
+            assert!(shell.bounds("Open the folder").is_some());
+            shell.capture(&format!("screen-empty__03-unreadable__{}", dims(window)));
+            shell.click("Arrange the DM screen");
+            assert!(
+                !shell.read(|root| root.pages.screen.mode.last().holds_grid()),
+                "Arrange waits for the file"
+            );
+            write_screen(&mut shell, TWO_GRIDS);
             // Arrange needs no session: the grid shows its stand-ins, and Done goes back.
             shell.click("Arrange the DM screen");
             assert!(
@@ -375,6 +395,24 @@ fn no_session_played_is_the_empty_state() {
             );
             shell.click("New session");
             assert_eq!(shell.read(|root| root.app.page), Page::Sessions);
+            // The form the DM began is theirs: `New session` again, after a page change,
+            // goes to it as it is.
+            shell.click("Session title");
+            shell.type_text("Harbor raid");
+            shell.click("Date");
+            shell.press("ctrl-a");
+            shell.type_text("2099-12-24");
+            shell.click("DM screen");
+            shell.click("New session");
+            assert_eq!(shell.read(|root| root.app.page), Page::Sessions);
+            let form = shell
+                .update(|root, _, _| root.app.sessions.gv_form())
+                .expect("the form stays open");
+            assert_eq!(
+                (form.title.as_str(), form.date.as_str()),
+                ("Harbor raid", "2099-12-24"),
+                "New session keeps the form's words"
+            );
         }
     }
 }
