@@ -1515,7 +1515,7 @@ impl Sessions {
             return offers;
         }
         let offers = super::has_written_text(&super::compact_plan_for_reading(
-            &self.note_body(),
+            &crate::note_editor::comments::without_comments(&self.note_body()),
             plan.fights,
             plan.groups,
             &model.scene_lines(),
@@ -1557,8 +1557,10 @@ impl Sessions {
         {
             self.carries.read_counts.work += 1;
         }
+        // Read shows no comment: they go first, once, so no step after (an embed, the plan's
+        // summary, a chunk) can split one or see a line inside one.
+        let body = crate::note_editor::comments::without_comments(&self.note_body()).into_owned();
         // A mark the note's words do not hold stands for what Read draws on its own.
-        let body = self.note_body();
         let mark = Mark::absent_from(&body);
         let found = crate::sessions::headings(&body);
         let embeds = match mark {
@@ -1841,7 +1843,7 @@ mod tests {
         let mut text = fs::read_to_string(&tonight.path).unwrap();
         text.push_str(&format!(
             "\n![[Gate]]\n\n![[Gate#Guards]]\n\n![[Gate#Nobody]]\n\n![[Twin]]\n\n\
-             ![[Nowhere]]\n\n![[{}]]\n",
+             ![[Nowhere]]\n\n![[{}]]\n\n%%\n![[Secret]]\n%%\n\nAfter the comment.\n",
             tonight.link()
         ));
         fs::write(&tonight.path, text).unwrap();
@@ -1952,6 +1954,11 @@ mod tests {
             assert!(shown.contains(named), "{named}: {shown}");
         }
         assert!(!shown.contains("A twin."), "no silent pick: {shown}");
+        // An embed between comment lines is hidden with them, and the closing mark ends the
+        // comment: the words after it show, and no mark does.
+        assert!(!shown.contains("Secret"), "{shown}");
+        assert!(shown.contains("After the comment."), "{shown}");
+        assert!(!shown.contains("%%"), "{shown}");
         // The last note is renamed outside Splat: its embed now names nothing, and says so.
         fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
         page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
@@ -2043,7 +2050,8 @@ mod tests {
         // and the checked line in it stay, and a fence in tonight's note with the same closing
         // delimiter hides none of it. A task line in a code block in the plan is no plan line,
         // and a line in tonight's code block is not a line tonight's note already has.
-        // Carry over changes only tonight's note, and only by the carried part.
+        // Carry over changes only tonight's note, and only by the carried part. A task between
+        // comment lines is hidden in Read, so it is not carried either.
         let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
         let lake = note(
             dir.path(),
@@ -2051,7 +2059,8 @@ mod tests {
             "Lake",
             &format!("{template}- [x] Ferry found\n\n{example}\n").replace(
                 "## Plan for tonight\n",
-                "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n",
+                "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n\
+                 %%\n- [ ] Bribe the guard\n%%\n",
             ),
         );
         let lake_bytes = fs::read(&lake.path).unwrap();

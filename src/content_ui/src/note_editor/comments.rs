@@ -40,6 +40,24 @@ pub fn comments(words: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// `words` without their comments (`comments`): the words a reader of the note sees. A step
+/// that splits, copies or draws a note's words for reading takes them from here, once, before
+/// it splits them, so no part of it can cut a comment in two or see a line inside one.
+pub fn without_comments(words: &str) -> std::borrow::Cow<'_, str> {
+    let found = comments(words);
+    if found.is_empty() {
+        return std::borrow::Cow::Borrowed(words);
+    }
+    let mut out = String::with_capacity(words.len());
+    let mut at = 0;
+    for comment in found {
+        out.push_str(&words[at..comment.start]);
+        at = comment.end;
+    }
+    out.push_str(&words[at..]);
+    std::borrow::Cow::Owned(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +78,9 @@ mod tests {
             ]
         );
         assert!(comments("No marks here.").is_empty());
+        assert_eq!(
+            without_comments(words),
+            "Seen  seen.\n\n\n\n`%% code %%`\n\n```\n%%\n```\n\nTail "
+        );
     }
 }

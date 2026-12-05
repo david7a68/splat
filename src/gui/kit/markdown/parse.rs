@@ -838,7 +838,10 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
 /// A callout's title line (`note_editor::callout`), drawn in place of its first line's words:
 /// the title in the strong prose face, after the kind in muted words when the title is its own
 /// (`Warning · Bridge out`), and a folded one's caret before them. The kind maps to the marker's
-/// bytes and the title to its own.
+/// bytes and the title to its own. A comment in the line (`comments`, the note's one answer) is
+/// left out as the Reader leaves it out everywhere: Read draws none of its words, and Write draws
+/// its mark in its place; a line whose marker is in a comment draws nothing.
+#[allow(clippy::too_many_arguments)]
 fn callout_title(
     words: &mut Words,
     found: &callout::Callout,
@@ -847,97 +850,101 @@ fn callout_title(
     (prose, line): (Type, Pixels),
     blocks: &Blocks,
     folded: bool,
+    comments: &[Range<usize>],
 ) {
     let c = colors();
     let quote = &parsed[start..];
     let at = |range: &Range<usize>| start + range.start..start + range.end;
     let marker = at(&found.marker);
+    if !outside(marker.clone(), comments).eq([marker.clone()]) {
+        return;
+    }
     let muted = Look::plain(prose, c.muted);
+    let mut draw = |text: &str, look: Look, range: Range<usize>| {
+        words.append_event(text, look, line, parsed, range, blocks.offsets.as_ref());
+    };
     if folded {
-        words.append_event(
-            icons::NEXT,
-            Look {
-                icon: true,
-                ..muted
-            },
-            line,
-            parsed,
-            marker.start..marker.start,
-            blocks.offsets.as_ref(),
-        );
-        words.append_event(
-            " ",
-            muted,
-            line,
-            parsed,
-            marker.start..marker.start,
-            blocks.offsets.as_ref(),
-        );
+        let icon = Look {
+            icon: true,
+            ..muted
+        };
+        draw(icons::NEXT, icon, marker.start..marker.start);
+        draw(" ", muted, marker.start..marker.start);
     }
     let strong = Look {
         strong: true,
         ..Look::plain(Type::ProseStrong, c.text)
     };
+    // The title's words outside the comments, each piece at its own bytes.
+    let title = found.title.as_ref().map(|title| {
+        let title = at(title);
+        outside(title.clone(), comments).collect::<Vec<_>>()
+    });
+    let title_words = title.as_ref().map(|pieces| {
+        pieces
+            .iter()
+            .map(|piece| &parsed[piece.clone()])
+            .collect::<String>()
+    });
     if blocks.written {
         // Write draws the line as written, its marker faint as markup is: each drawn letter is
-        // its own source byte, as the Markdown keys' guard reads the words.
+        // its own source byte, as the Markdown keys' guard reads the words; a comment draws its
+        // mark at its start, as the Reader's comments do (`Uncommented`).
         let end = found
             .title
             .as_ref()
             .map_or(marker.end, |title| at(title).start);
-        words.append_event(
-            &parsed[marker.start..end],
-            muted,
-            line,
-            parsed,
-            marker.start..end,
-            blocks.offsets.as_ref(),
-        );
+        draw(&parsed[marker.start..end], muted, marker.start..end);
         if let Some(title) = &found.title {
             let title = at(title);
-            words.append_event(
-                &parsed[title.clone()],
-                strong,
-                line,
-                parsed,
-                title,
-                blocks.offsets.as_ref(),
-            );
+            let mark = Look::plain(Type::Small, c.muted);
+            let mut from = title.start;
+            for piece in outside(title.clone(), comments) {
+                if piece.start > from {
+                    draw(COMMENT_MARK, mark, from..from);
+                }
+                draw(&parsed[piece.clone()], strong, piece.clone());
+                from = piece.end;
+            }
+            if from < title.end {
+                draw(COMMENT_MARK, mark, from..from);
+            }
         }
         return;
     }
-    match &found.title {
-        Some(title) => {
+    match (title, title_words) {
+        (Some(pieces), Some(title_words)) if !title_words.trim().is_empty() => {
             let kind = found.kind_words(quote);
-            if !kind.eq_ignore_ascii_case(&quote[title.clone()]) {
-                words.append_event(
-                    &format!("{kind} \u{b7} "),
-                    muted,
-                    line,
-                    parsed,
-                    marker,
-                    blocks.offsets.as_ref(),
-                );
+            if !kind.eq_ignore_ascii_case(title_words.trim()) {
+                draw(&format!("{kind} \u{b7} "), muted, marker);
             }
-            let title = at(title);
-            words.append_event(
-                &parsed[title.clone()],
-                strong,
-                line,
-                parsed,
-                title,
-                blocks.offsets.as_ref(),
-            );
+            for piece in pieces {
+                draw(&parsed[piece.clone()], strong, piece);
+            }
         }
-        None => words.append_event(
-            &found.kind_words(quote),
-            strong,
-            line,
-            parsed,
-            marker,
-            blocks.offsets.as_ref(),
-        ),
+        _ => draw(&found.kind_words(quote), strong, marker),
     }
+}
+
+/// The parts of `range` outside the comments (in order and apart, as `comments` gives them),
+/// in order: one search for the first comment that can touch it, then only the ones that do.
+fn outside(range: Range<usize>, comments: &[Range<usize>]) -> impl Iterator<Item = Range<usize>> {
+    let first = comments.partition_point(|comment| comment.end <= range.start);
+    let touching = comments[first..]
+        .iter()
+        .take_while(move |comment| comment.start < range.end);
+    let mut at = range.start;
+    let mut pieces = Vec::new();
+    for comment in touching {
+        if comment.start > at {
+            pieces.push(at..comment.start);
+        }
+        at = at.max(comment.end);
+    }
+    if at < range.end {
+        pieces.push(at..range.end);
+    }
+    pieces.into_iter()
 }
 
 /// The Reader's events with Obsidian's comments (`note_editor::comments`) taken out: a word in
@@ -945,27 +952,27 @@ fn callout_title(
 /// comment over whole blocks draws none of them. In Write (`Source::Written`) every source line
 /// keeps its line: only the comment's words go, and its start draws the folded comment's mark,
 /// as an HTML comment's does.
-struct Uncommented<'a, I> {
+struct Uncommented<'a, 'c, I> {
     events: I,
     words: &'a str,
-    comments: Vec<Range<usize>>,
+    comments: &'c [Range<usize>],
     written: bool,
     queued: std::collections::VecDeque<(Event<'a>, Range<usize>)>,
 }
 
-impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Uncommented<'a, I> {
-    fn new(events: I, words: &'a str, written: bool) -> Self {
+impl<'a, 'c, I: Iterator<Item = (Event<'a>, Range<usize>)>> Uncommented<'a, 'c, I> {
+    fn new(events: I, words: &'a str, comments: &'c [Range<usize>], written: bool) -> Self {
         Self {
             events,
             words,
-            comments: splat_content_ui::note_editor::comments::comments(words),
+            comments,
             written,
             queued: std::collections::VecDeque::new(),
         }
     }
 }
 
-impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Iterator for Uncommented<'a, I> {
+impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Iterator for Uncommented<'a, '_, I> {
     type Item = (Event<'a>, Range<usize>);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -1331,9 +1338,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     // callout's title, so the parse's inline events before it draw nothing, and the line break
     // after it always breaks the line.
     let mut callout_line: Option<usize> = None;
+    // The note's comments, found once (`note_editor::comments`): the events and the callout
+    // titles both ask this one answer.
+    let comments = splat_content_ui::note_editor::comments::comments(markdown);
     let events = Uncommented::new(
         ReaderEvents::new(markdown, inputs),
         markdown,
+        &comments,
         inputs.source.written(),
     );
     for (event, range) in events {
@@ -1809,6 +1820,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         (prose, line),
                         &blocks,
                         folded,
+                        &comments,
                     );
                     let line_end = range.start + found.line_end;
                     if folded {
@@ -2409,6 +2421,47 @@ mod tests {
                 && !written.contains("hidden")
                 && written.contains("After."),
             "Write folds comments to their mark: {written:?}"
+        );
+        // Each drawn paragraph keeps its source lines' count, and the caret after a folded
+        // comment maps to the byte after the comment.
+        let written = tracked(commented, true);
+        let origin = written.source.as_ref().unwrap();
+        let mut checked = 0;
+        for (block, origin) in written.blocks.iter().zip(origin) {
+            if let (Block::Paragraph(drawn), Some(leaf)) = (block, origin) {
+                assert_eq!(
+                    drawn.words.text.split('\n').count(),
+                    leaf.line_count,
+                    "{:?} keeps its lines",
+                    drawn.words.text
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 3, "the comment's lines were drawn: {checked}");
+        let seen = paragraphs(&written.blocks).next().unwrap();
+        let map = seen.words.source.as_ref().unwrap();
+        let after = seen.words.text.find(" seen.").unwrap();
+        assert_eq!(
+            map.at(ShownByte(after), false),
+            Some(source::SourceByte(commented.find(" seen.").unwrap())),
+            "the caret after the mark is after the comment"
+        );
+        assert_eq!(
+            map.at(ShownByte(seen.words.text.find(COMMENT_MARK).unwrap()), false),
+            Some(source::SourceByte(commented.find("%%").unwrap())),
+            "the mark is at the comment's start"
+        );
+        // A comment in a callout's title is the same comment: Read leaves it out, Write draws
+        // its mark (the one answer, `comments`, not the title's raw words).
+        let titled = "> [!warning] Bridge %% secret %% out\n> The ford is deep.\n";
+        assert_eq!(
+            kinds(&tracked(titled, false).blocks)[1],
+            "Warning \u{b7} Bridge  out\nThe ford is deep."
+        );
+        assert_eq!(
+            kinds(&tracked(titled, true).blocks)[1],
+            format!("[!warning] Bridge {COMMENT_MARK} out\nThe ford is deep.")
         );
     }
 
