@@ -915,6 +915,45 @@ mod tests {
         );
     }
 
+    /// The words are made ready (`Needle`) once for each change of them: the moves of a frame
+    /// (a count, a held match, a reveal) keep the same query, so a document's kept matches stay.
+    /// A fixed run of moves, so a fault fails here and does not loop.
+    #[test]
+    fn the_words_are_made_ready_once_for_each_change() {
+        let handle = FindHandle::default();
+        NEEDLES.with(|needles| needles.set(0));
+        handle.step(Move::Open(Origin::Outside(None)));
+        assert!(handle.query().is_none(), "no words, no query");
+        handle.step(Move::Words("Café 🐉".into()));
+        let first = handle.query().expect("the query").revision();
+        for _ in 0..10 {
+            handle.step(Move::Counted {
+                total: 3,
+                found: None,
+            });
+            handle.step(Move::Hold(None));
+            handle.step(Move::Revealed);
+            handle.step(Move::Step {
+                forward: true,
+                total: 3,
+            });
+        }
+        assert_eq!(
+            handle.query().expect("the query").revision(),
+            first,
+            "the frame's moves keep the query"
+        );
+        handle.step(Move::Words("ash".into()));
+        assert_ne!(handle.query().expect("the query").revision(), first);
+        assert_eq!(
+            NEEDLES.with(std::cell::Cell::get),
+            2,
+            "one needle per change"
+        );
+        handle.step(Move::Close);
+        assert!(handle.query().is_none(), "a closed bar has no query");
+    }
+
     /// The current match is kept by what it is: when the open block of Write adds a match
     /// before it, it is the same match at a new number; when it is gone, the next one of its
     /// document.

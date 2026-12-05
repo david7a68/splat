@@ -5772,16 +5772,6 @@ fn find_in_the_note() {
         "the count: {:?}",
         shell.texts()
     );
-    // The words are made ready once for each change of them, not once per paragraph or frame.
-    crate::gui::kit::find::NEEDLES.with(|needles| needles.set(0));
-    shell.type_text("x");
-    shell.press("backspace");
-    assert!(painted(&mut shell, "1 of 40"), "{:?}", shell.texts());
-    assert_eq!(
-        crate::gui::kit::find::NEEDLES.with(std::cell::Cell::get),
-        2,
-        "one needle for each change of the words"
-    );
     let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
     assert!(
         marks.iter().filter(|(_, current)| *current).count() >= 1
