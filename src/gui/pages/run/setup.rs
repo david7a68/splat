@@ -39,12 +39,16 @@ pub(super) fn render(
     } else {
         room - side - theme::M
     };
+    // The room a menu of this column keeps inside: the column, clear of the rows' scroll
+    // bar lane and of the panel's splitter (`kit::layer`).
     let main = div()
+        .relative()
         .flex()
         .flex_col()
         .h_full()
         .w(width)
         .flex_none()
+        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(header(run, root.pages.run.begin_focus.as_ref(), cx))
         .child(kit::rule())
         .children(roster_faults(run))
@@ -76,7 +80,8 @@ pub(super) fn render(
                 .child(super::footer::close_button(run, "run-close", false, cx))
                 .child(div().flex_1())
                 .child(save_status(run)),
-        );
+        )
+        .child(kit::layer::room_end());
     let mut page = div().flex().flex_row().size_full().child(main);
     if !run.hide_panel {
         let panel = panel::render(root, run, side, arrivals, window, cx);

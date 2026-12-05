@@ -771,6 +771,29 @@ fn encounter_run_setup() {
     assert!(group(&mut shell).len() > 1, "{npc} has a group");
     shell.click(&format!("More actions for {npc}"));
     shell.capture("encounter-run__12d-setup-creature-menu__1200x800");
+    // The same menu in the narrowest window: whole inside it, and clear of the panel's
+    // splitter.
+    let mut small = Shell::with_size(
+        "encounter-run-narrow",
+        Seed::Campaign,
+        size(px(960.0), px(1080.0)),
+    );
+    start(&mut small, "Encounters/Shrine of Cinders.md");
+    small.click(&format!("More actions for {npc}"));
+    small.capture("encounter-run__12d-setup-creature-menu__960x1080");
+    let splitter = small.bounds("Resize fight panel column");
+    for item in [
+        format!("Initiative score ({score})"),
+        format!("Rolled HP ({dice})"),
+        "Change NPC and roll mode".to_owned(),
+    ] {
+        let at = small.bounds(&item).unwrap();
+        assert!(
+            at.right() <= px(960.0) && splitter.is_none_or(|bar| !at.intersects(&bar)),
+            "{item} is whole and clear of the splitter: {at:?} {splitter:?}"
+        );
+    }
+    drop(small);
     shell.click(&format!("Initiative score ({score})"));
     assert!(
         group(&mut shell).iter().all(|p| p.initiative == Some(score)
