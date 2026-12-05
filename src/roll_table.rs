@@ -206,15 +206,113 @@ pub enum TableAct {
     Log(String),
 }
 
-/// A table to mark, as the reader drew it: its first column (its header first, as written),
-/// which of the unmarked tables with that first column it is, and the marker it reads as
-/// (`implied_marker`). The write finds it again in the file (`mark_table`) and refuses when the
-/// file no longer holds it.
+/// A table to mark, as the reader drew it: its bytes in the words drawn, the revision of those
+/// words (`words_revision`), and the marker it reads as (`implied_marker`). The write takes the
+/// table at those bytes only while the note still holds the same words (`mark_table`), so a
+/// choice made on other words is refused, never moved to another table.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarkTable {
-    pub first_column: Vec<String>,
-    pub nth: usize,
+    pub range: std::ops::Range<usize>,
+    pub revision: u64,
     pub marker: Marker,
+}
+
+/// The revision of a note's words, which a choice made on them carries.
+pub fn words_revision(words: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    words.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A table in a note's words (`note_tables`): its bytes, and whether a roll marker stands right
+/// above it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteTable {
+    pub range: std::ops::Range<usize>,
+    pub marked: bool,
+}
+
+/// The tables of a note's words, in order, as its reader draws them: a table in an Obsidian
+/// comment (`%% … %%`, as `note_editor::comments` finds it) is none, and code holds none.
+pub fn note_tables(words: &str) -> Vec<NoteTable> {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let hidden = crate::note_editor::comments::comments(words);
+    let mut tables = Vec::new();
+    let mut marked = false;
+    let mut start = None;
+    for (event, range) in Parser::new_ext(words, Options::ENABLE_TABLES).into_offset_iter() {
+        match event {
+            Event::Html(ref text) if start.is_none() => marked = rolls_marker(text).is_some(),
+            Event::Start(Tag::Table(_)) => start = Some(range.start),
+            Event::End(TagEnd::Table) => {
+                if let Some(start) = start.take()
+                    && !hidden.iter().any(|comment| comment.contains(&start))
+                {
+                    tables.push(NoteTable {
+                        range: start..range.end,
+                        marked,
+                    });
+                }
+                marked = false;
+            }
+            Event::Start(_) if start.is_none() => marked = false,
+            _ => {}
+        }
+    }
+    tables
+}
+
+/// The choice to mark the table that starts at byte `start` of `words`. A start that no table
+/// of the words has gives a choice that no write takes.
+pub fn mark_choice(words: &str, start: usize, marker: Marker) -> MarkTable {
+    let range = note_tables(words)
+        .into_iter()
+        .find(|table| table.range.start == start)
+        .map_or(start..start, |table| table.range);
+    MarkTable {
+        range,
+        revision: words_revision(words),
+        marker,
+    }
+}
+
+/// What a refused mark says when the note's words changed after the table was drawn.
+pub const MARK_STALE: &str = "The note changed after its table was drawn. Nothing was written. Press Add to roll tables again.";
+
+/// `words` with the choice's marker on the line above its table. The one writer of a marker.
+/// It refuses when the words are not the ones the choice was made on, when no unmarked table
+/// stands at its bytes, and when the table does not start its own line (in a quote or a list),
+/// where a marker line would change what is around it.
+pub fn mark_table(words: &str, choice: &MarkTable) -> Result<String, String> {
+    if words_revision(words) != choice.revision {
+        return Err(MARK_STALE.to_owned());
+    }
+    if !note_tables(words)
+        .iter()
+        .any(|table| table.range == choice.range && !table.marked)
+    {
+        return Err("The table is not in the note as Splat read it. Nothing was written.".into());
+    }
+    let start = choice.range.start;
+    let line_start = words[..start].rfind('\n').map_or(0, |at| at + 1);
+    if line_start != start {
+        return Err(format!(
+            "Splat cannot mark a table inside a quote or a list. Put {} on the line above it.",
+            marker_line(&choice.marker)
+        ));
+    }
+    let gap = if start == 0 || words[..start].ends_with("\n\n") {
+        ""
+    } else {
+        "\n"
+    };
+    Ok(format!(
+        "{}{gap}{}\n\n{}",
+        &words[..start],
+        marker_line(&choice.marker),
+        &words[start..]
+    ))
 }
 
 /// With no run open, a result only shows. It uses dice of its own.
@@ -411,34 +509,51 @@ mod tests {
         );
         let plain = &tables_in([("World/Other.md", note)])[0];
         assert_eq!((plain.heading.as_deref(), plain.name()), (None, "Other"));
-        // The one writer of a marker puts it on the line above the nth unmarked table with
-        // that first column, and the table is then the marker's.
-        let column = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
-        let two = "Intro.\n| d2 | A |\n|---|---|\n| 1 | a |\n| 2 | b |\n\n| d2 | B |\n|---|---|\n| 1 | c |\n| 2 | d |\n";
+        // The one writer of a marker takes the table at the bytes the reader chose, on the
+        // words it chose them on: of two equal tables, the one pressed.
+        let same = "| d2 | A |\n|---|---|\n| 1 | a |\n| 2 | b |";
+        let two = format!("Intro.\n{same}\n\n{same}\n");
         let marker = Marker {
             key: "bees".into(),
             dice: "1d2".into(),
             per: Per::Day,
         };
-        let marked = mark_table(two, &column(&["d2", "1", "2"]), 1, &marker).unwrap();
+        let second = mark_choice(&two, two.rfind(same).unwrap(), marker.clone());
+        let marked = mark_table(&two, &second).unwrap();
         assert_eq!(
             marked,
-            "Intro.\n| d2 | A |\n|---|---|\n| 1 | a |\n| 2 | b |\n\n<!-- splat:rolls key=bees dice=1d2 -->\n\n| d2 | B |\n|---|---|\n| 1 | c |\n| 2 | d |\n"
+            format!("Intro.\n{same}\n\n<!-- splat:rolls key=bees dice=1d2 -->\n\n{same}\n")
         );
-        let found = marked_tables(&marked);
-        assert_eq!((found.len(), found[0].1[1][1].as_str()), (1, "c"));
+        assert_eq!(marked_tables(&marked).len(), 1);
         // The first table follows a line of words: a blank line keeps the words a paragraph.
+        let first = mark_choice(&two, two.find(same).unwrap(), marker.clone());
         assert!(
-            mark_table(two, &column(&["d2", "1", "2"]), 0, &marker)
+            mark_table(&two, &first)
                 .unwrap()
                 .starts_with("Intro.\n\n<!-- splat:rolls")
         );
-        // Marked once, it is no longer an unmarked table: a second press finds none.
-        assert!(mark_table(&marked, &column(&["d2", "1", "2"]), 1, &marker).is_err());
-        assert!(mark_table(two, &column(&["d2", "1", "3"]), 0, &marker).is_err());
+        // A choice made on other words is refused, not moved: the marked note, or a note whose
+        // hidden copy of the table (in a comment) came before the drawn one.
+        assert_eq!(mark_table(&marked, &second).unwrap_err(), MARK_STALE);
+        let hidden = format!("%%\n{same}\n%%\n\n{two}");
+        assert_eq!(mark_table(&hidden, &first).unwrap_err(), MARK_STALE);
+        // A table no reader draws is no table to choose: copies in a comment and in code.
+        let body = format!("%%\n{same}\n%%\n\n```\n{same}\n```\n\n## Gifts\n\n{same}\n");
+        assert_eq!(
+            note_tables(&body).len(),
+            1,
+            "the hidden copies are no tables"
+        );
+        let in_comment = mark_choice(&body, body.find(same).unwrap(), marker.clone());
+        assert!(mark_table(&body, &in_comment).is_err());
+        let drawn = mark_choice(&body, body.rfind(same).unwrap(), marker.clone());
+        assert!(mark_table(&body, &drawn).unwrap().contains(&format!(
+            "## Gifts\n\n<!-- splat:rolls key=bees dice=1d2 -->\n\n{same}"
+        )));
         let quoted = "> | d2 | A |\n> |---|---|\n> | 1 | a |\n> | 2 | b |\n";
+        let choice = mark_choice(quoted, 2, marker.clone());
         assert!(
-            mark_table(quoted, &column(&["d2", "1", "2"]), 0, &marker)
+            mark_table(quoted, &choice)
                 .unwrap_err()
                 .contains("inside a quote")
         );

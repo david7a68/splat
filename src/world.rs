@@ -3525,12 +3525,12 @@ impl Reader {
         index: &ContentIndex,
         table: crate::roll_table::MarkTable,
     ) -> Option<Go> {
-        let mut marker = table.marker;
+        let mut choice = table;
         let sources = index.loot_sources();
         let taken = |key: &str| sources.tables.iter().any(|table| table.key == key);
-        if taken(&marker.key) {
-            let stem = std::mem::take(&mut marker.key);
-            marker.key = (2..)
+        if taken(&choice.marker.key) {
+            let stem = std::mem::take(&mut choice.marker.key);
+            choice.marker.key = (2..)
                 .map(|n| format!("{stem}_{n}"))
                 .find(|key| !taken(key))
                 .unwrap_or(stem);
@@ -3541,13 +3541,20 @@ impl Reader {
                 &item.entry.path,
                 Some(item.entry.id),
                 |before| {
-                    crate::roll_table::mark_table(before, &table.first_column, table.nth, &marker)
+                    // The choice's bytes are in the words the text editor showed: the file
+                    // without its head.
+                    let (head, words) = texts::split_world(before, &item.entry.name)
+                        .ok_or_else(|| crate::roll_table::MARK_STALE.to_owned())?;
+                    Ok(format!(
+                        "{head}{}",
+                        crate::roll_table::mark_table(words, &choice)?
+                    ))
                 },
             )?;
             written.change(
                 campaign.id,
                 &item.entry.path,
-                format!("Added a roll table with the key {}.", marker.key),
+                format!("Added a roll table with the key {}.", choice.marker.key),
                 ChangeKind::RollTable,
             )
         })();

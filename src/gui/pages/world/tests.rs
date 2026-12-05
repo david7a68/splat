@@ -2136,6 +2136,15 @@ fn world_table_rolls_with_no_marker() {
         (id, file)
     });
     let [(keepers, keepers_path), (guild, guild_path)] = notes;
+    // A's file also holds the same table where no reader draws it, before the drawn one: in an
+    // Obsidian comment and in code. The marker must not go on either.
+    let hidden = "\n%%\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n%%\n\n```\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n```\n";
+    let words = std::fs::read_to_string(&keepers_path).unwrap();
+    std::fs::write(
+        &keepers_path,
+        words.replacen("\n## Gifts\n", &format!("{hidden}\n## Gifts\n"), 1),
+    )
+    .unwrap();
     reload(&mut shell, Some(guild));
     shell.update(move |root, _, _| root.app.world_page.press_note(keepers));
     shell.settle();
@@ -2194,8 +2203,12 @@ fn world_table_rolls_with_no_marker() {
     drive_load(&mut shell);
     let marked = std::fs::read_to_string(&keepers_path).unwrap();
     assert!(
-        marked.contains("<!-- splat:rolls key=gift_2 dice=1d6 -->"),
-        "a second table takes a key of its own: {marked}"
+        marked.contains("## Gifts\n\n<!-- splat:rolls key=gift_2 dice=1d6 -->\n\n| d6 | Gift |"),
+        "a second table takes a key of its own, on the drawn table: {marked}"
+    );
+    assert!(
+        marked.contains(hidden),
+        "the hidden copies stay as they were: {marked}"
     );
     shell.capture("world-roll-table__02-marked__960x1080");
     // Undo of A puts back A's bytes; B's marker stays.

@@ -1141,6 +1141,7 @@ impl RenderOnce for Markdown {
             on_link: self.on_link.clone(),
             on_task_press: self.on_task_press.clone(),
             on_table: self.on_table.clone(),
+            words: self.source.clone(),
             on_target: self.on_target.clone().or_else(|| {
                 let (on_note, on_named) = (self.on_note.clone(), self.on_named.clone());
                 if on_note.is_none() && on_named.is_none() {
@@ -1797,6 +1798,9 @@ struct Draw {
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_task_press: Option<OnTaskPress>,
+    /// The words drawn, as given: a table's place among the note's tables is read from them at
+    /// the press of `Add to roll tables` (`roll_table::TablePlace::of`).
+    words: SharedString,
     /// The host's acts under a table (`Markdown::on_table`): with one, a table that rolls with
     /// no marker offers `Add to roll tables`, and a roll's result offers `Add to Log`.
     on_table: Option<OnTable>,
@@ -2787,9 +2791,10 @@ impl Draw {
             .clone()
             .filter(|_| table.implied)
             .map(|on_table| {
-                // Which table it is among those like it is worked out at the press, from the
-                // blocks kept for these words: a frame draws nothing that grows with the note.
-                let (blocks, marker) = (self.blocks.clone(), marker.clone());
+                // Which table it is among the note's tables is worked out at the press, from
+                // the words drawn: a frame does nothing that grows with the note.
+                let (words, marker) = (self.words.clone(), marker.clone());
+                let start = control.source().0;
                 super::Button::quiet(self.part(Part::Mark(id)), ADD_TO_ROLL_TABLES)
                     .density(Density::Read)
                     .name(format!(
@@ -2798,14 +2803,7 @@ impl Draw {
                     ))
                     .hint(ADD_TO_ROLL_TABLES_HINT)
                     .on_click(move |_, window, cx| {
-                        let Some(Block::Table(table)) = blocks.get(at) else {
-                            return;
-                        };
-                        let request = crate::roll_table::MarkTable {
-                            first_column: first_column(table),
-                            nth: unmarked_before(&blocks, at, table),
-                            marker: marker.clone(),
-                        };
+                        let request = crate::roll_table::mark_choice(&words, start, marker.clone());
                         on_table(crate::roll_table::TableAct::Mark(request), window, cx);
                     })
             });
@@ -3045,33 +3043,6 @@ pub(crate) const ADD_TO_ROLL_TABLES: &str = "Add to roll tables";
 /// Its hover: what the act does.
 const ADD_TO_ROLL_TABLES_HINT: &str =
     "Adds a marker line above the table, so loot and journeys can roll it by name.";
-
-/// How many tables before block `at` roll with no marker and have `table`'s first column:
-/// which of them `roll_table::mark_table` marks. Worked out at the press only.
-fn unmarked_before(blocks: &[Block], at: usize, table: &parse::Table) -> usize {
-    let column = first_column(table);
-    blocks[..at.min(blocks.len())]
-        .iter()
-        .filter(|block| {
-            // Every table with no marker of its own, as `mark_table` counts them.
-            matches!(block, Block::Table(other)
-                if (other.implied || other.rolls.is_none()) && first_column(other) == column)
-        })
-        .count()
-}
-
-/// A table's first column as its file writes it: its header first, each cell's words trimmed
-/// (`roll_table::mark_table` finds the table by it).
-fn first_column(table: &parse::Table) -> Vec<String> {
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            row.first()
-                .map_or(String::new(), |cell| cell.trim().to_owned())
-        })
-        .collect()
-}
 
 /// A table's name in tests: the rows and their rules, without the controls under them.
 pub(crate) const TABLE: &str = "Markdown table";

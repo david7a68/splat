@@ -426,7 +426,7 @@ pub(crate) fn render_reader(
                 item,
                 shown,
                 &facts,
-                (compact, writable),
+                compact,
                 (&scroll, &landing, &find),
                 cx,
             )
@@ -1755,7 +1755,7 @@ fn note_text(
     item: &Item,
     shown: (std::sync::Arc<ContentIndex>, usize),
     facts: &BodyFacts,
-    (compact, writable): (bool, bool),
+    compact: bool,
     (scroll, landing, find): (
         &gpui::ScrollHandle,
         &kit::markdown::Landing,
@@ -1786,9 +1786,6 @@ fn note_text(
         }
         cx.notify();
     });
-    // A table's `Add to roll tables` and `Add to Log`, where the note is the campaign's to
-    // change: the host's reader acts on this note (`world::Reader::press_table`).
-    let on_table = writable.then(|| table_acts(host, id, cx));
     // Each host's own id: a table's typed roll and result belong to the reader that asked
     // (`roll_table::roll_state`), so Lookup never shows World's.
     let name = match host {
@@ -1805,7 +1802,9 @@ fn note_text(
             Links {
                 on_note: std::rc::Rc::new(follow),
                 on_named: None,
-                on_table,
+                // The read-only words are rebuilt by section: only the text editor, whose
+                // words are the file's, offers a table's acts (`table_acts`).
+                on_table: None,
                 at_top: false,
                 landing: Some(landing.clone()),
                 find: Some(find.clone()),
