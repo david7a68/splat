@@ -818,6 +818,13 @@ impl Trackers {
                     act: named(&drawn.name(&self.rules)),
                 }
             }
+            Act::Set { key, instance, .. } => crate::design::results::FailedAct::NotRecorded {
+                // The act's label once recorded (`label`): `<tracker> change`.
+                act: named(&format!(
+                    "{} change",
+                    place_name(&self.rules, key, *instance)
+                )),
+            },
         };
         let session = match self.session_of(from, &failed) {
             Ok(session) => session,
@@ -929,7 +936,8 @@ impl Trackers {
                 .and_then(|def| def.quick.iter().find(|quick| quick.label == label))
         {
             let action = ActionRef::of(key, instance, quick);
-            self.view.ask_again(action, amount, from);
+            self.view
+                .ask_again(view::Asked::Amount(action), amount, from);
         }
     }
 
@@ -950,6 +958,18 @@ impl Trackers {
                 instance,
                 action,
                 asked,
+            },
+            from,
+        );
+    }
+
+    /// The DM typed the value of a tracker's line: one `set` entry, with the Undo of any act.
+    pub fn set_value(&mut self, key: &str, instance: Option<&str>, value: i64, from: &view::Asker) {
+        self.act(
+            Act::Set {
+                key,
+                instance,
+                value,
             },
             from,
         );

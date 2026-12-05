@@ -16,7 +16,7 @@ use std::collections::HashSet;
 /// quick action the newest act was pressed on.
 #[derive(Default)]
 pub(crate) struct ViewState {
-    /// The one amount field open in any view.
+    /// The one number field open in any view: an action's amount or a line's value.
     asking: Option<Asking>,
     focus_asking: bool,
     /// The quick action of the newest act, by the ids of the entries that act made: it reads as
@@ -84,28 +84,54 @@ impl Asker {
     }
 }
 
-/// The amount field open: its action by its reference (`ActionRef`, never its place), the words
-/// typed so far, and its view and owner from its opening ([`Asker`]). Enter presses that
-/// reference, so the write finds the action again (`find_quick`) and refuses one that changed
-/// since, or one for a session no longer played.
+/// The number field open: what it asks for ([`Asked`]), the words typed so far, and its view
+/// and owner from its opening ([`Asker`]). Enter presses that act, so the write finds the action
+/// or the line again and refuses one that changed since, or one for a session no longer played.
 struct Asking {
-    action: super::ActionRef,
+    asked: Asked,
     typed: String,
     asker: Asker,
 }
 
-/// The amount field as its own view draws it (`Trackers::asking`).
+/// What the one number field asks for: an action's amount, by the action's reference
+/// (`ActionRef`, never its place), or a tracker line's new value (`Set value`). One field, so
+/// two can never be open at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Amount(super::ActionRef),
+    Value(TrackerLine),
+}
+
+impl Asked {
+    /// The action whose amount it asks for, if it asks for one.
+    pub fn amount(&self) -> Option<&super::ActionRef> {
+        match self {
+            Self::Amount(action) => Some(action),
+            Self::Value(_) => None,
+        }
+    }
+}
+
+/// One line of a tracker, by its key and the `per` name of the line (none for a tracker
+/// without `per`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackerLine {
+    pub tracker: String,
+    pub line: Option<String>,
+}
+
+/// The number field as its own view draws it (`Trackers::asking`).
 pub struct AskingView<'a> {
-    pub action: &'a super::ActionRef,
+    pub asked: &'a Asked,
     pub typed: &'a str,
 }
 
 impl ViewState {
     /// The amount field again for `asker`, with the number typed for an act that recorded
     /// nothing.
-    pub(super) fn ask_again(&mut self, action: super::ActionRef, amount: i64, asker: Asker) {
+    pub(super) fn ask_again(&mut self, asked: Asked, amount: i64, asker: Asker) {
         self.asking = Some(Asking {
-            action,
+            asked,
             typed: amount.to_string(),
             asker,
         });
@@ -162,6 +188,9 @@ pub enum Act {
         action: super::ActionRef,
         amount: Option<i64>,
     },
+    /// The value typed for a line. One that records nothing opens the field there again, with
+    /// the number.
+    SetValue(TrackerLine, i64),
     Roll(super::Notice, String),
     Done(super::Notice, Vec<bool>),
     Dismiss(super::Notice),
@@ -212,7 +241,7 @@ impl Trackers {
             .as_ref()
             .filter(|asking| asking.asker.from == *from)
             .map(|asking| AskingView {
-                action: &asking.action,
+                asked: &asking.asked,
                 typed: &asking.typed,
             })
     }
@@ -221,8 +250,20 @@ impl Trackers {
     /// that view, with focus, and keeps the owner it opened for ([`Asker`]).
     fn ask(&mut self, action: super::ActionRef, asker: Asker) {
         self.view.asking = Some(Asking {
-            action,
+            asked: Asked::Amount(action),
             typed: String::new(),
+            asker,
+        });
+        self.view.focus_asking = true;
+    }
+
+    /// The DM pressed a line's value in view `asker`: its field opens there with the value
+    /// shown now, selected for typing, and with focus. Enter sets the number typed
+    /// (`end_asking`); Escape and focus elsewhere set nothing.
+    pub fn ask_value(&mut self, line: TrackerLine, shown: i64, asker: Asker) {
+        self.view.asking = Some(Asking {
+            asked: Asked::Value(line),
+            typed: shown.to_string(),
             asker,
         });
         self.view.focus_asking = true;
@@ -256,13 +297,14 @@ impl Trackers {
         let Some(amount) = crate::design::parse_signed(&asking.typed) else {
             return;
         };
-        self.view.pressed = Some((
-            Act::Press {
-                action: asking.action,
+        let act = match asking.asked {
+            Asked::Amount(action) => Act::Press {
+                action,
                 amount: Some(amount),
             },
-            asking.asker,
-        ));
+            Asked::Value(line) => Act::SetValue(line, amount),
+        };
+        self.view.pressed = Some((act, asking.asker));
     }
 
     /// DM screen tiles are hidden (another grid shows, Arrange begins, another page shows, the
@@ -367,7 +409,12 @@ impl TrackerPress {
 fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
     let records = matches!(
         &act,
-        Act::Press { .. } | Act::Roll(..) | Act::Done(..) | Act::Dismiss(_) | Act::DismissAll(_)
+        Act::Press { .. }
+            | Act::SetValue(..)
+            | Act::Roll(..)
+            | Act::Done(..)
+            | Act::Dismiss(_)
+            | Act::DismissAll(_)
     );
     let view = asker.from.clone();
     let before = trackers.newest.first().map(|entry| entry.id.clone());
@@ -386,13 +433,22 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
                 // now, for the owner shown now.
                 Some(amount) if trackers.reason.is_some() => {
                     let again = trackers.asker(asker.from);
-                    trackers.view.ask_again(action, amount, again);
+                    trackers
+                        .view
+                        .ask_again(Asked::Amount(action), amount, again);
                 }
                 _ if trackers.reason.is_none() => {
                     let made = trackers.newest.iter().map(|e| e.id.clone()).collect();
                     trackers.view.last_press = Some((made, action));
                 }
                 _ => {}
+            }
+        }
+        Act::SetValue(line, value) => {
+            trackers.set_value(&line.tracker, line.line.as_deref(), value, from);
+            if trackers.reason.is_some() {
+                let again = trackers.asker(asker.from);
+                trackers.view.ask_again(Asked::Value(line), value, again);
             }
         }
         Act::Roll(notice, table) => trackers.roll_notice(&notice, &table, from),
@@ -754,6 +810,8 @@ fn finish_label(notice: &super::Notice) -> String {
 pub struct LineWords {
     pub name: String,
     pub value: String,
+    /// The line's value as a number: what its `Set value` field opens with.
+    pub number: i64,
     /// Each action the line shows: its place in `quick` (for its element's id only), its
     /// accessible name, and its reference, which its press and its amount field take.
     pub actions: Vec<(usize, String, super::ActionRef)>,
@@ -813,13 +871,15 @@ pub fn line_words(
                 (at, named, super::ActionRef::of(key, instance, quick))
             })
             .collect();
+        let number = state.value(rules, key, instance);
         let value = match def.goal {
-            Some(goal) => format!("{} / {goal}", state.value(rules, key, instance)),
-            None => state.value(rules, key, instance).to_string(),
+            Some(goal) => format!("{number} / {goal}"),
+            None => number.to_string(),
         };
         lines.push(LineWords {
             name: instance.unwrap_or(&def.name).to_owned(),
             value,
+            number,
             actions,
             instance: instance.map(str::to_owned),
             twin,

@@ -325,6 +325,27 @@ fn quick_actions_notices_and_amounts() {
     assert_eq!(value(&mut shell, "race_clock", None), race);
     assert_eq!(shell.read(|root| root.app.trackers.due()), 0);
 
+    // The DM types a value (#1103): a press on the value opens its field with the value in it,
+    // selected; Enter sets the number typed, and its Undo puts the old value back. Another
+    // tracker keeps its value.
+    let favor = value(&mut shell, "favor", None);
+    let souls = value(&mut shell, "souls", None);
+    press_in_view(&mut shell, "Set value: Crowd Favor");
+    shell.settle();
+    shell.type_text("7");
+    shell.press("enter");
+    shell.settle();
+    assert_eq!(value(&mut shell, "favor", None), 7, "Enter sets the typed value");
+    assert_eq!(value(&mut shell, "souls", None), souls);
+    assert!(
+        shell.bounds("Undo: Crowd Favor change").is_some(),
+        "the typed value has its Undo"
+    );
+    capture(&mut shell, "trackers__02b-a-typed-value__1200x800");
+    shell.click("Undo: Crowd Favor change");
+    shell.settle();
+    assert_eq!(value(&mut shell, "favor", None), favor, "Undo puts the old value back");
+
     // The race reaches 40, the second bell rolls each rival and the wandering table, and two seals
     // are taken: three notices are due.
     press_in_view(&mut shell, "Enter room");
