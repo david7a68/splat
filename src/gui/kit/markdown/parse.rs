@@ -116,6 +116,7 @@ impl Words {
         }
     }
 
+    /// Only `shorten` calls this: it cuts the paragraph's links with the words.
     fn truncate(&mut self, len: usize) {
         self.text.truncate(len);
         self.looks
@@ -562,11 +563,12 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
         // A line with a link is a full target tall.
         words.line = words.line.max(XL);
     }
-    if let Some((caret, id)) = block_id(&words) {
+    if let Some((caret, id)) = block_id(&words, &links) {
         // A `[[Note#^id]]` jump lands here, as on a heading. Read leaves the id out; Write
         // draws it as written.
         if !blocks.written {
-            words.truncate(words.text[..caret].trim_end().len());
+            let len = words.text[..caret].trim_end().len();
+            shorten(&mut words, &mut links, len);
         }
         blocks.push_at(Block::Heading(format!("^{id}")), span.clone());
     }
@@ -1100,21 +1102,41 @@ fn percent_decoded(text: &str) -> Option<String> {
 }
 
 /// Where an Obsidian block id (` ^id` at the end of a paragraph or a list item) starts in drawn
-/// `words`: a `[[Note#^id]]` link lands on its block. None in code.
-fn block_id(words: &Words) -> Option<(usize, String)> {
-    if words
-        .looks
-        .last()
-        .is_some_and(|(_, look)| look.role == Type::Mono)
-    {
-        return None;
-    }
+/// `words`: a `[[Note#^id]]` link lands on its block. The id is the paragraph's own plain words
+/// after its last inline part: after every link (`links`, so never in a link's words), and in
+/// words with no mark (no code, emphasis, strong, struck or icon look).
+fn block_id(words: &Words, links: &[Link]) -> Option<(usize, String)> {
     let text = words.text.trim_end();
     let caret = text.rfind('^')?;
     let id = &text[caret + 1..];
     let alone = caret == 0 || text[..caret].ends_with([' ', '\t']);
-    (alone && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-        .then(|| (caret, id.to_owned()))
+    let after_links = links.iter().all(|link| link.range.end <= caret);
+    let plain = words
+        .looks
+        .iter()
+        .filter(|(range, _)| range.end > caret && range.start < text.len())
+        .all(|(_, look)| {
+            look.role != Type::Mono
+                && !(look.strong || look.emphasis || look.struck || look.icon || look.underline)
+                && look.fill.is_none()
+        });
+    (alone
+        && after_links
+        && plain
+        && !id.is_empty()
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    .then(|| (caret, id.to_owned()))
+}
+
+/// The paragraph's words cut to their first `len` bytes, together with every range over them:
+/// the looks, the map to the source (`Words::truncate`) and the links, so no range can reach
+/// past the words. The one way a paragraph's words get shorter.
+fn shorten(words: &mut Words, links: &mut Vec<Link>, len: usize) {
+    words.truncate(len);
+    links.retain(|link| link.range.start < len);
+    for link in links {
+        link.range.end = link.range.end.min(len);
+    }
 }
 
 /// `text` without its first byte (`first`) or its last: an ASCII bracket.
@@ -1752,12 +1774,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         } else if breaks >= lines
                             && let Some((at, _)) = words.text.match_indices('\n').nth(lines - 1)
                         {
-                            words.truncate(at);
+                            shorten(&mut words, &mut target.links, at);
                         }
                     }
                 } else {
                     // The block's last line break would draw an empty line under it.
-                    words.truncate(words.text.trim_end_matches('\n').len());
+                    let len = words.text.trim_end_matches('\n').len();
+                    shorten(&mut words, &mut target.links, len);
                 }
                 paragraph(&mut blocks, &mut words, &mut target, Type::Mono.size());
                 code = false;
@@ -2408,6 +2431,30 @@ mod tests {
         );
         assert!(
             kinds(&tracked(marked, true).blocks).contains(&"The ford is deep. ^ford-1".to_owned())
+        );
+        // The id is the paragraph's own plain words after its last inline part: an id-like end
+        // of a link's words, of emphasis or of code is words, and a link before an id keeps its
+        // whole range in the shorter words.
+        let inside = "See [the ford ^ford](https://a.example)\n\nIt is *deep ^deep*\n\nCode `x ^code`\n\n\
+                      See [the ford](https://a.example) ^after\n";
+        let read = tracked(inside, false);
+        assert_eq!(
+            kinds(&read.blocks),
+            [
+                "See the ford ^ford",
+                "It is deep ^deep",
+                "Code x ^code",
+                "heading ^after",
+                "See the ford",
+            ]
+        );
+        assert_eq!(
+            links_of(&read.blocks)
+                .into_iter()
+                .map(|(words, _)| words)
+                .collect::<Vec<_>>(),
+            ["the ford ^ford", "the ford"],
+            "each link keeps its own whole words"
         );
         // Obsidian's `%%` comments (`note_editor::comments`): Read draws none of their words,
         // nor the blocks inside one; Write keeps each line and folds the comment to its mark.
