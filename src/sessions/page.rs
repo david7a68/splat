@@ -4891,8 +4891,8 @@ impl Sessions {
                     ));
                     break;
                 }
-                Written::Refused(Refusal::Io(failed) | Refusal::Unreadable(failed)) => {
-                    error = Some(super::not_deleted(&path, &failed));
+                Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                    error = Some(super::not_deleted_by(&path, &refusal));
                     break;
                 }
                 outcome @ Written::NotRestored { .. } => {
