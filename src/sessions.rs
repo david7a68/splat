@@ -1631,18 +1631,12 @@ pub fn plan_entries_in(body: &str, headings: &Headings) -> Vec<PlanEntry> {
     let Some(plan) = headings.section(body, PLAN) else {
         return Vec::new();
     };
-    let comments = crate::note_editor::comments::comments(body);
-    // The comments are in order and apart: one search finds the one that could hold `at`.
-    let commented = |at: usize| {
-        comments
-            .get(comments.partition_point(|comment| comment.end <= at))
-            .is_some_and(|comment| comment.contains(&at))
-    };
+    let comments = crate::note_editor::comments::Commented::of(body);
     headings
         .blocks(body, plan.words)
         .filter_map(|block| {
             let start = block.lines.start;
-            if commented(start) {
+            if comments.holds(start) {
                 return None;
             }
             let line = match block.kind {

@@ -2,6 +2,7 @@
 //! session's note in one act with its exact Undo; and an embed of a session note's heading,
 //! which Read draws by its target.
 use super::{Plan, Sessions, written_prose};
+use crate::note_editor::comments::Commented;
 use crate::{
     content_workspace::patch_fields,
     design::{self},
@@ -24,12 +25,18 @@ const DRAFT_LINE: &str = "> This draft was written automatically. Check it again
 const RECAP: &str = "Recap of last time";
 const PLAN: &str = "Plan for tonight";
 
-/// The note's threads heading: the first of `THREAD_HEADINGS` that it holds, else the first.
+/// The note's threads heading: the first of `THREAD_HEADINGS` that it holds outside a comment,
+/// else the first.
 fn threads_heading(body: &str, found: &Headings) -> &'static str {
     let headings = crate::sessions::THREAD_HEADINGS;
+    let comments = Commented::of(body);
     headings
         .into_iter()
-        .find(|heading| found.section(body, heading).is_some())
+        .find(|heading| {
+            found
+                .section(body, heading)
+                .is_some_and(|section| !comments.holds(section.heading.start))
+        })
         .unwrap_or(headings[0])
 }
 const WHAT_HAPPENED: &str = "What happened";
@@ -83,28 +90,34 @@ fn units<'a>(
     found: &'a Headings,
     range: std::ops::Range<usize>,
 ) -> impl Iterator<Item = Unit<'a>> + 'a {
-    found.blocks(body, range).flat_map(move |block| {
-        let lines: Vec<Unit<'a>> = match block.kind {
-            Kind::Words(line) => vec![Unit::Line(line.into())],
-            Kind::Heading => body[block.lines]
-                .lines()
-                .map(|line| Unit::Line(line.into()))
-                .collect(),
-            Kind::Code { .. } => {
-                let text = &body[block.lines];
-                let text = text.strip_suffix('\n').unwrap_or(text);
-                let text = text.strip_suffix('\r').unwrap_or(text);
-                vec![Unit::Code(if text.contains('\r') {
-                    text.replace("\r\n", "\n").into()
-                } else {
-                    text.into()
-                })]
-            }
-        };
-        lines
-            .into_iter()
-            .filter(|unit| !unit.text().trim().is_empty())
-    })
+    // A line inside a comment is hidden in Read, so no section carries it or counts it as
+    // held, as the plan's lines leave it out (`plan_entries_in`).
+    let comments = Commented::of(body);
+    found
+        .blocks(body, range)
+        .filter(move |block| !comments.holds(block.lines.start))
+        .flat_map(move |block| {
+            let lines: Vec<Unit<'a>> = match block.kind {
+                Kind::Words(line) => vec![Unit::Line(line.into())],
+                Kind::Heading => body[block.lines]
+                    .lines()
+                    .map(|line| Unit::Line(line.into()))
+                    .collect(),
+                Kind::Code { .. } => {
+                    let text = &body[block.lines];
+                    let text = text.strip_suffix('\n').unwrap_or(text);
+                    let text = text.strip_suffix('\r').unwrap_or(text);
+                    vec![Unit::Code(if text.contains('\r') {
+                        text.replace("\r\n", "\n").into()
+                    } else {
+                        text.into()
+                    })]
+                }
+            };
+            lines
+                .into_iter()
+                .filter(|unit| !unit.text().trim().is_empty())
+        })
 }
 
 /// One unit of a section that Carry over copies (`units`).
@@ -2084,17 +2097,19 @@ mod tests {
         // delimiter hides none of it. A task line in a code block in the plan is no plan line,
         // and a line in tonight's code block is not a line tonight's note already has.
         // Carry over changes only tonight's note, and only by the carried part. A task between
-        // comment lines is hidden in Read, so it is not carried either.
+        // comment lines is hidden in Read, so it is not carried either, in the plan or in Open
+        // threads.
         let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
         let lake = note(
             dir.path(),
             9,
             "Lake",
-            &format!("{template}- [x] Ferry found\n\n{example}\n").replace(
-                "## Plan for tonight\n",
-                "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n\
+            &format!("{template}- [x] Ferry found\n\n{example}\n\n%%\n- [ ] Pay the spy\n%%\n")
+                .replace(
+                    "## Plan for tonight\n",
+                    "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n\
                  %%\n- [ ] Bribe the guard\n%%\n",
-            ),
+                ),
         );
         let lake_bytes = fs::read(&lake.path).unwrap();
         let shore = note(dir.path(), 10, "Shore", template);
