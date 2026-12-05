@@ -212,9 +212,10 @@ fn quick_actions_notices_and_amounts() {
         shell.bounds("Undo: Enter room").is_some(),
         "the result has its Undo"
     );
-    shell.click("Undo: Enter room");
-    shell.settle();
-    assert_eq!(value(&mut shell, "race_clock", None), 0);
+    // Trackers is in Lookup's side panel, one scope: Ctrl+Z with the keyboard on the action
+    // presses its result's Undo.
+    shell.press("ctrl-z");
+    assert_eq!(value(&mut shell, "race_clock", None), 0, "Ctrl+Z: its Undo");
 
     // A press that passes a mark raises its Due row (the race's Bell); Done ends it. The Due row
     // comes above the action, and the action stays under the still pointer.

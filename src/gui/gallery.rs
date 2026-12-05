@@ -42,8 +42,10 @@ fn undo_pane(
     word: &'static str,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let scope = kit::UndoScope::new(gpui::ElementId::Name(format!("g-pane-{name}").into()));
     let lines = kit::messages::lines(
         gpui::ElementId::Name(format!("g-lines-{name}").into()),
+        &scope,
         vec![line],
         cx.listener(move |root, pressed: &kit::messages::Pressed<()>, _, cx| {
             if pressed.take().is_some()
@@ -56,6 +58,7 @@ fn undo_pane(
     );
     let mut pane = kit::Pane::new(gpui::ElementId::Name(format!("g-pane-{name}").into()))
         .flush()
+        .scope(&scope)
         .child(kit::Button::quiet(
             gpui::ElementId::Name(format!("g-in-{name}").into()),
             format!("Edit {name}"),

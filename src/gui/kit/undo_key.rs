@@ -1,64 +1,150 @@
-//! Ctrl+Z for an object's Undo: the key presses the newest kept result's Undo that is drawn now
-//! where the keyboard is, as a press on that line's Undo does.
+//! Ctrl+Z for an object's Undo, and the one Undo control.
 //!
-//! **One owner.** A kept line (`kit::messages`) tells this part, as it paints, where its Undo is,
-//! its result's order and its press; a `kit::Pane` tells it where the pane is. [`target`] is the
-//! one function that picks the line, for the key ([`key_down`]) and for the line that shows the
-//! key ([`shows_key`]). A page adds no key handler: it gets the key by drawing its results with
-//! `kit::messages`, and a line that is not painted cannot be pressed.
+//! **The rule.** Ctrl+Z presses an Undo only when the control that has the keyboard and the Undo
+//! share one explicit [`UndoScope`]. No shared scope, no act: the Undo is still there for the
+//! mouse and for Tab. A missed key is a gap; a wrong Undo is a fault, so nothing here is derived
+//! from "the nearest pane" or "else the page".
+//!
+//! **Scopes are given, never found.** A focus surface (a pane, a tile, a panel, a band) takes
+//! part only through [`UndoScope::surface`], and an Undo only as an [`Undo`] control, which
+//! takes its scope when it is made; `kit::messages` takes the scope of its lines the same way. A
+//! result drawn far from its surface (a DM screen tile's result in the page's shared footer)
+//! keeps its surface's scope.
 //!
 //! **Where the keyboard is** ([`Keyboard`]):
-//! - a text field or a note editor: the field's own Ctrl+Z (its edit history), never a result;
+//! - a text field, a note editor or an open find bar: its own Ctrl+Z (its edit history), never a
+//!   result;
 //! - a menu, a dialog or another raised layer: nothing;
-//! - a control inside a `kit::Pane`: that pane's lines only, never another pane's;
-//! - the page itself (no control has the keyboard), or a control of the page outside every pane:
-//!   the page's lines;
-//! - anywhere else (the rail, a side panel outside its panes): nothing;
-//! - a place whose page keeps Ctrl+Z for itself (the run's one Undo while it runs, `owned`):
-//!   nothing, so one press never acts twice.
+//! - a surface that claims the key for itself ([`UndoScope::surface_claimed`]: the run's one Undo while it runs):
+//!   nothing here, so one press never acts twice;
+//! - a control inside a scope's surface: the newest Undo of that scope;
+//! - the page itself (no control has it): the scope of the surface the DM last pressed in, while
+//!   the press landed in one; else nothing.
 //!
-//! The lines and panes are kept per window, by its handle, and each frame paints them again
-//! ([`begin_frame`]). The search runs on the key press, over the lines painted in the last frame
-//! (a footer's few results), and once per frame for the key's label: nothing grows with the
-//! campaign.
+//! **The press is the button's.** An [`Undo`] registers its button as it paints: its element id,
+//! its scope, its result's order and its press, only while its middle is in view. The key calls
+//! that same press; the label (`Ctrl+Z` after the words) goes by the button's element id, so two
+//! views of one result never both show it. The root checks at the key that the page and the
+//! modal state are still those the frame was drawn for (`key_down`'s `view`), and a held key acts
+//! once until it comes up.
+//!
+//! The lines, surfaces and the last press's scope are kept per window, by its handle. The search
+//! runs on the key press and once per painted frame that has an Undo, over the Undo buttons
+//! painted (a footer's few results): nothing grows with the campaign.
+use super::Button;
 use crate::design::ResultOrder;
 use gpui::{
-    AnyWindowHandle, App, Bounds, FocusHandle, IntoElement, KeyContext, Pixels, SharedString,
-    Styled, Window,
+    AnyWindowHandle, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    KeyContext, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// The key, as a line that it presses shows it.
+/// The key, as the Undo it presses shows it.
 pub const KEY: &str = "Ctrl+Z";
 
-/// The key context of every `kit::Pane`, with its id under [`PANE_ID`].
-const PANE: &str = "SplatPane";
-const PANE_ID: &str = "pane";
+/// The key context of a scope's surface, with the scope under [`SCOPE_ID`].
+const SCOPE: &str = "UndoScope";
+const SCOPE_ID: &str = "undo-scope";
+/// The key context of a surface that claims Ctrl+Z for itself ([`UndoScope::surface_claimed`]).
+const CLAIM: &str = "UndoClaimed";
 
-/// The press of one line's Undo: what a click on its button does.
-pub(super) type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+/// The scope a focus surface and its Undo controls share. Made from the id of the place or
+/// object it names (a pane's id, a tile's, a panel's), and given to both.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UndoScope(SharedString);
 
-/// One painted kept line with an Undo.
+impl UndoScope {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self(id.into().to_string().into())
+    }
+
+    fn context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        context.add(SCOPE);
+        context.set(SCOPE_ID, self.0.clone());
+        context
+    }
+
+    /// Make `surface` this scope's focus surface: a control inside it that has the keyboard, and
+    /// a press on its blank room, reach this scope's Undo controls. It becomes `relative`.
+    ///
+    /// An element has one key context, and this sets it: a surface with a key context of its
+    /// own names it with [`UndoScope::surface_in`], never with a later `key_context`.
+    pub fn surface<E: InteractiveElement + ParentElement + Styled>(&self, surface: E) -> E {
+        self.surface_in(surface, "")
+    }
+
+    /// [`UndoScope::surface`] for a surface with its own key context `own` (`"World"`): the
+    /// surface's context names both.
+    pub fn surface_in<E: InteractiveElement + ParentElement + Styled>(
+        &self,
+        surface: E,
+        own: &str,
+    ) -> E {
+        self.surface_claimed(surface, own, false)
+    }
+
+    /// [`UndoScope::surface_in`] for a surface whose own key handler claims Ctrl+Z while
+    /// `claims` (the run's one Undo while it runs): then no Undo control takes the key or shows
+    /// it there, and the surface's handler acts alone.
+    pub fn surface_claimed<E: InteractiveElement + ParentElement + Styled>(
+        &self,
+        surface: E,
+        own: &str,
+        claims: bool,
+    ) -> E {
+        let mut context = self.context();
+        context.extend(&with(own));
+        if claims {
+            context.add(CLAIM);
+        }
+        surface
+            .key_context(context)
+            .relative()
+            .child(region(self.clone()))
+    }
+}
+
+/// The key context `own` (empty for none).
+fn with(own: &str) -> KeyContext {
+    if own.is_empty() {
+        KeyContext::default()
+    } else {
+        KeyContext::parse(own).unwrap_or_default()
+    }
+}
+
+/// The press of one Undo: what a click on its button does.
+pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One painted Undo button.
 struct Line {
-    order: ResultOrder,
-    /// Where its line was painted.
-    at: Bounds<Pixels>,
-    /// Its press; `None` while its Undo waits (the button says why).
+    id: ElementId,
+    scope: UndoScope,
+    /// Its result's order; `None` (an Undo that is not a kept result) is older than every result.
+    order: Option<ResultOrder>,
+    /// Its press; `None` while it waits (the button says why).
     press: Option<Press>,
 }
 
-/// What one window painted in its last frame.
+/// What one window painted in its last frame, and its key state.
 #[derive(Default)]
 struct Drawn {
     lines: Vec<Line>,
-    panes: Vec<(SharedString, Bounds<Pixels>)>,
-    /// Whether the page shown keeps Ctrl+Z for itself (`begin_frame`).
-    owned: bool,
-    /// The line whose Undo shows the key (`shows_key`), as the last paint chose it (`end_frame`).
-    labelled: Option<ResultOrder>,
+    /// Each scope's surface, where it was painted.
+    regions: Vec<(UndoScope, Bounds<Pixels>)>,
+    /// The Undo button that shows the key (`shows_key`), as the last paint chose it.
+    labelled: Option<ElementId>,
     /// Whether the window has a drawn frame: before it, where the keyboard is cannot be asked.
     rendered: bool,
+    /// The scopes of the surfaces the DM's last press landed in, innermost first (`end_frame`),
+    /// for the page's keyboard.
+    pressed: Vec<UndoScope>,
+    /// Ctrl+Z is down and was heard: a held key acts once.
+    held: bool,
+    /// The view the frame was drawn for (`begin_frame`).
+    view: u64,
 }
 
 #[derive(Default)]
@@ -74,119 +160,111 @@ fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) ->
 /// Where the keyboard is, for Ctrl+Z.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Keyboard {
-    /// A text field: its own history.
+    /// A text field, a note editor or a find bar: its own history.
     Field,
     /// A menu, a dialog or another raised layer is open.
     Layer,
-    /// The page shown keeps the key (`owned`).
-    Owned,
-    /// A control in the pane with this id.
-    Pane(SharedString),
-    /// The page, outside every pane.
-    Page,
-    /// Somewhere no result is pressed (the rail).
-    Elsewhere,
+    /// A surface's own key handler takes it ([`UndoScope::surface_claimed`]).
+    Claimed,
+    /// A control of this scope's surface, or the page after a press in that surface.
+    Scope(UndoScope),
+    /// No scope: nothing is pressed.
+    Nowhere,
 }
 
-fn keyboard(page: &FocusHandle, owned: bool, window: &Window, cx: &mut App) -> Keyboard {
-    if super::menu::any_open(cx)
-        || super::dialog::any_open(cx)
-        || super::find::layer_drawn(window, cx)
-    {
+/// A menu, a dialog or another raised layer is open.
+fn layer_open(window: &Window, cx: &mut App) -> bool {
+    super::menu::any_open(cx) || super::dialog::any_open(cx) || super::find::layer_drawn(window, cx)
+}
+
+fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Keyboard {
+    if layer_open(window, cx) {
         return Keyboard::Layer;
     }
     let stack = window.context_stack();
-    if super::field::typing(window) || stack.iter().any(|context| context.contains("Input")) {
+    if super::field::typing(window)
+        || super::find::bar_has_keyboard(window)
+        || stack.iter().any(|context| context.contains("Input"))
+    {
         return Keyboard::Field;
     }
-    if owned && stack.iter().any(|context| context.contains(OWNER)) {
-        return Keyboard::Owned;
+    if stack.iter().any(|context| context.contains(CLAIM)) {
+        return Keyboard::Claimed;
     }
-    let pane = stack
+    let scope = stack
         .iter()
         .rev()
-        .find(|context| context.contains(PANE))
-        .and_then(|context| context.get(PANE_ID).cloned());
-    match pane {
-        Some(pane) => Keyboard::Pane(pane),
-        None if page.contains_focused(window, cx) => Keyboard::Page,
-        None => Keyboard::Elsewhere,
+        .find(|context| context.contains(SCOPE))
+        .and_then(|context| context.get(SCOPE_ID).cloned());
+    match scope {
+        Some(scope) => Keyboard::Scope(UndoScope(scope)),
+        // The innermost surface the last press landed in that this frame still draws: the press
+        // may have closed the inner one (a form's Discard).
+        None if page.is_focused(window) => drawn(window, cx, |drawn| {
+            drawn
+                .pressed
+                .iter()
+                .find(|scope| drawn.regions.iter().any(|(drawn, _)| drawn == *scope))
+                .cloned()
+        })
+        .map_or(Keyboard::Nowhere, Keyboard::Scope),
+        None => Keyboard::Nowhere,
     }
 }
 
-/// The key context of the page that keeps Ctrl+Z while `owned` (the run's page, `RunPage`).
-pub const OWNER: &str = "RunPage";
-
-fn area(at: &Bounds<Pixels>) -> f32 {
-    f32::from(at.size.width) * f32::from(at.size.height)
-}
-
-/// The line Ctrl+Z presses: the newest of those painted where the keyboard is. A line is in the
-/// smallest pane that holds its centre; on the page, any painted line of the page.
-fn target(drawn: &Drawn, keyboard: &Keyboard, page: Option<Bounds<Pixels>>) -> Option<usize> {
-    let pane_of = |line: &Line| {
-        let centre = line.at.center();
-        drawn
-            .panes
-            .iter()
-            .filter(|(_, at)| at.contains(&centre))
-            .min_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)))
-            .map(|(id, _)| id)
-    };
-    let here = |line: &Line| match keyboard {
-        Keyboard::Pane(pane) => pane_of(line) == Some(pane),
-        Keyboard::Page => page.is_some_and(|page| page.contains(&line.at.center())),
-        Keyboard::Field | Keyboard::Layer | Keyboard::Owned | Keyboard::Elsewhere => false,
+/// The Undo Ctrl+Z presses: the newest painted Undo of the keyboard's scope.
+fn target(drawn: &Drawn, keyboard: &Keyboard) -> Option<usize> {
+    let Keyboard::Scope(scope) = keyboard else {
+        return None;
     };
     drawn
         .lines
         .iter()
         .enumerate()
-        .filter(|(_, line)| here(line))
-        .max_by_key(|(_, line)| line.order)
+        .filter(|(_, line)| line.scope == *scope)
+        .max_by_key(|(at, line)| (line.order, *at))
         .map(|(at, _)| at)
 }
 
-/// The line Ctrl+Z presses now, by its index in the last paint's lines. With no line painted it
+/// The Undo Ctrl+Z presses now, by its index in the last paint's lines. With no Undo painted it
 /// asks nothing.
 fn chosen(page: &FocusHandle, window: &Window, cx: &mut App) -> Option<usize> {
-    let (owned, empty) = drawn(window, cx, |drawn| {
-        (drawn.owned, drawn.lines.is_empty() || !drawn.rendered)
-    });
-    if empty {
+    if drawn(window, cx, |drawn| {
+        drawn.lines.is_empty() || !drawn.rendered
+    }) {
         return None;
     }
-    let keyboard = keyboard(page, owned, window, cx);
-    let region = super::find::page_bounds(window, cx);
-    drawn(window, cx, |drawn| target(drawn, &keyboard, region))
+    let keyboard = keyboard(page, window, cx);
+    drawn(window, cx, |drawn| target(drawn, &keyboard))
 }
 
 /// The window starts a frame (its root calls this as it renders, before any page draws): the
-/// last frame's lines and panes go. `owned`: the page shown keeps Ctrl+Z for itself now (the
-/// run while it runs).
-pub fn begin_frame(owned: bool, window: &Window, cx: &mut App) {
+/// last frame's Undo buttons and surfaces go. `view` names what the frame shows (the page and
+/// whether a modal is open): a key for another view acts on none of them.
+pub fn begin_frame(view: u64, window: &Window, cx: &mut App) {
     drawn(window, cx, |drawn| {
-        drawn.owned = owned;
+        drawn.view = view;
         drawn.lines.clear();
-        drawn.panes.clear();
+        drawn.regions.clear();
     });
 }
 
-/// The window's last paint (its root's last child), when every line, pane, layer and open menu
-/// of the frame is known: it chooses the line that shows the key. When that is another line than
-/// the one this frame showed it on, one more frame shows it there; that frame chooses from the
-/// same lines, so it asks for no other.
+/// The window's last paint (its root's last child), when every Undo, surface, layer and open
+/// menu of the frame is known: it chooses the Undo that shows the key. When that is another one
+/// than this frame showed it on, one more frame shows it there; that frame chooses from the same
+/// buttons, so it asks for no other. It also hears each press, to keep the scope of the surface
+/// it landed in.
 pub fn end_frame(page: FocusHandle) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            let order = chosen(&page, window, cx)
-                .map(|at| drawn(window, cx, |drawn| drawn.lines[at].order));
+            let id = chosen(&page, window, cx)
+                .map(|at| drawn(window, cx, |drawn| drawn.lines[at].id.clone()));
             let moved = drawn(window, cx, |drawn| {
                 // The first frame cannot ask where the keyboard is: the next one chooses.
                 let first = !drawn.rendered && !drawn.lines.is_empty();
-                let moved = drawn.labelled != order || first;
-                drawn.labelled = order;
+                let moved = drawn.labelled != id || first;
+                drawn.labelled = id;
                 drawn.rendered = true;
                 moved
             });
@@ -194,35 +272,76 @@ pub fn end_frame(page: FocusHandle) -> impl IntoElement {
                 // A refresh while drawing is lost: ask for it in the next frame's turn.
                 window.on_next_frame(|window, _| window.refresh());
             }
+            window.on_mouse_event(|event: &gpui::MouseDownEvent, phase, window, cx| {
+                // A press on a menu or a dialog is not a press on the page: the scope stays
+                // that of the last press there (the row whose menu it was).
+                if phase.capture() && !layer_open(window, cx) {
+                    drawn(window, cx, |drawn| {
+                        let mut landed: Vec<_> = drawn
+                            .regions
+                            .iter()
+                            .filter(|(_, at)| at.contains(&event.position))
+                            .collect();
+                        landed.sort_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)));
+                        drawn.pressed =
+                            landed.into_iter().map(|(scope, _)| scope.clone()).collect();
+                    });
+                }
+            });
         },
     )
     .absolute()
     .size_0()
 }
 
-/// Whether the kept line of `order` shows the key in this frame.
-pub(crate) fn shows_key(order: Option<ResultOrder>, window: &Window, cx: &App) -> bool {
-    let labelled = cx
-        .try_global::<Windows>()
-        .and_then(|windows| windows.0.get(&window.window_handle()))
-        .and_then(|drawn| drawn.labelled);
-    order.is_some_and(|order| labelled == Some(order))
+fn area(at: &Bounds<Pixels>) -> f32 {
+    f32::from(at.size.width) * f32::from(at.size.height)
 }
 
-/// Tell the window where a kept line with an Undo was painted (`kit::messages`, over its
-/// `kit::Message`), at each paint. A line out of view (scrolled away, clipped) is
-/// not told, so the key never presses it.
-pub(super) fn register(order: ResultOrder, press: Option<Press>) -> impl IntoElement {
+/// Whether the Undo button `id` shows the key in this frame.
+pub(crate) fn shows_key(id: &ElementId, window: &Window, cx: &App) -> bool {
+    cx.try_global::<Windows>()
+        .and_then(|windows| windows.0.get(&window.window_handle()))
+        .and_then(|drawn| drawn.labelled.as_ref())
+        .is_some_and(|labelled| labelled == id)
+}
+
+/// A surface tells the window where it was painted.
+fn region(scope: UndoScope) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
         move |at, _, window, cx| {
-            if !window.content_mask().bounds.intersects(&at) {
+            let scope = scope.clone();
+            drawn(window, cx, |drawn| drawn.regions.push((scope, at)));
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// An Undo button tells the window, at each paint, where it was painted, while its middle is in
+/// view (a button scrolled or clipped away is never pressed by the key).
+fn register(
+    id: ElementId,
+    scope: UndoScope,
+    order: Option<ResultOrder>,
+    press: Option<Press>,
+) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |at, _, window, cx| {
+            if !window.content_mask().bounds.contains(&at.center()) {
                 return;
             }
-            let press = press.clone();
-            drawn(window, cx, |drawn| {
-                drawn.lines.push(Line { order, at, press })
-            });
+            let line = Line {
+                id: id.clone(),
+                scope: scope.clone(),
+                order,
+                press: press.clone(),
+            };
+            drawn(window, cx, |drawn| drawn.lines.push(line));
         },
     )
     .absolute()
@@ -231,111 +350,182 @@ pub(super) fn register(order: ResultOrder, press: Option<Press>) -> impl IntoEle
     .size_full()
 }
 
-/// A pane's key context: the keyboard in it presses only its own lines.
-pub(super) fn pane_context(id: &gpui::ElementId) -> KeyContext {
-    let mut context = KeyContext::default();
-    context.add(PANE);
-    context.set(PANE_ID, id.to_string());
-    context
+/// The Undo look: its icon before its words. Every Undo button has it, and only this part gives
+/// it (the design lint's `undo-by-hand`).
+pub(super) fn look(button: Button) -> Button {
+    button.icon(crate::gui::icons::UNDO)
 }
 
-/// Tell the window where the pane of `id` was painted, over its parent's bounds.
-pub(super) fn register_pane(id: &gpui::ElementId) -> impl IntoElement {
-    let id = SharedString::from(id.to_string());
-    gpui::canvas(
-        |_, _, _| {},
-        move |at, _, window, cx| {
-            let id = id.clone();
-            drawn(window, cx, |drawn| drawn.panes.push((id, at)));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+/// The one Undo control: a button with the Undo icon, in its scope, pressed by a click, by
+/// Enter or Space with the keyboard on it, and by Ctrl+Z where the keyboard shares its scope. It
+/// shows `Ctrl+Z` after its words while the key presses it, unless it shows a key of its own
+/// (the run's `U`) or its caller measures it without one (`fixed_width`).
+///
+/// ```ignore
+/// kit::Undo::new(&scope, None, kit::Button::quiet(id, "Undo remove loot"), |window, cx| …)
+/// ```
+#[derive(IntoElement)]
+pub struct Undo {
+    button: Button,
+    scope: UndoScope,
+    order: Option<ResultOrder>,
+    press: Option<Press>,
+    label: bool,
 }
 
-/// Ctrl+Z (no Shift, no Alt) that nothing on the keyboard's path took: the newest Undo where the
-/// keyboard is, pressed as its button is. True when a line took the key (a waiting Undo takes it
-/// and does nothing, as its button does).
+impl Undo {
+    /// `order`: the result's order when it is a kept result (`Shown::outcome`), so the newest
+    /// of a scope is pressed first.
+    pub fn new(
+        scope: &UndoScope,
+        order: Option<ResultOrder>,
+        button: Button,
+        press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self::with_press(scope, order, button, Rc::new(press))
+    }
+
+    pub(super) fn with_press(
+        scope: &UndoScope,
+        order: Option<ResultOrder>,
+        button: Button,
+        press: Press,
+    ) -> Self {
+        Self {
+            button: look(button),
+            scope: scope.clone(),
+            order,
+            press: Some(press),
+            label: true,
+        }
+    }
+
+    /// It waits, with `reason`: its button is blocked and the key takes nothing.
+    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        if let Some(reason) = reason {
+            self.button = self.button.blocked(Some(reason));
+            self.press = None;
+        }
+        self
+    }
+
+    /// Its caller measures it with no key after its words (the run's header): the key presses
+    /// it, and it does not show `Ctrl+Z`.
+    pub fn fixed_width(mut self) -> Self {
+        self.label = false;
+        self
+    }
+}
+
+impl RenderOnce for Undo {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.button.element_id().clone();
+        let mut button = self.button;
+        if self.label && !button.has_key() && shows_key(&id, window, cx) {
+            button = button.key(KEY);
+        }
+        if let Some(press) = self.press.clone() {
+            button = button.on_click(move |_, window, cx| press(window, cx));
+        }
+        button.mark(register(id, self.scope, self.order, self.press))
+    }
+}
+
+/// Whether a key is for the view drawn now (`view`, as the root passes it to `begin_frame`). A
+/// key for another view forgets the Undo buttons: they belong to the view gone.
+fn same_view(view: u64, window: &Window, cx: &mut App) -> bool {
+    drawn(window, cx, |drawn| {
+        let same = drawn.view == view;
+        if !same {
+            drawn.lines.clear();
+            drawn.labelled = None;
+        }
+        same
+    })
+}
+
+/// Ctrl+Z (no Shift, no Alt) that nothing on the keyboard's path took, in the view `view` (the
+/// root's page and modal state now). `None`: not this part's key. `Some(press)`: the part took
+/// the key; `press` is the Undo's press to run (`None`: nothing to press, a held key, or an Undo
+/// that waits, as its button does).
 pub fn key_down(
     event: &gpui::KeyDownEvent,
     page: &FocusHandle,
+    view: u64,
     window: &mut Window,
     cx: &mut App,
-) -> bool {
+) -> Option<Option<Press>> {
     let keys = &event.keystroke;
     if keys.key != "z" || !keys.modifiers.control || keys.modifiers.shift || keys.modifiers.alt {
-        return false;
+        return None;
     }
-    let Some(at) = chosen(page, window, cx) else {
-        return false;
-    };
-    let press = drawn(window, cx, |drawn| drawn.lines[at].press.clone());
-    if let Some(press) = press {
-        press(window, cx);
+    // A held key acts once, until it comes up (`key_up`).
+    if event.is_held || drawn(window, cx, |drawn| std::mem::replace(&mut drawn.held, true)) {
+        return Some(None);
     }
-    true
+    if !same_view(view, window, cx) {
+        return None;
+    }
+    let at = chosen(page, window, cx)?;
+    Some(drawn(window, cx, |drawn| drawn.lines[at].press.clone()))
+}
+
+/// A key comes up: Z ends a held Ctrl+Z (`key_down`).
+pub fn key_up(event: &gpui::KeyUpEvent, window: &Window, cx: &mut App) {
+    if event.keystroke.key == "z" {
+        drawn(window, cx, |drawn| drawn.held = false);
+    }
+}
+
+/// The window lost or got the keyboard: a key held before it ends.
+pub fn activation(window: &Window, cx: &mut App) {
+    drawn(window, cx, |drawn| drawn.held = false);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{point, px, size};
 
-    fn line(order: u64, x: f32) -> Line {
+    fn line(order: Option<u64>, scope: &str) -> Line {
         Line {
-            order: ResultOrder::numbered(order),
-            at: Bounds::new(point(px(x), px(10.0)), size(px(20.0), px(20.0))),
+            id: ElementId::Name(format!("{scope}-{order:?}").into()),
+            scope: UndoScope(scope.to_owned().into()),
+            order: order.map(ResultOrder::numbered),
             press: None,
         }
     }
 
-    fn at(x: f32, width: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(x), px(0.0)), size(px(width), px(100.0)))
-    }
-
-    /// The keyboard's pane gets its own newest line, never a newer one of another pane; the page
-    /// gets its newest; a field, a layer and the run's own key get none.
+    /// The keyboard's scope gets its own newest Undo, never a newer one of another scope; an
+    /// Undo that is no kept result is older than every result; a field, a layer, a claim and no
+    /// scope get none.
     #[test]
-    fn the_key_presses_the_newest_line_where_the_keyboard_is() {
+    fn the_key_presses_the_newest_undo_of_the_keyboards_scope() {
         let drawn = Drawn {
-            // A (order 1) and A2 (order 3) in the list, B (order 2) in the detail, newest of all
-            // C (order 4) in a pane inside the detail.
-            lines: vec![line(1, 10.0), line(2, 210.0), line(3, 40.0), line(4, 260.0)],
-            panes: vec![
-                ("list".into(), at(0.0, 200.0)),
-                ("detail".into(), at(200.0, 200.0)),
-                ("inner".into(), at(250.0, 50.0)),
+            lines: vec![
+                line(Some(1), "list"),
+                line(Some(2), "detail"),
+                line(Some(3), "list"),
+                line(None, "detail"),
+                line(Some(4), "tile"),
             ],
-            owned: false,
-            labelled: None,
-            rendered: true,
+            ..Drawn::default()
         };
-        let page = Some(at(0.0, 400.0));
-        let order =
-            |keyboard: Keyboard| target(&drawn, &keyboard, page).map(|at| drawn.lines[at].order);
+        let pressed =
+            |keyboard: Keyboard| target(&drawn, &keyboard).map(|at| drawn.lines[at].order);
+        let scope = |name: &str| Keyboard::Scope(UndoScope(name.to_owned().into()));
+        assert_eq!(pressed(scope("list")), Some(Some(ResultOrder::numbered(3))));
         assert_eq!(
-            order(Keyboard::Pane("list".into())),
-            Some(ResultOrder::numbered(3))
+            pressed(scope("detail")),
+            Some(Some(ResultOrder::numbered(2)))
         );
-        assert_eq!(
-            order(Keyboard::Pane("detail".into())),
-            Some(ResultOrder::numbered(2))
-        );
-        assert_eq!(
-            order(Keyboard::Pane("inner".into())),
-            Some(ResultOrder::numbered(4))
-        );
-        assert_eq!(order(Keyboard::Pane("other".into())), None);
-        assert_eq!(order(Keyboard::Page), Some(ResultOrder::numbered(4)));
+        assert_eq!(pressed(scope("other")), None);
         for keyboard in [
             Keyboard::Field,
             Keyboard::Layer,
-            Keyboard::Owned,
-            Keyboard::Elsewhere,
+            Keyboard::Claimed,
+            Keyboard::Nowhere,
         ] {
-            assert_eq!(order(keyboard), None);
+            assert_eq!(pressed(keyboard), None);
         }
     }
 }

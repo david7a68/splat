@@ -350,53 +350,65 @@ fn the_kit_parts_work() {
         undo.top() < text.bottom() && undo.left() - text.right() == super::theme::L,
         "the Undo after the words keeps its place: {text:?} {undo:?}"
     );
-    // Ctrl+Z presses the newest Undo where the keyboard is (`kit::undo_key`), as its button does.
-    // Rook's result is newer than Ash's, and each is in a pane of its own.
+    // Ctrl+Z presses the newest Undo of the scope the keyboard is in (`kit::undo_key`), as its
+    // button does. Each line is in a pane of its own, each pane its scope; Rook's is newer.
     let undone = |shell: &mut Shell| {
         shell.update(|root, _, _| {
             let gallery = root.gallery.as_mut().expect("the gallery");
             std::mem::take(&mut gallery.pressed).join(",")
         })
     };
-    let keyed = |shell: &mut Shell, ticket: u64| {
-        shell.update(move |_, window, cx| {
-            super::kit::undo_key::shows_key(
-                Some(crate::design::ResultOrder::numbered(ticket)),
-                window,
-                cx,
-            )
-        })
+    // The label as it is drawn: `Ctrl+Z` laid out inside the Undo's button.
+    let labelled = |shell: &mut Shell, undo: &str| {
+        let at = shell.bounds(undo).expect("its Undo");
+        shell
+            .texts()
+            .iter()
+            .any(|(words, seen)| words == "Ctrl+Z" && at.contains(&seen.center()))
     };
-    let (ash, rook) = (u64::MAX / 2, u64::MAX / 2 + 1);
-    // The keyboard in Ash's pane: Ash's Undo shows the key and takes it, never Rook's newer one
-    // in the other pane.
-    shell.click("id:g-in-ash");
+    let (ash, rook) = ("Undo remove Ash", "Undo remove Rook");
+    // The keyboard in Rook's pane: Rook's Undo shows the key and takes it.
+    shell.click("id:g-in-rook");
     undone(&mut shell);
     assert!(
-        keyed(&mut shell, ash) && !keyed(&mut shell, rook),
-        "Ash's line shows Ctrl+Z"
-    );
-    shell.press("ctrl-z");
-    assert_eq!(undone(&mut shell), "undo-ash", "the pane's own Undo");
-    shell.click("id:g-in-rook");
-    assert!(
-        keyed(&mut shell, rook) && !keyed(&mut shell, ash),
+        labelled(&mut shell, rook) && !labelled(&mut shell, ash),
         "Rook's line shows Ctrl+Z"
     );
     shell.press("ctrl-z");
-    assert_eq!(undone(&mut shell), "undo-rook");
-    // The keyboard on the page, in no pane: the page's newest Undo.
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    assert_eq!(undone(&mut shell), "undo-rook", "the pane's own Undo");
+    // From there to blank room in Ash's pane: the page has the keyboard, and the press says
+    // whose scope it is. Ash's Undo, never Rook's newer one.
+    let edit = shell.bounds("id:g-in-ash").expect("Ash's button");
+    shell.click_at(point(edit.left() + px(4.0), edit.bottom() + px(12.0)));
+    assert!(
+        labelled(&mut shell, ash) && !labelled(&mut shell, rook),
+        "Ash's line shows Ctrl+Z"
+    );
     shell.press("ctrl-z");
-    assert_eq!(undone(&mut shell), "undo-rook", "the page's newest");
-    // A text field keeps Ctrl+Z for its own edits; an open menu takes it from every result.
+    assert_eq!(undone(&mut shell), "undo-ash", "the scope of the press");
+    // A control in Ash's pane has the keyboard: Ash's.
+    shell.click("id:g-in-ash");
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-ash");
+    // A text field (in no pane) keeps Ctrl+Z for its own edits.
     shell.click("Campaign name");
     assert!(
-        !keyed(&mut shell, ash) && !keyed(&mut shell, rook),
+        !labelled(&mut shell, ash) && !labelled(&mut shell, rook),
         "no line shows the key"
     );
     shell.press("ctrl-z");
     assert_eq!(undone(&mut shell), "", "a field's Ctrl+Z is its own");
+    // From there the keyboard to the page, whose last press was in no scope: no Undo shows the
+    // key or takes it.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.settle();
+    assert!(
+        !labelled(&mut shell, ash) && !labelled(&mut shell, rook),
+        "no scope, no key"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "", "no scope, no press");
+    // An open menu takes it from every result.
     shell.click("Packages");
     shell.press("ctrl-z");
     assert_eq!(

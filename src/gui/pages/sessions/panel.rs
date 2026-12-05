@@ -73,13 +73,17 @@ pub(super) fn render(
         }
     };
     let lines = root.app.sessions.gv_panel_footer();
+    // The panel is one Undo scope: its frame is the surface.
+    let scope = kit::UndoScope::new("notes-panel");
     let footer = footer::lines(
         "notes-panel-footer",
+        &scope,
         lines,
         Rc::new(|root, press, _, _| root.app.sessions.gv_panel_press(press)),
         cx,
     );
-    let panel = div()
+    let panel = scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()

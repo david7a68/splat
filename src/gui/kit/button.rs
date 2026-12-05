@@ -60,6 +60,8 @@ pub struct Button {
     /// after a key (`track`).
     ring_always: bool,
     on_click: Option<OnClick>,
+    /// A part that takes no room, over the button (`mark`).
+    mark: Option<gpui::AnyElement>,
 }
 
 impl Button {
@@ -84,7 +86,25 @@ impl Button {
             focus: None,
             ring_always: false,
             on_click: None,
+            mark: None,
         }
+    }
+
+    /// Its element id.
+    pub(super) fn element_id(&self) -> &ElementId {
+        &self.id
+    }
+
+    /// Whether it shows a key after its words (`key`).
+    pub(super) fn has_key(&self) -> bool {
+        self.key.is_some()
+    }
+
+    /// A part that takes no room, laid over the button: an absolute element that tells the
+    /// window where the button was painted (`kit::undo_key::Undo`).
+    pub(super) fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.mark = Some(mark.into_any_element());
+        self
     }
 
     /// Keep its keyboard focus in `handle`, so the caller can give it the keyboard (a dialog's
@@ -448,7 +468,10 @@ impl RenderOnce for Button {
             } else {
                 c.faint
             };
-            button = button.child(div().pl(S).ty(Type::Small).text_color(key_color).child(key));
+            let shown = div().pl(S).ty(Type::Small).text_color(key_color);
+            #[cfg(test)]
+            let shown = super::shown_text(shown, &key);
+            button = button.child(shown.child(key));
         }
         let whole = cut
             .as_ref()
@@ -468,6 +491,9 @@ impl RenderOnce for Button {
             }
         } else {
             button = button.opacity(DISABLED_OPACITY);
+        }
+        if let Some(mark) = self.mark {
+            button = button.relative().child(mark);
         }
         let button = target(button, self.label.clone());
         // A button whose accessible name says more than its words (`Add Long rest`, `Change

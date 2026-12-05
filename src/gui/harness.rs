@@ -926,6 +926,27 @@ impl Shell {
         self.settle();
     }
 
+    /// Change the app with `update`, then press and let go `keystroke` in the same turn, with no
+    /// frame drawn between (a key that comes before the change is drawn), then settle.
+    pub(crate) fn update_then_press(
+        &mut self,
+        update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>),
+        keystroke: &str,
+    ) {
+        let os = self.cx.update(|cx| cx.platform_info().os);
+        let keystroke = Keystroke::parse_with_os(keystroke, os)
+            .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"));
+        let root = self.root.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                root.update(cx, |root, cx| update(root, window, cx));
+                window.dispatch_keystroke(keystroke.clone(), cx);
+                window.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+            })
+            .expect("the window");
+        self.settle();
+    }
+
     /// Let the key `keystroke` up (the end of `key_down`), then settle.
     pub(crate) fn key_up(&mut self, keystroke: &str) {
         let os = self.cx.update(|cx| cx.platform_info().os);

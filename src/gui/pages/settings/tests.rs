@@ -289,9 +289,24 @@ fn remove_asks_first() {
         "the fixture holds the name"
     );
     std::fs::write(&manifest, &renamed).unwrap();
-    // Undo of A by Ctrl+Z, which presses the newest Undo where the keyboard is (A's, the newer
-    // of the two): its registration comes back at its place, open again; B stays removed.
-    shell.press("ctrl-z");
+    // Ctrl+Z that comes after a change of page, before a frame shows it: the Undo drawn is of
+    // the page gone, so nothing is undone.
+    shell.update_then_press(|root, _, cx| root.show_page(Page::World, cx), "ctrl-z");
+    assert!(
+        active(&mut shell).is_some_and(|id| id != first.id),
+        "no Undo of a page gone"
+    );
+    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    // Undo of A by Ctrl+Z, which presses the newest Undo of the campaigns pane (A's, the newer
+    // of the two): its registration comes back at its place, open again; B stays removed. The
+    // key is held down across a frame: it acts once.
+    shell.key_down("ctrl-z");
+    shell.key_down("ctrl-z");
+    shell.key_up("ctrl-z");
+    assert!(
+        shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
+        "B stays removed"
+    );
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
     assert!(

@@ -7,6 +7,11 @@ use crate::gui::theme::{Density, FORM_WIDTH, L, LIST_MEASURE, S, Type, XS, color
 use crate::gui::{SplatRoot, icons};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 
+/// The Undo scope of the page's one pane: its results and its controls share it.
+fn scope() -> kit::UndoScope {
+    kit::UndoScope::new("campaign-link")
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     _: &mut Window,
@@ -86,8 +91,11 @@ pub(super) fn render(
         column = column.child(kit::gap(S));
         column = column.child(campaign_list::details_form(root, true, lock, cx));
     }
-    let mut pane = Pane::new("campaign-link").flush().child(column);
-    for line in settings::footer("campaign-link-footer", lines, cx) {
+    let mut pane = Pane::new("campaign-link")
+        .flush()
+        .scope(&scope())
+        .child(column);
+    for line in settings::footer("campaign-link-footer", &scope(), lines, cx) {
         pane = pane.footer(line);
     }
     pane.into_any_element()
@@ -179,6 +187,7 @@ fn session_folder(
     }
     let messages = kit::messages::lines(
         "session-folder-messages",
+        &scope(),
         lines,
         settings::on_press(cx, |root, press, cx| {
             let crate::Splat {

@@ -108,6 +108,12 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
+/// The Undo scope of the page's right side (the open note, the forms, the checks): its results
+/// and its controls share it, whichever view it shows (`kit::undo_key`).
+pub(super) fn detail_scope() -> kit::UndoScope {
+    kit::UndoScope::new("world-detail")
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,

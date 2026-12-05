@@ -7,20 +7,24 @@
 //! ```ignore
 //! let frame = PaneFrame::new();
 //! let messages = page.list_messages(&frame, …);
-//! let lines = kit::messages::lines("timeline-footer", messages.into_plain(),
+//! let scope = kit::UndoScope::new("timeline-list");
+//! let lines = kit::messages::lines("timeline-footer", &scope, messages.into_plain(),
 //!     cx.listener(|root, pressed: &kit::messages::Pressed<ListAct>, _, cx| {
 //!         if let Some(press) = pressed.take() { …; cx.notify() }
 //!     }));
-//! kit::Pane::new("timeline-list").footer_all(lines)
+//! kit::Pane::new("timeline-list").scope(&scope).footer_all(lines)
 //! ```
+//!
+//! Each line's Undo is a `kit::Undo` in the given scope (`kit::undo_key`): Ctrl+Z presses it
+//! where the keyboard is in that scope's surface.
+use super::undo_key::{Undo, UndoScope};
 use super::{Button, IconButton, Link, Message, Tone};
 use crate::design::outcome::Press;
 use crate::design::outcome::plain::{ChoiceForm, PlainLine};
 use crate::gui::icons;
 use crate::gui::theme::{Density, Type, colors};
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div,
+    AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -48,9 +52,10 @@ pub fn tone(tone: crate::design::Tone) -> Tone {
     }
 }
 
-/// Every line, in the order given, each with its own id under `id`.
+/// Every line, in the order given, each with its own id under `id`, its Undo in `scope`.
 pub fn lines<A: Clone + 'static>(
     id: impl Into<ElementId>,
+    scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
     on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
@@ -60,37 +65,46 @@ pub fn lines<A: Clone + 'static>(
         .into_iter()
         .enumerate()
         .map(|(at, line)| {
-            message(line_id(&id, at, &line), line, on_press.clone(), false).into_any_element()
+            message(
+                line_id(&id, at, &line),
+                scope,
+                line,
+                on_press.clone(),
+                false,
+            )
+            .into_any_element()
         })
         .collect()
 }
 
-/// Every line, as `lines`, with each Undo fitted to the footer's width.
+/// The room a footer gives its lines (`lines_in`): its width, and its kept Undo widths.
+pub struct Room<'a> {
+    pub width: gpui::Pixels,
+    pub widths: &'a mut UndoWidths,
+}
+
+/// Every line, as `lines`, with each Undo fitted to the footer's `room`. `scope` may be a
+/// surface far from the footer (a DM screen tile's, for its results in the page's footer).
 pub fn lines_in<A: Clone + 'static>(
     id: impl Into<ElementId>,
+    scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
-    width: gpui::Pixels,
-    widths: &mut UndoWidths,
+    room: Room<'_>,
     window: &Window,
     cx: &App,
     on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
     let id: ElementId = id.into();
     let on_press: OnPress<A> = Rc::new(on_press);
+    let Room { width, widths } = room;
     lines
         .into_iter()
         .enumerate()
         .map(|(at, line)| {
-            let keyed = super::undo_key::shows_key(line.ticket_order(), window, cx);
+            let id = line_id(&id, at, &line);
+            let keyed = super::undo_key::shows_key(&undo_id(&id), window, cx);
             let label = label_of(&line, window, widths, width, keyed);
-            message_in(
-                line_id(&id, at, &line),
-                line,
-                on_press.clone(),
-                false,
-                label,
-            )
-            .into_any_element()
+            message_in(id, scope, line, on_press.clone(), false, label).into_any_element()
         })
         .collect()
 }
@@ -108,15 +122,19 @@ pub enum UndoLabel {
     Short,
 }
 
+/// The element id of the Undo of the line `line` (`line_id`).
+fn undo_id(line: &ElementId) -> ElementId {
+    ElementId::NamedChild(std::sync::Arc::new(line.clone()), "undo".into())
+}
+
 /// An Undo of `words` with `label`: a quiet button that may start a line.
 fn undo_button(id: ElementId, words: &str, label: UndoLabel) -> Button {
-    match label {
+    super::undo_key::look(match label {
         UndoLabel::Whole => Button::quiet(id, words.to_owned()),
         UndoLabel::Short => Button::quiet(id, UNDO_SHORT)
             .name(words.to_owned())
             .hint(words.to_owned()),
-    }
-    .icon(icons::UNDO)
+    })
     .density(Density::Read)
     .line_start()
 }
@@ -248,40 +266,24 @@ fn line_id<A>(id: &ElementId, at: usize, line: &PlainLine<A>) -> ElementId {
     ElementId::NamedChild(std::sync::Arc::new(id.clone()), SharedString::from(name))
 }
 
-/// A kept line's Undo, with Ctrl+Z after its words while the key presses it
-/// (`kit::undo_key::shows_key`).
-#[derive(IntoElement)]
-struct KeyedUndo {
-    button: Button,
-    order: Option<crate::design::ResultOrder>,
-}
-
-impl RenderOnce for KeyedUndo {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if super::undo_key::shows_key(self.order, window, cx) {
-            self.button.key(super::undo_key::KEY)
-        } else {
-            self.button
-        }
-    }
-}
-
 /// One line as a message: its words, its file line and help, its Undo first, then its choices
 /// (a choice that loses something last, `L` after the others), each choice's help under it.
 /// Every control's words are its accessible name, so the harness finds it by them.
 /// `small`: a row's own message.
 pub fn message<A: Clone + 'static>(
     id: ElementId,
+    scope: &UndoScope,
     line: PlainLine<A>,
     on_press: OnPress<A>,
     small: bool,
 ) -> Message {
-    message_in(id, line, on_press, small, UndoLabel::Whole)
+    message_in(id, scope, line, on_press, small, UndoLabel::Whole)
 }
 
 /// `message`, with its Undo's label as `undo_label` gave it.
 fn message_in<A: Clone + 'static>(
     id: ElementId,
+    scope: &UndoScope,
     line: PlainLine<A>,
     on_press: OnPress<A>,
     small: bool,
@@ -372,22 +374,14 @@ fn message_in<A: Clone + 'static>(
         };
         // It may start a line (under the words, or wrapped there): its words start at the text
         // edge, and beside the words the band's gap takes its hang back.
-        let button = undo_button(child("undo"), &undo.label, undo_label);
+        let button = undo_button(undo_id(&id), &undo.label, undo_label);
         if !under {
             message = message.hang(button.hang());
         }
-        let order = line.ticket_order();
-        if let Some(order) = order {
-            let waits = undo.locked.is_some();
-            message = message.mark(super::undo_key::register(
-                order,
-                (!waits).then(|| press.clone()),
-            ));
-        }
-        let button = button
-            .blocked(undo.locked.clone())
-            .on_click(move |_, window, cx| press(window, cx));
-        message = message.action(KeyedUndo { button, order });
+        message = message.action(
+            Undo::with_press(scope, line.ticket_order(), button, press)
+                .blocked(undo.locked.clone()),
+        );
     }
     // A message whose choices have help puts each choice on a line of its own, its help under it
     // (ruling M8: the help reads as its own choice's, never the next one's).

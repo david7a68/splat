@@ -75,7 +75,7 @@ fn pane(
     footer: Vec<AnyElement>,
     body: impl IntoElement,
 ) -> AnyElement {
-    let mut pane = kit::Pane::new(id).flush();
+    let mut pane = kit::Pane::new(id).flush().scope(&super::detail_scope());
     for line in footer {
         pane = pane.footer(line);
     }
@@ -713,6 +713,7 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
     };
     let footer = kit::messages::lines(
         "world-repair-footer",
+        &super::detail_scope(),
         lines,
         cx.listener(
             |root: &mut SplatRoot,

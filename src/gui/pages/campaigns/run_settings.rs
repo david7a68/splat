@@ -178,8 +178,10 @@ pub(super) fn render(
         }
     }
     let press_active = active.clone();
+    let scope = kit::UndoScope::new("run-settings");
     let footer = kit::messages::lines(
         "run-settings-footer",
+        &scope,
         lines,
         settings::on_press(cx, move |root, press, cx| {
             let SplatRoot { app, ctx, .. } = root;
@@ -188,7 +190,10 @@ pub(super) fn render(
             cx.notify();
         }),
     );
-    let mut pane = Pane::new("run-settings").flush().child(column);
+    let mut pane = Pane::new("run-settings")
+        .flush()
+        .scope(&scope)
+        .child(column);
     for line in footer {
         pane = pane.footer(line);
     }

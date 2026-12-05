@@ -33,6 +33,8 @@ pub struct Pane {
     ruled: bool,
     /// The find in the pane's text: its bar above the scroll (`find`).
     find: Option<(super::FindHandle, SharedString)>,
+    /// The Undo scope it is the surface of (`scope`).
+    scope: Option<super::UndoScope>,
 }
 
 impl Pane {
@@ -47,7 +49,16 @@ impl Pane {
             handle: None,
             ruled: false,
             find: None,
+            scope: None,
         }
+    }
+
+    /// The pane is the focus surface of `scope` (`kit::undo_key`): with the keyboard on a
+    /// control in it, or after a press on its blank room, Ctrl+Z presses the newest Undo of that
+    /// scope, its own footer's or one drawn elsewhere for it.
+    pub fn scope(mut self, scope: &super::UndoScope) -> Self {
+        self.scope = Some(scope.clone());
+        self
     }
 
     /// The body scrolls by a handle the page keeps: a reader's typed jump to a heading
@@ -142,18 +153,22 @@ impl RenderOnce for Pane {
             (find, bar)
         });
         let (find, bar) = find.unzip();
-        // The keyboard in the pane presses only its own results' Undo (`kit::undo_key`).
-        div()
-            .key_context(super::undo_key::pane_context(&self.id))
-            .relative()
-            .child(super::undo_key::register_pane(&self.id))
-            .flex()
+        let pane = div();
+        // The pane is its scope's surface (`scope`): Ctrl+Z with the keyboard in it presses that
+        // scope's Undo (`kit::undo_key`).
+        let pane = match &self.scope {
+            Some(scope) => scope.surface(pane),
+            None => pane,
+        };
+        pane.flex()
             .flex_col()
             .size_full()
             .min_h_0()
             .when(self.padded, |pane| pane.px(M))
             .when_some(find, |pane, find| {
-                pane.on_action(find.on_find()).child(find.region())
+                pane.relative()
+                    .on_action(find.on_find())
+                    .child(find.region())
             })
             .when_some(self.header, |pane, header| pane.child(header))
             .children(bar)

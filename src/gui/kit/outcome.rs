@@ -55,8 +55,6 @@ pub struct Message {
     whole: Option<(gpui::ElementId, SharedString)>,
     /// How far the first action hangs left of its place (`Button::hang`).
     hang: gpui::Pixels,
-    /// Parts that take no room, over the whole message (`mark`).
-    marks: Vec<AnyElement>,
 }
 
 impl Message {
@@ -73,7 +71,6 @@ impl Message {
             actions_under: false,
             whole: None,
             hang: gpui::px(0.0),
-            marks: Vec::new(),
         }
     }
 
@@ -111,13 +108,6 @@ impl Message {
     /// `Small` words (a row's own fault).
     pub fn small(mut self) -> Self {
         self.small = true;
-        self
-    }
-
-    /// A part that takes no room, laid over the whole message: an absolute element that tells
-    /// the window where the message was painted (`kit::undo_key::register`).
-    pub fn mark(mut self, mark: impl IntoElement) -> Self {
-        self.marks.push(mark.into_any_element());
         self
     }
 
@@ -216,8 +206,6 @@ impl RenderOnce for Message {
             words
         };
         div()
-            .relative()
-            .children(self.marks)
             .flex()
             .flex_row()
             .items_start()
