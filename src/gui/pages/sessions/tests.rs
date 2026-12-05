@@ -3218,7 +3218,8 @@ fn notes_panel_beside_another_page() {
         handle.focus(window, cx);
         handle.select(range, window, cx);
     });
-    shell.press("ctrl-k");
+    // The rail's Lookup: Ctrl+K on selected words links them (the note editor's link picker).
+    shell.click("Lookup");
     assert!(
         shell.read(|root| root.app.lookup.open),
         "Lookup covers the notes"
