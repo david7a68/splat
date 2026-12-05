@@ -1,6 +1,7 @@
 //! The Party page and the party bar on the Session page (state: `src/party.rs` (`PartyPage`),
 //! `src/party_support/sheets.rs`, `src/party_bar.rs`, `Splat::party_bar`).
 pub(crate) mod bar;
+mod by_hand;
 mod list;
 pub(crate) mod sheet;
 pub(crate) mod sync_editor;
@@ -12,6 +13,8 @@ use crate::gui::theme::{Type, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use splat_party_page::PartyHeader;
+
+pub(crate) use by_hand::save_key;
 
 /// This area's GPUI-only state, kept in `root.pages.party`.
 #[derive(Default)]
@@ -30,6 +33,9 @@ pub struct State {
     pub(crate) bar_hold: Option<splat_party::party_bar::Hold>,
     /// The party bar's `N more`, a keyboard stop.
     pub(crate) more_focus: Option<gpui::FocusHandle>,
+    /// A member was chosen: on a page too narrow for the sheet beside the list, the chosen
+    /// sheet takes the list's place until `Back to the party`.
+    pub(crate) sheet_open: bool,
 }
 
 /// Once, when the root is built.
@@ -88,6 +94,15 @@ pub(crate) fn render(
                 .into_any_element(),
         );
     }
+    actions.push(
+        Button::quiet("party-add", "Add a character")
+            .icon(icons::ADD)
+            .on_click(cx.listener(|root, _, _, cx| {
+                root.app.party.by_hand.add();
+                cx.notify();
+            }))
+            .into_any_element(),
+    );
     let mut page = div()
         .flex()
         .flex_col()
@@ -119,6 +134,14 @@ pub(crate) fn render(
         }),
     );
     let body = body(root, session.is_some(), linked, window, cx);
+    // A note in the by-hand folder that Splat cannot read stops only itself: it is named here.
+    let faults = root.app.party.by_hand.faults().iter().map(|fault| {
+        kit::Message::new(
+            kit::Tone::Warning,
+            format!("{}: {}", fault.path, fault.reason),
+        )
+        .into_any_element()
+    });
     page.child(
         div()
             .flex()
@@ -126,6 +149,7 @@ pub(crate) fn render(
             .flex_1()
             .min_h_0()
             .child(body)
+            .children(faults.collect::<Vec<_>>())
             .children(footer),
     )
     .into_any_element()
@@ -147,43 +171,99 @@ fn body(
             Button::primary(id, words)
         }
     };
-    if !linked {
-        let action = if !connected {
-            button("party-connect", "Connect D&D Beyond").on_click(cx.listener(|root, _, _, cx| {
-                root.app.party_page.wants_settings = true;
+    // The list takes about half the page beside its portraits: the page's own width, which
+    // the side panel and the rail's drag change.
+    let room = root.page_width(window, cx);
+    let list_width = (room * 0.46 + px(54.0)).clamp(px(384.0), px(624.0));
+    // The sheet's room: the page less the list at its drawn width (the DM's, when dragged)
+    // and the sheet's left gap.
+    let drawn = kit::edge::column_width("party_members", cx)
+        .map_or(list_width, px)
+        .clamp(px(384.0), px(694.0));
+    let sheet_room = room - drawn - crate::gui::theme::M;
+    // Too narrow for a pane beside the list (Lookup open in a small window): the open form or
+    // the chosen sheet takes the list's place, and `Back to the party` gives the list back.
+    let narrow = sheet_room < FORM_LEAST;
+    let by_hand = &mut root.app.party.by_hand;
+    let hand_members = !by_hand.members().is_empty();
+    let hand_open = by_hand.form.is_some();
+    // With no linked sheet open, the first member made by hand opens, where it has room beside
+    // the list.
+    if !narrow
+        && !hand_open
+        && hand_members
+        && (root.app.party.reader.selected.is_none() || root.app.party.reader.members.is_empty())
+    {
+        let first = by_hand.members()[0].id;
+        by_hand.select(first);
+    }
+    let hand = hand_members || hand_open;
+    if !linked && !hand {
+        let add =
+            button("party-empty-add", "Add a character").on_click(cx.listener(|root, _, _, cx| {
+                root.app.party.by_hand.add();
                 cx.notify();
-            }))
+            }));
+        let other = if !connected {
+            Link::new("party-connect", "Connect D&D Beyond").on_click(cx.listener(
+                |root, _, _, cx| {
+                    root.app.party_page.wants_settings = true;
+                    cx.notify();
+                },
+            ))
         } else {
-            button("party-link", "Link this campaign").on_click(cx.listener(|root, _, _, cx| {
+            Link::new("party-link", "Link this campaign").on_click(cx.listener(|root, _, _, cx| {
                 root.app.party_page.wants_link_page = true;
                 cx.notify();
             }))
         };
+        let actions = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(crate::gui::theme::L)
+            .child(add)
+            .child(other);
         return super::page_empty(
             crate::Page::Party,
             icons::PARTY,
-            if connected {
-                "Link this campaign to D&D Beyond to see its party"
-            } else {
-                "Connect D&D Beyond to see the party"
-            },
+            "This campaign has no party yet",
             Some(if connected {
-                "Choose its D&D Beyond campaign under Campaign → Link and folder."
+                "Add each character by hand, or link this campaign to D&D Beyond under Campaign → Link and folder to read their sheets."
             } else {
-                "First connect your D&D Beyond account. Then choose its campaign under Campaign → Link and folder."
+                "Add each character by hand, or connect your D&D Beyond account to read their sheets."
             }),
-            Some(action.into_any_element()),
+            Some(actions.into_any_element()),
         )
         .into_any_element();
     }
     let reader = &root.app.party.reader;
-    if reader.members.is_empty() {
+    if reader.members.is_empty() && !hand {
+        if reader.loading() && !reader.loaded {
+            return div().into_any_element();
+        }
+        // Connected, the header's Refresh party reads the party (again); no Connect is offered.
+        // Not connected, Connect is the one next step.
+        if connected {
+            return super::page_empty(
+                crate::Page::Party,
+                icons::PARTY,
+                if reader.loaded {
+                    "This campaign has no party members"
+                } else {
+                    "No characters yet"
+                },
+                Some("Add characters to the campaign in D&D Beyond, then select Refresh party."),
+                None::<AnyElement>,
+            )
+            .into_any_element();
+        }
         if reader.loaded {
             return super::page_empty(
                 crate::Page::Party,
                 icons::PARTY,
                 "This campaign has no party members",
-                Some("Add characters in D&D Beyond, then refresh the party."),
+                Some("Add characters to the campaign in D&D Beyond, then connect to read them."),
                 Some(
                     Link::new("party-empty-connect", "Connect D&D Beyond")
                         .on_click(cx.listener(|root, _, _, cx| {
@@ -195,38 +275,69 @@ fn body(
             )
             .into_any_element();
         }
-        if !reader.loading() {
-            return super::page_empty(
-                crate::Page::Party,
-                icons::PARTY,
-                "No characters yet",
-                Some("Connect to D&D Beyond in Settings to load this party."),
-                Some(
-                    button("party-none-connect", "Connect D&D Beyond")
-                        .on_click(cx.listener(|root, _, _, cx| {
-                            root.app.party_page.wants_settings = true;
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ),
-            )
-            .into_any_element();
-        }
-        return div().into_any_element();
+        return super::page_empty(
+            crate::Page::Party,
+            icons::PARTY,
+            "No characters yet",
+            Some("Connect to D&D Beyond in Settings to load this party."),
+            Some(
+                button("party-none-connect", "Connect D&D Beyond")
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        root.app.party_page.wants_settings = true;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ),
+        )
+        .into_any_element();
     }
     let tonight = splat_party_page::tonight_words(&root.app.party).map(kit::help);
-    // The list takes about half the page beside its portraits: the page's own width, which
-    // the side panel and the rail's drag change.
-    let room = root.page_width(window, cx);
-    let list_width = (room * 0.46 + px(54.0)).clamp(px(384.0), px(624.0));
+    // Too narrow for a pane beside the list: the open form, or the chosen linked sheet, takes
+    // the list's place.
+    let alone = if narrow {
+        by_hand::pane(root, cx).or_else(|| {
+            (root.pages.party.sheet_open && root.app.party.reader.selected.is_some())
+                .then(|| sheet::view(root, connected, room, window, cx))
+        })
+    } else {
+        None
+    };
+    if let Some(pane) = alone {
+        let back = kit::Button::quiet("party-hand-back", "Back to the party")
+            .icon(icons::HISTORY_BACK)
+            .on_click(cx.listener(|root, _, _, cx| {
+                root.app.party.by_hand.leave();
+                if root.app.party.by_hand.form.is_none() {
+                    root.pages.party.sheet_open = false;
+                }
+                cx.notify();
+            }));
+        return div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(tonight)
+            .child(back)
+            .child(div().flex_1().min_h_0().child(pane))
+            .into_any_element();
+    }
+    if narrow {
+        // No room for a pane beside the list: the list alone, and a row opens its form or its
+        // sheet in the list's place.
+        let list = list::list(root, room, cx);
+        return div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(tonight)
+            .child(div().flex_1().min_h_0().child(list))
+            .into_any_element();
+    }
     let list = list::list(root, list_width, cx);
-    // The sheet's room: the page less the list at its drawn width (the DM's, when dragged)
-    // and the sheet's left gap.
-    let drawn = kit::edge::column_width("party_members", cx)
-        .map_or(list_width, px)
-        .clamp(px(384.0), px(694.0));
-    let sheet_room = room - drawn - crate::gui::theme::M;
-    let sheet = sheet::view(root, connected, sheet_room, window, cx);
+    let sheet = match by_hand::pane(root, cx) {
+        Some(pane) => pane,
+        None => sheet::view(root, connected, sheet_room, window, cx),
+    };
     div()
         .flex()
         .flex_col()
@@ -240,6 +351,9 @@ fn body(
         )
         .into_any_element()
 }
+
+/// The least room of the form made by hand beside the list: its widest line of numbers.
+const FORM_LEAST: gpui::Pixels = px(320.0);
 
 /// The party bar on the Session page while a session is played (`Splat::party_bar`), or `None`.
 /// It also sets `sessions.party_hidden`.

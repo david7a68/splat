@@ -88,6 +88,7 @@ use splat_sessions_ui::processing;
 #[cfg(test)]
 use splat_sessions_ui::recording;
 use splat_sessions_ui::sessions;
+mod places;
 mod screen;
 mod settings;
 #[cfg(test)]
@@ -318,7 +319,7 @@ impl Page {
                 "Keep what happened in the story in order: days, fights, rests and travel."
             }
             Self::World => "Keep notes on the people, places and things of your world.",
-            Self::Party => "See your players’ characters as D&D Beyond has them.",
+            Self::Party => "See your players’ characters, from D&D Beyond or made by hand.",
             Self::Library => {
                 "Read and edit the rules, creatures, spells and items your campaigns use."
             }
@@ -422,6 +423,8 @@ impl Splat {
             party_bar: self.sessions.party_bar,
             session_list_hidden: self.sessions.list_hidden,
             dm_screen: self.screen_kept.clone(),
+            // Each window's place is its root's (`SplatRoot::follow_window`).
+            windows: Default::default(),
             // With a run open, the page it began on: Close run goes back there after a restart.
             page: Some(
                 if self.page == Page::Run {
@@ -570,6 +573,7 @@ impl Splat {
             || self.campaign_content.dirty()
             || self.encounters.dirty()
             || self.library.campaign_draft()
+            || self.party.by_hand.dirty()
         {
             Some("Save or discard your changes to change campaigns.")
         } else {
@@ -663,6 +667,12 @@ impl Splat {
                     if self.encounters.run().is_some_and(|run| !run.unsent_only_here_names().is_empty()) { " Unsent spell slots and limited uses are lost." } else { "" }
                 ),
                 Page::Run,
+            ));
+        }
+        if self.party.by_hand.dirty() {
+            items.push((
+                "A character on the Party page has unsaved changes.".to_owned(),
+                Page::Party,
             ));
         }
         if self.party.unconfirmed() {
@@ -972,11 +982,7 @@ impl Splat {
     fn statuses(&self, connection: Connection) -> Vec<Status<'static>> {
         let c = colors();
         let _ = connection;
-        let mut account = self.settings.connection_status();
-        if self.settings.signed_out() {
-            account.word = "Signed out";
-        }
-        let mut statuses = vec![account];
+        let mut statuses = vec![self.settings.rail_status()];
         for (dirty, word) in [
             (self.library.dirty(), LIBRARY_DRAFT),
             (
@@ -1586,6 +1592,7 @@ impl Splat {
     pub fn check_files(&mut self) {
         self.lookup.check_files();
         self.sessions.check_files();
+        self.party.by_hand.reload();
     }
 
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
@@ -1696,6 +1703,9 @@ impl Splat {
     /// Party sync and the run's D&D Beyond sync, for the account's session.
     fn sync_party(&mut self, ctx: &StateContext, epoch: u64, session: Option<auth::Session>) {
         let active = self.campaigns.active_campaign();
+        self.party
+            .by_hand
+            .sync(active.as_ref().map(|c| (c.id, c.path.clone())));
         self.party.sync(
             ctx,
             epoch,

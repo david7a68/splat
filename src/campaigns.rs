@@ -12,6 +12,9 @@ use uuid::Uuid;
 pub enum CampaignAct {
     UndoDiscard,
     UndoRegister,
+    UndoRemove,
+    /// `Undo link campaign` (D&D Beyond's link result: `DndBeyond::undo_link`).
+    UndoLink,
     BuildEncounter,
     RegisterAsNew,
 }
@@ -28,6 +31,10 @@ enum FormResult {
     /// The campaign just added or the copy just registered. It ends with the next add, the
     /// registered campaign's removal, and the copy's Undo.
     Added,
+    /// This campaign, just removed from Splat: its Undo registers it again at its place. Each
+    /// removed campaign keeps its own result; it ends with its Undo, or when the campaign is in
+    /// Splat again.
+    Removed(Uuid),
 }
 
 impl crate::design::results::Owner for FormResult {
@@ -45,6 +52,19 @@ enum FormKept {
         path: String,
     },
     Added(String),
+    /// What `Remove from Splat` took.
+    Removed(Removal),
+}
+
+/// What `Remove from Splat` took: the registration, its place in the list, the campaign it
+/// opened in its place (when the removed one was open), and the settings file's bytes before
+/// and after the removal, so an Undo with no change since puts back the exact bytes.
+struct Removal {
+    campaign: Campaign,
+    at: usize,
+    opened: Option<Option<Uuid>>,
+    before: Vec<u8>,
+    written: Vec<u8>,
 }
 
 impl crate::design::results::Kept for FormKept {
@@ -60,6 +80,7 @@ impl crate::design::results::Kept for FormKept {
         match self {
             Self::Discarded { campaign, .. } => FormResult::Discarded(*campaign),
             Self::Added(_) => FormResult::Added,
+            Self::Removed(removal) => FormResult::Removed(removal.campaign.id),
         }
     }
 }
@@ -195,17 +216,15 @@ impl Campaigns {
     pub fn begin_import(&mut self, id: &str, name: &str) {
         self.clear_form();
         self.name = name.into();
+        // Beside the first campaign's folder, else in a folder the DM can find: `Splat` in
+        // their Documents folder (never the app's settings folder).
         let parent = self
             .data
             .campaigns
             .first()
             .and_then(|campaign| campaign.path.parent())
             .map(PathBuf::from)
-            .or_else(|| {
-                self.store
-                    .as_ref()
-                    .and_then(|store| store.path.parent().map(|path| path.join("campaigns")))
-            });
+            .or_else(|| crate::hermetic::documents().map(|documents| documents.join("Splat")));
         if let Some(parent) = parent {
             let safe: String = name
                 .chars()
@@ -233,9 +252,9 @@ impl Campaigns {
     }
 
     fn save_form(&mut self) -> Result<(), String> {
-        if self.remote.is_some() && self.editing.is_none() {
-            std::fs::create_dir_all(self.path.trim())
-                .map_err(|error| format!("Could not create the campaign folder: {error}"))?;
+        let adding = self.editing.is_none();
+        if adding {
+            make_folder(self.path.trim())?;
         }
         let path = PathBuf::from(self.path.trim())
             .canonicalize()
@@ -282,8 +301,11 @@ impl Campaigns {
         } else {
             data.campaigns.push(campaign.clone());
         }
-        data.active_campaign_id = Some(campaign.id);
-        let adding = self.editing.is_none();
+        // An add opens the campaign it adds (its result's `Build an encounter` goes there). A
+        // save of details changes the details only: the open campaign stays open.
+        if adding {
+            data.active_campaign_id = Some(campaign.id);
+        }
         self.persist(data)?;
         self.clear_form();
         // A new result replaces the copy's registration result, and its Undo with it.
@@ -583,6 +605,13 @@ impl Campaigns {
         }
         store.save_with(&data, changes)?;
         self.replace_data(data);
+        self.hold_manifests();
+        self.error = None;
+        Ok(())
+    }
+
+    /// Each campaign's manifest as read now: the bytes a later write checks against.
+    fn hold_manifests(&mut self) {
         for campaign in &self.data.campaigns {
             if let Ok(document) = CampaignDocument::load(campaign) {
                 self.held_manifests
@@ -590,8 +619,6 @@ impl Campaigns {
                     .insert(campaign.id, (document.path, document.text));
             }
         }
-        self.error = None;
-        Ok(())
     }
 
     pub fn remember_campaign_document(&self, document: &CampaignDocument) {
@@ -656,13 +683,6 @@ impl Campaigns {
         }
     }
 
-    fn save(&mut self, data: UserData) {
-        match self.persist(data) {
-            Ok(()) => self.clear_form(),
-            Err(error) => self.error = Some(error),
-        }
-    }
-
     pub fn link(&mut self, remote_id: Option<String>) -> Result<(), String> {
         let id = self
             .data
@@ -678,6 +698,32 @@ impl Campaigns {
             campaign.dndbeyond_campaign_name = None;
         }
         campaign.dndbeyond_campaign_id = remote_id;
+        self.persist(data)
+    }
+
+    /// Undo of a saved link: this campaign gets `before` back (with its kept remote name) while
+    /// its link is still `saved`; otherwise it refuses, with the reason.
+    pub fn put_link_back(
+        &mut self,
+        id: Uuid,
+        saved: Option<&str>,
+        before: Option<String>,
+        before_name: Option<String>,
+    ) -> Result<(), String> {
+        let mut data = self.data.clone();
+        let campaign = data
+            .campaigns
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or("That campaign is no longer in Splat.")?;
+        if campaign.dndbeyond_campaign_id.as_deref() != saved {
+            return Err(format!(
+                "The link of {} changed since, so Undo left it.",
+                campaign.name
+            ));
+        }
+        campaign.dndbeyond_campaign_id = before;
+        campaign.dndbeyond_campaign_name = before_name;
         self.persist(data)
     }
 
@@ -807,7 +853,7 @@ impl Campaigns {
     fn added(&self) -> Option<&str> {
         match self.results.get(&FormResult::Added)?.value() {
             FormKept::Added(words) => Some(words),
-            FormKept::Discarded { .. } => None,
+            FormKept::Discarded { .. } | FormKept::Removed(_) => None,
         }
     }
 
@@ -832,6 +878,57 @@ impl Campaigns {
             .get(&FormResult::Added)
             .expect("an add or copy result")
             .ticket_for_caller_test()
+    }
+
+    /// `Undo remove`: only the registration comes back, at its place; no campaign file or
+    /// folder is written. While the settings file still holds the bytes the removal wrote, it
+    /// gets the bytes from before it back. After Splat's own later saves, only this campaign's
+    /// entry goes back in. The campaign comes back open only while the one the removal opened in
+    /// its place still is. A settings file changed outside Splat, a folder or `Campaign.md` that
+    /// is gone, and a campaign that is in Splat again refuse, with the reason.
+    fn register_again(&mut self, removal: &Removal) -> Result<(), String> {
+        let campaign = &removal.campaign;
+        if self
+            .data
+            .campaigns
+            .iter()
+            .any(|known| known.id == campaign.id || known.path == campaign.path)
+        {
+            return Err(format!("{} is in Splat again.", campaign.name));
+        }
+        if !campaign.path.is_dir() {
+            return Err(format!(
+                "The folder of {} is gone, so Undo cannot put it back. Add the campaign again from its new folder.",
+                campaign.name
+            ));
+        }
+        if let Err(error) = CampaignDocument::load(campaign) {
+            return Err(format!("Undo cannot put {} back: {error}", campaign.name));
+        }
+        if !self.writable {
+            return Err("Reload valid campaign settings before saving.".into());
+        }
+        let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
+        let data = if store.baseline() == Some(removal.written.as_slice()) {
+            store.put_back(&removal.written, &removal.before)?
+        } else {
+            let mut data = self.data.clone();
+            data.campaigns
+                .insert(removal.at.min(data.campaigns.len()), campaign.clone());
+            if removal
+                .opened
+                .is_some_and(|opened| opened == data.active_campaign_id)
+            {
+                data.active_campaign_id = Some(campaign.id);
+            }
+            // The registration only: no campaign file changes.
+            store.save_with(&data, Vec::new())?;
+            data
+        };
+        self.replace_data(data);
+        self.hold_manifests();
+        self.error = None;
+        Ok(())
     }
 
     fn undo_copy_files(&mut self) -> Result<(), String> {
@@ -922,6 +1019,33 @@ impl Campaigns {
                 Said::new(words).undo(undo).choice(build()).into()
             }));
         }
+        if list {
+            // Each removed campaign's own line. Its Undo can open the campaign again, so it
+            // waits for what blocks a switch.
+            let reason = locked
+                .and_then(Sentence::outside)
+                .unwrap_or(splat::sentence!(
+                    "Save or discard your changes to change campaigns."
+                ));
+            for shown in self.results.newest_first(&()) {
+                let FormKept::Removed(removal) = shown.value() else {
+                    continue;
+                };
+                let name = removal.campaign.name.as_str();
+                let reason = reason.clone();
+                messages.kept(shown.outcome(frame, |_| {
+                    Said::new(footer_words(&format!(
+                        "Removed {name} from Splat. Its folder stays."
+                    )))
+                    .undo(
+                        UndoStep::of(Verb::Remove, name)
+                            .pressed_as(A::from(CampaignAct::UndoRemove))
+                            .locked_when(locked.is_some(), reason),
+                    )
+                    .into()
+                }));
+            }
+        }
         if let Some(error) = &self.error {
             let mut fault = FaultMessage::new(&NotDone::words(error));
             if error.contains("registered at another folder") {
@@ -960,7 +1084,9 @@ impl Campaigns {
                         name,
                         path,
                     } if Some(*campaign) == editing => Ok((name.clone(), path.clone())),
-                    FormKept::Discarded { .. } | FormKept::Added(_) => Err(()),
+                    FormKept::Discarded { .. } | FormKept::Added(_) | FormKept::Removed(_) => {
+                        Err(())
+                    }
                 });
                 if let Ok((_, (name, path))) = undone {
                     self.name = name;
@@ -972,7 +1098,25 @@ impl Campaigns {
                     self.error = Some(error);
                 }
             }
-            (CampaignAct::UndoDiscard | CampaignAct::UndoRegister, None) => {}
+            (CampaignAct::UndoRemove, Some(ticket)) => {
+                let mut results = std::mem::take(&mut self.results);
+                let undone = results.undo_by(ticket, |kept| match kept {
+                    FormKept::Removed(removal) => self.register_again(removal),
+                    FormKept::Discarded { .. } | FormKept::Added(_) => {
+                        Err("Nothing to undo.".into())
+                    }
+                });
+                self.results = results;
+                if let Err(design::results::ByTicket::Failed(error)) = undone {
+                    self.error = Some(error);
+                }
+            }
+            (
+                CampaignAct::UndoDiscard | CampaignAct::UndoRegister | CampaignAct::UndoRemove,
+                None,
+            ) => {}
+            // D&D Beyond's result: its host gives it to `DndBeyond::undo_link`.
+            (CampaignAct::UndoLink, _) => {}
             (CampaignAct::BuildEncounter, _) => self.build_encounter(),
             (CampaignAct::RegisterAsNew, _) => {
                 if let Err(error) = self.register_campaign_copy() {
@@ -1046,21 +1190,27 @@ fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
         == Some(remote)
 }
 
-/// The folder `Add campaign` will add, by its last name (`…/Salt Road`), after the words
-/// `Will create `: the end of the path is what a narrow field cuts. A folder name alone (a
-/// relative path) is the name.
+/// The folder `Add campaign` will make, whole, after the words `Will create `: only while the
+/// folder does not exist yet and its path is whole (`make_folder` makes exactly that one).
 fn folder_preview(path: &str) -> Option<String> {
     let path = std::path::Path::new(path.trim());
-    let name = path.file_name()?.to_string_lossy();
-    Some(
-        match path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            Some(_) => format!("…/{name}"),
-            None => name.into_owned(),
-        },
-    )
+    (path.is_absolute() && path.file_name().is_some() && !path.exists())
+        .then(|| path.display().to_string())
+}
+
+/// An add's folder: only a whole path, existing or not (a relative one would mean wherever
+/// Splat was started, so every relative path is refused). An existing folder is used as it
+/// is; a missing one is made.
+fn make_folder(path: &str) -> Result<(), String> {
+    let path = std::path::Path::new(path);
+    if !path.is_absolute() {
+        return Err("Enter the folder’s whole path, or choose it with Browse….".into());
+    }
+    if path.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(path)
+        .map_err(|error| format!("Could not create the campaign folder: {error}"))
 }
 
 /// The open import form (`Campaigns::remote`).
@@ -1243,6 +1393,17 @@ mod tests {
         let first = campaigns.all()[0].id;
         let before_copy = campaigns.active_campaign().unwrap().id;
         assert_ne!(first, before_copy, "Third is active before the copy");
+        // A save of Original's details changes its details only: Third stays open.
+        let original_campaign = campaigns.all()[0].clone();
+        campaigns.start_edit(&original_campaign, false);
+        campaigns.name = "Original road".into();
+        campaigns.save_form().unwrap();
+        assert_eq!(campaigns.all()[0].name, "Original road");
+        assert_eq!(
+            campaigns.active_campaign().map(|c| c.id),
+            Some(before_copy),
+            "a save of another campaign's details opens nothing"
+        );
         std::fs::copy(original.join("Campaign.md"), copied.join("Campaign.md")).unwrap();
         campaigns.name = "Copy".into();
         campaigns.path = copied.to_string_lossy().into_owned();
@@ -1695,8 +1856,10 @@ mod tests {
         assert_eq!(campaigns.modules()[0].path, temp.path().join("new-folder"));
     }
 
-    /// G137, G138: the Folder field cuts a long folder Splat proposes. The kept line names it
-    /// whole by its last name, `Will create …/<name>` (`form_preview`; the GPUI form draws it).
+    /// G137, G138: the first import proposes a folder the DM can find (`Splat` in their
+    /// Documents folder, not the settings folder), and the kept line names it whole,
+    /// `Will create <path>` (`form_preview`; the GPUI form draws it). A local add makes a
+    /// missing folder, as its words say; a folder name alone is refused, and makes nothing.
     #[test]
     fn import_form_names_the_proposed_folder_whole() {
         let temp = tempfile::tempdir().unwrap();
@@ -1705,9 +1868,37 @@ mod tests {
             .join("a-long-folder-of-settings/with/several/levels/settings");
         let mut campaigns = Campaigns::at(settings.join("settings.json"));
         campaigns.begin_import("7", "Salt Road");
-        assert!(campaigns.path.ends_with("Salt Road"));
-        assert_eq!(campaigns.form_preview().as_deref(), Some("…/Salt Road"));
+        let proposed = crate::hermetic::documents()
+            .unwrap()
+            .join("Splat/Salt Road");
+        assert_eq!(std::path::Path::new(&campaigns.path), proposed);
+        assert_eq!(
+            campaigns.form_preview(),
+            Some(proposed.display().to_string())
+        );
         // The form opens for that campaign, with the name field taking the keyboard.
         assert!(campaigns.importing("7") && campaigns.take_focus_name());
+        campaigns.cancel_import();
+        // A local add: `Will create` is true.
+        let folder = temp.path().join("new/Copper Coast");
+        campaigns.name = "Copper Coast".into();
+        campaigns.path = "Copper Coast".into();
+        assert_eq!(campaigns.form_preview(), None, "no whole path, no preview");
+        assert!(campaigns.save_form().is_err());
+        assert!(!std::path::Path::new("Copper Coast").exists());
+        // A relative path that exists is refused too: it would mean wherever Splat started.
+        let count = campaigns.data.campaigns.len();
+        campaigns.path = ".".into();
+        assert_eq!(
+            campaigns.save_form().err().as_deref(),
+            Some("Enter the folder’s whole path, or choose it with Browse…."),
+            "an existing relative path is refused"
+        );
+        assert_eq!(campaigns.data.campaigns.len(), count);
+        campaigns.path = folder.to_string_lossy().into_owned();
+        assert_eq!(campaigns.form_preview(), Some(folder.display().to_string()));
+        campaigns.save_form().unwrap();
+        assert!(folder.join("Campaign.md").is_file());
+        assert_eq!(campaigns.active_campaign().unwrap().name, "Copper Coast");
     }
 }

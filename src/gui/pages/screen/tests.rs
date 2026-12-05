@@ -2154,6 +2154,20 @@ fn the_lookup_tile_is_the_windows_lookup() {
             Some(wolf.as_str()),
             "Alt+Left is Lookup's Back in the tile"
         );
+        // The mouse's Forward over the tile's title line is Lookup's too; the window stays.
+        let page = shell.read(|root| root.app.page);
+        shell.button_at(
+            gpui::point(look.left() + gpui::px(40.0), look.top() + gpui::px(12.0)),
+            gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+            gpui::Modifiers::default(),
+        );
+        assert_eq!(
+            lookup_entry(&mut shell).as_deref(),
+            Some("Ashfall"),
+            "the side button over the tile steps Lookup"
+        );
+        assert_eq!(shell.read(|root| root.app.page), page, "not the window");
+        shell.press("alt-left");
         // Ctrl+T shows Trackers in the tile, and again goes back; no panel opens.
         shell.press("ctrl-t");
         assert!(
@@ -2228,8 +2242,9 @@ fn the_lookup_tile_is_the_windows_lookup() {
 }
 
 /// Lookup keeps its search, its history and its entry across a change of grid and of page: on a
-/// grid without the tile it is the side panel (Ctrl+K opens and closes it); on the grid with the
-/// tile the panel does not show, and comes back on the other grid as the DM left it.
+/// grid without the tile it is the side panel (Ctrl+K opens it, moves into it and closes it); on
+/// the grid with the tile the panel does not show, and comes back on the other grid as the DM
+/// left it.
 #[test]
 fn lookup_follows_the_grid_and_the_page() {
     use crate::lookup::Place;
@@ -2270,6 +2285,13 @@ fn lookup_follows_the_grid_and_the_page() {
         lookup_place(&mut shell),
         Place::Panel,
         "the panel comes back as the DM left it"
+    );
+    // The keyboard is on the grid: Ctrl+K moves it into the panel, and from there closes it.
+    shell.press("ctrl-k");
+    assert_eq!(
+        lookup_place(&mut shell),
+        Place::Panel,
+        "Ctrl+K moves into the open panel"
     );
     shell.press("ctrl-k");
     assert_eq!(lookup_place(&mut shell), Place::Closed, "Ctrl+K closes it");
@@ -5697,7 +5719,7 @@ fn a_tile_kind_keeps_only_view_state() {
     const ALLOWED: &[&str] = &[
         // The party's inputs of its last projection, and the projection by their revisions.
         "Option<Revised<Inputs>>",
-        "Memo<(Revision, Revision, Revision), Arc<Projection>>",
+        "Memo<(Revision, Revision, Revision, Revision), Arc<Projection>>",
         // The quick actions and the Due list as they resolve, by revision.
         "Memo<(Revision, Revision), Arc<Chosen>>",
         "Memo<Revision, Arc<DueList>>",

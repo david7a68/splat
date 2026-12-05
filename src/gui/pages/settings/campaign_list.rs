@@ -291,6 +291,10 @@ pub(crate) fn add_form(
         .on_change(cx.listener(|root, words: &str, _, cx| {
             root.app.campaigns.set_form_path(words);
             cx.notify();
+        }))
+        .on_enter(super::act(cx, |root, _, cx| {
+            commit(root);
+            cx.notify();
         }));
     let create = if primary {
         Button::primary("campaign-add", "Add campaign")
@@ -321,11 +325,16 @@ pub(crate) fn add_form(
         );
     }
     if let Some(preview) = preview {
-        kept = kept.child(kit::text(
-            Type::Small,
-            c.muted,
-            format!("Will create {preview}"),
-        ));
+        // The whole folder, cut at its start when it does not fit; whole on hover.
+        let words = format!("Will create {preview}");
+        kept = kept.child(
+            div()
+                .id("campaign-add-preview")
+                .flex_1()
+                .min_w_0()
+                .child(kit::text::path_line(Type::Small, c.muted, words.clone()))
+                .with_tooltip(words),
+        );
     }
     if let Some(reason) = locked.or(reason) {
         kept = kept.child(kit::text(Type::Small, c.muted, reason));
@@ -364,6 +373,51 @@ pub(crate) fn add_form(
 /// it runs, so a form opened before the block cannot commit under it.
 fn list_lock(root: &SplatRoot) -> Option<&'static str> {
     root.app.campaigns.list_lock(root.app.blocked_switch())
+}
+
+/// Which form on screen Ctrl+S saves, among the campaign forms: the one place that decides,
+/// for the key and for the `Ctrl+S` shown on a Save button.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CampaignSave {
+    /// The open details form's Save details.
+    Details,
+    /// Link and folder's Save folder.
+    SessionFolder,
+    /// No campaign form on screen.
+    Nothing,
+}
+
+/// The owner of Ctrl+S now. On Settings, the details form while it is open on the Account tab
+/// (on another tab it is not on screen). On Link and folder, the details form while it holds
+/// changes, else the session folder: an open, unchanged details form does not take the key
+/// from the folder the DM edits. The add form takes Enter instead.
+pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
+    let editing = root.app.campaigns.editing().is_some();
+    match root.app.page {
+        crate::Page::Settings
+            if root.app.settings_tab == crate::SettingsTab::Account && editing =>
+        {
+            CampaignSave::Details
+        }
+        crate::Page::Campaign if root.app.campaign_tab == crate::CampaignTab::Link => {
+            if editing && !root.app.campaigns.form_unchanged() {
+                CampaignSave::Details
+            } else {
+                CampaignSave::SessionFolder
+            }
+        }
+        _ => CampaignSave::Nothing,
+    }
+}
+
+/// Ctrl+S for the details form, while it owns the key (`campaign_save`): its Save details,
+/// exactly when its button can. `false`: it does not own the key.
+pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
+    if campaign_save(root) != CampaignSave::Details {
+        return false;
+    }
+    commit(root);
+    true
 }
 
 /// Add campaign or Save details: a new campaign's form closes.
@@ -431,12 +485,18 @@ pub(crate) fn details_form(
         Button::primary("campaign-details-save", "Save details")
     } else {
         Button::secondary("campaign-details-save", "Save details")
-    }
-    .blocked(locked.or(reason))
-    .on_click(cx.listener(|root, _, _, cx| {
-        commit(root);
-        cx.notify();
-    }));
+    };
+    let save = if campaign_save(root) == CampaignSave::Details {
+        save.key("Ctrl+S")
+    } else {
+        save
+    };
+    let save = save
+        .blocked(locked.or(reason))
+        .on_click(cx.listener(|root, _, _, cx| {
+            commit(root);
+            cx.notify();
+        }));
     div()
         .flex()
         .flex_col()
@@ -627,6 +687,13 @@ fn import(
         .iter()
         .map(|(_, name)| f32::from(kit::text::width(window, Type::Strong, name)))
         .fold(0.0, f32::max);
+    // The open campaign with no link yet: a remote campaign is offered to it as a link first,
+    // and Add… (a second, new campaign) comes after.
+    let unlinked = root
+        .app
+        .campaigns
+        .active_campaign()
+        .filter(|campaign| campaign.dndbeyond_campaign_id.is_none());
     for (at, (remote_id, name)) in remotes.into_iter().enumerate() {
         let added = root.app.campaigns.is_added(&remote_id);
         let importing = root.app.campaigns.importing(&remote_id);
@@ -648,6 +715,31 @@ fn import(
         if added {
             row = row.child(kit::status(&Status::new(icons::OK, "Added", c.muted)));
         } else if !importing {
+            if let Some(local) = &unlinked {
+                let remote = remote_id.clone();
+                row = row.child(
+                    Button::secondary(("ddb-link", at), format!("Link to {}", local.name))
+                        .name(format!("Link {name} to {}", local.name))
+                        .blocked(unwritable)
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            // The campaign open at the press, while it still has no link.
+                            let unlinked_now = root
+                                .app
+                                .campaigns
+                                .active_campaign()
+                                .is_some_and(|open| open.dndbeyond_campaign_id.is_none());
+                            if list_lock(root).is_none() && unlinked_now {
+                                let SplatRoot { app, .. } = root;
+                                app.dndbeyond
+                                    .choose_link(&mut app.campaigns, Some(remote.clone()));
+                                // The link's result, with its Undo, is Link and folder's.
+                                app.campaign_tab = crate::CampaignTab::Link;
+                                root.show_page(crate::Page::Campaign, cx);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
             let (remote, remote_name) = (remote_id.clone(), name.clone());
             row = row.child(
                 Button::secondary(("ddb-add", at), "Add…")

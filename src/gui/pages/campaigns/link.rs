@@ -142,16 +142,18 @@ fn session_folder(
         Button::primary("session-folder-save", "Save folder")
     } else {
         Button::secondary("session-folder-save", "Save folder")
-    }
-    .key("Ctrl+S")
-    .blocked(reason.clone())
-    .on_click(cx.listener(|root, _, _, cx| {
-        let crate::Splat {
-            sessions, timeline, ..
-        } = &mut root.app;
-        sessions.folder_act(timeline, crate::sessions::page::FolderAct::Save);
-        cx.notify();
-    }));
+    };
+    let owns_key = campaign_list::campaign_save(root) == campaign_list::CampaignSave::SessionFolder;
+    let save = if owns_key { save.key("Ctrl+S") } else { save };
+    let save = save
+        .blocked(reason.clone())
+        .on_click(cx.listener(|root, _, _, cx| {
+            let crate::Splat {
+                sessions, timeline, ..
+            } = &mut root.app;
+            sessions.folder_act(timeline, crate::sessions::page::FolderAct::Save);
+            cx.notify();
+        }));
     let row = div()
         .flex()
         .flex_row()

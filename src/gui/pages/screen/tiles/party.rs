@@ -31,7 +31,7 @@ const PORTRAIT: f32 = 24.0;
 #[derive(Default)]
 pub(crate) struct Kept {
     inputs: Option<Revised<Inputs>>,
-    projection: Memo<(Revision, Revision, Revision), Arc<Projection>>,
+    projection: Memo<(Revision, Revision, Revision, Revision), Arc<Projection>>,
 }
 
 /// What the glances and their fit read besides the party's own revisions.
@@ -197,8 +197,8 @@ fn project(
         None => kept.inputs = Some(Revised::new(inputs)),
     }
     let revised = kept.inputs.as_ref().expect("set above");
-    let (sheets, tonight) = app.party.glance_revisions();
-    let key = (sheets, tonight, revised.revision());
+    let (sheets, tonight, by_hand) = app.party.glance_revisions();
+    let key = (sheets, tonight, by_hand, revised.revision());
     let inputs: &Inputs = revised;
     let party = &app.party;
     kept.projection
@@ -206,7 +206,7 @@ fn project(
             #[cfg(test)]
             PARTY_WORK.with(|work| work.set(work.get() + 1));
             let glances = party.glances(&inputs.run);
-            let source = party.glance_source(!inputs.run.is_empty());
+            let source = party.glance_source(&glances);
             let measured: Vec<Measured> = glances.iter().map(|g| bar::measure(window, g)).collect();
             // A row's sides (`kit::Row`'s `S`) hold the measure's own `XS` at each end.
             let room = inputs.room as f32 - S_F * 2.0 + XS_F * 2.0;

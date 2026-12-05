@@ -448,6 +448,12 @@ uses with D&D Beyond. It runs from the time Splat connects. An encounter can tur
 The person or strategy that makes a participant's permitted choices. A control
 effect can change the controller without changing which creature it controls.
 
+**Party member**:
+A character in the campaign's party: a campaign creature note with a character sheet. It is
+linked (a copy of a D&D Beyond sheet, in `Characters/D&D Beyond`) or made by hand on the Party
+page (in `Characters`, with a `splat_party` mark). A **guest** is a member made by hand who plays
+today but is not a member of the campaign. Both kinds count everywhere the party is read.
+
 **Party binding**:
 The association between an encounter's party slot and a campaign's party member.
 It lets a shared encounter use different parties without owning their characters.
