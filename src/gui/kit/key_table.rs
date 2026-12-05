@@ -45,6 +45,8 @@ pub struct KeyRow<A: 'static> {
 fn key_words(key: &str) -> String {
     match key {
         "f10" => "F10".to_owned(),
+        "pageup" => "Page Up".to_owned(),
+        "pagedown" => "Page Down".to_owned(),
         key => {
             let mut chars = key.chars();
             chars.next().map_or_else(String::new, |first| {
