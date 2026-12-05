@@ -616,7 +616,7 @@ struct KeptFound {
     generation: generation::WordsGeneration,
     words: String,
     within: Range<usize>,
-    found: Rc<Vec<Range<usize>>>,
+    found: super::find::Found,
 }
 
 /// The words a document's blocks were made from, and how they were read: a change starts a new
@@ -1048,8 +1048,9 @@ impl RenderOnce for Markdown {
                         found.found.clone()
                     }
                     _ => {
-                        let found =
-                            Rc::new(super::find::matches(&self.source, within.clone(), &words));
+                        let found = Rc::new(crate::design::memo::Revised::new(
+                            super::find::matches(&self.source, within.clone(), &words),
+                        ));
                         kept.found = Some(KeptFound {
                             generation,
                             words,

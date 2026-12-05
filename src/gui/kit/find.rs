@@ -19,6 +19,7 @@
 //! words is kept here. Finding costs O(length of the text) once per change; a frame where nothing
 //! changed costs O(documents), and only the rows in view draw their marks.
 use super::{IconButton, TextField, target};
+use crate::design::memo::Revised;
 use crate::gui::icons;
 use crate::gui::theme::{S, Type, XS, colors};
 use gpui::{
@@ -99,11 +100,15 @@ fn match_at(hay: &str, start: usize, needle: &[char]) -> Option<usize> {
     None
 }
 
+/// One document's matches, as one version: a document makes them again when its words, the
+/// find's words or the part drawn changes, and the end of a frame compares revisions, not values.
+pub(super) type Found = Rc<Revised<Vec<Range<usize>>>>;
+
 /// One document's matches in the frame it was drawn in.
 #[derive(Clone)]
 struct Reported {
     id: ElementId,
-    found: Rc<Vec<Range<usize>>>,
+    found: Found,
 }
 
 /// Where the DM is in the matches, while the bar is open.
@@ -230,17 +235,11 @@ struct State {
 #[derive(Clone, Default)]
 pub struct FindHandle(Rc<RefCell<State>>);
 
-impl PartialEq for FindHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 /// What a document draws of the find: its matches, which of them is current, and whether that
 /// one still has to come into view.
 #[derive(Clone)]
 pub(super) struct Marks {
-    pub found: Rc<Vec<Range<usize>>>,
+    pub found: Found,
     pub current: Option<usize>,
     pub reveal: bool,
 }
@@ -347,7 +346,7 @@ impl FindHandle {
     pub(super) fn report(
         &self,
         id: &ElementId,
-        found: Rc<Vec<Range<usize>>>,
+        found: Found,
         window: &mut Window,
         cx: &mut App,
     ) -> Marks {
@@ -397,10 +396,9 @@ impl FindHandle {
                 state.scheduled = false;
                 let drawing = std::mem::take(&mut state.drawing);
                 let same = drawing.len() == state.shown.len()
-                    && drawing
-                        .iter()
-                        .zip(&state.shown)
-                        .all(|(now, was)| now.id == was.id && Rc::ptr_eq(&now.found, &was.found));
+                    && drawing.iter().zip(&state.shown).all(|(now, was)| {
+                        now.id == was.id && now.found.revision() == was.found.revision()
+                    });
                 state.shown = drawing;
                 !same
             };
