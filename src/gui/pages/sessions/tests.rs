@@ -2041,6 +2041,7 @@ fn plan_scene_add_and_tick() {
     shell.type_text("Hunt the");
     shell.click("Link a person or a place");
     shell.type_text("cinder wolf");
+    capture(&mut shell, "session-plan-scenes__09-scene-link__1200x800");
     shell.press("enter");
     shell.click("Plan a scene: words, a person or a place");
     shell.press("enter");
