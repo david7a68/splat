@@ -2927,11 +2927,15 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         "a short rest shows no card"
     );
     assert_eq!(card_builds().0, builds + 1, "a short rest makes no card");
-    // A right press anywhere hides a card.
+    // A right press hides a card, even on its link (the pointer stays there).
     rest_pointer(&mut shell, link.center());
     shell.wait(WAIT + std::time::Duration::from_millis(50));
     assert!(shell.bounds("Link card").is_some());
-    shell.button_at(away, gpui::MouseButton::Right, gpui::Modifiers::default());
+    shell.button_at(
+        link.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
     assert!(
         shell.bounds("Link card").is_none(),
         "a right press hides the card"
