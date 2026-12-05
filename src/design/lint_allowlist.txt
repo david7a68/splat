@@ -96,6 +96,8 @@ src/gui/pages/screen/tabs.rs page-focus 2
 # Session page: the `/` menu's search and the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
 src/gui/pages/sessions/note.rs page-focus 2
+# Session plan: the Add strip's Fight button's handle, so a new session's keyboard starts there.
+src/gui/pages/sessions/plan.rs page-focus 1
 src/gui/pages/sessions/session.rs page-focus 2
 src/gui/pages/sessions/slash.rs page-focus 1
 # World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field.
