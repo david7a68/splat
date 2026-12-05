@@ -1775,8 +1775,16 @@ fn the_lint_finds_what_it_should() {
     }
     // An underline by hand on a page or a kit part; the link part's own; a comment.
     for (path, line, count) in [
-        ("src/gui/pages/encounters/list.rs", ".hover(|style| style.underline())", 1),
-        ("src/gui/kit/status.rs", ".when(on, |word| word.underline());", 1),
+        (
+            "src/gui/pages/encounters/list.rs",
+            ".hover(|style| style.underline())",
+            1,
+        ),
+        (
+            "src/gui/kit/status.rs",
+            ".when(on, |word| word.underline());",
+            1,
+        ),
         ("src/gui/kit/link.rs", ".underline()", 0),
         ("src/gui/pages/run/roster.rs", "// words.underline()", 0),
     ] {
