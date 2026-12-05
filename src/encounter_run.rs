@@ -2577,10 +2577,6 @@ impl Run {
             }
             Command::Concentration(_, value) => {
                 p.concentration = value;
-                // Saves owed end with the concentration they were for.
-                if !value {
-                    p.conc_saves.clear();
-                }
                 format!(
                     "Concentration {}.",
                     if value { "marked" } else { "cleared" }
@@ -7411,6 +7407,10 @@ mod tests {
         run.undo();
         run.apply(Command::Damage(1, 1)).unwrap();
         assert_eq!(run.redo_label(), None, "a new step ends Redo");
+        assert!(
+            matches!(run.redo, Redo::None),
+            "a new step drops what Redo held"
+        );
         // A file that changed on disk refuses it, and nothing changes.
         run.undo();
         let mut other = Run::open(&path, campaign).unwrap();

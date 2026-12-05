@@ -480,7 +480,8 @@ impl<C> State<C> {
     /// A step dealt this damage to these rows, before temporary HP or 0 HP took any of it. A
     /// concentrating row owes one more save for each hit, at 10 or half the damage if that is
     /// more, and at most 30, after the saves it owes already (`Participant::conc_saves`). A
-    /// row no longer concentrating owes none.
+    /// row no longer concentrating owes none: every step passes here, so this is the one rule
+    /// that ends them (a failed save, Concentration cleared).
     pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
         for (row, damage) in dealt {
             if let Some(p) = self.participants.get_mut(row).filter(|p| p.concentration)
@@ -523,7 +524,6 @@ impl<C> State<C> {
             Ok(format!("{}: concentration save made (DC {dc}).", p.name))
         } else {
             p.concentration = false;
-            p.conc_saves.clear();
             Ok(format!(
                 "{}: concentration save failed (DC {dc}). Concentration ends.",
                 p.name
