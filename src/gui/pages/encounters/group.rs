@@ -15,8 +15,8 @@ use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::model::{
-    ANY_ENCOUNTER, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields, GroupView,
-    HeadAct, MemberAct, MemberRow, NarrowPane,
+    ANY_ENCOUNTER, BelongsDetail, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields,
+    GroupView, HeadAct, MemberAct, MemberRow, NarrowPane,
 };
 use uuid::Uuid;
 
@@ -424,7 +424,10 @@ impl kit::PickerSource<SplatRoot> for Belongs {
             .map(|row| kit::PickerRow {
                 key: row.id,
                 words: row.name.into(),
-                detail: row.detail.map(Into::into),
+                detail: row.detail.map(|detail| match detail {
+                    BelongsDetail::File(path) => kit::picker::Detail::Path(path.into()),
+                    BelongsDetail::Unsaved => kit::picker::Detail::Words("Not saved yet".into()),
+                }),
             })
             .collect()
     }

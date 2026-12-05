@@ -13,8 +13,9 @@ pub use super::forms::{
     CreatureAct, CreatureField, CreatureView, DuplicateRepair, NarrowPane, UnusedCreature,
 };
 pub use super::groups::view::{
-    BelongsMatches, BelongsRevision, BelongsRow, ChangeEdit, ChangeHow, ChangeRowView, ChangesForm,
-    ChangesOf, GroupAt, GroupCard, GroupFields, OwnedAct, OwnedGroups, SideView,
+    BelongsDetail, BelongsMatches, BelongsRevision, BelongsRow, ChangeEdit, ChangeHow,
+    ChangeRowView, ChangesForm, ChangesOf, GroupAt, GroupCard, GroupFields, OwnedAct, OwnedGroups,
+    SideView,
 };
 pub use super::groups::{ANY_ENCOUNTER, GroupEdit, GroupView, MemberAct, MemberRow};
 

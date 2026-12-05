@@ -3481,10 +3481,14 @@ mod tests {
     }
 
     fn encounter(root: &std::path::Path, name: &str) -> Uuid {
+        encounter_at(root, &format!("{name}.md"), name)
+    }
+
+    fn encounter_at(root: &std::path::Path, path: &str, name: &str) -> Uuid {
         let id = Uuid::new_v4();
         splat_content_ui::test_support::write_note_fixture(
             root,
-            &format!("{name}.md"),
+            path,
             None,
             &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"), "").expect("schema-2 fixture"),
         )
@@ -3523,6 +3527,86 @@ mod tests {
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         assert_eq!(snapshot.groups[0].encounter, None);
         assert_eq!(snapshot.groups[0].encounter_name, None);
+
+        use view::{BelongsDetail, GroupAt};
+        // Review 1115 (4): Belongs to's rows tell apart two encounters of one name in two
+        // folders by their paths, and the open encounter's draft renamed to another's name.
+        let north = encounter_at(dir.path(), "North/Ambush.md", "Ambush");
+        let south = encounter_at(dir.path(), "South/Ambush.md", "Ambush");
+        let mut encounters = Encounters {
+            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
+            ..Encounters::default()
+        };
+        let rows = |encounters: &Encounters, at: GroupAt| {
+            let matches = encounters.belongs_find(at, "ambush");
+            encounters.belongs_rows(at, &matches, 0..matches.len())
+        };
+        // Two of one name come in load order, so the checks sort them; `position` must
+        // name the place each one was drawn at.
+        let sorted = |found: &[view::BelongsRow]| {
+            let mut pairs = found
+                .iter()
+                .map(|row| (row.detail.clone(), row.id))
+                .collect::<Vec<_>>();
+            pairs.sort_by_key(|(detail, _)| format!("{detail:?}"));
+            pairs
+        };
+        let place =
+            |found: &[view::BelongsRow], id: Uuid| found.iter().position(|row| row.id == id);
+        let found = rows(&encounters, GroupAt::Open);
+        let file = |path: &str| Some(BelongsDetail::File(path.to_owned()));
+        assert_eq!(
+            sorted(&found),
+            [
+                (file("North/Ambush.md"), north),
+                (file("South/Ambush.md"), south)
+            ],
+            "two of one name show their folders"
+        );
+        let matches = encounters.belongs_find(GroupAt::Open, "ambush");
+        for id in [north, south] {
+            assert_eq!(
+                encounters.belongs_position(GroupAt::Open, &matches, id),
+                place(&found, id)
+            );
+        }
+        // The Arena encounter is open, renamed Ambush: its draft is a row of its own, which
+        // says its saved file, and the other two keep theirs.
+        let mut open = super::super::Draft::open(dir.path(), "Arena.md").unwrap();
+        open.name = "Ambush".into();
+        encounters.draft = Some(open);
+        let found = rows(&encounters, GroupAt::Owned(0));
+        assert_eq!(
+            sorted(&found),
+            [
+                (file("Arena.md"), arena),
+                (file("North/Ambush.md"), north),
+                (file("South/Ambush.md"), south),
+            ],
+            "the renamed draft and the two it clashes with each say their file"
+        );
+        assert_eq!(
+            found.last().map(|row| row.id),
+            Some(arena),
+            "the draft comes last"
+        );
+        let matches = encounters.belongs_find(GroupAt::Owned(0), "ambush");
+        for id in [north, south, arena] {
+            assert_eq!(
+                encounters.belongs_position(GroupAt::Owned(0), &matches, id),
+                place(&found, id)
+            );
+        }
+        // A new encounter, never saved, of that name says so.
+        let mut new = super::super::Draft::new();
+        new.name = "Ambush".into();
+        let new_id = new.id;
+        encounters.draft = Some(new);
+        let found = rows(&encounters, GroupAt::Owned(0));
+        assert_eq!(
+            found.last().map(|row| (row.id, row.detail.clone())),
+            Some((new_id, Some(BelongsDetail::Unsaved)))
+        );
     }
 
     #[test]

@@ -380,11 +380,11 @@ pub struct MemberRow {
 }
 
 /// Belongs to's rows for some words (`Encounters::belongs_find`): the campaign's encounters whose
-/// names hold them, by a read of the name index, in the list's order; the open encounter's
-/// draft stands in place of its saved row, last.
+/// names hold them (`Templates::holding`, an index read), in the list's order; the open
+/// encounter's draft stands in place of its saved row, last.
 pub struct BelongsMatches {
-    shown: splat_content::matching::Shown,
-    /// The row of `shown` that is the open encounter's saved row.
+    held: splat_session_records::encounters::Held,
+    /// The found row that is the open encounter's saved row.
     skip: Option<usize>,
     /// The open encounter, when its draft's name holds the words.
     own: Option<Uuid>,
@@ -395,31 +395,27 @@ pub struct BelongsMatches {
 #[derive(Clone, PartialEq)]
 pub struct BelongsRevision(Option<design::memo::Revision>, Option<(Uuid, String)>);
 
-/// One row of Belongs to: an encounter's id, its name, and its file while another encounter has
-/// the name.
+/// What tells a row of Belongs to from another of its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BelongsDetail {
+    /// Its file, from the campaign's folder.
+    File(String),
+    /// The open encounter, never saved.
+    Unsaved,
+}
+
+/// One row of Belongs to: an encounter's id, its name, and what tells it apart while another
+/// choice has its name.
+#[derive(Debug, PartialEq, Eq)]
 pub struct BelongsRow {
     pub id: Uuid,
     pub name: String,
-    pub detail: Option<String>,
-}
-
-/// Where in a row of `shown` the place `place` is: `shown` is in the list's order.
-fn row_of(shown: &splat_content::matching::Shown, place: usize) -> Option<usize> {
-    let (mut low, mut high) = (0, shown.len());
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if shown.at(middle).is_some_and(|at| at < place) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    (shown.at(low) == Some(place)).then_some(low)
+    pub detail: Option<BelongsDetail>,
 }
 
 impl BelongsMatches {
     pub fn len(&self) -> usize {
-        self.shown.len() - usize::from(self.skip.is_some()) + usize::from(self.own.is_some())
+        self.held.len() - usize::from(self.skip.is_some()) + usize::from(self.own.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -428,7 +424,7 @@ impl BelongsMatches {
 
     /// The place in the list of row `row`, or `None` for the open encounter's own row.
     fn place(&self, row: usize) -> Option<Option<usize>> {
-        let saved = self.shown.len() - usize::from(self.skip.is_some());
+        let saved = self.held.len() - usize::from(self.skip.is_some());
         if row >= saved {
             return (row == saved && self.own.is_some()).then_some(None);
         }
@@ -436,7 +432,7 @@ impl BelongsMatches {
             Some(skip) if row >= skip => row + 1,
             _ => row,
         };
-        self.shown.at(row).map(Some)
+        self.held.at(row).map(Some)
     }
 }
 
@@ -467,29 +463,24 @@ impl Encounters {
     /// name index, made once for each change of the words or of `belongs_revision`.
     pub fn belongs_find(&self, at: GroupAt, words: &str) -> BelongsMatches {
         let open = self.belongs_open(at);
-        let Some(snapshot) = self.snapshot.as_ref() else {
-            return BelongsMatches {
-                shown: splat_session_records::encounters::Templates::default().holding(words),
-                skip: None,
-                own: open
-                    .filter(|(_, name)| name.to_lowercase().contains(words))
-                    .map(|(id, _)| id),
-            };
-        };
-        let shown = snapshot.templates.holding(words);
+        let own = open
+            .filter(|(_, name)| name.to_lowercase().contains(words))
+            .map(|(id, _)| id);
+        let templates = self.snapshot.as_ref().map(|snapshot| &snapshot.templates);
+        let held = templates.map_or_else(
+            || splat_session_records::encounters::Templates::default().holding(words),
+            |templates| templates.holding(words),
+        );
         let skip = open
-            .and_then(|(id, _)| snapshot.templates.place_of(id))
-            .and_then(|place| row_of(&shown, place));
-        BelongsMatches {
-            shown,
-            skip,
-            own: open
-                .filter(|(_, name)| name.to_lowercase().contains(words))
-                .map(|(id, _)| id),
-        }
+            .zip(templates)
+            .and_then(|((id, _), templates)| templates.place_of(id))
+            .and_then(|place| held.row_of(place));
+        BelongsMatches { held, skip, own }
     }
 
-    /// Rows `range` of `matches`: only the rows the picker draws.
+    /// Rows `range` of `matches`: only the rows the picker draws. A row whose name another
+    /// choice has (another file, or the open encounter's draft) says its file; the draft says
+    /// its file, or that it is not saved yet.
     pub fn belongs_rows(
         &self,
         at: GroupAt,
@@ -497,34 +488,40 @@ impl Encounters {
         range: std::ops::Range<usize>,
     ) -> Vec<BelongsRow> {
         let templates = self.snapshot.as_ref().map(|snapshot| &snapshot.templates);
+        let open = self.belongs_open(at);
         range
             .filter_map(|row| match matches.place(row)? {
                 Some(place) => {
                     let templates = templates?;
                     let template = &templates[place];
+                    let clash = templates.named_count(&template.name) > 1
+                        || open
+                            .is_some_and(|(id, name)| id != template.id && name == template.name);
                     Some(BelongsRow {
                         id: template.id,
                         name: template.name.clone(),
-                        detail: templates.name_shared(&template.name).then(|| {
-                            std::path::Path::new(&template.path)
-                                .file_name()
-                                .map_or_else(
-                                    || template.path.clone(),
-                                    |name| name.to_string_lossy().into_owned(),
-                                )
-                        }),
+                        detail: clash.then(|| BelongsDetail::File(template.path.clone())),
                     })
                 }
-                None => self.belongs_open(at).map(|(id, name)| BelongsRow {
-                    id,
-                    name: name.to_owned(),
-                    detail: None,
+                None => open.map(|(id, name)| {
+                    let saved = templates.and_then(|templates| templates.first_with_id(id));
+                    let others = templates.map_or(0, |templates| templates.named_count(name))
+                        - usize::from(saved.is_some_and(|saved| saved.name == name));
+                    BelongsRow {
+                        id,
+                        name: name.to_owned(),
+                        detail: (others > 0).then(|| {
+                            saved.map_or(BelongsDetail::Unsaved, |saved| {
+                                BelongsDetail::File(saved.path.clone())
+                            })
+                        }),
+                    }
                 }),
             })
             .collect()
     }
 
-    /// The row of `matches` that is the encounter `id`: index look-ups, no walk.
+    /// The row of `matches` that is the encounter `id`: index look-ups and a binary search.
     pub fn belongs_position(
         &self,
         at: GroupAt,
@@ -535,7 +532,7 @@ impl Encounters {
             return Some(matches.len() - 1);
         }
         let place = self.snapshot.as_ref()?.templates.place_of(id)?;
-        let row = row_of(&matches.shown, place)?;
+        let row = matches.held.row_of(place)?;
         match matches.skip {
             Some(skip) if row == skip => None,
             Some(skip) if row > skip => Some(row - 1),
