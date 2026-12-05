@@ -368,6 +368,40 @@ mod tests {
         }
     }
 
+    /// The sections each page with keys must show, with one known row of each, listed apart
+    /// from `page_sections`: a page whose table is lost from the panel fails here.
+    #[test]
+    fn each_page_with_keys_shows_its_sections() {
+        const REQUIRED: &[(Page, &str, &str)] = &[
+            (Page::Run, "On the run", "Next turn"),
+            (Page::Screen, "On the DM screen", "Next tile"),
+            (Page::Screen, "In a tile", "Press quick action N"),
+            (Page::Screen, "In Arrange", "Move the tile"),
+            (Page::Library, "In the Library list", "Open the entry"),
+            (
+                Page::Sessions,
+                "On the Session page",
+                "Show or hide the session list",
+            ),
+        ];
+        for (page, heading, action) in REQUIRED {
+            let all = sections(*page);
+            let section = all.iter().find(|section| section.heading == *heading);
+            let Some(section) = section else {
+                panic!("{page:?} shows `{heading}`");
+            };
+            assert!(
+                section.lines().any(|(_, words)| words == *action),
+                "{page:?} `{heading}` names `{action}`"
+            );
+            assert_eq!(
+                all.last().map(|section| section.heading),
+                Some("On every page"),
+                "{page:?} ends with the app's keys"
+            );
+        }
+    }
+
     #[test]
     fn the_issue_page_is_the_repository_s() {
         let page = super::issue_page();
