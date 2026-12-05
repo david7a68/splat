@@ -209,8 +209,8 @@ fn select_drawn_cuts_no_construct_in_fixed_notes() {
 fn a_url_over_words_links_them() {
     let link = |words: &str, selected: &str, pasted: &str| {
         let start = words.find(selected).unwrap();
-        link_over(words, start..start + selected.len(), false, pasted).map(|edit| {
-            let Edit::Replace { range, text, .. } = edit else {
+        link_over(words, start..start + selected.len(), false, pasted).map(|proposal| {
+            let Edit::Replace { range, text, .. } = proposal.edit else {
                 unreachable!("a link is one replace");
             };
             let mut words = words.to_owned();
@@ -233,6 +233,13 @@ fn a_url_over_words_links_them() {
     assert_eq!(link("The gate.", "gate", "gate notes"), None);
     assert_eq!(link("The gate.", "gate", "see https://example.com"), None);
     assert!(link_over("The gate.", 4..4, false, url).is_none());
+    // Only an address the Reader follows: a mail address, a capital scheme or an angle
+    // bracket is pasted as text; a selection in a comment stays words.
+    assert_eq!(link("The gate.", "gate", "mailto:dm@example.com"), None);
+    assert_eq!(link("The gate.", "gate", "HTTPS://example.com"), None);
+    assert_eq!(link("The gate.", "gate", "https://example.com/<a>"), None);
+    assert_eq!(link("A %% secret gate %% here.", "gate", url), None);
+    assert!(link("A %% secret %% gate here.", "gate", url).is_some());
     // Unicode text is pasted as text, with a selection or none (its ninth byte is inside a
     // character).
     assert_eq!(link("The gate.", "gate", "日本語"), None);

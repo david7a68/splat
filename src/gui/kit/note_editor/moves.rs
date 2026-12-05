@@ -1885,9 +1885,15 @@ impl NoteState {
             Key::Swallow => true,
             Key::Paste { plain } => {
                 let text = cx.read_from_clipboard().and_then(|item| item.text());
-                let link = text
-                    .filter(|_| !plain)
-                    .and_then(|text| self.dm(window, cx, |model, _, _| model.paste_link(&text)));
+                let reader = crate::gui::kit::markdown::KeyReader::of(cx);
+                let (from, managed) = (self.links.from, self.managed);
+                let link = text.filter(|_| !plain).and_then(|text| {
+                    self.dm(window, cx, |model, _, _| {
+                        model.paste_link(&text, |words, proposal| {
+                            reader.accepts_link(words, proposal, from, managed)
+                        })
+                    })
+                });
                 if let Some(edit) = link {
                     self.note.edited(edit);
                     return true;

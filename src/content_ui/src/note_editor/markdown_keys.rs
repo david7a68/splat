@@ -953,51 +953,67 @@ fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<(Rewri
     }
 }
 
+/// A URL pasted over selected words, as the rule proposes it (`link_over`): its one edit, the
+/// URL the link must go to, and the bytes of the link's label in the words after the edit. The
+/// editor makes the edit only where the Reader draws that one link (`KeyReader::accepts_link`).
+#[derive(Clone, Debug)]
+pub struct LinkProposal {
+    pub edit: Edit,
+    pub url: String,
+    pub label: Range<usize>,
+}
+
 /// A URL pasted over selected words: the words become a link to it, `[words](url)`, as one
 /// edit, the caret after the link. `None` (the paste then puts the text in as it is) when nothing
 /// is selected, the selection runs over a line break or touches source no rule may change (code,
-/// HTML, a table, a comment), or the pasted text is not one web or mail address. A URL with a
-/// bracket in it goes in angle brackets, so the link ends where the URL does.
+/// HTML, a table, a comment), or the pasted text is not one address the Reader follows
+/// (`super::web_link`). A URL with a bracket in it goes in angle brackets, so the link ends where
+/// the URL does. The Reader still has the last word: a label that the words cut short, or a link
+/// inside another, is refused there.
 pub fn link_over(
     words: &str,
     selection: Range<usize>,
     reversed: bool,
     pasted: &str,
-) -> Option<Edit> {
+) -> Option<LinkProposal> {
     let end = floor_boundary(words, selection.end.max(selection.start));
     let range = floor_boundary(words, selection.start.min(selection.end)).min(end)..end;
     let url = pasted.trim();
-    let address = ["https://", "http://", "mailto:"]
-        .iter()
-        .any(|scheme| {
-            url.len() > scheme.len()
-                && url
-                    .as_bytes()
-                    .get(..scheme.len())
-                    .is_some_and(|start| start.eq_ignore_ascii_case(scheme.as_bytes()))
-        });
     let selected = &words[range.clone()];
+    let in_comment = || {
+        super::comments::comments(words)
+            .iter()
+            .any(|comment| comment.start < range.end && range.start < comment.end)
+    };
     if range.is_empty()
-        || !address
-        || url.chars().any(char::is_whitespace)
+        || !super::web_link(url)
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
         || selected.contains(['\n', '\r'])
         || Reading::of(words).verbatim(&range)
+        || in_comment()
     {
         return None;
     }
-    let target = if url.contains(['(', ')', '<', '>']) {
-        format!("<{}>", url.replace(['<', '>'], ""))
+    let target = if url.contains(['(', ')']) {
+        format!("<{url}>")
     } else {
         url.to_owned()
     };
     let text = format!("[{selected}]({target})");
     let caret = range.start + text.len();
-    Some(Edit::Replace {
-        before: Selection::of(range.clone(), reversed),
-        after: Selection::of(caret..caret, false),
-        range,
-        text,
-        joining: Joining::Alone,
+    let label = range.start + 1..range.start + 1 + selected.len();
+    Some(LinkProposal {
+        edit: Edit::Replace {
+            before: Selection::of(range.clone(), reversed),
+            after: Selection::of(caret..caret, false),
+            range,
+            text,
+            joining: Joining::Alone,
+        },
+        url: url.to_owned(),
+        label,
     })
 }
 

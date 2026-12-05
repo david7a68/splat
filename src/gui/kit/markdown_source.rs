@@ -321,7 +321,7 @@ fn rewrite(
                 proposal.edit
             }
             Rule::Link(pasted) => {
-                let Some(edit) = splat_content_ui::note_editor::markdown_keys::link_over(
+                let Some(proposal) = splat_content_ui::note_editor::markdown_keys::link_over(
                     &words,
                     selection.clone(),
                     reversed,
@@ -329,7 +329,13 @@ fn rewrite(
                 ) else {
                     return false;
                 };
-                edit
+                // The Reader draws the one link it proposes, or the paste goes in as text.
+                if !crate::gui::kit::markdown::KeyReader::of(cx)
+                    .accepts_link(&words, &proposal, None, None)
+                {
+                    return false;
+                }
+                proposal.edit
             }
         };
         let Edit::Replace {
