@@ -157,9 +157,10 @@ impl RenderOnce for Pane {
         let pane = div();
         // The pane is its scope's surface (`scope`): Ctrl+Z with the keyboard in it presses that
         // scope's Undo (`kit::undo_key`).
+        // With no scope it is still a pane for F6 (`kit::pane_step`), by its id.
         let pane = match &self.scope {
             Some(scope) => scope.surface(pane),
-            None => pane,
+            None => super::pane_step::stop(self.id.to_string(), pane),
         };
         pane.flex()
             .flex_col()

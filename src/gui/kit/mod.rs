@@ -34,6 +34,7 @@ pub mod messages;
 pub mod nav;
 pub mod note_editor;
 pub mod outcome;
+pub mod pane_step;
 pub mod panes;
 pub mod picker;
 pub mod portrait;
