@@ -2818,7 +2818,10 @@ pub fn chosen_package(
             .iter()
             .find(|manifest| manifest.key.as_deref() == Some(key.as_str()))
             .map(|manifest| manifest.id),
-        (None, None, Some(link)) => content::formats::resolve_readable(link, manifests).ok(),
+        // The packages' manifests: a short list.
+        (None, None, Some(link)) => content::formats::Readable::new(manifests)
+            .resolve(link, |_| true)
+            .ok(),
         (None, None, None) => None,
     }
 }

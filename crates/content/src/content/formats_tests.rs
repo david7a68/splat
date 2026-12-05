@@ -1999,11 +1999,11 @@ fn readable_link_to_a_path_that_two_notes_share_is_refused_and_a_key_still_resol
         .entry("Package.md");
     let entries = [target, other];
     assert_eq!(
-        formats::resolve_readable("[[Package]]", &entries),
+        formats::Readable::new(&entries).resolve("[[Package]]", |_| true),
         Err("Requirement [[Package]] matches 2 entries; use a link".into())
     );
     assert_eq!(
-        formats::resolve_readable("rook:package/core", &entries),
+        formats::Readable::new(&entries).resolve("rook:package/core", |_| true),
         Ok(entries[0].id)
     );
     // Round 28 row 144: a built-in renamed from `Bard Subclass:` keeps its old name as an alias,
@@ -2017,7 +2017,7 @@ fn readable_link_to_a_path_that_two_notes_share_is_refused_and_a_key_still_resol
         .entry("Rules/Rook.md");
         assert_eq!(formats::aliases(&renamed), vec![old]);
         assert_eq!(
-            formats::resolve_readable(old, std::slice::from_ref(&renamed)),
+            formats::Readable::new([&renamed]).resolve(old, |_| true),
             Ok(renamed.id),
             "{old}"
         );

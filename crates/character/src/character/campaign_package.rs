@@ -4030,7 +4030,7 @@ mod tests {
         let (entries, errors) = crate::content::read_directory(campaign.path()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(
-            crate::content::formats::resolve_readable("[[Wand]]", &entries),
+            crate::content::formats::Readable::new(&entries).resolve("[[Wand]]", |_| true),
             Ok(wand.id),
             "the repaired link still opens the definition"
         );

@@ -1936,10 +1936,7 @@ fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
     else {
         return "XP not known".into();
     };
-    let entries = splat::content::formats::Readable::new(
-        snapshot.catalogue.entries.values().map(|e| &e.entry),
-    );
-    splat::content::list_formats::resolve(&mut entry, &entries, "");
+    splat::content::list_formats::resolve(&mut entry, snapshot.catalogue.links(), "");
     resolve_group(
         &entry,
         None,

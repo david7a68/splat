@@ -587,48 +587,36 @@ pub fn one_or_many(value: &Value) -> Vec<&str> {
     }
 }
 
-/// Resolve a readable requirement without choosing an ambiguous catalogue name. It indexes
-/// `entries` for one answer: a caller with many to resolve makes one [`Readable`] and asks it.
-pub fn resolve_readable<'a>(
-    raw: &str,
-    entries: impl IntoIterator<Item = &'a Entry>,
-) -> Result<uuid::Uuid, String> {
-    Readable::new(entries).resolve(raw, |_| true)
-}
-
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many entries the [`Readable`] indexes and answers visited (tests).
-    pub(super) static READABLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many entries the [`Readable`] indexes and answers visited on this thread (tests).
+    pub static READABLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))]
 fn visited(entries: usize) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     READABLE_VISITS.with(|count| count.set(count.get() + entries));
-    let _ = entries;
 }
 
 /// The entries a readable requirement or link can name, indexed once (a load makes one for all
-/// of its notes), so each answer reads only the entries that match: by path and file name (a
-/// `[[link]]`), by key, by id, and by name or alias. Names compare without regard to ASCII case.
-pub struct Readable<'a> {
-    entries: Vec<&'a Entry>,
+/// of its notes and keeps it), so each answer reads only the entries that match: by path and
+/// file name (a `[[link]]`), by key, by id, and by name or alias. Names compare without regard
+/// to ASCII case. It holds its own handles to the entries (`Entry` is shared), so an owner such
+/// as the catalogue keeps one beside its entries; nothing builds one to answer a single question.
+#[derive(Clone, Debug, Default)]
+pub struct Readable {
+    entries: Vec<Entry>,
     by_file: std::collections::HashMap<String, Vec<usize>>,
-    by_key: std::collections::HashMap<&'a str, Vec<usize>>,
+    by_key: std::collections::HashMap<String, Vec<usize>>,
     by_id: std::collections::HashMap<uuid::Uuid, Vec<usize>>,
     by_name: std::collections::HashMap<String, Vec<usize>>,
 }
 
-impl<'a> Readable<'a> {
-    pub fn new(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
-        let entries: Vec<&Entry> = entries.into_iter().collect();
+impl Readable {
+    pub fn new<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
+        let entries: Vec<Entry> = entries.into_iter().cloned().collect();
         visited(entries.len());
-        let mut index = Self {
-            entries: Vec::new(),
-            by_file: Default::default(),
-            by_key: Default::default(),
-            by_id: Default::default(),
-            by_name: Default::default(),
-        };
+        let mut index = Self::default();
         fn add(map: &mut std::collections::HashMap<String, Vec<usize>>, key: String, at: usize) {
             let list = map.entry(key).or_default();
             if list.last() != Some(&at) {
@@ -649,7 +637,7 @@ impl<'a> Readable<'a> {
                 );
             }
             if let Some(key) = entry.key.as_deref() {
-                index.by_key.entry(key).or_default().push(at);
+                index.by_key.entry(key.to_owned()).or_default().push(at);
             }
             index.by_id.entry(entry.id).or_default().push(at);
             // An old name kept as an alias still resolves (lead exception, round 28 row 144).
@@ -668,7 +656,7 @@ impl<'a> Readable<'a> {
         map: &std::collections::HashMap<String, Vec<usize>>,
         name: &str,
         keep: &impl Fn(&Entry) -> bool,
-    ) -> Vec<&'a Entry> {
+    ) -> Vec<&Entry> {
         let mut places: Vec<usize> = map
             .get(&name.to_ascii_lowercase())
             .into_iter()
@@ -680,20 +668,20 @@ impl<'a> Readable<'a> {
         visited(places.len());
         places
             .into_iter()
-            .map(|at| self.entries[at])
+            .map(|at| &self.entries[at])
             .filter(|entry| keep(entry))
             .collect()
     }
 
     /// The entry with this id, when one was indexed.
-    pub fn entry(&self, id: uuid::Uuid) -> Option<&'a Entry> {
+    pub fn entry(&self, id: uuid::Uuid) -> Option<&Entry> {
         let at = *self.by_id.get(&id)?.first()?;
         visited(1);
-        Some(self.entries[at])
+        Some(&self.entries[at])
     }
 
     /// The entries that `keep` keeps with this name or alias, in any ASCII case.
-    pub fn named(&self, name: &str, keep: impl Fn(&Entry) -> bool) -> Vec<&'a Entry> {
+    pub fn named(&self, name: &str, keep: impl Fn(&Entry) -> bool) -> Vec<&Entry> {
         self.found(&self.by_name, name, &keep)
     }
 
@@ -729,7 +717,7 @@ impl<'a> Readable<'a> {
             .get(raw)
             .into_iter()
             .flatten()
-            .map(|&at| self.entries[at])
+            .map(|&at| &self.entries[at])
             .inspect(|_| visited(1))
             .find(|entry| keep(entry))
         {
@@ -742,7 +730,7 @@ impl<'a> Readable<'a> {
                 .into_iter()
                 .flatten()
                 .inspect(|_| visited(1))
-                .any(|&at| keep(self.entries[at]))
+                .any(|&at| keep(&self.entries[at]))
         {
             return Ok(id);
         }

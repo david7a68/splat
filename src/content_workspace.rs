@@ -1041,6 +1041,9 @@ pub struct Catalogue {
     /// The campaign folder's reading this catalogue was built from: what its files use
     /// (`Folder::users`).
     pub campaign_files: Option<Arc<content::Folder>>,
+    /// The load's one index of every entry by path, file name, key, id, name and alias: each
+    /// readable link or requirement is a lookup (#1087).
+    links: content::formats::Readable,
 }
 
 /// The campaign's notes that use a package's entries (`PackageSelection::campaign_users`).
@@ -1467,10 +1470,7 @@ impl Catalogue {
             && reference.key.is_none()
             && let Some(raw) = reference.link.as_deref()
         {
-            return content::formats::resolve_readable(
-                raw,
-                self.entries.values().map(|e| &e.entry),
-            );
+            return self.links.resolve(raw, |_| true);
         }
         self.resolve(&reference.reference()?)
     }
@@ -1790,11 +1790,9 @@ impl Catalogue {
                             Some("[x]" | "[X]" | "[ ]")
                         )
                         && !line.value.contains(" ^")
-                        && content::formats::resolve_readable(
-                            &line.value.trim_start()[6..],
-                            list_entries.iter().filter(|e| e.kind == "package"),
-                        )
-                        .is_err()
+                        && readable
+                            .resolve(&line.value.trim_start()[6..], |e| e.kind == "package")
+                            .is_err()
                     {
                         indexed.entry.flags.push(content::layout::Flag::new(
                             line.line,
@@ -1814,10 +1812,7 @@ impl Catalogue {
             {
                 for (at, value) in values.iter().enumerate() {
                     if let Some(raw) = value.as_str() {
-                        let reference = content::formats::resolve_readable(
-                            raw,
-                            result.entries.values().map(|item| &item.entry),
-                        );
+                        let reference = readable.resolve(raw, |_| true);
                         resolved.push((*id, at, reference));
                     }
                 }
@@ -1851,7 +1846,12 @@ impl Catalogue {
                 }
             }
         }
+        result.links = readable;
         Ok(result)
+    }
+    /// The load's one index of every entry, for readable links and requirements.
+    pub fn links(&self) -> &content::formats::Readable {
+        &self.links
     }
     pub fn selectable(&self, id: Uuid) -> bool {
         self.entries
@@ -2360,7 +2360,7 @@ impl CampaignDocument {
                 && let Some(raw) = selection.package.link.as_deref()
             {
                 let manifests = manifests.get_or_insert_with(|| {
-                    std::iter::once(builtin_manifest())
+                    let manifests = std::iter::once(builtin_manifest())
                         .chain(modules.iter().filter_map(|module| {
                             content::read_folder(&module.path)
                                 .ok()?
@@ -2369,9 +2369,10 @@ impl CampaignDocument {
                                 .find(|entry| entry.kind == "package")
                                 .cloned()
                         }))
-                        .collect::<Vec<_>>()
+                        .collect::<Vec<_>>();
+                    content::formats::Readable::new(&manifests)
                 });
-                if let Ok(id) = content::formats::resolve_readable(raw, manifests.iter()) {
+                if let Ok(id) = manifests.resolve(raw, |_| true) {
                     selection.package = EntryRef::id(id);
                 }
             }
@@ -2592,6 +2593,7 @@ pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<Strin
         }
     }
     let entry = Entry::parse("reference.md", text)?;
+    let one = content::formats::Readable::new([old]);
     let mut changes = Vec::new();
     for (key, value) in entry.fields.iter() {
         if ["splat_id", "splat_origin"].contains(&key.as_str().unwrap_or_default()) {
@@ -2602,7 +2604,7 @@ pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<Strin
         let redirect = |value: &mut Value| {
             if value
                 .as_str()
-                .is_some_and(|raw| content::formats::resolve_readable(raw, [old]) == Ok(old.id))
+                .is_some_and(|raw| one.resolve(raw, |_| true) == Ok(old.id))
             {
                 *value = serde_yaml_ng::to_value(EntryRef::id(new_id)).expect("entry reference");
             }
@@ -2661,11 +2663,9 @@ impl CopyPlan {
             .get_mut("splat_requires")
             .and_then(Value::as_sequence_mut)
         {
-            let readable =
-                content::formats::Readable::new(catalogue.entries.values().map(|item| &item.entry));
             for value in values {
                 if let Some(raw) = value.as_str() {
-                    let id = readable.resolve(raw, |_| true)?;
+                    let id = catalogue.links.resolve(raw, |_| true)?;
                     *value =
                         serde_yaml_ng::to_value(EntryRef::id(id)).map_err(|e| e.to_string())?;
                 }
@@ -3459,6 +3459,46 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("Rook.md")).unwrap(),
             source
+        );
+        // #1087: the load reads each requirement by one lookup in its one index, so the
+        // entries it visits grow by a constant for each note, not by the count of notes.
+        let visits = |notes: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = super::tests::campaign(dir.path().into());
+            fs::create_dir(dir.path().join("Rules")).unwrap();
+            let beacon = note_text("Beacon", "rule", None);
+            let beacon_id = note_id(&beacon).unwrap();
+            fs::write(dir.path().join("Rules/Beacon.md"), beacon).unwrap();
+            for n in 0..notes {
+                // One text, as Obsidian writes a text property.
+                let text = note_text(&format!("Rook {n}"), "rule", None).replacen(
+                    "---\n",
+                    "---\nsplat_requires: '[[Rules/Beacon]]'\n",
+                    1,
+                );
+                fs::write(dir.path().join(format!("Rook {n}.md")), text).unwrap();
+            }
+            content::formats::READABLE_VISITS.with(|count| count.set(0));
+            let cat = Catalogue::load(&[], Some(&campaign)).unwrap();
+            let visits = content::formats::READABLE_VISITS.with(std::cell::Cell::get);
+            let rooks: Vec<_> = cat
+                .entries
+                .values()
+                .filter(|item| item.entry.name.starts_with("Rook "))
+                .collect();
+            assert_eq!(rooks.len(), notes);
+            for rook in rooks {
+                assert_eq!(
+                    content::required_references(&rook.entry).or_stop(),
+                    Ok(vec![Reference::Id(beacon_id)])
+                );
+            }
+            visits
+        };
+        let (few, many) = (visits(20), visits(200));
+        assert!(
+            many - few <= 8 * 180,
+            "{few} entries visited for 20 notes, {many} for 200"
         );
     }
     fn require(entry: &mut Entry, id: Uuid) {
