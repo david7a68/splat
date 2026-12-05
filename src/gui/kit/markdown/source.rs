@@ -540,12 +540,24 @@ impl Presses {
             .or_else(|| hits().filter(|hit| hit.range.end == at).find_map(point))
     }
 
-    /// The source bytes the frame's hits cover, from the first to the last: the rows built.
-    pub fn span(&self) -> Option<Range<usize>> {
-        let hits = self.hits.borrow();
-        let start = hits.iter().map(|hit| hit.range.start.0).min()?;
-        let end = hits.iter().map(|hit| hit.range.end.0).max()?;
-        Some(start..end)
+    /// The source bytes the frame's hits cover, in order and joined where they touch: the rows
+    /// built, which may be far apart (a link's row kept near each end for Tab). O(hits log hits).
+    pub fn spans(&self) -> Vec<Range<usize>> {
+        let mut ranges: Vec<Range<usize>> = self
+            .hits
+            .borrow()
+            .iter()
+            .map(|hit| hit.range.start.0..hit.range.end.0)
+            .collect();
+        ranges.sort_unstable_by_key(|range| range.start);
+        let mut spans: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            match spans.last_mut() {
+                Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+                _ => spans.push(range),
+            }
+        }
+        spans
     }
 
     pub fn reset_control(&self) {

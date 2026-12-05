@@ -78,6 +78,8 @@ thread_local! {
     /// The boxes each placed document painted to mark the find's matches, in paint order, and
     /// whether each is the current match's (a test takes them).
     pub(crate) static FOUND: RefCell<Vec<(Bounds<Pixels>, bool)>> = const { RefCell::new(Vec::new()) };
+    /// The find's matches the placed documents' paints looked at (a test of the paint's cost).
+    pub(crate) static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// What the last placed document on this thread placed (a test reads it).
     pub(crate) static LAST_PLACED: RefCell<Option<PlacedReport>> = const { RefCell::new(None) };
     /// While set, each placed document also lays out every drawn row afresh, for a test of the
@@ -953,23 +955,30 @@ impl Element for PlacedRows {
         cx: &mut App,
     ) {
         // The find's matches behind the words, from the hits this frame's prepaint recorded:
-        // only those of the rows built.
-        if let (Some(presses), Some(found)) = (&self.presses, &self.found)
-            && let Some(built) = presses.span()
-        {
+        // only those of the rows built, each row's found by a binary search in the sorted
+        // matches, so a long text's matches between two far rows are never visited.
+        if let (Some(presses), Some(found)) = (&self.presses, &self.found) {
             let c = crate::gui::theme::colors();
             let space = space_width(window);
             let ranges = &found.marks.found;
-            let from = ranges.partition_point(|range| range.end <= built.start);
-            let to = ranges.partition_point(|range| range.start < built.end);
-            for (at, range) in ranges[from..to.max(from)].iter().enumerate() {
-                let current = found.marks.current == Some(from + at);
-                let color = if current { c.found_current } else { c.found };
-                for bounds in presses.tint(&found.source, range, &space) {
+            let mut done = 0;
+            for built in presses.spans() {
+                let from = ranges
+                    .partition_point(|range| range.end <= built.start)
+                    .max(done);
+                let to = ranges.partition_point(|range| range.start < built.end);
+                for at in from..to.max(from) {
                     #[cfg(test)]
-                    FOUND.with(|marks| marks.borrow_mut().push((bounds, current)));
-                    window.paint_quad(gpui::fill(bounds, color));
+                    VISITED.with(|visited| visited.set(visited.get() + 1));
+                    let current = found.marks.current == Some(at);
+                    let color = if current { c.found_current } else { c.found };
+                    for bounds in presses.tint(&found.source, &ranges[at], &space) {
+                        #[cfg(test)]
+                        FOUND.with(|marks| marks.borrow_mut().push((bounds, current)));
+                        window.paint_quad(gpui::fill(bounds, color));
+                    }
                 }
+                done = done.max(to);
             }
         }
         // The selection behind the words, from the hits this frame's prepaint recorded.

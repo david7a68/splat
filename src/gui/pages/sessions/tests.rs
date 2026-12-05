@@ -5423,6 +5423,15 @@ fn painted(shell: &mut Shell, words: &str) -> bool {
 fn find_in_the_note() {
     let mut shell = Shell::with_size("session-find", Seed::Campaign, size(px(960.0), px(1080.0)));
     shell.click("Session");
+    // An earlier session, whose What happened the note embeds below.
+    new_session(&mut shell, "The Ferry Road");
+    let earlier = note_words(&mut shell).replacen(
+        "## What happened\n",
+        "## What happened\n\nThe ferry waits at dawn.\n",
+        1,
+    );
+    set_note(&mut shell, &earlier);
+    shell.update(|root, _, _| root.app.sessions.flush());
     new_session(&mut shell, TITLE);
     let words = note_words(&mut shell);
     set_note(
@@ -5519,4 +5528,93 @@ fn find_in_the_note() {
         shell.bounds("Find").is_none(),
         "Escape closes the bar in Read"
     );
+    // Cost, in Read with the bar open. A link near each end of the note keeps a row built at
+    // each end (for Tab): a frame that changes nothing visits only the matches of the rows
+    // built, so 300 more matches between them add none, and a scroll adds only the rows it
+    // shows. Each embedded section reports once a frame: twice the embeds is twice the work.
+    let last = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == "The Ferry Road")
+                .map(crate::sessions::Note::link)
+        })
+        .expect("the earlier session");
+    let read = |shell: &mut Shell, far: usize, embeds: usize| {
+        let far: String = (1..=far)
+            .map(|n| format!("Lantern far line {n}.\n\n"))
+            .collect();
+        let embeds: String = (0..embeds)
+            .map(|_| format!("![[{last}#What happened]]\n\nLantern between.\n\n"))
+            .collect();
+        let note = long_note(&words).replacen(
+            "## What happened\n",
+            &format!("## What happened\n\nSee [[{last}]] first.\n\n{embeds}"),
+            1,
+        );
+        let note = note.replacen(
+            "Lantern line 40 of the night watch.\n\n",
+            &format!("Lantern line 40 of the night watch.\n\n{far}See [[{last}]] last.\n\n"),
+            1,
+        );
+        set_note(shell, &note);
+        shell.update(|root, _, _| root.app.sessions.flush());
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.settle();
+    };
+    let quiet = |shell: &mut Shell| {
+        crate::gui::kit::markdown::VISITED.with(|visited| visited.set(0));
+        crate::gui::kit::find::WALKED.with(|walked| walked.set(0));
+        shell.update(|_, _, cx| cx.refresh_windows());
+        shell.settle();
+        (
+            crate::gui::kit::markdown::VISITED.with(std::cell::Cell::get),
+            crate::gui::kit::find::WALKED.with(std::cell::Cell::get),
+        )
+    };
+    read(&mut shell, 0, 0);
+    shell.click_at(line);
+    shell.press("ctrl-f");
+    shell.type_text("lantern");
+    assert!(painted(&mut shell, "1 of 40"), "{:?}", shell.texts());
+    let (visited, _) = quiet(&mut shell);
+    assert!(visited > 0, "a quiet frame marks the matches in view");
+    read(&mut shell, 300, 0);
+    assert!(painted(&mut shell, "1 of 340"), "{:?}", shell.texts());
+    let (far, _) = quiet(&mut shell);
+    assert!(
+        far <= visited + 2,
+        "matches far off screen are not visited: {far} against {visited}"
+    );
+    crate::gui::kit::markdown::VISITED.with(|visited| visited.set(0));
+    shell.scroll(
+        line,
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    let scrolled = crate::gui::kit::markdown::VISITED.with(std::cell::Cell::get);
+    assert!(
+        scrolled > 0 && scrolled <= visited * 3,
+        "a scroll visits the rows it shows: {scrolled} against {visited}"
+    );
+    let embedded = || {
+        crate::gui::kit::probe::names()
+            .iter()
+            .filter(|name| name.starts_with("id:session-read-") && name.ends_with("-from"))
+            .count()
+    };
+    read(&mut shell, 0, 4);
+    assert_eq!(embedded(), 4, "Read draws the four embeds");
+    let (_, four) = quiet(&mut shell);
+    read(&mut shell, 0, 8);
+    assert_eq!(embedded(), 8, "Read draws the eight embeds");
+    let (_, eight) = quiet(&mut shell);
+    assert!(
+        four > 0 && eight <= four * 2 + 4,
+        "twice the embeds is twice the find's work: {four}, then {eight}"
+    );
+    shell.press("escape");
 }
