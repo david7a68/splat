@@ -6349,6 +6349,8 @@ mod tests {
         let id = book.add(Kind::Encounter, Some(first));
         let fight = book.events_mut().iter_mut().find(|e| e.id == id).unwrap();
         fight.title = "Bridge Ambush".to_owned();
+        let run = Uuid::new_v4();
+        fight.run = Some(run);
         fight.record_play(Some(later), 1);
         assert_eq!(recorded_events(&book, first), ["- Bridge Ambush"]);
         assert_eq!(
@@ -6356,6 +6358,17 @@ mod tests {
             ["- Bridge Ambush"],
             "a fight that went on in the later session is in its recap input"
         );
+        // While the fight is open, a delete refuses each session its event is in: the one it
+        // started in and the one it went on in (the same `Event::is_in` as the recap's).
+        let mut sessions = Sessions::default();
+        sessions.open_run_id = Some(run);
+        for session in [first, later] {
+            assert!(
+                sessions.delete_blocked(&book, session).is_some(),
+                "an open fight's session is not deleted"
+            );
+        }
+        assert_eq!(sessions.delete_blocked(&book, Uuid::new_v4()), None);
         let body = "## Recap of last time\n\n## What happened\n\n- [[Timeline#^t-rest|Long rest]]\n\nWe reached the mill.\n";
         let none = || None;
         assert_eq!(

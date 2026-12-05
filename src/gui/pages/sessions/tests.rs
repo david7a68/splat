@@ -2729,6 +2729,29 @@ fn session_delete_and_undo() {
         owners.contains(&Some(gate)) && !owners.contains(&Some(new_gate)),
         "a new note with a deleted session's name gets none of its events: {owners:?}"
     );
+    // On a disk with no Trash, a delete asks first even with nothing linked, says it is for
+    // good, and its button says so.
+    open(&mut shell, new_gate);
+    shell.click("Details");
+    splat_campaign::file_batch::trash::set_test_trash(Default::default());
+    shell.click("Delete session");
+    assert!(
+        said(
+            &mut shell,
+            "This disk has no Trash, so this deletes the note of Session 3: Gate for good."
+        ) && shell.bounds("Delete for good").is_some(),
+        "the dialog says the delete is for good: {:?}",
+        shell.texts()
+    );
+    shell.click("Keep the session");
+    assert!(new_gate_path.exists(), "Keep the session keeps it");
+    shell.click("Cancel");
+    splat_campaign::file_batch::trash::set_test_trash(
+        splat_campaign::file_batch::trash::TestTrash {
+            data: Some(shell.home().join(".data")),
+            top: None,
+        },
+    );
     // The last session: its delete keeps its result and Undo on the empty page.
     for (id, title) in [(new_gate, "Gate"), (mill, "Mill"), (ford, "Ford")] {
         open(&mut shell, id);
