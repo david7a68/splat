@@ -1557,37 +1557,64 @@ impl ValueChoices {
     }
 }
 
+/// The rows a value picker found: places in its list (Place, Part of, and Stat block with no
+/// words), or for typed words of Stat block the creatures the index ranks
+/// (`ContentIndex::creatures_matching`: the exact name first, then a prefix, anywhere, a typo).
+enum ValueMatches {
+    Listed(Found),
+    Ranked(Vec<usize>),
+}
+
 impl kit::PickerSource<SplatRoot> for ValueChoices {
     type Key = Uuid;
-    type Matches = Option<Found>;
+    type Matches = Option<ValueMatches>;
     type Revision = Option<u64>;
 
     fn revision(&self, root: &SplatRoot) -> Option<u64> {
         root.app.lookup.index().map(|index| index.generation())
     }
 
-    fn find(&self, root: &SplatRoot, words: &str) -> Option<Found> {
+    fn find(&self, root: &SplatRoot, words: &str) -> Option<ValueMatches> {
         let index = root.app.lookup.index()?;
-        Some(self.list(&index).find(words, &self.leave_out))
+        if self.key == "creature" && !words.trim().is_empty() {
+            let mut ranked = index.creatures_matching(words, usize::MAX);
+            ranked.retain(|&at| !self.leave_out.contains(&index.items[at].entry.id));
+            return Some(ValueMatches::Ranked(ranked));
+        }
+        Some(ValueMatches::Listed(
+            self.list(&index).find(words, &self.leave_out),
+        ))
     }
 
-    fn count(&self, found: &Option<Found>) -> usize {
-        found.as_ref().map_or(0, Found::len)
+    fn count(&self, found: &Option<ValueMatches>) -> usize {
+        match found {
+            Some(ValueMatches::Listed(found)) => found.len(),
+            Some(ValueMatches::Ranked(ranked)) => ranked.len(),
+            None => 0,
+        }
     }
 
     fn rows(
         &self,
         root: &SplatRoot,
-        found: &Option<Found>,
+        found: &Option<ValueMatches>,
         range: std::ops::Range<usize>,
     ) -> Vec<kit::PickerRow<Uuid>> {
         let (Some(index), Some(found)) = (root.app.lookup.index(), found) else {
             return Vec::new();
         };
+        let list = self.list(&index);
+        let rows = match found {
+            ValueMatches::Listed(found) => list.rows(found, range),
+            ValueMatches::Ranked(ranked) => ranked
+                .get(range.start.min(ranked.len())..range.end.min(ranked.len()))
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|&at| list.get(&index.items[at].entry.id))
+                .collect(),
+        };
         let creature = self.key == "creature";
-        self.list(&index)
-            .rows(found, range)
-            .into_iter()
+        rows.into_iter()
             .map(|row| kit::PickerRow {
                 key: row.key,
                 words: row.words.into(),
@@ -1604,9 +1631,19 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
             .collect()
     }
 
-    fn position(&self, root: &SplatRoot, found: &Option<Found>, key: &Uuid) -> Option<usize> {
+    fn position(
+        &self,
+        root: &SplatRoot,
+        found: &Option<ValueMatches>,
+        key: &Uuid,
+    ) -> Option<usize> {
         let index = root.app.lookup.index()?;
-        self.list(&index).position(found.as_ref()?, key)
+        match found.as_ref()? {
+            ValueMatches::Listed(found) => self.list(&index).position(found, key),
+            ValueMatches::Ranked(ranked) => ranked
+                .iter()
+                .position(|&at| index.items[at].entry.id == *key),
+        }
     }
 }
 

@@ -2104,8 +2104,10 @@ impl ContentIndex {
         self.mentions.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// Creatures by name, best first in the one creature order (M3, `Typed::creature`), then
-    /// by origin, as Lookup and the encounter editor list them.
+    /// Creatures by name, best first in the one creature order (M3, `Typed::creature`: the exact
+    /// name, then a prefix, then anywhere, then a typo), then by origin, as Lookup and the
+    /// encounter editor list them. It ranks only the items the search's words can match
+    /// (`matching::WordIndex::candidates`), never every creature.
     pub fn creatures_matching(&self, query: &str, limit: usize) -> Vec<usize> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -2113,10 +2115,16 @@ impl ContentIndex {
         }
         let typed = Typed::new(&query);
         let mut found: Vec<(Rank, Origin, usize)> = self
-            .creatures
-            .iter()
-            .filter_map(|&at| {
+            .words
+            .candidates(&typed)
+            .into_iter()
+            .filter_map(|at| {
                 let item = &self.items[at];
+                if item.entry.kind != "creature" {
+                    return None;
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                RANKED.with(|ranked| ranked.set(ranked.get() + 1));
                 Some((item.name_rank(&typed)?, item.origin(), at))
             })
             .collect();

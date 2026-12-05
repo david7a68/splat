@@ -1318,6 +1318,28 @@ fn world_escape_closes_a_picker() {
         "Escape gave the keyboard to Change Stat block"
     );
     shell.press("escape");
+    // Stat block ranks as Lookup does (`Typed::creature`): the exact name first, so `wolf` and
+    // Enter choose Wolf, not Dire Wolf, and a typo still finds a wolf.
+    let rook_path = root(&mut shell).join("NPCs/Rook.md");
+    for typed in ["wolf", "wolff"] {
+        shell.click("Change Stat block");
+        shell.type_text(typed);
+        shell.press("enter");
+        let saved = std::fs::read_to_string(&rook_path).unwrap();
+        let line = saved
+            .lines()
+            .find(|line| line.contains("creature"))
+            .unwrap_or_default()
+            .to_owned();
+        // As typed, the exact name; with a typo, a wolf (`the_creature_picker_puts_a_typo_last`).
+        let chosen = if typed == "wolf" {
+            line.to_lowercase().ends_with("/wolf") || line.contains("|Wolf]]")
+        } else {
+            line.to_lowercase().contains("wolf")
+        };
+        assert!(chosen, "{typed} + Enter chooses a Wolf: {line}");
+        reload(&mut shell, Some(rook));
+    }
     // The picker at the smallest window: its layer stays clear of the window's edge.
     let mut shell = world("world-escape", size(px(960.0), px(1080.0)));
     entry(
