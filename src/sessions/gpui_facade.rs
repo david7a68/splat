@@ -387,6 +387,13 @@ impl Sessions {
         self.recordings.len()
     }
 
+    /// The note's outline: its headings and how many words it shows, each read once per
+    /// revision of its words (`NoteBody::headings`, `NoteBody::word_count`).
+    pub fn gv_note_outline(&self) -> Option<(std::sync::Arc<crate::sessions::Headings>, usize)> {
+        let body = &self.draft.as_ref()?.body;
+        Some((body.headings(), body.word_count()))
+    }
+
     pub fn gv_reading_note(&self) -> bool {
         self.reading_note
     }

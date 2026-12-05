@@ -59,6 +59,8 @@ This reference describes how Splat behaves across pages. The
   Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
+- In Write, the `Outline` button beside the note's state shows the note's
+  word count and lists its headings; a choice puts the caret on that heading.
 - Ctrl+H in a note in Write opens the find bar with a `Replace with` row.
   Enter there replaces the current match, Ctrl+Alt+Enter (or `Replace all`)
   every match. Each replace is one Ctrl+Z in the note. A match that crosses

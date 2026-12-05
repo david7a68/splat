@@ -294,18 +294,54 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// `Details`, with the note's state before it.
+/// `Details`, with the note's outline (its word count and headings) and its state before it.
 fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let status = root
         .app
         .sessions
         .gv_note_status()
         .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Note state"));
+    // The note's outline: how many words it shows (read once per revision of its words), and
+    // its headings, a choice putting the caret on one in Write. One icon wide, so the tab row
+    // keeps its room.
+    let editor = super::note::handle(root, &crate::sessions::NoteView::Page)
+        .filter(|_| !root.app.sessions.gv_reading_note());
+    let menu =
+        root.app
+            .sessions
+            .gv_note_outline()
+            .zip(editor)
+            .map(|((headings, words), editor)| {
+                let noun = if words == 1 { "word" } else { "words" };
+                let menu = kit::MenuButton::icon(
+                    "session-outline",
+                    kit::IconButton::new("session-outline-button", icons::OUTLINE, "Outline")
+                        .hint("Outline and word count"),
+                )
+                .heading(format!(
+                    "{} {noun}",
+                    crate::design::components::grouped_number(words)
+                ));
+                headings
+                    .iter()
+                    .enumerate()
+                    .fold(menu, |menu, (at, heading)| {
+                        let (editor, start) = (editor.clone(), heading.text.start);
+                        menu.item(
+                            kit::MenuItem::keyed(format!("heading-{at}"), heading.words.clone())
+                                .on_click(move |_, window, cx| {
+                                    editor.set_caret(start, window, cx);
+                                    editor.focus(window, cx);
+                                }),
+                        )
+                    })
+            });
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(L)
+        .children(menu)
         .children(status)
         .child(
             kit::Button::quiet("session-details", "Details")

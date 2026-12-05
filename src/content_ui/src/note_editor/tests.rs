@@ -719,7 +719,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     );
     assert!(
         doc.model
-            .replace_matches(&[0..4], "Fox", |_, _| false)
+            .replace_matches(std::slice::from_ref(&(0..4)), "Fox", |_, _| false)
             .is_none(),
         "no match left: nothing changes"
     );

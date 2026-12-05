@@ -3502,7 +3502,12 @@ dragged edge included. When that edge leaves less than 640 px, save state and
 Details sit beside Read on the content tab row. Read and Write sit there while notes are visible. An empty
 Read view keeps only its inline Write link; hide tab-row Write until the note has content. Notes saved
 centres on the title action row. A saved note is the calm, usual state: `✓ Notes saved` is muted
-(`document.clean`) on the session page and in the Notes panel, also just after a write. Last time is one line linking the previous session and recap, with full recap
+(`document.clean`) on the session page and in the Notes panel, also just after a write. Before the note's
+state, in Write, the `Outline` icon button (`icons::OUTLINE`) opens a menu: its heading is the note's word
+count (`623 words`, `NoteBody::word_count`: the words the parse shows, marks and link targets left out), and
+its items are the note's headings (`NoteBody::headings`); a choice puts the caret on one. Both are read once
+per revision of the words, never on a frame that changes nothing. One icon wide, it keeps the tab row on one
+line at 960 px. Last time is one line linking the previous session and recap, with full recap
 on hover. When another note shares that session's title, the link adds its file name
 (`Session 1: The Bridge (Session 1 - The Bridge.md)`), as the list's second line does. The preview is the
 prose under the last note's What happened, omitting link-only lines; then its newest processed recording's

@@ -5761,6 +5761,38 @@ fn find_in_the_note() {
     }
     shell.click("Note text");
     let note = note_handle(&mut shell);
+    // The note's outline, beside its state: its word count, and its headings, a choice
+    // putting the caret on one.
+    let shown = note_words(&mut shell);
+    let count = splat_content_ui::note_draft::body::word_count(&shown);
+    assert!(count > 300, "{count}");
+    shell.click("Outline");
+    // The menu's heading is the count (`session-outline__01-open`), read once per revision.
+    let counted = splat_content_ui::note_draft::body::words_counted();
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_note_outline().map(|(_, words)| words)),
+        Some(count)
+    );
+    shell.update(|_, _, cx| cx.refresh_windows());
+    shell.settle();
+    assert_eq!(
+        splat_content_ui::note_draft::body::words_counted(),
+        counted,
+        "frames that change nothing count no words"
+    );
+    assert!(
+        shell.bounds("Recap of last time").is_some(),
+        "the menu lists the headings"
+    );
+    capture(&mut shell, "session-outline__01-open__960x1080");
+    shell.click("What happened");
+    let heading = shown.find("What happened").expect("the heading");
+    let outlined = note.clone();
+    assert_eq!(
+        shell.update(move |_, _, cx| outlined.read(cx).caret()),
+        heading,
+        "the outline puts the caret on the heading"
+    );
     assert!(shell.bounds("Find").is_none(), "the bar is closed");
     shell.press("ctrl-f");
     assert!(
