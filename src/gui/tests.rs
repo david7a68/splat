@@ -371,7 +371,11 @@ fn the_kit_parts_work() {
     // A drop-down opens on its chosen item: Down goes to the one after it.
     shell.click("id:g-kind");
     shell.press("down enter");
-    assert_eq!(gallery(&mut shell, |g| format!("{:?}", g.kind)), "Some(2)");
+    assert_eq!(
+        gallery(&mut shell, |g| format!("{:?}", g.kind)),
+        "Some(2)",
+        "the drop-down opened on its chosen item"
+    );
     shell.click("Remember my sign-in");
     assert_eq!(gallery(&mut shell, |g| g.remember.to_string()), "true");
     shell.click("Rules and runs");
