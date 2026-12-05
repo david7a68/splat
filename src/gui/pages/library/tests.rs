@@ -667,6 +667,75 @@ fn library_keys() {
     assert_eq!(open(&mut shell), Some(first), "Alt+Right goes Forward");
 }
 
+/// Ctrl+F on the Library: after a press in the entry, its find bar opens and marks the matches;
+/// with the keyboard on a list row, it goes to the search field with its words selected.
+#[test]
+fn library_find() {
+    let mut shell = Shell::with_size("library-find", Seed::Empty, size(px(960.0), px(1080.0)));
+    library(&mut shell);
+    search(&mut shell, "fireball");
+    open_row(&mut shell, "Fireball · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
+    let edge = shell
+        .bounds("id:library-search")
+        .expect("the list column")
+        .right();
+    let prose = shell
+        .texts()
+        .into_iter()
+        .filter(|(words, at)| at.left() >= edge && words.len() > 60)
+        .map(|(_, at)| at)
+        .next()
+        .expect("the spell's prose");
+    shell.click_at(gpui::point(prose.left() + px(4.0), prose.top() + px(4.0)));
+    shell.press("ctrl-f");
+    assert!(
+        shell.bounds("Find").is_some(),
+        "Ctrl+F after a press in the entry opens its bar"
+    );
+    shell.type_text("THE");
+    let count = |shell: &mut Shell| {
+        shell
+            .texts()
+            .into_iter()
+            .map(|(words, _)| words)
+            .find(|words| words.contains(" of "))
+    };
+    let first = count(&mut shell).expect("the count");
+    assert!(
+        first.starts_with("1 of "),
+        "the first match is current: {first}"
+    );
+    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    assert!(
+        marks.iter().any(|(_, current)| *current),
+        "the entry's prose marks the current match: {marks:?}"
+    );
+    shell.press("enter");
+    let second = count(&mut shell).expect("the count");
+    assert!(
+        second.starts_with("2 of "),
+        "Enter goes to the next match: {second}"
+    );
+    shell.capture("library-find__01-entry__960x1080");
+    shell.press("escape");
+    assert!(shell.bounds("Find").is_none(), "Escape closes the bar");
+    // The keyboard on a list row: Ctrl+F goes to the search field, its words selected, so
+    // typing replaces them.
+    open_row(&mut shell, "Fireball · ");
+    shell.press("ctrl-f");
+    assert!(
+        shell.bounds("Find").is_none(),
+        "the entry's bar stays closed"
+    );
+    shell.type_text("ash");
+    assert_eq!(
+        shell.read(|root| root.app.library.search_text().to_owned()),
+        "ash",
+        "Ctrl+F selected the search words"
+    );
+}
+
 /// The list heading's count groups its thousands (`design::count`): a search that matches over a thousand entries says `SEARCH RESULTS 1,234`.
 #[test]
 fn library_counts_group_thousands() {

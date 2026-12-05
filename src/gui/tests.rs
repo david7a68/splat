@@ -1507,6 +1507,10 @@ fn dialogs() {
     });
     assert_eq!(destination(&mut shell), first);
     shell.click("Copy name");
+    // Ctrl+F in the dialog finds only in it: the keyboard stays in Copy name, and the Library's
+    // search under the dialog keeps its words.
+    let query = shell.read(|root| root.app.library.search_text().to_owned());
+    shell.press("ctrl-f");
     shell.press("ctrl-a");
     shell.type_text("Watch Aboleth");
     wait_for(&mut shell, "the plan names the new file", |root| {
@@ -1515,6 +1519,11 @@ fn dialogs() {
             .as_ref()
             .is_some_and(|dialog| dialog.name() == "Watch Aboleth" && dialog.plan().is_some())
     });
+    assert_eq!(
+        shell.read(|root| root.app.library.search_text().to_owned()),
+        query,
+        "Ctrl+F in the dialog leaves the Library's search"
+    );
     shell.capture("dialogs__03-copy-renamed__1200x800");
     let before = shell.read(|root| root.app.library.total());
     shell.click("Create copy");

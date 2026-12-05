@@ -863,10 +863,28 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   A click on the image closes it. A known size (from the file's header) sizes the modal before the image
   loads, fitted to the window and never grown.
 
+- Find (`kit::find`, Ctrl+F): one action, bound once and taken by where the keyboard is. A host of a text
+  (a `kit::Pane` with `find`, the session note) draws a `FindBar` above its scroll and gives its documents
+  the same `FindHandle` (`Markdown::find`, `NoteEditor::find`, `EntryView::find`). The bar is one control
+  high: the `Find` field, the count (`3 of 12`, `No matches`) in muted `Small`, then `Previous match`
+  (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. Matches are tinted
+  behind their words (`found`), the current one stronger (`found_current`), only on the rows built; the
+  current one comes into the column's view a third of the way down. Escape closes the bar and gives the
+  keyboard back where it was at the last Ctrl+F from outside the bar; the bar keeps its words for the next
+  open. With the keyboard on no text,
+  Ctrl+F opens the bar of the text the DM last pressed in (while no control holds the keyboard); else a kit
+  search field (`TextField::search`) in the keyboard's part of the window (the page, or the side panel)
+  takes the keyboard with its words selected; else the first text's bar opens. While a raised layer is drawn
+  (a `Dialog`, a `kit::layer` menu, the full-size figure, the slash menu), Ctrl+F chooses only from the
+  targets in the top layer and does nothing under it: a new raised layer starts with `find::layer_start`.
+
 ### Known gaps
 
 The GPUI app does not yet meet these rules:
 
+- Find marks only what the Reader draws: the note editor's open block (its source) and an entry's
+  headings, stat block numbers and tiles show no mark, and a match in hidden source (a link's target)
+  counts with no mark. A DM screen tile has no find bar.
 - Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
   (`Markdown::selection`), and a table's tint takes whole rows, not cells. A sheet's roll
   numbers and attack tiles (Party, the Run's linked sheet) are not Tab stops: no reader column there brings
