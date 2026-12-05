@@ -9,12 +9,19 @@ This reference describes how Splat behaves across pages. The
 - The campaign switcher stays above the sidebar pages. **DM screen** comes
   first: while a session is played it shows the party and the open fight as
   tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
-  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** in its band lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
+  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** (F1) lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run, with the window at the size
   and place you left it (on a screen that is still there). The window's title
   names the open campaign and the page. `splat --version` prints the version,
-  and Settings shows it. On a first launch it opens
+  and Settings shows it under About, with **Keys** and **Report a problem**
+  (it opens the project's issue page and copies the version and system to
+  paste; Splat sends nothing itself).
+- **Keys** (F1, or the key icon after the app's name in the rail) lists
+  the shown page's keys and the keys of every page; Escape closes it. On every
+  page Ctrl+Q quits (unsaved work asks first, as the close button does),
+  Ctrl+, opens Settings and F11 switches full screen. In a row of tabs,
+  Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
   Library**.
@@ -72,13 +79,18 @@ This reference describes how Splat behaves across pages. The
   changed since. In the search field, Down moves into the list; the list takes
   Home, End, Page Up and Page Down, and Escape clears the search's words. Back
   shows the list where you left it. A World note or an encounter of the open
-  campaign has **Open in World** or **Open in Encounters**.
-- Creature filters are available in Library browsing, Library search and
-  encounter search. Filter by habitat, type, size, alignment, challenge, movement,
-  senses, languages, resistances, immunities or vulnerabilities. Remove a filter
-  by selecting its chip. Search also accepts terms such as `darkvision`,
-  `habitat:forest`, `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire` and
-  `lang:"deep speech"`. Habitat `Any` matches every habitat.
+  campaign has **Open in World** or **Open in Encounters**. A creature has
+  **Compare in Lookup**: it stays in Lookup while you open another creature in
+  the Library, so you read the two side by side.
+- Filters are available in the Library's Creatures, Spells and Items, in Library
+  search and in encounter search. Filter creatures by habitat, type, size,
+  alignment, challenge, movement, senses, languages, resistances, immunities or
+  vulnerabilities; spells by level and class; items by rarity. Each kind keeps
+  its own filters; a search applies all of them. Remove a filter by selecting
+  its chip. Search also accepts terms such as `darkvision`, `habitat:forest`,
+  `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire`, `lang:"deep speech"`,
+  `level:3`, `class:ranger` and `rarity:rare`. Habitat `Any` matches every
+  habitat.
 - Stat block readers show each set value once. A creature's CR supplies missing
   XP and proficiency bonus. Mismatches get a warning unless they describe a
   lair. Built-in creatures get habitat data from `scripts/srd_inputs/habitats.yaml`.

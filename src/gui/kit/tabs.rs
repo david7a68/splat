@@ -3,9 +3,9 @@
 //! start `S` from its left edge, so nothing moves when the choice changes. Use it for a page's
 //! tabs (Settings, Campaign) and for a small exclusive choice (Touchpad speed); `small` for sub-tabs
 //! in a narrow pane. The chosen segment shows no hover fill. With the keyboard on a segment, Left
-//! and Right choose the one before or after it (wrapping at the ends), and the keyboard goes with
-//! the choice. A field inside the chosen page keeps its own Left and Right: the keys belong to the
-//! row of segments.
+//! and Right, or Ctrl+Tab and Ctrl+Shift+Tab, choose the one before or after it (wrapping at the
+//! ends), and the keyboard goes with the choice ([`KEYS`], which the Keys panel lists). A field
+//! inside the chosen page keeps its own Left and Right: the keys belong to the row of segments.
 use super::{button::element_name, target};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors,
@@ -17,6 +17,27 @@ use gpui::{
 use std::rc::Rc;
 
 type OnSelect = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// A key of a row of segments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabKey {
+    Next,
+    Previous,
+}
+
+/// The keys of a row of segments, while one of them has the keyboard.
+pub const KEYS: &[super::KeyRow<TabKey>] = &[
+    super::KeyRow {
+        action: TabKey::Next,
+        chords: &[super::Chord::Plain("right"), super::Chord::Ctrl("tab")],
+        words: "The next tab",
+    },
+    super::KeyRow {
+        action: TabKey::Previous,
+        chords: &[super::Chord::Plain("left"), super::Chord::CtrlShift("tab")],
+        words: "The tab before",
+    },
+];
 
 /// `Segmented::new("settings-tabs", ["Account and campaigns", …], chosen)
 ///     .on_select(cx.listener(|root, index: &usize, _, cx| …))`. A segment's id is its key: its
@@ -110,17 +131,19 @@ impl RenderOnce for Segmented {
         let keys = {
             let (focus, on_select, chosen) = (focus.clone(), self.on_select.clone(), self.chosen);
             move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
-                if event.keystroke.modifiers.modified() {
+                let keys = &event.keystroke;
+                let ctrl = keys.modifiers.secondary(cx);
+                let Some(step) = super::key_table::find(KEYS, &keys.key, keys.modifiers, ctrl)
+                else {
                     return;
-                }
+                };
                 let count = focus.len();
                 let Some(at) = focus.iter().position(|handle| handle.is_focused(window)) else {
                     return;
                 };
-                let to = match event.keystroke.key.as_str() {
-                    "right" => (at + 1) % count,
-                    "left" => (at + count - 1) % count,
-                    _ => return,
+                let to = match step {
+                    TabKey::Next => (at + 1) % count,
+                    TabKey::Previous => (at + count - 1) % count,
                 };
                 cx.stop_propagation();
                 window.focus(&focus[to], cx);

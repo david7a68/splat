@@ -147,7 +147,7 @@ pub(super) struct EditDraft {
     pub name: String,
     path: String,
     /// The entry as the index read it, so a draft without changes can follow the file.
-    seen: (EntryFields, String, Vec<Flag>),
+    seen: (EntryFields, splat::content::SharedText, Vec<Flag>),
     /// The whole file when editing began, or when the DM last chose between versions.
     baseline: String,
     start: Fields,

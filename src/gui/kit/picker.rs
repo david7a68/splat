@@ -35,6 +35,13 @@ use gpui::{
 use std::ops::Range;
 use std::rc::Rc;
 
+/// Open picker `id` from code, as a press on its trigger does: a menu item that names it (an
+/// encounter's group's `Move to another encounter…`). Its search takes the keyboard as it
+/// draws; Escape gives the keyboard back to what had it.
+pub fn open(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
+    super::menu::open_popup(id, window, cx);
+}
+
 /// The rows in view at most; more scroll.
 pub const PAGE: usize = 8;
 
@@ -598,7 +605,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             );
             content = content.child(list);
         }
-        open_from(column, &self.id, true, content, cx)
+        open_from(column, &self.id, true, content, window, cx)
     }
 }
 

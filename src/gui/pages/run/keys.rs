@@ -38,11 +38,6 @@ pub(super) enum RunKey {
     ArmedClick,
     AddToFight,
     RollNpcs,
-    /// The app's own keys (`gui/mod.rs`), listed here so the panel names them.
-    Lookup,
-    BackForward,
-    Notes,
-    Trackers,
 }
 
 /// The run's keys, in the order the Keys panel lists them.
@@ -157,28 +152,14 @@ pub(super) const KEYS: &[KeyRow<RunKey>] = &[
         chords: &[Chord::Ctrl("r")],
         words: "Before combat: roll NPC initiative",
     },
-    KeyRow {
-        action: RunKey::Lookup,
-        chords: &[Chord::Ctrl("k")],
-        words: "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it. \
-                In a note with words selected, it links them",
-    },
-    KeyRow {
-        action: RunKey::BackForward,
-        chords: &[Chord::Alt("left"), Chord::Alt("right")],
-        words: "Back and Forward: in Lookup while you are in it, else between pages",
-    },
-    KeyRow {
-        action: RunKey::Notes,
-        chords: &[Chord::Ctrl("j")],
-        words: "Open or close Notes. Escape also closes them",
-    },
-    KeyRow {
-        action: RunKey::Trackers,
-        chords: &[Chord::Ctrl("t")],
-        words: "Open or close Trackers",
-    },
 ];
+
+/// The run's keys as the Keys panel shows them (`gui::keys`), with the app's keys above them.
+pub(crate) fn sections() -> Vec<kit::key_table::Section> {
+    vec![kit::key_table::Section::new("On the run", KEYS).note(
+        "Letters work while no field but the amount has the keyboard, beside Lookup too. With Notes open, words typed with nothing focused go to Notes.",
+    )]
+}
 
 /// Where the keyboard is, for the run's keys.
 #[derive(Clone, Copy)]
@@ -418,31 +399,4 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         _ => return Took::No,
     }
     Took::Yes
-}
-
-/// The run's key table holds no chord twice, and every key action but the app's own and the
-/// pointer's is dispatched here.
-#[cfg(test)]
-mod tests {
-    use super::{KEYS, RunKey};
-
-    #[test]
-    fn no_chord_is_in_two_rows() {
-        let mut seen = Vec::new();
-        for row in KEYS {
-            for chord in row.chords {
-                assert!(!seen.contains(chord), "{chord:?} is in two rows");
-                seen.push(*chord);
-            }
-        }
-        // The panel lists the app's keys too, so the DM finds them here.
-        for action in [
-            RunKey::Lookup,
-            RunKey::BackForward,
-            RunKey::Notes,
-            RunKey::Trackers,
-        ] {
-            assert!(KEYS.iter().any(|row| row.action == action));
-        }
-    }
 }

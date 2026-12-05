@@ -19,7 +19,7 @@ use std::{
 };
 use uuid::Uuid;
 
-use crate::matching::{self, Rank, Typed, names_lower_word};
+use crate::matching::{self, Rank, TextWords, Typed, names_lower_word};
 
 /// Result rows before `Show all`, and the most rows its list shows before it scrolls.
 const RESULTS_SHOWN: usize = 5;
@@ -82,17 +82,14 @@ pub fn names_word(text: &str, name: &str) -> bool {
 /// Something the DM wrote, in lower case and with its words, for search.
 struct WrittenSearch {
     title: String,
-    text: String,
-    text_words: Vec<String>,
+    text: TextWords,
 }
 
 impl WrittenSearch {
     fn new(written: &Written) -> Self {
-        let text = written.text.to_lowercase();
         Self {
             title: written.title.to_lowercase(),
-            text_words: matching::word_set(&text),
-            text,
+            text: TextWords::new(written.text.to_lowercase()),
         }
     }
 
@@ -102,7 +99,7 @@ impl WrittenSearch {
         #[cfg(any(test, feature = "test-support"))]
         RANKED.with(|ranked| ranked.set(ranked.get() + 1));
         let title = typed.name(&self.title);
-        typed.with_text(title, &self.text, &self.text_words, 6)
+        typed.with_text(title, &self.text, 6)
     }
 }
 
@@ -123,7 +120,7 @@ impl WrittenSearches {
         let notes: Vec<WrittenSearch> = written.iter().map(WrittenSearch::new).collect();
         let words = matching::WordIndex::new(notes.len(), |at, add| {
             add(&notes[at].title);
-            add(&notes[at].text);
+            add(notes[at].text.as_str());
         });
         let titles = written
             .iter()
@@ -249,12 +246,9 @@ pub struct Item {
     /// Duplicate World results keep their paths so the DM can choose between equal names.
     duplicate_identity: bool,
     /// For notes and world entries, whose words can also be searched.
-    lower_body: String,
+    lower_body: TextWords,
     /// A note's or a world entry's text, one fact at a time.
     pub lines: Vec<Line>,
-    /// The words of `lower`, and the different words of `lower_body`, for a search by words.
-    name_words: Vec<String>,
-    body_words: Vec<String>,
     /// A world entry's whole file text as the index read it: a hash, so a check can tell
     /// whether the file still holds the note on screen.
     source_text: Option<u64>,
@@ -458,11 +452,11 @@ impl Item {
             .as_ref()
     }
 
-    /// How the name fits a search, with the words split at load. A creature ranks in the one
+    /// How the name fits a search. A creature ranks in the one
     /// creature order (M3, `Typed::creature`), as every creature search ranks it; every other
     /// kind keeps its word tiers.
     fn name_rank(&self, typed: &Typed) -> Option<Rank> {
-        let words = self.name_words.iter().map(String::as_str);
+        let words = matching::words(&self.lower);
         if self.entry.kind == "creature" {
             typed.creature(&self.lower, words)
         } else {
@@ -615,7 +609,7 @@ fn note_items(
         Role::Transcript => "Transcript",
     };
     let lines = world::lines::lines(&note.body, &note.name, session_names);
-    let item = |entry: Entry, subtitle: String, lower_body: String, source: Source| Item {
+    let item = |entry: Entry, subtitle: String, lower_body: TextWords, source: Source| Item {
         lower: entry.name.to_lowercase(),
         subtitle,
         owner: owner.to_owned(),
@@ -627,8 +621,6 @@ fn note_items(
         duplicate_identity: false,
         lower_body,
         lines: Vec::new(),
-        name_words: Vec::new(),
-        body_words: Vec::new(),
         source_text: None,
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
@@ -660,7 +652,10 @@ fn note_items(
     let mut main = item(
         entry,
         subtitle.to_owned(),
-        lower_body.to_lowercase(),
+        match note.role {
+            Role::World => TextWords::new(lower_body.to_lowercase()),
+            Role::Session | Role::Transcript => TextWords::unranked(lower_body.to_lowercase()),
+        },
         Source::Note(note.role),
     );
     main.lines = lines;
@@ -675,7 +670,7 @@ fn note_items(
         items.push(item(
             world::note_entry(&path, &name, String::new()),
             format!("Heading in {}", note.name),
-            String::new(),
+            TextWords::default(),
             Source::Heading(main.entry.id, heading),
         ));
     }
@@ -932,18 +927,18 @@ impl ContentIndex {
                     source: Source::Entry,
                     // Another name finds a world entry as its words do.
                     lower_body: if e.entry.kind == "world" {
-                        format!("{} {}", world::aliases(&e.entry).join(" "), e.entry.body)
-                            .to_lowercase()
+                        TextWords::new(
+                            format!("{} {}", world::aliases(&e.entry).join(" "), e.entry.body)
+                                .to_lowercase(),
+                        )
                     } else {
-                        String::new()
+                        TextWords::default()
                     },
                     lines: if e.entry.kind == "world" {
                         world::lines::lines(&e.entry.body, &e.entry.name, &session_names)
                     } else {
                         Vec::new()
                     },
-                    name_words: Vec::new(),
-                    body_words: Vec::new(),
                     source_text: None,
                     entry: {
                         let mut entry = e.entry.clone();
@@ -991,7 +986,8 @@ impl ContentIndex {
                         .and(folder.text(&item.entry.path))
                         .map(text_hash);
                     item.entry.body =
-                        world::with_named_links(&item.entry.body, &scan.images, &session_names);
+                        world::with_named_links(&item.entry.body, &scan.images, &session_names)
+                            .into();
                 }
             }
             let owner = owner_name(campaign.id, true);
@@ -1002,13 +998,6 @@ impl ContentIndex {
                 items.extend(note_items(note, &owner, &scan.images, &session_names));
             }
             images = scan.images;
-        }
-        for item in &mut items {
-            item.name_words = matching::words(&item.lower).map(str::to_owned).collect();
-            // A session's words are searched from what the DM wrote, not from here.
-            if !matches!(item.source, Source::Note(Role::Session | Role::Transcript)) {
-                item.body_words = matching::word_set(&item.lower_body);
-            }
         }
         items.sort_by(|a, b| a.lower.cmp(&b.lower).then(a.entry.id.cmp(&b.entry.id)));
         let mut index = Self {
@@ -1143,14 +1132,14 @@ impl ContentIndex {
             let item = &items[at];
             if item.searched() {
                 add(&item.lower);
-                add(&item.lower_body);
+                add(item.lower_body.as_str());
             }
         });
         let world = &self.world;
         self.world_words = matching::WordIndex::new(world.len(), |doc, add| {
             let item = &items[world[doc]];
             add(&item.lower);
-            add(&item.lower_body);
+            add(item.lower_body.as_str());
         });
         self.exact_names = items
             .iter()
@@ -1192,7 +1181,7 @@ impl ContentIndex {
             .items
             .iter()
             .filter(|item| item.is_world_note() || (item.private && item.entry.kind == "world"))
-            .map(|item| (item.entry.path.as_str(), item.entry.body.as_str()))
+            .map(|item| (item.entry.path.as_str(), item.entry.body.as_ref()))
             .collect();
         notes.sort_unstable();
         crate::npc_generator::Tables::read(notes)
@@ -1244,7 +1233,7 @@ impl ContentIndex {
                     .items
                     .iter()
                     .filter(|item| item.is_world_note() || item.private)
-                    .map(|item| (item.entry.path.as_str(), item.entry.body.as_str()))
+                    .map(|item| (item.entry.path.as_str(), item.entry.body.as_ref()))
                     .collect();
                 notes.sort_unstable();
                 let items = (0..self.items.len())
@@ -1951,12 +1940,7 @@ impl ContentIndex {
                         .is_some_and(|usable| !usable.contains(&item.entry.id));
                 // As typed only: a typo is not offered, so none is worked out.
                 let rank = unused
-                    .then(|| {
-                        typed.creature_as_typed(
-                            &item.lower,
-                            item.name_words.iter().map(String::as_str),
-                        )
-                    })
+                    .then(|| typed.creature_as_typed(&item.lower, matching::words(&item.lower)))
                     .flatten()?;
                 Some((rank, item.origin(), at))
             })
@@ -2130,7 +2114,7 @@ impl ContentIndex {
         let mut locations = Vec::new();
         for at in world {
             let item = &self.items[at];
-            if !item.lower.contains(search) && !item.lower_body.contains(search) {
+            if !item.lower.contains(search) && !item.lower_body.as_str().contains(search) {
                 continue;
             }
             let entry = &item.entry;
@@ -2354,7 +2338,7 @@ impl ContentIndex {
                 let name = item.name_rank(typed);
                 let section = || item.section.label().to_lowercase() == query;
                 let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
-                let rank = typed.with_text(name, &item.lower_body, &item.body_words, 7)?;
+                let rank = typed.with_text(name, &item.lower_body, 7)?;
                 Some((rank, item.origin(), index))
             })
             .collect()
@@ -4678,11 +4662,9 @@ mod tests {
     /// A World note in memory, as the index keeps one: for a library of any size without files.
     fn note_item(name: &str, body: &str) -> Item {
         let lower = name.to_lowercase();
-        let lower_body = body.to_lowercase();
+        let lower_body = TextWords::new(body.to_lowercase());
         Item {
             entry: world::note_entry(&format!("{name}.md"), name, body.to_owned()),
-            name_words: matching::words(&lower).map(str::to_owned).collect(),
-            body_words: matching::word_set(&lower_body),
             lower,
             subtitle: String::new(),
             owner: String::new(),
@@ -4841,7 +4823,8 @@ mod tests {
                 typo.swap(at, at + 1);
             }
             queries.push(typo.iter().collect());
-            if let Some(word) = item.body_words.get(seed.next(item.body_words.len().max(1))) {
+            let mut words = item.lower_body.words();
+            if let Some(word) = words.nth(seed.next(words.len().max(1))) {
                 queries.push(format!("{word} {}", name.split(' ').next().unwrap_or("")));
             }
         }

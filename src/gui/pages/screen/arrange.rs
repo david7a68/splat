@@ -391,7 +391,6 @@ pub(super) fn band(
         .items_center()
         .gap(S)
         .flex_none()
-        .child(super::keys::button())
         .child(add_tile)
         .child(
             div()

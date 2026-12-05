@@ -681,7 +681,7 @@ fn read_text(
     if let Some(text) = kept.text.as_ref().and_then(|kept| kept.get(&of)) {
         return text.clone();
     }
-    let text = SharedString::from(index.items[at].entry.body.clone());
+    let text = SharedString::from(index.items[at].entry.body.as_str());
     kept.text = Some(Stamped::new(of, text.clone()));
     text
 }

@@ -680,6 +680,65 @@ fn library_scope() {
         Page::Encounters,
         "Open in Encounters opens the encounter there"
     );
+
+    // Compare in Lookup (row 18): a creature stays in Lookup beside the Library while the DM
+    // opens another one here. A creature this campaign cannot use (the package's Ash Wraith,
+    // not chosen) waits, and says why.
+    let in_lookup = |shell: &mut Shell| {
+        shell.read(|root| match root.app.lookup.showing() {
+            crate::lookup::panel_view::Showing::Entry(at) => root
+                .app
+                .lookup
+                .index()
+                .map(|index| index.items[at].entry.name.clone()),
+            _ => None,
+        })
+    };
+    library(&mut shell);
+    search(&mut shell, "Ash Wraith");
+    open_row(&mut shell, "Ash Wraith · ");
+    shell.click("Compare in Lookup");
+    assert!(
+        says(&mut shell, crate::library::model::COMPARE_NEEDS_USE)
+            && in_lookup(&mut shell).is_none(),
+        "a creature Lookup cannot show waits, and says why"
+    );
+    // A second file with the creature's id and another name (a sync conflict): Lookup finds a
+    // creature by its id, so Compare waits, and says why, until the two are separate entries.
+    let wolf = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");
+    let wolf_copy = wolf.with_file_name("Cinder Wolf (conflict).md");
+    let copy = crate::content_workspace::patch_fields(
+        &std::fs::read_to_string(&wolf).unwrap(),
+        &[("splat_name", Some("Alpha Wolf".into()))],
+    )
+    .unwrap();
+    std::fs::write(&wolf_copy, copy).unwrap();
+    reload(&mut shell);
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
+    shell.click("Compare in Lookup");
+    shell.wait_for_index();
+    assert!(
+        says(&mut shell, crate::library::model::OPEN_NEEDS_ONE_FILE)
+            && in_lookup(&mut shell).is_none(),
+        "Compare waits for one file with the id"
+    );
+    std::fs::remove_file(&wolf_copy).unwrap();
+    reload(&mut shell);
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
+    shell.click("Compare in Lookup");
+    shell.wait_for_index();
+    assert_eq!(in_lookup(&mut shell).as_deref(), Some("Cinder Wolf"));
+    search(&mut shell, "Ember Cultist");
+    open_row(&mut shell, "Ember Cultist · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ember Cultist"));
+    assert_eq!(
+        in_lookup(&mut shell).as_deref(),
+        Some("Cinder Wolf"),
+        "the two creatures read side by side"
+    );
+    shell.capture("library-scope__05-compare-in-lookup__1200x800");
 }
 
 #[test]
@@ -844,6 +903,19 @@ fn library_to_encounter_copy() {
                 .and_then(|dialog| dialog.completed()?.1.map(std::path::Path::to_path_buf))
         })
         .expect("the copy's file");
+    // Row 19: the copy keeps the book's printed stat block, and says at the block that Splat
+    // reads the table above it, not the printed lines.
+    let copy_text = std::fs::read_to_string(&copied).unwrap();
+    let block = copy_text
+        .find("> [!quote]- Printed stat block (not read; edit the table above)")
+        .expect("the copy says which text Splat reads");
+    assert!(
+        copy_text
+            .find("## Stat block")
+            .is_some_and(|table| table < block)
+            && copy_text[block..].contains("> AC 17"),
+        "the note sits at the printed block, below the table it names"
+    );
     let before = shell.read(|root| {
         root.app
             .encounters
@@ -1443,15 +1515,79 @@ fn creature_filter() {
     shell.click("Filter Type: Dragon");
     shell.click("Filter creatures");
     assert!(shell.bounds("Remove filter Type: Dragon").is_some());
+
+    // Spells filter by level and class, items by rarity, each from its own facts. Another kind's
+    // chosen facts neither show nor filter there, and stay for when the DM goes back.
+    shell.click("Spells");
+    let (heading, spells) = list_heading(&mut shell);
+    assert_eq!(
+        heading, None,
+        "the creatures' filter does not filter spells"
+    );
+    assert!(shell.bounds("Remove filter Type: Dragon").is_none());
+    shell.click("Filter spells");
+    assert!(
+        shell.bounds("Habitat").is_none() && shell.bounds("Rarity").is_none(),
+        "the spells' menu has only spell facts: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.click("Level");
+    shell.click("Filter Level: 3");
+    shell.click("Level (1)");
+    shell.click("Class");
+    shell.click("Filter Class: Ranger");
+    shell.capture("creature-filter__03-spells__1200x800");
+    shell.click("Filter spells");
+    let (heading, rangers) = list_heading(&mut shell);
+    assert_eq!(heading, Some("Matches"));
+    assert!(
+        rangers > 0 && rangers < spells,
+        "level 3 ranger spells: {rangers} of {spells}"
+    );
+    shell.click("Remove filter Class: Ranger");
+    let third = list_heading(&mut shell).1;
+    assert!(
+        third > rangers,
+        "more level 3 spells than ranger ones: {third}"
+    );
+    shell.click("Items");
+    let items = list_heading(&mut shell).1;
+    shell.click("Filter items");
+    shell.click("Rarity");
+    shell.click("Filter Rarity: Legendary");
+    shell.click("Filter items");
+    let legendary = list_heading(&mut shell).1;
+    assert!(
+        legendary > 0 && legendary < items,
+        "legendary items: {legendary} of {items}"
+    );
+    shell.click("Creatures");
+    assert!(shell.bounds("Remove filter Type: Dragon").is_some());
+    assert!(shell.bounds("Remove filter Level: 3").is_none());
     shell.click("Clear filters");
     assert!(shell.read(|root| root.app.library.filter().is_empty()));
     assert_eq!(list_heading(&mut shell), (None, 336));
 
-    // Search terms find by facts; the bar stays under the search.
+    // Search terms find by facts; the bar stays under the search, with every kind's facts: the
+    // spells' and items' chosen values are in force there, as chips.
     shell.click("id:library-search");
     shell.type_text("immune:fire cr:17+");
+    assert!(shell.bounds("Filter entries").is_some());
+    assert!(shell.bounds("Remove filter Rarity: Legendary").is_some());
+    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
+    // A spell fact and an item fact chosen together match nothing in a search: the words name
+    // the two kinds. Escape clears the words, and the section's own filter is in force again.
+    assert!(
+        shell.texts().iter().any(|(text, _)| text
+            == "These filters are for spells and items, and no entry is both. Remove a filter."),
+        "the empty list names the two kinds"
+    );
+    shell.press("escape");
+    assert_eq!(list_heading(&mut shell), (None, 336), "Escape gets out");
+    shell.type_text("immune:fire cr:17+");
+    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
+    shell.click("Clear filters");
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
-    assert!(shell.bounds("Filter creatures").is_some());
     shell.capture("creature-filter__02-search-terms__1200x800");
 
     // A fact the scope's creatures lack is not in the menu, and Escape does not close it: the
@@ -1487,6 +1623,46 @@ fn creature_filter() {
     assert!(
         campaign.bounds("Filter Habitat: Any").is_some(),
         "Habitat is still open where the creatures have it"
+    );
+    campaign.click("Filter creatures");
+
+    // Spell classes are the DM's words, so their number grows with the spells: a long fact
+    // builds only the rows in view, and a frame shares the kept choices.
+    let spells = campaign_folder(&mut campaign).join("Spells");
+    std::fs::create_dir_all(&spells).unwrap();
+    for n in 0..40 {
+        let text = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: spell\nsplat_name: Ward {n:02}\n---\n\
+             # Ward {n:02}\n\n## Spell\n\n| Field | Value |\n| --- | --- |\n| Level | 1 |\n\
+             | School | Abjuration |\n| Classes | Order {n:02} |\n| Casting Time | Action |\n\
+             | Range | Self |\n| Components | V |\n| Duration | Instantaneous |\n\
+             | Ritual | No |\n| Concentration | No |\n",
+            crate::hermetic::new_uuid()
+        );
+        std::fs::write(spells.join(format!("Ward {n:02}.md")), text).unwrap();
+    }
+    reload(&mut campaign);
+    scope(&mut campaign, "Everything");
+    campaign.click("Spells");
+    campaign.click("Filter spells");
+    campaign.click("Class");
+    let built = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("Filter Class: "))
+        .count();
+    assert!(
+        (10..40).contains(&built),
+        "48 classes, and only the rows in view are built: {built}"
+    );
+    campaign.capture("creature-filter__04-long-classes__1200x800");
+    let sorted = || crate::library::index::CHOICES_SORTED.with(std::cell::Cell::get);
+    let before = sorted();
+    campaign.update(|_, _, cx| cx.notify());
+    campaign.settle();
+    assert_eq!(
+        sorted(),
+        before,
+        "an unchanged frame shares the menu's choices"
     );
 }
 
@@ -3258,6 +3434,30 @@ fn library_navigation() {
         shell.settle();
         assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     }
+    // A built-in entry renamed in a later version keeps its old name as an alias: a DM's link by
+    // the old name (`[[1: Choose Abilities]]`, the background step's printed name) still opens it.
+    let text = std::fs::read_to_string(&path).unwrap().replacen(
+        "[[Missing place]]",
+        "[[Missing place]]\n\nStart with [[1: Choose Abilities]].",
+        1,
+    );
+    std::fs::write(&path, text).unwrap();
+    reload(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    let old_name = crate::gui::kit::probe::find_all("1: Choose Abilities")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the link by the step's old name");
+    shell.click_at(old_name.center());
+    shell.settle();
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Creating a Background, Step 1: Choose Abilities"),
+        "a link by the old name opens the renamed entry"
+    );
+    shell.press("alt-left");
+    shell.settle();
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     // One placement for all of an entry's sections (issue 1003): the plain sections that follow
     // one another are one document, so 180 short linked sections build only the rows near the
     // view.
@@ -3601,7 +3801,7 @@ fn package_folder_copied() {
         let (entries, _) = splat::content::read_directory(folder).unwrap();
         let mut ids: Vec<_> = entries
             .into_iter()
-            .map(|entry| (entry.path, entry.id))
+            .map(|entry| (entry.path.clone(), entry.id))
             .collect();
         ids.sort();
         ids

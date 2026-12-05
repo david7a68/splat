@@ -312,6 +312,16 @@ fn encounter_run_live() {
         before,
         "no Undo behind the menu"
     );
+    // F1 opens no Keys panel over the menu: the menu and its pending choice stay.
+    shell.press("f1");
+    assert!(
+        !shell.update(|_, _, cx| crate::gui::keys::open(cx)),
+        "no Keys panel over the row menu"
+    );
+    assert!(
+        shell.bounds("Save made").is_some() && due(&mut shell).is_some(),
+        "F1 kept the row menu and its pending save"
+    );
     shell.press("enter");
     assert!(
         shell.bounds("Save made").is_none(),
@@ -509,7 +519,8 @@ fn encounter_run_small() {
         "I puts the offer in Amount"
     );
 
-    // The Keys panel lists the key table at the narrowest window.
+    // The Keys panel lists the run's key table first at the narrowest window (the app's keys
+    // follow it), and Escape closes it.
     shell.click("Keys");
     assert!(
         shell
@@ -519,6 +530,14 @@ fn encounter_run_small() {
         "the panel names the row menu's keys"
     );
     shell.capture("encounter-run__09b-keys-panel__960x640");
+    shell.press("escape");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .all(|(text, _)| text != "Shift+F10 or Menu"),
+        "Escape closes the Keys panel"
+    );
 }
 
 /// Setup: rows with their initiative, Roll NPCs, Begin combat waits for initiative, and typed

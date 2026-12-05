@@ -368,6 +368,71 @@ pub struct TimelinePage {
     /// What the DM typed in a journey's checks, and each journey's last result with its Undo.
     pub checks: checks::State,
     pub checks_done: checks::Results,
+    /// The sessions the session pickers offer, for the listing they were made from
+    /// (`Sessions::notes_revision`): `follow_choices`.
+    pub session_choices: super::choices::ChoiceList<Uuid>,
+    pub session_choices_of: Option<u64>,
+    /// The events Place after offers, for the book's revision and the sessions' listing, and
+    /// each event's day, in story order.
+    pub event_choices: super::choices::ChoiceList<String>,
+    pub event_days: Vec<u32>,
+    pub event_choices_of: Option<(design::memo::Revision, u64)>,
+    /// Why Place after refused to move an event, and that event: its owner. It ends at the
+    /// event's next Place after or when another event opens (`place_refused`).
+    pub place_refused: Option<(String, &'static str)>,
+}
+
+impl TimelinePage {
+    /// Make the pickers' lists again where what they list changed: the sessions when the
+    /// listing moved, the events when the book or the listing moved. Once per change, never
+    /// per frame.
+    pub fn follow_choices<'a>(
+        &mut self,
+        listing: u64,
+        notes: impl FnOnce() -> Vec<(Uuid, &'a std::path::Path, String)>,
+        book: &Book,
+    ) {
+        if self.session_choices_of != Some(listing) {
+            self.session_choices = super::choices::sessions(notes());
+            self.session_choices_of = Some(listing);
+        }
+        let of = (book.revision(), listing);
+        if self.event_choices_of != Some(of) {
+            (self.event_choices, self.event_days) =
+                super::choices::events(book, &self.session_choices);
+            self.event_choices_of = Some(of);
+        }
+    }
+
+    /// The open event's form changed event `id` (its kind was `kind`), and the book's revision
+    /// moved from `before`: only that event's entry in Place after can have changed, so only it
+    /// is made again, and the list stays current. A changed kind can change the days of the
+    /// events after it: then the list is left for `follow_choices` to make again.
+    pub fn follow_event_edit(
+        &mut self,
+        before: design::memo::Revision,
+        kind: Kind,
+        book: &Book,
+        id: &str,
+    ) {
+        let Some((made_at, listing)) = self.event_choices_of else {
+            return;
+        };
+        let id = id.to_owned();
+        let Some(place) = self.event_choices.place(&id) else {
+            return;
+        };
+        let Some(event) = book.events().get(place).filter(|event| event.id == id) else {
+            return;
+        };
+        if made_at != before || event.kind != kind {
+            return;
+        }
+        let label =
+            super::choices::event_label(event, self.event_days[place], &self.session_choices);
+        self.event_choices.set_words(&id, label);
+        self.event_choices_of = Some((book.revision(), listing));
+    }
 }
 
 /// The Timeline page's Add strip: every kind, fights first.
@@ -671,7 +736,19 @@ impl TimelinePage {
 
     /// Open `selected`. An Add result stays: it belongs to its event, not to the selection.
     pub fn select(&mut self, selected: Option<String>) {
+        if selected != self.selected {
+            self.place_refused = None;
+        }
         self.selected = selected;
+    }
+
+    /// Why Place after last refused to move event `id`, while it is the event's last Place
+    /// after (`apply_detail`) and the event stays open.
+    pub fn place_refused(&self, id: &str) -> Option<&'static str> {
+        self.place_refused
+            .as_ref()
+            .filter(|(owner, _)| owner == id)
+            .map(|(_, reason)| *reason)
     }
 
     /// The list view for this frame: worked out again only when the book or the filters
@@ -1075,9 +1152,14 @@ impl TimelinePage {
         if let Some(action) = ruling {
             action.apply(book, &id);
         }
-        if let Some(after) = placed {
-            book.place_after(&id, after.as_deref());
-            self.scroll_to = book.events().iter().position(|event| event.id == id);
+        if let Some(place) = placed {
+            match book.place_after(&id, &place) {
+                Ok(()) => {
+                    self.place_refused = None;
+                    self.scroll_to = book.events().iter().position(|event| event.id == id);
+                }
+                Err(reason) => self.place_refused = Some((id.clone(), reason)),
+            }
         }
         if removed {
             let mentions = sessions
@@ -1096,8 +1178,8 @@ pub struct DetailActs {
     pub changed: bool,
     /// `Remove` in the header's menu.
     pub removed: bool,
-    /// `Place after`: the event it goes after (`None`: the start).
-    pub placed: Option<Option<String>>,
+    /// `Place after`: where the event goes.
+    pub placed: Option<super::Place>,
     /// An act of a journey's checks.
     pub checks: Option<checks::Act>,
     /// The Undo of the journey's last checks act.
@@ -1174,27 +1256,6 @@ pub fn saving_now(book: &Book, id: &str) -> usize {
     } else {
         0
     }
-}
-
-/// Each event's name in `Place after`: its label, its day and its session's number.
-pub fn event_labels(book: &Book, days: &[u32], sessions: &[SessionLink]) -> Vec<String> {
-    book.events()
-        .iter()
-        .zip(days)
-        .map(|(event, day)| {
-            let session = event
-                .own_session()
-                .and_then(|id| sessions.iter().find(|session| session.id == id));
-            let mut label = event.label(*day);
-            if event.kind != Kind::Day && *day > 0 {
-                label.push_str(&format!(" · Day {day}"));
-            }
-            if let Some(session) = session {
-                label.push_str(&format!(" · {}", short_session(&session.label)));
-            }
-            label
-        })
-        .collect()
 }
 
 /// What the typed place of an event could be (`TimelinePage::place_help_of`).
