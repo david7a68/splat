@@ -68,6 +68,27 @@ fn list_and_sheet() {
         Some(members[1].clone())
     );
     shell.capture("party__02-second-character__1200x800");
+    // The list's keys (`kit::Keys`): the pressed row has the keyboard's place; Up and Enter
+    // open the first member, by id. A member has no row command, so Shift+F10 and a right-click
+    // open no menu.
+    shell.update(|root, window, cx| {
+        let list = root.pages.party.members.focus_handle(cx);
+        window.focus(&list, cx);
+    });
+    shell.press("up enter");
+    assert_eq!(
+        shell.read(|root| root.app.party.reader.selected.clone()),
+        Some(members[0].clone()),
+        "Up and Enter open the first member"
+    );
+    shell.press("shift-f10");
+    assert!(
+        !shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)),
+        "no row menu"
+    );
+    shell.right_click(&format!("id:party-member-{}", members[1]));
+    assert!(!shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)));
+    shell.click(&format!("id:party-member-{}", members[1]));
     for (tab, page, step) in [
         ("Actions", 1, "04-page-actions"),
         ("Spells", 2, "05-page-spells"),
