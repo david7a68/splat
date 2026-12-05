@@ -2366,7 +2366,7 @@ with Ember Cultist.` with `Undo replacement` in the editor's footer, where Remov
 that line. Undo puts back only the creature, so later edits stay; a move or a removal ends it.
 
 Roster rows have name and detail, quiet Edit and a row menu. Sides sit on the second line and change in Edit.
-Menus hold ordering, duplication, Make it yours and Remove; missing rows keep Edit and Remove there. A menu choice's
+Menus hold ordering, duplication, Make it yours (a package creature) or Edit creature (the campaign's own) and Remove; missing rows keep Edit and Remove there. A menu choice's
 reason (`Already last.`) or help line (`Edit a copy in this campaign.`) starts at the choice's words, after its
 padding and any icon. In a menu with any choice that has an icon (Move up, Move down, Remove), a choice without one
 keeps an empty icon slot, so every choice's words start at one x. The reason or help line ends that padding (`S`)

@@ -20,5 +20,7 @@ tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 # The swap of a conditional write (`file_batch`): `renameat2` with RENAME_EXCHANGE and NOREPLACE.
+# The system Trash (`file_batch::trash`): the user's id, and the local time of its records.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+libc = "0.2"
+rustix = { version = "1", features = ["fs", "process"] }
