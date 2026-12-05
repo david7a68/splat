@@ -1,4 +1,5 @@
-//! Lookup, the search panel beside any page. Ctrl+K opens and closes it;
+//! Lookup, the search panel beside any page. Ctrl+K opens it, gives it the keyboard while it is
+//! open and the keyboard is elsewhere, and closes it from inside;
 //! Escape closes it (the shell's `Dismiss`); while the keyboard is inside it, Alt+Left and
 //! Alt+Right go Back and Forward in its own history. Its acts are `Lookup`'s own
 //! (`lookup::view`).
@@ -148,6 +149,15 @@ pub(crate) fn forward(
     cx: &mut Context<SplatRoot>,
 ) {
     press_step(root, Step::Forward, cx);
+}
+
+/// Whether the keyboard is inside Lookup's frame (the side panel, or its view in the tile).
+pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    root.pages
+        .lookup
+        .panel_focus
+        .as_ref()
+        .is_some_and(|focus| focus.contains_focused(window, cx))
 }
 
 /// A step of Lookup's own history, by key inside it or by a side button over it.

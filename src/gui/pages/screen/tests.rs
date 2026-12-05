@@ -2124,8 +2124,9 @@ fn the_lookup_tile_is_the_windows_lookup() {
 }
 
 /// Lookup keeps its search, its history and its entry across a change of grid and of page: on a
-/// grid without the tile it is the side panel (Ctrl+K opens and closes it); on the grid with the
-/// tile the panel does not show, and comes back on the other grid as the DM left it.
+/// grid without the tile it is the side panel (Ctrl+K opens it, moves into it and closes it); on
+/// the grid with the tile the panel does not show, and comes back on the other grid as the DM
+/// left it.
 #[test]
 fn lookup_follows_the_grid_and_the_page() {
     use crate::lookup::Place;
@@ -2166,6 +2167,13 @@ fn lookup_follows_the_grid_and_the_page() {
         lookup_place(&mut shell),
         Place::Panel,
         "the panel comes back as the DM left it"
+    );
+    // The keyboard is on the grid: Ctrl+K moves it into the panel, and from there closes it.
+    shell.press("ctrl-k");
+    assert_eq!(
+        lookup_place(&mut shell),
+        Place::Panel,
+        "Ctrl+K moves into the open panel"
     );
     shell.press("ctrl-k");
     assert_eq!(lookup_place(&mut shell), Place::Closed, "Ctrl+K closes it");

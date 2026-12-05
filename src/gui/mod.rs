@@ -480,6 +480,16 @@ impl SplatRoot {
         if self.modal_open(cx) {
             return;
         }
+        // The open side panel takes the keyboard when the keyboard is outside it, so its own
+        // keys (Alt+Left) are in reach from any page; from inside, Ctrl+K closes it.
+        if self.app.lookup.open
+            && self.app.lookup.place() == crate::lookup::Place::Panel
+            && !pages::lookup::has_keyboard(self, window, cx)
+        {
+            self.app.lookup.take_keyboard();
+            cx.notify();
+            return;
+        }
         self.lookup_key(window, cx);
     }
 
