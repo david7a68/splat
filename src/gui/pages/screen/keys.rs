@@ -5,7 +5,8 @@
 //! next and the previous grid and stop at the ends; Ctrl+1 to Ctrl+9 show grid N. Up and Down
 //! move between a tile's rows (`tile::step_rows`); any other key goes to the tile that holds the
 //! keyboard (`tiles::key`), but a character typed while a field has the keyboard is the field's.
-//! A row the tile dispatches ([`Chord::Part`]) is in the table for the list only.
+//! The tile dispatches [`TILE_KEYS`] itself; the table names their real chords, so the clash
+//! check sees them.
 //!
 //! The root's key listener calls [`key_down`] wherever the keyboard is (a rail item just
 //! pressed, Lookup beside the page). The keys act only on the grid the page shows: each takes
@@ -56,32 +57,24 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
 pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
     row(
         Act::InTile,
-        &[Chord::Part("Up, Down")],
+        &[Chord::Plain("up"), Chord::Plain("down")],
         "Move between a tile\u{2019}s rows",
     ),
     row(
         Act::InTile,
-        &[Chord::Part("Enter")],
+        &[Chord::Plain("enter")],
         "Do the row\u{2019}s action",
     ),
     row(
         Act::InTile,
-        &[Chord::Part("Ctrl+Tab")],
+        &[Chord::Ctrl("tab"), Chord::CtrlShift("tab")],
         "Next tab; with Shift, the previous tab",
     ),
+    row(Act::InTile, &[Chord::Alt("n")], "Pin an entry as a tab"),
+    row(Act::InTile, &[Chord::OneToNine], "Press quick action N"),
     row(
         Act::InTile,
-        &[Chord::Part("Alt+N")],
-        "Pin an entry as a tab",
-    ),
-    row(
-        Act::InTile,
-        &[Chord::Part("1 to 9")],
-        "Press quick action N",
-    ),
-    row(
-        Act::InTile,
-        &[Chord::Part("Delete")],
+        &[Chord::Plain("delete")],
         "Dismiss a Due notice",
     ),
 ];

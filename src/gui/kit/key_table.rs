@@ -6,8 +6,9 @@
 //! The app's table and each page's tables become [`Section`]s; [`clashes`] refuses one keystroke
 //! in two rows that are live together, which a test runs over every page.
 //!
-//! Two kinds of row are listed and never found by a key: a pointer chord (`Ctrl+click`), and a
-//! key that a part takes itself ([`Chord::Part`]: a DM screen tile's rows).
+//! A pointer chord (`Ctrl+click`) is listed and never found by a key. A table that a part
+//! dispatches itself (a DM screen tile's keys) still names its real chords, so the clash check
+//! sees them.
 use crate::gui::theme::{Type, XS, colors};
 use gpui::{Action, App, IntoElement, KeyBinding, Modifiers, ParentElement, Styled, div, px};
 use std::rc::Rc;
@@ -45,9 +46,8 @@ pub enum Chord {
     ShiftArrows,
     /// A pointer press with these keys held: shown in the panel, never dispatched.
     Click(Held),
-    /// Keys a part of the page takes itself (a DM screen tile's rows), as the panel names them:
-    /// shown, never found here.
-    Part(&'static str),
+    /// A digit 1 to 9 with no modifier.
+    OneToNine,
 }
 
 /// A key as the DM reads it: `N`, `Enter`, `F6`, `PageDown`, `,`.
@@ -107,7 +107,7 @@ impl Chord {
             Self::ShiftArrows => "Shift+arrows".to_owned(),
             Self::Click(Held::Shift) => "Shift+click".to_owned(),
             Self::Click(Held::Ctrl) => "Ctrl+click".to_owned(),
-            Self::Part(words) => words.to_owned(),
+            Self::OneToNine => "1 to 9".to_owned(),
         }
     }
 
@@ -134,7 +134,7 @@ impl Chord {
                 .collect(),
             Self::Click(Held::Shift) => vec![Stroke::new(false, true, false, "click")],
             Self::Click(Held::Ctrl) => vec![Stroke::new(true, false, false, "click")],
-            Self::Part(_) => Vec::new(),
+            Self::OneToNine => digits(1, false, false),
         }
     }
 
@@ -181,7 +181,8 @@ impl Chord {
             Self::AltDigit => alt_only && digit('1'),
             Self::Arrows => plain && ARROWS.contains(&key),
             Self::ShiftArrows => shift_only && ARROWS.contains(&key),
-            Self::Click(_) | Self::Part(_) => false,
+            Self::OneToNine => plain && digit('1'),
+            Self::Click(_) => false,
         }
     }
 }
@@ -274,6 +275,8 @@ pub struct Section {
     lines: Vec<Line>,
     /// One line of words under the rows: when the keys work.
     note: Option<&'static str>,
+    /// Its Escape row says the order of every Escape (`orders_escape`).
+    orders_escape: bool,
 }
 
 impl Section {
@@ -291,7 +294,17 @@ impl Section {
                 })
                 .collect(),
             note: None,
+            orders_escape: false,
         }
+    }
+
+    /// The app's table: its Escape row is the order of every Escape (`SplatRoot::take_escape`:
+    /// an open menu or dialog, then Notes, then Lookup, then the page's own step). A page's one
+    /// Escape row is its step in that order, so it is no clash with this row; two Escape rows
+    /// live together anywhere else are.
+    pub fn orders_escape(mut self) -> Self {
+        self.orders_escape = true;
+        self
     }
 
     /// One line of words under the rows: when the keys work.
@@ -316,35 +329,28 @@ impl Section {
     }
 }
 
-/// Keys whose meaning is an order of steps, each part taking the key only when it has something
-/// to close (`SplatRoot::take_escape`): the app's row says the order, and a page's row is its
-/// step. They are no clash.
-const ORDERED: &[&str] = &["escape"];
-
 /// Every keystroke that two rows live together take, as `Ctrl+K: "Open Lookup" and "…"`.
 /// Rows of one section in two modes are never live together.
 pub fn clashes(sections: &[Section]) -> Vec<String> {
-    let mut rows: Vec<(Option<&str>, &Line, Stroke)> = Vec::new();
+    let mut rows: Vec<(&Section, &Line, Stroke)> = Vec::new();
     for section in sections {
         for line in &section.lines {
             for chord in line.chords {
                 for stroke in chord.strokes() {
-                    if !(ORDERED.contains(&stroke.key.as_str())
-                        && !stroke.ctrl
-                        && !stroke.alt
-                        && !stroke.shift)
-                    {
-                        rows.push((section.mode, line, stroke));
-                    }
+                    rows.push((section, line, stroke));
                 }
             }
         }
     }
+    let escape = Stroke::new(false, false, false, "escape");
     let mut found = Vec::new();
-    for (at, (mode, line, stroke)) in rows.iter().enumerate() {
-        for (other_mode, other, other_stroke) in &rows[at + 1..] {
+    for (at, (section, line, stroke)) in rows.iter().enumerate() {
+        for (other_section, other, other_stroke) in &rows[at + 1..] {
+            let (mode, other_mode) = (section.mode, other_section.mode);
             let live_together = mode.is_none() || other_mode.is_none() || mode == other_mode;
-            if live_together && stroke == other_stroke && !std::ptr::eq(*line, *other) {
+            // A page's Escape step under the app's order of Escapes.
+            let ordered = *stroke == escape && section.orders_escape != other_section.orders_escape;
+            if live_together && !ordered && stroke == other_stroke && !std::ptr::eq(*line, *other) {
                 found.push(format!(
                     "{stroke:?}: \u{201c}{}\u{201d} and \u{201c}{}\u{201d}",
                     line.words, other.words
@@ -481,7 +487,8 @@ mod tests {
     }
 
     /// One keystroke in two rows that are live together is a clash; two modes of one page may
-    /// share a key; Escape is an ordered key; a digit range meets its digit.
+    /// share a key; a page's one Escape is its step under the app's order, but two Escape rows
+    /// of pages live together clash; a digit range meets its digit.
     #[test]
     fn one_keystroke_in_two_live_rows_is_a_clash() {
         const APP: &[KeyRow<Act>] = &[
@@ -507,7 +514,7 @@ mod tests {
             words: "Remove",
         }];
         let modes = [
-            Section::new("App", APP),
+            Section::new("App", APP).orders_escape(),
             Section::in_mode("Play", "play", PLAY),
             Section::in_mode("Arrange", "arrange", ARRANGE),
         ];
@@ -520,5 +527,18 @@ mod tests {
             Section::in_mode("Arrange", "arrange", ARRANGE),
         ]);
         assert_eq!(found.len(), 1, "{found:?}");
+        // Two Escape rows live together, neither the app's order: a clash.
+        const STEP: &[KeyRow<Act>] = &[KeyRow {
+            action: Act::Tab,
+            chords: &[Chord::Plain("escape")],
+            words: "Step back",
+        }];
+        let found = clashes(&[
+            Section::new("App", APP).orders_escape(),
+            Section::in_mode("Play", "play", PLAY),
+            Section::new("Page", STEP),
+        ]);
+        assert_eq!(found.len(), 1, "two page Escapes clash: {found:?}");
+        assert!(found[0].contains("Dismiss") && found[0].contains("Step back"));
     }
 }

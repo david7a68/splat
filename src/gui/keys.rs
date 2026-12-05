@@ -178,7 +178,7 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
         "a tab has the keyboard",
         kit::tabs::KEYS,
     ));
-    all.push(Section::new("On every page", APP_KEYS));
+    all.push(Section::new("On every page", APP_KEYS).orders_escape());
     all
 }
 
