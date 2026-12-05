@@ -9,6 +9,9 @@ use crate::history::Step;
 use crate::world;
 use uuid::Uuid;
 
+#[path = "search_words.rs"]
+pub(crate) mod search_words;
+
 /// One result row as the panel lists it.
 pub struct ResultRow {
     pub title: String,
@@ -38,54 +41,30 @@ impl Lookup {
         std::mem::take(&mut self.focus_search)
     }
 
-    /// The DM typed in the search field: the matches follow, and the best one opens while the
-    /// other answers stay in view (one search is one step on Back's trail).
-    pub fn set_query(&mut self, words: &str) {
-        if self.trackers_shown {
-            if words.is_empty() {
-                return;
-            }
-            self.leave_trackers();
-            self.results_open = true;
-        }
-        if self.query == words {
+    /// The words found nothing: the reader shows no entry or note that they did not find. What
+    /// was on screen stays on Back's trail, as a match would leave it; the held NPC's card is not
+    /// the search's, and stays.
+    pub(super) fn show_nothing_typed(&mut self) {
+        if !matches!(self.on_screen(), OnScreen::Entry(_) | OnScreen::Written(_)) {
             return;
         }
-        self.query = words.to_owned();
-        if self.query.trim().is_empty() {
-            self.typed_shown = false;
+        if !self.typed_shown {
+            let here = self.shown();
+            self.trail.leave(here);
+            self.typed_shown = true;
         }
-        let Some(index) = self.index.clone() else {
-            return;
-        };
-        let query = self.refresh_matches();
-        if query.is_empty() {
-            return;
-        }
-        let matches = self
-            .matches
-            .as_ref()
-            .map(|found| found.hits.clone())
-            .unwrap_or_default();
-        self.results_open = matches.len() != 1;
-        match matches.first() {
-            Some(Hit::Entry(top)) => {
-                let (position, heading) = index.target_of(*top);
-                self.show_typed(Landing::Entry(position));
-                self.reader.show_heading(heading);
-            }
-            Some(Hit::Written(top)) => self.show_typed(Landing::Written(*top)),
-            None => {}
-        }
+        self.current = None;
+        self.reading_written = None;
+        self.reader.clear();
     }
 
-    /// The field's Clear: the reader empties too.
+    /// The field's Clear: the reader empties too. A held NPC is not the search's: it stays held,
+    /// and only Save, Discard or a new Generate ends it.
     pub fn clear_search(&mut self) {
         self.query.clear();
         self.current = None;
         self.reader.clear();
         self.reading_written = None;
-        self.generated = None;
         self.typed_shown = false;
     }
 
@@ -167,27 +146,37 @@ impl Lookup {
 
     /// The rows the list shows now (five, or every match after `Show all`).
     pub fn result_rows(&self) -> Vec<ResultRow> {
-        let Some(index) = &self.index else {
-            return Vec::new();
-        };
-        let rows = rows_shown(self.hits().len(), self.show_all);
-        self.hits()
-            .iter()
-            .take(rows)
-            .enumerate()
-            .map(|(row, hit)| match *hit {
-                Hit::Entry(position) => ResultRow {
-                    title: index.name_of(&index.items[position]).to_owned(),
-                    detail: index.result_detail(position),
-                    selected: self.reading_written.is_none() && row == self.highlight,
-                },
-                Hit::Written(at) => ResultRow {
-                    title: self.written[at].title.clone(),
-                    detail: self.written[at].detail.clone(),
-                    selected: self.reading_written == Some(at) && row == self.highlight,
-                },
-            })
+        (0..self.result_count())
+            .filter_map(|row| self.result_row(row))
             .collect()
+    }
+
+    /// How many rows the list shows now: the list builds only those in view (`result_row`).
+    pub fn result_count(&self) -> usize {
+        if self.index.is_none() {
+            return 0;
+        }
+        rows_shown(self.hits().len(), self.show_all)
+    }
+
+    /// One row of the list, by its place in it.
+    pub fn result_row(&self, row: usize) -> Option<ResultRow> {
+        let index = self.index.as_ref()?;
+        if row >= self.result_count() {
+            return None;
+        }
+        Some(match *self.hits().get(row)? {
+            Hit::Entry(position) => ResultRow {
+                title: index.name_of(&index.items[position]).to_owned(),
+                detail: index.result_detail(position),
+                selected: self.reading_written.is_none() && row == self.highlight,
+            },
+            Hit::Written(at) => ResultRow {
+                title: self.written[at].title.clone(),
+                detail: self.written[at].detail.clone(),
+                selected: self.reading_written == Some(at) && row == self.highlight,
+            },
+        })
     }
 
     /// The most rows the list shows before it scrolls.
@@ -225,9 +214,15 @@ impl Lookup {
         }
     }
 
-    /// An arrow key in the field: the highlight moves and its match opens.
+    /// The row an arrow key or a press chose.
+    pub fn highlighted(&self) -> usize {
+        self.highlight
+    }
+
+    /// An arrow key in the field: the highlight moves over the rows the list shows, and its
+    /// match opens.
     pub fn move_highlight(&mut self, down: bool) {
-        let count = self.hits().len();
+        let count = rows_shown(self.hits().len(), self.show_all);
         let next = if down {
             (self.highlight + 1 < count).then_some(self.highlight + 1)
         } else {
@@ -258,14 +253,20 @@ impl Lookup {
         }
     }
 
-    /// The index is still being read.
+    /// The index is still being read: none is loaded, and no read of it failed.
     pub fn reading(&self) -> bool {
-        self.index.is_none()
+        self.index.is_none() && self.error.is_none()
     }
 
-    /// The index's error.
+    /// Why the last read of the index failed. Retry reads it again.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// `Retry` beside a failed read: read the index again.
+    pub fn retry_load(&mut self) {
+        self.error = None;
+        self.refresh();
     }
 
     /// The last create's or generate's error.
@@ -324,11 +325,11 @@ impl Lookup {
             && self.index.is_some()
             && self.query.trim().is_empty()
             && self.current.is_none()
-            && self.generated.is_none()
+            && !self.held.is_held()
     }
 
     /// `New NPC “…”` (`kind` `npc`) or `New location “…”` (`location`).
-    pub fn create_named(&mut self, kind: &str) {
+    pub fn create_named(&mut self, kind: &world::WorldType) {
         let (Some(campaign), Some(name)) = (self.campaign.clone(), self.new_name()) else {
             return;
         };
@@ -339,7 +340,6 @@ impl Lookup {
     fn made(&mut self, made: Result<Uuid, String>) {
         match made {
             Ok(id) => {
-                self.generated = None;
                 self.create_error = None;
                 self.query.clear();
                 self.results_open = false;
@@ -358,7 +358,7 @@ impl Lookup {
         let tables = index.npc_tables();
         match crate::npc_generator::roll(&tables) {
             Ok(npc) => {
-                self.generated = Some(npc);
+                self.held.hold(npc);
                 self.show_now(Landing::Card);
                 self.create_error = None;
             }
@@ -368,14 +368,19 @@ impl Lookup {
         self.generator_problems = tables.problems;
     }
 
+    /// The DM's own name for the held NPC, before Save.
+    pub fn set_generated_name(&mut self, words: &str) {
+        self.held.rename(words);
+    }
+
     /// The held NPC.
     pub fn generated(&self) -> Option<&crate::npc_generator::Generated> {
-        self.generated.as_ref()
+        self.held.get()
     }
 
     /// The held NPC's card is the view.
     pub fn generated_on_screen(&self) -> bool {
-        self.generated.is_some() && self.generated_shown
+        self.held.is_held() && self.generated_shown
     }
 
     /// The tables the generator rolled from, and those it could not use.
@@ -385,26 +390,29 @@ impl Lookup {
 
     /// Where a saved NPC goes.
     pub fn generated_path(&self) -> Option<String> {
-        let npc = self.generated.as_ref()?;
+        let npc = self.held.get()?;
         Some(world::new_entry_path(
             self.index.as_deref(),
             &npc.name,
-            "npc",
+            &world::WorldType::NPC,
         ))
     }
 
     /// `Save` on the card.
     pub fn save_generated(&mut self) {
-        let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.generated.clone()) else {
+        let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get().cloned()) else {
             return;
         };
         let made = world::create_generated(&campaign, &npc);
+        if made.is_ok() {
+            self.held.end(super::HeldEnd::Saved);
+        }
         self.made(made);
     }
 
     /// `Discard` on the card.
     pub fn discard_generated(&mut self) {
-        self.generated = None;
+        self.held.end(super::HeldEnd::Discarded);
         self.create_error = None;
     }
 
@@ -413,12 +421,15 @@ impl Lookup {
         let Some(campaign) = self.campaign.clone() else {
             return;
         };
-        self.open_world_names = self.generated.take().map(|npc| super::GeneratedCard {
-            campaign: campaign.id,
-            npc,
-            problems: std::mem::take(&mut self.generator_problems),
-            sources: std::mem::take(&mut self.generator_sources),
-        });
+        self.open_world_names =
+            self.held
+                .end(super::HeldEnd::ToWorld)
+                .map(|npc| super::GeneratedCard {
+                    campaign: campaign.id,
+                    npc,
+                    problems: std::mem::take(&mut self.generator_problems),
+                    sources: std::mem::take(&mut self.generator_sources),
+                });
         self.create_error = None;
     }
 

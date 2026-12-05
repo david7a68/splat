@@ -4831,7 +4831,8 @@ fn prep_to_table() {
         shell
             .texts()
             .iter()
-            .any(|(words, _)| words.contains("6 need initiative")),
+            .any(|(words, _)| words.contains("and 3 more need initiative")
+                && !words.contains(absent)),
         "the absent player is not counted: {:?}",
         shell.texts()
     );

@@ -6762,6 +6762,7 @@ dependencies = [
  "proc-macro2",
  "proptest",
  "proptest-state-machine",
+ "quote",
  "serde_json",
  "splat-assets",
  "splat-campaign",

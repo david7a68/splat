@@ -114,7 +114,11 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
         } else {
             "Sync party"
         })
-        .hint("Read every linked character’s sheet. A value you changed stays, and you choose.")
+        .hint(if stopping {
+            "Stop reading and sending every linked character’s sheet until you sync again."
+        } else {
+            "Read every linked character’s sheet. A value you changed stays, and you choose."
+        })
         .blocked(
             (!run.connected && !run.simulate_connection)
                 .then_some("Connect to D&D Beyond in Settings to sync."),

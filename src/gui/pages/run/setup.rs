@@ -45,7 +45,7 @@ pub(super) fn render(
         .h_full()
         .w(width)
         .flex_none()
-        .child(header(run, cx))
+        .child(header(run, root.pages.run.begin_focus.as_ref(), cx))
         .child(kit::rule())
         .children(roster_faults(run))
         .child(
@@ -101,9 +101,13 @@ fn message_footer(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> 
     })
 }
 
-/// The header: the title with the ties, Roll NPCs and Begin combat with its reason; the
-/// ready line; then Add to fight and Undo.
-fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+/// The header: the title with the ties, Roll NPCs and Begin combat; the line with why Begin
+/// combat waits or who goes first; then Add to fight and Undo.
+fn header(
+    run: &Run,
+    begin_focus: Option<&gpui::FocusHandle>,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
     let c = colors();
     let blocked = run.setup_blocked();
     let default_roll = run.initiative.grouping;
@@ -149,28 +153,21 @@ fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 .name("Roll NPC initiative")
                 .icon(icons::DICE)
                 .density(Density::Glance)
+                .key("Ctrl+R")
                 .hint(format!("Campaign default: {}", default_roll.label()))
                 .on_click(roll_npcs(cx, default_roll)),
         )
         .child(modes);
-    let begin = div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .child(
-            kit::Button::primary("run-begin-combat", "Begin combat")
-                .density(Density::Glance)
-                .blocked(blocked.clone())
-                .on_click(on_run(cx, |run| {
-                    run.panel = Panel::Reference;
-                    run.run_command(Command::Begin);
-                })),
-        )
-        .children(
-            blocked
-                .clone()
-                .map(|reason| kit::text(Type::Small, c.muted, reason)),
-        );
+    let begin = div().flex().flex_col().items_end().child(
+        kit::Button::primary("run-begin-combat", "Begin combat")
+            .density(Density::Glance)
+            .when_some(begin_focus, |button, handle| button.focus_handle(handle))
+            .blocked(blocked.clone())
+            .on_click(on_run(cx, |run| {
+                run.panel = Panel::Reference;
+                run.run_command(Command::Begin);
+            })),
+    );
     let first = div()
         .flex()
         .flex_row()
@@ -179,7 +176,16 @@ fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .child(title)
         .child(roll)
         .child(begin);
-    let ready = blocked.is_none().then(|| {
+    // Why Begin combat waits, or who goes first, on the line under the header: it wraps there
+    // and never pushes the button into the side panel.
+    let ready = if let Some(reason) = blocked.clone() {
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .child(kit::text(Type::Small, c.muted, reason).min_w_0())
+            .into_any_element()
+    } else {
         let first = run
             .state
             .order
@@ -206,7 +212,7 @@ fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             .child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
             .child(kit::text(Type::Small, c.muted, words).min_w_0())
             .into_any_element()
-    });
+    };
     let undo = if run.history.is_empty() {
         div()
             .flex()
@@ -249,7 +255,7 @@ fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .gap(theme::XS)
         .pb(theme::XS)
         .child(first)
-        .children(ready)
+        .child(ready)
         .child(
             div()
                 .flex()
@@ -268,17 +274,7 @@ fn roll_npcs(
     cx: &mut Context<SplatRoot>,
     mode: splat_encounters_ui::encounter_settings::Grouping,
 ) -> super::OnClick {
-    on_run(cx, move |run| {
-        run.run_command(Command::RollNpcs(mode));
-        run.focus_field = run
-            .state
-            .participants
-            .iter()
-            .position(|p| p.initiative.is_none() && p.present);
-        if run.focus_field.is_none() {
-            run.return_focus = run.lookup_open;
-        }
-    })
+    on_run(cx, move |run| run.roll_npcs(mode))
 }
 
 /// Each unread roster row's fault, with the file's line (`roster_faults`).
@@ -560,14 +556,14 @@ fn detail_line(run: &Run, p: &Participant) -> Vec<(String, gpui::Hsla)> {
     let mut numbers = format!(
         "{} · HP {}",
         crate::design::reader::human_label(&p.side),
-        splat_party::combat_sync::fraction(display(p.hp), display(p.max_hp))
+        splat_party::combat_sync::fraction(display(p.hp()), display(p.max_hp))
     );
     if p.temporary_hp > 0 {
         numbers.push_str(&format!(" +{} temp", p.temporary_hp));
     }
     numbers.push_str(&format!(" · AC {}", display(p.armor_class)));
     parts.push((numbers, c.muted));
-    if let Some((_, word, color)) = crate::design::hp_word(p.hp, p.max_hp) {
+    if let Some((_, word, color)) = crate::design::hp_word(p.hp(), p.max_hp) {
         parts.push((word.to_owned(), crate::gui::theme::color(color)));
     }
     if p.stat_changes() {
@@ -619,14 +615,7 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
             )
             .on_enter(plain(cx, move |root, _, cx| {
                 if let Some(run) = root.app.encounters.run_mut() {
-                    let count = run.state.participants.len();
-                    run.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
-                        let p = &run.state.participants[*i];
-                        p.initiative.is_none() && p.present
-                    });
-                    if run.focus_field.is_none() {
-                        run.return_focus = run.lookup_open;
-                    }
+                    run.initiative_entered(index);
                 }
                 cx.notify();
             })),
