@@ -968,7 +968,8 @@ impl Library {
         // A file it made, or the campaign file it changed, changed since: its Undo ends.
         self.kept.retain_made(|(made, ..)| made.check().is_ok());
         // A file took a deleted entry's path since: its Undo ends.
-        self.kept.retain_deleted(|(path, ..)| fs::symlink_metadata(path).is_err());
+        self.kept
+            .retain_deleted(|(path, ..)| fs::symlink_metadata(path).is_err());
         if self
             .kept
             .identities()
@@ -1013,7 +1014,12 @@ impl Library {
         else {
             return Ok(None);
         };
-        crate::content_workspace::choose_in_campaign(&campaign, module.id, &module.name, Some(entry))
+        crate::content_workspace::choose_in_campaign(
+            &campaign,
+            module.id,
+            &module.name,
+            Some(entry),
+        )
         .map(Some)
         .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
     }

@@ -2236,7 +2236,7 @@ impl CampaignDocument {
         let text = self.text_with(&self.selections)?;
         #[allow(
             clippy::disallowed_methods,
-            reason = "the campaign file, not a world note: its bytes are a choice's Undo"
+            reason = "the campaign file, not a world note: its bytes are the Undo of a choice"
         )]
         let (_, wrote) = crate::library::write_note_bytes(
             &self.campaign.path,
@@ -4098,7 +4098,6 @@ mod tests {
     }
 }
 
-
 /// Why an Undo of a create, a copy or a choice wrote nothing: a file it wrote holds other bytes
 /// now.
 pub fn made_note_changed(path: &Path) -> String {
@@ -4131,7 +4130,8 @@ impl Made {
 
     /// Adds the campaign file's write that a choice made (`choose_in_campaign`).
     pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
-        self.files.push((choice.path, choice.replaced, choice.written));
+        self.files
+            .push((choice.path, choice.replaced, choice.written));
         self
     }
 

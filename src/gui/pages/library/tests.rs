@@ -370,6 +370,11 @@ fn library_author() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     };
+    assert!(
+        shell.bounds("Undo add Cinder Hound").is_some(),
+        "the first entry keeps its Undo: {:?}",
+        names_starting("Undo")
+    );
     mode(0o555);
     shell.click("Undo add Cinder Hound");
     loaded(&mut shell);
@@ -489,12 +494,8 @@ fn library_scope() {
         .read(|root| root.app.library.open_file())
         .expect("the campaign Fireball's file");
     let bytes = std::fs::read(&file).unwrap();
-    let says = |shell: &mut Shell, words: &str| {
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains(words))
-    };
+    let says =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
     let set_mode = |path: &std::path::Path, mode| {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -542,8 +543,12 @@ fn library_scope() {
         names_starting("Undo")
     );
     // The list holds the keyboard after Delete: Up and Down move in it.
-    let list_keys = |shell: &mut Shell| shell.update(|root, window, cx| super::list_keys(root, window, cx));
-    assert!(list_keys(&mut shell), "the list holds the keyboard after Delete");
+    let list_keys =
+        |shell: &mut Shell| shell.update(|root, window, cx| super::list_keys(root, window, cx));
+    assert!(
+        list_keys(&mut shell),
+        "the list holds the keyboard after Delete"
+    );
     // Undo while the folder refuses writes: the file stays gone, the reason shows, and the
     // Undo stays for another try.
     let folder = file.parent().unwrap().to_path_buf();
@@ -570,7 +575,10 @@ fn library_scope() {
         "Undo opens the entry again"
     );
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
-    assert!(list_keys(&mut shell), "the list holds the keyboard after Undo");
+    assert!(
+        list_keys(&mut shell),
+        "the list holds the keyboard after Undo"
+    );
     splat_campaign::file_batch::outside::write(&file, &bytes).unwrap();
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     scope(&mut shell, "Ashen Marches");
@@ -966,7 +974,11 @@ fn library_keys() {
     shell.press("alt-right");
     shell.settle();
     scope(&mut shell, "Ashen Marches");
-    assert_ne!(top(&mut shell), place, "the package's list has another place");
+    assert_ne!(
+        top(&mut shell),
+        place,
+        "the package's list has another place"
+    );
     shell.press("alt-left");
     shell.settle();
     assert_eq!(open(&mut shell), left, "Back opens the entry left");
