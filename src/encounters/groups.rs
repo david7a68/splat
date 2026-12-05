@@ -2308,6 +2308,7 @@ mod tests {
             root: active.path.clone(),
             draft: draft.results_key.id(),
             kind: DraftResult::Replacement,
+            slot: None,
         };
         page.record_editor_results();
         assert!(

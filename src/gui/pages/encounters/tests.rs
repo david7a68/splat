@@ -487,6 +487,54 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         duplicated,
         "Undo puts the row back at its place"
     );
+    // Review of PR 1080: each removed row owns its result with the draft, by its own key.
+    // Remove two rows and edit a row that stays; Undo of the first removal puts it back at its
+    // place, the second stays removed with its own Undo, and the edit stays.
+    let rows = shell.read(|root| root.app.encounters.roster_slots());
+    assert!(rows.len() >= 4, "{rows:?}");
+    let key = |at: usize| rows[at].0.clone();
+    let (a, b, survivor) = (key(2), key(3), key(0));
+    let (a_name, b_name) = (duplicated[2].clone(), duplicated[3].clone());
+    assert_ne!(a_name, b_name, "two rows the Undos can name apart");
+    for row in [&a, &b] {
+        shell.click(&format!("id:roster-menu:{row}-button"));
+        shell.click("Remove");
+    }
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .edit_draft(|edit| edit.initiative_group(&survivor, "Wolves"));
+    });
+    assert!(shown(&mut shell, &format!("Removed {b_name}.")));
+    assert!(
+        shown(&mut shell, &format!("Removed {a_name}.")),
+        "removing another row keeps the first row's result"
+    );
+    shell.click(&format!("Undo remove {a_name}"));
+    let slots = shell.read(|root| root.app.encounters.roster_slots());
+    let keys: Vec<&String> = slots.iter().map(|(key, _)| key).collect();
+    let without_b: Vec<&String> = rows
+        .iter()
+        .map(|(key, _)| key)
+        .filter(|key| **key != b)
+        .collect();
+    assert_eq!(
+        keys, without_b,
+        "the first row is back at its place; the second stays out"
+    );
+    assert_eq!(
+        slots[0].1.as_deref(),
+        Some("Wolves"),
+        "the edit of a row that stayed stays"
+    );
+    assert!(shown(&mut shell, &format!("Removed {b_name}.")));
+    shell.click(&format!("Undo remove {b_name}"));
+    let slots = shell.read(|root| root.app.encounters.roster_slots());
+    assert_eq!(
+        slots.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+        rows.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+        "both rows are back, each at its place"
+    );
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
     shell.click("Remove");

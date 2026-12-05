@@ -991,9 +991,22 @@ impl Draft {
     fn undo_result(&mut self, undo: &DraftUndo) {
         match undo {
             DraftUndo::Replacement { before, .. } => self.setup.roster = before.clone(),
-            DraftUndo::RemovedRow { index, slot, .. } => {
-                let at = (*index).min(self.setup.roster.len());
-                self.setup.roster.insert(at, (**slot).clone());
+            DraftUndo::RemovedRow {
+                index,
+                before,
+                after,
+                slot,
+                ..
+            } => {
+                let roster = &mut self.setup.roster;
+                let at_key = |key: &Option<String>| {
+                    key.as_ref()
+                        .and_then(|key| roster.iter().position(|slot| slot.key == *key))
+                };
+                let at = at_key(after)
+                    .or_else(|| at_key(before).map(|at| at + 1))
+                    .unwrap_or((*index).min(roster.len()));
+                roster.insert(at, (**slot).clone());
             }
             DraftUndo::RemovedGroup {
                 index,
@@ -2797,18 +2810,15 @@ pub enum DraftResult {
     RemovedRow,
 }
 
-impl DraftResult {
-    /// Every kind, in the footer's order.
-    const ALL: [Self; 3] = [Self::RemovedGroup, Self::Replacement, Self::RemovedRow];
-}
-
-/// Whose editor result it is: the campaign, the encounter draft's content (`results_key`), and
-/// its kind (one of each per draft; a newer one of a kind replaces it).
+/// Whose editor result it is: the campaign, the encounter draft's content (`results_key`), its
+/// kind, and for a removed roster row the row's own key (`Slot::key`). So a draft has one
+/// result of each kind, but one per removed row: removing another row keeps a row's Undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct EditorOwner {
     root: std::path::PathBuf,
     draft: Uuid,
     kind: DraftResult,
+    slot: Option<String>,
 }
 
 impl design::results::Owner for EditorOwner {
@@ -2846,9 +2856,13 @@ enum DraftUndo {
         /// The replaced creature, as the rows named it: its Undo names it.
         replaced: String,
     },
-    /// A roster row the row menu's Remove took out, at its place, with the name it showed.
+    /// A roster row the row menu's Remove took out, with the name it showed. Its place is
+    /// kept by its neighbours' keys, so it comes back at its place after other rows were
+    /// removed or put back; `index` only when both neighbours are gone.
     RemovedRow {
         index: usize,
+        before: Option<String>,
+        after: Option<String>,
         slot: Box<Slot>,
         name: String,
     },
@@ -2860,6 +2874,13 @@ impl DraftUndo {
             Self::RemovedGroup { .. } => DraftResult::RemovedGroup,
             Self::Replacement { .. } => DraftResult::Replacement,
             Self::RemovedRow { .. } => DraftResult::RemovedRow,
+        }
+    }
+    /// The removed row's own key, which owns its result with the draft.
+    fn slot(&self) -> Option<String> {
+        match self {
+            Self::RemovedRow { slot, .. } => Some(slot.key.clone()),
+            Self::RemovedGroup { .. } | Self::Replacement { .. } => None,
         }
     }
     /// Whether it still holds: a replacement ends at an edit of the replaced rows.
@@ -5546,34 +5567,33 @@ impl Encounters {
         };
         let key = draft.results_key.id();
         let watch = draft.results_key.clone();
-        let owner = |kind| EditorOwner {
+        let owner = |kind, slot| EditorOwner {
             root: root.clone(),
             draft: key,
             kind,
+            slot,
         };
-        // A Save ends the results from before it; a result made after it is new.
+        // A Save ends the results from before it, one per removed row too; a result made after
+        // it is new.
         if std::mem::take(&mut draft.results_ended) {
-            for kind in DraftResult::ALL {
-                self.editor_results.owner_changed(&owner(kind));
-            }
+            self.editor_results
+                .end_unreachable(|mark| mark.owner.root != root || mark.owner.draft != key);
         }
         for undo in draft.take_new_results() {
             self.editor_results.record(EditorMark {
-                owner: owner(undo.kind()),
+                owner: owner(undo.kind(), undo.slot()),
                 draft: watch.watch(),
                 undo,
             });
         }
         // A replacement ends at an edit of its rows (made by the body or by another Undo).
-        for kind in DraftResult::ALL {
-            let owner = owner(kind);
-            if self
-                .editor_results
-                .get(&owner)
-                .is_some_and(|shown| !shown.value().undo.holds(draft))
-            {
-                self.editor_results.owner_changed(&owner);
-            }
+        let owner = owner(DraftResult::Replacement, None);
+        if self
+            .editor_results
+            .get(&owner)
+            .is_some_and(|shown| !shown.value().undo.holds(draft))
+        {
+            self.editor_results.owner_changed(&owner);
         }
     }
 
@@ -5585,17 +5605,12 @@ impl Encounters {
         let (Some(root), Some(draft)) = (self.active.as_ref(), self.draft.as_ref()) else {
             return Vec::new();
         };
-        DraftResult::ALL
-            .into_iter()
-            .filter_map(|kind| {
-                self.editor_results
-                    .get(&EditorOwner {
-                        root: root.path.clone(),
-                        draft: draft.results_key.id(),
-                        kind,
-                    })
-                    .map(|shown| shown.outcome(frame, |mark| mark.undo.outcome()))
-            })
+        // One pass over the store: a draft has one result of each kind, and one per removed row.
+        let key = draft.results_key.id();
+        self.editor_results
+            .newest_first(root.path.as_path())
+            .filter(|shown| shown.value().owner.draft == key)
+            .map(|shown| shown.outcome(frame, |mark| mark.undo.outcome()))
             .collect()
     }
 

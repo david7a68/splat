@@ -2343,7 +2343,8 @@ pickers offer Party, Enemies and Other…; only Other opens a name field and rep
 Enemies count for XP and difficulty: the party's levels make the budget, the enemies' XP is the fight's, and a side
 named with Other… (bystanders, a rival band) counts for neither, in prep, in Arrivals and in a fight's rewards
 (`difficulty::SideRole`, which reads the side's name, as a run keeps only that). A roster row's `Remove` says `Removed <name>.` with
-`Undo remove <name>`, as a group member's does; the row comes back at its place. Changed stays
+`Undo remove <name>`, as a group member's does; the row comes back at its place. Each removed row owns its
+result by its own key, so removing another row keeps it, until a Save or Discard of the draft. Changed stays
 at the end of the second line as one collapsed link. Shorten muted detail first; keep `as <base creature>` and
 the full change link, removing source before base creature. Remove a source whole without an ellipsis;
 hover keeps the full detail. The ` · ` before the link has the same blank on each side as the separators between

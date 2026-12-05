@@ -223,6 +223,20 @@ impl Encounters {
         self.snapshot.is_some()
     }
 
+    /// The open draft's roster, by each row's key, with its initiative group: what a test
+    /// tells rows apart by.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn roster_slots(&self) -> Vec<(String, Option<String>)> {
+        self.draft
+            .iter()
+            .flat_map(|draft| &draft.setup.roster)
+            .map(|slot| {
+                let group = slot.extra.get("initiative_group").and_then(Value::as_str);
+                (slot.key.clone(), group.map(str::to_owned))
+            })
+            .collect()
+    }
+
     /// The open draft's roster, by each row's shown name.
     pub fn roster_names(&self) -> Option<Vec<String>> {
         let draft = self.draft.as_ref()?;
@@ -925,8 +939,12 @@ impl Draft {
         match act {
             RosterAct::Remove(i) if i < roster.len() => {
                 let slot = roster.remove(i);
+                let key =
+                    |at: Option<usize>| at.and_then(|at| roster.get(at)).map(|s| s.key.clone());
                 self.new_results.push(super::DraftUndo::RemovedRow {
                     index: i,
+                    before: key(i.checked_sub(1)),
+                    after: key(Some(i)),
                     slot: Box::new(slot),
                     name,
                 });
@@ -1071,9 +1089,7 @@ impl Encounters {
         let loading = self.reading.busy();
         let unfinished = self.unfinished_run();
         // The open run is this encounter's own: Start takes the DM to it, and nothing waits.
-        let own_open = unfinished
-            .as_ref()
-            .is_some_and(|run| self.open_run_is(run));
+        let own_open = unfinished.as_ref().is_some_and(|run| self.open_run_is(run));
         let draft = self.draft.as_ref()?;
         let roster_reason = Entry::parse(&draft.path, &draft.source)
             .ok()
