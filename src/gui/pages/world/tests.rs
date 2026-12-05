@@ -1420,6 +1420,17 @@ fn links_to_a_heading(level: &str) {
         ),
     )
     .unwrap();
+    // Plain notes with properties Splat did not write: one it reads, one it cannot.
+    std::fs::write(
+        root(&mut shell).join("Harbor Log.md"),
+        "---\naliases: Lighthouse\ntags: [harbor, night]\n---\n# Harbor Log\n\nShips came in.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root(&mut shell).join("Tide Notes.md"),
+        "---\naliases: [Lighthouse\n---\n# Tide Notes\n\nThe tide turned.\n",
+    )
+    .unwrap();
     reload(&mut shell, Some(warden));
     shell.update(|root, _, _| root.app.world_page.press_note(warden));
     shell.settle();
@@ -1516,8 +1527,40 @@ fn links_to_a_heading(level: &str) {
         loud.extend(
             crate::gui::pages::reader::entry::quiet_frame(&mut shell, "Lookup, a plain note").err(),
         );
+        plain_note_properties(&mut shell);
     }
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
+}
+
+/// A plain note's properties wait closed above its text and open to their values; a note whose
+/// properties do not parse still shows its text, under a warning that names the line.
+fn plain_note_properties(shell: &mut Shell) {
+    let drawn =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    shell.click("World");
+    let harbor = crate::world::note_id("Harbor Log.md");
+    shell.update(|root, _, _| root.app.world_page.press_note(harbor));
+    shell.settle();
+    assert!(drawn(shell, "Ships came in."), "Harbor Log is open");
+    assert!(
+        !drawn(shell, "aliases: Lighthouse"),
+        "the properties start closed"
+    );
+    shell.click("Properties");
+    shell.settle();
+    assert!(
+        drawn(shell, "aliases: Lighthouse") && drawn(shell, "tags: harbor"),
+        "the open properties show each value"
+    );
+    shell.capture("world-entry-links__03-plain-note-properties__1200x800");
+    let tide = crate::world::note_id("Tide Notes.md");
+    shell.update(|root, _, _| root.app.world_page.press_note(tide));
+    shell.settle();
+    assert!(
+        drawn(shell, "The tide turned.") && drawn(shell, "cannot be read (line "),
+        "the note opens under its warning"
+    );
+    shell.capture("world-entry-links__04-plain-note-properties-unread__1200x800");
 }
 
 /// One placement for all of a plain note's sections (issue 1003): World and Lookup draw the

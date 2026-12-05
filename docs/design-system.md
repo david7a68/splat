@@ -1898,7 +1898,7 @@ puts the path right after the name, so the part that differs is cut last. Plain 
 one-line rows. A plain note's `Give this note a type` section says what a type gives the DM, and does not repeat the heading:
 `A type adds the fields for that kind of note, such as an NPC's place and stat block. Its text stays the same.` How Splat stores the type waits in Technical details at the end of the section. Help
 under a field or section (`design::help`) wraps at the reader measure. A plain note's properties (its front matter,
-which Splat does not write) wait in a closed `Properties` quiet section after its text, one fact line each
+which Splat does not write) wait in a closed `Properties` quiet section above its text, one fact line each
 (`kit::fact::fact_line`); its open state is the note's. Properties that do not parse are a warning line that names
 the line, and the note's text still shows. Help
 text states the purpose in the DM's words; file formats and field names go to Technical details. Typed names that match show each filename on the second line. Copied typed notes remain

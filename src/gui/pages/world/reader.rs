@@ -418,6 +418,7 @@ pub(crate) fn render_reader(
         .filter(|shared| shared.generation() == index.generation())
         .map(|shared| (shared, at));
     if facts.plain_note {
+        column = column.children(properties(host, item));
         column = column.children(shared.map(|shown| {
             note_text(
                 host,
@@ -429,7 +430,6 @@ pub(crate) fn render_reader(
                 cx,
             )
         }));
-        column = column.children(properties(host, item));
         column = column.child(related(host, item, index, cx));
         if facts.make_type {
             column = column.child(make_type(root, host, item, cx));
@@ -1921,13 +1921,13 @@ impl RenderOnce for NoteSections {
 }
 
 /// What is here, its members, its history, and the lines other notes hold about it.
-/// A plain note's properties, as Obsidian shows them at its top: a closed `Properties` section,
-/// each property a fact line. Its open state is the note's (its id is in the section's).
+/// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
+/// section, each property a fact line. Its open state is the note's (its id is in the section's).
 fn properties(host: Host, item: &Item) -> Option<AnyElement> {
     let shown = crate::world::properties::shown(&item.entry.fields);
     (item.is_world_note() && !shown.is_empty()).then(|| {
         div()
-            .pt(theme::L)
+            .pb(theme::S)
             .max_w(theme::READER_MEASURE)
             .child(
                 kit::QuietSection::new(
