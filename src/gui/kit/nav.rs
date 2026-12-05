@@ -253,10 +253,9 @@ impl RenderOnce for NavToggle {
             .tab_stop(true)
             .role(gpui::Role::Button)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
-            // The name, and the state apart from it: assistive technology reads `Lookup`,
-            // expanded, never the shown words run together (`LookupOpen`).
+            // The name, and the state apart from it (`expanded`): assistive technology reads
+            // `Lookup`, expanded, never the shown words run together (`LookupOpen`).
             .aria_label(self.label.clone())
-            .aria_expanded(self.open)
             .child(
                 div()
                     .w(px(WORDS_LEFT))
@@ -291,13 +290,8 @@ impl RenderOnce for NavToggle {
         if let Some(on_click) = self.on_click {
             item = item.on_click(move |event, window, cx| on_click(event, window, cx));
         }
-        // For tests: the state as its own name beside the toggle's (`Lookup (open)`).
+        let item = super::expanded(item, &self.label, self.open);
         let item = target(item, self.label.clone());
-        let item = if self.open {
-            target(item, format!("{} (open)", self.label))
-        } else {
-            item
-        };
         target(item, element_name(&self.id))
     }
 }

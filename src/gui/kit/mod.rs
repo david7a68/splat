@@ -108,6 +108,23 @@ pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E 
     element
 }
 
+/// An element that opens a panel or a section: its expanded state for assistive technology and,
+/// for tests, the same state as the target `<name> (open)`. One function sets both from one
+/// value, so a test of the target reads the state assistive technology gets (the test platform
+/// builds no accessibility tree to read).
+pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
+    element: E,
+    name: &str,
+    open: bool,
+) -> E {
+    let element = element.aria_expanded(open);
+    if open {
+        target(element, format!("{name} (open)"))
+    } else {
+        element
+    }
+}
+
 /// Tests only: note that `element` lays out `words`, so a test can check that they are laid out
 /// in view (`harness::Shell::texts`): recorded in the paint pass, only the part inside the clip
 /// of every scroll view and pane around it, and not under a later dialog's backdrop
