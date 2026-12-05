@@ -137,6 +137,9 @@ struct Open {
     reveal: bool,
     /// The bar's field takes the keyboard, its words selected, in the next frame.
     take_keyboard: bool,
+    /// Where the keyboard goes when the bar closes: where it was at the last Ctrl+F that came
+    /// from outside the bar. Set only by `Move::Open`, ended by `Move::Close`.
+    back: Option<FocusHandle>,
 }
 
 /// A find bar's life: closed (with the words it had, for the next open), or open.
@@ -154,10 +157,18 @@ impl Default for Bar {
     }
 }
 
+/// Where a Ctrl+F came from.
+enum Origin {
+    /// The bar's own field or buttons: the keyboard goes back where it went before.
+    Bar,
+    /// Elsewhere, with the keyboard there (or nowhere): it goes back there.
+    Outside(Option<FocusHandle>),
+}
+
 /// What happens to a find bar.
 enum Move {
     /// Ctrl+F: open, or, open, take the keyboard again with the words selected.
-    Open,
+    Open(Origin),
     Close,
     Words(String),
     /// Enter (`true`) or Shift+Enter, over `total` matches.
@@ -179,13 +190,22 @@ impl Bar {
     /// The one function that moves a find bar.
     fn step(self, step: Move) -> Bar {
         match (self, step) {
-            (Bar::Closed { words }, Move::Open) => Bar::Open(Open {
+            (Bar::Closed { words }, Move::Open(from)) => Bar::Open(Open {
                 words,
                 current: Some(0),
                 reveal: true,
                 take_keyboard: true,
+                back: match from {
+                    Origin::Outside(back) => back,
+                    Origin::Bar => None,
+                },
             }),
-            (Bar::Open(open), Move::Open) => Bar::Open(Open {
+            (Bar::Open(open), Move::Open(Origin::Outside(back))) => Bar::Open(Open {
+                take_keyboard: true,
+                back,
+                ..open
+            }),
+            (Bar::Open(open), Move::Open(Origin::Bar)) => Bar::Open(Open {
                 take_keyboard: true,
                 ..open
             }),
@@ -233,10 +253,12 @@ impl Bar {
 #[derive(Default)]
 struct State {
     bar: Bar,
-    /// Where the keyboard was when the bar opened: it goes back there when the bar closes.
-    back: Option<FocusHandle>,
     /// The documents' matches in the last frame that drew them, in draw order.
     shown: Vec<Reported>,
+    /// Each shown document's first match, counted over the documents before it, and the total:
+    /// made again only when the shown documents or their matches change (`schedule`).
+    starts: HashMap<ElementId, usize>,
+    total: usize,
     /// The documents drawn so far in this frame.
     drawing: Vec<Reported>,
     /// This frame's end is scheduled (`schedule`).
@@ -286,26 +308,31 @@ impl FindHandle {
     }
 
     /// Ctrl+F in the host: the bar opens, or, open, its field takes the keyboard again with its
-    /// words selected. The keyboard goes back where it was when the bar closes.
+    /// words selected. When the bar closes, the keyboard goes back where it was at the last
+    /// Ctrl+F from outside the bar.
     pub fn open(&self, window: &mut Window, cx: &mut App) {
-        if !self.is_open() {
-            self.0.borrow_mut().back = window.focused(cx);
-        }
-        self.step(Move::Open);
+        let from = if bar_has_keyboard(window) {
+            Origin::Bar
+        } else {
+            Origin::Outside(window.focused(cx))
+        };
+        self.step(Move::Open(from));
         window.refresh();
     }
 
     /// Escape or Close: the bar closes, the marks go, and the keyboard goes back where it was.
     pub fn close(&self, window: &mut Window, cx: &mut App) {
-        if !self.is_open() {
+        let Some(open) = self.open_state() else {
             return;
-        }
+        };
         self.step(Move::Close);
-        let back = {
+        let back = open.back;
+        {
             let mut state = self.0.borrow_mut();
             state.shown.clear();
-            state.back.take()
-        };
+            state.starts.clear();
+            state.total = 0;
+        }
         if let Some(back) = back {
             window.focus(&back, cx);
         }
@@ -567,6 +594,25 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
     });
 }
 
+/// A raised layer (a dialog, a menu, a full-size figure) starts here: its first child, or its
+/// element's paint calls `layer_painted`. While a layer is drawn, Ctrl+F goes only to a target
+/// in the top one, and to nothing under it (`fallback`).
+pub fn layer_start() -> impl IntoElement {
+    gpui::canvas(|_, _, _| {}, |_, _, window, cx| layer_painted(window, cx))
+        .absolute()
+        .size_0()
+}
+
+/// A raised layer paints now: the targets painted from here on are in it (`layer_start`).
+pub fn layer_painted(window: &Window, cx: &mut App) {
+    drawn(window, cx, |drawn| drawn.layer = Some(drawn.targets.len()));
+}
+
+/// Whether a raised layer was drawn in the window's last frame.
+fn layer_open(window: &Window, cx: &mut App) -> bool {
+    drawn(window, cx, |drawn| drawn.layer.is_some())
+}
+
 /// Tell the window where `target` was painted, at each paint, over its parent's bounds (the
 /// parent is `relative`).
 pub(super) fn register(target: Target) -> impl IntoElement {
@@ -728,7 +774,7 @@ mod tests {
 
     #[test]
     fn the_bar_moves_through_the_matches_and_wraps() {
-        let bar = Bar::default().step(Move::Open);
+        let bar = Bar::default().step(Move::Open(Origin::Outside(None)));
         let bar = bar.step(Move::Words("ash".into()));
         assert!(matches!(&bar, Bar::Open(open) if open.current == Some(0) && open.reveal));
         let bar = bar.step(Move::Revealed).step(Move::Step {
@@ -759,6 +805,8 @@ mod tests {
                 words: "ash".into()
             }
         );
-        assert!(matches!(bar.step(Move::Open), Bar::Open(open) if open.words == "ash"));
+        assert!(
+            matches!(bar.step(Move::Open(Origin::Outside(None))), Bar::Open(open) if open.words == "ash")
+        );
     }
 }
