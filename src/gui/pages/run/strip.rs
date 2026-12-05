@@ -115,39 +115,47 @@ pub(crate) fn render_strip(
             })),
     );
     if strip.running {
-        // The run's one Undo of its newest step (`Run::undo`), as on the Run page; a refusal
-        // stands before it, in the run's words, until the next Undo or step.
+        // The run's one Undo of its newest step (`Run::undo`), as on the Run page, offered
+        // only while that step is a Next turn: the strip's Undo takes back only what the strip
+        // does. Another step is undone on the Run page. A refusal stands before it in words,
+        // until the next Undo or step.
         if let Some(refusal) = &run.undo_refused {
-            let words = refusal.words().to_string();
+            let words = format!("Not undone: {}", refusal.words());
             line = line.child(kit::target(
                 div()
                     .id("run-strip-not-undone")
                     .min_w_0()
-                    .child(kit::status(&kit::Status::new(
-                        icons::ERROR,
-                        "Not undone",
+                    .child(kit::text::one_line(
+                        Type::Small,
                         c.result.error,
-                    )))
+                        words.clone(),
+                    ))
                     .with_tooltip(words.clone()),
-                format!("Not undone: {words}"),
+                words,
             ));
         }
-        line = line.child(
-            // No key letter: U is the Run page's own key.
-            super::undo_button_keyed(
-                run,
-                "run-strip-undo",
-                "Undo".to_owned(),
-                Density::Read,
-                false,
-            )
-            .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.undo();
-                }
-                cx.notify();
-            })),
-        );
+        if run.newest_is_next_turn() {
+            line = line.child(
+                // No key letter: U is the Run page's own key.
+                super::undo_button_keyed(
+                    run,
+                    "run-strip-undo",
+                    "Undo".to_owned(),
+                    Density::Read,
+                    false,
+                )
+                .on_click(cx.listener(
+                    |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        if let Some(run) = root.app.encounters.run_mut()
+                            && run.newest_is_next_turn()
+                        {
+                            run.undo();
+                        }
+                        cx.notify();
+                    },
+                )),
+            );
+        }
         line = line.child(
             kit::Button::primary("run-strip-next-turn", "Next turn")
                 .icon(icons::NEXT)

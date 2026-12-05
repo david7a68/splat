@@ -2717,8 +2717,10 @@ Overflow clips above a separate page-filled band and hairline. Count rows above 
 by the edge, and their Conflict, 0 HP and Bloodied states. Each turn scrolls current and next rows into view.
 Other pages keep the strip's turn, conflict, secondary Back to run, `Undo` and primary Next turn. The strip's
 `Undo` is the run's one Undo of its newest step (`Run::undo`, as the header's), so a Next turn pressed on the
-strip has the same Undo as on the Run page; a refusal shows before it as `Not undone`, with the run's words in
-hover. The strip's conflict
+strip has the same Undo as on the Run page. It shows only while that newest step is a Next turn
+(`Run::newest_is_next_turn`): the strip takes back only what it does, and another step is undone on the Run
+page. A refusal shows before it in words, `Not undone:` and the run's reason, cut with `…` and whole in hover.
+The strip's conflict
 follows the header's rule: one link, `Sync conflict: <name>` when it fits, else `Conflict: <name>`, which opens
 the conflict in the run.
 

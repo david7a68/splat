@@ -442,6 +442,11 @@ fn run_strip_on_another_page() {
         "the Library loads"
     );
     shell.capture("run-long-names__02-long-name-on-the-strip__1200x800");
+    // The newest step is the Bless, not a Next turn: the strip offers no Undo for it.
+    assert!(
+        shell.bounds("id:run-strip-undo").is_none(),
+        "the strip's Undo takes back only a Next turn"
+    );
     let before = current_name(&mut shell);
     shell.click("id:run-strip-next-turn");
     assert_ne!(before, current_name(&mut shell));
