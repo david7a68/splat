@@ -2211,8 +2211,10 @@ is read (below). Stat block, In and Part of share one Change
 column, an `L` gap after the widest of their values, which wrap within it. Change opens a `kit::Picker` over the
 index's World lists (`ContentIndex::world_choices`, made once for each read of the notes): Place lists locations
 first, Stat block the campaign's creatures, and Part of every note but the note and its groups. `Clear value` is its
-first row; Place's create row is `Create location “words”` and Part of's `Create group “words”`. Escape closes
-Place's and Stat block's; Part of keeps its `Remove <group>` buttons and `Cancel` under the picker. The shared save row
+first row; Place's create row is `Create location “words”` and Part of's `Create faction “words”` (a group is a
+role, not a type: the row names the type the new note is written with). Escape closes Place's and Stat block's
+picker with its panel and gives the keyboard to the row's `Change`; Part of keeps its `Remove <group>` buttons and
+`Cancel` under the picker. The shared save row
 keeps the state at the left, then quiet `Cancel` while the form has no changes or quiet `Discard` while it
 has changes, and Save changes at that right edge. Save changes is primary unless a live run owns Next turn;
 then it is secondary. Cancel closes the form. Discard closes the form and offers Undo discard.

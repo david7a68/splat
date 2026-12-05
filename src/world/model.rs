@@ -111,8 +111,8 @@ pub enum PickAct {
     Cancel,
     /// `Create location “words”` (Place): a new location note, which becomes the place.
     CreateLocation(String),
-    /// `Create group “words”` (Part of): a new faction note, which joins the groups.
-    CreateGroup(String),
+    /// `Create faction “words”` (Part of): a new note of type `faction`, which joins the groups.
+    CreateFaction(String),
 }
 
 /// An open `Add to Log` field.
@@ -878,7 +878,7 @@ impl Reader {
                     }
                 }
             }
-            PickAct::CreateGroup(ref name) if key == "part_of" => {
+            PickAct::CreateFaction(ref name) if key == "part_of" => {
                 let name = name.trim().to_owned();
                 if name.is_empty() {
                     return None;
@@ -896,7 +896,7 @@ impl Reader {
                     }
                 }
             }
-            PickAct::CreateGroup(_) => None,
+            PickAct::CreateFaction(_) => None,
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;

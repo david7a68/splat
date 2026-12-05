@@ -1456,7 +1456,7 @@ pub(super) fn picker(
     }
     part = match key {
         "in" => part.create("Create location"),
-        "part_of" => part.create("Create group"),
+        "part_of" => part.create("Create faction"),
         _ => part,
     };
     let part = part.on_pick(move |root, pick, _, cx| {
@@ -1473,7 +1473,7 @@ pub(super) fn picker(
             },
             kit::Pick::Clear => PickAct::Clear,
             kit::Pick::Create(words) if key == "in" => PickAct::CreateLocation(words.to_string()),
-            kit::Pick::Create(words) => PickAct::CreateGroup(words.to_string()),
+            kit::Pick::Create(words) => PickAct::CreateFaction(words.to_string()),
         };
         let item = &index.items[at];
         let page = ReaderAct {
