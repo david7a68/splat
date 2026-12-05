@@ -4089,7 +4089,11 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&from).unwrap(), "A new note.");
         let renamed_own = format!("{text}See [[Rook#Wings]] and [the wings](Rook.md#Wings).\n");
-        assert_eq!(std::fs::read_to_string(&to).unwrap(), renamed_own);
+        assert_eq!(
+            std::fs::read_to_string(&to).unwrap(),
+            renamed_own,
+            "a refused Undo leaves the moved file's links"
+        );
         assert_eq!(
             on_disk("A.md").lines().nth(3),
             Some("See [[Rook]], [[Notes/Rook|the rook]] and [[Notes/Rook.md]]."),
