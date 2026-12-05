@@ -1198,15 +1198,16 @@ fn folder_preview(path: &str) -> Option<String> {
         .then(|| path.display().to_string())
 }
 
-/// An add's folder: an existing folder is used as it is; a missing one is made, when its path
-/// is whole (a folder name alone would land wherever Splat was started).
+/// An add's folder: only a whole path, existing or not (a relative one would mean wherever
+/// Splat was started, so every relative path is refused). An existing folder is used as it
+/// is; a missing one is made.
 fn make_folder(path: &str) -> Result<(), String> {
     let path = std::path::Path::new(path);
-    if path.exists() {
-        return Ok(());
-    }
     if !path.is_absolute() {
         return Err("Enter the folder’s whole path, or choose it with Browse….".into());
+    }
+    if path.exists() {
+        return Ok(());
     }
     std::fs::create_dir_all(path)
         .map_err(|error| format!("Could not create the campaign folder: {error}"))
@@ -1885,6 +1886,15 @@ mod tests {
         assert_eq!(campaigns.form_preview(), None, "no whole path, no preview");
         assert!(campaigns.save_form().is_err());
         assert!(!std::path::Path::new("Copper Coast").exists());
+        // A relative path that exists is refused too: it would mean wherever Splat started.
+        let count = campaigns.data.campaigns.len();
+        campaigns.path = ".".into();
+        assert_eq!(
+            campaigns.save_form().err().as_deref(),
+            Some("Enter the folder’s whole path, or choose it with Browse…."),
+            "an existing relative path is refused"
+        );
+        assert_eq!(campaigns.data.campaigns.len(), count);
         campaigns.path = folder.to_string_lossy().into_owned();
         assert_eq!(campaigns.form_preview(), Some(folder.display().to_string()));
         campaigns.save_form().unwrap();
