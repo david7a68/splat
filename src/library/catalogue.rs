@@ -1656,6 +1656,23 @@ impl Loaded {
         cache.insert(known, names.clone());
         names
     }
+    /// How many loaded files have the entry `id` at `path` (one for each owner that has the path,
+    /// by the path index: a lookup, not a scan of the notes). Two or more are files a link by id
+    /// and path cannot choose between.
+    pub fn files_of(&self, id: Uuid, path: &str) -> usize {
+        self.duplicate_index().paths.get(path).map_or(0, |notes| {
+            notes
+                .iter()
+                .filter(|&&at| {
+                    self.notes[at]
+                        .entry
+                        .as_ref()
+                        .is_some_and(|entry| entry.id == id)
+                })
+                .count()
+        })
+    }
+
     /// The note that is the file `path` of `owner`, by the path index: a lookup, not a scan of
     /// the notes (two owners can each have a note at one path).
     pub fn file(&self, owner: OwnerKey, path: &str) -> Option<usize> {
@@ -2623,6 +2640,12 @@ impl view::Links for Loaded {
         self.notes
             .get(index)
             .map(|note| format!("{:?}", note.owner.key()))
+    }
+    fn has_card(&self, index: usize) -> bool {
+        self.notes
+            .get(index)
+            .and_then(|note| note.entry.as_ref())
+            .is_some_and(|entry| self.files_of(entry.id, &entry.path) == 1)
     }
 }
 

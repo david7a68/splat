@@ -3467,6 +3467,21 @@ fn library_navigation() {
         Some("Ash Exposure"),
         "an id two files claim opens neither"
     );
+    // Its card says what the press does: the link matches more than one file.
+    crate::gui::pages::reader::tests::rest_pointer(&mut shell, link.center());
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    assert!(
+        matches!(
+            crate::gui::pages::reader::tests::card_state(&mut shell),
+            crate::gui::kit::link_card::State::Shown { card, .. }
+                if *card == crate::lookup::card::Card::Many
+        ),
+        "the card of a link to two files says it matches more than one"
+    );
+    crate::gui::pages::reader::tests::rest_pointer(
+        &mut shell,
+        gpui::point(gpui::px(1.0), gpui::px(1.0)),
+    );
     // The heading link opens nothing either, so the rule does not jump to its own `Recovery`.
     let (offset, room) = shell.read(|root| {
         let scroll = &root.pages.library.reader_scroll;

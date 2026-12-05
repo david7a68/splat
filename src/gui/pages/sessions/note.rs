@@ -712,6 +712,23 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         .into_any_element()
 }
 
+/// Where a link in the note's words goes, as its press opens it: a note link by the session's
+/// rule (`sessions::note_link_destination`), a bold name by the link index's.
+fn session_destination(
+    target: &crate::markdown_view::LinkTarget,
+    _: Option<uuid::Uuid>,
+    cx: &gpui::App,
+) -> Option<crate::lookup::card::Destination> {
+    let index = kit::markdown::link_index_of(cx)?;
+    match target {
+        crate::markdown_view::LinkTarget::Note(note) => {
+            Some(crate::sessions::note_link_destination(&index, note))
+        }
+        crate::markdown_view::LinkTarget::Lookup(words) => Some(index.bold_name(words)),
+        _ => None,
+    }
+}
+
 fn parts(
     parts: Vec<crate::sessions::page::gpui_facade::ReadPart>,
     place: &str,
@@ -734,6 +751,7 @@ fn parts(
                         .jump_in(scroll)
                         .find(find)
                         .on_note(link)
+                        .destinations(session_destination)
                         .into_any_element()
                 }
                 ReadPart::Embed { from, label, words } => div()
@@ -748,10 +766,24 @@ fn parts(
                             .gap(S)
                             .child(kit::text(Type::Small, c.muted, "From"))
                             .child(
-                                kit::Link::new(ElementId::Name(format!("{id}-from").into()), label)
-                                    .small()
-                                    .wrap()
-                                    .on_click(cx.listener(move |root, _, _, cx| {
+                                {
+                                    let link_id = ElementId::Name(format!("{id}-from").into());
+                                    let object = match &from {
+                                        EmbedFrom::Session(object) | EmbedFrom::Note(object) => {
+                                            *object
+                                        }
+                                    };
+                                    kit::Link::object(
+                                        link_id,
+                                        label,
+                                        kit::markdown::link_index_of(cx)
+                                            .and_then(|index| index.destination_of(object)),
+                                    )
+                                }
+                                .small()
+                                .wrap()
+                                .on_click(cx.listener(
+                                    move |root, _, _, cx| {
                                         match &from {
                                             EmbedFrom::Session(session) => {
                                                 root.app.sessions.gv_open_session(*session);
@@ -761,7 +793,8 @@ fn parts(
                                             }
                                         }
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             ),
                     )
                     .child(
@@ -769,7 +802,8 @@ fn parts(
                             .full_width()
                             .jump_in(scroll)
                             .find(find)
-                            .on_note(link),
+                            .on_note(link)
+                            .destinations(session_destination),
                     )
                     .into_any_element(),
                 ReadPart::Gone(words) => kit::Message::new(kit::Tone::Warning, words)
