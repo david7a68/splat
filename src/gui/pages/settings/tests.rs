@@ -558,6 +558,8 @@ fn signed_in_remote_list_and_link() {
         root.app.campaigns.cancel_import();
         root.app.campaigns.link(None).unwrap();
     });
+    // The picker stays open after a blocked choice; a press outside it would only close it.
+    shell.press("escape");
     shell.click("Settings");
     shell.settle();
     let salt = shell.read(|root| {
