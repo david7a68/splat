@@ -1089,12 +1089,12 @@ views. Pressed links, rolls and roll tables go through the app's state context (
 `poll_background`). So a page calls the same state methods after a reader (`markdown_view::take_lookup_link`,
 `rolls::take_ask`, …) and needs no handler for them.
 
-**Markdown** (`kit::Markdown`) draws headings, paragraphs, emphasis, code, block quotes, rules, lists (each
+**Markdown** (`kit::Markdown`) draws headings, paragraphs, emphasis, code, block quotes, callouts, rules, lists (each
 mark in its own column, nested levels, #949), task boxes, tables, roll tables (`<!-- splat:rolls … -->`:
 **Roll** and a typed roll under the table, the rolled row marked), inventory and `Field`/`Value` tables,
 figures (local art in place; a press, or Enter with the keyboard on it, opens one full size over a
 rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
-image, `Close` or Escape closes it) and links. A note link (`[[Name]]`, resolved in the link index) goes to Lookup.
+image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A folded one (`[!kind]-`) shows only its title, after a caret, in Read. Write draws all its words, the marker as written and faint, as markup is. An Obsidian comment (`%% … %%`, in a line or over many blocks; one with no closing `%%` runs to the note's end), as `note_editor::comments` finds it, draws nothing in Read: no word of it, no block inside it and no part of a callout's title. Write keeps its lines and shows it as one muted mark, as an HTML comment. Each step that reads a note's words for reading (a callout's title, a session note's embeds and chunks, the plan's lines that Carry over reads) asks that one answer, found for the whole note before any split. A note link (`[[Name]]`, resolved in the link index) goes to Lookup. A relative Markdown link to a note (`[Gate](Gate.md)`, `[door](../Places/Gate%20House.md#Door)`) is a note link too: its path is read from the folder of the note it is in. A path that starts with `./` or `../` names only that place, and one that leaves the campaign's folder is a missing link; any other path that names no note there is read from the campaign's root, then as a name. A link to a block (`[[Note#^id]]`) opens the note at that block: a block id (` ^id` at the end of a paragraph or a list item, in its own plain words after its last link, code or mark) is a landing for a typed jump, as a heading is, and Read leaves the id out.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
 Reader words cannot be selected or copied yet (Known gaps). A reader link, number, tile or figure acts as a
@@ -3074,8 +3074,8 @@ failures are also in the rail and the bottom banner.
 Notes are Markdown in the campaign folder. Store exactly what was typed so Obsidian reads the same text.
 
 The session note's Write is one document (`NoteEditor`). Every block is drawn as the Reader draws it, in
-written spacing: each source line keeps its line, a blank line is a line of space, a comment is one muted
-mark. The parse decides which lines are blank, not their characters: a line in no paragraph, heading,
+written spacing: each source line keeps its line, a blank line is a line of space, a comment (`<!-- -->`, or
+Obsidian's `%% %%`) is one muted mark. The parse decides which lines are blank, not their characters: a line in no paragraph, heading,
 table, code block or HTML block is blank when it holds only spaces and tabs, or when it holds quote marks
 (`>`) too and a block quote holds it. Such a line in a quote is a blank run of its own, a line of space
 inside the quote's border, and opens as its `>`; a `>` that no quote holds (in a list item's words, say)
@@ -3353,10 +3353,19 @@ found, and any other change of the note's text ends it. A refusal shows in the s
 `Refusal` (`Nothing was carried over from <session> into <session>.`, its cause and its next step; an
 unreadable note is an error, every other cause a warning). A part whose words open a code block they do not close is not
 carried: the result and the hover name it (`Not carried: the open threads. A code block there is not closed.`)
-and the other parts carry; with no other part left, the act is that refusal, its cause the open code block. Read draws an embed of a session note's heading as that heading's words under a
-`Type::Small` muted `From` and, one `S` after it in every layout, a small link to the session. Its target is resolved as every campaign link is
-(`ContentIndex::resolve_link`), with its folder when it has one: a target that two notes share stays a link,
-and so does an embed inside a callout or a list item. A target that names nothing, also after a rename outside
+and the other parts carry; with no other part left, the act is that refusal, its cause the open code block. A plan
+line that starts inside a comment is no plan line (`plan_entries_in`): Read hides it, so Carry over does not carry
+it. Read draws a line that is only an embed of a note (`![[Note]]`) or of a note's heading (`![[Note#Heading]]`)
+as those words under a `Type::Small` muted `From` and, one `S` after it in every layout, a small link to the
+session or the note. Its target is resolved as every campaign link is
+(`ContentIndex::resolve_link`), with its folder when it has one. An embed inside a callout or a list item stays a
+link, and so do an embed of a block (`#^id`), of a file that is not a note, and of a Library entry (it has its own
+reader). The embedded words show their own
+embeds as links: one level, so no note shows itself again. Each embed that shows nothing is a compact warning that
+names why (`EmbedFault`): a name no note has, a heading the note lacks, a name two or more notes share (Splat
+picks none: the DM adds the folder), the note itself, and a file that cannot be read now. The words are read from
+the note's file when Read is prepared, not from the index; an outside change gives a new index when the window
+gets the focus back, and that prepares Read again. A session note's target that names nothing, also after a rename outside
 Obsidian, is a compact warning `BodyMessage` (`EmbedGone`), `The recap’s source is gone: <target> › <heading>. Link the session
 again in Write.`, and the line stays in the note. A session note at the target's whole path (as Obsidian reads
 `Archive/Same`) that has the heading keeps it a link: the index has not read that note yet, or the target names

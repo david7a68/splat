@@ -1546,9 +1546,8 @@ impl ContentIndex {
         {
             return Go::Timeline(id.into());
         }
-        let heading = heading
-            .filter(|h| !h.starts_with('^'))
-            .map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
+        // A block id (`^id`) is kept: the Reader lands on its block as on a heading.
+        let heading = heading.map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
         if name.is_empty() {
             return from
                 .and_then(|id| self.position(id))
@@ -4776,7 +4775,11 @@ mod tests {
             matches!(index.resolve_link("Docks", None), Go::Item(at, _) if index.items[at].entry.name == "Harbour")
         );
         assert!(
-            matches!(index.resolve_link("#Door", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "Door")
+            matches!(index.resolve_link("#Door", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "Door"),
+            "a link to a heading keeps it"
+        );
+        assert!(
+            matches!(index.resolve_link("#^door-1", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "^door-1")
         );
         assert!(
             matches!(index.resolve_link("Place#Door", Some(rule.id)), Go::Many(found) if found.len() == 2)

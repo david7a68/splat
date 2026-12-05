@@ -714,7 +714,7 @@ fn parts(
     (scroll, find): (&gpui::ScrollHandle, &kit::FindHandle),
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    use crate::sessions::page::gpui_facade::ReadPart;
+    use crate::sessions::page::gpui_facade::{EmbedFrom, ReadPart};
     let c = colors();
     parts
         .into_iter()
@@ -748,7 +748,14 @@ fn parts(
                                     .small()
                                     .wrap()
                                     .on_click(cx.listener(move |root, _, _, cx| {
-                                        root.app.sessions.gv_open_session(from);
+                                        match &from {
+                                            EmbedFrom::Session(session) => {
+                                                root.app.sessions.gv_open_session(*session);
+                                            }
+                                            EmbedFrom::Note(note) => {
+                                                root.app.sessions.gv_open_entry(*note);
+                                            }
+                                        }
                                         cx.notify();
                                     })),
                             ),
