@@ -210,7 +210,7 @@ fn refused(path: &str, refusal: crate::note_draft::Refusal) -> String {
         Refusal::Unreadable(error) => {
             crate::world::file_fault::FileFault::read(path, &error).message()
         }
-        Refusal::Io(error) => crate::world::file_fault::write_error(path)(error),
+        Refusal::Io(failed) => failed.fault(path).message(),
         Refusal::NotRestored(words) => words,
     }
 }
