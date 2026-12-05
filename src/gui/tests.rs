@@ -1631,6 +1631,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     let was = active(&mut shell);
     shell.click("Active campaign: The Emberfall Marches");
     assert!(says(&mut shell), "the reason heads the list");
+    shell.capture("gpui-switcher-locked__01-reason__1200x800");
     shell.click("No campaign");
     assert_eq!(active(&mut shell), was, "a blocked choice changes nothing");
     assert!(says(&mut shell), "and the list stays open");
