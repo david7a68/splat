@@ -130,6 +130,17 @@ impl Run {
         })
     }
 
+    /// Tests only: offer this damage on the selected row, as a short attack would.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn offer_for_test(&mut self, damage: i64) {
+        self.amount.clear();
+        self.hit_offer = Some(HitOffer {
+            row: self.selected,
+            damage,
+            step: self.dm_steps,
+        });
+    }
+
     /// Put the offered damage in Amount, for Enter or Damage to apply.
     pub fn take_hit_offer(&mut self) {
         if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {

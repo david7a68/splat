@@ -317,6 +317,28 @@ fn encounter_run_small() {
         }
     });
     shell.capture("encounter-run__02-live-with-no-history__960x640");
+    // The dock's second line at the smallest window: Amount's refusal, then an attack's offer.
+    shell.click("Ember Cultist");
+    shell.type_text("5-");
+    shell.press("enter");
+    shell.capture("encounter-run__05b-amount-refused__960x640");
+    shell.press("backspace backspace");
+    shell.update(|root, _, _| {
+        root.app.encounters.run_mut().unwrap().offer_for_test(10);
+    });
+    shell.settle();
+    assert!(
+        shell
+            .bounds("If it hits: put 10 damage in Amount")
+            .is_some()
+    );
+    shell.capture("encounter-run__05c-hit-offer__960x640");
+    shell.press("i");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
+        "10",
+        "I puts the offer in Amount"
+    );
 }
 
 /// Setup: rows with their initiative, Roll NPCs, Begin combat waits for initiative, and typed
