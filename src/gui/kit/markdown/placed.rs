@@ -75,6 +75,9 @@ thread_local! {
     /// The boxes each placed document painted to show a selection, in paint order (a test
     /// reads and clears it).
     pub(crate) static TINTED: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+    /// The boxes each placed document painted to mark the find's matches, in paint order, and
+    /// whether each is the current match's (a test takes them).
+    pub(crate) static FOUND: RefCell<Vec<(Bounds<Pixels>, bool)>> = const { RefCell::new(Vec::new()) };
     /// What the last placed document on this thread placed (a test reads it).
     pub(crate) static LAST_PLACED: RefCell<Option<PlacedReport>> = const { RefCell::new(None) };
     /// While set, each placed document also lays out every drawn row afresh, for a test of the
@@ -623,6 +626,14 @@ pub(super) struct Jump {
     pub landing: super::Landing,
 }
 
+/// The find's matches in the document (`Markdown::find`): its marks, the source they are of, and
+/// the find, told when its current match came into view.
+pub(super) struct Found {
+    pub marks: crate::gui::kit::find::Marks,
+    pub source: gpui::SharedString,
+    pub find: crate::gui::kit::find::FindHandle,
+}
+
 /// Keeps the document's true width for the next frame (`PlacedRows::width`).
 pub(super) type OnWidth = Rc<dyn Fn(Pixels, &mut Window, &mut App)>;
 
@@ -642,6 +653,8 @@ pub(super) struct PlacedRows {
     pub presses: Option<Rc<Presses>>,
     /// The source bytes to show selected, and the source (`Markdown::selections`).
     pub selection: Option<(Vec<Range<usize>>, gpui::SharedString)>,
+    /// The find's matches to mark, and its current one to bring into view.
+    pub found: Option<Found>,
     pub jump: Option<Jump>,
     /// The drawn rows that hold a Tab stop, and the row whose stop had the keyboard in the last
     /// frame.
@@ -907,6 +920,17 @@ impl Element for PlacedRows {
         }
         #[cfg(test)]
         self.report(bounds, &visible, &layout, &placed, width, window, cx);
+        // The find's current match comes into view once the heights are complete.
+        if complete
+            && let Some(found) = &self.found
+            && found.marks.reveal
+            && let Some(at) = found
+                .marks
+                .current
+                .and_then(|current| found.marks.found.get(current))
+        {
+            self.reveal(at.start, bounds, &layout, found, window);
+        }
         if let Some(presses) = &self.presses {
             presses.place(Placement {
                 layout,
@@ -928,6 +952,26 @@ impl Element for PlacedRows {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // The find's matches behind the words, from the hits this frame's prepaint recorded:
+        // only those of the rows built.
+        if let (Some(presses), Some(found)) = (&self.presses, &self.found)
+            && let Some(built) = presses.span()
+        {
+            let c = crate::gui::theme::colors();
+            let space = space_width(window);
+            let ranges = &found.marks.found;
+            let from = ranges.partition_point(|range| range.end <= built.start);
+            let to = ranges.partition_point(|range| range.start < built.end);
+            for (at, range) in ranges[from..to.max(from)].iter().enumerate() {
+                let current = found.marks.current == Some(from + at);
+                let color = if current { c.found_current } else { c.found };
+                for bounds in presses.tint(&found.source, range, &space) {
+                    #[cfg(test)]
+                    FOUND.with(|marks| marks.borrow_mut().push((bounds, current)));
+                    window.paint_quad(gpui::fill(bounds, color));
+                }
+            }
+        }
         // The selection behind the words, from the hits this frame's prepaint recorded.
         if let (Some(presses), Some((ranges, source))) = (&self.presses, &self.selection) {
             let color = crate::gui::theme::colors().selection;
@@ -944,6 +988,58 @@ impl Element for PlacedRows {
         for element in elements {
             element.paint(window, cx);
         }
+    }
+}
+
+impl PlacedRows {
+    /// Bring the find's current match (at source byte `at`) into the column's view, with a line
+    /// of room above and below, a third of the way down; the find is told once it is in view (or
+    /// the column cannot scroll nearer). Its line's top comes from the words drawn, else from
+    /// its row's place in the heights.
+    fn reveal(
+        &self,
+        at: usize,
+        bounds: Bounds<Pixels>,
+        layout: &Layout,
+        found: &Found,
+        window: &mut Window,
+    ) {
+        let Some(column) = &self.draw.column else {
+            found.find.revealed();
+            return;
+        };
+        if self.first >= self.end {
+            return;
+        }
+        let row = self
+            .rows
+            .partition_point(|row| row.source.as_ref().is_some_and(|source| source.start <= at))
+            .saturating_sub(1)
+            .clamp(self.first, self.end - 1);
+        let slot = match &layout.hole {
+            Some((covered, _)) if covered.contains(&row) => Slot::Hole,
+            _ => Slot::Row(row),
+        };
+        let top = self
+            .presses
+            .as_ref()
+            .and_then(|presses| presses.point_at_source(super::source::SourceByte(at)))
+            .map_or_else(|| bounds.top() + layout.top(slot), |point| point.y);
+        let line = crate::gui::theme::Type::Prose.line();
+        let view = column.bounds();
+        if top >= view.top() + line && top + line * 2.0 <= view.bottom() {
+            found.find.revealed();
+            return;
+        }
+        let offset = column.offset();
+        let to = (offset.y - (top - view.top() - view.size.height / 3.0))
+            .clamp(-column.max_offset().y, px(0.0));
+        if (to - offset.y).abs() <= px(0.5) {
+            found.find.revealed();
+            return;
+        }
+        column.set_offset(point(offset.x, to));
+        window.on_next_frame(|window, _| window.refresh());
     }
 }
 

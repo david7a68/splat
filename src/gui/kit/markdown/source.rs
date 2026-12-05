@@ -540,6 +540,14 @@ impl Presses {
             .or_else(|| hits().filter(|hit| hit.range.end == at).find_map(point))
     }
 
+    /// The source bytes the frame's hits cover, from the first to the last: the rows built.
+    pub fn span(&self) -> Option<Range<usize>> {
+        let hits = self.hits.borrow();
+        let start = hits.iter().map(|hit| hit.range.start.0).min()?;
+        let end = hits.iter().map(|hit| hit.range.end.0).max()?;
+        Some(start..end)
+    }
+
     pub fn reset_control(&self) {
         self.control.set(false);
     }

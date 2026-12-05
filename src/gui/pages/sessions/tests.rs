@@ -5407,3 +5407,116 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
     shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
     shell_at(shell, "05-table-open", words.find("| Wolf"));
 }
+
+/// The words painted in the last frame, inside their clip (`Shell::texts`).
+fn painted(shell: &mut Shell, words: &str) -> bool {
+    shell
+        .texts()
+        .iter()
+        .any(|(text, at)| text == words && at.size.height > px(0.0))
+}
+
+/// Ctrl+F in the session note, in Write and in Read: the bar marks every match ignoring case,
+/// counts them, Enter and Shift+Enter go through them and bring each into view, and Escape
+/// closes it and gives the keyboard back to the note. The bar keeps its words for the next open.
+#[test]
+fn find_in_the_note() {
+    let mut shell = Shell::with_size("session-find", Seed::Campaign, size(px(960.0), px(1080.0)));
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &long_note(&words).replace("Lantern line 7 ", "LANTERN line 7 "),
+    );
+    shell.press("ctrl-s");
+    if shell.bounds("Note text").is_none() {
+        shell.click("Note");
+    }
+    shell.click("Note text");
+    let note = note_handle(&mut shell);
+    assert!(shell.bounds("Find").is_none(), "the bar is closed");
+    shell.press("ctrl-f");
+    assert!(
+        shell.bounds("Find").is_some(),
+        "Ctrl+F in the note opens its bar"
+    );
+    shell.type_text("lantern");
+    assert!(
+        painted(&mut shell, "1 of 40"),
+        "the count: {:?}",
+        shell.texts()
+    );
+    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    assert!(
+        marks.iter().filter(|(_, current)| *current).count() >= 1
+            && marks.iter().filter(|(_, current)| !*current).count() >= 1,
+        "the matches in view are marked, the current one apart: {marks:?}"
+    );
+    shell.press("enter");
+    assert!(
+        painted(&mut shell, "2 of 40"),
+        "Enter goes to the next match"
+    );
+    assert!(
+        !painted(&mut shell, "Lantern line 40 of the night watch."),
+        "the last line starts below the view"
+    );
+    shell.press("shift-enter");
+    shell.press("shift-enter");
+    assert!(
+        painted(&mut shell, "40 of 40"),
+        "Shift+Enter goes back and wraps"
+    );
+    assert!(
+        painted(&mut shell, "Lantern line 40 of the night watch."),
+        "the current match comes into view"
+    );
+    capture(&mut shell, "session-find__01-write__960x1080");
+    crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    shell.press("escape");
+    assert!(shell.bounds("Find").is_none(), "Escape closes the bar");
+    assert!(
+        shell.update(move |_, window, cx| note.focused(window, cx)),
+        "the keyboard is back in the note"
+    );
+    assert!(
+        crate::gui::kit::markdown::FOUND
+            .with(|marks| marks.take())
+            .is_empty(),
+        "no mark stays after the bar closes"
+    );
+    // Read: a press in the text, then Ctrl+F with the keyboard on the page. The bar opens with
+    // its words.
+    shell.click("Read");
+    let line = shell
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text == "Gulls circle the mast.")
+        .map(|(_, at)| at.center())
+        .expect("the Read view's words");
+    shell.click_at(line);
+    shell.press("ctrl-f");
+    assert!(
+        shell.bounds("Find").is_some(),
+        "Ctrl+F in Read opens the bar"
+    );
+    assert!(
+        painted(&mut shell, "1 of 40"),
+        "the bar keeps its words: {:?}",
+        shell.texts()
+    );
+    shell.press("shift-enter");
+    assert!(
+        painted(&mut shell, "Lantern line 40 of the night watch."),
+        "the current match comes into Read's view"
+    );
+    capture(&mut shell, "session-find__02-read__960x1080");
+    shell.type_text("nothing like it");
+    assert!(painted(&mut shell, "No matches"), "{:?}", shell.texts());
+    shell.press("escape");
+    assert!(
+        shell.bounds("Find").is_none(),
+        "Escape closes the bar in Read"
+    );
+}

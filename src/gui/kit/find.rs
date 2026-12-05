@@ -1,0 +1,730 @@
+//! Find (Ctrl+F): one action, which goes where the keyboard is.
+//!
+//! - In a note or a reader, a find bar opens for that text (`FindBar` over a `FindHandle`). The
+//!   DM's words mark every match, ignoring case; Enter and Shift+Enter go to the next and the
+//!   previous match and bring it into view; Escape closes the bar and gives the keyboard back.
+//! - Elsewhere, the keyboard goes to the search field of the part of the window it is in (the page,
+//!   or the side panel), with its words selected; on a page with none, the page's find bar opens.
+//!
+//! The key is bound once (`init`, as gpui-base's own `Search`, which a text area that does not
+//! search itself passes on), so a new page gets it from its parts: a kit search field
+//! (`TextField::search`) and a host that draws a `FindBar` take it with no code of the page's.
+//!
+//! **Who owns what.** The host owns its `FindHandle`: whether its bar is open, the DM's words, the
+//! current match and whether it still has to come into view. A drawn document owns its matches:
+//! `Markdown::find` makes them from its own words (`matches`), keeps them with its words' generation,
+//! and makes them again when its words or the DM's words change, or drops them when the bar closes
+//! (`markdown::KeptFound`). Each frame the documents report their matches to the handle in draw
+//! order (`FindHandle::report`), so the count spans every document of the text; no copy of the
+//! words is kept here. Finding costs O(length of the text) once per change; a frame where nothing
+//! changed costs O(documents), and only the rows in view draw their marks.
+use super::{IconButton, TextField, target};
+use crate::gui::icons;
+use crate::gui::theme::{S, Type, XS, colors};
+use gpui::{
+    Action, AnyWindowHandle, App, Bounds, ElementId, Entity, FocusHandle, Focusable as _,
+    IntoElement, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, div,
+    prelude::*,
+};
+use gpui_component::input::InputState;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+/// The one find action. gpui-base binds Ctrl+F to it in a text field (`Input` context) and passes
+/// it on from a field that does not search itself, so it is one action wherever the keyboard is.
+pub use gpui_component::input::Search as Find;
+
+gpui::actions!(find_bar, [NextMatch, PreviousMatch, CloseFind]);
+
+/// The key context of an open find bar: its keys, and the window's Escape leaves it alone.
+pub const BAR: &str = "FindBar";
+
+/// The find keys: Ctrl+F anywhere; Enter, Shift+Enter and Escape in an open bar.
+pub fn bindings() -> [gpui::KeyBinding; 4] {
+    [
+        gpui::KeyBinding::new("ctrl-f", Find, None),
+        gpui::KeyBinding::new("enter", NextMatch, Some(BAR)),
+        gpui::KeyBinding::new("shift-enter", PreviousMatch, Some(BAR)),
+        gpui::KeyBinding::new("escape", CloseFind, Some(BAR)),
+    ]
+}
+
+/// Whether an open find bar has the keyboard (the window's Escape leaves it to the bar).
+pub fn bar_has_keyboard(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(BAR))
+}
+
+/// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case (each
+/// character compared in lower case). Empty for an empty query. It costs O(length of `within`
+/// × length of `query`): the DM's words are short, so it is linear in the text.
+pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
+    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let mut found = Vec::new();
+    let (Some(hay), false) = (text.get(within.clone()), needle.is_empty()) else {
+        return found;
+    };
+    let mut from = 0;
+    for (start, _) in hay.char_indices() {
+        if start < from {
+            continue;
+        }
+        if let Some(end) = match_at(hay, start, &needle) {
+            found.push(within.start + start..within.start + end);
+            from = end;
+        }
+    }
+    found
+}
+
+/// The end of a match of `needle` (lower case) at byte `start` of `hay`: each character of the
+/// text in lower case, whole (a character whose lower case is longer than the rest of the needle
+/// does not match).
+fn match_at(hay: &str, start: usize, needle: &[char]) -> Option<usize> {
+    let mut wanted = needle.iter();
+    for (at, letter) in hay[start..].char_indices() {
+        for lower in letter.to_lowercase() {
+            if wanted.next() != Some(&lower) {
+                return None;
+            }
+        }
+        if wanted.len() == 0 {
+            return Some(start + at + letter.len_utf8());
+        }
+    }
+    None
+}
+
+/// One document's matches in the frame it was drawn in.
+#[derive(Clone)]
+struct Reported {
+    id: ElementId,
+    found: Rc<Vec<Range<usize>>>,
+}
+
+/// Where the DM is in the matches, while the bar is open.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Open {
+    words: String,
+    /// The current match, counted over every document of the text in draw order.
+    current: Option<usize>,
+    /// The current match still has to come into view (the DM moved to it, or typed).
+    reveal: bool,
+    /// The bar's field takes the keyboard, its words selected, in the next frame.
+    take_keyboard: bool,
+}
+
+/// A find bar's life: closed (with the words it had, for the next open), or open.
+#[derive(Clone, Debug, PartialEq)]
+enum Bar {
+    Closed { words: String },
+    Open(Open),
+}
+
+impl Default for Bar {
+    fn default() -> Self {
+        Bar::Closed {
+            words: String::new(),
+        }
+    }
+}
+
+/// What happens to a find bar.
+enum Move {
+    /// Ctrl+F: open, or, open, take the keyboard again with the words selected.
+    Open,
+    Close,
+    Words(String),
+    /// Enter (`true`) or Shift+Enter, over `total` matches.
+    Step {
+        forward: bool,
+        total: usize,
+    },
+    /// The documents reported `total` matches in a frame.
+    Counted {
+        total: usize,
+    },
+    /// The current match came into view.
+    Revealed,
+    /// The field took the keyboard.
+    Took,
+}
+
+impl Bar {
+    /// The one function that moves a find bar.
+    fn step(self, step: Move) -> Bar {
+        match (self, step) {
+            (Bar::Closed { words }, Move::Open) => Bar::Open(Open {
+                words,
+                current: Some(0),
+                reveal: true,
+                take_keyboard: true,
+            }),
+            (Bar::Open(open), Move::Open) => Bar::Open(Open {
+                take_keyboard: true,
+                ..open
+            }),
+            (Bar::Open(open), Move::Close) => Bar::Closed { words: open.words },
+            (Bar::Open(open), Move::Words(words)) => Bar::Open(Open {
+                words,
+                current: Some(0),
+                reveal: true,
+                ..open
+            }),
+            (Bar::Open(open), Move::Step { forward, total }) if total > 0 => {
+                let at = match (open.current, forward) {
+                    (Some(at), true) => (at + 1) % total,
+                    (Some(at), false) => (at + total - 1) % total,
+                    (None, true) => 0,
+                    (None, false) => total - 1,
+                };
+                Bar::Open(Open {
+                    current: Some(at),
+                    reveal: true,
+                    ..open
+                })
+            }
+            (Bar::Open(open), Move::Counted { total }) => {
+                let current = match open.current {
+                    _ if total == 0 => None,
+                    Some(at) => Some(at.min(total - 1)),
+                    None => None,
+                };
+                Bar::Open(Open { current, ..open })
+            }
+            (Bar::Open(open), Move::Revealed) => Bar::Open(Open {
+                reveal: false,
+                ..open
+            }),
+            (Bar::Open(open), Move::Took) => Bar::Open(Open {
+                take_keyboard: false,
+                ..open
+            }),
+            (bar, _) => bar,
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    bar: Bar,
+    /// Where the keyboard was when the bar opened: it goes back there when the bar closes.
+    back: Option<FocusHandle>,
+    /// The documents' matches in the last frame that drew them, in draw order.
+    shown: Vec<Reported>,
+    /// The documents drawn so far in this frame.
+    drawing: Vec<Reported>,
+    /// This frame's end is scheduled (`schedule`).
+    scheduled: bool,
+    /// The DM's last left press in the window was in the text (`register`).
+    pressed: bool,
+}
+
+/// A host's find in its text: the one handle its find bar and its documents share. Keep one per
+/// place that shows a text (a page's note, a reader pane), not per note: the bar keeps its words
+/// when the place shows another note, and every match is found again in it.
+#[derive(Clone, Default)]
+pub struct FindHandle(Rc<RefCell<State>>);
+
+impl PartialEq for FindHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What a document draws of the find: its matches, which of them is current, and whether that
+/// one still has to come into view.
+#[derive(Clone)]
+pub(super) struct Marks {
+    pub found: Rc<Vec<Range<usize>>>,
+    pub current: Option<usize>,
+    pub reveal: bool,
+}
+
+impl FindHandle {
+    fn step(&self, step: Move) {
+        let mut state = self.0.borrow_mut();
+        let bar = std::mem::take(&mut state.bar);
+        state.bar = bar.step(step);
+    }
+
+    fn open_state(&self) -> Option<Open> {
+        match &self.0.borrow().bar {
+            Bar::Open(open) => Some(open.clone()),
+            Bar::Closed { .. } => None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open_state().is_some()
+    }
+
+    /// The DM's words while the bar is open and holds some: what a document marks.
+    pub(super) fn words(&self) -> Option<String> {
+        self.open_state()
+            .map(|open| open.words)
+            .filter(|words| !words.is_empty())
+    }
+
+    /// Ctrl+F in the host: the bar opens, or, open, its field takes the keyboard again with its
+    /// words selected. The keyboard goes back where it was when the bar closes.
+    pub fn open(&self, window: &mut Window, cx: &mut App) {
+        if !self.is_open() {
+            self.0.borrow_mut().back = window.focused(cx);
+        }
+        self.step(Move::Open);
+        window.refresh();
+    }
+
+    /// Escape or Close: the bar closes, the marks go, and the keyboard goes back where it was.
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        if !self.is_open() {
+            return;
+        }
+        self.step(Move::Close);
+        let back = {
+            let mut state = self.0.borrow_mut();
+            state.shown.clear();
+            state.back.take()
+        };
+        if let Some(back) = back {
+            window.focus(&back, cx);
+        }
+        window.refresh();
+    }
+
+    /// The host's handler of the find action (`.on_action(handle.on_find())`): the keyboard is in
+    /// the host's text, so its bar opens.
+    pub fn on_find(&self) -> impl Fn(&Find, &mut Window, &mut App) + 'static {
+        let handle = self.clone();
+        move |_, window, cx| handle.open(window, cx)
+    }
+
+    fn set_words(&self, words: &str, window: &mut Window) {
+        if self.open_state().is_some_and(|open| open.words != words) {
+            self.step(Move::Words(words.to_owned()));
+            window.refresh();
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.0
+            .borrow()
+            .shown
+            .iter()
+            .map(|reported| reported.found.len())
+            .sum()
+    }
+
+    /// Enter (`forward`) or Shift+Enter: the next or previous match, which comes into view.
+    pub fn go(&self, forward: bool, window: &mut Window) {
+        let total = self.total();
+        self.step(Move::Step { forward, total });
+        window.refresh();
+    }
+
+    /// `3 of 12`, `No matches`, or nothing before the DM types.
+    fn count(&self) -> Option<SharedString> {
+        let open = self.open_state()?;
+        if open.words.is_empty() {
+            return None;
+        }
+        let total = self.total();
+        Some(match (total, open.current) {
+            (0, _) => "No matches".into(),
+            (total, Some(at)) => format!("{} of {total}", at + 1).into(),
+            (1, None) => "1 match".into(),
+            (total, None) => format!("{total} matches").into(),
+        })
+    }
+
+    /// Document `id` drew `found` in this frame: its marks, from where the DM is in the matches
+    /// the last frame counted. The frame's end counts this frame's (`schedule`).
+    pub(super) fn report(
+        &self,
+        id: &ElementId,
+        found: Rc<Vec<Range<usize>>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Marks {
+        let open = self.open_state().unwrap_or_default();
+        let (current, reveal) = {
+            let mut state = self.0.borrow_mut();
+            let mut before = 0;
+            for reported in &state.shown {
+                if reported.id == *id {
+                    break;
+                }
+                before += reported.found.len();
+            }
+            let current = open
+                .current
+                .and_then(|at| at.checked_sub(before))
+                .filter(|at| *at < found.len());
+            state.drawing.push(Reported {
+                id: id.clone(),
+                found: found.clone(),
+            });
+            (current, open.reveal && current.is_some())
+        };
+        self.schedule(window, cx);
+        Marks {
+            found,
+            current,
+            reveal,
+        }
+    }
+
+    /// The current match came into view.
+    pub(super) fn revealed(&self) {
+        self.step(Move::Revealed);
+    }
+
+    /// The frame's end runs once, deferred until the window's draw is over: this frame's
+    /// documents become the ones counted, and a changed count draws again.
+    fn schedule(&self, window: &mut Window, cx: &mut App) {
+        if std::mem::replace(&mut self.0.borrow_mut().scheduled, true) {
+            return;
+        }
+        let handle = self.clone();
+        window.defer(cx, move |window, _| {
+            let changed = {
+                let mut state = handle.0.borrow_mut();
+                state.scheduled = false;
+                let drawing = std::mem::take(&mut state.drawing);
+                let same = drawing.len() == state.shown.len()
+                    && drawing
+                        .iter()
+                        .zip(&state.shown)
+                        .all(|(now, was)| now.id == was.id && Rc::ptr_eq(&now.found, &was.found));
+                state.shown = drawing;
+                !same
+            };
+            let total = handle.total();
+            handle.step(Move::Counted { total });
+            if changed {
+                window.refresh();
+            }
+        });
+    }
+
+    /// The text's place: put it in the element that holds the text and its bar (made `relative`).
+    /// Ctrl+F there with the keyboard on no control opens the bar after a press in the text, or
+    /// when the window's part has no search field (`fallback`).
+    pub fn region(&self) -> impl IntoElement {
+        register(Target::Text(self.clone()))
+    }
+
+    /// The bar's field took the keyboard.
+    fn took(&self) {
+        self.step(Move::Took);
+    }
+
+    fn take_keyboard(&self) -> bool {
+        self.open_state().is_some_and(|open| open.take_keyboard)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn current(&self) -> Option<usize> {
+        self.open_state().and_then(|open| open.current)
+    }
+}
+
+/// The find bar of a note or a reader: the DM's words, the count (`3 of 12`), Previous, Next and
+/// Close, one control high, over the text it finds in. Closed, it draws nothing. The host puts
+/// the handle's `region` around the text and the bar, and `on_find` on that element.
+#[derive(IntoElement)]
+pub struct FindBar {
+    id: ElementId,
+    handle: FindHandle,
+    placeholder: SharedString,
+}
+
+impl FindBar {
+    pub fn new(id: impl Into<ElementId>, handle: &FindHandle) -> Self {
+        Self {
+            id: id.into(),
+            handle: handle.clone(),
+            placeholder: "Find".into(),
+        }
+    }
+
+    /// The field's faint words (`Find in note`).
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+}
+
+impl RenderOnce for FindBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = self.handle.clone();
+        let Some(open) = handle.open_state() else {
+            return div().into_any_element();
+        };
+        // A frame where no document drew still counts (none).
+        handle.schedule(window, cx);
+        let child =
+            |name: &str| ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), name.into());
+        let take = open.take_keyboard;
+        if take {
+            handle.took();
+        }
+        let words = handle.clone();
+        let field = TextField::new(child("field"), open.words.clone())
+            .placeholder(self.placeholder.clone())
+            .name("Find")
+            .focus_selected(take)
+            .on_change(move |now, window, _| words.set_words(now, window));
+        let count = handle.count().map(|count| {
+            let element = super::text(Type::Small, colors().muted, count).whitespace_nowrap();
+            target(element, "Find count")
+        });
+        let (previous, next, close) = (handle.clone(), handle.clone(), handle.clone());
+        let (on_next, on_previous, on_close) = (handle.clone(), handle.clone(), handle.clone());
+        div()
+            .key_context(BAR)
+            .on_action(move |_: &NextMatch, window, _| on_next.go(true, window))
+            .on_action(move |_: &PreviousMatch, window, _| on_previous.go(false, window))
+            .on_action(move |_: &CloseFind, window, cx| on_close.close(window, cx))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(XS)
+            .w_full()
+            .pb(S)
+            .child(div().flex_1().min_w_0().child(field))
+            .children(count)
+            .child(
+                IconButton::new(child("previous"), icons::UP, "Previous match")
+                    .hint("Previous match (Shift+Enter)")
+                    .on_click(move |_, window, _| previous.go(false, window)),
+            )
+            .child(
+                IconButton::new(child("next"), icons::DOWN, "Next match")
+                    .hint("Next match (Enter)")
+                    .on_click(move |_, window, _| next.go(true, window)),
+            )
+            .child(
+                IconButton::new(child("close"), icons::CLOSE, "Close find")
+                    .hint("Close find (Escape)")
+                    .on_click(move |_, window, cx| close.close(window, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+/// What Ctrl+F goes to when no note or reader on the keyboard's path took it.
+#[derive(Clone)]
+pub(super) enum Target {
+    /// A search field: it takes the keyboard with its words selected.
+    Search(Entity<InputState>),
+    /// A text with a find bar (`FindHandle::region`): its bar opens.
+    Text(FindHandle),
+}
+
+/// The targets one window drew in its last frame, each with its bounds, and the page's place.
+#[derive(Default)]
+struct Drawn {
+    targets: Vec<(Target, Bounds<Pixels>)>,
+    page: Option<Bounds<Pixels>>,
+}
+
+/// Each window's targets (`Drawn`), by window: a window's own, never another's.
+#[derive(Default)]
+struct Targets(HashMap<AnyWindowHandle, Drawn>);
+
+impl gpui::Global for Targets {}
+
+fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) -> R {
+    let handle = window.window_handle();
+    act(cx.default_global::<Targets>().0.entry(handle).or_default())
+}
+
+/// The window starts a frame: the targets it drew before go (its root calls this as it renders).
+pub fn begin_frame(window: &Window, cx: &mut App) {
+    drawn(window, cx, |drawn| {
+        drawn.targets.clear();
+        drawn.page = None;
+    });
+}
+
+/// Tell the window where `target` was painted, at each paint, over its parent's bounds (the
+/// parent is `relative`).
+pub(super) fn register(target: Target) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            if let Target::Text(handle) = &target {
+                // A left press in the text makes it the one the page's Ctrl+F finds in, while
+                // the keyboard stays with the page (`fallback`); a press elsewhere ends that.
+                let handle = handle.clone();
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, _| {
+                    if phase.capture() && event.button == gpui::MouseButton::Left {
+                        handle.0.borrow_mut().pressed = bounds.contains(&event.position);
+                    }
+                });
+            }
+            let target = target.clone();
+            drawn(window, cx, |drawn| drawn.targets.push((target, bounds)));
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The page's place (the shell's page area): a target outside it is in the side panel.
+pub fn page_region() -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        |bounds, _, window, cx| drawn(window, cx, |drawn| drawn.page = Some(bounds)),
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The window's Ctrl+F when nothing on the keyboard's path took it, in the part of the window the
+/// keyboard is in (the side panel when `side` has it, else the page, `page`):
+///
+/// 1. In a search field: its words are selected.
+/// 2. With the keyboard at rest (on `page` or `side`, no control holding it) after the DM's last
+///    press was in a text with a find: that text's bar opens.
+/// 3. The first search field drawn takes the keyboard with its words selected.
+/// 4. The first text with a find opens its bar.
+///
+/// True when one did.
+pub fn fallback(
+    page: &FocusHandle,
+    side: Option<&FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let in_side = side.is_some_and(|side| side.contains_focused(window, cx));
+    let at_rest = page.is_focused(window) || side.is_some_and(|side| side.is_focused(window));
+    let (targets, region) = drawn(window, cx, |drawn| (drawn.targets.clone(), drawn.page));
+    let here =
+        |at: &Bounds<Pixels>| region.is_none_or(|page| page.contains(&at.center()) != in_side);
+    let typing = targets.iter().find_map(|(target, _)| match target {
+        Target::Search(input) if focused(input, window, cx) => Some(input.clone()),
+        _ => None,
+    });
+    let pressed = at_rest
+        .then(|| {
+            targets.iter().find_map(|(target, at)| match target {
+                Target::Text(handle) if here(at) && handle.0.borrow().pressed => {
+                    Some(handle.clone())
+                }
+                _ => None,
+            })
+        })
+        .flatten();
+    let search = || {
+        targets.iter().find_map(|(target, at)| match target {
+            Target::Search(input) if here(at) => Some(input.clone()),
+            _ => None,
+        })
+    };
+    let text = || {
+        targets.iter().find_map(|(target, at)| match target {
+            Target::Text(handle) if here(at) => Some(handle.clone()),
+            _ => None,
+        })
+    };
+    match (typing, pressed) {
+        (Some(input), _) => select_search(&input, window, cx),
+        (None, Some(handle)) => handle.open(window, cx),
+        (None, None) => match (search(), text()) {
+            (Some(input), _) => select_search(&input, window, cx),
+            (None, Some(handle)) => handle.open(window, cx),
+            (None, None) => return false,
+        },
+    }
+    true
+}
+
+/// The search field takes the keyboard, its words selected.
+fn select_search(input: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    input.update(cx, |input, cx| input.focus(window, cx));
+    window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+}
+
+/// Whether a search field's `input` has the keyboard.
+fn focused(input: &Entity<InputState>, window: &Window, cx: &App) -> bool {
+    input.read(cx).focus_handle(cx).is_focused(window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &str, found: &[Range<usize>]) -> Vec<String> {
+        found
+            .iter()
+            .map(|range| text[range.clone()].to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn matches_ignore_case_and_do_not_overlap() {
+        let text = "The Ash road. ash, ASH; aaa";
+        let found = matches(text, 0..text.len(), "ash");
+        assert_eq!(words(text, &found), ["Ash", "ash", "ASH"]);
+        assert_eq!(matches(text, 0..text.len(), "aa"), [24..26]);
+        assert!(matches(text, 0..text.len(), "").is_empty());
+        // Only inside the given part of the text.
+        assert_eq!(words(text, &matches(text, 4..12, "ash")), ["Ash"]);
+    }
+
+    #[test]
+    fn matches_keep_character_boundaries() {
+        let text = "Café CAFÉ café";
+        let found = matches(text, 0..text.len(), "CAFÉ");
+        assert_eq!(words(text, &found), ["Café", "CAFÉ", "café"]);
+        // A character whose lower case is two (İ: i and a dot) matches only whole.
+        assert!(matches("İ", 0..2, "i").is_empty());
+    }
+
+    #[test]
+    fn the_bar_moves_through_the_matches_and_wraps() {
+        let bar = Bar::default().step(Move::Open);
+        let bar = bar.step(Move::Words("ash".into()));
+        assert!(matches!(&bar, Bar::Open(open) if open.current == Some(0) && open.reveal));
+        let bar = bar.step(Move::Revealed).step(Move::Step {
+            forward: false,
+            total: 3,
+        });
+        assert!(matches!(&bar, Bar::Open(open) if open.current == Some(2) && open.reveal));
+        let bar = bar.step(Move::Step {
+            forward: true,
+            total: 3,
+        });
+        assert!(matches!(&bar, Bar::Open(open) if open.current == Some(0)));
+        // Fewer matches after an edit: the current one stays in the list; none leaves none.
+        let bar = bar
+            .step(Move::Step {
+                forward: false,
+                total: 3,
+            })
+            .step(Move::Counted { total: 2 });
+        assert!(matches!(&bar, Bar::Open(open) if open.current == Some(1)));
+        let bar = bar.step(Move::Counted { total: 0 });
+        assert!(matches!(&bar, Bar::Open(open) if open.current.is_none()));
+        // Closed, it keeps the words for the next open.
+        let bar = bar.step(Move::Close);
+        assert_eq!(
+            bar,
+            Bar::Closed {
+                words: "ash".into()
+            }
+        );
+        assert!(matches!(bar.step(Move::Open), Bar::Open(open) if open.words == "ash"));
+    }
+}
