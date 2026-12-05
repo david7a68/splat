@@ -88,6 +88,7 @@ use splat_sessions_ui::processing;
 #[cfg(test)]
 use splat_sessions_ui::recording;
 use splat_sessions_ui::sessions;
+mod places;
 mod screen;
 mod settings;
 #[cfg(test)]
@@ -422,6 +423,8 @@ impl Splat {
             party_bar: self.sessions.party_bar,
             session_list_hidden: self.sessions.list_hidden,
             dm_screen: self.screen_kept.clone(),
+            // Each window's place is its root's (`SplatRoot::follow_window`).
+            windows: Default::default(),
             // With a run open, the page it began on: Close run goes back there after a restart.
             page: Some(
                 if self.page == Page::Run {
@@ -972,11 +975,7 @@ impl Splat {
     fn statuses(&self, connection: Connection) -> Vec<Status<'static>> {
         let c = colors();
         let _ = connection;
-        let mut account = self.settings.connection_status();
-        if self.settings.signed_out() {
-            account.word = "Signed out";
-        }
-        let mut statuses = vec![account];
+        let mut statuses = vec![self.settings.rail_status()];
         for (dirty, word) in [
             (self.library.dirty(), LIBRARY_DRAFT),
             (

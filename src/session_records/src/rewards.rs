@@ -66,12 +66,31 @@ pub fn holders<C>(name: &str, prep: &str, state: &State<C>) -> Vec<Holder> {
     holders
 }
 
+/// The loot a fight gives as its reward, for `Copy loot` and `Add rewards` alike: the
+/// encounter's, each creature's at 0 HP, and each standing creature with a line the DM rolled.
+/// A rolled roll is a reward the DM chose to make, so it is never left out of the record; the
+/// standing creature's other lines stay with it (`note_lines`).
+pub fn reward_holders<C>(holders: Vec<Holder>, state: &State<C>) -> Vec<Holder> {
+    let (open, standing): (Vec<Holder>, Vec<Holder>) =
+        holders.into_iter().partition(|holder| holder.open);
+    let rolled = standing.into_iter().filter(|holder| {
+        (0..holder.lines.len()).any(|at| state.loot.contains_key(&place(&holder.key, at)))
+    });
+    open.into_iter().chain(rolled).collect()
+}
+
 /// One holder's loot as lines for a session note: each roll's results, or the roll with
-/// `(not rolled)`, and words as the note has them. The flag marks a roll not made.
+/// `(not rolled)`, and words as the note has them. The flag marks a roll not made. A creature
+/// still standing gives only its rolled lines' results: its items and its rolls not made are
+/// still its own.
 pub fn note_lines<C>(state: &State<C>, holder: &Holder) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (at, line) in holder.lines.iter().enumerate() {
-        match (Loot::parse(line), state.loot.get(&place(&holder.key, at))) {
+        let found = state.loot.get(&place(&holder.key, at));
+        if !holder.open && found.is_none() {
+            continue;
+        }
+        match (Loot::parse(line), found) {
             (Loot::Roll { .. }, Some(found)) => {
                 out.extend(found.iter().map(|one| (one.text.clone(), false)));
             }
@@ -86,8 +105,8 @@ pub fn note_lines<C>(state: &State<C>, holder: &Holder) -> Vec<(String, bool)> {
 
 /// What an ended fight gives its session note (F7), read from its saved run: the creatures
 /// against the party at 0 HP, also one marked absent, and what still stood, each with its XP
-/// when Splat knows it; the characters who were there; and the encounter's loot and each
-/// downed creature's.
+/// when Splat knows it; the characters who were there; and the fight's loot
+/// (`reward_holders`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rewards {
     pub downed: Vec<(String, Option<u64>)>,
@@ -101,39 +120,52 @@ pub struct Rewards {
 /// The rewards of the run saved at `path`, read now.
 pub fn rewards(path: &std::path::Path, campaign: uuid::Uuid) -> Result<Rewards, String> {
     let saved = read_saved::<()>(path, campaign)?;
-    let state = &saved.state;
-    let mut out = Rewards::default();
-    for p in &state.participants {
-        let xp = crate::difficulty::creature_xp(&p.definition);
-        if p.side.trim() == "party" {
-            let character = crate::difficulty::character_level(&p.definition).is_some();
-            out.characters += usize::from(character && p.present);
-        } else if p.hp() == Some(0) {
-            out.downed.push((p.name.clone(), xp));
-        } else if p.present {
-            out.standing.push(xp);
-        }
-    }
     let prep = crate::encounter_run::prep_parts(&saved.setup_details).0;
-    for holder in holders(&saved.name, prep, state)
-        .iter()
-        .filter(|holder| holder.open)
-    {
-        for (line, not_rolled) in note_lines(state, holder) {
-            out.loot.push(line);
-            out.not_rolled += usize::from(not_rolled);
-        }
-    }
-    Ok(out)
+    Ok(Rewards::of(&saved.name, prep, &saved.state))
 }
 
 impl Rewards {
+    /// The rewards of a fight named `name`, with its prep text, from its state: the saved run
+    /// (`rewards`) and the open run's ended view read this one function.
+    pub fn of<C>(name: &str, prep: &str, state: &State<C>) -> Self {
+        let mut out = Rewards::default();
+        for p in &state.participants {
+            let xp = crate::difficulty::creature_xp(&p.definition);
+            if p.side.trim() == "party" {
+                let character = crate::difficulty::character_level(&p.definition).is_some();
+                out.characters += usize::from(character && p.present);
+            } else if p.hp() == Some(0) {
+                out.downed.push((p.name.clone(), xp));
+            } else if p.present {
+                out.standing.push(xp);
+            }
+        }
+        for holder in &reward_holders(holders(name, prep, state), state) {
+            for (line, not_rolled) in note_lines(state, holder) {
+                out.loot.push(line);
+                out.not_rolled += usize::from(not_rolled);
+            }
+        }
+        out
+    }
+
     /// The XP line, from the one XP answer (`Scale::weigh`): what it counted, each character's
     /// share and what still stood, as `XP 400 for 2 at 0 HP · 80 each for 5 · 1 still stood
     /// (XP 200)`. A creature whose XP Splat does not know is named, and its amount is left out
     /// of every sum, never counted as zero. With the line: its XP, and the count of those
     /// awards not known.
     pub fn xp_line(&self) -> (String, u64, u64) {
+        self.xp(true)
+    }
+
+    /// The XP line as the ended fight shows it: the note's line, with a creature whose XP is not
+    /// known named, but no award to enter, as there is no note there.
+    pub fn xp_words(&self) -> String {
+        self.xp(false).0
+    }
+
+    /// The XP line; `note` asks the DM to enter an award in the note for an XP not known.
+    fn xp(&self, note: bool) -> (String, u64, u64) {
         let scale = crate::difficulty::Scale::default();
         let downed = scale.weigh(&[], self.downed.iter().map(|(_, xp)| *xp));
         let grouped = crate::encounter_run::grouped_number;
@@ -153,10 +185,8 @@ impl Rewards {
                 .filter(|(_, xp)| xp.is_none())
                 .map(|(name, _)| name.as_str())
                 .collect();
-            line.push_str(&format!(
-                ". XP not known for {}: enter an award here.",
-                and_list(&names)
-            ));
+            let tail = if note { ": enter an award here." } else { "." };
+            line.push_str(&format!(". XP not known for {}{tail}", and_list(&names)));
             return (line, downed.xp, downed.unknown);
         }
         if self.characters > 0 && downed.xp > 0 {

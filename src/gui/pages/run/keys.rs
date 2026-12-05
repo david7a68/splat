@@ -40,6 +40,7 @@ pub(super) enum RunKey {
     RollNpcs,
     /// The app's own keys (`gui/mod.rs`), listed here so the panel names them.
     Lookup,
+    BackForward,
     Notes,
     Trackers,
 }
@@ -159,7 +160,12 @@ pub(super) const KEYS: &[KeyRow<RunKey>] = &[
     KeyRow {
         action: RunKey::Lookup,
         chords: &[Chord::Ctrl("k")],
-        words: "Open or close Lookup. Escape also closes it",
+        words: "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it",
+    },
+    KeyRow {
+        action: RunKey::BackForward,
+        chords: &[Chord::Alt("left"), Chord::Alt("right")],
+        words: "Back and Forward: in Lookup while you are in it, else between pages",
     },
     KeyRow {
         action: RunKey::Notes,
@@ -411,7 +417,12 @@ mod tests {
             }
         }
         // The panel lists the app's keys too, so the DM finds them here.
-        for action in [RunKey::Lookup, RunKey::Notes, RunKey::Trackers] {
+        for action in [
+            RunKey::Lookup,
+            RunKey::BackForward,
+            RunKey::Notes,
+            RunKey::Trackers,
+        ] {
             assert!(KEYS.iter().any(|row| row.action == action));
         }
     }

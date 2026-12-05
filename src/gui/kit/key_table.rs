@@ -27,6 +27,8 @@ pub enum Chord {
     Digit,
     /// Ctrl and a digit 1 to 9.
     CtrlDigit,
+    /// The key with Alt only.
+    Alt(&'static str),
     /// A pointer press with these keys held: shown in the panel, never dispatched.
     Click(Held),
 }
@@ -61,6 +63,7 @@ impl Chord {
             Self::Ctrl(key) => format!("Ctrl+{}", key_words(key)),
             Self::Digit => "0 to 9".to_owned(),
             Self::CtrlDigit => "Ctrl+1 to 9".to_owned(),
+            Self::Alt(key) => format!("Alt+{}", key_words(key)),
             Self::Click(Held::Shift) => "Shift+click".to_owned(),
             Self::Click(Held::Ctrl) => "Ctrl+click".to_owned(),
         }
@@ -80,6 +83,13 @@ impl Chord {
             Self::Ctrl(name) => ctrl && !modifiers.shift && !modifiers.alt && key == name,
             Self::Digit => plain && digit('0'),
             Self::CtrlDigit => ctrl && !modifiers.shift && !modifiers.alt && digit('1'),
+            Self::Alt(name) => {
+                modifiers.alt
+                    && !modifiers.shift
+                    && !modifiers.control
+                    && !modifiers.platform
+                    && key == name
+            }
             Self::Click(_) => false,
         }
     }

@@ -1,5 +1,7 @@
 //! What the Encounters page shows where: what is in play, what is ready, and what has happened.
-//! An encounter with an unfinished run leaves Ready until it ends, unless Keep in Ready is on.
+//! An encounter with an unfinished run leaves Ready until it ends, and one with an ended run is
+//! retired: it leaves Ready and stays reachable from its runs in History. Keep in Ready
+//! (`repeatable`) keeps it in Ready through both.
 //! Nothing is written to the encounter note. The story's sessions come from the timeline.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use crate::{
@@ -198,9 +200,17 @@ pub(super) fn arrange<'a>(
             }
         }
     }
+    // A retired encounter: one with an ended run (CONTEXT.md).
+    let played: BTreeSet<Uuid> = past
+        .iter()
+        .filter_map(|past| past.template.map(|template| template.id))
+        .collect();
     page.ready = templates
         .iter()
-        .filter(|template| template.repeatable || !unfinished.contains(&template.id))
+        .filter(|template| {
+            template.repeatable
+                || !(unfinished.contains(&template.id) || played.contains(&template.id))
+        })
         .map(|template| ReadyRow {
             template,
             unfinished_run: unfinished.contains(&template.id),
@@ -346,13 +356,33 @@ mod tests {
         assert_eq!(templates.of(&saved).unwrap().id, templates[1].id);
     }
 
+    /// T6: a played encounter is retired (CONTEXT.md): it leaves Ready, and History keeps its
+    /// run. Keep in Ready brings it back.
     #[test]
-    fn an_ended_run_returns_its_encounter_to_ready() {
-        let templates = Templates::new(vec![template("Bridge"), template("Mill")]);
+    fn an_ended_run_retires_its_encounter_unless_it_is_kept_in_ready() {
+        let mut templates = Templates::new(vec![template("Bridge"), template("Mill")]);
         let runs = [run(&templates[0], Standing::Ended)];
         let page = arrange(&templates, &runs, None, &no_story());
-        assert_eq!(ready_names(&page), ["Bridge", "Mill"]);
+        assert_eq!(
+            ready_names(&page),
+            ["Mill"],
+            "a played encounter is retired"
+        );
         assert_eq!(page.ended_count(), 1);
+        assert!(
+            page.history[0].runs[0].template.is_some(),
+            "History keeps it"
+        );
+        let mut kept = template("Bridge");
+        (kept.id, kept.path) = (templates[0].id, templates[0].path.clone());
+        kept.repeatable = true;
+        templates.put(kept);
+        let page = arrange(&templates, &runs, None, &no_story());
+        assert_eq!(
+            ready_names(&page),
+            ["Bridge", "Mill"],
+            "Keep in Ready brings it back"
+        );
     }
 
     #[test]
@@ -396,7 +426,7 @@ mod tests {
 
         let brand_new = run(&templates[0], Standing::Ended);
         let page = arrange(&templates, &[], Some(&brand_new), &no_story());
-        assert_eq!(ready_names(&page), ["Bridge"], "it ended while open");
+        assert!(page.ready.is_empty(), "it ended while open: it is retired");
         assert!(page.in_progress.is_empty());
         assert_eq!(page.ended_count(), 1);
         assert_eq!(page.history[0].runs[0].run.id, brand_new.id);

@@ -1171,6 +1171,42 @@ fn run_lookup() {
     );
     shell.capture("run-lookup__07-spell-from-stat-block__1200x800");
 
+    // With the keyboard outside Lookup, Alt+Left and Alt+Right step the window between the
+    // pages, and Lookup keeps its spell.
+    let page = |shell: &mut Shell| shell.read(|root| root.app.page);
+    let spell = |shell: &mut Shell| {
+        shell.read(|root| {
+            let crate::lookup::panel_view::Showing::Entry(at) = root.app.lookup.showing() else {
+                return None;
+            };
+            let index = root.app.lookup.index()?;
+            Some(index.items.get(at)?.entry.name.clone())
+        })
+    };
+    let beside = spell(&mut shell);
+    assert_eq!(beside.as_deref(), Some("Ashfall"));
+    shell.click("Timeline");
+    shell.press("alt-left");
+    assert_eq!(
+        page(&mut shell),
+        crate::Page::Run,
+        "Alt+Left returns to the run"
+    );
+    shell.press("alt-right");
+    assert_eq!(
+        page(&mut shell),
+        crate::Page::Timeline,
+        "Alt+Right on the run steps the window, not Lookup"
+    );
+    shell.press("alt-left");
+    assert_eq!(page(&mut shell), crate::Page::Run);
+    assert_eq!(spell(&mut shell), beside, "Lookup keeps the spell");
+    // Ctrl+K moves the keyboard into the open Lookup; there Alt+Left is Lookup's Back.
+    shell.press("ctrl-k");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Ctrl+K keeps the open Lookup open"
+    );
     shell.press("alt-left");
     let shown = shell.read(|root| {
         let crate::lookup::panel_view::Showing::Entry(at) = root.app.lookup.showing() else {
