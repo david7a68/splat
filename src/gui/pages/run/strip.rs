@@ -1,4 +1,4 @@
-//! The run strip above every other page while a run is open: the round, whose turn it is and who is next; Next turn and Back to run;
+//! The run strip above every other page while a run is open: the round, whose turn it is and who is next; Undo, Next turn and Back to run;
 //! and what needs the DM: Not saved, a stopped sync, a sync error or a conflict.
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, party};
@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Styled,
     Window, div,
 };
+use kit::WithTooltip as _;
 use theme::{Density, Type, TypeExt, colors};
 
 /// The strip.
@@ -114,6 +115,33 @@ pub(crate) fn render_strip(
             })),
     );
     if strip.running {
+        // The run's one Undo of its newest step (`Run::undo`), as on the Run page; a refusal
+        // stands before it, in the run's words, until the next Undo or step.
+        if let Some(refusal) = &run.undo_refused {
+            let words = refusal.words().to_string();
+            line = line.child(kit::target(
+                div()
+                    .id("run-strip-not-undone")
+                    .min_w_0()
+                    .child(kit::status(&kit::Status::new(
+                        icons::ERROR,
+                        "Not undone",
+                        c.result.error,
+                    )))
+                    .with_tooltip(words.clone()),
+                format!("Not undone: {words}"),
+            ));
+        }
+        line = line.child(
+            super::undo_button(run, "run-strip-undo", "Undo".to_owned(), Density::Read).on_click(
+                cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        run.undo();
+                    }
+                    cx.notify();
+                }),
+            ),
+        );
         line = line.child(
             kit::Button::primary("run-strip-next-turn", "Next turn")
                 .icon(icons::NEXT)
