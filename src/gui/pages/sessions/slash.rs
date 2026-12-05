@@ -12,7 +12,7 @@ use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::slash as rules;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, px,
+    Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use splat_content_ui::note_editor::history::{Place, Snapshot};
 use splat_content_ui::note_editor::slice;
@@ -102,6 +102,8 @@ enum Stage {
     Npc {
         npc: Option<splat_content_ui::npc_generator::Generated>,
         error: Option<String>,
+        /// The menu's `Undo reroll all`; the menu's close drops it with the stage.
+        rerolled: splat_content_ui::npc_generator::RerollUndo,
     },
 }
 
@@ -391,15 +393,18 @@ pub(super) fn choose_command(
                 Ok(npc) => Stage::Npc {
                     npc: Some(npc),
                     error: None,
+                    rerolled: Default::default(),
                 },
                 Err(error) => Stage::Npc {
                     npc: None,
                     error: Some(error),
+                    rerolled: Default::default(),
                 },
             },
             None => Stage::Npc {
                 npc: None,
                 error: None,
+                rerolled: Default::default(),
             },
         }
     };
@@ -641,7 +646,12 @@ pub(crate) fn render(
             }
             column.into_any_element()
         }
-        Stage::Npc { npc, error } => {
+        Stage::Npc {
+            npc,
+            error,
+            rerolled,
+        } => {
+            let can_undo_reroll = rerolled.can_undo();
             let (saves, discards) = (view.clone(), view.clone());
             let mut column = div().flex().flex_col().gap(S);
             match npc {
@@ -651,11 +661,17 @@ pub(crate) fn render(
                         npc,
                         cx.listener(|root, words: &str, _, cx| {
                             if let Some(Open {
-                                stage: Stage::Npc { npc: Some(npc), .. },
+                                stage:
+                                    Stage::Npc {
+                                        npc: Some(npc),
+                                        rerolled,
+                                        ..
+                                    },
                                 ..
                             }) = owned_mut(root)
                             {
                                 npc.rename(words);
+                                rerolled.end();
                             }
                             cx.notify();
                         }),
@@ -698,6 +714,19 @@ pub(crate) fn render(
                                         cx.notify();
                                     })),
                             )
+                            .when(can_undo_reroll, |row| {
+                                row.child(
+                                    crate::gui::pages::world::panes::undo_reroll_button(
+                                        "slash-npc-undo-reroll",
+                                    )
+                                    .on_click(cx.listener(
+                                        |root, _, _, cx| {
+                                            undo_reroll(root);
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            })
                             .child(
                                 kit::Button::quiet("slash-npc-discard", "Discard")
                                     .density(theme::Density::Read)
@@ -767,13 +796,16 @@ fn reroll_part(root: &mut SplatRoot, part: splat_content_ui::npc_generator::Part
     };
     let tables = index.npc_tables();
     if let Some(Open {
-        stage: Stage::Npc {
-            npc: Some(npc),
-            error,
-        },
+        stage:
+            Stage::Npc {
+                npc: Some(npc),
+                error,
+                rerolled,
+            },
         ..
     }) = owned_mut(root)
     {
+        rerolled.end();
         *error = npc
             .apply_fresh(splat_content_ui::npc_generator::Move::Reroll(part), &tables)
             .err();
@@ -785,16 +817,40 @@ fn reroll(root: &mut SplatRoot) {
         return;
     };
     if let Some(Open {
-        stage: Stage::Npc { npc, error },
+        stage: Stage::Npc {
+            npc,
+            error,
+            rerolled,
+        },
         ..
     }) = owned_mut(root)
     {
         match rules::roll(&index) {
             Ok(rolled) => {
-                *npc = Some(rolled);
+                match npc.replace(rolled) {
+                    Some(before) => rerolled.rerolled(before),
+                    None => rerolled.end(),
+                }
                 *error = None;
             }
             Err(problem) => *error = Some(problem),
         }
+    }
+}
+
+/// `Undo reroll all` in the menu: the NPC from before the last `Reroll all`.
+fn undo_reroll(root: &mut SplatRoot) {
+    if let Some(Open {
+        stage: Stage::Npc {
+            npc,
+            error,
+            rerolled,
+        },
+        ..
+    }) = owned_mut(root)
+        && let Some(before) = rerolled.take()
+    {
+        *npc = Some(before);
+        *error = None;
     }
 }

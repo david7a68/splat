@@ -3688,6 +3688,11 @@ fn slash_menu_in_the_note() {
         "Enter on Reroll look keeps the card and writes nothing"
     );
     capture(&mut shell, "session-notes__54-slash-npc-parts__1200x800");
+    // Reroll all rolls a new NPC; its Undo brings back the DM's, name and all.
+    let undo = crate::gui::pages::world::panes::UNDO_REROLL;
+    shell.click("Reroll all");
+    shell.click(undo);
+    assert!(shell.bounds(undo).is_none(), "the Undo is used up");
     shell.click("NPC name");
     shell.press("enter");
     assert_eq!(count(), made + 1, "the NPC is written to the World");

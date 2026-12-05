@@ -286,6 +286,34 @@ pub fn generate(tables: &Tables, random: &mut Random) -> Result<Generated, Strin
     Ok(npc)
 }
 
+/// The Undo of a card's `Reroll all`: the NPC the card held before it. It belongs to one
+/// holder's card (World's, Lookup's, a session note's `/` menu); the next roll or change of the
+/// card, and the card's close, end it. Only `rerolled` makes one.
+#[derive(Clone, Debug, Default)]
+pub struct RerollUndo(Option<Generated>);
+
+impl RerollUndo {
+    /// `Reroll all` replaced `before`: its Undo brings `before` back.
+    pub fn rerolled(&mut self, before: Generated) {
+        self.0 = Some(before);
+    }
+
+    /// Another change of the card, or its close: the Undo ends.
+    pub fn end(&mut self) {
+        self.0 = None;
+    }
+
+    /// The card shows `Undo reroll all`.
+    pub fn can_undo(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// `Undo reroll all`: the NPC from before, once.
+    pub fn take(&mut self) -> Option<Generated> {
+        self.0.take()
+    }
+}
+
 /// A move on a generated NPC before it is saved: one part rolled again, or the DM's own name.
 /// The other parts stay as they are.
 #[derive(Clone, Debug, PartialEq)]

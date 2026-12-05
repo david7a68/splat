@@ -187,6 +187,8 @@ pub struct WorldPage {
     generated: Option<crate::npc_generator::Generated>,
     /// Whether the held NPC's card is the view. If not, one row above the view names it.
     generated_shown: bool,
+    /// The card's `Undo reroll all`: the NPC before the last `Reroll all`.
+    rerolled: crate::npc_generator::RerollUndo,
     /// The NPC that Discard let go, with its table facts, for one `Undo discard`.
     discarded_npc: Option<Held>,
     /// The page's result (`Note repaired.` or the NPC's discard), with its order.
@@ -317,6 +319,7 @@ impl WorldPage {
             self.reader = Reader::keep_log_lines(std::mem::take(&mut self.reader));
             self.generated = None;
             self.generated_shown = false;
+            self.rerolled.end();
             self.discarded_npc = None;
             self.marker_copied.owner_changed(&MarkerSlot);
             // The ticks' store keeps them: each shows only in its own campaign (`TickOwner`), and
@@ -349,6 +352,7 @@ impl WorldPage {
     /// ends, as an Undo message ends when the DM moves on.
     fn leave_card(&mut self) {
         self.generated_shown = false;
+        self.rerolled.end();
         self.discarded_npc = None;
     }
 
@@ -407,6 +411,7 @@ impl WorldPage {
         self.marker_copied.owner_changed(&MarkerSlot);
         self.generated = Some(card.npc);
         self.generated_shown = true;
+        self.rerolled.end();
         self.discarded_npc = None;
         self.generator_problems = card.problems;
         self.generator_sources = card.sources;
@@ -457,22 +462,28 @@ impl WorldPage {
             self.leave_card();
         } else if let Some(index) = index {
             self.roll(index);
+            self.rerolled.end();
         }
     }
 
-    /// A new NPC for the card. A failed roll keeps the NPC the card had.
-    fn roll(&mut self, index: &ContentIndex) {
+    /// A new NPC for the card, and the NPC it replaced. A failed roll keeps the NPC the card
+    /// had.
+    fn roll(&mut self, index: &ContentIndex) -> Option<crate::npc_generator::Generated> {
         let tables = index.npc_tables();
         match crate::npc_generator::roll(&tables) {
             Ok(npc) => {
-                self.generated = Some(npc);
+                let before = self.generated.replace(npc);
                 self.marker_copied.owner_changed(&MarkerSlot);
                 self.generated_shown = true;
                 self.discarded_npc = None;
                 self.generator_sources = tables.sources;
                 self.generator_problems = tables.problems;
+                before
             }
-            Err(error) => self.error = Some(error.into()),
+            Err(error) => {
+                self.error = Some(error.into());
+                None
+            }
         }
     }
 
@@ -681,6 +692,8 @@ pub enum CardAct {
     CopiedMarker,
     Save,
     Again,
+    /// `Undo reroll all`: the NPC from before the last `Again`.
+    UndoReroll,
     /// One part rolled again; the others stay.
     Reroll(crate::npc_generator::Part),
     Discard,
@@ -696,6 +709,8 @@ pub struct CardView {
     pub kept_in_lookup: Option<String>,
     /// `Copy the marker`'s result shows.
     pub marker_copied: bool,
+    /// The card offers `Undo reroll all`.
+    pub can_undo_reroll: bool,
 }
 
 /// The unreadable note's pane as data.
@@ -1051,6 +1066,7 @@ impl WorldPage {
                 .marker_copied
                 .get(&MarkerSlot)
                 .is_some_and(|shown| shown.value().0 == npc.name),
+            can_undo_reroll: self.rerolled.can_undo(),
         })
     }
 
@@ -1058,6 +1074,7 @@ impl WorldPage {
     pub fn set_generated_name(&mut self, words: &str) {
         if let Some(npc) = self.generated.as_mut().filter(|_| self.generated_shown) {
             npc.rename(words);
+            self.rerolled.end();
         }
     }
 
@@ -1083,6 +1100,10 @@ impl WorldPage {
         let Some(npc) = self.generated.as_ref().filter(|_| self.generated_shown) else {
             return;
         };
+        // `Undo reroll all` is the card's until its next change.
+        if !matches!(act, CardAct::CopiedMarker | CardAct::UndoReroll) {
+            self.rerolled.end();
+        }
         match act {
             // Each press is a new result, ahead of the older one it replaces.
             CardAct::CopiedMarker => self.marker_copied.record(MarkerCopied(npc.name.clone())),
@@ -1090,7 +1111,18 @@ impl WorldPage {
                 let made = crate::world::create_generated(campaign, npc);
                 self.made(made);
             }
-            CardAct::Again => self.roll(index),
+            CardAct::Again => {
+                if let Some(before) = self.roll(index) {
+                    self.rerolled.rerolled(before);
+                }
+            }
+            CardAct::UndoReroll => {
+                if let Some(before) = self.rerolled.take() {
+                    self.marker_copied.owner_changed(&MarkerSlot);
+                    self.generated = Some(before);
+                    self.error = None;
+                }
+            }
             CardAct::Reroll(part) => self.reroll(part, index),
             CardAct::Discard => {
                 if let Some(npc) = self.generated.take() {

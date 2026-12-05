@@ -2046,7 +2046,10 @@ it: Things to check, Open questions, another note, a repair, New, a reveal from 
 view is open, one row above that view names it, `<name> ✎ Unsaved NPC · Show`: the NPC's name at the text edge, then the
 shared draft status (the draft icon and the unsaved colour, as the rail shows it), then `Show`; the name reads as the
 row's sentence, `Unsaved NPC: <name>`. The view stays usable. Show, Generate NPC
-and Lookup's link open its card again; Reroll all on the card replaces it. Each part of the card (the name, in a field
+and Lookup's link open its card again; Reroll all on the card replaces it, and the card then offers a quiet
+`Undo reroll all` (`panes::undo_reroll_button`, on each card: World's, Lookup's, the `/` menu's), which brings back
+the NPC from before. The card owns it (`npc_generator::RerollUndo`): the next roll or change of the card and the
+card's close end it. Each part of the card (the name, in a field
 the DM can change, and each attribute) has its own quiet `Reroll` (`Reroll name`, `Reroll look`, …) at the line's end,
 which rolls that part again from its table and keeps the others (`npc_generator::Move`, the one change of a generated
 NPC). World's card, Lookup's and a session note's `/` menu draw the parts with one function (`panes::npc_parts`). Discard says `<name> draft discarded.` with

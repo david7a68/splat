@@ -2630,6 +2630,7 @@ impl Lookup {
                             if let Some(id) = self.waiting_for.take() {
                                 self.current = index.position(id);
                                 self.generated_shown = false;
+                                self.held.card_closed();
                             }
                             self.index = Some(Arc::new(index));
                             self.matches = None;
@@ -3041,10 +3042,12 @@ impl Lookup {
                 self.current = Some(position);
                 self.reading_written = None;
                 self.generated_shown = false;
+                self.held.card_closed();
             }
             Landing::Written(at) => {
                 self.reading_written = Some(at);
                 self.generated_shown = false;
+                self.held.card_closed();
             }
             Landing::Card => self.generated_shown = true,
         }

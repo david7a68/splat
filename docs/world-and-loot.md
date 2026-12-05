@@ -38,7 +38,7 @@ stay out of World. Unreadable notes appear under **Cannot be read**.
   See [Templates](obsidian-file-layouts.md#templates).
 - Select **Generate NPC** to roll a name, look, manner and want. Select
   **Reroll** beside one part to roll only that part, or **Reroll all** to try
-  again. Type your own name in **Name** if you like. Check the path and select
+  again. **Undo reroll all** brings back the NPC from before. Type your own name in **Name** if you like. Check the path and select
   **Save NPC** to write the note. If another note has the name, the card stays:
   change the name and save again.
 - Use **Change** beside **Stat block** to give an NPC combat stats. An NPC

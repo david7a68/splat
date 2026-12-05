@@ -552,6 +552,25 @@ fn world_held_npc_row_discard_and_undo() {
         (&before.name, &before.attributes[..2]),
         "the keyboard's reroll keeps the other parts"
     );
+    // Reroll all replaces the whole NPC; `Undo reroll all` brings back the one from before,
+    // once, and the next change of the card takes the Undo away.
+    let undo = crate::gui::pages::world::panes::UNDO_REROLL;
+    let before = held(&mut shell);
+    shell.click("Reroll all");
+    assert!(shell.bounds(undo).is_some(), "Reroll all has its Undo");
+    shell.click(undo);
+    assert_eq!(
+        held(&mut shell),
+        before,
+        "Undo reroll all brings the NPC back"
+    );
+    assert!(shell.bounds(undo).is_none(), "the Undo is used up");
+    shell.click("Reroll all");
+    shell.click("Reroll manner");
+    assert!(
+        shell.bounds(undo).is_none(),
+        "a change of the card ends its Undo"
+    );
     shell.click("NPC name");
     shell.press("ctrl-a");
     shell.type_text("Wren Hallow");

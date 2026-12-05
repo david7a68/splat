@@ -717,26 +717,43 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
     // (`kit::button::line`).
     column
-        .child(kit::button::line([
-            save.density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.lookup.save_generated();
-                    cx.notify();
-                })),
-            Button::secondary("lookup-reroll", "Reroll all")
-                .icon(icons::DICE)
-                .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.lookup.generate();
-                    cx.notify();
-                })),
-            Button::quiet("lookup-discard-npc", "Discard")
-                .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.lookup.discard_generated();
-                    cx.notify();
-                })),
-        ]))
+        .child(kit::button::line(
+            [
+                Some(
+                    save.density(Density::Read)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.app.lookup.save_generated();
+                            cx.notify();
+                        })),
+                ),
+                Some(
+                    Button::secondary("lookup-reroll", "Reroll all")
+                        .icon(icons::DICE)
+                        .density(Density::Read)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.app.lookup.generate();
+                            cx.notify();
+                        })),
+                ),
+                lookup.can_undo_reroll().then(|| {
+                    crate::gui::pages::world::panes::undo_reroll_button("lookup-undo-reroll")
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.app.lookup.undo_reroll_generated();
+                            cx.notify();
+                        }))
+                }),
+                Some(
+                    Button::quiet("lookup-discard-npc", "Discard")
+                        .density(Density::Read)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.app.lookup.discard_generated();
+                            cx.notify();
+                        })),
+                ),
+            ]
+            .into_iter()
+            .flatten(),
+        ))
         .into_any_element()
 }
 

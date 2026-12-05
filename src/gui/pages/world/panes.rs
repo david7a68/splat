@@ -378,19 +378,43 @@ fn card_view(
         ))
         // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
         // (`kit::button::line`).
-        .child(kit::button::line([
-            save.density(theme::Density::Read)
-                .on_click(act_on(cx, CardAct::Save)),
-            kit::Button::secondary("world-card-again", "Reroll all")
-                .icon(icons::DICE)
-                .density(theme::Density::Read)
-                .on_click(act_on(cx, CardAct::Again)),
-            kit::Button::quiet("world-card-discard", "Discard")
-                .density(theme::Density::Read)
-                .on_click(act_on(cx, CardAct::Discard)),
-        ]))
+        .child(kit::button::line(
+            [
+                Some(
+                    save.density(theme::Density::Read)
+                        .on_click(act_on(cx, CardAct::Save)),
+                ),
+                Some(
+                    kit::Button::secondary("world-card-again", "Reroll all")
+                        .icon(icons::DICE)
+                        .density(theme::Density::Read)
+                        .on_click(act_on(cx, CardAct::Again)),
+                ),
+                card.can_undo_reroll.then(|| {
+                    undo_reroll_button("world-card-undo-reroll")
+                        .on_click(act_on(cx, CardAct::UndoReroll))
+                }),
+                Some(
+                    kit::Button::quiet("world-card-discard", "Discard")
+                        .density(theme::Density::Read)
+                        .on_click(act_on(cx, CardAct::Discard)),
+                ),
+            ]
+            .into_iter()
+            .flatten(),
+        ))
         .into_any_element()
 }
+
+/// `Undo reroll all` on a card that holds a generated NPC (World's, Lookup's, a session note's
+/// `/` menu), while its `npc_generator::RerollUndo` holds the NPC from before: it brings that
+/// NPC back. The next roll or change of the card, and its close, take it away.
+pub(crate) fn undo_reroll_button(id: &'static str) -> kit::Button {
+    kit::Button::quiet(id, UNDO_REROLL).density(theme::Density::Read)
+}
+
+/// The words of `undo_reroll_button`.
+pub(crate) const UNDO_REROLL: &str = "Undo reroll all";
 
 /// A generated NPC's parts, as each card that holds one draws them (World's, Lookup's, a session
 /// note's `/` menu): its name in a field the DM can change, then each attribute; each part with

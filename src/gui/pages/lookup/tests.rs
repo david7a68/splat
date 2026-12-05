@@ -176,6 +176,16 @@ fn search_open_and_back() {
         (&before.name, &before.attributes[..2]),
         "the name and the other parts stay"
     );
+    // Reroll all on Lookup's card, and its Undo: the NPC from before comes back.
+    let undo = crate::gui::pages::world::panes::UNDO_REROLL;
+    shell.click("Reroll all");
+    shell.click(undo);
+    assert_eq!(
+        held(&mut shell),
+        after,
+        "Undo reroll all brings the NPC back"
+    );
+    assert!(shell.bounds(undo).is_none(), "the Undo is used up");
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("goblin");
     assert!(
