@@ -308,7 +308,7 @@ impl Participant {
         if sheet == (Some(hp), temp) {
             return None;
         }
-        self.hp = Some(hp);
+        self.set_hp(Some(hp));
         self.temporary_hp = temp;
         // After a fight, what it began with, so that sync reads this as the start and not as the
         // DM's edit: a first read takes the sheet's value, as it does for any value left alone.
@@ -338,9 +338,20 @@ impl Participant {
         {
             return Err("HP must be between zero and a positive maximum.");
         }
-        self.hp = hp;
+        self.set_hp(hp);
         self.max_hp = max;
         Ok(())
+    }
+
+    /// The one move that changes current HP. Someone at 0 HP who gains HP, by any path (the
+    /// dock, a typed value, a sheet's sync), is stable again: their death saves start over.
+    /// Undo puts a whole earlier state back and does not come here.
+    pub fn set_hp(&mut self, hp: Option<i64>) {
+        if self.hp == Some(0) && hp.is_some_and(|hp| hp > 0) {
+            self.successes = 0;
+            self.failures = 0;
+        }
+        self.hp = hp;
     }
 
     pub fn set_temporary_hp(&mut self, amount: i64) -> Result<(), &'static str> {
@@ -360,7 +371,7 @@ impl Participant {
         let absorbed = amount.min(self.temporary_hp);
         let remaining = hp.saturating_sub(amount - absorbed).max(0);
         self.temporary_hp -= absorbed;
-        self.hp = Some(remaining);
+        self.set_hp(Some(remaining));
         Ok((absorbed, remaining))
     }
 
@@ -371,13 +382,30 @@ impl Participant {
         let hp = self.hp.ok_or("Set current HP first.")?;
         let max = self.max_hp.ok_or("Set maximum HP first.")?;
         let remaining = hp.saturating_add(amount).min(max);
-        self.hp = Some(remaining);
+        self.set_hp(Some(remaining));
         Ok(remaining)
     }
 
-    /// Ready to begin. Someone who is not here has no roll to make.
+    /// Ready to begin. Someone who is not here needs neither HP nor a roll: they get both
+    /// when they arrive.
     pub fn ready(&self) -> bool {
-        self.health_known() && (self.initiative.is_some() || !self.present)
+        !self.present || (self.health_known() && self.initiative.is_some())
+    }
+}
+
+/// Up to three names as one phrase, then a count: `A`, `A and B`, `A, B and C`,
+/// `A, B, C and 2 more`.
+pub fn some_names(names: &[&str]) -> String {
+    const SHOWN: usize = 3;
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        _ if names.len() > SHOWN => format!(
+            "{} and {} more",
+            names[..SHOWN].join(", "),
+            names.len() - SHOWN
+        ),
+        [before @ .., last] => format!("{} and {last}", before.join(", ")),
     }
 }
 
@@ -426,12 +454,35 @@ pub struct State<C = ()> {
 }
 
 impl<C> State<C> {
+    /// What Begin combat waits for, by name: HP first, then initiative. Absent rows wait for
+    /// nothing. `Mara, Tobin, Goblin 1 and 2 more need initiative.`
+    pub fn not_ready(&self) -> Option<String> {
+        let present = || self.participants.iter().filter(|p| p.present);
+        let no_hp: Vec<&str> = present()
+            .filter(|p| !p.health_known())
+            .map(|p| p.name.as_str())
+            .collect();
+        let no_initiative: Vec<&str> = present()
+            .filter(|p| p.initiative.is_none())
+            .map(|p| p.name.as_str())
+            .collect();
+        let (names, one, many) = if !no_hp.is_empty() {
+            (no_hp, "needs valid HP", "need valid HP")
+        } else if !no_initiative.is_empty() {
+            (no_initiative, "needs initiative", "need initiative")
+        } else {
+            return None;
+        };
+        let verb = if names.len() == 1 { one } else { many };
+        Some(format!("{} {verb}.", some_names(&names)))
+    }
+
     pub fn begin(&mut self, roster_ties: bool) -> Result<String, String> {
         if self.phase != Phase::Setup {
             return Err("Combat has already started.".into());
         }
-        if !self.participants.iter().all(Participant::ready) {
-            return Err("Set valid current and maximum HP for each participant, and initiative for every participant.".into());
+        if let Some(reason) = self.not_ready() {
+            return Err(reason);
         }
         if !self.participants.iter().any(|p| p.present) {
             return Err("Mark at least one participant present.".into());

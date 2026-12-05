@@ -2314,8 +2314,15 @@ impl Run {
             }
             Command::Presence(_, present) => {
                 p.present = present;
-                if present && p.initiative.is_none() && state.phase != Phase::Setup {
+                // An absent row may have begun with neither: both wait for the DM's values.
+                let running = state.phase != Phase::Setup;
+                if present && running && p.initiative.is_none() && !p.health_known() {
+                    "Marked present with no initiative or HP: last in the order until you set them."
+                        .into()
+                } else if present && running && p.initiative.is_none() {
                     "Marked present with no initiative: last in the order until you set it.".into()
+                } else if present && running && !p.health_known() {
+                    "Marked present with no HP: set it before damage or healing.".into()
                 } else if present {
                     "Marked present; retains initiative and state.".into()
                 } else {
@@ -3176,16 +3183,20 @@ fn apply_sheet_values(
     values: &BTreeMap<String, serde_json::Value>,
     max_hp: Option<i64>,
 ) {
+    // The sheet's death saves first: HP that rises from 0 then starts them over
+    // (`Participant::set_hp`), as it does for a heal in the run.
+    if let Some(death) = values.get(SheetGroup::Death.key()) {
+        p.successes = death["successCount"].as_u64().unwrap_or(0).min(3) as u8;
+        p.failures = death["failCount"].as_u64().unwrap_or(0).min(3) as u8;
+    }
     if let Some(max) = max_hp
         && let Some(hp) = values.get(SheetGroup::Hp.key())
     {
         p.max_hp = Some(max);
-        p.hp = Some((max - hp["removedHitPoints"].as_i64().unwrap_or(0)).max(0));
+        p.set_hp(Some(
+            (max - hp["removedHitPoints"].as_i64().unwrap_or(0)).max(0),
+        ));
         p.temporary_hp = hp["temporaryHitPoints"].as_i64().unwrap_or(0);
-    }
-    if let Some(death) = values.get(SheetGroup::Death.key()) {
-        p.successes = death["successCount"].as_u64().unwrap_or(0).min(3) as u8;
-        p.failures = death["failCount"].as_u64().unwrap_or(0).min(3) as u8;
     }
     if let Some(conditions) = values
         .get(SheetGroup::Conditions.key())
@@ -5575,6 +5586,23 @@ mod tests {
         assert!(run.apply(Command::Damage(0, -1)).is_err());
         assert_eq!(run.state.log, log);
         assert_eq!(run.state.participants[0].successes, 1); // no guessed death-save ruling
+        // HP from 0 starts the death saves over, by a heal or a typed value; another row's
+        // saves stay, and Undo puts the saves back with the HP.
+        let max = run.state.participants[0].max_hp;
+        run.apply(Command::DeathSaves(0, 1, 2)).unwrap();
+        run.state.participants[1].hp = Some(0);
+        run.apply(Command::DeathSaves(1, 2, 1)).unwrap();
+        run.apply(Command::Heal(0, 3)).unwrap();
+        let saves = |run: &Run, i: usize| {
+            let p = &run.state.participants[i];
+            (p.hp, p.successes, p.failures)
+        };
+        assert_eq!(saves(&run, 0), (Some(3), 0, 0));
+        assert_eq!(saves(&run, 1), (Some(0), 2, 1));
+        run.undo();
+        assert_eq!(saves(&run, 0), (Some(0), 1, 2));
+        run.apply(Command::Health(0, Some(4), max)).unwrap();
+        assert_eq!(saves(&run, 0), (Some(4), 0, 0));
     }
     #[test]
     fn turns_wrap_skip_absent_keep_identity_and_do_not_grant_returning_actor_extra_turn() {
@@ -5643,7 +5671,24 @@ mod tests {
     #[test]
     fn initiative_requires_input_preserves_dm_ties_and_rolls_use_supplied_bonus_once() {
         let mut run = run();
-        assert!(run.apply(Command::Begin).is_err());
+        // Up to three names, then a count.
+        let names: Vec<String> = run
+            .state
+            .participants
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        assert_eq!(
+            run.apply(Command::Begin).unwrap_err(),
+            format!(
+                "{}, {} and {} need initiative.",
+                names[0], names[1], names[2]
+            )
+        );
+        assert_eq!(
+            splat_campaign::encounter_run::some_names(&["A", "B", "C", "D", "E"]),
+            "A, B, C and 2 more"
+        );
         run.state.random = Random::controlled([12]);
         run.apply(Command::RollInitiative(0)).unwrap();
         assert_eq!(run.state.participants[0].initiative, Some(14));
@@ -5667,8 +5712,28 @@ mod tests {
         for i in 0..3 {
             run.apply(Command::Initiative(i, Some(10))).unwrap();
         }
-        assert!(run.apply(Command::Begin).is_err());
+        // The refusal names who is not ready, not a count.
+        let name = run.state.participants[0].name.clone();
+        assert_eq!(
+            run.apply(Command::Begin).unwrap_err(),
+            format!("{name} needs valid HP.")
+        );
+        assert_eq!(run.setup_blocked(), Some(format!("{name} needs valid HP.")));
         assert!(run.apply(Command::Health(0, Some(21), Some(20))).is_err());
+        // Someone absent needs neither HP nor initiative to begin; they are set on arrival.
+        let mut absent = self::run();
+        absent.state.participants[0].hp = None;
+        absent.state.participants[0].max_hp = None;
+        for i in 1..3 {
+            absent.apply(Command::Initiative(i, Some(10))).unwrap();
+        }
+        absent.apply(Command::Presence(0, false)).unwrap();
+        assert_eq!(absent.setup_blocked(), None);
+        absent.apply(Command::Begin).unwrap();
+        absent.apply(Command::Presence(0, true)).unwrap();
+        assert!(absent.apply(Command::Damage(0, 1)).is_err());
+        absent.apply(Command::Health(0, Some(9), Some(20))).unwrap();
+        absent.apply(Command::Damage(0, 1)).unwrap();
         run.apply(Command::Health(0, Some(17), Some(20))).unwrap();
         run.apply(Command::Begin).unwrap();
         assert!(run.apply(Command::Health(0, None, Some(20))).is_err());
@@ -7913,6 +7978,25 @@ mod tests {
             run.state.participants[0].conditions,
             vec!["Exhaustion (3) 10"]
         );
+        // A sheet that brings a character up from 0 HP starts their death saves over,
+        // even while the sheet still holds the old ones; at 0 HP its saves stand.
+        let values = |removed: i64| {
+            BTreeMap::from([
+                (
+                    "hp".into(),
+                    serde_json::json!({"removedHitPoints": removed}),
+                ),
+                (
+                    "death".into(),
+                    serde_json::json!({"successCount": 1, "failCount": 2}),
+                ),
+            ])
+        };
+        let p = &mut run.state.participants[0];
+        apply_sheet_values(p, &values(max), Some(max));
+        assert_eq!((p.hp, p.successes, p.failures), (Some(0), 1, 2));
+        apply_sheet_values(p, &values(5), Some(max));
+        assert_eq!((p.hp, p.successes, p.failures), (Some(max - 5), 0, 0));
     }
     #[test]
     fn a_spell_slot_not_sent_asks_after_a_restart_of_sync_and_a_close_says_it_is_lost() {

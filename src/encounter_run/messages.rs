@@ -52,30 +52,11 @@ impl Run {
         }
     }
 
-    /// What Begin combat waits for, if anything: an unread roster, HP, or initiative.
+    /// What Begin combat waits for, if anything: an unread roster, HP, or initiative, by name.
     pub fn setup_blocked(&self) -> Option<String> {
-        let missing_initiative = self
-            .state
-            .participants
-            .iter()
-            .filter(|p| p.initiative.is_none() && p.present)
-            .count();
-        let missing_hp = self
-            .state
-            .participants
-            .iter()
-            .filter(|p| {
-                !matches!((p.hp, p.max_hp), (Some(hp), Some(max)) if max > 0 && hp >= 0 && hp <= max)
-            })
-            .count();
-        if let Some(reason) = self.roster_blocked() {
-            Some(reason.to_owned())
-        } else if missing_hp > 0 {
-            Some(format!("{missing_hp} need valid HP."))
-        } else if missing_initiative > 0 {
-            Some(format!("{missing_initiative} need initiative."))
-        } else {
-            None
+        match self.roster_blocked() {
+            Some(reason) => Some(reason.to_owned()),
+            None => self.state.not_ready(),
         }
     }
 
