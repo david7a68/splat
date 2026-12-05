@@ -268,14 +268,31 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     }
 }
 
-/// What the page shows now: the one decision that drawing and the keys both take.
+/// What the page shows now: the one decision that drawing and the keys both take. The grid
+/// shows while a session is played, and in Arrange (`Mode::holds_grid`), which needs none.
 pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
+    let arranging = root.pages.screen.mode.last().holds_grid();
+    view_with(root, arranging)
+}
+
+/// The view as it is with Arrange on (`arranging`) or as the mode is.
+fn view_with(root: &mut SplatRoot, arranging: bool) -> Option<View> {
     let played = root.app.sessions.played_session() != crate::sessions::page::Played::No;
     root.app.screen.view(
         root.app.campaigns.active_id(),
-        played,
+        played || arranging,
         &root.app.screen_kept,
     )
+}
+
+/// The ground `Arrange` starts on: the grid, played or not.
+pub(super) fn ground_to_arrange(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+) -> screen::Ground {
+    let view = view_with(root, true);
+    ground_of(root, view.as_ref(), window, cx)
 }
 
 /// What the page stands on now (`screen::Ground`): the grid it shows and whether its room
@@ -588,7 +605,7 @@ pub(crate) fn render(
     root.app.screen.refusal_stands(ground.grid(), arranging);
     let (body, band, tiles) = match view {
         None => (div().into_any_element(), None, Vec::new()),
-        Some(View::NotPlayed) => (not_played(cx), None, Vec::new()),
+        Some(View::NotPlayed) => (not_played(root, window, cx), None, Vec::new()),
         Some(View::Fault(unreadable)) => (self::unreadable(root, &unreadable), None, Vec::new()),
         Some(View::Grid(shown)) => {
             let (area, band, tiles) = grid(root, shown, window, cx);
@@ -620,8 +637,77 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// No session is being played: the page's empty state, with `Go to Sessions`.
-fn not_played(cx: &mut Context<SplatRoot>) -> AnyElement {
+/// No session is being played: the page's empty state. It says when a session is played (the
+/// rule of `Sessions::played_session`), then the next steps: `Resume fight` while one fight is
+/// paused, `New session` (on Sessions, as the Notes panel's), and `Arrange`, which needs no
+/// session (`Mode::holds_grid`). `Arrange` waits, and says why under the steps, while the
+/// room is stacked (`arrange::stacked_reason`) or `DM screen.json` cannot be read; then the
+/// file's fault follows, as the page's fault view says it ([`fault_message`]).
+fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let fault = root.app.screen.screen().err().cloned();
+    let waits = if fault.is_some() {
+        Some(ARRANGE_WAITS_FOR_FILE)
+    } else if stacked(room_width(root, window, cx)) {
+        Some(arrange::stacked_reason(root, window, cx))
+    } else {
+        None
+    };
+    let paused = root.app.encounters.paused_run().map(|run| {
+        (
+            run.path.clone(),
+            run.encounter.clone(),
+            root.app.encounters.paused_run_count(),
+        )
+    });
+    let resumes = paused.is_some();
+    let mut steps = div().flex().flex_row().flex_wrap().items_center().gap(S);
+    if let Some((path, name, fights)) = paused {
+        let words = if fights == 1 {
+            format!("Resume “{name}”")
+        } else {
+            crate::design::count(fights, "paused fight", "paused fights")
+        };
+        steps = steps.child(
+            kit::Button::primary("screen-resume", "Resume fight")
+                .icon(icons::RUN)
+                .hint(words)
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    if fights > 1 {
+                        root.show_page(crate::Page::Encounters, cx);
+                    } else if let Some(active) = root.app.campaigns.active_campaign() {
+                        root.app.encounters.open_saved_run(&path, &active);
+                        cx.notify();
+                    }
+                })),
+        );
+    }
+    let new = if resumes {
+        kit::Button::secondary("screen-new-session", "New session")
+    } else {
+        kit::Button::primary("screen-new-session", "New session")
+    };
+    steps = steps
+        .child(
+            new.icon(icons::ADD)
+                .blocked(
+                    root.app
+                        .sessions
+                        .gv_locked()
+                        .then_some("Other sessions wait until you choose what to keep."),
+                )
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.app.sessions.gv_start_new_session();
+                    root.show_page(crate::Page::Sessions, cx);
+                })),
+        )
+        .child(
+            kit::Button::secondary("screen-empty-state-arrange", "Arrange")
+                .name("Arrange the DM screen")
+                .blocked(waits)
+                .on_click(cx.listener(|root, _, window, cx| {
+                    arrange::go(root, screen::Move::Arrange { stacked: false }, window, cx);
+                })),
+        );
     div()
         .flex()
         .flex_col()
@@ -631,23 +717,61 @@ fn not_played(cx: &mut Context<SplatRoot>) -> AnyElement {
             None,
             Vec::new(),
         ))
-        .child(kit::empty_state(
+        .child(crate::gui::pages::page_empty(
+            crate::Page::Screen,
             icons::SCREEN,
             "No session is being played",
-            "It holds the party, the fight and your notes while you play.",
+            Some(NOT_PLAYED_RULE),
             Some(
-                kit::Button::primary("screen-go-sessions", "Go to Sessions").on_click(
-                    cx.listener(|root, _, _, cx| root.show_page(crate::Page::Sessions, cx)),
-                ),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(S)
+                    .child(steps)
+                    .children(waits.map(|why| kit::text(Type::Small, colors().muted, why))),
             ),
         ))
+        .children(fault.map(|fault| {
+            div()
+                .pt(L)
+                .max_w(theme::READER_MEASURE)
+                .child(fault_message(root, &fault))
+        }))
         .into_any_element()
 }
+
+/// Why the empty state's `Arrange` waits while `DM screen.json` cannot be read.
+const ARRANGE_WAITS_FOR_FILE: &str = "Fix DM screen.json to arrange tiles.";
+
+/// When the DM screen shows a session, after the page's purpose (`Page::purpose`).
+pub(crate) const NOT_PLAYED_RULE: &str = "It shows the session you play. A session plays \
+    while a fight is open, a recording is live, or its note is dated today or later.";
 
 /// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
 /// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
 /// `Open the folder`. The rest of the campaign works.
 fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(kit::page_header(
+            crate::Page::Screen.name(),
+            None,
+            Vec::new(),
+        ))
+        .child(
+            div()
+                .max_w(theme::READER_MEASURE)
+                .child(fault_message(root, unreadable)),
+        )
+        .into_any_element()
+}
+
+/// What is wrong with `DM screen.json` and where, the parser's words, the next step and
+/// `Open the folder`: the one message of the file's fault, in the fault view and under the
+/// empty state.
+fn fault_message(root: &SplatRoot, unreadable: &screen::Unreadable) -> kit::Message {
     let c = colors();
     let (first, next) = match unreadable.line {
         Some(line) => (
@@ -672,17 +796,7 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
                 .on_click(move |_, _, cx| cx.open_url(&url)),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(kit::page_header(
-            crate::Page::Screen.name(),
-            None,
-            Vec::new(),
-        ))
-        .child(div().max_w(theme::READER_MEASURE).child(message))
-        .into_any_element()
+    message
 }
 
 fn result_elements<A: Clone + 'static>(

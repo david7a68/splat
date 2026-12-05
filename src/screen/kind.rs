@@ -301,10 +301,12 @@ impl Section {
     }
 }
 
-/// A kind's title, least span (below which a resize stops) and default span (for a new tile).
+/// A kind's title, what it shows (one line, under its title in the `Add tile` and `Add tab`
+/// menus), least span (below which a resize stops) and default span (for a new tile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spec {
     pub title: &'static str,
+    pub about: &'static str,
     pub least: Span,
     pub default: Span,
 }
@@ -313,6 +315,14 @@ pub struct Spec {
 const QUICK_ACTIONS: &str = "quick-actions";
 
 pub const ENTRY_LEAST: Span = span(3, 2);
+
+/// An entry tab's spec, which the `Add tab` menu offers before an entry is chosen.
+pub const ENTRY: Spec = Spec {
+    title: "Entry",
+    about: "An entry you pin, to read in the tile.",
+    least: ENTRY_LEAST,
+    default: span(4, 6),
+};
 
 const fn span(cols: u16, rows: u32) -> Span {
     Span { cols, rows }
@@ -324,26 +334,31 @@ impl Kind {
         match self {
             Self::Party => Spec {
                 title: "Party",
+                about: "Each player\u{2019}s HP, AC and passives.",
                 least: span(2, 2),
                 default: span(4, 3),
             },
             Self::Encounters => Spec {
                 title: "Fights and groups",
+                about: "The plan\u{2019}s fights and groups still to come.",
                 least: span(3, 2),
                 default: span(4, 4),
             },
             Self::Run => Spec {
                 title: "Fight",
+                about: "The open fight: its round, whose turn, and each side.",
                 least: span(2, 1),
                 default: span(3, 2),
             },
             Self::QuickActions(_) => Spec {
                 title: "Quick actions",
+                about: "Tracker actions you choose, as buttons.",
                 least: span(2, 1),
                 default: span(3, 2),
             },
             Self::Due => Spec {
                 title: "Due",
+                about: "Tracker notices that are due now.",
                 // Three columns: at the least width a notice's words keep room for three words
                 // on their first line beside `Done`.
                 least: span(3, 2),
@@ -351,22 +366,21 @@ impl Kind {
             },
             Self::Section(_) => Spec {
                 title: "Section",
+                about: "The words under one heading of a note.",
                 least: span(3, 2),
                 default: span(4, 5),
             },
-            Self::Entry(_) => Spec {
-                title: "Entry",
-                least: ENTRY_LEAST,
-                default: span(4, 6),
-            },
+            Self::Entry(_) => ENTRY,
             Self::Lookup => Spec {
                 title: "Lookup",
+                about: "Search notes and entries in the grid.",
                 least: span(4, 6),
                 default: span(4, 8),
             },
             // It may have any place: it shows one line.
             Self::Unknown(_) => Spec {
                 title: "Tile",
+                about: "A tile this Splat cannot show.",
                 least: span(1, 1),
                 default: span(1, 1),
             },
