@@ -236,7 +236,7 @@ fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     closed
 }
 
-fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
+pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
     if is_open(id, cx) {
         close_layer(window, cx);
     } else {
@@ -415,7 +415,7 @@ fn frame(
 
 /// `container` (the trigger's box) with the layer of `id` open from it (`kit::layer::attach`).
 /// `match_width`: the layer is at least as wide as the trigger (a drop-down's list).
-fn open_from(
+pub(super) fn open_from(
     container: Div,
     id: &ElementId,
     match_width: bool,
@@ -987,8 +987,25 @@ impl Dropdown {
     }
 }
 
-impl RenderOnce for Dropdown {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+/// What a choice's field-like trigger shows (`Dropdown`, `kit::picker::Picker`).
+pub(super) struct ChoiceFrame {
+    pub id: ElementId,
+    pub name: SharedString,
+    /// The chosen words; `None` shows the placeholder in faint.
+    pub words: Option<SharedString>,
+    pub placeholder: SharedString,
+    pub blocked: Option<SharedString>,
+    pub width: Option<Pixels>,
+    pub density: Density,
+    pub locked_look: bool,
+    pub focus: bool,
+    pub small: bool,
+}
+
+impl ChoiceFrame {
+    /// The trigger in its column: the chosen words and a caret in a field-like frame, with its
+    /// keyboard focus kept under the id. A press on it opens or closes the layer of `id`.
+    pub(super) fn column(self, window: &mut Window, cx: &mut App) -> Div {
         let c = colors();
         let open = is_open(&self.id, cx);
         let enabled = self.blocked.is_none();
@@ -1009,10 +1026,7 @@ impl RenderOnce for Dropdown {
         if self.focus && enabled {
             window.focus(&keyboard, cx);
         }
-        let shown = self
-            .chosen
-            .and_then(|index| self.options.get(index).map(|(_, words)| words.clone()));
-        let (words, words_color) = match shown {
+        let (words, words_color) = match self.words.clone() {
             Some(words) => (words, c.text),
             None => (self.placeholder.clone(), c.faint),
         };
@@ -1081,6 +1095,34 @@ impl RenderOnce for Dropdown {
         } else {
             trigger
         };
+        div()
+            .flex()
+            .flex_col()
+            .when_some(self.width, |column, width| column.w(width))
+            .when(self.width.is_none(), |column| column.w_full())
+            .child(trigger)
+    }
+}
+
+impl RenderOnce for Dropdown {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = is_open(&self.id, cx);
+        let enabled = self.blocked.is_none();
+        let column = ChoiceFrame {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            words: self
+                .chosen
+                .and_then(|index| self.options.get(index).map(|(_, words)| words.clone())),
+            placeholder: self.placeholder.clone(),
+            blocked: self.blocked.clone(),
+            width: self.width,
+            density: self.density,
+            locked_look: self.locked_look,
+            focus: self.focus,
+            small: self.small,
+        }
+        .column(window, cx);
         let mut choices: Vec<MenuItem> = self
             .options
             .iter()
@@ -1105,12 +1147,6 @@ impl RenderOnce for Dropdown {
             })
             .collect();
         choices.extend(self.extra);
-        let column = div()
-            .flex()
-            .flex_col()
-            .when_some(self.width, |column, width| column.w(width))
-            .when(self.width.is_none(), |column| column.w_full())
-            .child(trigger);
         if open && enabled {
             let choices = items(&self.id, choices, window, cx);
             open_from(column, &self.id, true, choices, cx)

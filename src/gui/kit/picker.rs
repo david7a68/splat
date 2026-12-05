@@ -1,0 +1,767 @@
+//! A searchable picker (`docs/design-system.md`, Widgets): a choice of one object from a list that
+//! grows with the campaign (every encounter, every event, every World note). A trigger like a
+//! drop-down's opens a raised layer with a search field over a key list. Use it in place of a
+//! `Dropdown` for any list that can grow with the campaign.
+//!
+//! **Cost.** The caller never hands over its rows. It gives a [`PickerSource`], which the picker
+//! asks for what it needs: the matches of the words once for each change of the words or of the
+//! source's revision ([`PickerSource::find`]), and the rows in view as they are drawn
+//! ([`PickerSource::rows`], with a range). A redraw, a key and an open cost O(rows on screen).
+//!
+//! **Identity.** A row is known by its object's key, never by its place or its words: two objects
+//! with one name are two rows (the source gives each a `detail` that tells them apart), the act
+//! is told the key, and the active row follows its object when the rows change under it. When the
+//! active object leaves the source (a sync removed it), no row is active, so no key acts on the
+//! row in its place.
+//!
+//! **Keys.** The search has the keyboard as the layer opens; typing filters, and makes the first
+//! match active. Up, Down, Page Up and Page Down move the active row from the search and from the
+//! list, Home and End from the list; Enter chooses it, from both. Escape closes the layer and
+//! gives the keyboard back to the trigger (the root's Escape, `menu::escape_open_popup`). A press
+//! outside closes it and does nothing else (`menu::dismiss_outside`). Tab leaves the search for
+//! the list, and the list as a key list does.
+//!
+//! **Optional rows.** `clear` adds a row for no choice, first; `create` adds `Create “words”`
+//! while words are typed, after it. Both are rows of the key list.
+use super::key_list::{KeyList, ListKey};
+use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
+use super::{Row, TextField, target};
+use crate::gui::icons;
+use crate::gui::theme::{Density, ICON_SLOT, S, Type, XS, colors};
+use gpui::{
+    AnyElement, App, Context, ElementId, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
+};
+use std::ops::Range;
+use std::rc::Rc;
+
+/// The rows in view at most; more scroll.
+pub const PAGE: usize = 8;
+
+/// The layer's least width.
+const MIN_WIDTH: Pixels = px(240.0);
+
+/// What a picker lists, asked by the picker for only what it draws. `V` is the view that owns
+/// the data (the root); each call reads it as it is now.
+pub trait PickerSource<V>: 'static {
+    /// A row's identity: its object's id.
+    type Key: Clone + PartialEq + std::fmt::Debug + 'static;
+    /// The rows that hold some words, as [`find`](Self::find) made them: places in an index, or
+    /// keys. Read only through `count`, `rows` and `position`.
+    type Matches: 'static;
+    /// What changes whenever the rows can change (a read of the notes, a draft's name). O(1).
+    type Revision: Clone + PartialEq + 'static;
+
+    fn revision(&self, view: &V) -> Self::Revision;
+
+    /// The rows that hold `words` (trimmed and in lower case; empty: every row), in the list's
+    /// order. Called once for each change of the words or of the revision, never per frame. It
+    /// reads an index where the caller has one; a caller with none may make one pass over its
+    /// objects here, and says so.
+    fn find(&self, view: &V, words: &str) -> Self::Matches;
+
+    fn count(&self, matches: &Self::Matches) -> usize;
+
+    /// Rows `range` of `matches` (the rows in view, or the one a key made active).
+    fn rows(
+        &self,
+        view: &V,
+        matches: &Self::Matches,
+        range: Range<usize>,
+    ) -> Vec<PickerRow<Self::Key>>;
+
+    /// Where the object `key` is in `matches`, if it is there: asked only when the revision
+    /// changed under an active row, to keep that row's object active.
+    fn position(&self, view: &V, matches: &Self::Matches, key: &Self::Key) -> Option<usize>;
+}
+
+/// One row as the source gives it.
+pub struct PickerRow<K> {
+    pub key: K,
+    pub words: SharedString,
+    /// What tells this row from another of the same words (its file), in quiet `Small` after
+    /// the words.
+    pub detail: Option<SharedString>,
+}
+
+/// What the DM chose.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick<K> {
+    /// The object of this key.
+    Row(K),
+    /// The `clear` row: no choice.
+    Clear,
+    /// The `create` row, with the typed words (trimmed).
+    Create(String),
+}
+
+/// The act of a pick, on the view that owns the data.
+type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &mut Window, &mut Context<V>)>;
+
+/// A searchable picker. Make it in the view's render with [`Picker::new`] and draw it as a child.
+#[derive(IntoElement)]
+pub struct Picker<V: 'static, S: PickerSource<V>> {
+    id: ElementId,
+    name: SharedString,
+    source: Rc<S>,
+    view: Entity<V>,
+    chosen: Option<(SharedString, Option<S::Key>)>,
+    placeholder: SharedString,
+    search_name: SharedString,
+    clear: Option<SharedString>,
+    create: Option<SharedString>,
+    density: Density,
+    width: Option<Pixels>,
+    blocked: Option<SharedString>,
+    on_pick: Option<OnPick<V, S::Key>>,
+}
+
+impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
+    /// A picker named `name` (its accessible name) over `source`, in the view of `cx`.
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        source: S,
+        cx: &mut Context<V>,
+    ) -> Self {
+        let name = name.into();
+        Self {
+            id: id.into(),
+            search_name: format!("Find in {name}").into(),
+            name,
+            source: Rc::new(source),
+            view: cx.entity(),
+            chosen: None,
+            placeholder: SharedString::default(),
+            clear: None,
+            create: None,
+            density: Density::Read,
+            width: None,
+            blocked: None,
+            on_pick: None,
+        }
+    }
+
+    /// What the trigger shows: the chosen object's words, and its key (its row shows a check).
+    /// `None` as the key: no object is chosen (the `clear` row shows the check).
+    pub fn chosen(mut self, words: impl Into<SharedString>, key: Option<S::Key>) -> Self {
+        self.chosen = Some((words.into(), key));
+        self
+    }
+
+    /// Words shown while nothing is chosen.
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    /// The search field's name and faint hint (`Find an encounter`).
+    pub fn search_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.search_name = name.into();
+        self
+    }
+
+    /// A first row for no choice, with these words (`Any encounter`).
+    pub fn clear(mut self, words: impl Into<SharedString>) -> Self {
+        self.clear = Some(words.into());
+        self
+    }
+
+    /// A row that makes a new object of the typed words, with this verb (`Create`): it reads
+    /// `Create “words”` while words are typed.
+    pub fn create(mut self, verb: impl Into<SharedString>) -> Self {
+        self.create = Some(verb.into());
+        self
+    }
+
+    pub fn density(mut self, density: Density) -> Self {
+        self.density = density;
+        self
+    }
+
+    /// A fixed width (default: its parent's).
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Disabled with a reason on hover.
+    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.blocked = reason.map(Into::into);
+        self
+    }
+
+    /// What a pick does. The layer has closed when it runs.
+    pub fn on_pick(
+        mut self,
+        handler: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        self.on_pick = Some(Rc::new(handler));
+        self
+    }
+}
+
+/// Which row of the list a place is: the optional rows first, then the matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    Clear,
+    Create,
+    Match(usize),
+}
+
+/// The rows of the list as they stand: whether each optional row shows, and the matches' count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Layout {
+    clear: bool,
+    create: bool,
+    matches: usize,
+}
+
+impl Layout {
+    fn lead(self) -> usize {
+        usize::from(self.clear) + usize::from(self.create)
+    }
+
+    fn count(self) -> usize {
+        self.lead() + self.matches
+    }
+
+    fn slot(self, row: usize) -> Option<Slot> {
+        match row {
+            0 if self.clear => Some(Slot::Clear),
+            row if self.create && row == usize::from(self.clear) => Some(Slot::Create),
+            row => {
+                let at = row.checked_sub(self.lead())?;
+                (at < self.matches).then_some(Slot::Match(at))
+            }
+        }
+    }
+
+    fn row(self, slot: Slot) -> Option<usize> {
+        match slot {
+            Slot::Clear => self.clear.then_some(0),
+            Slot::Create => self.create.then_some(usize::from(self.clear)),
+            Slot::Match(at) => (at < self.matches).then_some(self.lead() + at),
+        }
+    }
+}
+
+/// The active row's identity, kept apart from its place so it follows its object.
+#[derive(Clone, Debug, PartialEq)]
+enum Active<K> {
+    Clear,
+    Create,
+    Row(K),
+}
+
+/// The words' matches, for the revision and the words they were found for.
+struct Found<M, R> {
+    revision: R,
+    words: String,
+    matches: M,
+}
+
+/// A picker's own state, kept under its id: the one owner of its words, its matches, its
+/// active row and its scroll.
+struct PickerState<K, M, R> {
+    words: String,
+    found: Option<Found<M, R>>,
+    layout: Layout,
+    list: KeyList,
+    active: Option<Active<K>>,
+    /// The layer was open in the last frame: the search takes the keyboard once, as it opens.
+    was_open: bool,
+}
+
+impl<K, M, R> Default for PickerState<K, M, R> {
+    fn default() -> Self {
+        Self {
+            words: String::new(),
+            found: None,
+            layout: Layout::default(),
+            list: KeyList::default(),
+            active: None,
+            was_open: false,
+        }
+    }
+}
+
+/// The options a refresh needs from the picker: whether it has its optional rows.
+#[derive(Clone, Copy)]
+struct Rows {
+    clear: bool,
+    create: bool,
+}
+
+impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
+    /// The one path that makes the matches agree with the source and the words, for a draw, a
+    /// key and a press alike. A new search makes its first match active (else `Create`); rows
+    /// that changed under the same words keep the active object, or none is active. True when
+    /// the rows changed.
+    fn refresh<V, S>(&mut self, source: &S, view: &V, rows: Rows) -> bool
+    where
+        S: PickerSource<V, Key = K, Matches = M, Revision = R>,
+    {
+        let revision = source.revision(view);
+        let words = self.words.trim().to_lowercase();
+        let (same_revision, same_words) = self.found.as_ref().map_or((false, false), |found| {
+            (found.revision == revision, found.words == words)
+        });
+        if same_revision && same_words {
+            return false;
+        }
+        let matches = source.find(view, &words);
+        let layout = Layout {
+            clear: rows.clear,
+            create: rows.create && !words.is_empty(),
+            matches: source.count(&matches),
+        };
+        let opened = self.found.is_none();
+        self.layout = layout;
+        let row = if same_words || opened {
+            // The rows changed under the words: the active object keeps the keyboard where it
+            // now is; gone, no row is active.
+            match &self.active {
+                None => None,
+                Some(Active::Clear) => layout.row(Slot::Clear),
+                Some(Active::Create) => layout.row(Slot::Create),
+                Some(Active::Row(key)) => source
+                    .position(view, &matches, key)
+                    .and_then(|at| layout.row(Slot::Match(at))),
+            }
+        } else if words.is_empty() {
+            None
+        } else if layout.matches > 0 {
+            layout.row(Slot::Match(0))
+        } else {
+            layout.row(Slot::Create)
+        };
+        self.found = Some(Found {
+            revision,
+            words,
+            matches,
+        });
+        self.select(row, source, view);
+        true
+    }
+
+    /// Make `row` the active row (or none), and keep its identity.
+    fn select<V, S>(&mut self, row: Option<usize>, source: &S, view: &V)
+    where
+        S: PickerSource<V, Key = K, Matches = M, Revision = R>,
+    {
+        match row {
+            Some(row) => {
+                self.list.select(row);
+                self.active = self.identity(row, source, view);
+            }
+            None => {
+                self.list.reset();
+                self.active = None;
+            }
+        }
+    }
+
+    /// The identity of row `row`: one row asked of the source for a match.
+    fn identity<V, S>(&self, row: usize, source: &S, view: &V) -> Option<Active<K>>
+    where
+        S: PickerSource<V, Key = K, Matches = M, Revision = R>,
+    {
+        match self.layout.slot(row)? {
+            Slot::Clear => Some(Active::Clear),
+            Slot::Create => Some(Active::Create),
+            Slot::Match(at) => {
+                let found = self.found.as_ref()?;
+                let row = source.rows(view, &found.matches, at..at + 1).pop()?;
+                Some(Active::Row(row.key))
+            }
+        }
+    }
+
+    /// What a choice of row `row` picks.
+    fn pick(&self, row: usize) -> Option<Pick<K>> {
+        match (self.layout.slot(row)?, self.identity_of_active(row)?) {
+            (Slot::Clear, _) => Some(Pick::Clear),
+            (Slot::Create, _) => Some(Pick::Create(self.words.trim().to_owned())),
+            (Slot::Match(_), Active::Row(key)) => Some(Pick::Row(key)),
+            _ => None,
+        }
+    }
+
+    /// The kept identity of the active row, when `row` is it.
+    fn identity_of_active(&self, row: usize) -> Option<Active<K>> {
+        (self.list.active(self.layout.count()) == Some(row))
+            .then(|| self.active.clone())
+            .flatten()
+    }
+
+    /// The layer closed: the next open starts with no words and no active row.
+    fn close(&mut self) {
+        self.words.clear();
+        self.found = None;
+        self.layout = Layout::default();
+        self.list.reset();
+        self.active = None;
+    }
+}
+
+/// What a key or a press did.
+enum Outcome<K> {
+    /// Not the picker's key.
+    Pass,
+    /// The active row moved, or the rows changed under it.
+    Moved,
+    Pick(Pick<K>),
+}
+
+impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = is_open(&self.id, cx) && self.blocked.is_none();
+        let (words, key) = self
+            .chosen
+            .map_or((None, None), |(words, key)| (Some(words), key));
+        let column = ChoiceFrame {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            words,
+            placeholder: self.placeholder.clone(),
+            blocked: self.blocked.clone(),
+            width: self.width,
+            density: self.density,
+            locked_look: false,
+            focus: false,
+            small: false,
+        }
+        .column(window, cx);
+        let state = window.use_keyed_state(child(&self.id, "picker"), cx, |_, _| {
+            PickerState::<S::Key, S::Matches, S::Revision>::default()
+        });
+        if !open {
+            // Closed: nothing is asked of the source, and the next open starts afresh.
+            state.update(cx, |state, _| {
+                if state.was_open {
+                    state.was_open = false;
+                    state.close();
+                }
+            });
+            return column;
+        }
+        let part = Part {
+            id: self.id.clone(),
+            source: self.source,
+            view: self.view,
+            state,
+            rows: Rows {
+                clear: self.clear.is_some(),
+                create: self.create.is_some(),
+            },
+            on_pick: self.on_pick,
+            row_height: self.density.control(),
+        };
+        let first = part.state.update(cx, |state, cx| {
+            let view = part.view.read(cx);
+            part.refresh_in(state, view);
+            !std::mem::replace(&mut state.was_open, true)
+        });
+        let (words, layout) = {
+            let state = part.state.read(cx);
+            (state.words.clone(), state.layout)
+        };
+        let c = colors();
+        let field_state = part.state.clone();
+        let field_view = part.view.clone();
+        let field = TextField::new(child(&self.id, "search"), words.clone())
+            .search()
+            .placeholder(format!("{}…", self.search_name))
+            .name(self.search_name.clone())
+            .focus(first)
+            .on_change(move |words: &str, _, cx| {
+                field_state.update(cx, |state, _| words.clone_into(&mut state.words));
+                field_view.update(cx, |_, cx| cx.notify());
+            });
+        let keys = part.clone();
+        let mut content = div().flex().flex_col().min_w(MIN_WIDTH).child(
+            div()
+                .py(XS)
+                .capture_key_down(move |event, window, cx| keys.key(event, true, window, cx))
+                .child(field),
+        );
+        if layout.matches == 0 && !words.trim().is_empty() {
+            content = content.child(div().px(S).py(XS).child(super::text(
+                Type::Small,
+                c.muted,
+                format!("Nothing matches “{}”.", words.trim()),
+            )));
+        }
+        if layout.count() > 0 {
+            let rows = part.clone();
+            let keys = part.clone();
+            let (clear, create, chosen) = (self.clear, self.create, key);
+            let list = part.state.read(cx).list.draw(
+                child(&self.id, "list"),
+                format!("{} choices", self.name),
+                part.row_height,
+                (layout.count(), PAGE),
+                move |range, _, cx| rows.rows(range, (&clear, &create, &chosen), cx),
+                move |event, window, cx| keys.key(event, false, window, cx),
+            );
+            content = content.child(list);
+        }
+        open_from(column, &self.id, true, content, cx)
+    }
+}
+
+/// An open picker's parts, shared by its field's keys, its list's keys and its rows.
+struct Part<V: 'static, S: PickerSource<V>> {
+    id: ElementId,
+    source: Rc<S>,
+    view: Entity<V>,
+    state: Entity<PickerState<S::Key, S::Matches, S::Revision>>,
+    rows: Rows,
+    on_pick: Option<OnPick<V, S::Key>>,
+    row_height: Pixels,
+}
+
+impl<V: 'static, S: PickerSource<V>> Clone for Part<V, S> {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            source: Rc::clone(&self.source),
+            view: self.view.clone(),
+            state: self.state.clone(),
+            rows: self.rows,
+            on_pick: self.on_pick.clone(),
+            row_height: self.row_height,
+        }
+    }
+}
+
+impl<V: 'static, S: PickerSource<V>> Part<V, S> {
+    fn refresh_in(
+        &self,
+        state: &mut PickerState<S::Key, S::Matches, S::Revision>,
+        view: &V,
+    ) -> bool {
+        state.refresh(&*self.source, view, self.rows)
+    }
+
+    /// A key in the search (`from_field`) or in the list.
+    fn key(&self, event: &KeyDownEvent, from_field: bool, window: &mut Window, cx: &mut App) {
+        let outcome = self.state.update(cx, |state, cx| {
+            let view = self.view.read(cx);
+            // The rows changed since the last draw (a sync): they agree again, and the key
+            // moves from the active object's new place, or from none.
+            let changed = self.refresh_in(state, view);
+            let count = state.layout.count();
+            match state.list.key(&event.keystroke, count, PAGE, from_field) {
+                None if changed => Outcome::Moved,
+                None => Outcome::Pass,
+                Some(ListKey::Moved) => {
+                    let row = state.list.active(count);
+                    state.active = row.and_then(|row| state.identity(row, &*self.source, view));
+                    Outcome::Moved
+                }
+                Some(ListKey::Act(row)) => state.pick(row).map_or(Outcome::Moved, Outcome::Pick),
+            }
+        });
+        match outcome {
+            Outcome::Pass => return,
+            Outcome::Moved => self.view.update(cx, |_, cx| cx.notify()),
+            Outcome::Pick(pick) => self.choose(pick, window, cx),
+        }
+        cx.stop_propagation();
+    }
+
+    /// A press on row `row`, as it was drawn.
+    fn press(&self, row: usize, window: &mut Window, cx: &mut App) {
+        let pick = self.state.update(cx, |state, cx| {
+            let view = self.view.read(cx);
+            // A press on a row of rows that changed since they were drawn picks nothing.
+            if self.refresh_in(state, view) {
+                return None;
+            }
+            state.select(Some(row), &*self.source, view);
+            state.pick(row)
+        });
+        match pick {
+            Some(pick) => self.choose(pick, window, cx),
+            None => self.view.update(cx, |_, cx| cx.notify()),
+        }
+    }
+
+    /// The one way a pick ends: the layer closes, then the caller's act runs.
+    fn choose(&self, pick: Pick<S::Key>, window: &mut Window, cx: &mut App) {
+        close_open_popup(window, cx);
+        self.state.update(cx, |state, _| {
+            state.was_open = false;
+            state.close();
+        });
+        let on_pick = self.on_pick.clone();
+        self.view.update(cx, |view, cx| {
+            if let Some(on_pick) = on_pick {
+                on_pick(view, pick, window, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    /// The rows in `range`: the optional rows, then the matches the source gives for the rest.
+    fn rows(
+        &self,
+        range: Range<usize>,
+        (clear, create, chosen): (
+            &Option<SharedString>,
+            &Option<SharedString>,
+            &Option<S::Key>,
+        ),
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let state = self.state.read(cx);
+        let layout = state.layout;
+        let active = state.list.active(layout.count());
+        let words = state.words.trim().to_owned();
+        let matched: Range<usize> = {
+            let lead = layout.lead();
+            range.start.max(lead) - lead..range.end.max(lead) - lead
+        };
+        let found = state
+            .found
+            .as_ref()
+            .filter(|_| !matched.is_empty())
+            .map(|found| {
+                self.source
+                    .rows(self.view.read(cx), &found.matches, matched.clone())
+            })
+            .unwrap_or_default();
+        let mut found = found.into_iter();
+        range
+            .filter_map(|row| {
+                let (id, words, detail, checked, icon) = match layout.slot(row)? {
+                    Slot::Clear => (
+                        "clear".to_owned(),
+                        clear.clone()?,
+                        None,
+                        chosen.is_none(),
+                        None,
+                    ),
+                    Slot::Create => (
+                        "create".to_owned(),
+                        SharedString::from(format!("{} “{words}”", create.clone()?)),
+                        None,
+                        false,
+                        Some(icons::ADD),
+                    ),
+                    Slot::Match(_) => {
+                        let PickerRow { key, words, detail } = found.next()?;
+                        let checked = chosen.as_ref() == Some(&key);
+                        (format!("row:{key:?}"), words, detail, checked, None)
+                    }
+                };
+                Some(self.row(
+                    row,
+                    (id, words, detail),
+                    (checked, icon),
+                    active == Some(row),
+                ))
+            })
+            .collect()
+    }
+
+    /// One row: its check or icon slot, its words, its detail.
+    fn row(
+        &self,
+        row: usize,
+        (id, words, detail): (String, SharedString, Option<SharedString>),
+        (checked, icon): (bool, Option<&'static str>),
+        active: bool,
+    ) -> AnyElement {
+        let c = colors();
+        let name = match &detail {
+            Some(detail) => format!("{words} · {detail}"),
+            None => words.to_string(),
+        };
+        let mark = icon.or(checked.then_some(icons::OK));
+        let press = self.clone();
+        let item = Row::new(child(&self.id, &id), name.clone())
+            .listed()
+            .height(self.row_height)
+            .selected(active)
+            .on_click(move |_, window, cx| press.press(row, window, cx))
+            .child(
+                div()
+                    .w(ICON_SLOT - S)
+                    .flex_none()
+                    .children(mark.map(|mark| super::icon(mark, Type::Body, c.text))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .gap(XS)
+                    .flex_1()
+                    .min_w_0()
+                    // The words stay whole before the detail does; a long name keeps room
+                    // for the start of its detail.
+                    .child(match detail {
+                        Some(_) => super::text::one_line(Type::Body, c.text, words)
+                            .flex_shrink_0()
+                            .max_w(gpui::relative(0.7)),
+                        None => super::text::one_line(Type::Body, c.text, words),
+                    })
+                    .children(detail.map(|detail| {
+                        super::text::one_line(Type::Small, c.muted, detail).min_w_0()
+                    })),
+            );
+        // Tests: the chosen row says so by its name, as a drop-down's checked item does.
+        let item = if checked {
+            target(item, format!("{name} (checked)"))
+        } else {
+            item
+        };
+        item.into_any_element()
+    }
+}
+
+/// An element id under the picker's.
+fn child(id: &ElementId, part: &str) -> ElementId {
+    ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.to_owned().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Layout, Slot};
+
+    #[test]
+    fn the_optional_rows_come_first_and_the_matches_after() {
+        let layout = Layout {
+            clear: true,
+            create: true,
+            matches: 3,
+        };
+        assert_eq!(layout.count(), 5);
+        let slots: Vec<_> = (0..6).map(|row| layout.slot(row)).collect();
+        assert_eq!(
+            slots,
+            [
+                Some(Slot::Clear),
+                Some(Slot::Create),
+                Some(Slot::Match(0)),
+                Some(Slot::Match(1)),
+                Some(Slot::Match(2)),
+                None
+            ]
+        );
+        for row in 0..5 {
+            assert_eq!(layout.row(layout.slot(row).unwrap()), Some(row));
+        }
+        let plain = Layout {
+            clear: false,
+            create: true,
+            matches: 1,
+        };
+        assert_eq!(plain.slot(0), Some(Slot::Create));
+        assert_eq!(plain.slot(1), Some(Slot::Match(0)));
+        assert_eq!(plain.row(Slot::Clear), None);
+    }
+}

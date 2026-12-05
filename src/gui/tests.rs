@@ -516,7 +516,187 @@ fn the_kit_parts_work() {
         gallery(&mut shell, |g| g.pressed.join(",")),
         "rename,primary"
     );
+    the_picker_works(&mut shell);
     shell.wait(std::time::Duration::from_millis(200));
+    // The picker at the smallest window and at a whole 1080p one: matches, none (with Create),
+    // and Clear.
+    for (w, h) in [(960.0, 1080.0), (1920.0, 1080.0)] {
+        let mut shell = Shell::with_size("gpui-kit", Seed::Campaign, size(px(w), px(h)));
+        shell.update(|root, _, cx| {
+            root.gallery = Some(Gallery::default());
+            cx.notify();
+        });
+        shell.click("id:g-picker");
+        shell.type_text("ambush");
+        shell.capture(&format!("gpui-kit__07-picker-matches__{w}x{h}"));
+        shell.type_text("zzz");
+        shell.capture(&format!("gpui-kit__08-picker-no-match__{w}x{h}"));
+        shell.press("escape");
+        shell.click("id:g-picker");
+        shell.press("down");
+        shell.capture(&format!("gpui-kit__09-picker-clear__{w}x{h}"));
+    }
+}
+
+/// The kit's searchable picker (`kit::picker`), on the gallery's `Fight`: its search has the
+/// keyboard as it opens; typing filters and makes the first match active; Down goes on from the
+/// search; Enter picks by the row's id (the second of two `Bridge Ambush`es); no match says so
+/// and offers `Create`; `Clear` is a row; Escape gives the keyboard back to the trigger; a
+/// press outside closes it and does nothing else; at 5,000 rows the active row stays in view;
+/// a row a sync removes under the keyboard is not picked; and a redraw or a key asks the source
+/// for as many rows at 10,000 as at 5,000.
+fn the_picker_works(shell: &mut Shell) {
+    use super::gallery::{FIGHT_FINDS, FIGHT_ROWS_ASKED};
+    use super::kit::Pick;
+    let picked = |shell: &mut Shell| {
+        shell.read(|root| root.gallery.as_ref().expect("the gallery").picked.clone())
+    };
+    let search = "Find a fight";
+    shell.click("id:g-picker");
+    assert!(shell.bounds(search).is_some(), "the picker opened");
+    // The search has the keyboard: the words land in it (one input, as an input method gives
+    // them), and the first match is active.
+    shell.insert_text("ambush");
+    assert!(
+        shell.bounds("Bridge Ambush · Bridge Ambush 1.md").is_some()
+            && shell.bounds("Bridge Ambush · Bridge Ambush 2.md").is_some(),
+        "two fights of one name are two rows, told apart by their files"
+    );
+    assert!(shell.bounds("Fight 7").is_none(), "typing filters");
+    shell.capture("gpui-kit__04-picker-matches__1200x800");
+    shell.press("down enter");
+    assert_eq!(
+        picked(shell),
+        Some(Pick::Row(1)),
+        "Down from the search, then Enter, picks the second Bridge Ambush by its id"
+    );
+    assert!(shell.bounds(search).is_none(), "a pick closes the picker");
+    // Opened again, it starts afresh; with no match it says so, and Enter creates.
+    shell.click("id:g-picker");
+    assert!(
+        shell
+            .bounds("Bridge Ambush · Bridge Ambush 2.md (checked)")
+            .is_some(),
+        "the chosen fight shows its check"
+    );
+    shell.type_text("zzz");
+    assert!(shell.bounds("Fight 7").is_none());
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Nothing matches “zzz”."),
+        "no match says so"
+    );
+    shell.capture("gpui-kit__05-picker-no-match__1200x800");
+    shell.press("enter");
+    assert_eq!(picked(shell), Some(Pick::Create("zzz".to_owned())));
+    // Clear is the first row: Down from the empty search, then Enter.
+    shell.click("id:g-picker");
+    shell.capture("gpui-kit__06-picker-clear__1200x800");
+    shell.press("down enter");
+    assert_eq!(picked(shell), Some(Pick::Clear));
+    // Escape closes it and gives the keyboard back to its trigger: Enter opens it again.
+    shell.click("id:g-picker");
+    shell.press("escape");
+    assert!(shell.bounds(search).is_none(), "Escape closed the picker");
+    shell.press("enter");
+    assert!(
+        shell.bounds(search).is_some(),
+        "Enter on its trigger opened it"
+    );
+    // A press outside closes it and presses nothing.
+    let pressed = gallery_pressed(shell);
+    shell.click("Start fight");
+    assert!(
+        shell.bounds(search).is_none(),
+        "the press outside closed it"
+    );
+    assert_eq!(
+        gallery_pressed(shell),
+        pressed,
+        "the press that closed the picker pressed nothing"
+    );
+    // At 5,000 rows: Up from the search goes to the last row, which comes into view.
+    shell.update(|root, _, cx| {
+        root.gallery.as_mut().expect("the gallery").fights = Some(5_000);
+        cx.notify();
+    });
+    shell.click("id:g-picker");
+    shell.press("up");
+    let list = shell.bounds("Fight choices").expect("the list");
+    let last = shell.bounds("Fight 4999").expect("the last row is drawn");
+    assert!(
+        last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.0),
+        "the active row is in view: {last:?} in {list:?}"
+    );
+    shell.press("pageup");
+    assert!(
+        shell.bounds("Fight 4991").is_some(),
+        "Page Up moved the active row a page and kept it in view"
+    );
+    shell.press("escape");
+    // A sync removes the row with the keyboard: Enter picks nothing in its place.
+    shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").picked = None);
+    shell.click("id:g-picker");
+    shell.press("down down down");
+    shell.update(|root, _, cx| {
+        let gallery = root.gallery.as_mut().expect("the gallery");
+        gallery.gone = Some(1);
+        gallery.revision += 1;
+        cx.notify();
+    });
+    shell.press("enter");
+    assert_eq!(
+        picked(shell),
+        None,
+        "the removed row's place is not picked by a key meant for it"
+    );
+    shell.press("escape");
+    // The cost of a redraw and of a key does not grow with the rows: 5,000, then 10,000.
+    let mut costs = Vec::new();
+    for fights in [5_000, 10_000] {
+        shell.update(move |root, _, cx| {
+            let gallery = root.gallery.as_mut().expect("the gallery");
+            gallery.fights = Some(fights);
+            gallery.gone = None;
+            gallery.revision += 1;
+            cx.notify();
+        });
+        shell.click("id:g-picker");
+        let count = || {
+            (
+                FIGHT_ROWS_ASKED.with(std::cell::Cell::get),
+                FIGHT_FINDS.with(std::cell::Cell::get),
+            )
+        };
+        let start = count();
+        shell.update(|_, _, cx| cx.notify());
+        let redraw = count();
+        shell.press("down");
+        let key = count();
+        costs.push((
+            redraw.0 - start.0,
+            redraw.1 - start.1,
+            key.0 - redraw.0,
+            key.1 - redraw.1,
+        ));
+        shell.press("escape");
+    }
+    assert_eq!(
+        costs[0], costs[1],
+        "a redraw and a key ask as many rows at 10,000 as at 5,000: {costs:?}"
+    );
+    assert!(
+        // A settle draws a few frames, each of the rows in view (and one over).
+        costs[0].0 > 0 && costs[0].0 <= 6 * (super::kit::picker::PAGE + 1),
+        "a redraw asks only for the rows in view: {costs:?}"
+    );
+    assert_eq!(costs[0].1, 0, "a redraw searches nothing: {costs:?}");
+}
+
+fn gallery_pressed(shell: &mut Shell) -> Vec<&'static str> {
+    shell.read(|root| root.gallery.as_ref().expect("the gallery").pressed.clone())
 }
 
 /// The rail, the side panel and a page's columns keep the widths the DM drags them to
