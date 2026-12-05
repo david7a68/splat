@@ -47,6 +47,69 @@ pub fn fight_of_run(fights: &[PlanFight]) -> std::collections::HashMap<Uuid, usi
     by_run
 }
 
+/// Which sessions plan each fight: the plan links of each session note (`plan_links_in`), by the
+/// fight's name in ASCII lower case (a plan link names its fight in any ASCII case), with the
+/// sessions' numbers, smallest first, once each. Made once for each read of the session folder
+/// that changed a note (`SessionFolder::planned`), never for a row or a frame: a row looks its
+/// name up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlannedIn {
+    by_name: std::collections::HashMap<String, Vec<u32>>,
+}
+
+impl PlannedIn {
+    /// From each session's number and the names its plan links.
+    pub fn new<'a>(sessions: impl IntoIterator<Item = (u32, &'a [String])>) -> Self {
+        let mut by_name: std::collections::HashMap<String, Vec<u32>> =
+            std::collections::HashMap::new();
+        for (number, names) in sessions {
+            for name in names {
+                by_name
+                    .entry(name.to_ascii_lowercase())
+                    .or_default()
+                    .push(number);
+            }
+        }
+        for numbers in by_name.values_mut() {
+            numbers.sort_unstable();
+            numbers.dedup();
+        }
+        Self { by_name }
+    }
+
+    /// The numbers of the sessions whose plan links the fight `name`.
+    pub fn of(&self, name: &str) -> &[u32] {
+        self.by_name
+            .get(&name.to_ascii_lowercase())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// `Planned in Session 4`, `Planned in Sessions 4 and 7`, `Planned in Sessions 4, 7, 9
+    /// and 2 more`; `None` when no plan links the fight.
+    pub fn words(&self, name: &str) -> Option<String> {
+        const NAMED: usize = 3;
+        let numbers = self.of(name);
+        let list =
+            |numbers: &[u32]| -> Vec<String> { numbers.iter().map(u32::to_string).collect() };
+        match numbers {
+            [] => None,
+            [one] => Some(format!("Planned in Session {one}")),
+            _ if numbers.len() <= NAMED => {
+                let (last, first) = numbers.split_last()?;
+                Some(format!(
+                    "Planned in Sessions {} and {last}",
+                    list(first).join(", ")
+                ))
+            }
+            _ => Some(format!(
+                "Planned in Sessions {} and {} more",
+                list(&numbers[..NAMED]).join(", "),
+                numbers.len() - NAMED
+            )),
+        }
+    }
+}
+
 /// One encounter note, as the page lists it.
 pub struct Template {
     pub path: String,

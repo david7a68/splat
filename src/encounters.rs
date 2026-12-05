@@ -293,6 +293,22 @@ fn run_copy_word(label: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The page's one writer of a note it owns (an encounter, a group, a campaign creature): the
+/// file whole, and only while it holds `seen` (`None`: a new file). These are not world notes,
+/// which `world::texts::Texts::write` writes.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "an encounter, group or campaign creature note, not a world note"
+)]
+fn write_page_note(
+    root: &std::path::Path,
+    relative: &str,
+    seen: Option<&str>,
+    text: &str,
+) -> Result<(), String> {
+    write_note(root, relative, seen, text).map(|_| ())
+}
+
 fn named_note_path(root: &std::path::Path, folder: &str, name: &str) -> Result<String, String> {
     let stem: String = name
         .trim()
@@ -1565,6 +1581,10 @@ struct CreatureFields {
     name: String,
     hp: String,
     armor_class: String,
+    /// What a roll of its initiative adds (`splat_stats.initiative`), as typed: `+2`, `-1`.
+    initiative: String,
+    /// Its challenge rating (`splat_creature.cr_text`), as typed: `2`, `1/4`. Its XP follows it.
+    cr: String,
     /// The creature's text, a document of its own (layout PR 9b).
     body: TextDraft,
 }
@@ -1572,6 +1592,10 @@ struct CreatureFields {
 /// A creature the DM made their own, open beside the roster.
 struct CreatureEditor {
     recovery: disk::Recovery,
+    /// `New` for a creature the DM makes up beside the roster: it has no file until its first
+    /// Save, which writes it in `MADE_UP_FOLDER` and adds it to the roster; `path` is empty
+    /// until then.
+    origin: design::save_row::DraftOrigin,
     path: String,
     baseline: String,
     fields: CreatureFields,
@@ -1580,9 +1604,58 @@ struct CreatureEditor {
     /// drafts' revisions, so a quiet frame compares two numbers.
     same_body: KeptCompare,
     error: Option<String>,
-    focus: bool,
+    /// The field that takes the keyboard in the next frame (the pane just opened, or a
+    /// roster row asked to set its CR); asking ends it.
+    focus: Option<forms::CreatureField>,
 }
+/// Where a creature made up beside the roster is saved, under the campaign's folder.
+const MADE_UP_FOLDER: &str = "Creatures";
+
+/// A whole number for a creature field, or the field's reason.
+fn creature_number(text: &str, word: &str) -> Result<u32, String> {
+    text.trim()
+        .parse::<u32>()
+        .map_err(|_| format!("{word} must be a whole number."))
+}
+
 impl CreatureEditor {
+    /// A creature the DM makes up beside the roster: no file yet, its name to type first.
+    fn made_up() -> Self {
+        let id = Uuid::new_v4();
+        let fields = CreatureFields {
+            name: String::new(),
+            hp: String::new(),
+            armor_class: String::new(),
+            initiative: String::new(),
+            cr: String::new(),
+            body: TextDraft::default(),
+        };
+        Self {
+            recovery: Default::default(),
+            origin: design::save_row::DraftOrigin::New,
+            path: String::new(),
+            // Only its id: its first Save writes the note whole from the fields (`text`).
+            baseline: format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: creature\nsplat_name: New creature\n---\n"
+            ),
+            saved: fields.clone(),
+            fields,
+            same_body: KeptCompare::default(),
+            error: None,
+            focus: Some(forms::CreatureField::Name),
+        }
+    }
+
+    /// The id of a made-up creature not saved yet.
+    fn made_up_id(&self) -> Option<Uuid> {
+        if self.origin != design::save_row::DraftOrigin::New {
+            return None;
+        }
+        Entry::parse("new.md", &self.baseline)
+            .ok()
+            .map(|entry| entry.id)
+    }
+
     fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
         let text = fs::read_to_string(note_path(root, path)?)
             .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
@@ -1596,21 +1669,34 @@ impl CreatureEditor {
                 .and_then(Value::as_i64)
                 .map_or_else(String::new, |n| n.to_string())
         };
+        let initiative = entry
+            .fields
+            .get("splat_stats")
+            .and_then(|stats| stats.get("initiative"))
+            .and_then(|stat| stat.get("value"))
+            .and_then(Value::as_i64)
+            .map_or_else(String::new, |bonus| format!("{bonus:+}"));
         let fields = CreatureFields {
             hp: stat("max_hp"),
             armor_class: stat("armor_class"),
+            initiative,
+            cr: crate::library::presentation::challenge_text(&entry)
+                .and_then(|text| text.split_whitespace().next())
+                .unwrap_or_default()
+                .to_owned(),
             body: TextDraft::new(entry.body.trim()),
             name: entry.name,
         };
         Ok(Self {
             recovery: Default::default(),
+            origin: design::save_row::DraftOrigin::Saved,
             path: path.to_owned(),
             baseline: text,
             saved: fields.clone(),
             fields,
             same_body: KeptCompare::default(),
             error: None,
-            focus: true,
+            focus: Some(forms::CreatureField::Hp),
         })
     }
     fn dirty(&self) -> bool {
@@ -1618,6 +1704,8 @@ impl CreatureEditor {
         saved.name != now.name
             || saved.hp != now.hp
             || saved.armor_class != now.armor_class
+            || saved.initiative != now.initiative
+            || saved.cr != now.cr
             || !self.body_saved()
     }
 
@@ -1633,32 +1721,76 @@ impl CreatureEditor {
             name,
             hp,
             armor_class,
+            initiative,
+            cr,
             body,
         } = &self.fields;
         if name.trim().is_empty() {
             return Err("Enter a name.".into());
         }
-        let number = |text: &str, word: &str| {
-            text.trim()
-                .parse::<u32>()
-                .map_err(|_| format!("{word} must be a whole number."))
+        let new_hp = creature_number(hp, "Hit points")?;
+        let new_armor_class = creature_number(armor_class, "Armor class")?;
+        let new_initiative = match initiative.trim() {
+            "" => 0,
+            typed => typed
+                .strip_prefix('+')
+                .unwrap_or(typed)
+                .parse::<i32>()
+                .ok()
+                .filter(|bonus| (-20..=40).contains(bonus))
+                .ok_or("Initiative must be a whole number from -20 to +40, such as +2.")?,
         };
-        let new_hp = number(hp, "Hit points")?;
-        let new_armor_class = number(armor_class, "Armor class")?;
-        Entry::parse(&self.path, &self.baseline)?;
+        let new_cr = cr.trim();
+        if !new_cr.is_empty() && content::stat_blocks::challenge_xp(new_cr).is_none() {
+            return Err("CR must be a challenge rating, such as 2 or 1/4.".into());
+        }
+        // Saved as a note keeps it, with its XP and proficiency bonus.
+        let new_cr = content::stat_blocks::complete_challenge(new_cr);
+        let new_cr = new_cr.as_str();
+        let path = if self.path.is_empty() {
+            "new.md"
+        } else {
+            &self.path
+        };
+        let base = Entry::parse(path, &self.baseline)?;
+        if self.origin == design::save_row::DraftOrigin::New {
+            // A made-up creature's first Save writes its note whole from what the DM typed.
+            let stat = |value: i64| yaml(&format!("{{value: {value}}}"));
+            let mut stats = Mapping::new();
+            stats.insert("max_hp".into(), stat(i64::from(new_hp)));
+            stats.insert("armor_class".into(), stat(i64::from(new_armor_class)));
+            stats.insert("initiative".into(), stat(i64::from(new_initiative)));
+            let mut creature = Mapping::new();
+            if !new_cr.is_empty() {
+                creature.insert("cr_text".into(), new_cr.into());
+            }
+            let mut fields = Mapping::new();
+            fields.insert("splat_id".into(), base.id.to_string().into());
+            fields.insert("splat_kind".into(), "creature".into());
+            fields.insert("splat_name".into(), name.trim().into());
+            fields.insert("splat_creature".into(), Value::Mapping(creature));
+            fields.insert("splat_stats".into(), Value::Mapping(stats));
+            return content::formats::write(path, &fields, body.as_str());
+        }
         {
             let text = if self.body_saved() {
                 self.baseline.clone()
             } else {
                 with_body(&self.baseline, body)
             };
-            let mut stats = Entry::parse(&self.path, &text)?.fields["splat_stats"].clone();
+            let entry = Entry::parse(path, &text)?;
+            let mut stats = entry.fields["splat_stats"].clone();
             for (key, changed, value) in [
-                ("max_hp", *hp != self.saved.hp, new_hp),
+                ("max_hp", *hp != self.saved.hp, i64::from(new_hp)),
                 (
                     "armor_class",
                     *armor_class != self.saved.armor_class,
-                    new_armor_class,
+                    i64::from(new_armor_class),
+                ),
+                (
+                    "initiative",
+                    *initiative != self.saved.initiative,
+                    i64::from(new_initiative),
                 ),
             ] {
                 if changed {
@@ -1672,10 +1804,37 @@ impl CreatureEditor {
             if *name != self.saved.name {
                 changes.push(("splat_name", Some(name.trim().into())));
             }
+            if *cr != self.saved.cr {
+                let mut creature = entry
+                    .fields
+                    .get("splat_creature")
+                    .cloned()
+                    .filter(Value::is_mapping)
+                    .unwrap_or_else(|| Value::Mapping(Mapping::new()));
+                let creature_fields = creature.as_mapping_mut().ok_or("Missing creature")?;
+                if new_cr.is_empty() {
+                    creature_fields.remove("cr_text");
+                } else {
+                    creature_fields.insert("cr_text".into(), new_cr.into());
+                }
+                changes.push(("splat_creature", Some(creature)));
+            }
             content::formats::patch_model(&text, &changes)
         }
     }
     fn save(&mut self, root: &std::path::Path) -> Result<(), String> {
+        let text = self.text()?;
+        if self.origin == design::save_row::DraftOrigin::New {
+            // Its first Save: a free file name from its name, in the made-up folder.
+            let path = named_note_path(root, MADE_UP_FOLDER, &self.fields.name)?;
+            Entry::parse(&path, &text)?;
+            write_page_note(root, &path, None, &text)?;
+            self.path = path;
+            self.origin = design::save_row::DraftOrigin::Saved;
+            self.baseline = text;
+            self.saved = self.fields.clone();
+            return Ok(());
+        }
         self.recovery.check(
             root,
             &mut self.path,
@@ -1684,11 +1843,7 @@ impl CreatureEditor {
         )?;
         let text = self.text()?;
         Entry::parse(&self.path, &text)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "an encounter or group note, not a world note"
-        )]
-        write_note(root, &self.path, Some(&self.baseline), &text)?;
+        write_page_note(root, &self.path, Some(&self.baseline), &text)?;
         let body = Entry::parse(&self.path, &text)?.body.trim().to_owned();
         let _ = self.fields.body.replace(body);
         self.baseline = text;
@@ -2990,11 +3145,23 @@ pub enum KeptResult {
     /// One removed group or encounter: each removed note is its own object, with its own Undo,
     /// so a removal of another note never ends this one's (AGENTS.md: one Undo per object).
     Removed(Removal),
+    /// One encounter made by Duplicate, by the new note's id: its Undo removes that note while
+    /// it holds the bytes Duplicate wrote (`Encounters::duplicated`).
+    Duplicated(Removal),
     /// `Encounter saved.` or `Group saved.` (`message`), with no Undo.
     Saved,
     /// `Rules and runs draft discarded.` with its Undo (`discarded_options`): only Rules and runs
     /// shows it (`run_settings`).
     OptionsDiscarded,
+}
+
+/// An encounter Duplicate wrote: its path, the exact bytes (its Undo removes the file only
+/// while it holds them), its name and the name it was made from.
+struct Duplicated {
+    path: String,
+    bytes: Vec<u8>,
+    name: String,
+    from: String,
 }
 
 /// Whose removal a `KeptResult::Removed` is: the removed note's id (`Encounters::removed`). A
@@ -3430,6 +3597,10 @@ pub struct Encounters {
     /// removal of the same note replaces one. Its result in `removals` ends with it
     /// (`end_gone_removals`).
     removed: std::collections::BTreeMap<Removal, groups::RemovedNote>,
+    /// Each encounter Duplicate made, by its new id, until its Undo, a reload of the campaign,
+    /// or a new read that no longer finds it. Its result is in `removals` with the others of
+    /// one note (`end_gone_removals`).
+    duplicated: std::collections::BTreeMap<Removal, Duplicated>,
     /// The removals' results, newest first, apart from `kept`: there can be one per removed
     /// note, so only the list walks them, once per frame, a line each; the editors and the
     /// other kinds' ends never do.
@@ -3469,11 +3640,19 @@ pub struct Story<'a> {
     /// The Timeline's events, with each run's looked up (`Book::events_by_run`).
     pub events: crate::timeline::RunEvents<'a>,
     pub sessions: &'a [crate::timeline::SessionLink],
-    /// What the two say, as their sources' revisions: the Timeline's events
-    /// (`Timeline::revision`) and the Sessions folder's listing (`Sessions::notes_revision`).
-    /// The ledger keeps In progress by it (review of #875, #589). `None`: a story with no
-    /// sources (a test's fixed lists), so what reads it is worked out on each frame.
-    pub revision: Option<(crate::design::memo::Revision, u64)>,
+    /// Which sessions plan each fight (`Sessions::planned`): a Ready row's `Planned in
+    /// Session 4`.
+    pub planned: &'a splat_session_records::encounters::PlannedIn,
+    /// What the three say, as their sources' revisions: the Timeline's events
+    /// (`Timeline::revision`), the Sessions folder's listing (`Sessions::notes_revision`) and
+    /// its plans (`Sessions::planned`). The ledger keeps its rows by it (review of #875, #589).
+    /// `None`: a story with no sources (a test's fixed lists), so what reads it is worked out
+    /// on each frame.
+    pub revision: Option<(
+        crate::design::memo::Revision,
+        u64,
+        crate::design::memo::Revision,
+    )>,
 }
 /// What the DM asked for from a row of the list. One press in a frame, so one of these.
 #[derive(Clone, Debug)]
@@ -3488,6 +3667,8 @@ pub enum ListAction {
     OpenGroup(String),
     RemoveGroup(String),
     RemoveEncounter(String),
+    /// A Ready row's `Duplicate`: a new note, a new id and a free name, opened.
+    Duplicate(String),
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 enum EditorPane {
@@ -4685,6 +4866,7 @@ impl Encounters {
         // Its path can be out of date after this, so undo could put it where nothing lists it.
         self.deleted_run = None;
         self.removed.clear();
+        self.duplicated.clear();
         self.end_gone_removals();
         self.active = Some(campaign.clone());
         self.draft = None;
@@ -5095,10 +5277,29 @@ impl Encounters {
         let Some(editor) = &mut self.creature else {
             return;
         };
+        let made_up = editor.made_up_id();
         match editor.save(&active.path) {
-            Ok(()) => self.creature_saved(active, modules),
+            Ok(()) => {
+                self.creature_saved(active, modules);
+                // A creature made up beside the roster joins it at its first Save.
+                if let Some(id) = made_up {
+                    self.add_to_draft(id);
+                }
+            }
             Err(e) => editor.error = Some(e),
         }
+    }
+
+    /// `New creature` in Add participants: a creature the DM makes up opens beside the roster,
+    /// in Add participants' place; its first Save writes it and adds it to the roster.
+    pub fn new_creature(&mut self) {
+        if self.creature_dirty() {
+            self.error = Some(BLOCKED_BY_CREATURE.to_owned());
+            return;
+        }
+        self.clear_notice();
+        self.creature = Some(CreatureEditor::made_up());
+        self.editor_pane = EditorPane::Add;
     }
     /// The open creature was saved: it closes and the campaign's creatures are read again.
     fn creature_saved(&mut self, active: &Campaign, modules: &[Module]) {
@@ -5539,6 +5740,19 @@ impl Encounters {
             }
             // V6: a finished change has the success tone. Its name tells two removals' Undos
             // apart.
+            KeptResult::Duplicated(id) => {
+                let (name, from) = self
+                    .duplicated
+                    .get(&id)
+                    .map_or(("", ""), |made| (made.name.as_str(), made.from.as_str()));
+                Said::new(crate::sentence!("Made {} from {}.", name, from))
+                    .undo(
+                        UndoStep::of(Verb::Copy, "encounter")
+                            .tell_apart(name)
+                            .pressed_as(FooterPress::UndoRemoval),
+                    )
+                    .into()
+            }
             KeptResult::Removed(id) => {
                 let (noun, name) = self.removed.get(&id).map_or(("encounter", ""), |removed| {
                     (removed.noun(), removed.name.as_str())
@@ -5663,7 +5877,18 @@ impl Encounters {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
+        if !self.duplicated.is_empty() {
+            // A duplicate whose note a read no longer finds (removed, or moved outside Splat)
+            // has nothing left for its Undo to remove.
+            let found: std::collections::HashSet<Uuid> = snapshot
+                .templates
+                .iter()
+                .map(|template| template.id)
+                .collect();
+            self.duplicated.retain(|id, _| found.contains(&id.0));
+        }
         if self.removed.is_empty() {
+            self.end_gone_removals();
             return;
         }
         let mut ids = std::collections::HashSet::new();
@@ -5689,8 +5914,10 @@ impl Encounters {
     /// changes, never on a frame.
     fn end_gone_removals(&mut self) {
         let removed = &self.removed;
+        let duplicated = &self.duplicated;
         self.removals.end_unreachable(|mark| match mark.0.kind {
             KeptResult::Removed(id) => removed.contains_key(&id),
+            KeptResult::Duplicated(id) => duplicated.contains_key(&id),
             _ => true,
         });
     }
@@ -5775,6 +6002,16 @@ impl Encounters {
         let kinds = self.kept_results(false);
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
+        }
+        // The open encounter's own Duplicate result, by its id: the copy opens with it.
+        if let Some(id) = self.draft.as_ref().map(|draft| Removal(draft.id)) {
+            let owner = KeptOwner {
+                root: root.to_owned(),
+                kind: KeptResult::Duplicated(id),
+            };
+            if let Some(shown) = self.removals.get(&owner) {
+                messages.kept(shown.outcome(frame, |_| self.kept_outcome(owner.kind)));
+            }
         }
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
@@ -6065,6 +6302,7 @@ impl Encounters {
                     }
                 }
             }
+            KeptResult::Duplicated(id) => self.undo_duplicate(id, campaign),
             KeptResult::Removed(id) => {
                 let Some(noun) = self.removed.get(&id).map(groups::RemovedNote::noun) else {
                     return false;
@@ -6126,6 +6364,136 @@ impl Encounters {
             .ok_or("The note changed on disk. Nothing was removed.")?;
         groups::RemovedNote::remove(active, &shown, kind)
     }
+    /// Duplicate the encounter at `path`: a new note with a new id and a free name (`<name>
+    /// copy`, `<name> copy 2`), with the same roster, loot and text, and none of its saved runs or
+    /// History. It opens, and leaves a result whose Undo removes the new note.
+    fn duplicate(&mut self, active: &Campaign, campaigns: &Campaigns, path: &str) {
+        if self.draft_dirty() {
+            self.error = Some(BLOCKED_BY_DRAFT.to_owned());
+            return;
+        }
+        let made = (|| -> Result<Duplicated, String> {
+            let snapshot = self
+                .snapshot
+                .as_ref()
+                .ok_or("Still reading this campaign.")?;
+            let text = fs::read_to_string(note_path(&active.path, path)?)
+                .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
+            let source = Entry::parse(path, &text)?;
+            if source.kind != "encounter" {
+                return Err("This note is not an encounter.".into());
+            }
+            let names: std::collections::HashSet<String> = snapshot
+                .templates
+                .iter()
+                .map(|template| template.name.to_lowercase())
+                .collect();
+            let base = format!("{} copy", source.name);
+            let name = (1..1000)
+                .map(|n| {
+                    if n == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base} {n}")
+                    }
+                })
+                .find(|name| !names.contains(&name.to_lowercase()))
+                .ok_or("Too many copies of this encounter.")?;
+            let id = Uuid::new_v4();
+            let copy = content::formats::patch_model(
+                &text,
+                &[
+                    ("splat_id", Some(id.to_string().into())),
+                    ("splat_name", Some(name.clone().into())),
+                ],
+            )?;
+            let parsed = Entry::parse(path, &copy)?;
+            if parsed.id != id || parsed.name != name {
+                return Err("Splat could not give the copy its own id and name.".into());
+            }
+            let new_path = named_note_path(&active.path, "Encounters", &name)?;
+            write_page_note(&active.path, &new_path, None, &copy)?;
+            Ok(Duplicated {
+                path: new_path,
+                bytes: copy.into_bytes(),
+                name,
+                from: source.name,
+            })
+        })();
+        match made {
+            Ok(made) => {
+                let id = Removal(
+                    Entry::parse(&made.path, &String::from_utf8_lossy(&made.bytes))
+                        .map(|entry| entry.id)
+                        .unwrap_or_default(),
+                );
+                let path = made.path.clone();
+                self.duplicated.insert(id, made);
+                Self::record_kept(
+                    &mut self.removals,
+                    self.active.as_ref(),
+                    KeptResult::Duplicated(id),
+                );
+                self.reload_snapshot(active, campaigns.modules());
+                self.saved = true;
+                self.list_act(ListAction::Edit(path), active, campaigns);
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// The Undo of a Duplicate: the new note goes while it holds the bytes Duplicate wrote, and
+    /// its editor closes when it is open with no changes. A changed note, or an open editor
+    /// with changes, stays, and the result says why.
+    fn undo_duplicate(&mut self, id: Removal, campaign: Option<(&Campaign, &[Module])>) -> bool {
+        let Some(made) = self.duplicated.get(&id) else {
+            return false;
+        };
+        let (Some((active, modules)), Some(name)) = (campaign, Some(made.name.clone())) else {
+            return false;
+        };
+        let open = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.path == made.path);
+        if open && self.draft_dirty() {
+            self.error = Some(format!(
+                "{name} has changes that are not saved. Save or discard them first."
+            ));
+            return false;
+        }
+        let path = match note_path(&active.path, &made.path) {
+            Ok(path) => path,
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            }
+        };
+        use splat_campaign::file_batch::{Print, Refusal, Written, remove_seen};
+        match remove_seen(&path, &Print::of(&made.bytes)) {
+            Written::Done(_) | Written::Unsynced(..) => {
+                self.duplicated.remove(&id);
+                if open {
+                    self.draft = None;
+                }
+                self.reload_snapshot(active, modules);
+                self.saved = true;
+                self.error = None;
+                true
+            }
+            Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                self.error = Some(format!(
+                    "{name} changed since it was made. Nothing was removed."
+                ));
+                false
+            }
+            outcome => {
+                self.error = Some(outcome.words(&path).unwrap_or_default());
+                false
+            }
+        }
+    }
+
     /// Remove a group or an encounter the list shows: a new removal with its own Undo. An
     /// earlier removal keeps its own.
     fn remove_note(&mut self, active: &Campaign, campaigns: &Campaigns, path: &str, kind: &str) {
@@ -6170,6 +6538,7 @@ impl Encounters {
             ListAction::RemoveEncounter(path) => {
                 self.remove_note(active, campaigns, &path, "encounter");
             }
+            ListAction::Duplicate(path) => self.duplicate(active, campaigns, &path),
             ListAction::Resume(path) => self.open_saved_run(&path, active),
             ListAction::ContinueFight(path) => self.continue_saved_run(&path, active),
             ListAction::ReadHistory(path) => {
@@ -9562,6 +9931,7 @@ mod tests {
         let story = Story {
             events: book.run_events(),
             sessions: &[],
+            planned: &Default::default(),
             revision: None,
         };
         let body = page.ledger_data(&story);

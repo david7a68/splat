@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::model::{
-    Body, GroupRow, History, Ledger, PastRow, ReadRun, ReadyRow, RunRow,
+    Body, GroupRow, History, Ledger, LedgerShown, PastRow, ReadRun, ReadyRow, RunRow,
 };
 use splat_encounters_ui::encounters::{Encounters, ListAction, Story};
 
@@ -20,13 +20,16 @@ pub(super) fn render(
 ) -> AnyElement {
     let header = root.app.encounters.list_header();
     let sessions = root.app.sessions.links();
+    let planned = root.app.sessions.planned();
     let revision = Some((
         root.app.timeline.revision(),
         root.app.sessions.notes_revision(),
+        planned.revision(),
     ));
     let story = Story {
         events: root.app.timeline.run_events(),
         sessions: &sessions,
+        planned,
         revision,
     };
     let body = root.app.encounters.ledger_data(&story);
@@ -226,6 +229,9 @@ fn columns(window: &mut Window, ledger: &Ledger) -> Columns {
             format!("{} · {form}", row.detail)
         };
         widest = widest.max(facts(window, &row.name, &line, 0));
+        if let Some(planned) = &row.planned {
+            widest = widest.max(kit::measure::width(window, Type::Small, planned));
+        }
         let mut parts = vec![
             button_width(window, "Start fight", true, false, true),
             button_width(window, "Edit", false, true, false),
@@ -275,15 +281,19 @@ fn ledger_body(
     let columns = columns(window, ledger);
     let state = &root.pages.encounters;
     let (groups_open, history_open) = (state.groups_open, state.history_open);
+    let words = state.search.clone();
+    let shown = ledger.search(&words);
+    let searching = !words.trim().is_empty();
     let c = colors();
-    let mut body = div().flex().flex_col().w_full().children(issues_block(
-        &ledger.issues,
-        state.issues_open,
-        cx,
-    ));
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .children(issues_block(&ledger.issues, state.issues_open, cx))
+        .child(search_line(&words, cx));
 
     // In progress.
-    let mut heading = kit::label("In progress", ledger.in_progress.len());
+    let mut heading = kit::label("In progress", shown.in_progress.len());
     if let Some(order) = ledger.in_progress_order {
         heading = heading.child(kit::text(Type::Label, c.muted, format!("· {order}")));
     }
@@ -291,8 +301,8 @@ fn ledger_body(
     if let Some(words) = &ledger.in_progress_reason {
         body = body.child(reason(words.clone()));
     }
-    for row in &ledger.in_progress {
-        body = body.child(run_row(row, &columns, cx));
+    for &at in &shown.in_progress {
+        body = body.child(run_row(&ledger.in_progress[at], &columns, cx));
     }
     body = body.child(kit::gap(L));
 
@@ -300,16 +310,18 @@ fn ledger_body(
     body = body.child(
         div()
             .pb(XS)
-            .child(kit::label("Ready to run", ledger.ready.len())),
+            .child(kit::label("Ready to run", shown.ready.len())),
     );
     if let Some(blocked) = ledger.ready_blocked {
         body = body.child(reason(blocked));
     }
     if ledger.ready.is_empty() {
         body = body.child(reason("None ready. Select New encounter."));
+    } else if shown.ready.is_empty() {
+        body = body.child(reason("No encounter name holds these words."));
     }
-    for row in &ledger.ready {
-        body = body.child(ready_row(row, &columns, cx));
+    for at in (0..shown.ready.len()).filter_map(|row| shown.ready.at(row)) {
+        body = body.child(ready_row(&ledger.ready[at], &columns, cx));
     }
     body = body.child(kit::gap(L));
 
@@ -322,7 +334,11 @@ fn ledger_body(
         body = body.child(section_heading(
             "encounters-groups-section",
             "Groups",
-            ledger.group_count,
+            if searching {
+                shown.group_count()
+            } else {
+                ledger.group_count
+            },
             groups_open,
             cx.listener(|root: &mut SplatRoot, _, _, cx| {
                 root.pages.encounters.groups_open ^= true;
@@ -331,16 +347,20 @@ fn ledger_body(
         ));
         if groups_open {
             let mut sets = div().flex().flex_col().pl(L);
-            for (index, set) in ledger.groups.iter().enumerate() {
+            let mut first = true;
+            for (set, kept) in ledger.groups.iter().zip(&shown.groups) {
+                if kept.is_empty() {
+                    continue;
+                }
                 sets = sets.child(kit::heading(
                     kit::Heading::Group {
                         title: &set.title,
-                        count: set.rows.len(),
+                        count: kept.len(),
                     },
-                    index == 0,
+                    std::mem::take(&mut first),
                 ));
-                for row in &set.rows {
-                    sets = sets.child(group_row(row, &columns, cx));
+                for at in (0..kept.len()).filter_map(|row| kept.at(row)) {
+                    sets = sets.child(group_row(&set.rows[at], &columns, cx));
                 }
             }
             body = body.child(sets);
@@ -362,6 +382,7 @@ fn ledger_body(
     let names = names.min((columns.facts - L * 2.0).max(px(80.0)));
     body = body.child(history_block(
         &ledger.history,
+        (&shown, searching),
         &columns,
         history_open,
         names,
@@ -554,6 +575,9 @@ fn ready_row(row: &ReadyRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
     let mut items = vec![
         kit::MenuItem::new("Edit encounter").on_click(act(cx, ListAction::Edit(row.path.clone()))),
     ];
+    items.push(
+        kit::MenuItem::new("Duplicate").on_click(act(cx, ListAction::Duplicate(row.path.clone()))),
+    );
     // Where Remove cannot act, it says why in its place (T6).
     items.push(
         kit::MenuItem::new("Remove")
@@ -633,7 +657,48 @@ fn ready_facts(row: &ReadyRow, line: impl IntoElement, cx: &mut Context<SplatRoo
             .on_click(act(cx, ListAction::Edit(row.path.clone()))),
         format!("Open {}", row.name),
     );
-    div().flex().flex_col().min_w_0().child(name).child(line)
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .child(name)
+        .child(line)
+        .children(
+            row.planned
+                .as_ref()
+                .map(|planned| kit::text(Type::Small, c.muted, planned.clone()).truncate()),
+        )
+}
+
+/// The list's search: it keeps the rows whose names hold its words, in every list. `Clear`
+/// beside it while it has words; Escape in it clears them too.
+fn search_line(words: &str, cx: &mut Context<SplatRoot>) -> Div {
+    let mut line = div().flex().flex_row().items_center().gap(S).pb(L).child(
+        div().flex_1().child(
+            kit::TextField::new("encounters-list-search", words.to_owned())
+                .search()
+                .name("Search encounters, groups and runs by name")
+                .placeholder("Find an encounter, group or run by name…")
+                .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
+                    root.pages.encounters.search = words.to_owned();
+                    cx.notify();
+                }))
+                .on_escape(super::editor::on_key(cx, |root: &mut SplatRoot| {
+                    root.pages.encounters.search.clear();
+                })),
+        ),
+    );
+    if !words.is_empty() {
+        line = line.child(
+            kit::Button::quiet("encounters-list-search-clear", "Clear")
+                .density(Density::Read)
+                .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
+                    root.pages.encounters.search.clear();
+                    cx.notify();
+                })),
+        );
+    }
+    line
 }
 
 fn group_row(row: &GroupRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> Div {
@@ -724,6 +789,7 @@ type Repair = Box<dyn Fn(&mut SplatRoot)>;
 
 fn history_block(
     history: &History,
+    (shown, searching): (&LedgerShown, bool),
     columns: &Columns,
     open: bool,
     names: Pixels,
@@ -741,10 +807,15 @@ fn history_block(
         .flat_map(|(_, runs)| runs)
         .any(|run| run.read.is_some());
     let open = open || forced;
+    let count = if searching {
+        shown.history.iter().map(|kept| kept.len()).sum()
+    } else {
+        history.count
+    };
     block = block.child(section_heading(
         "encounters-history-section",
         "History",
-        history.count,
+        count,
         open,
         cx.listener(|root: &mut SplatRoot, _, _, cx| {
             root.pages.encounters.history_open ^= true;
@@ -755,15 +826,22 @@ fn history_block(
         return block;
     }
     let mut sessions = div().flex().flex_col().pl(L);
-    for (index, (label, runs)) in history.sessions.iter().enumerate() {
+    let mut first = true;
+    for ((label, runs), kept) in history.sessions.iter().zip(&shown.history) {
+        if kept.is_empty() {
+            continue;
+        }
         sessions = sessions.child(kit::heading(
             kit::Heading::Group {
                 title: label,
-                count: runs.len(),
+                count: kept.len(),
             },
-            index == 0,
+            std::mem::take(&mut first),
         ));
-        for run in runs {
+        for run in (0..kept.len())
+            .filter_map(|row| kept.at(row))
+            .map(|at| &runs[at])
+        {
             sessions = sessions.child(past_row(run, columns, cx));
             if let Some(read) = &run.read {
                 sessions = sessions

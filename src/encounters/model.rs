@@ -6,6 +6,7 @@
 use super::*;
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::SavedRunInfo;
+use splat_content::matching::{NameList, Shown};
 use std::path::PathBuf;
 
 pub use super::disk::DiskView;
@@ -70,8 +71,12 @@ pub(super) struct LedgerInputs {
     history_blocked: Option<&'static str>,
     /// The ended run read in History.
     history_read: crate::design::memo::Revision,
-    /// The Timeline's events and the Sessions folder's listing.
-    story: Option<(crate::design::memo::Revision, u64)>,
+    /// The Timeline's events, the Sessions folder's listing and its plans.
+    story: Option<(
+        crate::design::memo::Revision,
+        u64,
+        crate::design::memo::Revision,
+    )>,
     /// The clock the age words were made at; it moves when the first of them changes.
     clock: u64,
 }
@@ -84,6 +89,8 @@ pub struct Ledger {
     /// Why there is no row: the run folder's fault, or no unfinished run.
     pub in_progress_reason: Option<String>,
     pub ready: Vec<ReadyRow>,
+    /// The Ready rows' names, for the list's search (`Ledger::search`).
+    pub ready_names: NameList,
     /// Why every Start waits (an unsaved draft).
     pub ready_blocked: Option<&'static str>,
     pub groups: Vec<GroupSet>,
@@ -122,6 +129,8 @@ pub struct ReadyRow {
     /// The short reason Start waits, painted after it; `go_to_run` adds the link to the run.
     pub short_reason: Option<&'static str>,
     pub go_to_run: bool,
+    /// `Planned in Session 4`: the sessions whose plan links this encounter (`PlannedIn`).
+    pub planned: Option<String>,
     /// Why `Remove` waits: a saved run of it keeps it (`list::has_saved_run`). The menu shows
     /// `Remove` either way, blocked with this reason.
     pub remove_blocked: Option<&'static str>,
@@ -131,6 +140,56 @@ pub struct ReadyRow {
 pub struct GroupSet {
     pub title: String,
     pub rows: Vec<GroupRow>,
+    /// The rows' names, for the list's search (`Ledger::search`).
+    pub names: NameList,
+}
+
+/// What the list's search keeps of each list (`Ledger::search`): the rows' places, in order.
+/// Made from the lists' name indexes (`NameList`), so a search reads only the names its words
+/// can be in, never every row.
+pub struct LedgerShown {
+    pub in_progress: Vec<usize>,
+    pub ready: Shown,
+    /// For each set of Groups, in order.
+    pub groups: Vec<Shown>,
+    /// For each session of History, in order.
+    pub history: Vec<Shown>,
+}
+
+impl LedgerShown {
+    /// How many group rows the search keeps.
+    pub fn group_count(&self) -> usize {
+        self.groups.iter().map(Shown::len).sum()
+    }
+}
+
+impl Ledger {
+    /// The rows whose names hold `words`, in any case; with no words, every row. In progress
+    /// stays a few rows, so its names are tested one by one.
+    pub fn search(&self, words: &str) -> LedgerShown {
+        let words = words.trim().to_lowercase();
+        LedgerShown {
+            in_progress: self
+                .in_progress
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| words.is_empty() || row.name.to_lowercase().contains(&words))
+                .map(|(at, _)| at)
+                .collect(),
+            ready: self.ready_names.holding(&words),
+            groups: self
+                .groups
+                .iter()
+                .map(|set| set.names.holding(&words))
+                .collect(),
+            history: self
+                .history
+                .names
+                .iter()
+                .map(|names| names.holding(&words))
+                .collect(),
+        }
+    }
 }
 
 pub struct GroupRow {
@@ -150,6 +209,8 @@ pub struct History {
     /// Why it is empty or cannot be read; then nothing else shows.
     pub reason: Option<String>,
     pub sessions: Vec<(String, Vec<PastRow>)>,
+    /// Each session's row names, in its order, for the list's search (`Ledger::search`).
+    pub names: Vec<NameList>,
     pub unreadable: Vec<String>,
 }
 
@@ -430,7 +491,7 @@ impl Encounters {
             &snapshot.templates,
             &runs,
             live.as_ref(),
-            start_blocked,
+            (start_blocked, story.planned),
         );
         let groups = group_sets(snapshot, group_blocked);
         let read = self
@@ -454,6 +515,7 @@ impl Encounters {
             in_progress,
             in_progress_reason,
             ready_blocked: start_blocked,
+            ready_names: NameList::new(ready.iter().map(|row| row.name.as_str())),
             ready,
             group_count: snapshot.groups.len(),
             groups,
@@ -536,7 +598,10 @@ fn ready_rows(
     templates: &Templates,
     runs: &super::runs::RunsNow<'_>,
     live: Option<&SavedRunInfo>,
-    blocked: Option<&'static str>,
+    (blocked, planned): (
+        Option<&'static str>,
+        &splat_session_records::encounters::PlannedIn,
+    ),
 ) -> Vec<ReadyRow> {
     page.ready
         .iter()
@@ -582,6 +647,7 @@ fn ready_rows(
                 start_blocked,
                 short_reason,
                 go_to_run: open && short_reason.is_some(),
+                planned: planned.words(&template.name),
                 remove_blocked: list::has_saved_run(templates, runs, row)
                     .then_some(list::KEPT_BY_RUNS),
             }
@@ -616,6 +682,7 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
     if !any.is_empty() {
         sets.push(GroupSet {
             title: "For any encounter".to_owned(),
+            names: NameList::new(any.iter().map(|row| row.name.as_str())),
             rows: any,
         });
     }
@@ -628,6 +695,7 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
         if !own.is_empty() {
             sets.push(GroupSet {
                 title: format!("For {name}"),
+                names: NameList::new(own.iter().map(|row| row.name.as_str())),
                 rows: own,
             });
         }
@@ -636,6 +704,7 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
     if !orphans.is_empty() {
         sets.push(GroupSet {
             title: groups::ENCOUNTER_DELETED.to_owned(),
+            names: NameList::new(orphans.iter().map(|row| row.name.as_str())),
             rows: orphans,
         });
     }
@@ -654,6 +723,7 @@ fn history_view(
             count: 0,
             reason: Some(fault.list_words(true).to_owned()),
             sessions: Vec::new(),
+            names: Vec::new(),
             unreadable: Vec::new(),
         };
     }
@@ -662,10 +732,11 @@ fn history_view(
             count: 0,
             reason: Some("No ended fights yet.".to_owned()),
             sessions: Vec::new(),
+            names: Vec::new(),
             unreadable: Vec::new(),
         };
     }
-    let sessions = page
+    let sessions: Vec<(String, Vec<PastRow>)> = page
         .history
         .iter()
         .map(|session| {
@@ -702,6 +773,10 @@ fn history_view(
     History {
         count: page.ended_count(),
         reason: None,
+        names: sessions
+            .iter()
+            .map(|(_, rows)| NameList::new(rows.iter().map(|row| row.name.as_str())))
+            .collect(),
         sessions,
         unreadable: page
             .unreadable
@@ -859,6 +934,9 @@ pub struct RosterRow {
     /// The row's creature edit in its menu, by the one case it is: `Make it yours` copies a
     /// package creature into the campaign; `Edit creature` opens the campaign's own in place.
     pub make_yours: Option<&'static str>,
+    /// The row's creature has no XP (`difficulty::creature_xp`): `XP not known` with `Set CR`,
+    /// whose hover is these words (which file, and what Set CR does).
+    pub set_cr: Option<String>,
     pub first: bool,
     pub last: bool,
     pub form: Option<RowForm>,
@@ -1403,6 +1481,16 @@ impl Encounters {
         self.make_it_yours(slot, active, modules);
     }
 
+    /// A row's `Set CR` (its creature has no XP): the creature opens beside the roster, as
+    /// `Make it yours` opens it (a package creature is copied for this row first), with its CR
+    /// taking the keyboard.
+    pub fn set_cr(&mut self, slot: usize, active: &Campaign, modules: &[Module]) {
+        self.make_it_yours(slot, active, modules);
+        if let Some(editor) = self.creature.as_mut() {
+            editor.focus = Some(forms::CreatureField::Cr);
+        }
+    }
+
     /// Add participants (`add_pane`), as data. The ranking is kept until its key changes.
     pub fn add_view(&mut self, filter: Filter) -> Option<AddView> {
         if self.draft.is_none() && self.group_draft.is_some() {
@@ -1854,6 +1942,25 @@ fn roster_row(
                 MAKE_IT_YOURS
             }
         }),
+        set_cr: creature
+            .filter(|c| !c.party && !missing)
+            .zip(definition)
+            .filter(|(_, entry)| crate::difficulty::creature_xp(entry).is_none())
+            .map(|_| {
+                let own = resolved
+                    .and_then(|id| snapshot.catalogue.entries.get(&id))
+                    .filter(|indexed| indexed.private);
+                match own {
+                    Some(_) => "Its CR is not set. Set CR opens it here, at its CR.".to_owned(),
+                    None => format!(
+                        "{} gives no CR that Splat can read. Set CR makes a copy for this \
+                         campaign, in this row, and opens it at its CR.",
+                        resolved
+                            .and_then(|id| snapshot.catalogue.entries.get(&id))
+                            .map_or("Its file", |indexed| indexed.entry.path.as_str())
+                    ),
+                }
+            }),
         first: i == 0,
         last: i + 1 == count,
         form,

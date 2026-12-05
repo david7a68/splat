@@ -97,6 +97,85 @@ fn encounter_list() {
         "a ledger build walks each encounter, group and event a bounded number of times: \
          {other_walks} for {rows} rows"
     );
+    // The list's search keeps the rows whose names hold its words, in Ready and in Groups,
+    // from each list's name index: a frame with words tests only the names they can be in,
+    // never each of the 600 rows (200 encounters, 200 groups and 200 runs).
+    shell.click("Groups section");
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("group 19");
+    for name in ["Scale group 19", "Scale group 190", "Scale group 199"] {
+        assert!(
+            shell.bounds(&format!("Edit group {name}")).is_some(),
+            "the search keeps {name}"
+        );
+    }
+    for name in ["Scale group 1", "Scale group 20"] {
+        assert!(
+            shell.bounds(&format!("Edit group {name}")).is_none(),
+            "the search leaves out {name}"
+        );
+    }
+    let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
+    shell.settle();
+    tested();
+    shell.frame_cost(1);
+    let names = tested();
+    assert!(
+        (1..=60).contains(&names),
+        "a frame of the search tests the names its words can be in: {names} of 600"
+    );
+    shell.press("escape");
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("SHRINE");
+    assert!(
+        shell.bounds("Open Shrine of Cinders").is_some()
+            && shell.bounds("More actions for Bridge Ambush").is_none(),
+        "the search keeps the rows whose names hold its words, in any case"
+    );
+    shell.press("escape");
+    assert!(
+        shell.bounds("More actions for Bridge Ambush").is_some(),
+        "Escape clears the search and every row comes back"
+    );
+    // A Ready row says which sessions plan it, from the plans' index, which follows a change
+    // of one note: a link in any case, two sessions, then one.
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
+    let folder = crate::sessions::folder(&campaign).unwrap();
+    let session = |shell: &mut Shell, number: u32, plan: &str| {
+        std::fs::write(
+            folder.join(format!("Session {number}.md")),
+            format!(
+                "---\nsession_id: {}\nsession_number: {number}\nsession_title: Plans\nsession_date: 2026-02-0{number}\n---\n\n## Plan for tonight\n\n{plan}\n",
+                uuid::Uuid::from_u128(u128::from(number) + 9000),
+            ),
+        )
+        .unwrap();
+        shell.update(|root, _, _| root.app.sessions.refresh());
+    };
+    session(
+        &mut shell,
+        2,
+        "- [[shrine of cinders]]\n- [ ] Talk to [[Hobb the Miller]]",
+    );
+    session(
+        &mut shell,
+        3,
+        "- [[Shrine of Cinders]]\n- [[Scale fight 7]]",
+    );
+    assert!(
+        shown(&mut shell, "Planned in Sessions 2 and 3"),
+        "Shrine of Cinders is planned in two sessions"
+    );
+    assert!(
+        !shown(&mut shell, "Planned in Session 3"),
+        "a row says only its own plans: Scale fight 7 is no Ready row"
+    );
+    session(&mut shell, 3, "- [ ] Rest at the inn");
+    assert!(
+        shown(&mut shell, "Planned in Session 2"),
+        "a plan that no longer links it leaves its row"
+    );
+    shell.capture("encounter-build__01b-search-and-plans__1200x800");
     let mut shell = small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
@@ -370,6 +449,94 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     shell.click("id:encounter-back");
     ready(&mut shell);
+    // Duplicate: a new note with its own id and the next free name, opened, with a result
+    // whose Undo removes it. Each copy owns its result: the Undo of the first keeps the
+    // second's, and a copy changed since refuses its Undo with the reason.
+    let encounters = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        campaign.path.join("Encounters")
+    });
+    let id_line = |text: &str| {
+        text.lines()
+            .find(|line| line.starts_with("splat_id:"))
+            .map(str::to_owned)
+    };
+    let duplicate = |shell: &mut Shell| {
+        let menu = first_target(shell, "id:menu:Encounters/Shrine of Cinders.md");
+        shell.click(&menu);
+        shell.click("Duplicate");
+        assert!(shell.read(|root| root.app.encounters.editor_open()));
+    };
+    duplicate(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.draft_name()),
+        Some("Shrine of Cinders copy".to_owned()),
+        "the copy opens"
+    );
+    assert!(
+        shown(
+            &mut shell,
+            "Made Shrine of Cinders copy from Shrine of Cinders."
+        ),
+        "the copy's editor shows its result"
+    );
+    let source = std::fs::read_to_string(encounters.join("Shrine of Cinders.md")).unwrap();
+    let copy = std::fs::read_to_string(encounters.join("Shrine of Cinders copy.md")).unwrap();
+    assert_ne!(id_line(&copy), id_line(&source), "the copy has its own id");
+    let roster = |text: &str| text.split("## Roster").nth(1).map(str::to_owned);
+    assert_eq!(
+        roster(&copy),
+        roster(&source),
+        "the copy has the same roster"
+    );
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    duplicate(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.draft_name()),
+        Some("Shrine of Cinders copy 2".to_owned()),
+        "a second copy takes the next free name"
+    );
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    shell.click("Undo copy encounter Shrine of Cinders copy");
+    let names = shell.read(|root| root.app.encounters.saved_names());
+    assert!(
+        !names.iter().any(|name| name == "Shrine of Cinders copy")
+            && names.iter().any(|name| name == "Shrine of Cinders copy 2"),
+        "Undo removes its own copy only: {names:?}"
+    );
+    assert!(shown(
+        &mut shell,
+        "Made Shrine of Cinders copy 2 from Shrine of Cinders."
+    ));
+    let second = encounters.join("Shrine of Cinders copy 2.md");
+    let changed = format!(
+        "{}Words typed in Obsidian.\n",
+        std::fs::read_to_string(&second).unwrap()
+    );
+    std::fs::write(&second, &changed).unwrap();
+    reload(&mut shell);
+    shell.click("Undo copy encounter Shrine of Cinders copy 2");
+    assert_eq!(
+        std::fs::read_to_string(&second).unwrap(),
+        changed,
+        "a copy changed since keeps its words"
+    );
+    assert!(shown(
+        &mut shell,
+        "Shrine of Cinders copy 2 changed since it was made. Nothing was removed."
+    ));
+    std::fs::remove_file(&second).unwrap();
+    reload(&mut shell);
+    assert!(
+        !shown(
+            &mut shell,
+            "Made Shrine of Cinders copy 2 from Shrine of Cinders."
+        ),
+        "a read that no longer finds the copy ends its result"
+    );
+    assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     // The editor of the encounter whose run is open says what is true, and offers the next
     // step: Go to the run, not `Close the open run first.`.
     let edit = first_target(&mut shell, "id:edit:");
@@ -1267,18 +1434,25 @@ fn a_rows_changes_are_edited_in_its_form() {
     let ac = after.iter().find(|(label, ..)| *label == "AC").unwrap();
     assert_eq!(ac.2, 2, "+ adds one to the amount");
     assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
-    // The display name is a change of its own.
-    shell.click("Display name");
-    shell.press("ctrl-a");
-    shell.type_text("Captain Rook");
-    let (title, name, _) = form(&mut shell).unwrap();
-    assert_eq!(name, "Captain Rook");
-    assert_eq!(title, "Changes for Captain Rook");
     shell.click("Done with changes");
     assert!(form(&mut shell).is_some(), "the block stays");
     assert!(
         shell.bounds("Done with changes").is_none(),
         "Done closes the form"
+    );
+    // The press that opens the form puts the keyboard in the display name, its words selected:
+    // the DM types at once, and the name is a change of its own.
+    shell.click(&change);
+    shell.type_text("Captain Rook");
+    let (title, name, _) = form(&mut shell).unwrap();
+    assert_eq!(name, "Captain Rook");
+    assert_eq!(title, "Changes for Captain Rook");
+    // Escape in its field closes the form, as Done does.
+    assert!(shell.bounds("Done with changes").is_some());
+    shell.press("escape");
+    assert!(
+        shell.bounds("Done with changes").is_none(),
+        "Escape closes the form"
     );
     let rows = roster_lines(&mut shell);
     assert!(
@@ -1673,6 +1847,87 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     assert!(
         !shell.read(|root| root.app.encounters.creature_open()),
         "Save creature writes it and closes the pane"
+    );
+    // T8: a creature in no package, made up beside the roster. Its name takes the keyboard;
+    // its first Save writes it as this campaign's creature and adds it to the roster.
+    let before = roster_len(&mut shell);
+    shell.click("New creature");
+    assert!(shell.read(|root| root.app.encounters.creature_open()));
+    shell.type_text("Ash Wight");
+    for (field, words) in [
+        ("Hit points", "27"),
+        ("Armor class", "13"),
+        ("Initiative bonus", "+3"),
+    ] {
+        shell.click(field);
+        shell.type_text(words);
+    }
+    shell.capture("encounter-build__15b-new-creature__1200x800");
+    shell.click("Save creature");
+    let refused = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .creature_view()
+            .and_then(|view| view.error)
+    });
+    let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    assert_eq!(names.len(), before + 1, "{names:?} {refused:?}");
+    assert_eq!(names.last().map(String::as_str), Some("Ash Wight"));
+    let file = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        campaign.path.join("Creatures/Ash Wight.md")
+    });
+    let stat = |name: &str| {
+        let words = std::fs::read_to_string(&file).expect("the made-up creature's note");
+        let entry = splat_content::content::Entry::parse("Creatures/Ash Wight.md", &words)
+            .expect("the made-up creature's note reads");
+        let stat = entry.fields["splat_stats"][name]["value"].as_i64();
+        let cr = entry.fields["splat_creature"]
+            .get("cr_text")
+            .and_then(|cr| cr.as_str().map(str::to_owned));
+        (stat, cr)
+    };
+    for (name, value) in [("max_hp", 27), ("armor_class", 13), ("initiative", 3)] {
+        assert_eq!(stat(name).0, Some(value), "its {name} is saved");
+    }
+    // R4: with no CR its XP is not known, and its row offers Set CR there; a creature with a
+    // CR has none. Set CR opens it at its CR, and its XP then counts.
+    assert!(
+        shell.bounds("Set the CR of Ash Wight").is_some(),
+        "a creature with no CR offers Set CR"
+    );
+    let unknown = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("Set the CR of "))
+        .count();
+    assert_eq!(
+        unknown, 1,
+        "only the row whose XP is not known offers Set CR"
+    );
+    let xp = |shell: &mut Shell| roster_difficulty(shell);
+    let without = xp(&mut shell);
+    assert!(without.contains("XP not known"), "{without}");
+    shell.capture("encounter-build__15c-set-cr__1200x800");
+    shell.click("Set the CR of Ash Wight");
+    assert!(shell.read(|root| root.app.encounters.creature_open()));
+    shell.type_text("1/2");
+    shell.click("Save creature");
+    let refused = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .creature_view()
+            .map(|view| (view.cr, view.error))
+    });
+    assert!(
+        shell.bounds("Set the CR of Ash Wight").is_none(),
+        "with its CR set, its XP is known: {refused:?} {}",
+        std::fs::read_to_string(&file).unwrap()
+    );
+    let with = xp(&mut shell);
+    assert!(!with.contains("XP not known"), "{with}");
+    assert!(
+        stat("max_hp").1.is_some_and(|cr| cr.starts_with("1/2")),
+        "the CR is saved in its note"
     );
 }
 
