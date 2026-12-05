@@ -320,6 +320,27 @@ pub(super) fn links_fight_or_group(
     })
 }
 
+/// Whether a plan line is a fight line, by the line's own form, never by a link inside its
+/// words: a line with no box lists fights and groups; a task line is a fight line only when it
+/// starts with the link to a planned fight or a saved group (`- [ ] [[Bridge Ambush]] Bring
+/// silver.`). A scene whose words link a fight (`- [ ] Warn [[Hobb]] of the [[Bridge Ambush]]`)
+/// stays a scene, with its box. The plan's rows and Carry over both ask this.
+pub(super) fn is_fight_line(
+    line: &PlanLine,
+    fights: &[PlanFight],
+    groups: &[Arc<crate::encounter_run::RunGroup>],
+) -> bool {
+    match line {
+        PlanLine::Links(names) => links_fight_or_group(names, fights, groups),
+        PlanLine::Task(task) => {
+            task.words.trim_start().starts_with("[[")
+                && each_linked_name(&task.words).first().is_some_and(|first| {
+                    links_fight_or_group(std::slice::from_ref(first), fights, groups)
+                })
+        }
+    }
+}
+
 /// The one entry that a scene's words link, when they link exactly one.
 fn scene_entry(index: &ContentIndex, words: &str) -> Option<SceneEntry> {
     let mut found = Vec::new();
@@ -426,11 +447,12 @@ impl PlanModel {
         let lines = crate::sessions::plan_entries_in(body, headings)
             .into_iter()
             .map(|entry| {
-                let (names, task) = match entry.line {
-                    PlanLine::Task(task) => (each_linked_name(&task.words), Some(task)),
-                    PlanLine::Links(names) => (names, None),
+                let fight_line = is_fight_line(&entry.line, fights, groups);
+                let task = match entry.line {
+                    PlanLine::Task(task) => Some(task),
+                    PlanLine::Links(_) => None,
                 };
-                match task.filter(|_| !links_fight_or_group(&names, fights, groups)) {
+                match task.filter(|_| !fight_line) {
                     Some(task) => {
                         let entry = index.and_then(|index| scene_entry(index, &task.words));
                         let not_found =
@@ -1337,8 +1359,11 @@ fn plan_links<'a>(
     fights: &'a [PlanFight],
 ) -> Vec<(crate::sessions::PlanLink, &'a PlanFight, bool)> {
     let mut played = played_in(events, session);
-    crate::sessions::plan_links_in(body, &crate::sessions::headings(body))
+    // Only a fight line's links plan a fight: a scene that names a fight is a scene.
+    crate::sessions::plan_entries_in(body, &crate::sessions::headings(body))
         .into_iter()
+        .filter(|entry| is_fight_line(&entry.line, fights, &[]))
+        .flat_map(|entry| entry.links)
         .filter_map(|link| {
             let fight = fights
                 .iter()
@@ -4949,7 +4974,7 @@ mod tests {
         // Row 123, point 3: the plan's rows (`PlanModel`) and the offer's and the write's reader
         // (`plan_links`, through `JourneyPlan::read`) read one plan alike: a duplicate, a link
         // with other words, a done task and a struck-out line.
-        let odd = "## Plan for tonight\n\n- [[Wolf Pack]]\n- [[wolf pack|the wolves]] again\n- [x] [[Bridge Ambush]]\n- ~~[[Shrine]]~~\n\n## After\n\n[[Shrine]]\n";
+        let odd = "## Plan for tonight\n\n- [[Wolf Pack]]\n- [[wolf pack|the wolves]] again\n- [x] [[Bridge Ambush]]\n- ~~[[Shrine]]~~\n- [ ] Warn [[Hobb]] of the [[Shrine]]\n\n## After\n\n[[Shrine]]\n";
         let fights = [
             planned_fight("Wolf Pack", "Encounters/Wolf Pack.md"),
             planned_fight("Bridge Ambush", "Encounters/Bridge Ambush.md"),
@@ -4969,6 +4994,11 @@ mod tests {
             .collect();
         assert_eq!(rows, read, "one reading of the plan's links");
         assert_eq!(rows, ["Wolf Pack", "Wolf Pack", "Bridge Ambush", "Shrine"]);
+        // A scene whose words link a fight stays a scene row, with its box.
+        assert_eq!(
+            PlanModel::build(odd, &fights, &[], None).scene_lines(),
+            ["- [ ] Warn [[Hobb]] of the [[Shrine]]"]
+        );
         let names: Vec<String> = fights.iter().map(|fight| fight.name.clone()).collect();
         let offer = JourneyPlan::read(odd, &[], Some(session), &names, &[]);
         assert_eq!(offer.get("SHRINE"), Some(true));
