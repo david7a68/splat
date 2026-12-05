@@ -36,9 +36,9 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &str) -> V
     let keep = |range: &Range<usize>| {
         within.start <= range.start
             && range.end <= within.end
-            && !hole
-                .as_ref()
-                .is_some_and(|hole| hole.start < range.end.max(range.start + 1) && range.start < hole.end)
+            && !hole.as_ref().is_some_and(|hole| {
+                hole.start < range.end.max(range.start + 1) && range.start < hole.end
+            })
     };
     for (at, block) in shown.blocks.iter().enumerate() {
         let block_source = shown
@@ -146,7 +146,12 @@ mod tests {
 
     /// The words of each match of `query` in `markdown`, as Read (or Write, `written`) draws it,
     /// with the open block at `hole`.
-    fn found(markdown: &str, written: bool, hole: Option<Range<usize>>, query: &str) -> Vec<String> {
+    fn found(
+        markdown: &str,
+        written: bool,
+        hole: Option<Range<usize>>,
+        query: &str,
+    ) -> Vec<String> {
         let prepared = prepare(
             markdown,
             &Inputs {

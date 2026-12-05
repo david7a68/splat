@@ -1885,9 +1885,9 @@ impl NoteState {
             Key::Swallow => true,
             Key::Paste { plain } => {
                 let text = cx.read_from_clipboard().and_then(|item| item.text());
-                let link = text.filter(|_| !plain).and_then(|text| {
-                    self.dm(window, cx, |model, _, _| model.paste_link(&text))
-                });
+                let link = text
+                    .filter(|_| !plain)
+                    .and_then(|text| self.dm(window, cx, |model, _, _| model.paste_link(&text)));
                 if let Some(edit) = link {
                     self.note.edited(edit);
                     return true;
@@ -2790,7 +2790,9 @@ pub(super) enum Key {
     Markdown(MarkdownKey),
     /// Ctrl+V: a URL over selected words makes them a link (`NoteModel::paste_link`), one Undo
     /// step; else the text area pastes. Ctrl+Shift+V (`plain`): the text goes in as typed.
-    Paste { plain: bool },
+    Paste {
+        plain: bool,
+    },
 }
 
 impl Key {

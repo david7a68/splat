@@ -246,7 +246,9 @@ pub(crate) fn keys(frame: gpui::Div, input: &gpui::Entity<TextareaState>) -> gpu
             cx.stop_propagation();
         })
         .capture_action(move |action: &library::Enter, window, cx| {
-            if !action.secondary && !action.shift && rewrite(&enter, Rule::Key(MarkdownKey::Enter), window, cx)
+            if !action.secondary
+                && !action.shift
+                && rewrite(&enter, Rule::Key(MarkdownKey::Enter), window, cx)
             {
                 cx.stop_propagation();
             }

@@ -958,7 +958,12 @@ fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<(Rewri
 /// is selected, the selection runs over a line break or touches source no rule may change (code,
 /// HTML, a table, a comment), or the pasted text is not one web or mail address. A URL with a
 /// bracket in it goes in angle brackets, so the link ends where the URL does.
-pub fn link_over(words: &str, selection: Range<usize>, reversed: bool, pasted: &str) -> Option<Edit> {
+pub fn link_over(
+    words: &str,
+    selection: Range<usize>,
+    reversed: bool,
+    pasted: &str,
+) -> Option<Edit> {
     let end = floor_boundary(words, selection.end.max(selection.start));
     let range = floor_boundary(words, selection.start.min(selection.end)).min(end)..end;
     let url = pasted.trim();
