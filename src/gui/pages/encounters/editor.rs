@@ -989,14 +989,11 @@ fn roster_row(
             .on_click(roster_act(cx, RosterAct::Down(index))),
         kit::MenuItem::new("Duplicate").on_click(roster_act(cx, RosterAct::Duplicate(index))),
     ];
-    if row.make_yours {
+    if let Some(label) = row.make_yours {
         items.push(
-            kit::MenuItem::new("Make it yours").on_click(on_page(
-                cx,
-                move |page, _, active, campaigns| {
-                    page.make_yours(index, active, campaigns.modules())
-                },
-            )),
+            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, campaigns| {
+                page.make_yours(index, active, campaigns.modules())
+            })),
         );
     }
     items.push(
