@@ -2173,16 +2173,8 @@ impl ContentIndex {
         let item = &self.items[position];
         let name = item.entry.name.trim();
         if item.entry.kind == "world" || item.is_world_note() {
-            matching::match_line(
-                item.lines
-                    .iter()
-                    .filter(|line| {
-                        !(line.kind == world::lines::Kind::Heading
-                            && line.words().trim().eq_ignore_ascii_case(name))
-                    })
-                    .map(Line::words),
-                terms,
-            )
+            // The reader's lines hold no title heading (`world::lines::lines`).
+            matching::match_line(item.lines.iter().map(Line::words), terms)
         } else {
             matching::match_line(
                 item.entry.body.lines().filter(|line| {
