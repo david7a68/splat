@@ -630,6 +630,13 @@ package, Register a copy; the Library's New entry):
   between its lines while a footer ends the column. A focused row that a new edge would hide scrolls whole
   into view. Tab, the arrows, Home and End reach rows that are out of view: the row comes whole into view
   and its control takes the focus.
+- A row whose object has unsaved work or a kept draft ends with one quiet mark (`Row::unsaved`,
+  `kit::unsaved_mark`): the draft icon in the `unsaved` tone, named `Unsaved` for a screen reader and on hover.
+  The object's title line shows the same mark. One function of the object's owner answers for the row, the
+  title and the leave question, so they cannot differ: `Library::unsaved_entry`, `Splat::unsaved_world_notes`
+  (both readers), `Sessions::unsaved_note` (a note whose write waits for the DM; an autosave that has not run
+  is not one) and `ByHand::unsaved`. The Encounters list never shows beside an open encounter or group, so it
+  has no mark.
 - A list keeps its place (`kit::list_place`). The window keeps, for each list, campaign and view (a scope,
   a search), the row at the top of the list by its id and how far into it the view starts. A visit to
   another page, a change of the notes while the DM is away (a sync, a note added above) and a rebuilt list

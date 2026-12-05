@@ -3262,9 +3262,16 @@ impl Sessions {
     }
 
     /// Each draft that closing the app would lose, by name.
+    /// The open note when its work is not saved and waits for the DM (a conflict, a moved
+    /// file, a failed write): the one answer for its list row's mark, its title's state, the
+    /// rail and the leave question (`not_saved`). An autosave that has not run yet is not one.
+    pub fn unsaved_note(&self) -> Option<&Draft> {
+        self.draft.as_ref().filter(|draft| draft.needs_attention())
+    }
+
     pub fn not_saved(&self) -> Vec<String> {
         let mut items = Vec::new();
-        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.needs_attention()) {
+        if let Some(draft) = self.unsaved_note() {
             items.push(format!(
                 "Notes in “{}” are not saved.",
                 draft.path.file_stem().unwrap_or_default().to_string_lossy()
@@ -3533,10 +3540,7 @@ impl Sessions {
     }
 
     pub fn attention_status(&self) -> Option<Status<'static>> {
-        self.draft
-            .as_ref()
-            .filter(|draft| draft.needs_attention())
-            .map(Self::note_save_status)
+        self.unsaved_note().map(Self::note_save_status)
     }
 
     /// A template draft's state, for its title line (`TitleLine::state`).

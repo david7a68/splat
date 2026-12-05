@@ -424,6 +424,7 @@ pub(super) fn entries_column(
         list.rows,
         cx.processor(
             move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
+                let unsaved = root.app.library.unsaved_entry();
                 range
                     .filter_map(|row| {
                         let entry = root.app.library.entry_row(row, index.as_deref())?;
@@ -450,6 +451,7 @@ pub(super) fn entries_column(
                                     )
                                     .height(px(crate::design::ENTRY_ROW_HEIGHT))
                                     .selected(entry.selected)
+                                    .unsaved(unsaved == Some(entry.id))
                                     .child(
                                         div()
                                             .flex()

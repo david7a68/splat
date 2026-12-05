@@ -779,10 +779,15 @@ fn title_line(
     campaign: &Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let id = item.entry.id;
+    let unsaved = root.app.unsaved_world_notes().contains(&id);
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
-    let id = item.entry.id;
     let mut actions = Vec::new();
+    // The note's unsaved edits, marked as its list row is (`Splat::unsaved_world_notes`).
+    if unsaved {
+        actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
+    }
     let action = |cx: &mut Context<SplatRoot>, act: TitleAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
             page.reader.press_title(act, item, index, Some(campaign));

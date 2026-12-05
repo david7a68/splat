@@ -624,10 +624,7 @@ impl Splat {
                 self.page,
             ));
         }
-        for (reader, page) in [
-            (&self.world_page.reader, Page::World),
-            (&self.lookup.reader, self.page),
-        ] {
+        for (reader, page) in self.world_readers() {
             for (_, name) in reader.unsaved_edits() {
                 items.push((
                     format!("Edits to \u{201c}{name}\u{201d} are not saved."),
@@ -706,6 +703,25 @@ impl Splat {
             ));
         }
         items
+    }
+
+    /// The readers that edit World notes, with the page each shows on: the World page's, and
+    /// Lookup's beside any page.
+    fn world_readers(&self) -> [(&crate::world::Reader, Page); 2] {
+        [
+            (&self.world_page.reader, Page::World),
+            (&self.lookup.reader, self.page),
+        ]
+    }
+
+    /// The World notes with edits that are not saved, in either reader: the one answer for
+    /// their list rows' marks, the reader's title and the leave question (`unsaved_items`).
+    pub(crate) fn unsaved_world_notes(&self) -> Vec<uuid::Uuid> {
+        self.world_readers()
+            .into_iter()
+            .flat_map(|(reader, _)| reader.unsaved_edits())
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// What the World page, Lookup and the roll tables in them need from the rest of the app.

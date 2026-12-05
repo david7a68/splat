@@ -231,6 +231,19 @@ fn a_party_made_by_hand() {
             (Some(splat_party::members::SAVE_OR_DISCARD), "4"),
             "an unsaved form stays open"
         );
+        // Ana's row and the form's title line have the unsaved mark: one answer for both.
+        let row = shell
+            .read(|root| root.app.party.by_hand.members()[0].id)
+            .to_string();
+        let row = shell
+            .bounds(&format!("id:party-member-{row}"))
+            .expect("Ana's row");
+        let marks = crate::gui::kit::probe::find_all("Unsaved");
+        assert_eq!(marks.len(), 2, "the row and the title line: {marks:?}");
+        assert!(
+            marks.iter().any(|mark| row.contains(&mark.center())),
+            "Ana's row has the mark"
+        );
         shell.capture(&format!("party__15-changed-on-disk__{w}x{h}"));
 
         // Discard reads the folder again. Then a note whose level is mistyped lands (a sync, found

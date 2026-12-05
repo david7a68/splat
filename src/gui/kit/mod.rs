@@ -61,7 +61,7 @@ pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use find::{FindBar, FindHandle};
 pub use key_list::{KeyList, Keys, ListKey};
 pub use link::{Link, link};
-pub use list::{Row, two_line_row};
+pub use list::{Row, two_line_row, unsaved_mark};
 pub use list_place::{ListPlaces, PlaceKey, RowKey, kept_column};
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, MenuButton, MenuItem, Popover, StatusMenu, raised};

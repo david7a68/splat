@@ -1061,6 +1061,35 @@ fn library_keys() {
         shell.read(|root| root.app.library.dirty()),
         "the draft stays"
     );
+    // The draft's row has the unsaved mark, and the reader's title line the same; no other row.
+    let (row, other) = shell.read(|root| {
+        let library = &root.app.library;
+        let at = library.unsaved_entry().expect("the entry with the draft");
+        let other = (0..root.pages.library.list_rows)
+            .filter_map(|row| library.entry_row(row, None))
+            .find(|entry| entry.id != at)
+            .expect("another row");
+        (
+            format!("id:library-row-{at}"),
+            format!("id:library-row-{}", other.id),
+        )
+    });
+    let row = shell.bounds(&row).expect("the draft's row");
+    let other = shell.bounds(&other).expect("another row");
+    let marks = crate::gui::kit::probe::find_all("Unsaved");
+    assert!(
+        marks.iter().any(|mark| row.contains(&mark.center())),
+        "the draft's row has the mark: {marks:?}"
+    );
+    assert!(
+        !marks.iter().any(|mark| other.contains(&mark.center())),
+        "another row has none"
+    );
+    assert_eq!(
+        marks.len(),
+        2,
+        "the row and the reader's title line, no more: {marks:?}"
+    );
     shell.press("alt-right");
     assert_eq!(
         shell.read(|root| root.app.page),

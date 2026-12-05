@@ -1357,12 +1357,16 @@ impl Library {
     }
 
     /// The open draft's entry name and owner, if it has changes.
+    /// The entry whose draft has unsaved words: the one answer for its list row's mark, the
+    /// reader's mark and the leave question (`dirty`, `draft_place`, `unsaved_items`).
+    pub fn unsaved_entry(&self) -> Option<usize> {
+        let loaded = self.loaded.as_ref()?;
+        self.selected()
+            .filter(|&i| loaded.notes.get(i).is_some_and(|n| !self.saved_is_draft(n)))
+    }
+
     pub fn draft_place(&self) -> Option<(String, String)> {
-        let note = self
-            .loaded
-            .as_ref()
-            .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
-            .filter(|n| !self.saved_is_draft(n))?;
+        let note = self.loaded.as_ref()?.notes.get(self.unsaved_entry()?)?;
         Some((
             note.name().to_owned(),
             match &note.owner {
@@ -1380,10 +1384,7 @@ impl Library {
     }
 
     pub fn dirty(&self) -> bool {
-        self.loaded
-            .as_ref()
-            .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
-            .is_some_and(|n| !self.saved_is_draft(n))
+        self.unsaved_entry().is_some()
     }
     pub fn form_open(&self) -> bool {
         self.form || self.new_form || self.confirm_unregister.is_some()

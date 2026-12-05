@@ -75,6 +75,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     let reader = &party.reader;
     // One member is open: a member made by hand, else a linked member's sheet.
     let hand_selected = party.by_hand.selected;
+    let unsaved = party.by_hand.unsaved();
     let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
     let mut rows: Vec<(kit::RowKey, AnyElement)> = Vec::new();
     for member in &reader.members {
@@ -111,6 +112,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             local_edits: reader.conflicts.contains_key(&member.id),
             guest: false,
             selected: selected.as_deref() == Some(member.id.as_str()),
+            unsaved: false,
         };
         rows.push((kit::RowKey::of(&data.id), row(data, wide, cx)));
     }
@@ -139,6 +141,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             local_edits: false,
             guest: member.guest,
             selected: hand_selected == Some(member.id),
+            unsaved: unsaved == Some(splat_party::members::FormOf::Member(member.id)),
         };
         rows.push((kit::RowKey::of(&data.id), row(data, wide, cx)));
     }
@@ -177,6 +180,8 @@ struct RowData {
     local_edits: bool,
     guest: bool,
     selected: bool,
+    /// Its form has values that are not saved (`ByHand::unsaved`).
+    unsaved: bool,
 }
 
 /// One member's row, with its rule under it.
@@ -196,6 +201,7 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
         local_edits,
         guest,
         selected,
+        unsaved,
     } = data;
     let compared = COMPARE_WORDS
         .iter()
@@ -315,6 +321,7 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
             MEMBER_ROW + px(16.0)
         })
         .selected(selected)
+        .unsaved(unsaved)
         .on_click(cx.listener(move |root, _, _, cx| {
             root.app.party.choose(id.clone());
             root.pages.party.search.clear();

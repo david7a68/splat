@@ -73,6 +73,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .height(Density::Glance.control() + S)
         .grows()
         .selected(row.selected)
+        .unsaved(row.unsaved)
         .child(content);
         if !locked {
             item = item.on_click(cx.listener(move |root, _, _, cx| {
