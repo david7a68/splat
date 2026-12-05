@@ -65,7 +65,7 @@ pub use jump::{Landing, PaneJump};
 pub use parse::SectionLook;
 use parse::{Block, Control, Look, Mode, Paragraph, Words};
 use rows::Row;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -167,6 +167,9 @@ pub struct Markdown {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The find whose matches the document marks (`find`).
     find: Option<super::find::FindHandle>,
+    /// The notes shown around this document, the outermost first, when it is an embed's words
+    /// (`Draw::embed`): its own embeds are found inside them (`lookup::embed::shown`).
+    embedded_in: Rc<[uuid::Uuid]>,
 }
 
 struct Hole {
@@ -333,7 +336,7 @@ fn block_rows(block: &Block) -> BlockRows {
         Block::Blank | Block::Hidden { .. } => BlockRows::SourceLines(source::Look::Blank),
         Block::Rule { .. } => BlockRows::SourceLines(source::Look::Whole),
         // A managed block is drawn as one line, however many lines its source has.
-        Block::Figures(..) | Block::Managed(_) => BlockRows::OneRow,
+        Block::Figures(..) | Block::Managed(_) | Block::Embed(_) => BlockRows::OneRow,
         Block::Paragraph(_) => BlockRows::Words,
         Block::Table(_) | Block::Fields(_) => BlockRows::TableRows,
     }
@@ -383,6 +386,7 @@ impl Markdown {
             landing: None,
             entry: None,
             find: None,
+            embedded_in: Rc::from([]),
         }
     }
 
@@ -664,6 +668,8 @@ struct WordsKey {
     entries: bool,
     sections: Option<parse::Sections>,
     document: Option<uuid::Uuid>,
+    /// The notes shown around the document's embeds (`parse::Inputs::embeds`).
+    embeds: Option<Rc<[uuid::Uuid]>>,
 }
 
 /// What a document's words are resolved against. A change makes the blocks again from the same
@@ -925,6 +931,116 @@ struct Prepared {
     targets: HashMap<usize, Rc<Targets>>,
     /// The matches of the find's words, while its bar is open (`KeptFound`).
     found: Option<KeptFound>,
+    /// The foldable callouts held another way than written (`Folds`).
+    folds: Folds,
+}
+
+/// The foldable callouts this reader holds another way than written, by their control
+/// (`controls::Controls`). The owner is this reader of this document (its keyed state, so the
+/// window's, never the process's). The DM's press flips one (`flipped`); a find opens one the DM
+/// keeps closed while its words match in its body (`found`). An entry ends when its control does
+/// (the callout is gone, its marker changed, other words altogether: `Controls::carry`), or the
+/// reader closes; a find's when its bar closes or its words no longer match there. Nothing is
+/// written to the note.
+#[derive(Default)]
+struct Folds {
+    flipped: HashSet<ControlId>,
+    found: HashSet<ControlId>,
+    /// Opened by the find, then closed by the DM: the find leaves it closed until its bar
+    /// closes.
+    shut: HashSet<ControlId>,
+    /// The find's words and the blocks `found` was made for.
+    found_for: Option<(crate::design::memo::Revision, Option<crate::design::memo::Revision>)>,
+    /// A press or the find changed a callout: the blocks are made again.
+    changed: bool,
+}
+
+impl Folds {
+    /// How each held callout is held, by its marker's first byte in the words after `change`
+    /// (`Controls::moved`): the one input of the parse (`parse::Inputs::folds`).
+    fn held(
+        &self,
+        controls: &controls::Controls,
+        change: Option<&Change>,
+    ) -> HashMap<usize, parse::FoldState> {
+        let ids = self.flipped.iter().chain(&self.found).copied();
+        controls
+            .moved(change, ids)
+            .into_iter()
+            .map(|(at, id)| {
+                let state = parse::FoldState {
+                    flipped: self.flipped.contains(&id),
+                    found: self.found.contains(&id),
+                };
+                (at, state)
+            })
+            .collect()
+    }
+
+    /// After a new preparation: only the callouts that are still the same ones keep their state.
+    fn kept(&mut self, controls: &controls::Controls) {
+        let same = |id: &ControlId| controls.control(*id).is_some();
+        self.flipped.retain(same);
+        self.found.retain(same);
+        self.shut.retain(same);
+        self.changed = false;
+    }
+
+    /// The DM pressed the fold control `id`, drawn open or closed (`open`): it shows the other
+    /// way.
+    fn press(&mut self, id: ControlId, open: bool) {
+        if open && self.found.remove(&id) {
+            // Opened by the find: closed again, and the find leaves it closed.
+            self.shut.insert(id);
+        } else if !self.flipped.remove(&id) {
+            self.flipped.insert(id);
+        }
+        self.changed = true;
+    }
+
+    /// The callouts the find opens: each one the DM keeps closed whose body holds a match of
+    /// `query`, found again when the words or the blocks change (O(the closed callouts' bytes)),
+    /// none while its bar is closed. True when that changed which are open.
+    fn find(
+        &mut self,
+        query: Option<&super::find::Query>,
+        made: Option<crate::design::memo::Revision>,
+        blocks: &[Block],
+        known: &HashMap<Control, controls::Known>,
+        source: &str,
+    ) -> bool {
+        let Some(query) = query else {
+            self.found_for = None;
+            self.shut.clear();
+            let had = !self.found.is_empty();
+            self.found.clear();
+            self.changed |= had;
+            return had;
+        };
+        let key = (query.revision(), made);
+        if self.found_for == Some(key) {
+            return false;
+        }
+        self.found_for = Some(key);
+        let found: HashSet<ControlId> = blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Paragraph(paragraph) => paragraph.fold.as_ref(),
+                _ => None,
+            })
+            .filter(|fold| {
+                fold.closed_by_dm() && !query.matches(source, fold.body.clone()).is_empty()
+            })
+            .filter_map(|fold| known.get(&fold.control).map(|known| known.id))
+            .filter(|id| !self.shut.contains(id))
+            .collect();
+        if found == self.found {
+            return false;
+        }
+        self.found = found;
+        self.changed = true;
+        true
+    }
 }
 
 /// A linked paragraph's pressable links, as kept with its blocks.
@@ -983,6 +1099,18 @@ impl RenderOnce for Markdown {
             (false, true) => parse::Source::Tracked,
             (false, false) => parse::Source::Untracked,
         };
+        // A note's reader draws the notes its paragraphs embed (`lookup::embed`), inside the
+        // notes shown around it; Write and the compact rows draw each embed as a link.
+        let embeds: Option<Rc<[uuid::Uuid]>> = self
+            .document
+            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact) && !self.written)
+            .map(|document| {
+                self.embedded_in
+                    .iter()
+                    .copied()
+                    .chain([document])
+                    .collect()
+            });
         let key = WordsKey {
             words: PreparedWords(self.source.clone()),
             mode,
@@ -991,6 +1119,7 @@ impl RenderOnce for Markdown {
             entries: self.entries,
             sections: self.sections,
             document: self.document,
+            embeds: embeds.clone(),
         };
         let context = ContextKey {
             index: index.as_ref().map(|index| index.generation()),
@@ -1007,8 +1136,15 @@ impl RenderOnce for Markdown {
                     crate::roll_table::Document::Note(id)
                 }),
         );
-        if words_changed.is_some() || kept.read(cx).context != Some(context) {
+        // The blocks made from the words: when the words, their context or a callout's fold
+        // changed (`change`: what happened to the words, none for other words altogether).
+        let make = |change: Option<Change>, window: &mut Window, cx: &mut App| {
             let art = |url: &str| ctx.as_ref().and_then(|ctx| crate::art::link_art(ctx, url));
+            let held = {
+                let kept = kept.read(cx);
+                kept.folds.held(&kept.controls, change.as_ref())
+            };
+            let folds = |at: usize| held.get(&at).copied().unwrap_or_default();
             let mut prepared = parse::prepare(
                 &self.source,
                 &parse::Inputs {
@@ -1019,12 +1155,12 @@ impl RenderOnce for Markdown {
                     managed: self.managed,
                     sections: self.sections,
                     source: parsed_source,
+                    folds: &folds,
+                    embeds: embeds.as_deref(),
                 },
             );
             short_links(&mut prepared.blocks, self.entries, window);
             let headings = headings(&prepared.rows, &prepared.blocks);
-            // A new context keeps the words: every control stays.
-            let change = words_changed.unwrap_or_else(|| Some(Change::none()));
             kept.update(cx, |kept, _| {
                 kept.controls.carry(
                     change.as_ref(),
@@ -1067,7 +1203,34 @@ impl RenderOnce for Markdown {
                 kept.links.clear();
                 kept.words.clear();
                 kept.targets.clear();
+                kept.folds.kept(&kept.controls);
             });
+        };
+        if words_changed.is_some()
+            || kept.read(cx).context != Some(context)
+            || kept.read(cx).folds.changed
+        {
+            // A new context or a fold keeps the words: every control stays.
+            make(
+                words_changed.unwrap_or_else(|| Some(Change::none())),
+                window,
+                cx,
+            );
+        }
+        // The find opens the callouts the DM keeps closed whose words it matches: once for its
+        // words and these blocks, and then the blocks are made again with them open.
+        let refold = kept.update(cx, |kept, _| {
+            let known = kept.controls.known();
+            kept.folds.find(
+                find_words.as_ref(),
+                kept.blocks_made,
+                &kept.blocks,
+                &known,
+                &self.source,
+            )
+        });
+        if refold {
+            make(Some(Change::none()), window, cx);
         }
         // A pressed task box acts against the words prepared now, after the frame it was
         // painted in: only while it is the same item, in the state it was painted in.
@@ -1191,6 +1354,8 @@ impl RenderOnce for Markdown {
             }),
             ctx: ctx.clone(),
             entry: self.entry.clone(),
+            embeds,
+            find: self.find.clone(),
             kept: kept.clone(),
             reader,
             known: kept.read(cx).controls.known(),
@@ -1430,6 +1595,26 @@ impl RenderOnce for Markdown {
     }
 }
 
+/// An embedded note's look, in every reader (`lookup::embed`): its words (`words`) under a
+/// `Type::Small` muted `From` and, one `S` after it, the link to the note (`from`).
+pub fn embedded(from: impl IntoElement, words: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(XS)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(S)
+                .child(super::text(Type::Small, colors().muted, "From"))
+                .child(from),
+        )
+        .child(words)
+        .into_any_element()
+}
+
 /// Tests: where each block of a written document starts in its source, and whether it is a
 /// blank run (quote marks, which claim no lines, left out); and where each of its rows starts.
 #[cfg(test)]
@@ -1448,6 +1633,8 @@ pub(crate) fn written_starts(
             art: &art,
             managed,
             sections: None,
+            folds: &parse::as_written,
+            embeds: None,
         },
     );
     let rows = prepared
@@ -1815,6 +2002,11 @@ struct Draw {
     ctx: Option<StateContext>,
     /// The entry a dice link's preview roll is kept under (`Markdown::entry`).
     entry: Option<SharedString>,
+    /// The notes shown around this document's embeds, this document last
+    /// (`parse::Inputs::embeds`).
+    embeds: Option<Rc<[uuid::Uuid]>>,
+    /// The find an embed's words are searched by too.
+    find: Option<super::find::FindHandle>,
     kept: Entity<Prepared>,
     /// The reader's key in the state context, where a roll table keeps its state: this
     /// Markdown's id and its document.
@@ -2073,6 +2265,17 @@ impl Draw {
                 Block::Fields(rows) if !hidden => {
                     Some(self.source_block(at, block, fields(rows, self.table_width, self.spacing)))
                 }
+                Block::Embed(embed) if !hidden => {
+                    let element = self.embed(at, embed, cx);
+                    Some(
+                        div()
+                            .w_full()
+                            .when_some(self.prose_measure, |block, measure| block.max_w(measure))
+                            .pb(self.spacing)
+                            .child(self.source_block(at, block, element))
+                            .into_any_element(),
+                    )
+                }
                 // A quote's marks lie between rows (`Row::quotes`); a hidden block draws nothing.
                 _ => None,
             };
@@ -2172,6 +2375,122 @@ impl Draw {
         Some(super::target(control, name))
     }
 
+    /// An embed of a note (`parse::Embed`): the note's words under `From` and a link to the note
+    /// (`embedded`), read by a reader of their own inside the notes shown around this one, or a
+    /// compact warning that says why it shows nothing. The words' reader is kept under the
+    /// embed's identity, so it keeps its state while the embed stays.
+    fn embed(
+        &self,
+        at: usize,
+        embed: &parse::Embed,
+        cx: &mut App,
+    ) -> AnyElement {
+        let (id, label, words) = match &embed.shown {
+            parse::Embedded::Fault(words) => {
+                return super::Message::new(super::Tone::Warning, words.clone())
+                    .small()
+                    .into_any_element();
+            }
+            parse::Embedded::Note { id, label, words } => (*id, label, words),
+        };
+        let control = self.id_of(embed.control);
+        self.report_stop_row(at);
+        // The link opens the note it showed, by its id, even when another note takes its name.
+        let to = link_index_of(cx).and_then(|index| index.destination_of(id));
+        let target = LinkTarget::Note(id.to_string());
+        let (on_link, on_target, ctx) = (
+            self.on_link.clone(),
+            self.on_target.clone(),
+            self.ctx.clone(),
+        );
+        let (document, entry) = (self.document, self.entry.clone());
+        let opens = to.clone();
+        let link = super::Link::object(self.part(Part::From(control)), label.clone(), to)
+            .small()
+            .wrap()
+            .on_click(move |_, window, cx| {
+                let from = From {
+                    document,
+                    entry: entry.as_ref(),
+                };
+                let handlers = (on_link.as_ref(), on_target.as_ref(), ctx.as_ref());
+                follow(&target, opens.as_ref(), from, handlers, window, cx);
+            });
+        let mut words = Markdown::new(self.part(Part::Embed(control)), words.clone())
+            .document(id)
+            .full_width();
+        words.embedded_in = self.embeds.clone().unwrap_or_else(|| Rc::from([]));
+        words.on_link = self.on_link.clone();
+        words.on_target = self.on_target.clone();
+        words.destinations = self.destinations.clone();
+        words.jump = self.column.clone();
+        words.find = self.find.clone();
+        embedded(link, words)
+    }
+
+    /// A callout's title words (`words`) after its fold control: a caret that points right
+    /// while it is closed and down while it is open. The control is a Tab stop, and acts at the
+    /// release of a press on it, or at Enter or Space: the reader holds the callout the other
+    /// way (`Folds::press`) and makes its blocks again, so the rows below are placed again.
+    fn folding(
+        &self,
+        at: usize,
+        paragraph: &Paragraph,
+        fold: &parse::FoldMark,
+        words: AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let c = colors();
+        let id = self.id_of(fold.control);
+        let focus = self.focus_of(id, window, cx);
+        self.report_stop_row(at);
+        let name = fold_name(&paragraph.words.text);
+        let caret = if fold.open { icons::DOWN } else { icons::NEXT };
+        let control = div()
+            .id(self.part(Part::Fold(id)))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(MIN_TARGET)
+            .mt(((paragraph.words.line - MIN_TARGET) / 2.0).max(px(0.0)))
+            .rounded(RADIUS_CONTROL)
+            .cursor_pointer()
+            .text_color(c.muted)
+            .hover(|style| style.text_color(c.text))
+            .track_focus(&focus)
+            .focusable()
+            .role(gpui::Role::Button)
+            .aria_label(SharedString::from(name.clone()))
+            .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(c.focus))
+            .child(
+                div()
+                    .icon_font(Type::Small)
+                    .child(SharedString::new_static(caret)),
+            )
+            .map(|control| source::control(control, self.presses.as_ref()));
+        let control = super::expanded(control, &name, fold.open);
+        let (kept, open) = (self.kept.clone(), fold.open);
+        let control = acts_at_release(control, &self.kept, fold.control, move |window, cx| {
+            kept.update(cx, |kept, _| kept.folds.press(id, open));
+            window.refresh();
+        });
+        // The harness sees which fold control has the keyboard (`Focus: <name>`).
+        let control = if focus.is_focused(window) {
+            super::target(control, format!("{FOCUSED}{name}"))
+        } else {
+            control
+        };
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .child(super::target(control, name))
+            .child(div().flex_1().min_w_0().child(words))
+            .into_any_element()
+    }
+
     /// One paragraph: its words, its links, a list item's mark or a task's box.
     fn paragraph(
         &self,
@@ -2182,6 +2501,10 @@ impl Draw {
         cx: &mut App,
     ) -> AnyElement {
         let words = self.words(at, paragraph, hidden, window, cx);
+        let words = match (&paragraph.fold, hidden) {
+            (Some(fold), false) => self.folding(at, paragraph, fold, words, window, cx),
+            _ => words,
+        };
         if paragraph.lead.is_none() && paragraph.depth == 0 {
             return words;
         }
@@ -2897,9 +3220,18 @@ impl Draw {
 /// A task box's name, for a screen reader and the harness: its state and the words of its own
 /// line, cut to a short name, so two boxes of one note have two names.
 pub(crate) fn task_name(done: bool, words: &str) -> String {
+    short_name(if done { "Done task" } else { "Open task" }, words)
+}
+
+/// A callout's fold control's name: `Callout: ` and its title line, cut as a task's name is.
+pub(crate) fn fold_name(words: &str) -> String {
+    short_name("Callout", words.lines().next().unwrap_or_default())
+}
+
+/// `state: words`, the words cut after a whole word to at most `LONGEST` characters.
+fn short_name(state: &str, words: &str) -> String {
     /// How many characters of the line's words the name may hold.
     const LONGEST: usize = 48;
-    let state = if done { "Done task" } else { "Open task" };
     let mut name = String::new();
     let mut length = 0;
     for word in words.split_whitespace() {
@@ -2934,6 +3266,11 @@ enum Part {
     Words(usize),
     Table(usize),
     Task(ControlId),
+    /// A callout's fold control.
+    Fold(ControlId),
+    /// An embed's `From` link, and the reader of its words.
+    From(ControlId),
+    Embed(ControlId),
     /// A link's target over one wrapped line of its words.
     Link(ControlId, usize),
     /// A link as one, over all its lines: the key of its card (`kit::link_card`).
@@ -2954,6 +3291,9 @@ fn part_id(view: &Arc<ElementId>, part: Part) -> ElementId {
         Part::Words(block) => format!("words-{block}"),
         Part::Table(block) => format!("table-{block}"),
         Part::Task(id) => format!("task-{id}"),
+        Part::Fold(id) => format!("fold-{id}"),
+        Part::From(id) => format!("from-{id}"),
+        Part::Embed(id) => format!("embed-{id}"),
         Part::Link(id, line) => format!("link-{id}-{line}"),
         Part::Card(id) => format!("card-{id}"),
         Part::Figure(id) => format!("figure-{id}"),

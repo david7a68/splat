@@ -1509,10 +1509,7 @@ pub fn section_text(body: &str, heading: &str) -> Option<String> {
 
 /// The same, with the headings of `body` read before (`headings`).
 pub fn section_text_in(body: &str, headings: &Headings, heading: &str) -> Option<String> {
-    let words = headings.section(body, heading)?.words;
-    let words = body[words].lines().collect::<Vec<_>>().join("\n");
-    let words = words.trim();
-    (!words.is_empty()).then(|| words.to_owned())
+    splat_content_ui::note_draft::headings::section_text(body, headings, heading)
 }
 
 /// The heading of a session's plan.

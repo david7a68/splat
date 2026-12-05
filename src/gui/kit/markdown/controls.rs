@@ -210,16 +210,7 @@ impl Controls {
         spans: &Spans,
         roll: impl FnOnce(Vec<TableMove>),
     ) {
-        // Each old control at its certain place in the new words. Two old controls that come
-        // to one place are both uncertain.
-        let mut at: BTreeMap<usize, Vec<ControlId>> = BTreeMap::new();
-        if let Some(change) = change {
-            for (id, placed) in &self.placed {
-                if let Some(span) = change.carry(&placed.span) {
-                    at.entry(span.start).or_default().push(*id);
-                }
-            }
-        }
+        let at = self.places(change);
         let mut known = HashMap::new();
         let mut placed = HashMap::new();
         for (block, control, act, name, table) in controls_of(blocks) {
@@ -263,6 +254,43 @@ impl Controls {
             roll(moves);
         }
         self.known = Rc::new(known);
+    }
+
+    /// Each old control at its certain place in the new words (`change`; none: other words
+    /// altogether, where no control is certain). Two old controls that come to one place are
+    /// both uncertain: `carry` keeps neither.
+    fn places(&self, change: Option<&Change>) -> BTreeMap<usize, Vec<ControlId>> {
+        let mut at: BTreeMap<usize, Vec<ControlId>> = BTreeMap::new();
+        if let Some(change) = change {
+            for (id, placed) in &self.placed {
+                if let Some(span) = change.carry(&placed.span) {
+                    at.entry(span.start).or_default().push(*id);
+                }
+            }
+        }
+        at
+    }
+
+    /// Where each of the controls `ids` starts in the new words after `change`, by the rule
+    /// `carry` keeps a control by: only one certainly placed there. A preparation reads it
+    /// before the parse (a callout's fold state, `parse::Inputs::folds`); `carry` then gives
+    /// the control at that place the same id, as its act is its own bytes.
+    pub fn moved(
+        &self,
+        change: Option<&Change>,
+        ids: impl Iterator<Item = ControlId>,
+    ) -> HashMap<usize, ControlId> {
+        let ids: std::collections::HashSet<ControlId> = ids.collect();
+        if ids.is_empty() {
+            return HashMap::new();
+        }
+        self.places(change)
+            .into_iter()
+            .filter_map(|(at, old)| match old.as_slice() {
+                [id] if ids.contains(id) => Some((at, *id)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// What the view keeps for each control of the current preparation.
@@ -326,6 +354,11 @@ fn controls_of(
                             let act = Act::of("link", format!("{:?}", link.target));
                             (at, link.control, act, None, false)
                         })
+                        .chain(paragraph.fold.as_ref().map(|fold| {
+                            // Its own bytes are its marker, sign and all: a control kept is the
+                            // same callout, folded the same way as written.
+                            (at, fold.control, Act::of("fold", ()), None, false)
+                        }))
                         .chain(paragraph.task_source.map(|control| {
                             let words = &paragraph.words.text;
                             let done = paragraph.task.unwrap_or_default();
@@ -339,6 +372,15 @@ fn controls_of(
                             )
                         })),
                 ),
+                Block::Embed(embed) => {
+                    // The same embed while it shows the same note, or the same warning.
+                    let shows = match &embed.shown {
+                        super::parse::Embedded::Note { id, .. } => id.to_string(),
+                        super::parse::Embedded::Fault(words) => words.clone(),
+                    };
+                    let act = Act::of("embed", shows);
+                    Box::new(std::iter::once((at, embed.control, act, None, false)))
+                }
                 Block::Figures(figures, _) => Box::new(figures.iter().map(move |figure| {
                     let act = Act::of("figure", &figure.path);
                     (at, figure.control, act, None, false)
@@ -483,6 +525,8 @@ mod tests {
                 art,
                 managed: None,
                 sections: None,
+                folds: &crate::gui::kit::markdown::parse::as_written,
+                embeds: None,
                 source: parse::Source::Tracked,
             },
         )

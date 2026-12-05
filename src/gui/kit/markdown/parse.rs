@@ -256,6 +256,42 @@ pub(crate) struct Paragraph {
     /// The type size of its words.
     pub size: Pixels,
     pub section_rule: bool,
+    /// A foldable callout's fold control (`[!kind]-` or `[!kind]+`), on the paragraph that
+    /// holds its title.
+    pub fold: Option<FoldMark>,
+}
+
+/// A foldable callout's fold control, as one preparation drew it: the control (its marker's
+/// bytes), whether the callout is open, and the source bytes of its body (after its title line,
+/// to the quote's end), which a find searches while the callout is closed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FoldMark {
+    pub control: Control,
+    pub open: bool,
+    /// Open only because a find's words match in its body: the DM's own state is closed.
+    pub found: bool,
+    pub body: Range<usize>,
+}
+
+impl FoldMark {
+    /// The DM's own state, without the find: closed while the DM has not opened it.
+    pub(crate) fn closed_by_dm(&self) -> bool {
+        !self.open || self.found
+    }
+}
+
+/// How the reader holds one foldable callout, by its marker's first source byte: the one input
+/// a preparation reads for it (`Inputs::folds`). The DM's state is the written one (`-` closed,
+/// `+` open) unless `flipped`; `found` opens one the DM keeps closed while a find matches in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FoldState {
+    pub flipped: bool,
+    pub found: bool,
+}
+
+/// No callout held another way: each as its marker says.
+pub(crate) fn as_written(_: usize) -> FoldState {
+    FoldState::default()
 }
 
 /// A table's cells, its shown columns, and its roll marker.
@@ -341,6 +377,30 @@ pub(crate) enum Block {
     Table(Box<Table>),
     /// A compact reader's `Field`/`Value` table, as field rows.
     Fields(Vec<Vec<String>>),
+    /// A paragraph that is only an embed of a note or of its heading (`lookup::embed`): the
+    /// note's words under `From <note>`, or why it shows nothing.
+    Embed(Box<Embed>),
+}
+
+/// An embed of a note as one preparation found it (`lookup::embed::shown`, read from the index).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Embed {
+    /// The embed's own bytes: its identity, which keys the embedded words' reader.
+    pub control: Control,
+    pub shown: Embedded,
+}
+
+/// What an embed draws.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Embedded {
+    /// The note's words, or its heading's, under `From` and a link to the note.
+    Note {
+        id: uuid::Uuid,
+        label: String,
+        words: gpui::SharedString,
+    },
+    /// A compact warning that says why it shows nothing (`lookup::embed::Fault`).
+    Fault(String),
 }
 
 impl Words {
@@ -363,8 +423,10 @@ impl Paragraph {
             after,
             size,
             section_rule,
+            fold,
         } = self;
         words.drawn_eq(&other.words)
+            && fold.as_ref().map(|fold| fold.open) == other.fold.as_ref().map(|fold| fold.open)
             && links.len() == other.links.len()
             && links.iter().zip(&other.links).all(|(a, b)| a.drawn_eq(b))
             && match (lead, &other.lead) {
@@ -423,6 +485,7 @@ impl Block {
                     && *rolls == b.rolls
             }
             (Block::Fields(a), Block::Fields(b)) => a == b,
+            (Block::Embed(a), Block::Embed(b)) => a.shown == b.shown,
             (
                 Block::Gap(_)
                 | Block::Blank
@@ -436,7 +499,8 @@ impl Block {
                 | Block::QuoteStart
                 | Block::QuoteEnd
                 | Block::Table(_)
-                | Block::Fields(_),
+                | Block::Fields(_)
+                | Block::Embed(_),
                 _,
             ) => false,
         }
@@ -495,6 +559,13 @@ pub(crate) struct Inputs<'a> {
     /// The document holds a note's or an entry's sections, each under its H2 heading: each
     /// such heading is a [`Block::Section`] in the reader's look (`Markdown::sections`).
     pub sections: Option<Sections>,
+    /// How the reader holds each foldable callout, by its marker's first source byte (`as_written`
+    /// for none held another way). Write draws every callout whole.
+    pub folds: &'a dyn Fn(usize) -> FoldState,
+    /// The notes shown around this document's embeds, the outermost first and this document
+    /// last (`lookup::embed::shown`): a paragraph that is only an embed of a note draws the
+    /// note's words. None: every embed is a link.
+    pub embeds: Option<&'a [uuid::Uuid]>,
 }
 
 /// How a document of sections draws their headings (`Markdown::sections`).
@@ -527,12 +598,15 @@ struct Targets {
     depth: usize,
     span: Option<Range<usize>>,
     heading: Option<(Type, bool)>,
+    /// The fold control of the callout whose title these words hold.
+    fold: Option<FoldMark>,
 }
 
 /// The words waiting to be drawn become a paragraph block.
 fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size: Pixels) {
     let span = target.span.take();
     let heading = target.heading.take();
+    let fold = target.fold.take();
     let line = blocks
         .written
         .then(|| heading.map_or(Type::Prose, |(role, _)| role).line());
@@ -584,6 +658,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
             after: S,
             size,
             section_rule: blocks.written && heading.is_some_and(|(_, rule)| rule),
+            fold,
         })),
         span,
     );
@@ -840,11 +915,11 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
 
 /// A callout's title line (`note_editor::callout`), drawn in place of its first line's words:
 /// the title in the strong prose face, after the kind in muted words when the title is its own
-/// (`Warning · Bridge out`), and a folded one's caret before them. The kind maps to the marker's
-/// bytes and the title to its own. A comment in the line (`comments`, the note's one answer) is
-/// left out as the Reader leaves it out everywhere: Read draws none of its words, and Write draws
-/// its mark in its place; a line whose marker is in a comment draws nothing.
-#[allow(clippy::too_many_arguments)]
+/// (`Warning · Bridge out`). A foldable one's caret is its fold control (`FoldMark`), drawn
+/// beside the words. The kind maps to the marker's bytes and the title to its own. A comment in
+/// the line (`comments`, the note's one answer) is left out as the Reader leaves it out
+/// everywhere: Read draws none of its words, and Write draws its mark in its place; a line whose
+/// marker is in a comment draws nothing, and then it is false.
 fn callout_title(
     words: &mut Words,
     found: &callout::Callout,
@@ -852,28 +927,19 @@ fn callout_title(
     parsed: &str,
     (prose, line): (Type, Pixels),
     blocks: &Blocks,
-    folded: bool,
     comments: &[Range<usize>],
-) {
+) -> bool {
     let c = colors();
     let quote = &parsed[start..];
     let at = |range: &Range<usize>| start + range.start..start + range.end;
     let marker = at(&found.marker);
     if !outside(marker.clone(), comments).eq([marker.clone()]) {
-        return;
+        return false;
     }
     let muted = Look::plain(prose, c.muted);
     let mut draw = |text: &str, look: Look, range: Range<usize>| {
         words.append_event(text, look, line, parsed, range, blocks.offsets.as_ref());
     };
-    if folded {
-        let icon = Look {
-            icon: true,
-            ..muted
-        };
-        draw(icons::NEXT, icon, marker.start..marker.start);
-        draw(" ", muted, marker.start..marker.start);
-    }
     let strong = Look {
         strong: true,
         ..Look::plain(Type::ProseStrong, c.text)
@@ -913,7 +979,7 @@ fn callout_title(
                 draw(COMMENT_MARK, mark, from..from);
             }
         }
-        return;
+        return true;
     }
     match (title, title_words) {
         (Some(pieces), Some(title_words)) if !title_words.trim().is_empty() => {
@@ -927,6 +993,7 @@ fn callout_title(
         }
         _ => draw(&found.kind_words(quote), strong, marker),
     }
+    true
 }
 
 /// The parts of `range` outside the comments (in order and apart, as `comments` gives them),
@@ -1239,6 +1306,24 @@ impl Blocks {
     }
 }
 
+/// What a paragraph whose words are `words` embeds (`lookup::embed`): none when it is not only
+/// an embed of a note, or when the embed stays a link.
+fn embedded(words: &str, inputs: &Inputs<'_>) -> Option<Embedded> {
+    let (chain, index) = inputs.embeds.zip(inputs.index)?;
+    let (name, heading) = crate::lookup::embed::target(words)?;
+    match crate::lookup::embed::shown(index, name, heading, chain) {
+        crate::lookup::embed::Shown::Note { id, label, words } => Some(Embedded::Note {
+            id,
+            label,
+            words: words.into(),
+        }),
+        crate::lookup::embed::Shown::Fault(fault) => Some(Embedded::Fault(
+            crate::design::outcome::fault_words(&fault).as_str().to_owned(),
+        )),
+        crate::lookup::embed::Shown::Link => None,
+    }
+}
+
 /// The blocks of `markdown` as the reader draws them.
 pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     #[cfg(test)]
@@ -1447,6 +1532,26 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         match event {
             // Every block keeps its parsed bytes, for its row; only a tracked one maps them to
             // its source.
+            // A paragraph that is only an embed of a note, outside lists and quotes, draws the
+            // note's words, or why it shows none (`lookup::embed`). Another embed is a link.
+            Event::Start(Tag::Paragraph)
+                if lists.is_empty()
+                    && quote_depth == 0
+                    && !inputs.source.written()
+                    && let Some(embed) = embedded(&parsed[range.clone()], inputs) =>
+            {
+                paragraph(&mut blocks, &mut words, &mut target, size);
+                if let Some(control) = blocks.control(range.clone()) {
+                    blocks.push_at(
+                        Block::Embed(Box::new(Embed {
+                            control,
+                            shown: embed,
+                        })),
+                        Some(range.clone()),
+                    );
+                }
+                skip_to = range.end;
+            }
             Event::Start(Tag::Paragraph) => {
                 let start = target.span.as_ref().map_or(range.start, |span| span.start);
                 target.span = Some(start..range.end);
@@ -1799,18 +1904,37 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 blocks.quote(Block::QuoteStart, range.clone());
                 quote_depth += 1;
                 if let Some(found) = found {
-                    let folded = found.fold == callout::Fold::Folded && !inputs.source.written();
-                    callout_title(
+                    let drawn = callout_title(
                         &mut words,
                         &found,
                         range.start,
                         parsed,
                         (prose, line),
                         &blocks,
-                        folded,
                         &comments,
                     );
                     let line_end = range.start + found.line_end;
+                    // A foldable callout (`-` or `+`) in Read: the DM opens and closes it by its
+                    // fold control, which is its marker's bytes. Write draws it whole.
+                    let foldable = found.fold != callout::Fold::None
+                        && !inputs.source.written()
+                        && drawn;
+                    let marker = range.start + found.marker.start..range.start + found.marker.end;
+                    let state = if foldable {
+                        (inputs.folds)(marker.start)
+                    } else {
+                        FoldState::default()
+                    };
+                    let by_dm = (found.fold != callout::Fold::Folded) != state.flipped;
+                    let folded = foldable && !by_dm && !state.found;
+                    if foldable && let Some(control) = blocks.control(marker) {
+                        target.fold = Some(FoldMark {
+                            control,
+                            open: !folded,
+                            found: !by_dm && state.found,
+                            body: (line_end + 1).min(range.end)..range.end,
+                        });
+                    }
                     if folded {
                         // A folded callout shows its title only, as Obsidian's Reading view
                         // draws it closed.
@@ -2181,6 +2305,8 @@ mod tests {
                 art,
                 managed: None,
                 sections: None,
+                folds: &crate::gui::kit::markdown::parse::as_written,
+                embeds: None,
                 source: Source::Untracked,
             },
         )
@@ -2189,6 +2315,15 @@ mod tests {
 
     /// The blocks of `source` in the Reader, with their source ranges kept.
     fn tracked(source: &str, written: bool) -> PreparedBlocks {
+        tracked_held(source, written, &as_written)
+    }
+
+    /// The same, with the callouts held as `folds` says.
+    fn tracked_held(
+        source: &str,
+        written: bool,
+        folds: &dyn Fn(usize) -> FoldState,
+    ) -> PreparedBlocks {
         prepare(
             source,
             &Inputs {
@@ -2198,6 +2333,8 @@ mod tests {
                 art: &|_| None,
                 managed: None,
                 sections: None,
+                folds,
+                embeds: None,
                 source: if written {
                     Source::Written
                 } else {
@@ -2267,6 +2404,10 @@ mod tests {
                 Block::QuoteEnd => "end quote".to_owned(),
                 Block::Table(_) => "table".to_owned(),
                 Block::Fields(_) => "fields".to_owned(),
+                Block::Embed(embed) => match &embed.shown {
+                    Embedded::Note { label, words, .. } => format!("embed {label}: {words}"),
+                    Embedded::Fault(words) => format!("embed fault: {words}"),
+                },
             })
             .collect()
     }
@@ -2342,8 +2483,8 @@ mod tests {
             assert_eq!(leaf.line_count, original.lines().count());
         }
         // A callout (`note_editor::callout`) draws its title line in place of its marker; a
-        // folded one shows only its title in Read. Write draws all its words, the marker as
-        // written.
+        // folded one shows only its title in Read, after its fold control (its marker's bytes),
+        // until the reader holds it open. Write draws all its words, the marker as written.
         let callouts = "> [!warning] Bridge out\n> The ford is deep.\n\n> [!tip]-\n> Hidden words.\n\n> > [!NOTE]\n> > Inner.\n";
         let read = tracked(callouts, false);
         assert_eq!(
@@ -2353,7 +2494,7 @@ mod tests {
                 "Warning \u{b7} Bridge out\nThe ford is deep.",
                 "end quote",
                 "quote",
-                &format!("{} Tip", icons::NEXT),
+                "Tip",
                 "end quote",
                 "quote",
                 "quote",
@@ -2375,12 +2516,52 @@ mod tests {
             Some(source::SourceByte(callouts.find("Bridge out").unwrap())),
             "a callout's title points at its own words",
         );
+        let folds = |blocks: &[Block]| {
+            paragraphs(blocks)
+                .filter_map(|paragraph| paragraph.fold.clone())
+                .collect::<Vec<_>>()
+        };
+        let tip = callouts.find("[!tip]-").unwrap();
+        let [fold] = folds(&read.blocks).try_into().unwrap();
+        assert_eq!((fold.control.source().0, fold.open), (tip, false));
+        assert_eq!(&callouts[fold.body.clone()], "> Hidden words.\n");
+        // Held open by the DM (or by a find), the callout draws its body under its title.
+        for held in [
+            FoldState {
+                flipped: true,
+                found: false,
+            },
+            FoldState {
+                flipped: false,
+                found: true,
+            },
+        ] {
+            let open = tracked_held(callouts, false, &|at| {
+                if at == tip { held } else { FoldState::default() }
+            });
+            assert!(
+                kinds(&open.blocks).contains(&"Tip\nHidden words.".to_owned()),
+                "{held:?}: {:?}",
+                kinds(&open.blocks)
+            );
+            let [fold] = folds(&open.blocks).try_into().unwrap();
+            assert_eq!((fold.open, fold.found), (true, held.found));
+        }
+        // `+` opens one as written, and the DM can close it; the state is read at its marker.
+        let open = "> [!faq]+ The toll\n> Two silver.\n";
+        assert_eq!(kinds(&tracked(open, false).blocks)[1], "Faq \u{b7} The toll\nTwo silver.");
+        let closed = tracked_held(open, false, &|at| FoldState {
+            flipped: at == 2,
+            found: false,
+        });
+        assert_eq!(kinds(&closed.blocks)[1], "Faq \u{b7} The toll");
         let written = tracked(callouts, true);
         assert!(
             kinds(&written.blocks).contains(&"[!tip]-\nHidden words.".to_owned()),
             "Write draws a folded callout whole: {:?}",
             kinds(&written.blocks)
         );
+        assert!(folds(&written.blocks).is_empty(), "Write has no fold control");
         // A block id (` ^id`) is a landing for `[[Note#^id]]`, as a heading is: Read leaves
         // the id out, Write draws it as written.
         let marked = "The ford is deep. ^ford-1\n\n- Bring rope ^rope\n\nNo id^here.\n";
@@ -2505,6 +2686,8 @@ mod tests {
                 art: &|url| (url == "map.png").then(|| PathBuf::from("map.png")),
                 managed: None,
                 sections: None,
+                folds: &crate::gui::kit::markdown::parse::as_written,
+                embeds: None,
                 source: Source::Tracked,
             },
         );
@@ -2759,6 +2942,100 @@ mod tests {
             )
         );
         assert_eq!(shown(abilities, 1), ["Strength", "17"]);
+    }
+
+    /// A paragraph that is only an embed of a note draws the note's words, or its heading's,
+    /// read from the index (`lookup::embed`); an embed that finds none or two notes, the note
+    /// itself, or a note already shown around it is a named state; one level past
+    /// `embed::DEPTH`, inside a list, among other words, or with no chain, it is a link.
+    #[test]
+    fn a_paragraph_that_is_only_an_embed_draws_the_note() {
+        #![allow(
+            clippy::disallowed_methods,
+            reason = "a test writes its campaign's notes in a temporary folder"
+        )]
+        let temp = tempfile::tempdir().unwrap();
+        let notes = [
+            (
+                "Ferry.md",
+                "# Ferry\n\nThe ferry crosses at dawn.\n\n## Guards\n\nTwo guards.\n",
+            ),
+            ("Places/Twin.md", "# Twin\n\nNear.\n"),
+            ("NPCs/Twin.md", "# Twin\n\nFar.\n"),
+            ("Loop.md", "# Loop\n\n![[Self]]\n"),
+            ("Self.md", "# Self\n\n![[Self]]\n"),
+        ];
+        for (path, words) in notes {
+            let file = temp.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, words).unwrap();
+        }
+        let campaign = crate::persistence::Campaign {
+            id: uuid::Uuid::new_v4(),
+            name: "Test".into(),
+            path: temp.path().into(),
+            dndbeyond_campaign_id: None,
+            dndbeyond_campaign_name: None,
+        };
+        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let id = |name: &str| crate::world::note_id(name);
+        let (me, looped) = (id("Self.md"), id("Loop.md"));
+        let embeds = |source: &str, chain: Option<&[uuid::Uuid]>| {
+            let blocks = prepare(
+                source,
+                &Inputs {
+                    mode: Mode::Reader,
+                    index: Some(&index),
+                    from: chain.and_then(|chain| chain.last().copied()),
+                    art: &|_| None,
+                    managed: None,
+                    sections: None,
+                    folds: &as_written,
+                    embeds: chain,
+                    source: Source::Tracked,
+                },
+            )
+            .blocks;
+            kinds(&blocks).join(" | ")
+        };
+        let top = [looped];
+        assert_eq!(
+            embeds("![[Ferry]]", Some(&top)),
+            "embed Ferry: The ferry crosses at dawn.\n\n## Guards\n\nTwo guards."
+        );
+        assert_eq!(
+            embeds("![[Ferry#Guards|the guards]]", Some(&top)),
+            "embed Ferry: Two guards."
+        );
+        for (source, fault) in [
+            ("![[Ferry#Nowhere]]", "Ferry has no heading “Nowhere”"),
+            ("![[Nobody]]", "No note is named Nobody"),
+            ("![[Twin]]", "2 notes are named Twin"),
+        ] {
+            let shown = embeds(source, Some(&top));
+            assert!(
+                shown.starts_with("embed fault: ") && shown.contains(fault),
+                "{source}: {shown}"
+            );
+        }
+        let shown = embeds("![[Self]]", Some(&[me]));
+        assert!(shown.contains("This note embeds itself"), "{shown}");
+        // Loop shows Self, which embeds itself; Self shown inside Loop that embeds Loop again
+        // is a note already shown around it.
+        let shown = embeds("![[Loop]]", Some(&[looped, me]));
+        assert!(shown.contains("already shown"), "{shown}");
+        // One level deeper than `DEPTH`, among other words, in a list, or with no chain: a
+        // link, by the one link rule.
+        let deep = vec![me; crate::lookup::embed::DEPTH + 1];
+        for (source, chain) in [
+            ("![[Ferry]]", Some(&deep[..])),
+            ("See ![[Ferry]] at dawn.", Some(&top[..])),
+            ("- ![[Ferry]]", Some(&top[..])),
+            ("![[Ferry]]", None),
+        ] {
+            let shown = embeds(source, chain);
+            assert!(!shown.contains("embed"), "{source} is a link: {shown}");
+        }
     }
 
     /// Bold words that name one entry link to Lookup; other bold words stay emphasis. A link

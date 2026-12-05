@@ -1217,52 +1217,9 @@ enum Shown {
     Fault(EmbedFault),
 }
 
-/// Why an embed of a note (`![[Note]]`, `![[Note#Heading]]`) shows nothing: each a named
-/// state, never a silent pick.
-#[derive(Clone, Debug)]
-pub(super) enum EmbedFault {
-    /// No note has the name.
-    Missing { name: String },
-    /// The note has no such heading.
-    NoSection { name: String, heading: String },
-    /// Two or more notes have the name.
-    Many { name: String, count: usize },
-    /// The open note embeds itself.
-    Itself { name: String },
-    /// The note's file cannot be read now (gone or unreadable since the index read it).
-    Unreadable { name: String },
-}
-
-impl design::outcome::Fault for EmbedFault {
-    fn severity(&self) -> design::outcome::Severity {
-        design::outcome::Severity::NeedsFixing
-    }
-    fn cause(&self) -> design::outcome::Sentence {
-        match self {
-            Self::Missing { name } => crate::sentence!(
-                "No note is named {}, so its embed shows nothing. Fix the name in Write.",
-                name
-            ),
-            Self::NoSection { name, heading } => crate::sentence!(
-                "{} has no heading “{}”, so its embed shows nothing. Fix the heading in Write.",
-                name,
-                heading
-            ),
-            Self::Many { name, count } => crate::sentence!(
-                "{} notes are named {}, so its embed shows nothing. Add the note’s folder to the embed in Write.",
-                count,
-                name
-            ),
-            Self::Itself { name } => crate::sentence!(
-                "This note embeds itself ({}), so the embed shows nothing.",
-                name
-            ),
-            Self::Unreadable { name } => {
-                crate::sentence!("{} cannot be read now, so its embed shows nothing.", name)
-            }
-        }
-    }
-}
+/// Why an embed of a note shows nothing (`lookup::embed::Fault`, the one rule every reader
+/// asks).
+pub(super) use crate::lookup::embed::Fault as EmbedFault;
 
 /// An embed whose session note or heading is gone, as Read says it in its place: the link's
 /// note name and heading, a warning, and the step (link the session again in Write).
@@ -1283,24 +1240,6 @@ impl design::outcome::Fault for EmbedGone {
             self.heading
         )
     }
-}
-
-/// The target (a note's name or path) and the heading, if any, of a line that is only an embed
-/// of a note or of a note's heading. An embed inside a callout or a list item is not such a
-/// line; nor is an embed of a file that is not a note (an image), or of a block (`#^id`).
-fn embed_target(line: &str) -> Option<(&str, Option<&str>)> {
-    let inner = line.trim().strip_prefix("![[")?.strip_suffix("]]")?;
-    let inner = inner.split('|').next()?;
-    let (name, heading) = match inner.split_once('#') {
-        Some((name, heading)) => (name.trim(), Some(heading.trim())),
-        None => (inner.trim(), None),
-    };
-    let file = name.rsplit('/').next().unwrap_or(name).to_lowercase();
-    let other_file = file.contains('.') && !file.ends_with(".md");
-    (!name.is_empty()
-        && !other_file
-        && heading.is_none_or(|heading| !heading.is_empty() && !heading.starts_with('^')))
-    .then_some((name, heading))
 }
 
 /// The open note's embed lines in order, and each line's place among them.
@@ -1424,7 +1363,7 @@ impl Sessions {
             let Kind::Words(line) = block.kind else {
                 continue;
             };
-            let Some((name, heading)) = embed_target(line) else {
+            let Some((name, heading)) = crate::lookup::embed::target(line) else {
                 continue;
             };
             let line = line.trim_end();
@@ -1438,11 +1377,8 @@ impl Sessions {
                 })
             };
             let fault = |fault: EmbedFault| Shown::Fault(fault);
-            // The words of the whole body, or of its heading.
-            let part = |body: &str| match heading {
-                Some(heading) => section_text(body, heading),
-                None => Some(body.trim().to_owned()).filter(|words| !words.is_empty()),
-            };
+            // The words of the whole body, or of its heading (`lookup::embed::part`).
+            let part = |body: &str| crate::lookup::embed::part(body, heading);
             let shown = match index.resolve_link(name, None) {
                 // A session note at the link's whole path keeps it a link while it has the
                 // heading: the index has not read the note yet (`refresh`), or the link names

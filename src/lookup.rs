@@ -638,7 +638,7 @@ fn note_items(
         .trim_start()
         .strip_prefix(&format!("# {}\n", note.name))
         .unwrap_or(&note.body);
-    let body = world::with_named_links(shown, images, session_names);
+    let body = world::with_named_links_keeping_embeds(shown, images, session_names);
     let headings = world::headings(&body);
     let mut entry = world::note_entry(&note.path, &note.name, body);
     // A plain note's properties: its aliases name it for links (`link_names`, `files`) as a
@@ -993,8 +993,12 @@ impl ContentIndex {
                         .and(folder.text(&item.entry.path))
                         .map(text_hash);
                     item.entry.body =
-                        world::with_named_links(&item.entry.body, &scan.images, &session_names)
-                            .into();
+                        world::with_named_links_keeping_embeds(
+                            &item.entry.body,
+                            &scan.images,
+                            &session_names,
+                        )
+                        .into();
                 }
             }
             let owner = owner_name(campaign.id, true);
@@ -3219,6 +3223,8 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
 
 #[path = "lookup/card.rs"]
 pub mod card;
+#[path = "lookup/embed.rs"]
+pub mod embed;
 #[path = "lookup/held.rs"]
 mod held;
 pub use held::{HeldEnd, HeldNpc};

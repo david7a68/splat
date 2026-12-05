@@ -1707,6 +1707,127 @@ fn plain_note_properties(shell: &mut Shell) {
     shell.capture("world-entry-links__04-plain-note-properties-unread__1200x800");
 }
 
+/// A plain note read in World and in Lookup, as Obsidian shows it (invented words). A folded
+/// callout opens and closes by its fold control: by the mouse, and by Tab to it and Enter or
+/// Space. A find opens it while its words match there, and closes it again with the bar. The
+/// note's embeds draw the embedded words under `From` and a link to the note; an embed of the
+/// note itself, of no note and of a name two notes share each says why it shows nothing. The
+/// state is that reader's: Lookup's reader of the note starts as written. Nothing is written to
+/// the note. Captures at 960 × 1080.
+#[test]
+fn plain_note_folds_and_embeds() {
+    let mut shell = world("world-entry-links", size(px(960.0), px(1080.0)));
+    let shell = &mut shell;
+    for (path, words) in [
+        (
+            "Ferry Landing.md",
+            "# Ferry Landing\n\nAn iron gate on the north road.\n\n## Guards\n\nTwo guards stand watch at night.\n",
+        ),
+        ("Places/Twin.md", "# Twin\n\nThe near twin.\n"),
+        ("NPCs/Twin.md", "# Twin\n\nThe far twin.\n"),
+        (
+            "Vault.md",
+            "# Vault\n\n> [!secret]- The vault code\n> Seven, four, nine.\n\n![[Ferry Landing]]\n\n\
+             ![[Ferry Landing#Guards]]\n\n![[Vault]]\n\n![[Nowhere]]\n\n![[Twin]]\n",
+        ),
+    ] {
+        let file = root(shell).join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, words).unwrap();
+    }
+    let vault = crate::world::note_id("Vault.md");
+    reload(shell, Some(vault));
+    let file = root(shell).join("Vault.md");
+    let written = std::fs::read_to_string(&file).unwrap();
+    shell.update(move |root, _, _| root.app.world_page.press_note(vault));
+    shell.settle();
+    let drawn =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let fold = "Callout: Secret \u{b7} The vault code";
+    let code = "Seven, four, nine.";
+    let mut loud = Vec::new();
+    for host in ["World", "Lookup"] {
+        if host == "Lookup" {
+            shell.click("Timeline");
+            look_up(shell, "Vault");
+        }
+        assert!(
+            !drawn(shell, code),
+            "{host}: a folded callout shows its title only"
+        );
+        for (words, why) in [
+            ("An iron gate on the north road.", "the whole note"),
+            ("Two guards stand watch at night.", "the note's heading"),
+            ("This note embeds itself (Vault)", "the note itself"),
+            ("No note is named Nowhere", "no note"),
+            ("2 notes are named Twin", "two notes"),
+        ] {
+            assert!(
+                drawn(shell, words),
+                "{host}: the embed of {why}: {words}: {:?}",
+                shell.texts()
+            );
+        }
+        loud.extend(crate::gui::pages::reader::entry::quiet_frame(shell, host).err());
+        shell.click(fold);
+        assert!(
+            drawn(shell, code) && shell.bounds(&format!("{fold} (open)")).is_some(),
+            "{host}: the fold control opens the callout"
+        );
+        if host == "World" {
+            shell.capture("world-plain-note__01-callout-open-and-embeds__960x1080");
+        }
+        shell.click(fold);
+        assert!(!drawn(shell, code), "{host}: and closes it");
+        // Tab reaches the fold control (from the stop before it); Enter opens the callout,
+        // Space closes it.
+        let focused = format!("{}{fold}", crate::gui::kit::markdown::FOCUSED);
+        shell.press("shift-tab");
+        assert!(shell.bounds(&focused).is_none(), "{host}: the keyboard left it");
+        let mut reached = false;
+        for _ in 0..40 {
+            shell.press("tab");
+            if shell.bounds(&focused).is_some() {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "{host}: Tab reaches the fold control");
+        shell.press("enter");
+        assert!(drawn(shell, code), "{host}: Enter opens the callout");
+        shell.press("space");
+        assert!(!drawn(shell, code), "{host}: Space closes it");
+        // A find's words that match only inside the closed callout open it, and are counted;
+        // the bar's Escape closes it again.
+        shell.press("ctrl-f");
+        shell.type_text("four, nine");
+        assert!(
+            drawn(shell, code) && drawn(shell, "1 of 1"),
+            "{host}: the find opens the callout it matches in: {:?}",
+            shell.texts()
+        );
+        shell.press("escape");
+        assert!(
+            !drawn(shell, code),
+            "{host}: the callout closes with the bar"
+        );
+    }
+    // The embed's `From` link opens the embedded note.
+    shell.click("Ferry Landing");
+    shell.settle();
+    assert_eq!(
+        lookup_shows(shell).as_deref(),
+        Some("Ferry Landing"),
+        "the From link opens the embedded note"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        written,
+        "a fold and a find write nothing"
+    );
+    assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
+}
+
 /// One placement for all of a plain note's sections (issue 1003): World and Lookup draw the
 /// note as one document with its headings in it, so a note of many short linked sections builds
 /// the rows near the view, as many at 180 sections as at 60, and a quiet frame makes no text.

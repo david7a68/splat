@@ -337,6 +337,24 @@ fn read_draws_obsidian_constructs() {
             &mut shell,
             &format!("session-notes__obsidian-read__{width}x{height}"),
         );
+        // The folded callout opens and closes by its fold control; the note's words stay.
+        let fold = "Callout: Tip \u{b7} What the ferryman knows";
+        let bribes = |shell: &mut Shell| {
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words.contains("He takes bribes."))
+        };
+        assert!(!bribes(&mut shell), "a folded callout shows its title only");
+        shell.click(fold);
+        assert!(bribes(&mut shell), "its fold control opens it");
+        capture(
+            &mut shell,
+            &format!("session-notes__obsidian-read-callout-open__{width}x{height}"),
+        );
+        shell.click(fold);
+        assert!(!bribes(&mut shell), "and closes it");
+        assert_eq!(note_words(&mut shell), words, "a fold writes nothing");
         // The campaign's own note shows, whole and by its heading, with its file's words;
         // `Gate` is a Library entry (a spell), so its embed stays a link to it. No comment's
         // words reach Read.

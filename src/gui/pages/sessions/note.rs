@@ -14,7 +14,7 @@ use gpui::{
 };
 use splat_content_ui::note_editor::history::Snapshot;
 use std::collections::HashMap;
-use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, XS, colors};
+use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, colors};
 use uuid::Uuid;
 
 /// The note editors' GPUI state, by session and view: the page's and the Notes panel's (a
@@ -736,7 +736,6 @@ fn parts(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     use crate::sessions::page::gpui_facade::{EmbedFrom, ReadPart};
-    let c = colors();
     parts
         .into_iter()
         .enumerate()
@@ -754,58 +753,39 @@ fn parts(
                         .destinations(session_destination)
                         .into_any_element()
                 }
-                ReadPart::Embed { from, label, words } => div()
-                    .flex()
-                    .flex_col()
-                    .gap(XS)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(S)
-                            .child(kit::text(Type::Small, c.muted, "From"))
-                            .child(
-                                {
-                                    let link_id = ElementId::Name(format!("{id}-from").into());
-                                    let object = match &from {
-                                        EmbedFrom::Session(object) | EmbedFrom::Note(object) => {
-                                            *object
-                                        }
-                                    };
-                                    kit::Link::object(
-                                        link_id,
-                                        label,
-                                        kit::markdown::link_index_of(cx)
-                                            .and_then(|index| index.destination_of(object)),
-                                    )
-                                }
-                                .small()
-                                .wrap()
-                                .on_click(cx.listener(
-                                    move |root, _, _, cx| {
-                                        match &from {
-                                            EmbedFrom::Session(session) => {
-                                                root.app.sessions.gv_open_session(*session);
-                                            }
-                                            EmbedFrom::Note(note) => {
-                                                root.app.sessions.gv_open_entry(*note);
-                                            }
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    )
-                    .child(
-                        kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
-                            .full_width()
-                            .jump_in(scroll)
-                            .find(find)
-                            .on_note(link)
-                            .destinations(session_destination),
-                    )
-                    .into_any_element(),
+                ReadPart::Embed { from, label, words } => kit::markdown::embedded(
+                    {
+                        let link_id = ElementId::Name(format!("{id}-from").into());
+                        let object = match &from {
+                            EmbedFrom::Session(object) | EmbedFrom::Note(object) => *object,
+                        };
+                        kit::Link::object(
+                            link_id,
+                            label,
+                            kit::markdown::link_index_of(cx)
+                                .and_then(|index| index.destination_of(object)),
+                        )
+                    }
+                    .small()
+                    .wrap()
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        match &from {
+                            EmbedFrom::Session(session) => {
+                                root.app.sessions.gv_open_session(*session);
+                            }
+                            EmbedFrom::Note(note) => {
+                                root.app.sessions.gv_open_entry(*note);
+                            }
+                        }
+                        cx.notify();
+                    })),
+                    kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
+                        .full_width()
+                        .jump_in(scroll)
+                        .find(find)
+                        .on_note(link)
+                        .destinations(session_destination),
+                ),
                 ReadPart::Gone(words) => kit::Message::new(kit::Tone::Warning, words)
                     .small()
                     .into_any_element(),
