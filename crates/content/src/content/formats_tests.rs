@@ -2022,6 +2022,16 @@ fn readable_link_to_a_path_that_two_notes_share_is_refused_and_a_key_still_resol
             "{old}"
         );
     }
+    // Obsidian takes one name as well as a list, and reads its older `alias` too.
+    for (property, names) in [
+        ("aliases: Old Rook", vec!["Old Rook"]),
+        ("alias: [Old Rook, Rookie]", vec!["Old Rook", "Rookie"]),
+        ("aliases: 12", vec![]),
+    ] {
+        let named = note("rule", &format!("splat_rule: {{}}\n{property}"), "# Rook\n")
+            .entry("Rules/Rook.md");
+        assert_eq!(formats::aliases(&named), names, "{property}");
+    }
 }
 
 #[test]
