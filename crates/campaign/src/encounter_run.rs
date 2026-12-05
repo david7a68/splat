@@ -59,6 +59,30 @@ impl Default for Initiative {
     }
 }
 
+/// How a creature's row takes its initiative: by a roll (as Roll NPCs does), or by its stat
+/// block's initiative score (10 + its bonus). A save without the field reads as `Roll`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InitiativeBy {
+    #[default]
+    Roll,
+    Score,
+}
+/// How a creature's row takes its HP: the stat block's average, or rolled from its dice. A
+/// save without the field reads as `Average`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HpBy {
+    #[default]
+    Average,
+    Rolled,
+}
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+/// The longest tag, in characters: a word or two that matches a miniature.
+pub const TAG_LIMIT: usize = 16;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Participant {
     pub key: String,
@@ -117,6 +141,16 @@ pub struct Participant {
     /// The encounter group this participant arrived in, during the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_from: Option<AddedFrom>,
+    /// A short tag the DM gives this row during the run, such as a miniature's colour, shown
+    /// on the row. Saves from before tags do not have it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tag: String,
+    /// How this row took its initiative and its HP in Setup. Saves from before these choices
+    /// do not have them, and read as today's roll and average.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub initiative_by: InitiativeBy,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub hp_by: HpBy,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Changes {
@@ -304,6 +338,9 @@ impl Participant {
                 overrides: overrides.clone(),
             }),
             added_from: None,
+            tag: String::new(),
+            initiative_by: InitiativeBy::Roll,
+            hp_by: HpBy::Average,
             definition: Arc::new(entry),
             initial,
         })
@@ -839,8 +876,7 @@ impl<C> SavedRun<C> {
     /// A run file's text as a run: of this campaign, or of any campaign when a folder is
     /// checked with no campaign open. Every reader of a run file comes through here.
     fn parse(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let saved: Self =
-            serde_json::from_slice(bytes).map_err(|e| format!("Invalid saved run: {e}"))?;
+        let saved: Self = serde_json::from_slice(bytes).map_err(|e| invalid_run(bytes, &e))?;
         if campaign.is_none() && saved.version != 1 {
             return Err("Unsupported run version.".into());
         }
@@ -990,8 +1026,56 @@ pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Every reader of a run file by its path comes through here, so a file that does not read is
+/// named in the reason.
 pub fn read_saved<C>(path: &Path, campaign: Uuid) -> Result<SavedRun<C>, String> {
-    SavedRun::reopen(&read_saved_bytes(path)?, Some(campaign))
+    reopen_file(path, &read_saved_bytes(path)?, campaign)
+}
+
+/// The run in this file's bytes, of this campaign, with the file named in a reason.
+pub fn reopen_file<C>(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun<C>, String> {
+    SavedRun::reopen(bytes, Some(campaign)).map_err(|reason| {
+        let file = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into(),
+        );
+        format!("{file}: {reason}")
+    })
+}
+
+/// Why a run file's text is not a run. A row's choice with a value Splat does not know is named
+/// by the participant, the field and the value; any other fault keeps the reader's words. The
+/// file stays as it is: an unknown value is never read as the default, which a later save would
+/// write over the DM's words.
+fn invalid_run(bytes: &[u8], error: &serde_json::Error) -> String {
+    const CHOICES: [(&str, [&str; 2]); 2] = [
+        ("initiative_by", ["roll", "score"]),
+        ("hp_by", ["average", "rolled"]),
+    ];
+    let named = serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|run| {
+            run.get("state")?
+                .get("participants")?
+                .as_array()?
+                .iter()
+                .find_map(|row| {
+                    CHOICES.iter().find_map(|(field, known)| {
+                        let value = row.get(*field)?;
+                        (!value.as_str().is_some_and(|word| known.contains(&word))).then(|| {
+                            let name = row.get("name").and_then(|n| n.as_str()).unwrap_or("?");
+                            format!(
+                                "the participant {name} has {field} {value}, which can be {} or {}",
+                                known[0], known[1]
+                            )
+                        })
+                    })
+                })
+        });
+    match named {
+        Some(words) => format!("Invalid saved run: {words}."),
+        None => format!("Invalid saved run: {error}"),
+    }
 }
 
 /// How the players stood when this run was last saved.
