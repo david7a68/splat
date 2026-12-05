@@ -1699,7 +1699,10 @@ impl Book {
         id
     }
 
+    /// One event, to change: the book's revision moves first, so nothing kept by it (the page's
+    /// list, its pickers' events) keeps the old words. A change to save is `touch`'s.
     pub fn event_mut(&mut self, id: &str) -> Option<&mut Event> {
+        self.revision.advance();
         self.events.iter_mut().find(|event| event.id == id)
     }
 }
