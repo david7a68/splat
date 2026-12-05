@@ -106,7 +106,7 @@ words typed with nothing focused go to the note.
 | Ctrl+1 to 9 | Arm an action |
 | Ctrl+G | Add to fight |
 | Ctrl+R | Before combat: roll NPC initiative |
-| Ctrl+K | Toggle Lookup |
+| Ctrl+K | Open Lookup, or move into it; from inside, close it |
 | Ctrl+J | Toggle Notes |
 | Ctrl+T | Toggle Trackers |
 
