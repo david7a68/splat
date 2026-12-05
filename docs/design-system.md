@@ -3113,8 +3113,10 @@ eight rows tall, so the words, the chosen match and the roster stay in view. New
 picker says Side and uses roster words. Under `Encounter groups` (with the count of every group offered),
 `Find a group` (`kit::Picker`) searches every offered group by its name index (`ArrivalOffer::choices`), and two
 groups of one name show their folders. The rows are this encounter's groups, tonight's plan groups, then the
-groups chosen there (`Chosen`, newest first), each under its group heading; every other group is found, not listed,
-so the panel does not grow with the campaign. A chosen group's total takes the keyboard. The rows and the list are
+groups chosen there (`Chosen`, newest first), each once under its group heading; every other group is found, not
+listed. The panel is one list that draws only the rows in view (`measured_column`). Find a group finds every offered
+group: one with no row gets a row under `Chosen`; either way its row comes into view with the keyboard in its total.
+A chosen group that comes into the plan moves under `In tonight’s plan`. The rows and the list are
 made once for each read of the groups or change of the plan (`Run::keep_arrival_offer`). With no group at all, one
 muted line and New group, which opens Encounters. Each group's first
 line has its draggable name, side, count and XP; then members, Initiative and Add. A blank Initiative field rolls initiative.

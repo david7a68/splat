@@ -1633,6 +1633,24 @@ fn run_arrivals_add_tie_and_drag() {
         (vec![second], Some("7".to_owned())),
         "the second Goblin Wave is chosen by its id, and its total has the keyboard"
     );
+    // Find a group finds a group that has a row: Enter moves the keyboard to that row, and the
+    // group does not show twice.
+    shell.click(search);
+    shell.type_text("goblin wave");
+    shell.press("down");
+    shell.press("enter");
+    shell.type_text("1");
+    assert_eq!(
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            let shown = run.arrival_offer.items().iter().filter(|item| {
+                matches!(item, crate::encounter_run::ArrivalItem::Group(group) if group.id == second)
+            });
+            (shown.count(), run.group_totals.get(&second).cloned())
+        }),
+        (1, Some("71".to_owned())),
+        "a shown group found again takes the keyboard in its one row"
+    );
     // Escape gives the keyboard back to the trigger: Enter opens it again.
     shell.click(search);
     shell.press("escape");

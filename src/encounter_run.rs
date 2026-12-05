@@ -99,33 +99,46 @@ pub struct OfferedGroups {
     /// Groups for an encounter, when the run cannot say which encounter it is.
     pub other: Vec<Arc<RunGroup>>,
 }
-/// Arrivals' groups (`keep_arrival_offer`): the groups for this encounter and tonight's plan's
-/// as rows, every offered group in Find a group's list (`kit::Picker`), and the groups the DM
-/// chose there, each a row until the run closes. Made once for each read of the groups or change
-/// of the plan, never at a frame: a campaign's groups can be thousands.
+/// Arrivals' groups (`keep_arrival_offer`): every offered group in Find a group's list
+/// (`kit::Picker`), and the ones that show as rows, in one ordered list with their headings
+/// (`items`): this encounter's, tonight's plan's, then the ones the DM chose, each once. The
+/// panel draws only the items in view. Made once for each read of the groups or change of the
+/// plan, never at a frame: a campaign's groups can be thousands.
 #[derive(Default)]
 pub struct ArrivalOffer {
     /// What the rows and the list were made from: the groups' read, the run's encounter and the
     /// plan's names.
     made: Option<(crate::design::memo::Revision, Option<Uuid>, Vec<String>)>,
-    /// The groups for this encounter: a few.
-    pub own: Vec<Arc<RunGroup>>,
-    /// The groups for any encounter that tonight's plan names: a few.
-    pub planned: Vec<Arc<RunGroup>>,
+    /// The groups for this encounter.
+    own: Vec<Uuid>,
+    /// The groups for any encounter that tonight's plan names.
+    planned: Vec<Uuid>,
+    /// The groups the DM chose in Find a group that show for no other reason, newest first.
+    picks: Vec<Uuid>,
     /// Every offered group, in the read's order, with its name index: Find a group's list.
     pub choices: Arc<splat_content::matching::choices::ChoiceList<Uuid>>,
     by_id: std::collections::HashMap<Uuid, Arc<RunGroup>>,
-    /// The groups the DM chose in Find a group, newest first.
-    picks: Vec<Uuid>,
-    /// Moves on with each change of the list or of what it leaves out: the picker's revision.
+    /// The rows in their order, with their headings: the one list the panel draws.
+    items: Vec<ArrivalItem>,
+    /// Moves on with each change of the list or of the rows: the picker's revision, and the
+    /// panel's cue to lay its rows out again.
     pub serial: u64,
-    /// The group whose total takes the keyboard in the next frame: the one just chosen.
+    /// The group whose total takes the keyboard, and whose row comes into view, in the next
+    /// frame: the one just chosen.
     pub focus: std::cell::Cell<Option<Uuid>>,
+}
+
+/// One item of Arrivals' rows: a heading with its count, or a group.
+#[derive(Clone)]
+pub enum ArrivalItem {
+    Heading(&'static str, usize),
+    Group(Arc<RunGroup>),
 }
 
 impl ArrivalOffer {
     /// Make the rows and the list again when the groups, the encounter or the plan changed.
-    /// A chosen group that is no longer offered goes.
+    /// A chosen group that is no longer offered, or that now shows for another reason, goes
+    /// from the chosen ones.
     pub fn keep(
         &mut self,
         groups: Option<&Arc<Vec<Arc<RunGroup>>>>,
@@ -153,8 +166,9 @@ impl ArrivalOffer {
             .any
             .iter()
             .filter(|group| in_plan(group))
-            .cloned()
+            .map(|group| group.id)
             .collect();
+        self.own = offered.own.iter().map(|group| group.id).collect();
         let all: Vec<Arc<RunGroup>> = offered
             .own
             .iter()
@@ -162,17 +176,51 @@ impl ArrivalOffer {
             .chain(&offered.other)
             .cloned()
             .collect();
-        self.own = offered.own;
         self.choices = Arc::new(splat_content::matching::choices::ChoiceList::new(
             all.iter()
                 .map(|group| (group.id, group.name.clone(), Some(group.path.clone()))),
         ));
         self.by_id = all.into_iter().map(|group| (group.id, group)).collect();
-        self.picks.retain(|id| self.by_id.contains_key(id));
+        self.order();
+    }
+
+    /// The rows again, from the three sets: each group once, under its heading.
+    fn order(&mut self) {
+        let (own, planned) = (&self.own, &self.planned);
+        let by_id = &self.by_id;
+        self.picks
+            .retain(|id| by_id.contains_key(id) && !own.contains(id) && !planned.contains(id));
+        let mut items = Vec::new();
+        for (heading, ids) in [
+            ("For this encounter", own),
+            ("In tonight’s plan", planned),
+            ("Chosen", &self.picks),
+        ] {
+            let groups: Vec<&Arc<RunGroup>> = ids.iter().filter_map(|id| by_id.get(id)).collect();
+            if groups.is_empty() {
+                continue;
+            }
+            items.push(ArrivalItem::Heading(heading, groups.len()));
+            items.extend(groups.into_iter().cloned().map(ArrivalItem::Group));
+        }
+        self.items = items;
         self.serial += 1;
     }
 
-    /// The groups the DM chose, newest first.
+    /// The rows in their order, with their headings.
+    pub fn items(&self) -> &[ArrivalItem] {
+        &self.items
+    }
+
+    /// The place of group `id`'s row in `items`, if it shows: one look over the rows, made
+    /// only for a pick.
+    pub fn item_of(&self, id: Uuid) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| matches!(item, ArrivalItem::Group(group) if group.id == id))
+    }
+
+    /// The groups the DM chose that show for no other reason, newest first.
     pub fn picks(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
         self.picks.iter().filter_map(|id| self.by_id.get(id))
     }
@@ -186,25 +234,22 @@ impl ArrivalOffer {
         self.by_id.is_empty()
     }
 
-    /// The groups that already show as rows: Find a group leaves them out.
-    pub fn shown(&self) -> Vec<Uuid> {
-        self.own
-            .iter()
-            .chain(&self.planned)
-            .map(|group| group.id)
-            .chain(self.picks.iter().copied())
-            .collect()
+    /// Whether any group shows as a row.
+    pub fn has_rows(&self) -> bool {
+        !self.items.is_empty()
     }
 
-    /// The DM chose `id` in Find a group: its row comes first, and its total takes the keyboard.
+    /// The DM chose `id` in Find a group: a group with no row yet comes first among the chosen;
+    /// either way its row comes into view with the keyboard in its total.
     pub fn pick(&mut self, id: Uuid) {
         if !self.by_id.contains_key(&id) {
             return;
         }
-        self.picks.retain(|pick| *pick != id);
-        self.picks.insert(0, id);
+        if !self.own.contains(&id) && !self.planned.contains(&id) && !self.picks.contains(&id) {
+            self.picks.insert(0, id);
+            self.order();
+        }
         self.focus.set(Some(id));
-        self.serial += 1;
     }
 }
 
@@ -11652,6 +11697,43 @@ mod tests {
         );
         run.source = None;
         run.set_groups(Arc::new(vec![group.clone()]));
+        // Arrivals' rows show each group once: a second pick of a shown group only moves the
+        // keyboard to its row, and a chosen group that comes into the plan shows there only.
+        let rows = |run: &Run| {
+            run.arrival_offer
+                .items()
+                .iter()
+                .map(|item| match item {
+                    ArrivalItem::Heading(title, count) => format!("{title} {count}"),
+                    ArrivalItem::Group(group) => group.name.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        run.keep_arrival_offer();
+        assert!(
+            rows(&run).is_empty(),
+            "a group for any encounter is found, not listed"
+        );
+        run.arrival_offer.pick(group.id);
+        run.arrival_offer.focus.set(None);
+        run.arrival_offer.pick(group.id);
+        let name = group.name.clone();
+        assert_eq!(rows(&run), ["Chosen 1".to_owned(), name.clone()]);
+        assert_eq!(
+            run.arrival_offer.focus.get(),
+            Some(group.id),
+            "a second pick moves the keyboard"
+        );
+        run.planned = vec![name.clone()];
+        run.keep_arrival_offer();
+        assert_eq!(rows(&run), ["In tonight’s plan 1".to_owned(), name.clone()]);
+        assert_eq!(run.arrival_offer.picks().count(), 0);
+        run.planned.clear();
+        run.keep_arrival_offer();
+        assert!(
+            rows(&run).is_empty(),
+            "a group out of the plan again is found, not listed"
+        );
         // Point 4 (round 29 review): one owner of a group's facts. The Encounters list and the
         // plan (`summary`) and Arrivals' heading with no form start with the same words.
         let facts = group.facts(true);
