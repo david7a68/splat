@@ -1638,6 +1638,7 @@ fn the_lint_finds_what_it_should() {
         "fn f() { tempfile::NamedTempFile::new_in(d).map_err(|e| e.to_string())?; }",
         "fn f() { options.open(p).map_err(|e| e.to_string())?; }",
         "fn f() { from.try_exists().map_err(|e| e.to_string())?; }",
+        "fn f() { for p in ps { let t = match std::fs::read_to_string(&p) { Ok(t) => t, Err(error) => { v.push(F { reason: format!(\"x: {error}.\") }); continue; } }; } }",
         "fn f() { match fs::read(p) { Ok(b) => b, Err(e) => return Err(e.to_string()) }; }",
         "fn f() { match fs::read(p) { Ok(b) => b, Err(error) => return Err(format!(\"{error}\")) }; }",
     ] {
