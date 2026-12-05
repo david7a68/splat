@@ -990,7 +990,10 @@ impl Render for SplatRoot {
             // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).
             .on_action(cx.listener(|root, _: &kit::find::Find, window, cx| {
                 let side = root.pages.lookup.panel_focus.clone();
-                kit::find::fallback(&root.focus, side.as_ref(), window, cx);
+                if !kit::find::fallback(&root.focus, side.as_ref(), window, cx) {
+                    // Nothing finds here: the key goes on to the page's own key listeners.
+                    cx.propagate();
+                }
             }))
             .on_action(cx.listener(pages::lookup::back))
             .on_action(cx.listener(pages::lookup::forward))
