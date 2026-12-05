@@ -469,7 +469,9 @@ impl SplatRoot {
         }
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Windowed(bounds) => (bounds, false),
-            WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+            WindowBounds::Maximized(bounds) => (bounds, true),
+            // Full screen (F11) is for now: the place kept is the one from before it.
+            WindowBounds::Fullscreen(_) => return,
         };
         let place = crate::ui_state::WindowPlace {
             x: f32::from(bounds.origin.x),
