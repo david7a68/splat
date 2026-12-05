@@ -26,6 +26,7 @@ pub mod key_list;
 pub mod key_table;
 pub mod layer;
 pub mod link;
+pub mod link_card;
 pub mod list;
 pub mod list_place;
 pub mod markdown;

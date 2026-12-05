@@ -21,6 +21,10 @@ pub struct ResultRow {
     /// The search's words, marked in the title and the line.
     pub terms: Vec<String>,
     pub selected: bool,
+    /// Where the row goes (its card, `kit::link_card`): an entry's, not a found note's.
+    pub to: Option<super::card::Destination>,
+    /// An arrow key made it the highlighted row: the keyboard is on it.
+    pub active: bool,
 }
 
 /// What the reader part of the panel shows now.
@@ -106,6 +110,7 @@ impl Lookup {
                 new_name,
             });
             self.highlight = 0;
+            self.arrowed = false;
             self.show_all = false;
         }
         query
@@ -191,34 +196,41 @@ impl Lookup {
             .clone();
         let terms = found.terms.clone();
         Some(match hit {
-            Hit::Entry(position) => ResultRow {
-                title: index.name_of(&index.items[position]).to_owned(),
-                detail: {
-                    // The line under the title holds the words that matched, so the first line
-                    // drops the page's summary rather than say its words twice.
-                    let detail = index.result_detail(position);
-                    let summary = index.items[position].summary();
-                    match line
-                        .is_some()
-                        .then(|| detail.strip_suffix(summary))
-                        .flatten()
-                    {
-                        Some(rest) if !summary.is_empty() => {
-                            rest.trim_end_matches(" · ").to_owned()
+            Hit::Entry(position) => {
+                let selected = self.reading_written.is_none() && row == self.highlight;
+                ResultRow {
+                    title: index.name_of(&index.items[position]).to_owned(),
+                    detail: {
+                        // The line under the title holds the words that matched, so the first line
+                        // drops the page's summary rather than say its words twice.
+                        let detail = index.result_detail(position);
+                        let summary = index.items[position].summary();
+                        match line
+                            .is_some()
+                            .then(|| detail.strip_suffix(summary))
+                            .flatten()
+                        {
+                            Some(rest) if !summary.is_empty() => {
+                                rest.trim_end_matches(" · ").to_owned()
+                            }
+                            _ => detail,
                         }
-                        _ => detail,
-                    }
-                },
-                line,
-                terms,
-                selected: self.reading_written.is_none() && row == self.highlight,
-            },
+                    },
+                    line,
+                    terms,
+                    selected,
+                    to: Some(index.result_destination(position)),
+                    active: selected && self.arrowed,
+                }
+            }
             Hit::Written(at) => ResultRow {
                 title: self.written[at].title.clone(),
                 detail: self.written[at].detail.clone(),
                 line,
                 terms,
                 selected: self.reading_written == Some(at) && row == self.highlight,
+                to: None,
+                active: false,
             },
         })
     }
@@ -247,6 +259,7 @@ impl Lookup {
             return;
         };
         self.highlight = row;
+        self.arrowed = false;
         match hit {
             Hit::Entry(position) => self.open_result(&index, position),
             Hit::Written(at) => {
@@ -274,6 +287,7 @@ impl Lookup {
         };
         if let Some(row) = next {
             self.choose_result(row, true);
+            self.arrowed = true;
         }
     }
 

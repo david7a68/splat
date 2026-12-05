@@ -254,7 +254,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::lines(Type, Hsla, words, n)` (at most `n` lines, the last cut with `…`), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.fit()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)`; `button::line(buttons)` | One primary in a view. `button::line` for actions on one line that wraps: each action that starts a line stands at the text edge, and words wider than a line are cut with `…` (`fit`: the whole words are its name and, once cut, its hover). `key_before` shows a key that presses it among buttons pressed by number (a quick-action tile's digit), `Small` before its words, muted while that key presses it and faint at other times, so nothing moves; `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).disabled(bool).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. `disabled` draws it at the disabled opacity and ignores its press |
-| Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row) |
+| Link (`link`) | `Link::new(id, words)` or `link(id, words)` for a move to a place or a web address; `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row). A link to an object is a `Link::object`: `to` is its `lookup::card::Destination`, where its press goes, found once by its host, and the link has its card |
+| Link card (`link_card`) | `Link::object(id, words, to)`; `Row::object(to, active)` for a row that opens an object (Lookup's results); every note link and bold name the Reader's Markdown draws has one (`Markdown::destinations` for a host with its own rule) | After the pointer rests on a link to an object, or the keyboard stays on it (Tab to it, or an arrow key to a result row), for 500 ms: a raised card under the link (above it near its room's bottom, inside the room, clear of every line of a wrapped link) with the object's name in `Strong`, its kind in muted `Small`, its main facts (a creature's CR, AC, HP and speed; a spell's level, school, casting time, range, duration and concentration; an item's kind and rarity) and its first line, on one line cut with `…`. A link to several notes or to none says so, in the Reader's words. Escape (the first of the window's Escapes, for a card the last frame drew), a press of any button, the pointer leaving, the keyboard moving on, the link going out of view or the window going to the back hides it. It takes no press and no part of Ctrl+F's find. The window owns the card. Its link's host finds the destination once; the card and the press take that one value. No page draws a card of its own |
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a menu at a character (the note's `/` menu) |
@@ -2853,7 +2854,12 @@ Nothing to undo with full hover and accessible text. Every Undo of a step (the h
 bytes the run last wrote or read is the run without the step written whole, and only then does the step leave
 the roster. Otherwise Undo changes nothing and the run's footer says so: `Nothing was undone for add Frightened
 on Ember Cultist. The run file changed on disk. Choose how to keep this run first.`, beside the changed file's
-own message and its choices. Sheet updates name whose sheet changed; only sheet reads
+own message and its choices. Redo (`Run::redo`, Ctrl+Shift+Z, and a secondary `Redo` with the `REDO` icon after the
+header's Undo, its name `Redo: <step>`, shown only while there is a step to redo) puts back the step Undo took last,
+with the exact state and dice, by the same file check (`Nothing was redone for …`). Undo and Redo are one state
+machine (`Redo`, `Run::travelled`): a new step, a roll or any new Log line since, a sheet's change of the steps, and
+the Undo of an ending or of a planned group's add end it. Redo lasts the session and is not saved. Sheet updates
+name whose sheet changed; only sheet reads
 say sheet changed. Sync-panel choices stay in Log and Undo.
 
 Notice priority is conflict, recording silence, other sync notices, next name. Silence and short sync state
@@ -2950,11 +2956,13 @@ ready`, each the same command as the press. A press on a counter or a concentrat
 changes no selection, target, ½ mark or Amount. The row's
 hover and accessible name hold every whole word. After damage to a row marked Conc, `Conc save DC 12` ends
 its second line while that row's save is due, only in the room that the effects leave; else only in the hover and the
-accessible name. The save is the row's, in the run's state (`State::conc_checks`): it ends when the DM records it
+accessible name. The saves are the row's, saved with the run (`Participant::conc_saves`): each hit while the row
+concentrates adds one, and they are made oldest first; the DC shown is the oldest, and the row menu's heading says how
+many more are due (`Concentration save, DC 12, 1 more due after it`). One ends when the DM records it
 from the row's menu (`Roll the save (+3)` when the stat block gives a Constitution save, then `Save made`, or `Save
 failed: concentration ends`), or by a press on the DC, which rolls that save (or, with no bonus, opens the row's
-menu), when the row's concentration ends, or when
-new damage replaces it with a new DC. Another row's step never ends it, and Undo puts it back. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
+menu). A failed save and the end of the row's concentration end all of them. Another row's step never ends one, and
+Undo of a hit takes back the save it added. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
 the accessible name keep `Conc save DC 12`. R27 (amended): where the DC gives way and a roll's result follows the mark, the mark reads
 `✧ Conc save due`, never a bare `Conc` and never `Conc save` before a result word (`Conc Saved` reads as a save that
 passed); where `due` would not keep the row's place, the row shows its DC and the result takes its own line. The roll's
@@ -3301,6 +3309,21 @@ hidden, the session pane starts at the page's left edge. The list still shows wh
 chosen, or its file went), and the narrow page keeps its own `All sessions` link. The list's dragged width
 stays for when it shows again. Nothing is only in the list: another session's recording, processing and
 failures are also in the rail and the bottom banner.
+
+Session details (the `Details` form of a session that exists) ends its action line with a quiet `Delete
+session`, `L` after `Cancel`. It deletes the note's files only; events, runs and recordings keep the session's id.
+The note goes to the system Trash. With any of them, or on a disk with no Trash, it asks first (`Delete this
+session?`, the destructive `Delete session` or `Delete for good`, and `Keep the session`), naming where the note
+goes and what stays. The result `Deleted “<session>”.` with `Undo delete` stands in the footer of the session
+shown next, one per deleted session; when no session is left, it stands in the empty page's footer. A delete for
+good has no result.
+
+The list starts with a search (`Find a session`, with `Clear` beside it while it holds words). It shows the
+sessions whose label, date or note words hold every word typed, each as part of one word; a search with no
+match says `No session holds these words.` It reads the folder's word index, which follows each read of a
+note, never the notes. The list is a key list (Lists and rows): Down, Up, Page Down and Page Up in the search
+move the keyboard into the list (from the open session's row when it is shown), Enter or Space opens the
+active row's session, and Escape in the search clears its words. Only the rows in view are drawn.
 
 ### Notes and templates
 
@@ -3799,6 +3822,14 @@ Undo lasts while that note's words are the words it left, with no time limit. Th
 renamed, never a copy. A fragment that waits in the draft, unsaved, is taken back from the draft alone. A new act saves at once; with unsaved typed words and a changed file it writes nothing, and its place says
 `The note changed on disk. Choose in the note first.` Today's plan acts, a planned fight's line and Remove from
 tonight, join the draft as typed words do and save with them after the pause.
+
+A Timeline event's plan row has one recipe for every kind (`EventRow`): its name; then its second line, the same
+facts in the same places on every row: the day (`Day 3`; a Day row's name already says it), then the event's own
+facts (its kind when it has a title of its own, its length, its place, a length the clock cannot count in the
+warning colour), then its state (the open run's, as a link back to it; a paused run's; a played fight's; else the
+event's result), then a long rest's ruling as a status. Its actions stand at the right: one action, then its menu.
+A planned fight's row (`FightRow::second`, the encounter tile's too) keeps that order: the day it is played on
+(`Day 2 of Road to the ford`) first, then its roster and difficulty; a paused run's state takes the whole line.
 
 A task line in the `Plan for tonight` section (`sessions::section`) that links no encounter and no group is a **scene**: a plan row in the
 note's order among the fights still to come, also a line that the DM typed before scenes existed. A nested or
@@ -4760,9 +4791,10 @@ input when the input is missing, otherwise Record again. A blocked action never 
 stays visible in results after WAV deletion. A recording row's sentences (stop, failure, cancel and result
 warnings) keep READER_MEASURE; its rule, menu and events keep LIST_MEASURE; result readers
 keep READER_MEASURE for prose and its rules. The session list keeps the date on line two during recording, jobs or a processed result, with the state
-after it (`2026-11-01 · Processed`); the line wraps when the row is narrow. State and Playing
-share line two when they fit; otherwise Playing starts a line without a separator. Equal titles and dates show
-each note's file name on line two (it wraps at a space, and each of its lines starts at the first line's x) and in its accessible name. The rail says Processing cancelled; the list
+after it (`2026-11-01 · Processed`). Each row is two lines high, the title over line two, and both end in an
+ellipsis when the row is narrow; the row's hover and accessible name hold them whole. Line two holds the
+date, then each of these after a ` · `: a twin's file name, the state, Playing. Equal titles and dates show
+each note's file name on line two and in its accessible name. The rail says Processing cancelled; the list
 keeps Cancelled.
 
 ### Processing and results

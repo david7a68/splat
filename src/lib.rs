@@ -1336,6 +1336,11 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_note_link(&target, from, ctx);
         }
+        if let Some(to) = markdown_view::take_destination(ctx) {
+            self.notes_give_way();
+            self.lookup.open_destination(&to);
+            ctx.request_repaint();
+        }
         if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
             && let Some(module) = self
@@ -1857,6 +1862,7 @@ impl Splat {
                 .find(|e| e.run == Some(fact.id))?;
             Some((fact.name.clone(), event.own_session()?))
         });
+        self.sessions.open_run_id = self.run_fact.as_ref().map(|fact| fact.id);
         (epoch, session)
     }
 

@@ -273,7 +273,20 @@ pub(crate) fn view(
                 })
                 .pt(S)
             });
-            let mut pane = kit::Pane::new("lookup-nothing").flush().children(help);
+            // A link to several notes followed with no entry open: its choice is the body.
+            let choices = root.app.lookup.index().and_then(|index| {
+                crate::gui::pages::world::reader::link_choices(
+                    root,
+                    crate::gui::pages::world::reader::Host::Lookup,
+                    &index,
+                    cx,
+                )
+            });
+            let help = help.filter(|_| choices.is_none());
+            let mut pane = kit::Pane::new("lookup-nothing")
+                .flush()
+                .children(choices)
+                .children(help);
             for line in super::entry::gone_lines(root, window, cx) {
                 pane = pane.footer(line);
             }
@@ -539,6 +552,7 @@ fn result_row(
         Row::new(("lookup-result", at), full.clone())
             .height(RESULT_ROW)
             .selected(row.selected)
+            .object(row.to, row.active)
             .on_click(cx.listener(move |root, _, _, cx| {
                 root.app.lookup.choose_result(at, false);
                 cx.notify();
