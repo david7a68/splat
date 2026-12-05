@@ -107,6 +107,89 @@ pub enum RowChoice {
     Reroll(rolls::Die),
     /// Close the question without rolling.
     Cancel,
+    /// Record the row's pending concentration save: made, or failed.
+    ConcSave(bool),
+}
+
+/// An attack's damage held back from Amount because the total was short of the AC: the
+/// attacked participant's, by its key. It is one state with one function for its moves
+/// (`Run::move_offer`): an attack short of the AC offers it, and every other move ends it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HitOffer {
+    /// The attacked participant's key.
+    pub key: String,
+    pub damage: i64,
+}
+
+/// What happens to the hit offer (`Run::move_offer`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OfferMove {
+    /// An attack short of the AC: offer its damage for this participant.
+    Offer(HitOffer),
+    /// The armed action stopped.
+    Disarm,
+    /// A target was added or taken back, a half changed, or another row was selected.
+    Targets,
+    /// The DM edited Amount.
+    AmountEdited,
+    /// A step, a roll or an Undo.
+    Step,
+    /// The offer went into Amount.
+    Taken,
+}
+
+impl Run {
+    /// The one function that changes the hit offer.
+    pub fn move_offer(&mut self, to: OfferMove) {
+        self.hit_offer = match to {
+            OfferMove::Offer(offer) => Some(offer),
+            OfferMove::Disarm
+            | OfferMove::Targets
+            | OfferMove::AmountEdited
+            | OfferMove::Step
+            | OfferMove::Taken => None,
+        };
+    }
+
+    /// The damage the dock offers, `If it hits: 10`, while the attacked participant is the
+    /// only target and Amount is empty.
+    pub fn hit_offer(&self) -> Option<&HitOffer> {
+        self.hit_offer.as_ref().filter(|offer| {
+            self.also.is_empty()
+                && self.amount.is_empty()
+                && self
+                    .state
+                    .participants
+                    .get(self.selected)
+                    .is_some_and(|p| p.key == offer.key)
+        })
+    }
+
+    /// Amount's words as the DM edited them: the one path for an edit, which ends the offer.
+    pub fn edit_amount(&mut self, words: String) {
+        if self.amount != words {
+            self.amount = words;
+            self.amount_typed = true;
+            self.move_offer(OfferMove::AmountEdited);
+        }
+    }
+
+    /// Tests only: offer this damage on the selected row, as a short attack would.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn offer_for_test(&mut self, damage: i64) {
+        self.amount.clear();
+        let key = self.state.participants[self.selected].key.clone();
+        self.move_offer(OfferMove::Offer(HitOffer { key, damage }));
+    }
+
+    /// Put the offered damage in Amount, for Enter or Damage to apply.
+    pub fn take_hit_offer(&mut self) {
+        if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {
+            self.amount = damage.to_string();
+            self.move_offer(OfferMove::Taken);
+            self.focus_amount = true;
+        }
+    }
 }
 
 /// `link` with this damage in place of its own.
@@ -198,7 +281,9 @@ fn mode_words(mode: Mode) -> Option<&'static str> {
 pub(crate) fn damage_shares(command: &Command) -> Vec<(usize, i64)> {
     match command {
         Command::Damage(row, amount) => vec![(*row, *amount)],
-        Command::Several(commands) => commands.iter().flat_map(damage_shares).collect(),
+        Command::Several(commands) | Command::FromSheets(commands) => {
+            commands.iter().flat_map(damage_shares).collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -281,6 +366,7 @@ impl Run {
     pub fn disarm(&mut self) {
         self.armed = None;
         self.asking = None;
+        self.move_offer(OfferMove::Disarm);
     }
 
     /// A check, a save, a skill or dice: rolled now, shown on the actor's row.
@@ -490,6 +576,7 @@ impl Run {
             state.random = random.clone();
         }
         self.dm_steps += 1;
+        self.move_offer(OfferMove::Step);
         self.dirty = true;
         self.error = None;
         Ok(made)
@@ -541,6 +628,18 @@ impl Run {
         true
     }
 
+    /// Ask the DM which damage condition holds, in a menu under the target's row; the page opens
+    /// it once.
+    fn ask(&mut self, asking: Option<Asking>) {
+        self.ask_menu = asking.is_some();
+        self.asking = asking;
+    }
+
+    /// Whether a question was just asked, so its menu opens now. Once per question.
+    pub fn take_ask_menu(&mut self) -> bool {
+        std::mem::take(&mut self.ask_menu)
+    }
+
     /// What a row's right-click menu chose.
     pub fn row_choice(&mut self, row: usize, choice: RowChoice) {
         let result = match choice {
@@ -549,6 +648,12 @@ impl Run {
                 Ok(())
             }
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
+            RowChoice::ConcSave(made) => {
+                self.run_command(Command::ConcSave(row, made));
+                // The menu closes: the keyboard goes back for the next number.
+                self.follow_with_keyboard();
+                return;
+            }
             RowChoice::Damage(index) => match self.asking.take() {
                 Some(asking) if asking.row == row => self.answer(asking, index),
                 _ => Ok(()),
@@ -634,6 +739,19 @@ impl Run {
                     .collect(),
             ));
         }
+        // A concentration save that is due: the DM records how it went.
+        if let Some(dc) = self.conc_save_dc(row) {
+            sections.push((
+                format!("Concentration save, DC {dc}"),
+                vec![
+                    ("Save made".to_owned(), RowChoice::ConcSave(true)),
+                    (
+                        "Save failed: concentration ends".to_owned(),
+                        RowChoice::ConcSave(false),
+                    ),
+                ],
+            ));
+        }
         sections
     }
 
@@ -657,7 +775,7 @@ impl Run {
                 actor
             };
             let p = &self.state.participants[who];
-            return match crate::design::hp_state(p.hp, p.max_hp) {
+            return match crate::design::hp_state(p.hp(), p.max_hp) {
                 crate::design::HpState::Unknown => None,
                 state => Some(matches!(
                     state,
@@ -671,7 +789,7 @@ impl Run {
             .and_then(|rest| rest.strip_suffix(" hit points"))
             .and_then(|number| number.parse::<i64>().ok())
         {
-            return self.state.participants[row].hp.map(|hp| hp > limit);
+            return self.state.participants[row].hp().map(|hp| hp > limit);
         }
         None
     }
@@ -769,6 +887,7 @@ impl Run {
 
     /// Make `row` the dock's only target, keeping the panel on the actor.
     pub fn aim(&mut self, row: usize) {
+        self.move_offer(OfferMove::Targets);
         self.selected = row;
         self.also.clear();
         self.halved.clear();
@@ -790,13 +909,13 @@ impl Run {
         match self.damage_for(link, mode, actor, &[row]) {
             Ok(parts) => self.roll_attack(actor, row, &with_damage(link, parts), mode, inspired),
             Err((question, choices)) => {
-                self.asking = Some(Asking {
+                self.ask(Some(Asking {
                     row,
                     mode,
                     inspired,
                     question,
                     choices,
-                });
+                }));
                 Ok(())
             }
         }
@@ -848,7 +967,22 @@ impl Run {
         }
         if let Some(damage) = &outcome.damage {
             words.push(format!("{} damage", damage.total));
-            self.amount = damage.total.max(0).to_string();
+            // Still no verdict, but a total below the AC (or a natural 1) leaves Amount empty,
+            // so the DM's habitual Enter deals nothing: the dock offers the damage instead.
+            let short = outcome.first.as_ref().is_some_and(|first| {
+                first.natural != Some(20)
+                    && (first.natural == Some(1) || armor.is_some_and(|armor| first.total < armor))
+            });
+            if short {
+                self.amount.clear();
+                let key = self.state.participants[row].key.clone();
+                self.move_offer(OfferMove::Offer(HitOffer {
+                    key,
+                    damage: damage.total.max(0),
+                }));
+            } else {
+                self.amount = damage.total.max(0).to_string();
+            }
         }
         let words = words.join(" · ");
         // A fresh attack takes the place of a result applied on this row before (a save's that
@@ -898,6 +1032,7 @@ impl Run {
         self.halved.remove(&row);
         self.saves.remove(&row);
         self.badges.remove(&row);
+        self.move_offer(OfferMove::Targets);
         self.save_targets_changed();
     }
 
@@ -912,6 +1047,7 @@ impl Run {
         } else {
             self.also.insert(row);
         }
+        self.move_offer(OfferMove::Targets);
         self.save_targets_changed();
     }
 
@@ -1067,13 +1203,13 @@ impl Run {
         match self.damage_for(&armed.link, Mode::Normal, armed.actor, &targets) {
             Ok(parts) => self.roll_save_damage(armed, &parts),
             Err((question, choices)) => {
-                self.asking = targets.first().map(|row| Asking {
+                self.ask(targets.first().map(|row| Asking {
                     row: *row,
                     mode: Mode::Normal,
                     inspired: false,
                     question,
                     choices,
-                });
+                }));
                 Ok(())
             }
         }
@@ -1239,6 +1375,7 @@ impl Run {
         };
         self.asking = None;
         self.saves.clear();
+        self.move_offer(OfferMove::Disarm);
         if armed.actor < self.state.participants.len() {
             self.selected = armed.actor;
         }
@@ -1258,6 +1395,7 @@ impl Run {
         self.badges = cast.badges;
         self.reroll = None;
         self.saves = cast.saves;
+        self.move_offer(OfferMove::Targets);
         self.selected = cast.selected;
         self.also = cast.also;
         self.halved = cast.halved;
@@ -1304,9 +1442,9 @@ impl Run {
             .is_some_and(|armed| armed.damage.is_some())
             && self.save_targets().contains(&row)
         {
-            let amount = crate::design::parse_signed(&self.amount)?;
+            let amount = super::dock::Amount::read(&self.amount).ok()?.damage()?;
             return self
-                .save_result(row, &self.amount_command(amount, Command::Damage))
+                .save_result(row, &self.amount_command(amount, super::dock::Act::Damage))
                 .map(BadgeSource::Words);
         }
         // Then a save's applied result: it lives in the run's state, so Undo takes it back.
@@ -1876,8 +2014,8 @@ mod tests {
         for row in &others {
             run.state.participants[*row].definition = aboleth.clone();
         }
-        run.state.participants[others[0]].hp = Some(30);
-        run.state.participants[others[1]].hp = Some(20);
+        run.state.participants[others[0]].set_hp(Some(30));
+        run.state.participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         run.target(others[0], None);
@@ -1902,8 +2040,8 @@ mod tests {
         let mut run = live();
         let actor = run.current().unwrap();
         let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
-        run.state.participants[others[0]].hp = Some(30);
-        run.state.participants[others[1]].hp = Some(20);
+        run.state.participants[others[0]].set_hp(Some(30));
+        run.state.participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         run.target(others[0], None);
@@ -1961,6 +2099,8 @@ mod tests {
         let actor = run.current().unwrap();
         let target = (0..3).find(|row| *row != actor).unwrap();
         inspired_player(&mut run, actor);
+        // An AC the roll meets, so its damage goes in Amount.
+        run.state.participants[target].armor_class = Some(5);
         run.roll_link(ask(attack(), actor));
         // A player's tile only targets; `Roll for them` rolls: d20 11, damage 1 and 5.
         run.target(target, None);
@@ -2006,6 +2146,9 @@ mod tests {
         let actor = run.current().unwrap();
         let target = (0..3).find(|row| *row != actor).unwrap();
         inspired_player(&mut run, actor);
+        // An AC every roll but a natural 1 meets, so its damage goes in Amount.
+        run.state.participants[target].armor_class = Some(1);
+        run.state.random = Random::controlled([11, 1, 5, 6]);
         run.roll_link(ask(attack(), actor));
         run.target(target, None);
         run.row_choice(target, RowChoice::Roll(Mode::Normal, false));
@@ -2098,7 +2241,7 @@ mod tests {
         run.target(target, None);
         assert!(log_has(&run, "1d4"), "{:?}", run.state.log);
         let max = run.state.participants[target].max_hp.unwrap();
-        run.state.participants[target].hp = Some(max / 2);
+        run.state.participants[target].set_hp(Some(max / 2));
         run.target(target, None);
         assert!(log_has(&run, "1d8"), "{:?}", run.state.log);
         assert!(run.asking.is_none());
@@ -2132,7 +2275,10 @@ mod tests {
         run.row_choice(target, RowChoice::Damage(0));
         assert!(log_has(&run, "2d8"), "{:?}", run.state.log);
         assert!(run.asking.is_none());
-        assert!(!run.amount.is_empty());
+        assert!(
+            !run.amount.is_empty() || run.hit_offer().is_some(),
+            "the damage is in Amount, or offered when the total is short of the AC"
+        );
     }
 
     #[test]
@@ -2170,7 +2316,26 @@ mod tests {
             run.armed.is_some(),
             "the action stays armed for the next attack"
         );
+        // One meaning per state: armed, a Ctrl+click rolls with disadvantage and adds no
+        // target; with nothing armed, it adds a target and rolls nothing.
+        let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
+        let disadvantage = |run: &Run| {
+            run.state
+                .log
+                .iter()
+                .filter(|line| line.contains("2d20kl1"))
+                .count()
+        };
+        run.state.random = Random::controlled([2, 9, 3, 4, 5, 6]);
+        run.row_click(other, super::super::view::RowClick::Ctrl);
+        assert_eq!(disadvantage(&run), 1);
+        assert!(run.also.is_empty(), "an armed Ctrl+click adds no target");
         run.disarm();
+        run.select(target);
+        run.row_click(other, super::super::view::RowClick::Ctrl);
+        assert_eq!(disadvantage(&run), 1, "an unarmed Ctrl+click rolls nothing");
+        assert!(run.also.contains(&other));
+        run.select(target);
         assert_eq!(run.panel_row(), target);
         run.apply(Command::Next).unwrap();
         assert!(run.badges.is_empty() && run.armed.is_none());
@@ -2222,7 +2387,7 @@ mod tests {
         let hp = |run: &Run| {
             pair.map(|row| {
                 let p = &run.state.participants[row];
-                p.hp.unwrap() + p.temporary_hp
+                p.hp().unwrap() + p.temporary_hp
             })
         };
         // Temporary HP takes damage first: the row and the Log still name what the row took.
@@ -2231,7 +2396,8 @@ mod tests {
         let before = hp(&run);
         let log = run.state.log.len();
         // Enter: the dock applies Amount to its targets, then clears both.
-        run.apply(run.amount_command(10, Command::Damage)).unwrap();
+        run.apply(run.amount_command(10, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         run.also.clear();
         run.halved.clear();
@@ -2375,7 +2541,7 @@ mod tests {
     /// What Enter in the dock does: apply Amount to the targets, then clear Amount and them.
     fn enter(run: &mut Run) {
         let amount = run.amount.parse().unwrap();
-        run.apply(run.amount_command(amount, Command::Damage))
+        run.apply(run.amount_command(amount, super::super::dock::Act::Damage))
             .unwrap();
         run.amount.clear();
         run.also.clear();
@@ -2387,7 +2553,7 @@ mod tests {
         run.state
             .participants
             .iter()
-            .map(|p| (p.hp, p.temporary_hp))
+            .map(|p| (p.hp(), p.temporary_hp))
             .collect()
     }
 
@@ -2778,7 +2944,7 @@ mod tests {
         // Amount names only rows that are still here.
         let amount = run.amount.parse().unwrap();
         assert!(
-            run.apply(run.amount_command(amount, Command::Damage))
+            run.apply(run.amount_command(amount, super::super::dock::Act::Damage))
                 .is_ok()
         );
     }
@@ -2814,7 +2980,8 @@ mod tests {
         // A DM who types another amount sees what Enter gives.
         run.amount = "7".into();
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
-        run.apply(run.amount_command(7, Command::Damage)).unwrap();
+        run.apply(run.amount_command(7, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
         // A row outside the save's targets says nothing.
@@ -2873,9 +3040,10 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         let armor = run.state.participants[target].armor_class.unwrap();
         run.roll_link(ask(attack(), actor));
-        // Below the AC, at it, and a natural 1: each the same plain comparison, and Amount
-        // gets the damage every time, for the DM to rule on.
-        for face in [armor - 5, armor - 4, 1] {
+        // Below the AC, at it, and a natural 1: each the same plain comparison, for the DM to
+        // rule on. At or above the AC Amount gets the damage; short of it Amount stays empty,
+        // so Enter deals nothing, and the dock offers the damage instead.
+        for (face, meets) in [(armor - 5, false), (armor - 4, true), (1, false)] {
             run.state.random = Random::controlled([face as u32, 1, 1]);
             run.target(target, None);
             let badge = run.row_badge(target).unwrap();
@@ -2885,8 +3053,62 @@ mod tests {
                     && !badge.contains("Misses"),
                 "iter-19-R-ST2: {face}: {badge}"
             );
-            assert_eq!(run.amount, "4");
+            if meets {
+                assert_eq!((run.amount.as_str(), run.hit_offer()), ("4", None));
+            } else {
+                assert_eq!(run.amount, "", "{face}");
+                assert_eq!(run.hit_offer().map(|offer| offer.damage), Some(4));
+            }
         }
+        // One press puts the offer in Amount; the offer then ends.
+        run.take_hit_offer();
+        assert_eq!((run.amount.as_str(), run.hit_offer()), ("4", None));
+        // The offer is its attack's: another act of the DM ends it.
+        run.amount.clear();
+        run.state.random = Random::controlled([1, 1, 1]);
+        run.target(target, None);
+        assert!(run.hit_offer().is_some());
+        let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
+        run.apply(Command::Note(other, "Unrelated".into())).unwrap();
+        assert_eq!(run.hit_offer(), None);
+        // One attack's damage lands on one participant. Miss, disarm, add another target, take
+        // it back: the offer ended with the disarm and stays ended.
+        let miss = |run: &mut super::Run| {
+            run.roll_link(ask(attack(), actor));
+            run.state.random = Random::controlled([1, 1, 1]);
+            run.target(target, None);
+            assert!(run.hit_offer().is_some());
+        };
+        let hps = |run: &super::Run| {
+            (
+                run.state.participants[target].hp(),
+                run.state.participants[other].hp(),
+            )
+        };
+        let enter = |run: &mut super::Run| {
+            run.take_hit_offer();
+            run.use_amount(super::super::dock::Press::Enter);
+        };
+        let before = hps(&run);
+        miss(&mut run);
+        run.disarm();
+        assert_eq!(run.hit_offer(), None, "a disarm ends it");
+        run.toggle_target(other);
+        enter(&mut run);
+        assert_eq!(hps(&run), before, "I and Enter after a disarm deal nothing");
+        run.clear_targets();
+        miss(&mut run);
+        run.toggle_target(other);
+        assert_eq!(run.hit_offer(), None, "another target ends it");
+        run.toggle_target(other);
+        assert_eq!(run.hit_offer(), None, "and it does not come back");
+        enter(&mut run);
+        assert_eq!(hps(&run), before);
+        // Typed words, then deleted: the edit ended it.
+        miss(&mut run);
+        run.edit_amount("7".into());
+        run.edit_amount(String::new());
+        assert_eq!(run.hit_offer(), None, "an edit of Amount ends it");
     }
 
     #[test]
@@ -2902,13 +3124,13 @@ mod tests {
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         // One target above the limit: the damage rolls.
-        run.state.participants[others[0]].hp = Some(30);
+        run.state.participants[others[0]].set_hp(Some(30));
         run.target(others[0], None);
         run.state.random = Random::controlled([2, 3, 4]);
         run.save_damage(&armed).unwrap();
         assert_eq!(run.amount, "9");
         // At the limit or under it: no damage rolls, and the row says so.
-        run.state.participants[others[0]].hp = Some(20);
+        run.state.participants[others[0]].set_hp(Some(20));
         let lines = run.state.log.len();
         run.save_damage(&armed).unwrap();
         assert_eq!(run.state.log.len(), lines);
@@ -2918,7 +3140,7 @@ mod tests {
             Some("No damage · see the text")
         );
         // Two targets that differ: one roll cannot be both, so the DM says.
-        run.state.participants[others[1]].hp = Some(30);
+        run.state.participants[others[1]].set_hp(Some(30));
         run.target(others[1], None);
         run.save_damage(&armed).unwrap();
         let asking = run.asking.clone().unwrap();
@@ -2944,7 +3166,8 @@ mod tests {
         run.state.random = Random::controlled([1, 2, 3]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.amount, "6");
-        run.apply(run.amount_command(6, Command::Damage)).unwrap();
+        run.apply(run.amount_command(6, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         run.also.clear();
         run.halved.clear();
@@ -2969,7 +3192,7 @@ mod tests {
         run.target(later, None);
         assert_eq!(run.amount, "12");
         assert!(
-            run.save_results(&run.amount_command(12, Command::Damage))
+            run.save_results(&run.amount_command(12, super::super::dock::Act::Damage))
                 .contains(&(later, "Failed · 12 damage".into()))
         );
         assert_eq!(
@@ -2991,16 +3214,17 @@ mod tests {
         let (_, others) = armed_save(&mut run, actor);
         run.roll_link(ask(link.clone(), actor));
         let target = others[0];
-        run.state.participants[target].hp = Some(25);
+        run.state.participants[target].set_hp(Some(25));
         run.target(target, None);
         run.state.random = Random::controlled([2, 3, 4]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.amount, "9");
-        run.apply(run.amount_command(9, Command::Damage)).unwrap();
+        run.apply(run.amount_command(9, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         run.also.clear();
         run.halved.clear();
-        assert!(run.state.participants[target].hp.unwrap() <= 20);
+        assert!(run.state.participants[target].hp().unwrap() <= 20);
         assert!(run.row_badge(target).unwrap().contains("9 damage"));
         // iter-20-R-FT1: the applied save is finished; the DM arms it again at the target.
         assert!(run.armed.is_none());
@@ -3057,9 +3281,10 @@ mod tests {
         assert!(!run.has_inspiration(actor));
         let before: Vec<_> = others
             .iter()
-            .map(|row| run.state.participants[*row].hp)
+            .map(|row| run.state.participants[*row].hp())
             .collect();
-        run.apply(run.amount_command(14, Command::Damage)).unwrap();
+        run.apply(run.amount_command(14, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         run.also.clear();
         run.halved.clear();
@@ -3071,7 +3296,7 @@ mod tests {
         assert_eq!(
             others
                 .iter()
-                .map(|row| run.state.participants[*row].hp)
+                .map(|row| run.state.participants[*row].hp())
                 .collect::<Vec<_>>(),
             before
         );

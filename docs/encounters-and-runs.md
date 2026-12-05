@@ -43,7 +43,10 @@ An encounter group is a set of creatures you can add together during a fight.
    values stay as they were.
 2. Enter or roll initiative. Use **Tie** and the arrows to order tied
    participants. A shared roll needs no tie ruling.
-3. Use **Correct…** in the row menu to fill in missing HP.
+3. Use **Correct…** in the row menu to fill in missing HP. An absent
+   participant needs neither HP nor initiative to begin. Before they arrive,
+   set their current and maximum HP in **Correct**; Splat refuses to mark them
+   present without it. A missing initiative puts them last until you set it.
 4. Select **Begin combat**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.
@@ -55,12 +58,15 @@ Moving the current participant takes effect after **Next turn**.
 ### Record damage, conditions and effects
 
 - Select a row, type the final amount and press Enter to apply damage.
-  **Heal** and **Temp HP** are beside it. Ctrl+click adds targets. Use a row's
+  **Heal** and **Temp HP** are beside it. A sign says what Enter does: `+5`
+  heals 5, `-7` deals 7 and `=20` sets current HP to 20. A sum such as `3+4`
+  deals its total. Splat keeps text it cannot read in **Amount** and says why. Ctrl+click adds targets. Use a row's
   half mark to round its damage down for a save.
 - Select **Conditions** to set official conditions. Select a condition's
   name on the row to open its rule. Use **Correct** for HP and initiative
   corrections, notes or sync. At zero HP, party members can record death
-  saves on their cards.
+  saves on their cards. Any HP above zero, from a heal, a typed value or a
+  D&D Beyond sheet, clears the death saves.
 - Use **Effect** or **Other effect…** to write a reminder such as
   `Bless 10 rounds`. A duration counts down at the end of that participant's
   turn. `on its turn` repeats a reminder. You choose when to remove the effect.
@@ -71,20 +77,38 @@ Moving the current participant takes effect after **Next turn**.
 You resolve attacks, damage modifiers, condition effects, Concentration,
 death and recovery. Splat records your decisions.
 
+The **Keys** tab lists every key, from the same table the run reads. Letters
+work while no text field has the keyboard, beside Lookup too. Beside Notes,
+words typed with nothing focused go to the note.
+
 | Key | Command |
 | --- | --- |
 | N | Next turn |
-| Enter or Shift+Enter | Damage or heal by the typed amount |
+| Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed and no amount, Enter uses it on the keyboard's row |
+| T | Replace temporary HP with the amount |
+| A | Focus the amount |
 | U or Ctrl+Z | Undo |
 | Up or Down | Select another row |
-| Ctrl+click | Add a row to the targets |
-| Escape | Select the current turn |
-| A | Focus the amount |
-| C | Conditions |
+| Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
+| Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage |
+| H | Half damage for that target |
+| Shift+F10 or Menu | The row's menu |
+| Shift+click | With an action armed, roll with advantage |
+| Escape | Stop the armed action, or select the current turn |
+| C | Conditions, with the keyboard there |
+| Shift+C | Mark or clear concentration |
+| Shift+A | Mark absent or present |
 | E | Effect |
+| I | Put the offered damage (**If it hits**) in the amount |
+| Ctrl+1 to 9 | Arm an action |
 | Ctrl+G | Add to fight |
-| Ctrl+K | Toggle Lookup |
+| Ctrl+R | Before combat: roll NPC initiative |
+| Ctrl+K | Open Lookup, or move into it; from inside, close it |
+| Ctrl+J | Toggle Notes |
 | Ctrl+T | Toggle Trackers |
+
+In setup, Enter in an initiative field goes to the next participant without a
+total, and after the last one to **Begin combat**.
 
 ### Add a creature or group
 

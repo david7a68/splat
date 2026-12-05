@@ -3315,8 +3315,9 @@ impl Library {
         }
         let namespace = Self::namespace(&self.name);
         let root = self.package_parent(campaigns).join(&namespace);
-        let created = fs::create_dir_all(root.parent().unwrap_or(Path::new("")))
-            .map_err(|e| e.to_string())
+        let parent = root.parent().unwrap_or(Path::new(""));
+        let created = fs::create_dir_all(parent)
+            .map_err(splat_content::file_fault::on_make_folder(parent))
             .and_then(|()| create_module(&root, &self.name, &namespace))
             .and_then(|module| {
                 campaigns.register_module(module.clone())?;

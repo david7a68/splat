@@ -211,7 +211,7 @@ impl Step {
             random,
             loot,
             roll_results: _,
-            damage: _,
+            conc_checks: _,
             cast: _,
         } = before;
         let rows = participants
@@ -326,7 +326,7 @@ impl Step {
             random: self.random,
             loot: self.loot,
             roll_results: BTreeMap::new(),
-            damage: BTreeMap::new(),
+            conc_checks: BTreeMap::new(),
             cast: None,
         };
         super::valid_state(&state).then_some(state)

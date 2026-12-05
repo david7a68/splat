@@ -483,7 +483,7 @@ fn rail_status(
         .into_any_element()
 }
 
-/// Lookup, Notes, Settings and the account line, at the rail's bottom edge.
+/// Lookup, Trackers, Notes, Settings and the account line, at the rail's bottom edge.
 fn lower_group(
     root: &mut SplatRoot,
     page: Option<Page>,
@@ -506,6 +506,20 @@ fn lower_group(
             )
             .hint("Search everything, beside this page (Ctrl+K)")
             .on_click(cx.listener(|root, _, window, cx| root.lookup_key(window, cx))),
+        )
+        .child(
+            kit::NavToggle::new(
+                "nav-trackers",
+                icons::BELL,
+                "Trackers",
+                // The word fills the rail's natural width: the key is in its hint.
+                "",
+                app.lookup.on_trackers(),
+            )
+            .hint("The house rules’ trackers, beside this page (Ctrl+T)")
+            .on_click(cx.listener(|root, _, window, cx| {
+                root.toggle_trackers(&super::ToggleTrackers, window, cx);
+            })),
         )
         .child(
             kit::NavToggle::new(

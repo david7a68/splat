@@ -227,7 +227,9 @@ impl PackageCopy {
         if name.trim().is_empty() || name.contains(['\n', '\r']) {
             return Err("Type a package name first.".into());
         }
-        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        let root = root
+            .canonicalize()
+            .map_err(splat_content::file_fault::on_read(root))?;
         let (entries, errors) = content::read_directory(&root)?;
         if !errors.is_empty() || entries.iter().filter(|e| e.kind == kind).count() != 1 {
             return Err("Repair the copied files before registering this package.".into());
@@ -244,8 +246,9 @@ impl PackageCopy {
         let namespace = format!("package_{}", id.simple());
         let mut files = Vec::new();
         for entry in &entries {
-            let before =
-                fs::read_to_string(note_path(&root, &entry.path)?).map_err(|e| e.to_string())?;
+            let before = fs::read_to_string(note_path(&root, &entry.path)?).map_err(|e| {
+                splat_content::file_fault::FileFault::read(&entry.path, &e).message()
+            })?;
             let mut after = before.clone();
             for old in &entries {
                 after = redirect_reference(&after, old, ids[&old.id])?;
@@ -286,7 +289,8 @@ impl PackageCopy {
     fn apply(&self, undo: bool) -> Result<(), String> {
         for (path, before, after) in &self.files {
             let expected = if undo { after } else { before };
-            if fs::read_to_string(note_path(&self.module.path, path)?).map_err(|e| e.to_string())?
+            if fs::read_to_string(note_path(&self.module.path, path)?)
+                .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?
                 != *expected
             {
                 return Err(format!(
@@ -362,8 +366,10 @@ impl PackageCopy {
             .iter()
             .filter(|entry| matches!(entry.kind.as_str(), "encounter" | "encounter_group"))
         {
-            let before = fs::read_to_string(note_path(&campaign.path, &entry.path)?)
-                .map_err(|e| e.to_string())?;
+            let before =
+                fs::read_to_string(note_path(&campaign.path, &entry.path)?).map_err(|e| {
+                    splat_content::file_fault::FileFault::read(&entry.path, &e).message()
+                })?;
             let mut after = before.clone();
             for (old, id) in &replacements {
                 after = redirect_reference(&after, old, *id)?;
@@ -425,8 +431,8 @@ impl ContentEdits {
         let entries = paths
             .iter()
             .map(|path| {
-                let before =
-                    fs::read_to_string(note_path(root, path)?).map_err(|e| e.to_string())?;
+                let before = fs::read_to_string(note_path(root, path)?)
+                    .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
                 let entry = Entry::parse(path, &before)?;
                 Ok((path.clone(), before, entry, crate::hermetic::new_uuid()))
             })
@@ -464,7 +470,10 @@ impl ContentEdits {
     ) -> Result<(), String> {
         for (root, path, before, after) in &self.files {
             let expected = if undo { after } else { before };
-            if fs::read_to_string(note_path(root, path)?).map_err(|e| e.to_string())? != *expected {
+            if fs::read_to_string(note_path(root, path)?)
+                .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?
+                != *expected
+            {
                 return Err(format!(
                     "{path} changed on disk. Reload before trying again."
                 ));
@@ -574,10 +583,10 @@ impl ManifestWrite {
         if plain_package_readme(&path) {
             return Err("Package.md and Module.md already contain notes. Move one note before writing the manifest again.".into());
         }
-        let before = match fs::read_to_string(path) {
+        let before = match fs::read_to_string(&path) {
             Ok(text) => Some(text),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(splat_content::file_fault::on_read(&path)(error)),
         };
         if before.is_some() != replace {
             return Err("The package files changed. Reload before writing the manifest.".into());
@@ -1276,7 +1285,7 @@ impl Catalogue {
         }
         let text = match text {
             Some(text) => text.to_owned(),
-            None => fs::read_to_string(&path).map_err(|e| e.to_string())?,
+            None => fs::read_to_string(&path).map_err(splat_content::file_fault::on_read(&path))?,
         };
         self.files.insert(entry.id, (path.clone(), text));
         self.insert(entry, owner, private)
@@ -2078,7 +2087,9 @@ pub struct CampaignDocument {
 }
 impl CampaignDocument {
     pub fn discover(root: &Path) -> Result<Option<Campaign>, String> {
-        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        let root = root
+            .canonicalize()
+            .map_err(splat_content::file_fault::on_read(root))?;
         campaign_manifest(&root, None)?
             .map(|entry| {
                 campaign_metadata(
@@ -2221,8 +2232,10 @@ impl CampaignDocument {
                     manifest.id,
                 ));
             }
-            let text = fs::read_to_string(note_path(&campaign.path, &manifest.path)?)
-                .map_err(|e| e.to_string())?;
+            let text =
+                fs::read_to_string(note_path(&campaign.path, &manifest.path)?).map_err(|e| {
+                    splat_content::file_fault::FileFault::read(&manifest.path, &e).message()
+                })?;
             (manifest.path.clone(), Some(text.clone()), text)
         } else {
             return Err(
@@ -2828,12 +2841,15 @@ impl CopyPlan {
             dependency.validate()?;
         }
         for (path, original) in &self.dependency_files {
-            if fs::read_to_string(path).map_err(|e| e.to_string())? != *original {
+            if fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?
+                != *original
+            {
                 return Err("A required entry changed after review. Close the dialog and review a new copy.".into());
             }
         }
         if let Some(path) = &self.source_path
-            && fs::read_to_string(path).map_err(|e| e.to_string())? != self.source_text
+            && fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?
+                != self.source_text
         {
             return Err("The source changed on disk. Reload it and review a new copy.".into());
         }
@@ -2881,8 +2897,8 @@ impl CopyPlan {
     }
     fn save_one(&self) -> Result<Entry, String> {
         let path = note_path(&self.root, &self.relative)?;
-        fs::create_dir_all(path.parent().ok_or("Missing destination folder")?)
-            .map_err(|e| e.to_string())?;
+        let folder = path.parent().ok_or("Missing destination folder")?;
+        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         #[allow(
             clippy::disallowed_methods,
             reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
