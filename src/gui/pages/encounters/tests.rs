@@ -945,11 +945,33 @@ fn a_group_is_edited_and_saved() {
     );
     assert_eq!(member_ac(&mut shell), changed, "and with its own change");
     assert_eq!(notes(&mut shell), typed, "the notes typed after it stay");
+    // Belongs to is a searchable picker: part of a name, then Enter, and the group belongs to
+    // that encounter. The shrine's id is the one in its note.
+    let belongs = first_target(&mut shell, "id:group-belongs:");
+    shell.click(&belongs);
+    shell.type_text("cind");
+    assert!(
+        shell.bounds("Bridge Ambush").is_none(),
+        "the search filters the encounters"
+    );
+    shell.capture("encounter-groups__11-belongs-to-search__1200x800");
+    shell.press("enter");
     shell.click("Save group");
     assert_eq!(
         shell.read(|root| root.app.encounters.group_open()),
         Some(false),
         "saved"
+    );
+    let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let shrine = std::fs::read_to_string(root.join("Encounters/Shrine of Cinders.md")).unwrap();
+    let shrine = splat_content::content::Entry::parse("Encounters/Shrine.md", &shrine).unwrap();
+    let text = std::fs::read_to_string(root.join("Encounter Groups/Rival Team.md")).unwrap();
+    let group =
+        splat_content::content::Entry::parse("Encounter Groups/Rival Team.md", &text).unwrap();
+    assert_eq!(
+        group.fields["splat_encounter_group"]["encounter"]["id"].as_str(),
+        Some(shrine.id.to_string().as_str()),
+        "the saved group belongs to the shrine: {text}"
     );
     shell.click("id:group-back");
     assert_eq!(shell.read(|root| root.app.encounters.group_open()), None);
