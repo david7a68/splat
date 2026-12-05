@@ -273,6 +273,77 @@ fn session_notes_main_states() {
     );
 }
 
+/// Read draws a note as Obsidian shows it (invented words): a callout and a folded one,
+/// comments in a line and over blocks, a whole note's embed, a heading's embed, an embed that
+/// names no note, a relative link and a link to a block. Captures at 960 × 1080 and
+/// 1920 × 1080.
+#[test]
+fn read_draws_obsidian_constructs() {
+    for (width, height) in [(960.0, 1080.0), (1920.0, 1080.0)] {
+        let mut shell =
+            Shell::with_size("session-notes", Seed::Campaign, size(px(width), px(height)));
+        let folder = shell.read(|root| {
+            root.app
+                .campaigns
+                .active_campaign()
+                .expect("a campaign")
+                .path
+        });
+        std::fs::write(
+            folder.join("Ferry Landing.md"),
+            "# Ferry Landing\n\nAn iron gate on the north road. ^iron\n\n## Guards\n\nTwo guards stand watch at night.\n",
+        )
+        .unwrap();
+        shell.update(|root, _, _| root.app.lookup.refresh());
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.settle();
+        shell.click("Session");
+        new_session(&mut shell, TITLE);
+        let words = note_words(&mut shell).replace(
+            "## What happened\n",
+            "## What happened\n\n> [!warning] Bridge out\n> The north bridge fell in the storm.\n\n\
+             > [!tip]- What the ferryman knows\n> He takes bribes.\n\n\
+             The party paid the toll. %% The ferryman lies. %%\n\n\
+             %%\nA plan the players must not see.\n%%\n\n\
+             ![[Ferry Landing]]\n\n![[Ferry Landing#Guards]]\n\n![[Nowhere]]\n\n![[Gate]]\n\n\
+             See [the landing](<Ferry Landing.md>) and [[Ferry Landing#^iron|the iron line]].\n",
+        );
+        set_note(&mut shell, &words);
+        shell.press("ctrl-s");
+        shell.click("Read");
+        capture(
+            &mut shell,
+            &format!("session-notes__obsidian-read__{width}x{height}"),
+        );
+        // The campaign's own note shows, whole and by its heading; `Gate` is a Library entry
+        // (a spell), so its embed stays a link to it.
+        let embeds = shell.update(|root, _, _| {
+            let index = root.app.lookup.index();
+            super::with_plan(root, |sessions, _, book, plan| {
+                sessions.gv_read(index.as_deref(), plan, false, book)
+            })
+            .flatten()
+            .map(|read| {
+                read.before
+                    .into_iter()
+                    .chain(read.after)
+                    .filter_map(|part| match part {
+                        crate::sessions::page::gpui_facade::ReadPart::Embed { label, .. } => {
+                            Some(label)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        });
+        assert_eq!(
+            embeds.as_deref(),
+            Some(&["Ferry Landing".to_owned(), "Ferry Landing".to_owned()][..]),
+            "only the campaign's own note is embedded"
+        );
+    }
+}
+
 #[test]
 fn session_notes_small_window() {
     let mut shell = Shell::with_size(

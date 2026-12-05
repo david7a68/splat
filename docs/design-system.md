@@ -3297,7 +3297,8 @@ and the other parts carry; with no other part left, the act is that refusal, its
 as those words under a `Type::Small` muted `From` and, one `S` after it in every layout, a small link to the
 session or the note. Its target is resolved as every campaign link is
 (`ContentIndex::resolve_link`), with its folder when it has one. An embed inside a callout or a list item stays a
-link, and so do an embed of a block (`#^id`) and of a file that is not a note. The embedded words show their own
+link, and so do an embed of a block (`#^id`), of a file that is not a note, and of a Library entry (it has its own
+reader). The embedded words show their own
 embeds as links: one level, so no note shows itself again. Each embed that shows nothing is a compact warning that
 names why (`EmbedFault`): a name no note has, a heading the note lacks, a name two or more notes share (Splat
 picks none: the DM adds the folder), and the note itself. A session note's target that names nothing, also after a rename outside

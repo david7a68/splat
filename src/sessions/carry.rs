@@ -1402,6 +1402,9 @@ impl Sessions {
                         fault(EmbedFault::Itself {
                             name: name.to_owned(),
                         })
+                    } else if !item.is_campaign_note() {
+                        // A Library entry has its own reader: its embed stays a link to it.
+                        continue;
                     } else if item.note_role() == Some(crate::world::Role::Session) {
                         let Some(note) = self
                             .notes
