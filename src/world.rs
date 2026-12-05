@@ -3830,7 +3830,7 @@ impl Reader {
                 | ReaderResult::NoteChange(_, _, change) => Said::new(said(&change.word))
                     .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
                     .into(),
-                _ => unreachable!("a text recovery or a note's own change"),
+                _ => unreachable!("a text recovery or a change of one note"),
             }));
         }
         // The form closed because the note already held every change. Nothing to undo.
