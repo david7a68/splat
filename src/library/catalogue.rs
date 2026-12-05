@@ -58,6 +58,7 @@ fn fault_here(fault: &FileFault) -> String {
         Kind::ReadDenied => "Splat has no permission to read this file.".to_owned(),
         Kind::Gone => "Splat cannot find this file.".to_owned(),
         Kind::CannotRead => "Splat cannot open this file.".to_owned(),
+        Kind::Busy => "Another program is using this file, so Splat cannot read it.".to_owned(),
         Kind::WriteDenied | Kind::ReadOnly | Kind::Exists | Kind::DiskFull | Kind::CannotWrite => {
             fault.headline()
         }
@@ -2953,7 +2954,9 @@ pub fn row_line_without_fault(line: &str) -> String {
 }
 
 pub fn local_module(path: &Path) -> Result<Module, String> {
-    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    let path = path
+        .canonicalize()
+        .map_err(splat_content::file_fault::on_read(path))?;
     let (entries, _) = content::read_directory(&path)?;
     module_from_entries(path, &entries)
 }
@@ -3130,7 +3133,7 @@ pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module,
             "Enter a name, a new absolute folder path, and a namespace such as my_homebrew.".into(),
         );
     }
-    fs::create_dir(path).map_err(|e| format!("Could not create a new package folder: {e}"))?;
+    fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
     #[allow(
         clippy::disallowed_methods,
@@ -3292,7 +3295,10 @@ fn problem_note(
 pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
     let mut notes = Vec::new();
     if let Some(module) = module {
-        let path = module.path.canonicalize().map_err(|e| e.to_string())?;
+        let path = module
+            .path
+            .canonicalize()
+            .map_err(splat_content::file_fault::on_read(&module.path))?;
         let folder = content::read_folder(&path)?;
         let (entries, mut errors) = (folder.entries.clone(), folder.errors.clone());
         let manifest_path = crate::content_workspace::manifest_path_in(&folder, module);

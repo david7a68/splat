@@ -248,7 +248,7 @@ impl DeletedRun {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 Err(splat_campaign::file_batch::Refusal::Exists.words(&self.path))
             }
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(splat_content::file_fault::on_write(&self.path)(error)),
         }
     }
 }

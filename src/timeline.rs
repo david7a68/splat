@@ -9,6 +9,7 @@ pub mod checks;
 use crate::design::icons;
 use crate::state_context::StateContext;
 pub use splat_campaign::timeline::*;
+use splat_content::file_fault::FileFault;
 use std::{
     collections::BTreeMap,
     fs,
@@ -581,7 +582,7 @@ impl Book {
             }
             Err(e) => {
                 self.events.clear();
-                self.unreadable = Some(format!("{FILE} could not be read. {e}"));
+                self.unreadable = Some(FileFault::read(FILE, &e).message());
             }
         }
     }
@@ -746,7 +747,7 @@ impl Book {
 
     pub fn conflict_comparison(&self) -> Result<(String, String), String> {
         let path = self.path.as_ref().ok_or("No campaign is open.")?;
-        let disk = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let disk = fs::read_to_string(path).map_err(|e| FileFault::read(FILE, &e).message())?;
         let events = self.merged_events(&disk, true)?;
         let draft = self.text_for(&events, Some(&disk))?;
         Ok((draft, disk))
@@ -1083,7 +1084,7 @@ impl Book {
         self.moved_under_edit = match read {
             _ if same => None,
             Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => {
-                Some(format!("{FILE} could not be read. {error}"))
+                Some(FileFault::read(FILE, &error).message())
             }
             _ => Some(CHANGED_UNDER_DRAFT.to_owned()),
         };

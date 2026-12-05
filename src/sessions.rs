@@ -1027,15 +1027,9 @@ pub fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
 /// A removal the system refused, in plain words from the error's kind (round 30 B7e): what was
 /// not deleted, and the recovery of the World page's file faults. Never the system's words.
 pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
-    use crate::world::file_fault::{FileFault, Kind};
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let fault = FileFault::write(&name, error);
-    let what = match fault.kind {
-        Kind::WriteDenied => format!("Splat has no permission to delete {name}."),
-        Kind::ReadOnly => format!("The disk is read-only, so Splat cannot delete {name}."),
-        _ => format!("Splat cannot delete {name}."),
-    };
-    format!("Not deleted. {what} {}", fault.recovery())
+    let fault = crate::world::file_fault::FileFault::delete(&name, error);
+    format!("Not deleted. {}", fault.message())
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1670,7 +1664,7 @@ pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
 
 /// The same for a note that is not open. Its frontmatter and its other words stay as they are.
 pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, String> {
-    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
     let (front, body) = split_note(&text).unwrap_or(("", &text));
     let mut renamed = body.to_owned();
     if !rename_links(&mut renamed, old, new) {
@@ -2826,13 +2820,17 @@ mod tests {
             ),
             (
                 ErrorKind::Interrupted,
-                "Not saved. File cannot be saved. Check that the disk that holds it is connected, then try again.",
+                "Not saved. File cannot be saved. Check that the disk that holds it is connected, then try again. (The system said: Raw words.)",
             ),
         ] {
             let said = not_saved(&std::io::Error::new(kind, "raw words (os error 99)"));
             assert_eq!(said, words, "{kind:?}");
-            assert!(
-                !said.contains("os error") && !said.contains("raw"),
+            // An unknown kind keeps the system's words, last and in brackets; no kind shows
+            // the error number.
+            assert!(!said.contains("os error"), "{said}");
+            assert_eq!(
+                said.contains("Raw words"),
+                kind == ErrorKind::Interrupted,
                 "{said}"
             );
         }

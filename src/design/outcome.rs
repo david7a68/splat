@@ -223,7 +223,9 @@ impl Sentence {
     }
 
     /// Words that come from outside the app: an error of the system, a parser's message, a row
-    /// of the DM's own table. They end with an end mark, whatever came, and start with a capital,
+    /// of the DM's own table. A system error in them (`Permission denied (os error 13)`) becomes
+    /// its plain cause (`splat_content::file_fault::plain_system_words`), so no error number
+    /// reaches the DM; a caller still names the file through `FileFault`. They end with an end mark, whatever came, and start with a capital,
     /// except that the first letter is left alone when the first white-space-separated word holds
     /// `/` or `\` or ends in a dot-extension (`.` then one or more letters or digits, after a
     /// letter or digit; Unicode letters count). Blank words are no sentence: `None`, and the
@@ -232,7 +234,7 @@ impl Sentence {
     /// uses of this escape (`Ban::Words`).
     pub fn outside(words: impl Into<String>) -> Option<Self> {
         let words: String = words.into();
-        let mut words = words.trim().to_owned();
+        let mut words = splat_content::file_fault::plain_system_words(words.trim()).into_owned();
         let first = words.chars().next()?;
         let first_word = words.split_whitespace().next().unwrap_or_default();
         if first.is_lowercase() && !is_data(first_word) {
@@ -252,7 +254,7 @@ impl Sentence {
     /// `outside`'s.
     pub fn outside_after(lead: Lead, words: impl Into<String>) -> Option<Self> {
         let words: String = words.into();
-        let words = words.trim();
+        let words = splat_content::file_fault::plain_system_words(words.trim());
         if words.is_empty() {
             return None;
         }
@@ -2504,9 +2506,20 @@ mod tests {
     #[allow(clippy::disallowed_methods, reason = "the test of the escape itself")]
     fn outside_words_get_a_capital_and_an_end_mark() {
         let outside = |words: &str| Sentence::outside(words).map(|s| s.to_string());
+        // A system error becomes its plain cause: no error number reaches the DM, in either
+        // escape, and the words around it stay.
         assert_eq!(
             outside("no such file (os error 2)").as_deref(),
-            Some("No such file (os error 2).")
+            Some("The file or folder is not there.")
+        );
+        assert_eq!(
+            Sentence::outside_after(
+                crate::lead!("Not saved:"),
+                "Runs/Bridge: permission denied (os error 13)"
+            )
+            .map(|s| s.to_string())
+            .as_deref(),
+            Some("Not saved: Runs/Bridge: Splat has no permission to do this.")
         );
         assert_eq!(outside(" Done. ").as_deref(), Some("Done."));
         assert_eq!(outside("Go “now”").as_deref(), Some("Go “now”."));

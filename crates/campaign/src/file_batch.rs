@@ -42,6 +42,7 @@
 //! there. That decision is made in one place, `swap::take`.
 use crate::changes::Side;
 use sha2::{Digest, Sha256};
+use splat_content::file_fault::{FileFault, cause, system_said};
 pub mod owned;
 pub mod wav;
 use std::{
@@ -195,7 +196,10 @@ impl Refusal {
                 "{} changed on disk. No outside edit was replaced.",
                 path.display()
             ),
-            Self::Unreadable(error) | Self::Io(error) => format!("{}: {error}", path.display()),
+            Self::Unreadable(error) => {
+                FileFault::read(&path.display().to_string(), error).message()
+            }
+            Self::Io(error) => FileFault::write(&path.display().to_string(), error).message(),
         }
     }
 }
@@ -234,17 +238,22 @@ impl<T> Written<T> {
 
 /// The words for a write that is on disk but whose folder was not synced.
 pub fn unsynced_words(path: &Path, error: &io::Error) -> String {
-    format!(
-        "{} was saved, but the system did not confirm it ({error}). Save again before you close Splat.",
+    let words = format!(
+        "{} was saved, but the system did not confirm it. Save again before you close Splat.",
         path.display()
-    )
+    );
+    match system_said(&error.to_string()) {
+        Some(said) => format!("{words} {said}"),
+        None => words,
+    }
 }
 
 /// The words for an outside file that could not go back to `path`.
 pub fn not_restored_words(path: &Path, kept: &Path, error: &io::Error) -> String {
     format!(
-        "{} changed on disk while Splat wrote it, and the other file could not go back ({error}). It is kept at {}. Compare the two files.",
+        "{} changed on disk while Splat wrote it, and the other file could not go back. {} It is kept at {}. Compare the two files.",
         path.display(),
+        cause(error),
         kept.display()
     )
 }

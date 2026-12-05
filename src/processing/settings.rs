@@ -159,7 +159,7 @@ impl Store {
                 )
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(splat_content::file_fault::on_read(path)(e)),
         }
     }
 
@@ -177,7 +177,7 @@ impl Store {
 )]
 fn write(path: &Path, config: &Config) -> Result<(), String> {
     let parent = path.parent().ok_or("No parent folder")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
     let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     temp.write_all(&bytes).map_err(|e| e.to_string())?;

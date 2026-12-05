@@ -228,11 +228,14 @@ impl Options {
         if to.exists() && fs::canonicalize(&from).ok() == fs::canonicalize(&to).ok() {
             return Ok(Vec::new());
         }
-        fs::read_dir(from)
-            .map_err(|e| e.to_string())?
+        fs::read_dir(&from)
+            .map_err(splat_content::file_fault::on_read(&from))?
             .map(|file| {
-                let file = file.map_err(|e| e.to_string())?;
-                Ok((file.file_type().map_err(|e| e.to_string())?.is_file()
+                let file = file.map_err(splat_content::file_fault::on_read(&from))?;
+                Ok((file
+                    .file_type()
+                    .map_err(splat_content::file_fault::on_read(&from))?
+                    .is_file()
                     && file
                         .path()
                         .extension()
@@ -252,12 +255,12 @@ impl Options {
     ) -> Result<Option<String>, String> {
         let files = self.runs_left_in(old, campaign)?;
         let target = self.directory(campaign)?;
-        fs::create_dir_all(&target).map_err(|e| format!("Could not create run folder: {e}"))?;
+        fs::create_dir_all(&target).map_err(splat_content::file_fault::on_make_folder(&target))?;
         let mut copied = Vec::new();
         let result = (|| {
             for source in &files {
                 let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
-                let bytes = fs::read(source).map_err(|e| e.to_string())?;
+                let bytes = fs::read(source).map_err(splat_content::file_fault::on_read(source))?;
                 // The one write path: a first creation, refused where a file has the path.
                 match crate::file_batch::write(&destination, None, Some(&bytes)) {
                     crate::file_batch::Written::Done(())
@@ -292,7 +295,11 @@ impl Options {
             match write(&source, Some(&bytes), None) {
                 Written::Done(()) => {}
                 Written::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => {
-                    warnings.push(format!("Could not remove {}: {e}", source.display()));
+                    let fault = splat_content::file_fault::FileFault::delete(
+                        &source.display().to_string(),
+                        &e,
+                    );
+                    warnings.push(fault.message());
                 }
                 Written::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
                     "{} changed during the move and stays in the old folder.",
@@ -319,7 +326,7 @@ impl Options {
         let previous = match fs::read_to_string(&rule_path) {
             Ok(t) => Some(t),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(splat_content::file_fault::on_read(&rule_path)(e)),
         };
         let rule_id = if let Some(t) = &previous {
             let rule = Entry::parse(relative, t)?;
@@ -420,8 +427,8 @@ impl Options {
             ));
         }
         let text = splat::content::formats::patch_model(&document.text, &fields)?;
-        fs::create_dir_all(rule_path.parent().ok_or("Invalid rules folder")?)
-            .map_err(|e| e.to_string())?;
+        let folder = rule_path.parent().ok_or("Invalid rules folder")?;
+        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         crate::file_batch::apply(&[
             crate::file_batch::Change::text(rule_path, previous.as_deref(), Some(&rule)),
             crate::file_batch::Change::text(

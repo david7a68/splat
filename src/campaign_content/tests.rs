@@ -174,7 +174,7 @@ fn outside_words_keep_a_path_s_spelling() {
     );
     assert_eq!(
         words(ContentFault::Error("No such file (os error 2)")),
-        "No such file (os error 2)."
+        "The file or folder is not there."
     );
 }
 

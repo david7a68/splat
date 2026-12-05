@@ -239,7 +239,8 @@ impl Recorder {
     /// Start at `path`, which must not exist yet.
     pub fn start(tool: Tool, input: Option<&str>, path: PathBuf) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Could not create the folder: {e}"))?;
+            fs::create_dir_all(parent)
+                .map_err(splat_content::file_fault::on_make_folder(parent))?;
         }
         #[cfg(any(test, feature = "test-support"))]
         if tool == Tool::Simulated {
@@ -251,20 +252,23 @@ impl Recorder {
             return Ok(Self::with(Capture::Simulated, path));
         }
         let command = tool.command(input, &path);
-        Self::spawn(command, path)
-            .map_err(|error| format!("{} did not start. {error}", tool.name()))
+        Self::spawn(command, path).map_err(|error| {
+            splat_content::file_fault::program_fault(
+                &format!("{} did not start", tool.name()),
+                &error,
+            )
+        })
     }
 
-    fn spawn(mut command: Command, path: PathBuf) -> Result<Self, String> {
+    fn spawn(mut command: Command, path: PathBuf) -> std::io::Result<Self> {
         command.env_remove("LD_LIBRARY_PATH");
         stop_with_parent(&mut command);
-        let errors = tempfile::tempfile().map_err(|e| e.to_string())?;
+        let errors = tempfile::tempfile()?;
         let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(errors.try_clone().map_err(|e| e.to_string())?)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+            .stderr(errors.try_clone()?)
+            .spawn()?;
         Ok(Self::with(Capture::Child { child, errors }, path))
     }
 
@@ -350,7 +354,7 @@ impl Recorder {
             }
             Ok(None) => {}
             Err(error) => {
-                self.health = Health::Stopped(error.to_string());
+                self.health = Health::Stopped(splat_content::file_fault::cause(&error));
                 return;
             }
         }
@@ -492,7 +496,7 @@ pub struct Layout {
 
 impl Layout {
     pub fn read(path: &Path) -> Result<Self, String> {
-        Self::of(&mut fs::File::open(path).map_err(|e| e.to_string())?)
+        Self::of(&mut fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?)
     }
 
     /// The layout of the WAV bytes `file` reads, from its start to its end.
@@ -570,7 +574,7 @@ impl Layout {
         let block = self.block().max(1);
         let limit = (self.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER as u64));
         let limit = (limit - limit % block).max(block);
-        let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
         let mut parts = Vec::new();
         let mut start = 0;
         while start < self.data_length {
@@ -621,7 +625,7 @@ impl Layout {
 
     /// One part, as a complete WAV file of its own.
     pub fn read_part(&self, path: &Path, part: Part) -> Result<Vec<u8>, String> {
-        let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
         file.seek(SeekFrom::Start(self.data_start + part.start))
             .map_err(|e| e.to_string())?;
         let mut bytes =

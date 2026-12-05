@@ -9,12 +9,16 @@ use std::{
 fn special_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     fn walk(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
         let mut children = fs::read_dir(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .map(|e| e.map(|e| e.path()).map_err(|e| e.to_string()))
+            .map_err(splat_content::file_fault::on_read(path))?
+            .map(|e| {
+                e.map(|e| e.path())
+                    .map_err(splat_content::file_fault::on_read(path))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         children.sort();
         for child in children {
-            let meta = fs::symlink_metadata(&child).map_err(|e| e.to_string())?;
+            let meta =
+                fs::symlink_metadata(&child).map_err(splat_content::file_fault::on_read(&child))?;
             if meta.file_type().is_symlink()
                 || child
                     .file_name()

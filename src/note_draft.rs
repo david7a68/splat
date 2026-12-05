@@ -191,7 +191,7 @@ pub fn next_revision() -> u64 {
 impl<F: NoteFile> FileDraft<F> {
     /// A draft for the note `owner` of the file at `path`, read now (`of_text`).
     pub fn open(path: &Path, file: F, owner: Option<Uuid>) -> Result<Self, String> {
-        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
         Self::of_text(path, file, owner, text)
     }
 

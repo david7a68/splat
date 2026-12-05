@@ -934,6 +934,98 @@ fn allow_rules(text: &str, last_line: usize) -> Vec<&'static str> {
 /// (`AGENTS.md`, Data integrity), so only its files and the writers outside every campaign folder
 /// have an allowance. The rule does not look at an `allow` of the Clippy bans: a raw write under
 /// a function's `allow` for another ban counts here all the same.
+/// A system error turned straight into words (`raw-io-error`): a `map_err` on a file or process
+/// call whose closure formats the error (`|e| e.to_string()`, `|e| format!("… {e}")`), so the DM
+/// would read `Permission denied (os error 13)`. Its words come from
+/// `splat_content::file_fault` (`on_read`, `on_write`, `on_make_folder`, `FileFault`,
+/// `program_fault`, `cause`). The lint sees only this one form: an error formatted in a `match`
+/// arm, or after it left its call, is not found, and `Sentence::outside` turns any error number
+/// that still comes through into plain words.
+fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
+    use quote::ToTokens;
+    use syn::spanned::Spanned;
+    use syn::visit::Visit;
+
+    /// Methods of a file, a folder or a child process whose error is a system error.
+    const METHODS: [&str; 9] = [
+        "read_dir",
+        "metadata",
+        "canonicalize",
+        "spawn",
+        "wait",
+        "try_wait",
+        "reopen",
+        "try_clone",
+        "symlink_metadata",
+    ];
+    /// Whether the chain under a `map_err` holds a file or process call.
+    fn system_call(expr: &syn::Expr) -> bool {
+        match expr {
+            syn::Expr::Call(call) => {
+                let named = matches!(&*call.func, syn::Expr::Path(path) if {
+                    let names: Vec<String> =
+                        path.path.segments.iter().map(|s| s.ident.to_string()).collect();
+                    let before = names.len().checked_sub(2).map(|at| names[at].as_str());
+                    before == Some("fs") || (before == Some("File") && names.len() >= 2)
+                });
+                named || call.args.iter().any(system_call)
+            }
+            syn::Expr::MethodCall(call) => {
+                METHODS.contains(&call.method.to_string().as_str()) || system_call(&call.receiver)
+            }
+            syn::Expr::Try(inner) => system_call(&inner.expr),
+            syn::Expr::Paren(inner) => system_call(&inner.expr),
+            syn::Expr::Reference(inner) => system_call(&inner.expr),
+            _ => false,
+        }
+    }
+    /// Whether the `map_err` argument writes the error itself into words.
+    fn formats_error(argument: &syn::Expr) -> bool {
+        match argument {
+            syn::Expr::Path(path) => path
+                .path
+                .segments
+                .last()
+                .is_some_and(|last| last.ident == "to_string"),
+            syn::Expr::Closure(closure) => {
+                let Some(syn::Pat::Ident(name)) = closure.inputs.first() else {
+                    return false;
+                };
+                let name = name.ident.to_string();
+                let body = closure.body.to_token_stream().to_string();
+                body.contains(&format!("{name} . to_string ()"))
+                    || body.contains(&format!("{{{name}}}"))
+                    || body.contains(&format!("{{{name}:"))
+                    || body.contains(&format!(", {name})"))
+                    || body.contains(&format!(", {name} )"))
+            }
+            _ => false,
+        }
+    }
+    struct Raw {
+        last_line: usize,
+        found: usize,
+    }
+    impl<'ast> Visit<'ast> for Raw {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "map_err"
+                && call.span().start().line <= self.last_line
+                && call.args.first().is_some_and(formats_error)
+                && system_call(&call.receiver)
+            {
+                self.found += 1;
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+    let mut raw = Raw {
+        last_line,
+        found: 0,
+    };
+    raw.visit_file(&syn::parse_file(text).expect("raw io error lint source parses"));
+    vec!["raw-io-error"; raw.found]
+}
+
 fn raw_write_rules(text: &str, last_line: usize) -> Vec<&'static str> {
     use syn::spanned::Spanned;
     use syn::visit::Visit;
@@ -1133,6 +1225,9 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
             for rule in raw_write_rules(&text, code.lines().count()) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
             }
+            for rule in raw_io_error_rules(&text, code.lines().count()) {
+                *counts.entry(format!("{key} {rule}")).or_default() += 1;
+            }
             // A renaming of a banned owner or function, a `CreateReasons` impl by hand (the
             // syntax tree).
             for rule in super::layout::bans::syntax_rules(&text)
@@ -1194,6 +1289,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 }
                 "raw-write" => {
                     "Write, move or remove a campaign file through `splat_campaign::file_batch` with the bytes Splat read, or a file that holds no words of a person through `file_batch::owned`. Only the files of `file_batch` and the writers outside every campaign folder have an allowance"
+                }
+                "raw-io-error" => {
+                    "Say a file or program fault through `splat_content::file_fault` (`on_read`, `on_write`, `on_make_folder`, `FileFault`, `program_fault`, `cause`): the system's own words show `os error` numbers"
                 }
                 "ban-allow-wide" => {
                     "Put the suppression on the one function that calls the banned path: on a file, a module, an `impl` or a trait, or as `clippy::all` or `warnings`, it frees calls that no one reviewed"
@@ -1479,6 +1577,36 @@ fn the_lint_finds_what_it_should() {
     }
     assert_eq!(
         raw_write_rules("fn f() {}\nfn t() { fs::write(p, b); }", 1).len(),
+        0
+    );
+
+    // A system error formatted into words counts at its `map_err`.
+    let io = |code: &str| raw_io_error_rules(code, code.lines().count()).len();
+    for one in [
+        "fn f() { fs::read(p).map_err(|e| e.to_string())?; }",
+        "fn f() { std::fs::read_to_string(p).map_err(|error| format!(\"{}: {error}\", p))?; }",
+        "fn f() { fs::create_dir_all(a).map_err(|e| format!(\"Could not: {e}\"))?; }",
+        "fn f() { File::open(p).map_err(ToString::to_string)?; }",
+        "fn f() { root.canonicalize().map_err(|e| e.to_string())?; }",
+        "fn f() { command.spawn().map_err(|e| format!(\"{} did not start. {}\", n, e))?; }",
+        "fn f() { fs::read_dir(p).map_err(|e| e.to_string())?.count(); }",
+    ] {
+        assert_eq!(io(one), 1, "{one}");
+    }
+    for none in [
+        "fn f() { fs::read(p).map_err(file_fault::on_read(p))?; }",
+        "fn f() { fs::read(p).map_err(|e| FileFault::read(n, &e).message())?; }",
+        "fn f() { parse(t).map_err(|e| e.to_string())?; }",
+        "fn f() { fs::read(p).map_err(|_| \"Not read.\".to_owned())?; }",
+    ] {
+        assert_eq!(io(none), 0, "{none}");
+    }
+    assert_eq!(
+        raw_io_error_rules(
+            "fn f() {}\nfn t() { fs::read(p).map_err(|e| e.to_string()); }",
+            1
+        )
+        .len(),
         0
     );
 }

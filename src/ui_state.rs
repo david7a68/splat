@@ -20,7 +20,7 @@ impl InstanceLock {
     )]
     pub fn acquire(path: &Path) -> Result<Self, String> {
         let parent = path.parent().ok_or("Invalid lock location.")?;
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -133,7 +133,7 @@ impl Store {
 )]
 fn write(path: &Path, state: &UiState) -> Result<(), String> {
     let parent = path.parent().ok_or("No parent folder")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     temp.write_all(&bytes).map_err(|e| e.to_string())?;

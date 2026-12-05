@@ -150,16 +150,22 @@ fn only_splats(text: &str) -> bool {
 fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, String> {
     use splat_campaign::file_batch::{Refusal, Written};
     let path = path(campaign);
-    let fault = |e: &dyn std::fmt::Display| {
-        format!("Splat could not write {FILE} ({e}), so it does not save sheets automatically.")
+    use splat_content::file_fault::FileFault;
+    let fault = |fault: FileFault| {
+        format!(
+            "{} So Splat does not save sheets automatically.",
+            fault.message()
+        )
     };
     if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder).map_err(|e| fault(&e))?;
+        fs::create_dir_all(folder)
+            .map_err(|e| fault(FileFault::make_folder(&folder.display().to_string(), &e)))?;
     }
     match splat_campaign::file_batch::write(&path, read, Some(text_of(holder).as_bytes())) {
         Written::Done(()) | Written::Unsynced((), _) => Ok(true),
         Written::Refused(Refusal::Changed | Refusal::Exists) => Ok(false),
-        Written::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => Err(fault(&e)),
+        Written::Refused(Refusal::Io(e)) => Err(fault(FileFault::write(FILE, &e))),
+        Written::Refused(Refusal::Unreadable(e)) => Err(fault(FileFault::read(FILE, &e))),
         Written::NotRestored { kept, error } => Err(format!(
             "{} So Splat does not save sheets automatically.",
             splat_campaign::file_batch::not_restored_words(&path, &kept, &error)
@@ -190,7 +196,8 @@ fn existing(campaign: &Path) -> Result<Option<Note>, String> {
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!(
-            "Splat could not read {FILE} ({e}), so it does not save sheets automatically."
+            "{} So Splat does not save sheets automatically.",
+            splat_content::file_fault::FileFault::read(FILE, &e).message()
         )),
     }
 }

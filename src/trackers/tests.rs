@@ -703,7 +703,12 @@ fn day_marks_follow_the_campaigns_day_count() {
     race.trackers.follow_clock(clock(&race.timeline));
     let t = &race.trackers;
     let why = t.state.clock_not_read.clone().unwrap_or_default();
-    assert!(why.starts_with("Timeline.md could not be read."), "{why}");
+    // The cause in plain words, from the error's kind (`file_fault`): never the system's.
+    assert!(
+        why.starts_with("Splat has no permission to read Timeline.md."),
+        "{why}"
+    );
+    assert!(!why.contains("os error"), "{why}");
     assert_eq!(t.due(), 1, "Party's First seal");
     race.trackers
         .dismiss(&month, &race.trackers.asker(TRACKERS));
@@ -780,7 +785,7 @@ fn day_marks_follow_the_campaigns_day_count() {
             0o644,
             crate::timeline::CHANGED_UNDER_DRAFT,
         ),
-        (&saved[..], 0o000, "Timeline.md could not be read."),
+        (&saved[..], 0o000, "Splat has no permission to read Timeline.md."),
     ] {
         fs::write(&timeline, text).unwrap();
         fs::set_permissions(&timeline, fs::Permissions::from_mode(mode)).unwrap();

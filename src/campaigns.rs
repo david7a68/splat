@@ -234,8 +234,9 @@ impl Campaigns {
 
     fn save_form(&mut self) -> Result<(), String> {
         if self.remote.is_some() && self.editing.is_none() {
-            std::fs::create_dir_all(self.path.trim())
-                .map_err(|error| format!("Could not create the campaign folder: {error}"))?;
+            let folder = std::path::Path::new(self.path.trim());
+            std::fs::create_dir_all(folder)
+                .map_err(splat_content::file_fault::on_make_folder(folder))?;
         }
         let path = PathBuf::from(self.path.trim())
             .canonicalize()

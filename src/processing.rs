@@ -381,7 +381,7 @@ fn read_file(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
             Ok(Some((bytes, text)))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => Err(splat_content::file_fault::on_read(path)(error)),
     }
 }
 
@@ -1080,14 +1080,18 @@ fn ask_codex(
         .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(errors.reopen().map_err(|e| e.to_string())?)
+        .stderr(
+            errors
+                .reopen()
+                .map_err(|e| splat_content::file_fault::program_fault("Codex did not start", &e))?,
+        )
         .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
                 "The codex command was not found. Install Codex, or choose another transcript and summary service in Settings."
                     .to_owned()
             }
-            _ => format!("Codex did not start. {e}"),
+            _ => splat_content::file_fault::program_fault("Codex did not start", &e),
         })?;
     let mut stdin = child.stdin.take().ok_or("Codex has no input.")?;
     let words = format!("{system}\n\n{user}");
@@ -1111,7 +1115,12 @@ fn ask_codex(
                 });
                 std::thread::sleep(Duration::from_millis(200));
             }
-            Err(error) => return Err(format!("Codex stopped. {error}")),
+            Err(error) => {
+                return Err(splat_content::file_fault::program_fault(
+                    "Codex stopped",
+                    &error,
+                ));
+            }
         }
     };
     if !status.success() {
