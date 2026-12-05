@@ -9,6 +9,9 @@ use crate::history::Step;
 use crate::world;
 use uuid::Uuid;
 
+#[path = "search_words.rs"]
+pub(crate) mod search_words;
+
 /// One result row as the panel lists it.
 pub struct ResultRow {
     pub title: String,
@@ -38,51 +41,10 @@ impl Lookup {
         std::mem::take(&mut self.focus_search)
     }
 
-    /// The DM typed in the search field: the matches follow, and the best one opens while the
-    /// other answers stay in view (one search is one step on Back's trail).
-    pub fn set_query(&mut self, words: &str) {
-        if self.trackers_shown {
-            if words.is_empty() {
-                return;
-            }
-            self.leave_trackers();
-            self.results_open = true;
-        }
-        if self.query == words {
-            return;
-        }
-        self.query = words.to_owned();
-        if self.query.trim().is_empty() {
-            self.typed_shown = false;
-        }
-        let Some(index) = self.index.clone() else {
-            return;
-        };
-        let query = self.refresh_matches();
-        if query.is_empty() {
-            return;
-        }
-        let matches = self
-            .matches
-            .as_ref()
-            .map(|found| found.hits.clone())
-            .unwrap_or_default();
-        self.results_open = matches.len() != 1;
-        match matches.first() {
-            Some(Hit::Entry(top)) => {
-                let (position, heading) = index.target_of(*top);
-                self.show_typed(Landing::Entry(position));
-                self.reader.show_heading(heading);
-            }
-            Some(Hit::Written(top)) => self.show_typed(Landing::Written(*top)),
-            None => self.show_nothing_typed(),
-        }
-    }
-
     /// The words found nothing: the reader shows no entry or note that they did not find. What
     /// was on screen stays on Back's trail, as a match would leave it; the held NPC's card is not
     /// the search's, and stays.
-    fn show_nothing_typed(&mut self) {
+    pub(super) fn show_nothing_typed(&mut self) {
         if !matches!(self.on_screen(), OnScreen::Entry(_) | OnScreen::Written(_)) {
             return;
         }

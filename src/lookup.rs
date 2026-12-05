@@ -2287,7 +2287,7 @@ pub struct Lookup {
     /// What the page leaves Lookup. The shell sets it once a frame (`SplatRoot::place_lookup`).
     host: Host,
     pub run_open: bool,
-    query: String,
+    query: panel_view::search_words::SearchWords,
     index: Option<Arc<ContentIndex>>,
     pending: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
     error: Option<String>,
@@ -2705,9 +2705,8 @@ impl Lookup {
         if typed.is_empty() {
             return;
         }
-        typed.clone_into(&mut self.query);
-        self.leave_trackers();
-        self.results_open = true;
+        // One search, as the field's own: it leaves Trackers and opens the results.
+        self.set_query(typed);
         // Lookup's own field takes the place of Trackers' as the DM types: it takes the keyboard
         // with the caret after the words, so the next key goes on in it.
         self.focus_search = SearchFocus::End;
@@ -2782,7 +2781,7 @@ impl Lookup {
     pub fn search_for(&mut self, words: &str) {
         self.show();
         self.leave_trackers();
-        self.query = words.to_owned();
+        self.set_query(words);
         self.focus_search = SearchFocus::Selected;
         self.results_open = true;
     }
@@ -2808,7 +2807,8 @@ impl Lookup {
             .as_ref()
             .and_then(|index| index.position(id).map(|at| &index.items[at]))
         {
-            self.query = item.entry.name.clone();
+            let name = item.entry.name.clone();
+            self.name_entry_on_screen(&name);
             self.results_open = false;
         }
     }
@@ -3415,10 +3415,8 @@ mod tests {
 
     #[test]
     fn opening_an_entry_from_elsewhere_clears_the_old_search() {
-        let mut lookup = Lookup {
-            query: "captain varra".into(),
-            ..Default::default()
-        };
+        let mut lookup = Lookup::default();
+        lookup.set_query("captain varra");
         lookup.open_id(Uuid::new_v4());
         assert!(lookup.query.is_empty());
     }
@@ -3433,9 +3431,9 @@ mod tests {
         let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
         let mut lookup = Lookup {
             index: Some(index.clone()),
-            query: "old search".into(),
             ..Default::default()
         };
+        lookup.set_query("old search");
         lookup.open_words("docket");
         assert!(lookup.open);
         assert!(lookup.query.is_empty());
@@ -3447,8 +3445,25 @@ mod tests {
         for words in ["Twin", "Unknown name"] {
             lookup.open_words(words);
             assert!(lookup.open && lookup.results_open);
-            assert_eq!(lookup.query, words);
+            assert_eq!(lookup.query(), words);
         }
+        // A missing name is one search, as typed: words that find nothing leave no entry on
+        // screen under them.
+        assert_eq!(
+            lookup.current, None,
+            "a link to a missing note shows no old entry"
+        );
+        // Words typed in Trackers' field are the same search.
+        lookup.open_words("docket");
+        lookup.toggle_trackers();
+        assert!(lookup.trackers_shown);
+        lookup.search_from_trackers("Unknown name");
+        assert!(!lookup.trackers_shown && lookup.results_open);
+        assert_eq!(lookup.query(), "Unknown name");
+        assert_eq!(
+            lookup.current, None,
+            "Trackers' search that finds nothing shows no old entry"
+        );
         // A missing name searches at once in a Lookup that has read no found notes yet (a
         // World link followed before Lookup opened): the found notes' empty index is made as
         // any other and finds nothing.
