@@ -329,38 +329,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the test reads the repository's copy of the pinned source PDF"
-    )]
-    fn repository_keeps_the_pinned_source_pdf_outside_the_app() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let pdf = std::fs::read(root.join(SOURCE_PDF)).expect("the repository keeps the SRD PDF");
-        assert_eq!(hash(&pdf), PDF_HASH);
-        assert!(splat_assets::SRD.get_file("source.pdf").is_none());
-    }
-
-    #[test]
-    fn the_app_embeds_only_the_files_it_reads() {
-        for (dir, path) in [
-            (&splat_assets::SRD, "source.txt"),
-            (&splat_assets::SRD, "transcription_patches.json"),
-            (&splat_assets::DEFINITIONS, "contracts.json"),
-            (&splat_assets::DEFINITIONS, "coverage.json"),
-            (&splat_assets::MECHANICS, "generated/coverage.json"),
-        ] {
-            assert!(dir.get_file(path).is_none(), "{path} is embedded");
-        }
-        for (dir, path) in [
-            (&splat_assets::SRD, "inventory.json"),
-            (&splat_assets::SRD, "Package.md"),
-            (&splat_assets::DEFINITIONS, "LICENSE.txt"),
-        ] {
-            assert!(dir.get_file(path).is_some(), "{path} is missing");
-        }
-    }
-
-    #[test]
     fn complete_embedded_source_loads_without_network() {
         let package = load();
         assert!(

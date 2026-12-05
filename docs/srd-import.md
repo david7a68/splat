@@ -20,7 +20,7 @@ equipment, and the gameplay toolbox are present in the page notes and full
 source; they do not yet have separate notes for every named feature.
 
 The PDF is unchanged. It stays in the repository at `builtin/srd-5.2.1.pdf`, outside the package,
-so the app does not embed it; a test pins its hash. `source.txt` is the complete Poppler layout extraction.
+so the app does not embed it. The importer checks its hash. `source.txt` is the complete Poppler layout extraction.
 Each page note preserves that page's text and spacing in a fenced block, with
 trailing whitespace removed. `transcription_patches.json` lists the only exceptions:
 printing errors corrected in the page notes and named notes, with the reason for
