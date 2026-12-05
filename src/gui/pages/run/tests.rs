@@ -247,6 +247,48 @@ fn encounter_run_live() {
         shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected))
     };
     assert!(due(&mut shell).is_some(), "the damage made a save due");
+    // The DC on the row records the save: with no Constitution save in its stat block, it
+    // opens the row's menu, as Shift+F10 does. The DM's targets, ½ marks and Amount stay.
+    let at = shell.bounds(&other).unwrap().center();
+    shell.click_at_with(
+        at,
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    shell.click("Half damage for Ember Cultist");
+    shell.type_text("9");
+    let work = |shell: &mut Shell| {
+        let amount = shell.read(|root| root.app.encounters.run().unwrap().amount.clone());
+        (targets(shell), amount)
+    };
+    let kept = work(&mut shell);
+    assert_eq!(
+        (kept.0.0.len(), kept.0.1.len(), kept.1.as_str()),
+        (1, 1, "9")
+    );
+    shell.click("Record the concentration save of Ember Cultist");
+    assert!(
+        shell.bounds("Save made").is_some(),
+        "the DC opens the row menu"
+    );
+    shell.press("escape");
+    assert!(shell.bounds("Save made").is_none());
+    assert_eq!(work(&mut shell), kept, "the menu keeps the DM's work");
+    shell.press("ctrl-a backspace");
+    shell.click("Half damage for Ember Cultist");
+    shell.click_at_with(
+        at,
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        targets(&mut shell),
+        (Default::default(), Default::default(), selected)
+    );
     // While the menu is open, no run key acts behind it: Ctrl+Z (the menu passes Ctrl keys on)
     // undoes nothing, and Enter picks the menu's choice with the keyboard (Save made) and deals
     // nothing from Amount.
@@ -1379,6 +1421,35 @@ fn run_effects_on_rows() {
         "the row's count spends a use: {:?}",
         words(&mut shell)
     );
+    // The row menu has the same moves for the keyboard: Shift+F10, then Enter on the first.
+    let has = |shell: &mut Shell, count: &str| words(shell).contains(&count.to_owned());
+    shell.press("shift-f10");
+    assert!(shell.bounds("Refill Legendary actions").is_some());
+    shell.press("enter");
+    assert!(
+        has(&mut shell, "Legendary actions 1 of 3"),
+        "{:?}",
+        words(&mut shell)
+    );
+    // At none left a press gives nothing back: it opens the menu, where Refill is.
+    shell.click("Spend one use of Legendary actions of Ember Cultist");
+    assert!(has(&mut shell, "Legendary actions 0 of 3"));
+    shell.click("No use of Legendary actions of Ember Cultist is left: open its menu");
+    assert!(
+        has(&mut shell, "Legendary actions 0 of 3"),
+        "the press spent nothing"
+    );
+    assert!(
+        shell
+            .bounds("Spend one use of Legendary actions (0 of 3 left)")
+            .is_none()
+    );
+    shell.press("enter");
+    assert!(
+        has(&mut shell, "Legendary actions 3 of 3"),
+        "Refill in the menu gives the uses back: {:?}",
+        words(&mut shell)
+    );
     remove_last(&mut shell);
     add(&mut shell, "Fire Breath recharge 5-6");
     shell.click("Mark Fire Breath spent");
@@ -1387,13 +1458,68 @@ fn run_effects_on_rows() {
         "the row's recharge is marked spent: {:?}",
         words(&mut shell)
     );
+    // By the keyboard: Mark ready is second in the menu after the roll; Mark spent is first.
+    shell.press("shift-f10");
+    shell.press("down");
+    shell.press("enter");
+    assert!(
+        has(&mut shell, "Fire Breath ready"),
+        "{:?}",
+        words(&mut shell)
+    );
+    shell.press("shift-f10");
+    shell.press("enter");
+    assert!(
+        has(&mut shell, "Fire Breath spent"),
+        "{:?}",
+        words(&mut shell)
+    );
     let lines = shell.read(|root| root.app.encounters.run().unwrap().state.log.len());
     shell.click("Roll 1d6. 5–6 makes it ready");
     assert!(
         shell.read(|root| root.app.encounters.run().unwrap().state.log.len()) > lines,
         "the recharge roll is in the Log"
     );
+    // Copy log puts the run's name and its whole Log on the clipboard, oldest first, as the
+    // Log tab shows them newest first.
+    shell.update(|root, _, cx| {
+        root.app.encounters.run_mut().unwrap().panel = Panel::Log;
+        cx.notify();
+    });
+    shell.click("Copy log");
+    let (name, log) = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        (run.name.clone(), run.state.log.clone())
+    });
+    assert!(log.len() > 1, "a Log of several lines");
+    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some(format!("{name}\n\n{}", log.join("\n")).as_str()),
+        "oldest first"
+    );
+    let said = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "Log copied.")
+    };
+    assert!(said(&mut shell), "Log copied. shows");
+    // A dock roll adds a line with no step: the clipboard no longer holds the whole Log.
+    shell.update(|root, _, cx| {
+        root.app
+            .encounters
+            .run_mut()
+            .unwrap()
+            .roll_dice("1d1+3")
+            .unwrap();
+        cx.notify();
+    });
+    assert!(!said(&mut shell), "a new line ends it");
+    shell.click("Copy log");
+    assert!(said(&mut shell), "a new copy says it again");
     remove_last(&mut shell);
+    assert!(!said(&mut shell), "the next step ends it");
     // An official condition on a row opens its rule in Lookup, beside the run.
     shell.press("ctrl-k");
     for _ in 0..200 {

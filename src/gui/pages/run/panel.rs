@@ -100,7 +100,7 @@ pub(super) fn render(
         Panel::Record => body
             .children(changes_block(p))
             .child(record(run, index, window, cx)),
-        Panel::Log => body.child(log(run)),
+        Panel::Log => body.child(log(run, cx)),
         Panel::Encounter => body.child(prep(
             run,
             Some(
@@ -984,7 +984,13 @@ fn conditions(
         );
     }
     let counts = true;
-    let custom = view::other_effects(p, counts);
+    let custom = view::other_effects(p, counts, |key| {
+        run.state
+            .participants
+            .iter()
+            .find(|other| other.key == key)
+            .map(|other| other.name.clone())
+    });
     if !custom.is_empty() {
         column = column.child(kit::heading(
             kit::Heading::Group {
@@ -1462,7 +1468,8 @@ fn sync_settings(
 }
 
 /// The Log tab, newest first (`log_lines`).
-pub(super) fn log(run: &Run) -> AnyElement {
+/// The Log, newest first, under `Copy log`, which copies it oldest first (`Run::log_text`).
+pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     if run.state.log.is_empty() {
         return kit::empty_state(
@@ -1473,10 +1480,36 @@ pub(super) fn log(run: &Run) -> AnyElement {
         )
         .into_any_element();
     }
+    let copied = run.log_is_copied();
+    let copy = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(theme::S)
+        .child(
+            kit::Button::quiet("run-log-copy", "Copy log")
+                .icon(icons::COPY)
+                .line_start()
+                .density(Density::Read)
+                .hint("Copy the whole Log as text, oldest first.")
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        // Made at the press: a long Log costs nothing on each frame.
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(run.copy_log()));
+                        }
+                        cx.notify();
+                    }),
+                ),
+        )
+        .when(copied, |line| {
+            line.child(kit::text(Type::Small, c.muted, "Log copied."))
+        });
     div()
         .flex()
         .flex_col()
         .gap(px(2.0))
+        .child(copy)
         .children(
             run.state
                 .log
