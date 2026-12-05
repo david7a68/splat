@@ -333,6 +333,12 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             .get(run.key_row())
             .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
     }
+    // Redo is the run's in Setup too: the Undo of Begin combat leaves the fight to redo.
+    // (Setup's Ctrl+Z is the app's, `kit::undo_key`; the run claims it only while it runs.)
+    if setup && action == RunKey::Redo {
+        run.redo();
+        return Took::Yes;
+    }
     if run.state.phase != Phase::Running {
         return Took::No;
     }

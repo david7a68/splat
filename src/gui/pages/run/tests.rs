@@ -771,9 +771,31 @@ fn encounter_run_setup() {
         run.path().unwrap().to_path_buf()
     });
     shell.click("Begin combat");
+    let phase = |shell: &mut Shell| {
+        shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone())
+    };
+    assert_eq!(phase(&mut shell), Phase::Running);
+    // Undo of Begin combat leaves the run in Setup, and Redo is there too: by its control
+    // beside Undo and by Ctrl+Shift+Z, two Redos put back the fight and the step after it.
+    let fought = shell.update(|root, window, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.run_command(Command::Note(0, "Redo after Begin".into()));
+        window.focus(&root.focus, cx);
+        serde_json::to_value(&root.app.encounters.run().unwrap().state).unwrap()
+    });
+    shell.press("u");
+    shell.press("u");
+    assert_eq!(phase(&mut shell), Phase::Setup, "U twice undoes Begin combat");
+    let redo = shell.read(|root| root.app.encounters.run().unwrap().redo_label());
+    let redo = redo.expect("Begin combat to redo");
+    assert!(shell.bounds(&redo).is_some(), "Setup shows Redo beside Undo");
+    shell.press("ctrl-shift-z");
+    assert_eq!(phase(&mut shell), Phase::Running, "Redo begins the fight again");
+    shell.press("ctrl-shift-z");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),
-        Phase::Running
+        shell.read(|root| serde_json::to_value(&root.app.encounters.run().unwrap().state).unwrap()),
+        fought,
+        "a second Redo puts back the step after it"
     );
     let reopen = |shell: &mut Shell| {
         shell.click("Close run");

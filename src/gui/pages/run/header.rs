@@ -706,7 +706,7 @@ fn redo_width(run: &Run, window: &Window) -> Pixels {
 
 /// Redo after Undo, while a step Undo took back can come back (`Run::redo_step`): `Redo`, its
 /// whole label its name and hover. Its key is Ctrl+Shift+Z.
-fn redo(run: &Run, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
+pub(super) fn redo(run: &Run, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
     let label = run.redo_label()?;
     Some(
         kit::Button::secondary("run-redo", "Redo")
