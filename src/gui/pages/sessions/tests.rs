@@ -2396,8 +2396,28 @@ fn plan_scene_add_and_tick() {
         "the failed save says so: {:?}",
         shell.texts()
     );
+    // The open session's row ends with the draft mark while its work waits.
+    let row = shell.read(|root| {
+        let id = root
+            .app
+            .sessions
+            .gv_selected_note()
+            .expect("the open session")
+            .id;
+        format!("id:session-row-{id}")
+    });
+    let row = shell.bounds(&row).expect("the open session's row");
+    let mark = shell.bounds("Unsaved").expect("the row's draft mark");
+    assert!(
+        row.contains(&mark.center()),
+        "the draft mark is on the open session's row"
+    );
     shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
     shell.click("Try to save again");
+    assert!(
+        shell.bounds("Unsaved").is_none(),
+        "a saved note's row has no draft mark"
+    );
     let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
     assert_eq!(read(), ticked, "the save holds the tick");
     assert!(

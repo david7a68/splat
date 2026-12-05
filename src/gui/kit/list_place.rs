@@ -20,21 +20,22 @@ use std::collections::HashMap;
 /// A list's scroll, as [`ListPlaces`] reads and moves it.
 pub trait Scroller {
     /// The row at the top of the view and how far into it the view starts, from the last
-    /// layout. None before the list was laid out.
-    fn top(&self) -> Option<(usize, f32)>;
+    /// layout. None before the list was laid out. `laid` is the count of rows at that layout
+    /// (the count the last `keep` of this list was given), if known.
+    fn top(&self, laid: Option<usize>) -> Option<(usize, f32)>;
     /// Show row `index` at the top, `within` pixels into it.
-    fn show(&self, index: usize, within: f32);
+    fn show(&self, index: usize, within: f32, laid: Option<usize>);
 }
 
 impl Scroller for ScrollHandle {
-    fn top(&self) -> Option<(usize, f32)> {
+    fn top(&self, _laid: Option<usize>) -> Option<(usize, f32)> {
         (self.children_count() > 0).then(|| {
             let (index, offset) = self.logical_scroll_top();
             (index, -f32::from(offset))
         })
     }
 
-    fn show(&self, index: usize, within: f32) {
+    fn show(&self, index: usize, within: f32, _laid: Option<usize>) {
         // The rows' bounds are from the last layout, and leave out the scroll.
         match self.bounds_for_item(index) {
             Some(item) => self.set_offset(gpui::point(
@@ -47,45 +48,45 @@ impl Scroller for ScrollHandle {
     }
 }
 
+/// One row's height in a uniform list: GPUI keeps the view's size in `item` and every row's
+/// height together in `contents` (one row's height times the rows at that layout).
+fn uniform_row_height(handle: &UniformListScrollHandle, laid: Option<usize>) -> Option<f32> {
+    let size = handle.0.borrow().last_item_size?;
+    let height = f32::from(size.contents.height) / laid.filter(|&rows| rows > 0)? as f32;
+    (height > 0.0).then_some(height)
+}
+
 impl Scroller for UniformListScrollHandle {
-    fn top(&self) -> Option<(usize, f32)> {
-        let state = self.0.borrow();
-        let height = f32::from(state.last_item_size?.item.height);
-        (height > 0.0).then(|| {
-            let offset = -f32::from(state.base_handle.offset().y);
-            let index = (offset / height).floor().max(0.0);
-            (index as usize, offset - index * height)
-        })
+    fn top(&self, laid: Option<usize>) -> Option<(usize, f32)> {
+        let height = uniform_row_height(self, laid)?;
+        let offset = -f32::from(self.0.borrow().base_handle.offset().y);
+        let index = (offset / height).floor().max(0.0);
+        Some((index as usize, offset - index * height))
     }
 
-    fn show(&self, index: usize, within: f32) {
-        let height = self
-            .0
-            .borrow()
-            .last_item_size
-            .map(|size| f32::from(size.item.height));
-        match height {
-            Some(height) if height > 0.0 => {
+    fn show(&self, index: usize, within: f32, laid: Option<usize>) {
+        match uniform_row_height(self, laid) {
+            Some(height) => {
                 let base = self.0.borrow().base_handle.clone();
                 base.set_offset(gpui::point(
                     base.offset().x,
                     px(-(index as f32 * height + within)),
                 ));
             }
-            _ => self.scroll_to_item_strict(index, ScrollStrategy::Top),
+            None => self.scroll_to_item_strict(index, ScrollStrategy::Top),
         }
     }
 }
 
 impl Scroller for ListState {
-    fn top(&self) -> Option<(usize, f32)> {
+    fn top(&self, _laid: Option<usize>) -> Option<(usize, f32)> {
         (self.item_count() > 0).then(|| {
             let top = self.logical_scroll_top();
             (top.item_ix, f32::from(top.offset_in_item))
         })
     }
 
-    fn show(&self, index: usize, within: f32) {
+    fn show(&self, index: usize, within: f32, _laid: Option<usize>) {
         self.scroll_to(ListOffset {
             item_ix: index,
             offset_in_item: px(within),
@@ -103,6 +104,8 @@ pub struct ListPlaces {
     columns: HashMap<&'static str, ScrollHandle>,
     /// A column's place shown from the last layout's bounds, set again from the next layout's.
     settle: HashMap<&'static str, (PlaceKey, usize, f32)>,
+    /// The row count each list was last kept with: the count of its last layout.
+    laid: HashMap<&'static str, usize>,
 }
 
 impl ListPlaces {
@@ -116,8 +119,10 @@ impl ListPlaces {
         count: usize,
         row: impl Fn(usize) -> Option<RowKey>,
     ) {
-        if let Some((index, within)) = self.places.keep(key, || scroll.top(), count, row) {
-            scroll.show(index, within);
+        // The count this list was drawn with last: a uniform list's row height comes from it.
+        let laid = self.laid.insert(key.list(), count);
+        if let Some((index, within)) = self.places.keep(key, || scroll.top(laid), count, row) {
+            scroll.show(index, within, laid);
         }
     }
 
@@ -160,10 +165,13 @@ pub fn kept_column(
     if let Some((shown, index, within)) = places.settle.remove(list)
         && shown == *key
     {
-        handle.show(index, within);
+        handle.show(index, within, None);
     }
-    if let Some((index, within)) = places.places.keep(key, || handle.top(), rows.len(), row) {
-        handle.show(index, within);
+    if let Some((index, within)) = places
+        .places
+        .keep(key, || handle.top(None), rows.len(), row)
+    {
+        handle.show(index, within, None);
         places.settle.insert(list, (key.clone(), index, within));
         window.request_animation_frame();
     }
