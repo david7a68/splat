@@ -527,7 +527,10 @@ fn encounter_run_small() {
         .bounds(&redo.expect("a step to redo"))
         .expect("Redo shows beside Undo");
     let next = shell.bounds("Next turn").expect("Next turn");
-    assert!(redo.size.height >= px(24.0), "Redo is a whole target: {redo:?}");
+    assert!(
+        redo.size.height >= px(24.0),
+        "Redo is a whole target: {redo:?}"
+    );
     assert!(
         redo.intersect(&next).is_empty(),
         "Redo is clear of Next turn: {redo:?} {next:?}"
@@ -785,12 +788,23 @@ fn encounter_run_setup() {
     });
     shell.press("u");
     shell.press("u");
-    assert_eq!(phase(&mut shell), Phase::Setup, "U twice undoes Begin combat");
+    assert_eq!(
+        phase(&mut shell),
+        Phase::Setup,
+        "U twice undoes Begin combat"
+    );
     let redo = shell.read(|root| root.app.encounters.run().unwrap().redo_label());
     let redo = redo.expect("Begin combat to redo");
-    assert!(shell.bounds(&redo).is_some(), "Setup shows Redo beside Undo");
+    assert!(
+        shell.bounds(&redo).is_some(),
+        "Setup shows Redo beside Undo"
+    );
     shell.press("ctrl-shift-z");
-    assert_eq!(phase(&mut shell), Phase::Running, "Redo begins the fight again");
+    assert_eq!(
+        phase(&mut shell),
+        Phase::Running,
+        "Redo begins the fight again"
+    );
     shell.press("ctrl-shift-z");
     assert_eq!(
         shell.read(|root| serde_json::to_value(&root.app.encounters.run().unwrap().state).unwrap()),
@@ -1800,7 +1814,10 @@ fn run_effects_on_rows() {
     shell.press("u");
     assert!(blinded(&mut shell), "a second U puts Blinded back");
     shell.press("ctrl-shift-z");
-    assert!(!blinded(&mut shell), "Ctrl+Shift+Z redoes the older step first");
+    assert!(
+        !blinded(&mut shell),
+        "Ctrl+Shift+Z redoes the older step first"
+    );
     assert!(!shield(names()));
     shell.press("ctrl-shift-z");
     assert!(shield(names()), "Ctrl+Shift+Z again redoes the effect");
@@ -1813,10 +1830,19 @@ fn run_effects_on_rows() {
     shell.click("Amount");
     shell.type_text("12");
     shell.press("ctrl-z");
-    let amount = |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().amount.clone());
-    assert_eq!(amount(&mut shell), "", "Ctrl+Z in Amount takes back its typing");
+    let amount =
+        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().amount.clone());
+    assert_eq!(
+        amount(&mut shell),
+        "",
+        "Ctrl+Z in Amount takes back its typing"
+    );
     shell.press("ctrl-shift-z");
-    assert_eq!(amount(&mut shell), "12", "Ctrl+Shift+Z in Amount redoes its typing");
+    assert_eq!(
+        amount(&mut shell),
+        "12",
+        "Ctrl+Shift+Z in Amount redoes its typing"
+    );
     assert!(!shield(names()), "and not the run's step");
     shell.press("backspace backspace");
     shell.click(&redo);
