@@ -21,7 +21,7 @@ pub(crate) mod test_rows;
 #[cfg(test)]
 pub(super) use section::editor_of;
 pub(crate) use section::{Composing, Offered, composing, session_editor};
-pub(super) use section::{composing_in, save_key, take_keyboard};
+pub(super) use section::{composing_in, save_key};
 
 #[cfg(test)]
 pub(crate) use due::NOTHING_DUE;
@@ -59,7 +59,7 @@ pub(super) fn settings_form(
     }
 }
 
-/// The lines of `tile`'s footer that its kind's data owner issued (`TileMessages`: a kept result
+/// The lines the tab sends to the page footer that its kind's data owner issued (`TileMessages`: a kept result
 /// of the owner's store, or its typed answer). A section tile has none: its stops are its body,
 /// and its note's draft answers in the note.
 pub(super) fn footer<'f>(
@@ -84,7 +84,7 @@ pub(super) fn footer<'f>(
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
             test_rows::footer(root, &key.tile().0, frame, lines);
         }
-        // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
+        // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
         Kind::QuickActions(_)
         | Kind::Party
         | Kind::Run
@@ -107,7 +107,7 @@ fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
 /// The trackers' lines in tile `key`, which offers some of their acts: why the act pressed in
 /// this tile recorded nothing, and their one kept result while its act is one this tile offers
 /// (`owns`, from the kind's kept work). Each line is the trackers' own
-/// (`trackers::view::reason`, `kept`), so Trackers and the tile show one result, and its press
+/// (`trackers::view::reason`, `kept`), so the page shows one result, and its press
 /// comes back to the trackers by its ticket.
 fn trackers_footer<'f>(
     root: &SplatRoot,
@@ -122,7 +122,7 @@ fn trackers_footer<'f>(
         lines.answer(crate::design::outcome::FaultMessage::new(&fault));
     }
     if owns && let Some(line) = view::kept(frame, trackers, view::Room::Short) {
-        lines.kept(line.map(|press| super::tile::TileAct::Choice(press.at())));
+        lines.kept(line.map(super::tile::TileAct::Tracker));
     }
 }
 
@@ -152,23 +152,19 @@ pub(super) fn press(
     _cx: &mut Context<SplatRoot>,
 ) {
     match kind {
-        Kind::Encounters => encounters::press(root, key, press),
+        Kind::Encounters => encounters::press(root, press),
         Kind::QuickActions(_) | Kind::Due => {
-            use crate::trackers::view::TrackerPress;
-            let (super::tile::TileAct::Choice(at), Some(ticket)) = (press.id, &press.ticket) else {
-                return;
-            };
-            if let Some(pressed) = TrackerPress::ALL.get(at).copied() {
-                // The ticket says the line is the one drawn; the press carries its owner.
+            if let (super::tile::TileAct::Tracker(action), Some(ticket)) = (press.id, &press.ticket)
+            {
                 let asker = root.app.trackers.asker(asked_in(key));
-                root.app.trackers.press_footer(pressed, ticket, asker);
+                root.app.trackers.press_footer(action, ticket, asker);
             }
         }
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
             test_rows::footer_press(root, press);
         }
-        // The entry tile's pin results are the DM screen file's own (`Footer::Tile`).
+        // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
         Kind::Party
         | Kind::Run
         | Kind::Section(_)

@@ -6,7 +6,7 @@
 //! place: an action that asks opens its amount field in the button's place, in this tile only
 //! (`AskedIn::Tile`), with the action's name before it; any other is pressed as Trackers presses
 //! it, and the write finds the action again by the reference. The result and its Undo are the
-//! trackers' one kept result, in this tile's footer while the newest act's reference is one of
+//! trackers' one kept result, in the shared footer while the newest act's reference is one of
 //! this tile's (`super::trackers_footer`).
 //!
 //! The digits 1 to 9 press action N while the tile has the keyboard, and each button shows its
@@ -51,7 +51,7 @@ pub(crate) struct Kept {
 }
 
 /// The tile's chosen actions as they resolve now, in its order, and whether the trackers' newest
-/// act is one of them (then its result is in this tile's footer).
+/// act is one of them (then its result is in the shared footer).
 pub(crate) struct Chosen {
     slots: Vec<Slot>,
     owns_newest: bool,
@@ -226,7 +226,11 @@ pub(super) fn view(
     if quick.is_empty() {
         return View::body(Body::Empty {
             words: NONE_CHOSEN.into(),
-            action: None,
+            action: Some(
+                super::super::settings::quick_button(root, &room.key, cx)
+                    .line_start()
+                    .into_any_element(),
+            ),
         });
     }
     if let Some(fault) = super::trackers_fault(&root.app.trackers) {

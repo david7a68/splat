@@ -514,10 +514,7 @@ fn lower_group(
                 app.sessions.notes_open && app.page != Page::Sessions,
             )
             .hint("This session’s notes, beside this page (Ctrl+J)")
-            .on_click(cx.listener(|root, _, _, cx| {
-                root.app.toggle_notes();
-                cx.notify();
-            })),
+            .on_click(cx.listener(|root, _, _, cx| root.notes_key(cx))),
         )
         .child(
             kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())

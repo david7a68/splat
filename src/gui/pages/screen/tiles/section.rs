@@ -1246,7 +1246,7 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
         }
         Stop::NoFile(path) => Body::Missing {
             words: format!("No note at “{path}”.").into(),
-            next: Some("Choose another note in Arrange.".into()),
+            next: Some("Use Change section to choose another note.".into()),
         },
         Stop::NotOpened(name) => Body::Missing {
             words: format!("“{name}” could not be opened.").into(),
@@ -1325,37 +1325,6 @@ fn take_editor_keyboard(
         None => {}
     }
     handle.focus(window, cx);
-    true
-}
-
-/// Ctrl+J on a grid with a section tile on this session's note: the first of them in reading
-/// order takes the keyboard, with the caret where it was (at the window's end the first time),
-/// or, when it shows no words, the tile itself. False when the grid has none: Notes is the side
-/// panel, as on every page.
-pub(in crate::gui::pages::screen) fn take_keyboard(
-    root: &mut SplatRoot,
-    tiles: &[(TileKey, &Tile)],
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    let Some((key, section)) = tiles.iter().find_map(|(key, tile)| {
-        let mut tabs = tile.tabs().as_slice().iter();
-        tabs.find_map(|tab| match tab.kind() {
-            crate::screen::Kind::Section(section) if section.target == Target::ThisSession => {
-                Some((key.tab_key(tab), section))
-            }
-            _ => None,
-        })
-    }) else {
-        return false;
-    };
-    if !super::super::tabs::choose(root, &key, window, cx) {
-        return true;
-    }
-    if !take_editor_keyboard(root, &key, section, None, window, cx) {
-        let focus = root.pages.screen.tab(&key, cx).focus.clone();
-        window.focus(&focus, cx);
-    }
     true
 }
 
@@ -1447,13 +1416,21 @@ struct OfTarget {
 
 /// What the form says of the note its target names, and the note's headings' words.
 #[derive(Clone)]
-struct NoteHeadings {
+pub(in crate::gui::pages::screen) struct NoteHeadings {
     /// The note found (`Finds “Gate Mechanics”.`), or why none is.
-    found: SharedString,
-    headings: Vec<String>,
+    pub(in crate::gui::pages::screen) found: SharedString,
+    pub(in crate::gui::pages::screen) headings: Option<Vec<String>>,
 }
 
 impl Settings {
+    pub(in crate::gui::pages::screen) fn this_session() -> Self {
+        Self {
+            on: On::ThisSession,
+            path: String::new(),
+            heading: String::new(),
+        }
+    }
+
     pub(in crate::gui::pages::screen) fn of(section: &Section) -> Self {
         let (on, path) = match &section.target {
             Target::ThisSession => (On::ThisSession, String::new()),
@@ -1466,17 +1443,35 @@ impl Settings {
         }
     }
 
-    /// The kind to write, or why `Save` waits.
-    pub(in crate::gui::pages::screen) fn settings(&self) -> Result<Section, &'static str> {
-        let heading = self.heading.trim();
+    fn target(&self) -> Option<Target> {
+        match self.on {
+            On::ThisSession => Some(Target::ThisSession),
+            On::Note if self.path.trim().is_empty() => None,
+            On::Note => Some(Target::Note(self.path.trim().to_owned())),
+        }
+    }
+
+    pub(in crate::gui::pages::screen) fn offered(
+        &self,
+        root: &mut SplatRoot,
+    ) -> Option<NoteHeadings> {
+        self.target().map(|target| offered(root, target))
+    }
+
+    pub(in crate::gui::pages::screen) fn selected_heading(&self, name: &str) -> bool {
+        crate::sessions::HeadingKey::of(name) == crate::sessions::HeadingKey::of(&self.heading)
+    }
+
+    /// The settings to write using the picked heading or the form's words.
+    pub(in crate::gui::pages::screen) fn for_heading(
+        &self,
+        picked: Option<&str>,
+    ) -> Result<Section, &'static str> {
+        let heading = picked.unwrap_or(&self.heading).trim();
         if heading.is_empty() {
             return Err("Choose or type a heading.");
         }
-        let target = match self.on {
-            On::ThisSession => Target::ThisSession,
-            On::Note if self.path.trim().is_empty() => return Err("Type the note’s path."),
-            On::Note => Target::Note(self.path.trim().to_owned()),
-        };
+        let target = self.target().ok_or("Type the note’s path.")?;
         Ok(Section {
             target,
             heading: heading.to_owned(),
@@ -1520,7 +1515,7 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
     };
     let found = NoteHeadings {
         found,
-        headings: source.headings(),
+        headings: (!matches!(source, Source::Stop(_))).then(|| source.headings()),
     };
     root.pages.screen.offered = Offered(Some(Stamped::new(of, found.clone())));
     found
@@ -1535,12 +1530,7 @@ pub(super) fn settings_form(
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
     let (on, path, heading) = (settings.on, settings.path.clone(), settings.heading.clone());
-    let target = match on {
-        On::ThisSession => Some(Target::ThisSession),
-        On::Note if path.trim().is_empty() => None,
-        On::Note => Some(Target::Note(path.trim().to_owned())),
-    };
-    let found = target.map(|target| offered(root, target));
+    let found = settings.offered(root);
     let mut form = div().flex().flex_col();
     form = form.child(kit::field(
         "Heading of",
@@ -1586,7 +1576,7 @@ pub(super) fn settings_form(
     }
     // One field for the heading: typed, or chosen from the note's headings in its menu, which
     // opens over the form (the buttons under it stay where they are).
-    let offered = found.map(|found| found.headings).unwrap_or_default();
+    let offered = found.and_then(|found| found.headings).unwrap_or_default();
     let mut choices = kit::MenuButton::new(
         "screen-section-headings-menu",
         kit::Button::quiet("screen-section-headings", "")
@@ -1603,8 +1593,7 @@ pub(super) fn settings_form(
     for name in offered {
         // The key the note's reading finds the section by (`HeadingKey`): the shown words chosen
         // here are the words saved, and they find this heading and no other.
-        let checked =
-            crate::sessions::HeadingKey::of(&name) == crate::sessions::HeadingKey::of(&heading);
+        let checked = settings.selected_heading(&name);
         choices = choices.item(kit::MenuItem::new(name.clone()).checked(checked).on_click(
             super::super::settings::on_draft(root, cx, move |draft, _| {
                 if let super::super::settings::DraftMut::Section(settings) = draft {

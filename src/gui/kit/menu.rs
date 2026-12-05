@@ -401,10 +401,15 @@ fn items(menu: &ElementId, items: Vec<MenuItem>) -> Div {
 #[derive(IntoElement)]
 pub struct MenuButton {
     id: ElementId,
-    trigger: super::Button,
+    trigger: MenuTrigger,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
     match_width: bool,
+}
+
+enum MenuTrigger {
+    Button(super::Button),
+    Icon(super::IconButton),
 }
 
 impl MenuButton {
@@ -412,7 +417,18 @@ impl MenuButton {
     pub fn new(id: impl Into<ElementId>, trigger: super::Button) -> Self {
         Self {
             id: id.into(),
-            trigger,
+            trigger: MenuTrigger::Button(trigger),
+            heading: None,
+            items: Vec::new(),
+            match_width: false,
+        }
+    }
+
+    /// A square icon trigger for a menu in a compact row.
+    pub fn icon(id: impl Into<ElementId>, trigger: super::IconButton) -> Self {
+        Self {
+            id: id.into(),
+            trigger: MenuTrigger::Icon(trigger),
             heading: None,
             items: Vec::new(),
             match_width: false,
@@ -441,9 +457,13 @@ impl RenderOnce for MenuButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
         let id = self.id.clone();
-        let trigger = self
-            .trigger
-            .on_click(move |event, window, cx| toggle(&id, event, window, cx));
+        let toggle = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            toggle(&id, event, window, cx)
+        };
+        let trigger = match self.trigger {
+            MenuTrigger::Button(button) => button.on_click(toggle).into_any_element(),
+            MenuTrigger::Icon(button) => button.on_click(toggle).into_any_element(),
+        };
         let heading = self.heading.map(|words| {
             div()
                 .px(S)

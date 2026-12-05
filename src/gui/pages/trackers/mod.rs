@@ -358,7 +358,7 @@ pub(crate) fn render_body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let footer = footer(root, cx);
+    let footer = footer(root, window, cx);
     let trackers = &root.app.trackers;
     let body = if !trackers.in_play() {
         div()
@@ -426,10 +426,13 @@ pub(crate) fn render_body(
 
 /// The footer's messages (`view::messages`): why the last act recorded nothing, then the last
 /// act with `Undo: <label>` and `Add to Timeline`, or `Added to the Timeline.` with `Undo add`.
-fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
+fn footer(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let frame = PaneFrame::new();
     let lines = crate::trackers::view::messages(&frame, &root.app.trackers).into_plain();
-    kit::messages::lines(
+    super::screen::embedded_results(
+        root,
+        window,
+        cx,
         "trackers-footer",
         lines,
         cx.listener(

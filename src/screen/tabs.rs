@@ -71,6 +71,13 @@ impl<'a> SelectedTab<'a> {
     }
 }
 
+/// One position in the tab list, measured from the tab's current place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabMove {
+    Earlier,
+    Later,
+}
+
 impl Tabs {
     pub(super) fn single(kind: Kind) -> Self {
         Self::from_fields([("view".to_owned(), kind, Map::new())])
@@ -129,6 +136,53 @@ impl Tabs {
             .or_else(|| tabs.last())
             .map(|tab| tab.id.clone());
         Some((closed, next))
+    }
+
+    pub fn can_move(&self, id: &TabId, direction: TabMove) -> bool {
+        self.move_positions(id, direction).is_some()
+    }
+
+    fn move_positions(&self, id: &TabId, direction: TabMove) -> Option<(usize, usize)> {
+        let at = self.0.iter().position(|tab| tab.id() == id)?;
+        let to = match direction {
+            TabMove::Earlier => at.checked_sub(1)?,
+            TabMove::Later => at + 1,
+        };
+        (to < self.0.len()).then_some((at, to))
+    }
+
+    pub(super) fn move_tab(&mut self, id: &TabId, direction: TabMove) -> Result<(), super::Why> {
+        let (at, to) = self
+            .move_positions(id, direction)
+            .ok_or(super::Why::NoChange)?;
+        Arc::make_mut(&mut self.0).swap(at, to);
+        Ok(())
+    }
+
+    pub(super) fn replace_entry(
+        &mut self,
+        id: &TabId,
+        mut pin: super::Pin,
+    ) -> Result<(), super::Why> {
+        if self.entry_ref_taken(&pin, Some(id)) {
+            return Err(super::Why::Grid(super::grid::Refused::SameEntry));
+        }
+        let Some(Kind::Entry(previous)) = self.kind_mut(id) else {
+            return Err(super::Why::NoChange);
+        };
+        pin.later = previous.later.clone();
+        if *previous == pin {
+            return Err(super::Why::NoChange);
+        }
+        *previous = pin;
+        Ok(())
+    }
+
+    pub(super) fn entry_ref_taken(&self, pin: &super::Pin, except: Option<&TabId>) -> bool {
+        self.0.iter().any(|tab| {
+            Some(tab.id()) != except
+                && matches!(tab.kind(), Kind::Entry(held) if held.entry == pin.entry)
+        })
     }
 
     pub(super) fn kind_mut(&mut self, id: &TabId) -> Option<&mut Kind> {

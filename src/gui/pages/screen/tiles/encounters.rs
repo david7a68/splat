@@ -14,8 +14,7 @@
 //! - **A refusal is said where the DM pressed.** [`run_act`] is the one way an act leaves the
 //!   tile: a plan that cannot start a fight now, a start that did not happen and an add the run
 //!   refused come back as the DM screen's answer for this tile's key (`DmScreen::refused`), in
-//!   this tile's footer only. The add's result with its Undo is the run's, shown in each
-//!   encounter tile.
+//!   the shared footer. The run issues the result and Undo when a group joins.
 //! - **Rows only through `tile::rows`.** The kind declares its rows once per change of the
 //!   plan's list (`RowList`, kept in [`Kept`]), each by its plan line's plain key and whether
 //!   its name is a link. The contract makes the rows' identities (two lines of one name are told
@@ -212,14 +211,14 @@ impl Act {
 /// Where an act's result is, as the DM sees it. There is no arm for a result on a page that is
 /// not shown: each act lands on the screen the DM looks at, or on the page the shell now shows.
 enum Outcome {
-    /// On this screen: the tile's footer line, or Lookup open over it.
+    /// On this screen: the shared footer, or Lookup open over it.
     Here,
     /// The shell now shows this page, which holds the target.
     Shows(crate::Page),
     /// A fight's start, asked of the plan with this tile as the asker: the shell then shows the
-    /// Run page, or this tile's footer says why the fight did not start (`App::plan_asker`).
+    /// Run page, or the shared footer says why the fight did not start (`App::plan_asker`).
     Asked,
-    /// Nothing happened, and this is why: in this tile's footer (`DmScreen::refused`), typed, or
+    /// Nothing happened, and this is why: in the shared footer (`DmScreen::refused`), typed, or
     /// in its source's words until that source has a typed cause.
     NotDone(TileAnswer),
 }
@@ -229,6 +228,9 @@ enum Outcome {
 fn run_act(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) {
     root.app.screen.end_refusal();
     match outcome(root, key, act, held) {
+        Outcome::Here if matches!(act, Act::Join(_)) => {
+            root.pages.screen.plan_join_from = Some(key.clone());
+        }
         Outcome::Here | Outcome::Asked => {}
         Outcome::Shows(page) => root.app.page = page,
         Outcome::NotDone(words) => root.app.screen.refused(key, words),
@@ -523,7 +525,7 @@ fn one_line(words: gpui::Div) -> AnyElement {
         .into_any_element()
 }
 
-/// The tile's footer: the run's result of the step that joined a planned group from an
+/// The run's result of the step that joined a planned group from an
 /// encounter tile, with its Undo, while that step is the run's newest. (A refusal is the DM
 /// screen's answer for the pressed tile, which the contract's footer says.)
 pub(super) fn footer<'f>(root: &SplatRoot, frame: &'f PaneFrame, lines: &mut TileMessages<'f>) {
@@ -542,7 +544,7 @@ pub(super) fn footer<'f>(root: &SplatRoot, frame: &'f PaneFrame, lines: &mut Til
 
 /// A press of the footer's `Undo`: back to the run, by its ticket. A refusal (the run file
 /// changed since) is said in this tile.
-pub(super) fn press(root: &mut SplatRoot, key: &TabKey, press: Press<TileAct>) {
+pub(super) fn press(root: &mut SplatRoot, press: Press<TileAct>) {
     if press.id == TileAct::Undo
         && let Some(ticket) = press.ticket
         && let Some(run) = root.app.encounters.run_mut()
@@ -550,7 +552,7 @@ pub(super) fn press(root: &mut SplatRoot, key: &TabKey, press: Press<TileAct>) {
         let refused = run.undo_plan_join(ticket).err();
         root.app.screen.end_refusal();
         if let Some(refusal) = refused {
-            root.app.screen.refused(key, refusal);
+            root.app.screen.refused_result(refusal);
         }
     }
 }

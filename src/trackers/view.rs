@@ -22,6 +22,7 @@ pub(crate) struct ViewState {
     /// The quick action of the newest act, by the ids of the entries that act made: it reads as
     /// nothing once the newest act is another (`Trackers::newest_on`).
     last_press: Option<(Vec<String>, super::ActionRef)>,
+    last_result_view: Option<(Vec<String>, AskedIn)>,
     /// Proposed changes the DM unticked, by notice and the change's own key. Ticked is the
     /// default.
     unticked: HashSet<Tick>,
@@ -364,6 +365,12 @@ impl TrackerPress {
 
 /// Apply `act`, pressed by `asker`: why it records nothing is its view's answer.
 fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
+    let records = matches!(
+        &act,
+        Act::Press { .. } | Act::Roll(..) | Act::Done(..) | Act::Dismiss(_) | Act::DismissAll(_)
+    );
+    let view = asker.from.clone();
+    let before = trackers.newest.first().map(|entry| entry.id.clone());
     let from = &asker;
     match act {
         Act::Press { action, amount } => {
@@ -407,6 +414,18 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
             trackers.baseline = None;
             trackers.read_disk();
         }
+    }
+    if records
+        && trackers.reason.is_none()
+        && let Some(first) = trackers.newest.first()
+        && Some(&first.id) != before.as_ref()
+    {
+        let made = trackers
+            .newest
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect();
+        trackers.view.last_result_view = Some((made, view));
     }
 }
 
@@ -601,6 +620,17 @@ impl Trackers {
                 actions
             }
         }
+    }
+
+    /// The view that made the current result, when this window saw the act.
+    pub fn result_origin(&self) -> Option<&AskedIn> {
+        let (made, view) = self.view.last_result_view.as_ref()?;
+        (made.len() == self.newest.len()
+            && made
+                .iter()
+                .zip(&self.newest)
+                .all(|(id, entry)| *id == entry.id))
+        .then_some(view)
     }
 
     /// What the newest act was made on, while there is one.

@@ -268,7 +268,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws the partly-chosen dash. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().on_click(f))` | A row's `⋯`, `New ▾`. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().on_click(f))` | A row's `⋯`, `New ▾`. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
@@ -277,9 +277,9 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Menu layer | `menu::layer_for(&id, content)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
-| Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(element).destructive(element).after(element).hang(px).one_line()` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one; `after` is a line under the actions at the words (a blocked Undo’s reason). `hang`: the first action is a `line_start` Undo, so a band that wraps under the words starts its words at the text edge, and beside the words it still stands `L` after them. `one_line`: the words cut on one line with the actions after them, whole (a short DM screen tile's footer, `kit::messages::one_line`; `one_line_least` is the least width) |
-| Footer messages (`messages`) | `kit::messages::lines(id, lines, cx.listener(\|root, pressed: &kit::messages::Pressed<A>, window, cx\| { if let Some(press) = pressed.take() { … } }))`, `kit::messages::message(id, line, on_press, small)`, `kit::messages::tone(design::Tone)`; in a narrow place (a DM screen tile) `lines_in(id, lines, width, widths, window, on_press)` and `one_line(id, lines, width, widths, window, on_press)`, whose Undo's label is `undo_label(window, widths, width, one_line, words)`; `widths` is the place's `UndoWidths`, kept in its window state, so a frame that shows the same Undos measures none | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
+| Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
+| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(element).destructive(element).after(element).hang(px)` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one; `after` is a line under the actions at the words (a blocked Undo’s reason). `hang`: the first action is a `line_start` Undo, so a band that wraps under the words starts its words at the text edge, and beside the words it still stands `L` after them. |
+| Footer messages (`messages`) | `kit::messages::lines(id, lines, cx.listener(\|root, pressed: &kit::messages::Pressed<A>, window, cx\| { if let Some(press) = pressed.take() { … } }))`, `kit::messages::message(id, line, on_press, small)`, `kit::messages::tone(design::Tone)`; use `lines_in(id, lines, width, widths, window, on_press)` to fit Undo labels to the footer; `widths` is the place's `UndoWidths`, kept in its window state, so a frame that shows the same Undos measures none | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size) -> Div` | A round picture, or the name's initial on a quiet disc |
@@ -288,7 +288,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, cx.processor(\|root, range, window, cx\| Vec<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (World's headings and notes; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state |
 | Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, cx.processor(\|root, range, window, cx\| Vec<Row::listed()>), cx)`, `keys.active(root)`, `keys.act(root, row, window, cx)`; the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | A long list with a search, walked by the keyboard (an Add menu's names, Packages' needed entries). One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. The active row comes into view. Tab leaves the list. Its rows are `Row::listed()`, which take no focus of their own |
-| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().footer_room(px).scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `footer_room(px)`: the footer takes at most that room, and a taller footer is cut at its end, so the body keeps the rest (a DM screen tile). `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
 | Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the note beside the plan (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
@@ -3819,8 +3819,8 @@ separate tiles.
 - The grid scrolls down when its last row is below the page's room. It never scrolls sideways.
 - **Stacked.** In a room narrower than 720 px (a narrow window, or a side panel beside the page) the grid
   shows as one column: every tile at the full width and at its own height, in reading order (by row, then by
-  column). Arrange mode is blocked there: the band says `Make the window wider to arrange tiles.` in muted
-  `Small` before the blocked `Arrange`, so the reason shows without a hover.
+  column). Arrange is blocked there. The band names Lookup or Notes when closing that panel makes room. It asks for
+  a wider window when the grid still needs more room.
 - A grid with no tiles says `This grid has no tiles.` with its next step under it: `Arrange`, or, while the
   grid is stacked, `Make the window wider to arrange tiles.` in muted `Small`.
 - The row height is kept for each computer (UI state), because it follows the monitor. One function gives the
@@ -3829,9 +3829,9 @@ separate tiles.
 - **Several grids.** The DM screen holds one or more named grids and shows one. The band at the page's
   bottom edge (one `Read` row under a hairline, drawn outside the grid's scroll so it never scrolls) has,
   from the left: the
-  shown grid's name in muted `Small`; at the centre one dot for each grid, each a 24 px target, the shown
-  grid's dot in the text colour and the others in `faint`; at the right the quiet action `Arrange`. With one
-  grid there is no dot. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
+  shown grid's name at the left. With several grids the name opens a menu of grid names, with a check on
+  the grid shown. Where space allows, the band also shows a 24 px dot for each grid with previews.
+  At the right is `Arrange`. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
   **preview** in a raised layer above it: the grid's name in `Strong` and its outline, one hairline box for
   each tile at its place, 192 px wide. A preview row is at least one `Small` line and its padding high, so
   every box holds its tile's title in `Small` (cut with `…` in a narrow box). The preview draws no tile
@@ -3865,7 +3865,7 @@ a change it did not see.
   only. The kind's own view is not built, so nothing in it can take a press, a key or the keyboard. Each
   tile then has a hairline frame with `RADIUS_CONTROL`, drawn `XS` outside the tile's text edge, so the
   title keeps its place in both modes, and its title line gains `Settings` (a gear) and
-  `Remove` (`×`) at its end. The grid shows its free cells as one faint dot at each crossing of a column
+  `Remove tile` (`×`) at its end. The grid shows its free cells as one faint dot at each crossing of a column
   gap and a row gap (at the gap's centre), none under a tile, for the rows in use and two more or for the
   rows that fill the room, whichever is more; only the rows in view are painted.
   A small form opened in Arrange (a tile's settings, `Rename`) is Arrange's: when Arrange ends (`Done`, a
@@ -3892,8 +3892,8 @@ a change it did not see.
   - **Keys.** With a tile focused, the arrows move it by one cell, Shift with an arrow changes its span, and
     Delete removes it. A move or a span that is not free does nothing.
   - **Add.** `Add tile` in the band is a menu of the tile kinds, at least as wide as its button. The new tile takes the first free place of
-    its default span in reading order, shows whole (the grid scrolls to it), and its settings open when its
-    kind has any.
+    its default span in reading order and comes into view. For a Section tile the heading picker opens
+    first. Choosing a heading adds the tile. Cancel and Escape leave the grid as it was.
   - **Grids.** In Arrange mode the band shows the grids' names as tabs in place of the dots, then `Add grid`,
     and a `⋯` for the shown grid (a 24 px icon button named `More for grid “<name>”`) with `Rename` (a
     small dialog) and `Remove grid`. A new grid is named
@@ -3903,8 +3903,8 @@ a change it did not see.
     whole, to the nearest step, on Enter or when the field loses the keyboard) and `Done`.
     The last grid cannot be removed (`A DM screen has at least one grid.`).
 - **Undo.** Each arrange act (a move, a resize, an add, a remove, a change of settings, a grid added, renamed
-  or removed) leaves one result line with `Undo` in the footer of the place the DM acted in (the page's, or a
-  tile's for its own change), such as `Removed “NPCs”.` Its owner is the campaign's DM screen file. It lasts
+  or removed) leaves a result line with `Undo` in the shared footer above the grid band. Its owner is
+  the campaign's DM screen file. It lasts
   until Splat's next write of `DM screen.json`, whatever makes that write (an arrange act, a change of pins,
   another tile's Undo); a change of the file from outside; a switch to another campaign (the DM screen it
   belongs to goes, and with it every Undo); or the end of the session, which for every kept result in Splat
@@ -3914,12 +3914,9 @@ a change it did not see.
   the Undo is used up, and its line says `Nothing was put back. DM screen.json changed since.` with nothing to
   press. When the system refuses the write, the Undo stays to press again, and the footer says `Splat could
   not put DM screen.json back:` with the system's reason.
-- **Answers.** An act that did not land (the file changed outside Splat, a write the system refused) answers in
-  the footer where its result would have shown, until a write lands. The page's result area is the page's own,
-  drawn in every view (the grid, the file's fault, the empty state). Where a line shows is worked out when it
-  is drawn: a tile's line shows in that tile's footer while the tile draws one (in Play, on the grid shown),
-  and in the page's result area while it does not. A dialog's refusal (a blank name, a target that changed
-  or went) shows in the dialog, which stays open.
+- **Answers.** The shared footer shows results and refused writes from the DM screen file, tile actions,
+  and Lookup views drawn on this page. Each kept result keeps its owner's Undo ticket, and the footer
+  shows a ticket once. The grid scrolls above it. A dialog shows its own refusal and stays open.
 - Arranging needs the mouse only for a drag; every act also has the keys above or a control that Tab reaches.
 
 ### The file
@@ -3966,24 +3963,8 @@ a change it did not see.
   (`Markdown::unruled_headings`, `NoteEditor::unruled_headings`; the heading keeps its room): the title rule is
   the only rule across a tile, and a heading's own would read as the head of a second tile. A thematic break
   keeps its rule. The section tile and a note in the entries tile do this.
-- **Body and footer.** A tile is a `Pane`: its body scrolls inside it beside a lane kept for its scroll bar,
-  and its results, reasons and notices are in its own footer, by the rules of [Panes and
-  footers](#panes-and-footers). A tile's Undo is the tile's, and no tile shows another tile's message.
-  The footer never takes the body's last row: it takes at most the room under the title line less one
-  of the body's rows (a `Read` row, or one row of the tile's list at its height, with its second act's
-  line in a narrow tile; `Pane::footer_room`), and a taller footer is cut at its end. A tile with no room
-  for one whole footer line beside that row shows no footer: its lines show in the page's footer, with
-  their Undo, which works there. One function splits a tile's lines once by its room
-  (`tile::FooterShape::split`: all its lines, its first line only, or none in the tile), and the rest go
-  to the page's footer with the same press handler, whoever owns the line (the file's Undo or a kind's),
-  so no line is in both or in neither. In a short tile (less than three `Read` rows of footer room) the
-  footer is its first line only, on one line: the words cut with `…`, whole in their hover and accessible
-  name, then its Undo, always whole, and its choices (`kit::messages::one_line`): the words give way
-  first. In both shapes one rule gives the Undo's label from the tile's width
-  (`kit::messages::undo_label`): its whole words when they fit, else `Undo` with its whole words in its
-  hover and accessible name. A tile too narrow
-  for that Undo beside the words' least width (`kit::messages::UndoWidths::least`) shows no footer, and
-  its lines go to the page's footer. Every kind gets it from the contract.
+- **Body.** A tile is a `Pane`: its body scrolls inside the tile beside the scroll bar's lane.
+  Its kept results and write refusals show in the shared page footer.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
   (a footer has its hairline always). The contract draws it for a body and for rows; a kind whose content
   scrolls inside itself (Lookup, its found note and Trackers in it, the entry tile's Reader) draws it with
@@ -3991,13 +3972,13 @@ a change it did not see.
 - **A wrong reference stops only its tile.** A note that is gone, a heading that is gone, an entry that no
   package gives, a quick action that is no longer in play: that tile says what is missing by name, at the
   empty state's place, with where the DM can mend it on a second muted line when there is such a place
-  (`Choose another note in Arrange.`), and every other tile works. Its words start at the text edge, as
+  (`Use Change section to choose another note.`), and every other tile works. Its words start at the text edge, as
   every other state's do; its warning icon is a status at the title line's end, before the tile's own
   actions (where the Party tile's source status stands), named by those words (its accessible name and
   its hover). An icon hung in the margin would lie on the rail's splitter or the next tile's scroll lane.
   The contract draws the warning mark, apart from the body: from `Body::Missing`'s words, or from the
   view's `warning` when the body still shows (a heading that is gone keeps `Add the heading`; a quick
-  action not in play keeps its slot, `(not in play)`; an entry tab no package gives keeps `Close tab`, its
+  action not in play keeps its slot, `(not in play)`; an entry tab no package gives offers `Replace entry`, its
   words through `tile::missing_words`). A footer's `kit::Message` keeps its bar and icon before its
   words.
 - **Keys.** F6 and Shift+F6 move the keyboard to the next and the previous tile in reading order, and wrap.
@@ -4077,6 +4058,12 @@ Each kind has a least span, below which a resize stops, and a default span for a
   chosen from the note's headings in its menu, which opens over the form, so the buttons stay where they
   are. The headings offered are those of the note the tile would show. `Save` waits for a heading, and
   for a path when `A note` is chosen.
+- In Play, **Change section** opens the headings of the active tab's note, with its heading marked.
+  Choosing a heading updates that tab with Undo. **Add tab → Section** opens the same list for this
+  session's note. The tile gets a tab when the DM chooses a heading. **Section settings…** opens
+  the full form for choosing the note or typing a heading. The action sits beside the title or moves
+  to the controls row when space is tight. The list starts at the current heading or the first heading.
+  Up and Down move the choice, Enter selects it, and Escape closes the picker.
 - One function finds the tile's note by its file: the note's one open draft when there is one (the note
   open on Sessions, also when a tile names its file by path; World's draft of a world note of the DM's),
   else the index's words, else why there is none. The tile and its settings read it. A path finds the
@@ -4132,15 +4119,14 @@ Each kind has a least span, below which a resize stops, and a default span for a
   heading by the Reader, with no caret. Splat writes only the DM's own world notes.
 - A wrong path, unsaved words on Sessions that keep the played note from opening, and a change on disk under
   unsaved words stop only the tile, each with its words. A wrong path says `No note at “World/Gone.md”.`
-  with `Choose another note in Arrange.` under it. A change on disk says `“Session 3” changed on disk.` in
+  with `Use Change section to choose another note.` under it. A change on disk says `“Session 3” changed on disk.` in
   one line, and its link names where the choice is: `Choose in Notes` while the Notes panel is beside the
   page, else `Choose on Sessions`; `Choose in Lookup` for a world note. A session's note that Sessions
   could not open (its properties cannot be read, its file holds another session) says `“Session 3” could
   not be opened.` with `Check its file, then open it on Sessions.` under it, also in a tile that names its
   file by path: Sessions owns that file, so no tile makes or reads another copy of its words.
-- While the shown grid has a section tile on this session's note, Ctrl+J gives the keyboard to the first of
-  them in reading order, with the caret where it was (at the window's end the first time), and the Notes
-  panel does not open on that grid. On a grid without one, Notes is the side panel, as on every page.
+- Ctrl+J and the Notes button toggle the Notes panel. Enter on a focused Section tile edits its selected
+  heading with that tab's caret.
 - A roll table in the section keeps the Reader's roll control and its result line in this tile. Each tile is
   its own reader, so two tiles on one table keep two results. A roll writes nothing to the note.
 
@@ -4170,12 +4156,13 @@ Each kind has a least span, below which a resize stops, and a default span for a
   The controls sit beside the names or move below them when space is tight. Names use `Small`
   and keep one line. The active tab has the accent underline.
   Arrows scroll to the next whole tab. Selecting a tab brings it fully into view.
-- Ctrl+Tab and Ctrl+Shift+Tab cycle while the tile holds the keyboard. Ctrl+W and the active
-  tab's close action close it with Undo. The next tab is selected, or the previous one at
-  the end. The last close leaves an empty tile with **Add tab**. Undo restores and selects
-  the closed tab. When Undo of Add or Pin removes the tab shown, it restores the previous view.
+- Ctrl+Tab and Ctrl+Shift+Tab cycle while the tile holds the keyboard. The active tab's menu has
+  `Move left`, `Move right` and `Remove tab`, each with Undo. A move keeps the selected tab and its ID.
+  Removing a tab selects its neighbor. The last removal leaves an empty tile with `Add tab`. Undo
+  restores and selects the removed tab. When Undo of Add or Pin removes the tab shown, it restores the
+  previous view.
 - Ctrl+K selects a Lookup tab on this grid and focuses its search. When another tab is active,
-  Lookup can also open as the side panel. Ctrl+J can select a tab on this session's note.
+  Lookup can also open as the side panel.
 - A tab keeps its own scroll position and editor caret. Menus and entry search close when
   the tile or its active tab leaves. A section editor keeps its composition until it lands.
 
@@ -4186,20 +4173,20 @@ Each kind has a least span, below which a resize stops, and a default span for a
   a handful at hand), so the tile walks them.
 - A pin shows its entry only while one file gives it. When more than one file has the pin's key or id (a
   sync conflict's copy, a second package with the key), the body says `More than one file has “Wolf”:
-  a.md and b.md. Splat shows none of them. Keep one in Library.` with a quiet `Close tab`; when none
-  does, `No package gives “Wolf”.` with the same action. Two pins that name one entry are one tab,
-  however each is written.
+  a.md and b.md. Splat shows none of them. Keep one in Library.` with `Replace entry`. A missing entry offers the same action. The replacement uses the entry
+  search, keeps the tab ID and place, and offers Undo. A tab already pinned cannot be used as a
+  replacement.
 - **Pin an entry** in a tile of pins, or Alt+N, opens a search field in the strip's place, with the results under it as
   a list over the body. It reads Lookup's index and has its own words. Enter, or a press on a result, pins
   it as the last tab and shows it, written at once with the result line `Pinned “Goblin”.` and `Undo` in
-  the tile's footer. Escape closes the field. When the field closes, the tile has the keyboard again. An
+  the shared footer. Escape closes the field. When the field closes, the tile has the keyboard again. An
   entry already pinned is shown, not pinned twice, and nothing is written. A result that more than one file
   gives ends with muted `In more than one file` and pins nothing. The search is part of the Play view: Arrange
   closes it.
 - The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
   World reads it, every section with its roll tables. A plain press on a link opens it in Lookup, at
   the link's heading when it names one. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
-- With no tabs the tile says `No tabs` and offers `Pin an entry` if the tile can fit an entry.
+- With no tabs the tile says `No tabs` and offers `Add tab`.
 
 ### Party tile
 
@@ -4231,16 +4218,16 @@ Each kind has a least span, below which a resize stops, and a default span for a
   the fight played last that may still go on has a row of its own with `Continue fight`. Each is the plan's
   own action and opens the Run page. While the plan cannot start a fight, these words are in the disabled
   colour with no play icon, and hover gives the plan's reason; Enter or a press on such a row puts the
-  reason in this tile's footer, and the next action clears it. `Open the fight` stays. A group's row has
+  reason in the shared footer, and the next action clears it. `Open the fight` stays. A group's row has
   `Add to fight` while a run is open: it adds the group to the run, stays here, and leaves `Added “Wolf
-  pack” to the fight.` with `Undo` in the tile's footer. The add is written to the run's file before the
+  pack” to the fight.` with `Undo` in the shared footer. The add is written to the run's file before the
   roster shows it: when the file changed on disk, nothing is added, and the footer says why. That Undo first checks the run's file: when it
   holds the add's own save, the bytes from before the add go back, and only then does the group go out;
   when it holds anything else, Undo changes nothing and says why in the footer. A later save of the run
   (a later step, a revised Prep, `Save as a new run`) ends the add's line and its Undo.
-- A refusal goes to the footer of the tile the DM pressed, and to no other tile and never to the page's
-  footer. It ends at the next action in any encounter tile, a change of grid, the move into Arrange and
-  a campaign switch.
+- An encounter action's refusal shows in the shared footer while its tab is active. The next encounter
+  action, a change of grid, Arrange, or a campaign switch ends it. A refusal from pressing Undo in the
+  shared footer shows there even if its tab has left.
 - Every action of the tile, its name links too, shows its target or says why not where the DM looks: an
   encounter's name opens it in Lookup, on the row of the fight that may still go on too while the campaign
   has its encounter; a group's name shows the Sessions page with that group's editor
@@ -4279,14 +4266,15 @@ Each kind has a least span, below which a resize stops, and a default span for a
   the other; one removed or changed shows as missing. A press makes the action's changes through the trackers' own path (an action
   that asks opens its amount field in the button's place, with the action's name as its placeholder and the
   buttons' height; only the view that opened it draws it and gives it the keyboard), and its result line
-  with `Undo` is in the tile's footer. The digits 1 to 9 press action N while the tile has the keyboard, and
+  with `Undo` is in the shared footer. The digits 1 to 9 press action N while the tile has the keyboard, and
   then each button shows its digit, muted, before its words (faint at other times, so no button
   moves); a digit typed in a field is the field’s, and
   while an amount field is open in any view no digit presses anything. A chosen action no longer in play
   keeps its place as its name with `(not in play)`, in muted `Body` and not a button, and its digit does
   nothing; the later actions keep their digits. One whose label now names two actions says
   `(more than one action has this name)` and presses neither. With none chosen: `No quick actions chosen`
-  and, in Arrange mode, its settings; the stand-in says how many are chosen (`3 actions chosen`).
+  and `Choose actions`. The tab menu offers `Change actions` in Play. The Arrange stand-in says how
+  many are chosen (`3 actions chosen`).
   A tile holds nine actions at most, one for each digit key (`screen::Nine`: only the first nine of the
   file's list and a tick with room fill it), so its buttons are a list that stays small by this rule. With
   nine ticked, the settings block every other box (`A tile holds nine quick actions.`). A file that names
@@ -4297,18 +4285,13 @@ Each kind has a least span, below which a resize stops, and a default span for a
   reference: its words on up to three lines over its proposed changes in muted `Small`, and `Done`, a quiet
   button inside the row's ring. Enter and a press are `Done` (with the changes as ticked on Trackers);
   `Dismiss` is the row's second act, outside the ring, which Tab reaches, and Delete while the row has the
-  keyboard. With nothing due: `Nothing is due`.
-- **Their result.** The trackers own one result, their newest act's (`trackers::view::kept`); a tile shows it
-  only while that act is one it offers (a Due tile: a notice's act; a quick-action tile: one of its chosen
-  actions, by the action pressed, or by the one its entries name after a restart), with `Undo` and without
-  `Add to Timeline`, which stays on Trackers so the body keeps its room. Trackers shows it always. A press on
-  it carries the ticket of the line it was pressed on, in every view (`Trackers::press_footer`): a line
-  that is no longer the newest act's does nothing. Why the trackers' last act recorded nothing shows only
-  in the view the DM pressed it in (`trackers::view::AskedIn`, named at the press: the tile, by its grid
-  and tile, or Trackers), so one tile's reason is never in another tile, in Trackers, or twice in the
-  page's footer. It ends at the next act in any view, when `Trackers.md` changes on disk, and, for a tile's,
-  when its tile leaves the screen (another grid, Arrange, another page, or a read of `DM screen.json` that no longer holds the tile: `screen::tiles_hidden`, the one event of a tile that leaves), so it does not come back with a tile of the same id. The tile works out its actions and the result's owner once for each change of the
-  trackers or of `DM screen.json`.
+  keyboard. `Read notice` opens the full text and proposed changes. The DM can close it and act on
+  the notice in its row. With nothing due: `Nothing is due`.
+- **Their result.** The trackers own their newest result (`trackers::view::kept`). The shared footer
+  shows it when a shown tab offers its action or it came from a DM screen tile. A press carries that
+  result's ticket (`Trackers::press_footer`). A reason for an action that recorded nothing belongs to
+  the originating view. A tile's reason ends when its tab leaves, the ledger changes on disk, or the
+  trackers receive another action.
 
 ### Order of work
 

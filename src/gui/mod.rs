@@ -498,16 +498,15 @@ impl SplatRoot {
         self.app.lookup.set_host(host);
     }
 
-    fn toggle_notes(&mut self, _: &ToggleNotes, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal_open(cx) {
-            return;
-        }
-        // On a DM screen grid with a section tile on this session's note, that tile is the
-        // notes: it takes the keyboard, and the Notes panel does not open.
-        if !pages::screen::notes_key(self, window, cx) {
+    fn toggle_notes(&mut self, _: &ToggleNotes, _: &mut Window, cx: &mut Context<Self>) {
+        self.notes_key(cx);
+    }
+
+    fn notes_key(&mut self, cx: &mut Context<Self>) {
+        if !self.modal_open(cx) {
             self.app.toggle_notes();
+            cx.notify();
         }
-        cx.notify();
     }
 
     fn toggle_trackers(&mut self, _: &ToggleTrackers, window: &mut Window, cx: &mut Context<Self>) {
@@ -880,6 +879,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
         self.app.begin_draw();
+        pages::screen::begin_results(self);
         let c = colors();
         let rail = rail::render(self, self.connection(), window, cx);
         let panels_inert = self.app.copy_dialog.is_some() || self.app.confirm_close;

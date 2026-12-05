@@ -128,34 +128,77 @@ pub(super) fn add(
     }
 }
 
-pub(super) fn close(root: &mut SplatRoot, key: &TabKey, window: &mut Window, cx: &mut gpui::App) {
-    if super::current_tab(root, key.tile_key()).as_ref() == Some(key)
-        && can_leave(root, key.tile_key(), window, cx)
-        && let Some(held) = root.app.screen.hold(key.clone())
-    {
-        let result = root.app.screen.commit(held, OnTab::Close);
-        if super::tab_changed(root, result, window, cx) {
-            let focus = root.pages.screen.tile(key.tile_key(), cx).focus.clone();
-            window.focus(&focus, cx);
-        }
-    }
-}
-
-pub(super) fn close_button(
+pub(super) fn tab_actions(
     root: &SplatRoot,
     key: &TabKey,
     name: &str,
+    tabs: &Tabs,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let selected = key.clone();
-    let label = format!("Close {name}");
-    kit::IconButton::new(id(key.tile_key(), "close"), icons::CLOSE, label.clone())
-        .hint(format!("{label} (Ctrl+W)"))
-        .on_click(tile::on(root, key, cx, move |root, _, window, cx| {
-            close(root, &selected, window, cx);
-            cx.notify();
-        }))
-        .into_any_element()
+    use crate::screen::TabMove;
+
+    let label = format!("Tab actions for {name}");
+    let mut menu = kit::MenuButton::icon(
+        id(key.tile_key(), "tab-actions"),
+        kit::IconButton::new(
+            id(key.tile_key(), "tab-actions-button"),
+            icons::EXPAND,
+            label,
+        ),
+    );
+    for (direction, words) in [
+        (TabMove::Earlier, "Move left"),
+        (TabMove::Later, "Move right"),
+    ] {
+        let target = key.clone();
+        menu = menu.item(
+            kit::MenuItem::new(words)
+                .blocked(
+                    (!tabs.can_move(key.tab(), direction)).then_some("The tab is at this end."),
+                )
+                .on_click(tile::on(root, key, cx, move |root, _, window, cx| {
+                    act(root, &target, OnTab::Move(direction), window, cx);
+                })),
+        );
+    }
+    if root
+        .app
+        .screen
+        .tab(key)
+        .is_some_and(|tab| matches!(tab.kind(), Kind::QuickActions(_)))
+    {
+        menu = menu.item(
+            kit::MenuItem::new("Change actions")
+                .on_click(super::settings::quick_settings(root, key, cx)),
+        );
+    }
+    let target = key.clone();
+    menu.item(
+        kit::MenuItem::new("Remove tab")
+            .destructive()
+            .on_click(tile::on(root, key, cx, move |root, _, window, cx| {
+                act(root, &target, OnTab::Remove, window, cx);
+            })),
+    )
+    .into_any_element()
+}
+
+fn act(
+    root: &mut SplatRoot,
+    key: &TabKey,
+    act: OnTab,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if can_leave(root, key.tile_key(), window, cx)
+        && let Some(held) = root.app.screen.hold(key.clone())
+    {
+        let result = root.app.screen.commit(held, act);
+        super::tab_changed(root, result, window, cx);
+        let focus = root.pages.screen.tile(key.tile_key(), cx).focus.clone();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
 }
 
 pub(super) fn add_menu(
@@ -164,13 +207,16 @@ pub(super) fn add_menu(
     has_lookup: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut menu = kit::MenuButton::new(
-        id(key, "add-menu"),
+    let button = if data.tabs().as_slice().is_empty() {
+        kit::Button::secondary(id(key, "add"), "Add tab")
+    } else {
         kit::Button::quiet(id(key, "add"), "")
-            .icon(icons::ADD)
             .name("Add tab")
             .hint("Add tab")
-            .density(Density::Read),
+    };
+    let mut menu = kit::MenuButton::new(
+        id(key, "add-menu"),
+        button.icon(icons::ADD).density(Density::Read),
     );
     for make in super::arrange::ADDABLE {
         let kind = make();
@@ -185,7 +231,17 @@ pub(super) fn add_menu(
                 .blocked(blocked)
                 .on_click(cx.listener(move |root, _, window, cx| {
                     if tile::plays_on(root, window, cx, key.grid()) {
-                        add(root, &key, make(), window, cx);
+                        let kind = make();
+                        if matches!(kind, Kind::Section(_)) {
+                            super::settings::choose_section(
+                                root,
+                                super::settings::SectionFor::Add(&key),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            add(root, &key, kind, window, cx);
+                        }
                     }
                     cx.notify();
                 })),
@@ -227,11 +283,6 @@ pub(super) fn key(
             if let Some(selected) = selected {
                 let next = selected.step(if words == "ctrl-tab" { 1 } else { -1 });
                 choose(root, &key.tab_key(next), window, cx);
-            }
-        }
-        "ctrl-w" => {
-            if let Some(selected) = selected {
-                close(root, &key.tab_key(selected.tab()), window, cx);
             }
         }
         _ => return false,
@@ -335,7 +386,7 @@ pub(super) fn strip(
         if chosen {
             tab = tab
                 .when(!arrange, |tab| {
-                    tab.child(close_button(root, &key.tab_key(item), &name, cx))
+                    tab.child(tab_actions(root, &key.tab_key(item), &name, list, cx))
                 })
                 .child(
                     div()

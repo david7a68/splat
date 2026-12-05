@@ -126,7 +126,7 @@ impl Kept {
     /// Show `grid` in `campaign`'s DM screen: the one way the grid shown changes. It takes the
     /// page's mode, so the grid shown and the mode never disagree, not even before the next
     /// frame (a drag on another grid drops at once).
-    pub fn show<F: super::ArrangeForm>(
+    pub fn show<F: super::ScreenForm>(
         &mut self,
         campaign: Uuid,
         grid: &GridId,

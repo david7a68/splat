@@ -13,9 +13,6 @@ use gpui::{
     Window, div, prelude::*,
 };
 
-/// The least width the words of a `one_line` message keep before its actions (`Message::one_line`).
-pub const ONE_LINE_WORDS: gpui::Pixels = gpui::px(48.0);
-
 /// A message's tone (`design::Tone`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
@@ -58,7 +55,6 @@ pub struct Message {
     whole: Option<(gpui::ElementId, SharedString)>,
     /// How far the first action hangs left of its place (`Button::hang`).
     hang: gpui::Pixels,
-    one_line: bool,
 }
 
 impl Message {
@@ -75,7 +71,6 @@ impl Message {
             actions_under: false,
             whole: None,
             hang: gpui::px(0.0),
-            one_line: false,
         }
     }
 
@@ -85,26 +80,6 @@ impl Message {
     pub fn hang(mut self, hang: gpui::Pixels) -> Self {
         self.hang = hang;
         self
-    }
-
-    /// One line, for a place that has room for no more (a short DM screen tile's footer): the
-    /// words cut with `…`, whole in their hover and accessible name (`whole`, which the caller
-    /// sets), and the actions after them on that line. Details and lines after are left out.
-    pub fn one_line(mut self) -> Self {
-        self.one_line = true;
-        self
-    }
-
-    /// The least width of a message in its `one_line` form whose actions are `actions` wide: its
-    /// mark, its icon, the least words (`ONE_LINE_WORDS`), the gap and the actions. A place
-    /// narrower than this draws no such message (a DM screen tile gives its lines to the page).
-    pub fn one_line_least(window: &Window, actions: gpui::Pixels) -> gpui::Pixels {
-        Self::one_line_least_after(Self::lead(window), actions)
-    }
-
-    /// `one_line_least`, with the lead (`Message::lead`) measured before.
-    pub fn one_line_least_after(lead: gpui::Pixels, actions: gpui::Pixels) -> gpui::Pixels {
-        lead + ONE_LINE_WORDS + L + actions
     }
 
     /// The width before a message's text edge: its mark, the room after it and its widest icon.
@@ -195,19 +170,7 @@ impl RenderOnce for Message {
         };
         let band = actions_band(self.actions, self.destructive);
         let words: Div = div().flex().flex_col().flex_1().min_w_0();
-        let words = if self.one_line {
-            words.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    // A `line_start` Undo hangs `hang` left of its place: the gap gives it back,
-                    // so its frame stands `L` after the words.
-                    .gap(L + self.hang)
-                    .child(div().flex_1().min_w_0().truncate().child(text))
-                    .when_some(band, |line, band| line.child(band.flex_none())),
-            )
-        } else if self.details.is_empty() && !self.actions_under {
+        let words = if self.details.is_empty() && !self.actions_under {
             // FK3: the actions start `L` after the words' last letter when they fit on the words'
             // line, else on a line under the words, at their edge. A column gap lies only between
             // parts on one line, so a wrapped band starts at the edge. The band reaches as far
@@ -231,7 +194,7 @@ impl RenderOnce for Message {
                 .children(self.details)
                 .when_some(band, |words, band| words.child(band))
         };
-        let words = if self.after.is_empty() || self.one_line {
+        let words = if self.after.is_empty() {
             words
         } else {
             words.gap(XS).children(self.after)

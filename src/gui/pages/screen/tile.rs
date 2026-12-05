@@ -5,14 +5,7 @@
 //!   words as written (`screen::Title`), cut with `…` and whole in hover and its
 //!   accessible name; then the kind's actions at its end. Under it a hairline, or the accent rule
 //!   while the tile holds the keyboard, in one slot, so nothing changes size.
-//! - **Body and footer.** A `Pane`: the body scrolls inside the tile beside its lane. Its
-//!   footer holds only lines that its data's owner issued (`TileMessages`): a kept result of the
-//!   owner's store, or the owner's typed answer. A kind keeps no act state and builds no message.
-//!   The footer never takes the body's last row: it takes at most the room less one of the
-//!   body's rows (a `Read` row, or one of [`rows`] at its height; `Pane::footer_room`). In a short
-//!   tile ([`Room::short`]) the footer is its first line only, cut with `…` and whole in its
-//!   hover and name, its Undo short and whole (`kit::messages::one_line`); with no room for
-//!   that line, or no width for its Undo whole, there is none and its lines go to the page.
+//! - **Body.** The body scrolls inside the tile. Results go to the DM screen footer.
 //! - **View state.** A kind keeps only view state in its tile's state (`tiles::Kept`): what lives
 //!   while the tile lives (a scroll place, a caret), caches keyed by revisions, and values that
 //!   name something in the tile's data, which are [`Stamped`] with what they were made from and
@@ -78,20 +71,18 @@ impl View {
     }
 }
 
-/// The press of a tile footer's line: the DM screen file's own Undo (a tile's own act), or
-/// the Undo or a choice of a line the kind's data owner issued.
+/// An action on a result line issued by a tab's data owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(
     dead_code,
     reason = "the first kind whose owner keeps results presses Undo and choices"
 )]
 pub(crate) enum TileAct {
-    Screen,
     Undo,
-    Choice(usize),
+    Tracker(crate::trackers::view::TrackerPress),
 }
 
-/// What a tile's footer takes from its kind: only lines its data's owner issued. A kept result
+/// What a tab sends to the page footer: only lines its data's owner issued. A kept result
 /// comes from the owner's `Results` store (`Shown::outcome`, which alone makes a `KeptLine`), so
 /// its presses come back by ticket to that store; an answer is the owner's typed fault. A kind
 /// cannot put words of its own here.
@@ -149,7 +140,7 @@ pub(super) enum Body {
     /// The kind's rows, which scroll by themselves: only [`rows`] makes it.
     Rows(Rows),
     /// The kind's content, which fills the tile's body and scrolls inside itself (Lookup, with
-    /// its own search, reader and footer; the entry tile, with its tabs over its Reader): the
+    /// its own search and reader; the entry tile, with its tabs over its Reader): the
     /// tile's body does not scroll around it. Its scroll draws the foot hairline itself
     /// (`kit::scroll::foot_rule`, `kit::Pane::scroll_ruled`).
     Fills(AnyElement),
@@ -188,112 +179,14 @@ impl Room {
     }
 }
 
-struct FrameRoom {
-    width: Pixels,
-    height: Pixels,
-    footer_least: Pixels,
-    action_room: Pixels,
-}
-
-impl FrameRoom {
-    /// The room under the title line: the body's and the footer's.
-    fn under_title(&self) -> Pixels {
-        self.height - title_height() - self.action_room
-    }
-
-    /// The most the footer takes: the room under the title line less the body's one row
-    /// (`keep`), which the body keeps.
-    fn footer_room(&self, keep: Pixels) -> Pixels {
-        (self.under_title() - keep).max(px(0.0))
-    }
-
-    /// Too short for a footer at its whole words beside a body that keeps a row of `keep`: the
-    /// footer is then one line (`kit::messages::one_line`).
-    fn short(&self, keep: Pixels) -> bool {
-        self.footer_room(keep) < Density::Read.row() * SHORT_ROWS
-    }
-
-    /// The footer the tile draws beside a body that keeps a row of `keep`: none when one whole
-    /// line has no room, or the tile is too narrow for a line's Undo whole beside its least words
-    /// (`UndoWidths::least`); its first line only in a short tile, else all its lines
-    /// ([`FooterShape::split`] gives the rest to the page's footer).
-    fn footer_shape(&self, keep: Pixels) -> FooterShape {
-        // Too low for one line, or too narrow for its Undo whole beside its least words.
-        if self.footer_room(keep) < footer_line() || self.width < self.footer_least {
-            FooterShape::None
-        } else if self.short(keep) {
-            FooterShape::FirstLine
-        } else {
-            FooterShape::All
-        }
-    }
-}
-
-/// The footer a tile draws (`Room::footer_shape`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FooterShape {
-    /// No room for one line: its lines show in the page's footer.
-    None,
-    /// Its first line only, on one line (`kit::messages::one_line`).
-    FirstLine,
-    /// All its lines.
-    All,
-}
-
-impl FooterShape {
-    /// A tile's ordered footer lines, split once: those the tile draws, then those the page's
-    /// footer draws. Every line is in exactly one of them, and keeps its order.
-    pub(crate) fn split<T>(self, mut lines: Vec<T>) -> (Vec<T>, Vec<T>) {
-        match self {
-            Self::None => (Vec::new(), lines),
-            Self::FirstLine => {
-                let rest = lines.split_off(lines.len().min(1));
-                (lines, rest)
-            }
-            Self::All => (lines, Vec::new()),
-        }
-    }
-}
-
-/// A tile as its build gives it: its element, and the lines of its footer that its room gave to
-/// the page's footer (`FooterShape::split`), each with its own press handler.
-pub(super) struct Drawn {
-    pub element: AnyElement,
-    pub to_page: Vec<PageLine>,
-}
-
-/// A line a tile gives the page's footer: its element, and what it says (`PageKey`). Two tiles
-/// that offer one owner's acts can give the same kept line (two quick-action tiles with one
-/// action: the trackers' one result): the page shows each once (`super::footer`). An owner's
-/// answer comes from the one tile that asked (`trackers::view::AskedIn`).
+/// A line for the page footer, with its owner's press handler.
 pub(super) struct PageLine {
-    pub key: PageKey,
+    pub order: Option<crate::design::ResultOrder>,
     pub element: AnyElement,
 }
 
-/// What a page line says: the kept result it shows, by its order (`PlainLine::ticket_order`;
-/// the app issues each order once), or, for a line with no ticket (an owner's answer), its words.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) enum PageKey {
-    Kept(crate::design::ResultOrder),
-    Said(String),
-}
-
-/// A tile whose footer has less room than this many `Read` rows is short (`Room::short`).
-const SHORT_ROWS: f32 = 3.0;
-
-/// A row narrower than this puts its second act under its words (`Room::narrow`).
+/// A row narrower than this puts its second act under its words.
 const NARROW_ROW: Pixels = px(320.0);
-
-/// One footer line: a `Read` control, the footer's padding and its hairline.
-fn footer_line() -> Pixels {
-    Density::Read.control() + S * 2.0 + theme::HAIRLINE_WIDTH
-}
-
-/// The title line, its rule and the gap under it.
-fn title_height() -> Pixels {
-    Density::Read.row() + theme::UNDERLINE_WIDTH + S
-}
 
 /// A row's identity in its tile, made only by [`RowList::new`] from the item's key its kind gives
 /// (a player's id, a notice's reference), never from its place. The keyboard, the chosen row,
@@ -589,7 +482,7 @@ struct Seen {
 
 /// Which row the rows bring whole into view, decided once for each frame in one function
 /// ([`Reveal::at`]): the row with the keyboard, when its item moved at a change of the list, or
-/// when the rows' room changed (a footer line came or went, the tile or the window was resized).
+/// when the rows' room changed (the tile or the window was resized).
 /// While neither changed, nothing is revealed, so a scroll by the DM stays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Reveal {
@@ -708,15 +601,13 @@ pub(super) fn render(
     (number, has_lookup): (usize, bool),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Drawn {
+) -> AnyElement {
     let c = colors();
     let selected = super::selected(root, key, tile).map(|selected| selected.tab());
     let active = selected.map(|tab| (key.tab_key(tab), tab.kind()));
     let arranging = root.pages.screen.mode.last().arranging();
     let revision = root.app.screen.revision();
     let state = root.pages.screen.tile(key, cx);
-    state.undo_widths.frame();
-    let footer_least = state.undo_widths.least(window);
     let focus = state.focus.clone();
     let focused = focus.contains_focused(window, cx);
     let presentation = active.as_ref().filter(|_| !arranging).map(|(key, _)| {
@@ -732,9 +623,6 @@ pub(super) fn render(
     let width = px(rect.width);
     let has_strip = tile.tabs().has_strip();
     let title_room = width - theme::SCROLL_BAR_WIDTH;
-    let actions_below = has_strip
-        && title_room
-            < tabs::preferred_width(tile.tabs(), window) + (Density::Read.control() + S) * 4.0;
     let title_width = if has_strip {
         tabs::minimum_width()
     } else {
@@ -745,6 +633,23 @@ pub(super) fn render(
             crate::screen::Title::Words(words) => kit::measure::width(window, Type::Label, words),
         }
     };
+    let settings_button = active
+        .as_ref()
+        .filter(|(_, kind)| !arranging && matches!(kind, Kind::Section(_)))
+        .map(|(tab, _)| super::settings::section_button(root, tab, cx));
+    let settings_room = settings_button
+        .as_ref()
+        .map_or(px(0.0), |button| button.width(window) + S);
+    let actions_below = title_room
+        < if has_strip {
+            tabs::preferred_width(tile.tabs(), window)
+                + (Density::Read.control() + S) * 4.0
+                + settings_room
+        } else if settings_button.is_some() {
+            title_width + (Density::Read.control() + S) * 3.0 + settings_room
+        } else {
+            px(0.0)
+        };
     let entry_fits = tabs::too_small(tile, crate::screen::ENTRY_LEAST).is_none();
     let entry_actions = !arranging
         && entry_fits
@@ -769,7 +674,7 @@ pub(super) fn render(
                 if actions_below {
                     title_room
                 } else {
-                    title_room - theme::MIN_TARGET - S
+                    title_room - theme::MIN_TARGET - S - settings_room
                 },
                 arranging,
                 cx,
@@ -780,6 +685,7 @@ pub(super) fn render(
         (None, None)
     };
     let height = px(rect.height);
+    let mut title_controls = Vec::new();
     let mut controls = Vec::new();
     let view = if arranging {
         View {
@@ -800,9 +706,19 @@ pub(super) fn render(
                 width,
                 height,
                 actions: if actions_below {
-                    (title_room - S).max(px(0.0))
+                    let controls = settings_room
+                        + if settings_button.is_some() && has_strip {
+                            Density::Read.control() + S
+                        } else {
+                            px(0.0)
+                        };
+                    (title_room - controls - S).max(px(0.0))
                 } else {
-                    (title_room - title_width - (theme::MIN_TARGET + XS) * reserved as f32 - S)
+                    (title_room
+                        - title_width
+                        - (theme::MIN_TARGET + XS) * reserved as f32
+                        - settings_room
+                        - S)
                         .max(px(0.0))
                 },
             };
@@ -816,18 +732,32 @@ pub(super) fn render(
         } else {
             View::body(Body::Empty {
                 words: "No tabs".into(),
-                action: entry_fits.then(|| tiles::entries::pin_first(key, cx)),
+                action: Some(tabs::add_menu(key, tile, has_lookup, cx)),
             })
         };
         if let Some((tab, kind)) = &active
             && !has_strip
         {
-            controls.push(tabs::close_button(root, tab, kind.title().words(), cx));
+            controls.push(tabs::tab_actions(
+                root,
+                tab,
+                kind.title().words(),
+                tile.tabs(),
+                cx,
+            ));
         }
         if entry_actions {
             view.actions.push(tiles::entries::search_button(key, cx));
         }
-        controls.push(tabs::add_menu(key, tile, has_lookup, cx));
+        if active.is_some() {
+            controls.push(tabs::add_menu(key, tile, has_lookup, cx));
+        }
+        if let Some(button) = settings_button {
+            if actions_below && !has_strip {
+                title_controls.append(&mut controls);
+            }
+            controls.push(button.into_any_element());
+        }
         view
     };
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
@@ -909,6 +839,7 @@ pub(super) fn render(
         .flex_none()
         .pr(theme::SCROLL_BAR_WIDTH)
         .child(div().flex_1().min_w_0().child(heading))
+        .children(title_controls)
         .children(controls)
         .children(mark)
         .children(inline);
@@ -938,20 +869,7 @@ pub(super) fn render(
         .children(below)
         .child(rule)
         .child(kit::gap(S));
-    let keep = match &view.body {
-        Body::Rows(rows) => rows.1.max(Density::Read.row()),
-        _ => Density::Read.row(),
-    };
-    let room = FrameRoom {
-        width,
-        height,
-        footer_least,
-        action_room,
-    };
-    let mut pane = kit::Pane::new(part("pane"))
-        .flush()
-        .footer_room(room.footer_room(keep))
-        .header(header);
+    let mut pane = kit::Pane::new(part("pane")).flush().header(header);
     let scroll = active
         .as_ref()
         .filter(|_| !arranging)
@@ -1009,66 +927,8 @@ pub(super) fn render(
             .child(div().relative().size_full().child(content).child(overlay)),
         (None, None) => pane.fixed().child(content),
     };
-    // A tile's footer shows while its content does (in Play), in the shape its room gives; in
-    // Arrange, or with no room for one line, its lines show in the page's footer. The lines are
-    // split once here: the tile draws the first part, and the rest goes to the page's footer with
-    // the same press handler.
-    let shape = if arranging {
-        FooterShape::None
-    } else {
-        room.footer_shape(keep)
-    };
-    let (lines, on_press) = footer(root, key, active, presentation, cx);
-    let (in_tile, to_page) = shape.split(lines);
-    let id = format!("{name}-footer");
-    if shape == FooterShape::FirstLine {
-        let on_press = on_press.clone();
-        if let Some(line) = kit::messages::one_line(
-            id.clone(),
-            in_tile,
-            room.width,
-            &mut root.pages.screen.tile(key, cx).undo_widths,
-            window,
-            move |pressed, window, cx| on_press(pressed, window, cx),
-        ) {
-            pane = pane.footer(line);
-        }
-    } else if !in_tile.is_empty() {
-        let on_press = on_press.clone();
-        pane = pane.footer(
-            div()
-                .flex()
-                .flex_col()
-                .gap(S)
-                .children(kit::messages::lines_in(
-                    id.clone(),
-                    in_tile,
-                    room.width,
-                    &mut root.pages.screen.tile(key, cx).undo_widths,
-                    window,
-                    move |pressed, window, cx| on_press(pressed, window, cx),
-                ))
-                .into_any_element(),
-        );
-    }
-    let keys: Vec<_> = to_page
-        .iter()
-        .map(|line| match line.ticket_order() {
-            Some(order) => PageKey::Kept(order),
-            None => PageKey::Said(line.words.clone()),
-        })
-        .collect();
-    let to_page = keys
-        .into_iter()
-        .zip(kit::messages::lines(
-            format!("{id}-page"),
-            to_page,
-            move |pressed, window, cx| on_press(pressed, window, cx),
-        ))
-        .map(|(key, element)| PageLine { key, element })
-        .collect();
     let layer = if arranging {
-        super::arrange::tile_layer(key, tile, (room.width, room.height), cx)
+        super::arrange::tile_layer(key, tile, (width, height), cx)
     } else {
         Vec::new()
     };
@@ -1099,10 +959,7 @@ pub(super) fn render(
     // Named by its title, and by its id (`id:screen-tile-<grid>-<tile>-box`): two tiles of one
     // kind share a title.
     let tile_box = kit::target(tile_box, format!("tile {title}"));
-    Drawn {
-        element: kit::target(tile_box, kit::button::element_name(&part("box"))).into_any_element(),
-        to_page,
-    }
+    kit::target(tile_box, kit::button::element_name(&part("box"))).into_any_element()
 }
 
 /// The body at its place: the kind's content, or its empty or missing state at the top.
@@ -1157,7 +1014,7 @@ fn missing_status(id: ElementId, words: SharedString) -> AnyElement {
 
 /// A tile's rows, made only by [`rows`].
 /// The rows' element and one row's height (with its second act's line in a narrow tile).
-pub(super) struct Rows(AnyElement, Pixels);
+pub(super) struct Rows(AnyElement);
 
 /// One row as a kind gives it: its accessible name, its hover, its content and its act (with the
 /// act's words when the row shows it as a quiet button, `Done`), and at most one second act
@@ -1462,7 +1319,6 @@ pub(super) fn rows(
                     )),
             )
             .into_any_element(),
-        slot,
     ))
 }
 
@@ -1689,60 +1545,47 @@ pub(super) fn title_words(title: &crate::screen::Title, color: gpui::Hsla) -> gp
     }
 }
 
-/// The tile's footer lines in their one order: the DM screen file's own result of this tile's
-/// act, with its Undo, then the lines the kind's data owner issued (`tiles::footer`); and the one
-/// press handler of them all, wherever a line is drawn (`FooterShape::split`). Presses come back
-/// to their owners: the file's Undo to the DM screen, the others to the kind (`tiles::press`),
-/// each by ticket.
-fn footer(
+/// Results issued by a tab's data owner, drawn and pressed in the page footer.
+pub(super) fn result_lines_at(
     root: &mut SplatRoot,
-    key: &TileKey,
-    active: Option<(TabKey, &Kind)>,
-    presentation: Option<tabs::Presentation>,
+    key: &TabKey,
+    kind: &Kind,
+    visible: bool,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> (
-    Vec<crate::design::outcome::plain::PlainLine<TileAct>>,
-    kit::messages::OnPress<TileAct>,
-) {
+) -> Vec<PageLine> {
     use crate::design::outcome::{Messages, PaneFrame};
+
     let frame = PaneFrame::new();
     let mut lines = TileMessages {
         messages: Messages::new(),
     };
-    let own = crate::screen::Footer::Tile {
-        grid: key.grid().clone(),
-        tile: key.tile().clone(),
-    };
-    root.app.screen.footer(
-        &frame,
-        &mut lines.messages,
-        &own,
-        |_, _| true,
-        TileAct::Screen,
-    );
-    if let Some((tab, kind)) = &active {
-        root.app.screen.tab_refusal(tab, &mut lines.messages);
-        tiles::footer(root, tab, kind, &frame, &mut lines, cx);
+    if visible {
+        root.app.screen.tab_refusal(key, &mut lines.messages);
     }
-    let plain = lines.messages.into_plain();
-    let active = active.map(|(tab, kind)| (tab, kind.clone()));
-    let on_press = cx.listener(
-        move |root, pressed: &kit::messages::Pressed<TileAct>, window, cx| {
-            if let Some(press) = pressed.take() {
-                if press.id == TileAct::Screen {
-                    if let Some(ticket) = press.ticket {
-                        super::undo(root, ticket, window, cx);
-                    }
-                } else if let Some((key, kind)) = &active
-                    && presentation.as_ref().is_some_and(|p| p.is_current(root))
+    if !matches!(kind, Kind::Encounters) || !visible || root.pages.screen.plan_join_from.is_none() {
+        tiles::footer(root, key, kind, &frame, &mut lines, cx);
+    }
+    let lines = lines.messages.into_plain();
+    let (target, owner) = (key.clone(), kind.clone());
+    let id = format!("screen-result-{}", key.element_name());
+    super::result_elements(
+        root,
+        window,
+        cx,
+        id,
+        lines,
+        cx.listener(
+            move |root, pressed: &kit::messages::Pressed<TileAct>, _, cx| {
+                if root.app.page == crate::Page::Screen
+                    && let Some(press) = pressed.take()
                 {
-                    tiles::press(root, key, kind, press, cx);
+                    tiles::press(root, &target, &owner, press, cx);
+                    cx.notify();
                 }
-                cx.notify();
-            }
-        },
-    );
-    (plain, std::rc::Rc::new(on_press))
+            },
+        ),
+    )
 }
 
 #[cfg(test)]
