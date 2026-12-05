@@ -1022,7 +1022,8 @@ pub(crate) const STAGED: &[Staged] = &[
         "A key is a row of a key table (`kit::key_table`): bind it with `key_table::bindings` and list it in the page's `key_sections`, so the Keys panel names it.",
         &[
             ("src/gui/kit/find.rs", 3),
-            ("src/gui/kit/markdown_source.rs", 3),
+            // Its marks and Ctrl+Shift+V (paste as plain text, #1127) in the text area.
+            ("src/gui/kit/markdown_source.rs", 4),
             ("src/gui/pages/sessions/form.rs", 1),
             ("src/gui/pages/world/mod.rs", 1),
         ],
