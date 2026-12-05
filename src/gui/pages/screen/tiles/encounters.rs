@@ -25,7 +25,7 @@
 //!   the empty state makes nothing.
 use super::super::tile::{self, Body, Room, RowContent, RowControls, RowList, RowParts, View};
 use crate::design::memo::{Memo, Revised, Revision};
-use crate::design::outcome::{Messages, PaneFrame, Said, UndoStep};
+use crate::design::outcome::{KeptLine, PaneFrame, Said, UndoStep};
 use crate::encounter_run::JoinRefused;
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
@@ -521,44 +521,12 @@ fn one_line(words: gpui::Div) -> AnyElement {
 }
 
 /// The run owns this result and its ticket even after the originating tab leaves the grid.
-pub(in crate::gui::pages::screen) fn result(
-    root: &mut SplatRoot,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<tile::PageLine> {
-    let Some((shown, name)) = root
-        .app
-        .encounters
-        .run()
-        .and_then(|run| run.plan_join_result())
-    else {
-        return Vec::new();
-    };
-    let frame = PaneFrame::new();
-    let mut messages = Messages::new();
+pub(in crate::gui::pages::screen) fn result<'f>(
+    root: &SplatRoot,
+    frame: &'f PaneFrame,
+) -> Option<KeptLine<'f, ()>> {
+    let (shown, name) = root.app.encounters.run()?.plan_join_result()?;
     let words = crate::sentence!("Added “{}” to the fight.", name);
     let step = UndoStep::act(format!("add {name}"));
-    messages.kept(shown.outcome(&frame, |_| {
-        Said::new(words).undo(step.pressed_as(())).into()
-    }));
-    super::super::result_elements(
-        root,
-        window,
-        cx,
-        "screen-encounter-result",
-        messages.into_plain(),
-        cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
-            if root.app.page == crate::Page::Screen
-                && let Some(ticket) = pressed.take().and_then(|press| press.ticket)
-                && let Some(run) = root.app.encounters.run_mut()
-            {
-                let refused = run.undo_plan_join(ticket).err();
-                root.app.screen.end_refusal();
-                if let Some(refusal) = refused {
-                    root.app.screen.refused_result(refusal);
-                }
-                cx.notify();
-            }
-        }),
-    )
+    Some(shown.outcome(frame, |_| Said::new(words).undo(step.pressed_as(())).into()))
 }

@@ -596,7 +596,7 @@ pub(crate) fn render(
         }
     };
     let mut lines = std::mem::take(&mut root.pages.screen.embedded_results);
-    lines.extend(tiles::encounter_result(root, window, cx));
+    lines.extend(encounter_result(root, window, cx));
     lines.extend(tiles);
     if let Some(from @ crate::trackers::view::AskedIn::Tile { .. }) =
         root.app.trackers.result_origin().cloned()
@@ -731,6 +731,42 @@ pub(crate) fn embedded_results<A: Clone + 'static>(
     } else {
         kit::messages::lines(id, lines, press)
     }
+}
+
+/// The shared footer reads the run's result and sends Undo to the run by ticket.
+fn encounter_result(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<tile::PageLine> {
+    use crate::design::outcome::{Messages, PaneFrame};
+
+    let frame = PaneFrame::new();
+    let Some(line) = tiles::encounter_result(root, &frame) else {
+        return Vec::new();
+    };
+    let mut messages = Messages::new();
+    messages.kept(line);
+    result_elements(
+        root,
+        window,
+        cx,
+        "screen-encounter-result",
+        messages.into_plain(),
+        cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
+            if root.app.page == crate::Page::Screen
+                && let Some(ticket) = pressed.take().and_then(|press| press.ticket)
+                && let Some(run) = root.app.encounters.run_mut()
+            {
+                let refused = run.undo_plan_join(ticket).err();
+                root.app.screen.end_refusal();
+                if let Some(refusal) = refused {
+                    root.app.screen.refused_result(refusal);
+                }
+                cx.notify();
+            }
+        }),
+    )
 }
 
 /// Keep the result reachable when its originating tab leaves the grid.
