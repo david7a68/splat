@@ -129,9 +129,12 @@ pub(super) fn render(
             }
             _ => super::editor::reading(),
         };
-    let footer_lines = footer("group-editor-footer", lines, cx);
-    div()
-        .relative()
+    // The editor's head, both panes and its footer share one scope: its results are the
+    // whole editor's.
+    let scope = kit::UndoScope::new("group-editor");
+    let footer_lines = footer("group-editor-footer", &scope, lines, cx);
+    scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()

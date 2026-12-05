@@ -26,7 +26,7 @@ pub(super) fn render(
         let crate::gui::SplatRoot { app, ctx, .. } = root;
         let ready = app.campaign_content.prepare(ctx, &app.campaigns);
         if std::mem::take(&mut app.campaign_content.open_run_settings) {
-            app.campaign_tab = crate::CampaignTab::RunSettings;
+            app.set_campaign_tab(crate::CampaignTab::RunSettings);
         }
         ready
     };
@@ -64,8 +64,10 @@ pub(super) fn render(
         .campaign_content
         .footer_lines(&root.app.campaigns, &active, &|path| open.contains(path));
     let footer_active = active.clone();
+    let scope = kit::UndoScope::new("campaign-content");
     let footer = kit::messages::lines(
         "campaign-content-footer",
+        &scope,
         lines,
         settings::on_press(cx, move |root, press, cx| {
             let crate::gui::SplatRoot { app, ctx, .. } = root;
@@ -118,7 +120,7 @@ pub(super) fn render(
                             campaigns.start_edit(&moved, true);
                             campaigns.browse_folder();
                             campaigns.details_edited();
-                            root.app.campaign_tab = crate::CampaignTab::Link;
+                            root.app.set_campaign_tab(crate::CampaignTab::Link);
                             cx.notify();
                         }),
                     ),
@@ -150,10 +152,14 @@ pub(super) fn render(
         if root.app.campaign_content.save_bar().is_some() {
             column = column
                 .child(kit::rule())
+                .child(add_package(cx))
                 .child(lists(root, &active, window, cx));
         }
     }
-    let mut pane = Pane::new("campaign-content").flush().child(column);
+    let mut pane = Pane::new("campaign-content")
+        .flush()
+        .scope(&scope)
+        .child(column);
     for line in footer {
         pane = pane.footer(line);
     }
@@ -164,6 +170,31 @@ pub(super) fn render(
         .key_context("CampaignPackages")
         .size_full()
         .child(pane)
+        .into_any_element()
+}
+
+/// What a package is, in the Library's words (one owner: `PACKAGE_MEANS`), and the step that
+/// adds one: `Add package…` opens Manage packages in the Library.
+fn add_package(cx: &mut Context<SplatRoot>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(XS)
+        .pt(S)
+        .child(kit::help(crate::library::presentation::PACKAGE_MEANS))
+        .child(
+            Button::quiet("content-add-package", "Add package…")
+                .icon(icons::ADD)
+                .line_start()
+                .hint("Opens Manage packages in the Library")
+                .on_click(cx.listener(|root, _, _, cx| {
+                    if !root.app.library.forms().0 {
+                        root.app.library.toggle_package_form();
+                    }
+                    root.show_page(crate::Page::Library, cx);
+                })),
+        )
         .into_any_element()
 }
 
@@ -588,7 +619,7 @@ fn issues(
             message = message.action(
                 Button::secondary(("content-choose-rules", at), "Choose in Rules and runs")
                     .on_click(cx.listener(|root, _, _, cx| {
-                        root.app.campaign_tab = crate::CampaignTab::RunSettings;
+                        root.app.set_campaign_tab(crate::CampaignTab::RunSettings);
                         cx.notify();
                     })),
             );

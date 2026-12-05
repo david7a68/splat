@@ -105,7 +105,7 @@ and `src/design/tokens.rs` tests the contrast pairs (text 4.5:1; large text and 
 
 | Family | Tokens | Words and shapes that go with them |
 |---|---|---|
-| Surface | `page rail raised well hover selected current_row` | Recessed, raised, sunken |
+| Surface | `page rail raised well hover selected selected_mark current_row` | Recessed, raised, sunken; `selected_mark` is the bar at a selected row's start |
 | Line | `hairline rule field_border` | Decorative rules, and the 3:1 field edge |
 | Text | `text muted faint disabled` | Primary, secondary, tertiary |
 | Accent | `accent accent_fill accent_hover on_accent focus` | Focus also has a 2 px ring |
@@ -155,13 +155,13 @@ clipped at the side only where a real horizontal scroll bar can reveal it; ordin
 or cut it to an ellipsis.
 
 A column's splitter is `SPLITTER_WIDTH` (10 px) wide and as tall as the column. Tab gives it focus, shown
-by an accent line. Left and Right move its edge by `L`. Home restores its natural width, which follows the
-window again. The chosen width is saved after a drag or key press. Each handle has an accessible name and
+by an accent line. Left and Right move its edge by `L`. Home, or a double-click on it, restores its natural
+width, which follows the window again. The chosen width is saved after a drag or key press. Each handle has an accessible name and
 key help. At the table, the rail uses its natural width; a wider desk width stays saved.
 
-Lookup, Notes, Settings and the account line keep fixed places at the rail's bottom edge. The account line
-has a slot of two `Small` lines below Settings; a one-line status leaves the second line empty, so an account
-status that wraps never moves Lookup, Notes or Settings. Rail statuses (recording, processing, unsaved words,
+Lookup, Trackers (a view of Lookup; its word fills the row, so Ctrl+T is in its hint), Notes, Settings and the account line keep fixed places at the rail's
+bottom edge. The account line has a slot of two `Small` lines below Settings; a one-line status leaves the second
+line empty, so an account status that wraps never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
 sync) fill one slot that grows upward above Lookup, so a status that comes, goes or wraps never moves these
 targets. Tab order still follows reading order. The tracker status (F4) is one of them, and only while a
 house rule note is in play: a bell and `Due N` in the text colour while N notices are due, else `Trackers not
@@ -262,7 +262,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Field block | `field(caption, Option<help>, Option<error>, control) -> Div`, `help(words) -> Div` | Caption, control, help, error, then `L`. See [Fields and help](#fields-and-help) |
 | Value block (`value_block`) | `ValueBlock::new(HeadingRow::new(title).note(HeadingNote::..).action(Button), first).field(..).save_row(..).messages(Vec<Message>)` or `.end()` | One settings value: heading row, field, save row, its messages. Its stages are typed: a field comes before its save row |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, link)` | `Label: a · b` on its own line (no line ends at a dot). A stat tile whose value rolls. A label that holds its own number says `Str: 8` |
-| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
+| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Up and Down in the well, and the wheel while the well has the keyboard, do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink).entry(name).roller(Option<row>)` | A number that rolls (a sheet's modifier, save, skill). It asks through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
@@ -291,11 +291,12 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, cx.processor(\|root, range, window, cx\| Vec<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (World's headings and notes; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state |
 | Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, cx.processor(\|root, range, window, cx\| Vec<Row::listed()>), cx)`, `keys.active(root)`, `keys.act(root, row, window, cx)`; the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | A long list with a search, walked by the keyboard (an Add menu's names, Packages' needed entries). One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. The active row comes into view. Tab leaves the list. Its rows are `Row::listed()`, which take no focus of their own |
 | Key table (`key_table`) | `const KEYS: &[KeyRow<Action>] = &[KeyRow { action, chords: &[Chord::Plain("n")], words }, …]`; `key_table::find(KEYS, key, modifiers, ctrl)` in the page's key listener; `key_table::panel(KEYS)` in its Keys panel | A page's keys as one table: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `Digit`, `CtrlDigit`, or a listed-only `Click`) and its words. The dispatch and the Keys panel read the same rows, so a key cannot exist without its row. The run page is its first user (`run/keys.rs`) |
-| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scope(&UndoScope).scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
+| Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
 | Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the note beside the plan (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
-| Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).hint(..).name(..).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page |
+| Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).hint(..).name(..).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
 | Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)` | Hints and blocked reasons |
 | Target | `kit::target(element, name)` | Name your own pressable element for the harness |
 
@@ -514,6 +515,12 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   once, or with `Stepper::on_enter_or_leave` only on Enter or when the well loses the keyboard, so a
   running fight's typed number is one command, one Log line and one Undo step (Run's Correct tab).
   Escape, − and + drop the typed words.
+- Up and Down in the well step the value, as + and − do. So does the wheel over the stepper while its
+  well has the keyboard: one step a notch, or a control height of a touchpad's move as the touchpad
+  sent it (the page's touchpad speed does not count). Without the keyboard, with Ctrl (a zoom), sideways,
+  or past a limit, the wheel is the page's, so it never changes a number the pointer only passes over.
+  Each step starts from the last value a step sent, so two notches before the next frame are two
+  steps, and a step never passes the largest or smallest number.
 - At a limit, − or + is disabled. When the caller gives the limit's reason, that button says it on hover
   and in its accessible description. An enclosing lock's reason comes first.
 - The D&D Beyond sheet panel uses steppers for every value that Splat can send. In each of its blocks the
@@ -608,6 +615,14 @@ package, Register a copy; the Library's New entry):
 
 - A list row has a fixed height, or a least height when its words wrap. It paints hover in the current
   frame.
+- A row's states stand apart: hover is a fill, selected is a stronger fill and a `selected_mark` bar at the
+  row's start (`kit::Row`, or `kit::selected_look` for a row that is not a `Row`; `MARK_WIDTH`), and the
+  current turn is a blue fill, border and bar. A selected turn row keeps its turn look, with the mark
+  beside the turn bar. The design lint counts a selected fill written by hand outside the kit
+  (`selected-fill`).
+  The fill alone cannot carry selection: faint words on it keep 4.5:1, so it stays near hover, and the
+  bar meets 3:1. `tokens::row_states_stand_apart` holds the floors (hover on the page and selected on
+  hover at least 1.1:1, the current row on selected 1.2:1, the mark 3:1 on its fills).
 - A list whose rows hold facts and actions puts its actions in one column `L` after its widest facts
   (I6). Spare width lies after the actions, never between the facts and the actions. When the widest
   facts, `L` and the widest actions do not fit a row, every row keeps its actions at its far edge, or,
@@ -669,9 +684,10 @@ package, Register a copy; the Library's New entry):
 
 - The rail, page lists and panels have a splitter on their inner edge: a band `SPLITTER_WIDTH` (10 px)
   wide, as tall as the column. Tab gives it focus, shown by an accent line. Left and Right move its edge by
-  `L`. Home restores its natural width, which follows the window again. The chosen width is saved after a
-  drag or a key and kept across restarts. Each splitter has an accessible name (`Resize Lookup column`)
-  and key help. A column keeps the page's room (`page_keeps`, `RUN_LIST_KEEPS`). Content next to it
+  `L`. Home restores its natural width, which follows the window again; a double-click on it (both
+  presses on it) does the same, through the same function. The chosen width is saved after a drag or a
+  key and kept across restarts. Each splitter has an accessible name (`Resize Lookup column`) and key
+  help. A column keeps the page's room (`page_keeps`, `RUN_LIST_KEEPS`). Content next to it
   reaches the column's edge, with its text measured inside it.
 - Lookup, Notes and the run's panels share one width rule, with separate participant and fight tabs.
 - A pane that can hold an action at its text edge keeps a gutter at least `L` wide, so the target never
@@ -780,6 +796,26 @@ object. The only Undo of its verb in its footer (ruling M9, `UndoStep::alone`) s
 wherever it fits, and else gives up its whole object. An Undo with no object (`UndoStep::verb`) is counted
 for each file. A result whose object comes first (`“…” ticked in Horn Rings.`) is
 `Done::new(Verb::Tick, …).object_first().within(name)`.
+
+**Ctrl+Z.** Ctrl+Z presses an Undo only when the control that has the keyboard and the Undo share one
+explicit scope (`kit::UndoScope`): no shared scope, no act. A focus surface (a pane, a column, a tile's box, a
+side panel, the run strip, a form) takes part only through `UndoScope::surface` (or `kit::Pane::scope`), and
+an Undo only as a `kit::Undo`, which takes its scope when it is made; `kit::messages` takes the scope of its
+lines the same way, so a result drawn away from its surface (a DM screen tile's result in the shared footer)
+keeps its surface's scope. Nothing is derived from the nearest pane or the page. The key presses the
+newest Undo of the keyboard's scope, as a press on it does: the same press, so the same refusal and its
+reason when a file changed since. Where the keyboard is: a control inside a surface, that surface's scope
+(the innermost); the page itself (no control has it), the innermost surface that the last press
+on the page landed in (a press on a menu or a dialog does not count); else none. A text field, a note editor
+or an open find bar keeps Ctrl+Z for its own edits; an open menu, dialog or other layer takes none; the Run
+page claims the key while the run runs (`UndoScope::surface_claimed`): the run's one Undo, and no other
+there. A held key acts once until it comes up, and a key for a page or modal state that the last frame did
+not draw acts on nothing. An Undo out of view (scrolled away) is never pressed, and a waiting Undo takes the
+key and does nothing, as its button does. The Undo the key presses shows `Ctrl+Z` after its words, by its
+button's element id, so two views of one result never both show it; a measured Undo (the run's header) keeps
+its width and shows its own `U`. Every Undo is a `kit::Undo` or a kept line drawn by `kit::messages`: the
+Undo icon anywhere else is the design lint's `undo-by-hand`. Ctrl+Shift+Z does nothing here: no Undo leaves
+a Redo.
 
 **Choices and locks.** Choices follow `L` after the Undo on its line when all fit, else on the lines under
 it from the words. A `Choice` is bordered, a `Primary` filled, a `Lose` red with exactly `L` before it, a
@@ -975,11 +1011,12 @@ the primary Save; the others keep their drafts with a secondary Save. Unsaved,
 Saved and errors keep that left slot. When one cause blocks several controls, state it once at the cause: the
 save row, run strip or recording row. Other controls use its hover text and accessible description. The rail
 never repeats the sentence. Its campaign switcher keeps its height and a lock; the popup starts with the
-reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter; in a
-narrow column its choices wrap. Its last item is the command `Add campaign` (the same words as the page's
-Add campaign button: both open the same form); with no campaign it is the one item. It stays on one line with `S` on
-each side: it uses `Small`, the type of the switcher's own words, because the menu's Strong type does not fit the
-column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
+reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter. It
+lists the DM's campaigns first, the open one checked, then after a rule `No campaign` and the command `Add
+campaign` (the same words as the page's Add campaign button: both open the same form); with no campaign the
+command is the one item. Every row keeps one line with `S` on each side, in `Small`, the type of the
+switcher's own words: a long name is cut at its end and is whole on hover and in its accessible name
+(`Dropdown::one_line`), so twelve campaigns stay twelve rows in the narrowest column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
 reason after Unsaved and Discard in the save row. While Save is blocked, Discard is the one way out, so the reason
 says `Discard to switch campaign.`; while Save is open it says `Save or discard to switch campaign.` Reserve its height so the first edit moves no content. Run
 settings keep their full save actions on a second line at the right edge, so neither action is cut short.
@@ -1065,6 +1102,34 @@ words (Lookup: section and note text; Library: path, section or creature facts),
 sort by origin and then by name. Creature results keep names close to stats with an `S` gap between
 results. The CR column fits `CR 1/8` plus an `M` gap. Paths shorten before file actions wrap; hover keeps the
 full path.
+
+### How settings apply
+
+One rule for every setting, in Settings and on the Campaign page: a setting changes when the DM presses its
+form's Save, or Ctrl+S. Until then the form is a draft: its save row says `Unsaved`, `Discard` puts the saved
+settings back, the rail names the draft, and closing the window asks first. A form's save row is the kit's
+`SaveRow`, drawn from its one `DraftState`, so no form picks its own words, weight or Discard. The forms:
+Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save folder`), a campaign's
+details (`Save details`) and Recording and processing (`Save settings`, the form's save row first under the tabs,
+so it stays in view). An API key is a small form of its own with `Save key`, and Connect is the account's.
+A setting that cannot wait for a Save says so beside it, in the words of `kit::APPLIES_AT_ONCE`: Touchpad's
+scrolling speed (the DM feels it while scrolling) and the D&D Beyond campaign link (an act on the campaign with its
+own result and Undo). A form whose setting saves elsewhere is not a fourth way: it is a bug.
+
+Each form is registered once, in `SettingsForm`: its save row's ids, its rail words, its page and tab, whether it
+holds changes, and its line in the close prompt. The rail, the close guard, the close prompt and its Keep editing all
+read that list, and `SaveRow` is built only for a registered form, so a form cannot have a save row and be missing
+from the rail or the close prompt, and Keep editing opens the tab that holds the draft. `Discard` of the Recording
+form keeps the whole draft in one result with Undo, until the form's next edit, Save or Discard, or a read of its
+file. Its view reads only the draft; the settings in use (`in_use`) are for recording and processing.
+
+The Recording form's file (`session-processing.json`) changes outside Splat too. Save writes only over the bytes
+Splat read, and keeps the fields Splat does not know. When the file changed: fields changed on one side merge, and
+Save writes them; a field the DM and the file both changed shows the file's words in the footer, with `Keep mine` and
+`Use the file’s words`, and Save waits for the choice. A file that does not parse stays, named, and Save waits until
+it reads again or the DM chooses `Replace it with these settings`. A gone file is named, and Save waits for
+`Make it again`. An API key goes only to the service it was saved for, and a `Save key` that cannot write the file
+changes nothing: the key in use stays, and the typed key waits for another try.
 
 ## Keeping a draft
 
@@ -2297,8 +2362,8 @@ name; full hover and accessible text includes name and state. It resumes in one 
 runs and `2 fights` open Encounters. An open run keeps Run and its round or Setup. Rail details never end on a
 separator; a short rail shows Ended or Paused with full state on hover. Every unsaved-draft status in the rail
 (`Encounter draft`, `Group draft`, `Creature draft`, `Run settings draft`, `Library draft`, `World draft`, `World repair
-draft`, `Campaign draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the Campaign tab, that holds the
-draft.
+draft`, `Campaign draft`, `Session folder draft`, `Campaign details draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
+tab, that holds the draft.
 
 **Encounter difficulty** (F1) is passive words at the end of a line that exists: `Low`, `Moderate`, `High` or
 `Above High`, from `difficulty::Scale::weigh`, the one computation. It compares the XP of every creature against
@@ -4727,8 +4792,9 @@ summary key (OpenAI). Put them below key state at the left edge.
 ### Touchpad
 
 The Touchpad tab has one TOUCHPAD group. Scrolling speed is a segmented choice of 1×, 2×, 4×, 8× and 12×,
-default 4×, with Small help `Mouse wheels keep their speed.` Save it with the computer in ui-state.json, not
-with the campaign.
+default 4×, with Small help `Applies at once. Try it as you scroll. Mouse wheels keep their speed.`: the one
+setting that does not wait for a Save ([How settings apply](#how-settings-apply)). Save it with the computer in
+ui-state.json, not with the campaign.
 
 ## Icons
 

@@ -157,7 +157,10 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .child(heading)
         .child(row)
         .child(reason);
-    column = column.children(discarded(root, &draft, cx));
+    // The form is one Undo scope: its discard result and its fields.
+    let scope = kit::UndoScope::new(ElementId::Name(format!("party-hand:{key}").into()));
+    column = scope.surface(column);
+    column = column.children(discarded(root, &draft, &scope, cx));
     if let Some(error) = &draft.error {
         column = column.child(kit::Message::new(kit::Tone::Error, error.clone()));
     }
@@ -187,7 +190,12 @@ enum HandAct {
 
 /// `Draft discarded.` with `Undo discard`, under the save row, while the open form's discarded
 /// values stand (`ByHand::discarded`).
-fn discarded(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
+fn discarded(
+    root: &SplatRoot,
+    draft: &Draft,
+    scope: &kit::UndoScope,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
     use crate::design::outcome::{KeptOutcome, Messages, Notice, PaneFrame, UndoStep, Verb};
     let Some(shown) = root.app.party.by_hand.discarded() else {
         return Vec::new();
@@ -206,6 +214,7 @@ fn discarded(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>) -> Ve
     }));
     kit::messages::lines(
         "party-hand-messages",
+        scope,
         messages.into_plain(),
         crate::gui::pages::settings::on_press(cx, |root, press, cx| {
             if let (HandAct::UndoDiscard, Some(ticket)) = (press.id, press.ticket) {

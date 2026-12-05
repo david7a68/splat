@@ -319,6 +319,7 @@ fn history_row(
 pub(crate) fn footer(
     root: &mut SplatRoot,
     note: uuid::Uuid,
+    scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let frame = PaneFrame::new();
@@ -333,6 +334,7 @@ pub(crate) fn footer(
     );
     kit::messages::lines(
         ElementId::Name(format!("tracker-history-footer-{note}").into()),
+        scope,
         messages.into_plain(),
         cx.listener(
             |root, pressed: &kit::messages::Pressed<HistoryPress>, _, cx| {

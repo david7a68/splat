@@ -7,12 +7,17 @@
 //! ```ignore
 //! let frame = PaneFrame::new();
 //! let messages = page.list_messages(&frame, …);
-//! let lines = kit::messages::lines("timeline-footer", messages.into_plain(),
+//! let scope = kit::UndoScope::new("timeline-list");
+//! let lines = kit::messages::lines("timeline-footer", &scope, messages.into_plain(),
 //!     cx.listener(|root, pressed: &kit::messages::Pressed<ListAct>, _, cx| {
 //!         if let Some(press) = pressed.take() { …; cx.notify() }
 //!     }));
-//! kit::Pane::new("timeline-list").footer_all(lines)
+//! kit::Pane::new("timeline-list").scope(&scope).footer_all(lines)
 //! ```
+//!
+//! Each line's Undo is a `kit::Undo` in the given scope (`kit::undo_key`): Ctrl+Z presses it
+//! where the keyboard is in that scope's surface.
+use super::undo_key::{Undo, UndoScope};
 use super::{Button, IconButton, Link, Message, Tone};
 use crate::design::outcome::Press;
 use crate::design::outcome::plain::{ChoiceForm, PlainLine};
@@ -47,9 +52,10 @@ pub fn tone(tone: crate::design::Tone) -> Tone {
     }
 }
 
-/// Every line, in the order given, each with its own id under `id`.
+/// Every line, in the order given, each with its own id under `id`, its Undo in `scope`.
 pub fn lines<A: Clone + 'static>(
     id: impl Into<ElementId>,
+    scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
     on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
@@ -59,35 +65,46 @@ pub fn lines<A: Clone + 'static>(
         .into_iter()
         .enumerate()
         .map(|(at, line)| {
-            message(line_id(&id, at, &line), line, on_press.clone(), false).into_any_element()
+            message(
+                line_id(&id, at, &line),
+                scope,
+                line,
+                on_press.clone(),
+                false,
+            )
+            .into_any_element()
         })
         .collect()
 }
 
-/// Every line, as `lines`, with each Undo fitted to the footer's width.
+/// The room a footer gives its lines (`lines_in`): its width, and its kept Undo widths.
+pub struct Room<'a> {
+    pub width: gpui::Pixels,
+    pub widths: &'a mut UndoWidths,
+}
+
+/// Every line, as `lines`, with each Undo fitted to the footer's `room`. `scope` may be a
+/// surface far from the footer (a DM screen tile's, for its results in the page's footer).
 pub fn lines_in<A: Clone + 'static>(
     id: impl Into<ElementId>,
+    scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
-    width: gpui::Pixels,
-    widths: &mut UndoWidths,
+    room: Room<'_>,
     window: &Window,
+    cx: &App,
     on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
     let id: ElementId = id.into();
     let on_press: OnPress<A> = Rc::new(on_press);
+    let Room { width, widths } = room;
     lines
         .into_iter()
         .enumerate()
         .map(|(at, line)| {
-            let label = label_of(&line, window, widths, width);
-            message_in(
-                line_id(&id, at, &line),
-                line,
-                on_press.clone(),
-                false,
-                label,
-            )
-            .into_any_element()
+            let id = line_id(&id, at, &line);
+            let keyed = super::undo_key::shows_key(&undo_id(&id), window, cx);
+            let label = label_of(&line, window, widths, width, keyed);
+            message_in(id, scope, line, on_press.clone(), false, label).into_any_element()
         })
         .collect()
 }
@@ -105,28 +122,39 @@ pub enum UndoLabel {
     Short,
 }
 
+/// The element id of the Undo of the line `line` (`line_id`).
+fn undo_id(line: &ElementId) -> ElementId {
+    ElementId::NamedChild(std::sync::Arc::new(line.clone()), "undo".into())
+}
+
 /// An Undo of `words` with `label`: a quiet button that may start a line.
 fn undo_button(id: ElementId, words: &str, label: UndoLabel) -> Button {
-    match label {
+    super::undo_key::look(match label {
         UndoLabel::Whole => Button::quiet(id, words.to_owned()),
         UndoLabel::Short => Button::quiet(id, UNDO_SHORT)
             .name(words.to_owned())
             .hint(words.to_owned()),
-    }
-    .icon(icons::UNDO)
+    })
     .density(Density::Read)
     .line_start()
 }
 
-/// Use the whole label if its button fits on a line at the message's text edge.
+/// Use the whole label if its button fits on a line at the message's text edge. `keyed`: it
+/// shows Ctrl+Z after its words (`kit::undo_key`).
 fn undo_label(
     window: &Window,
     widths: &mut UndoWidths,
     width: gpui::Pixels,
     words: &str,
+    keyed: bool,
 ) -> UndoLabel {
     let (button, hang) = widths.whole(window, words);
-    if widths.lead(window) + button - hang <= width {
+    let key = if keyed {
+        widths.key(window)
+    } else {
+        gpui::px(0.0)
+    };
+    if widths.lead(window) + button + key - hang <= width {
         UndoLabel::Whole
     } else {
         UndoLabel::Short
@@ -139,9 +167,10 @@ fn label_of<A>(
     window: &Window,
     widths: &mut UndoWidths,
     width: gpui::Pixels,
+    keyed: bool,
 ) -> UndoLabel {
     line.undo.as_ref().map_or(UndoLabel::Whole, |undo| {
-        undo_label(window, widths, width, &undo.label)
+        undo_label(window, widths, width, &undo.label, keyed)
     })
 }
 
@@ -157,6 +186,8 @@ thread_local! {
 pub struct UndoWidths {
     /// The message's lead (`Message::lead`), whose icons' font is fixed: measured once.
     lead: Option<gpui::Pixels>,
+    /// The room Ctrl+Z takes after an Undo's words (`Button::key_room`): measured once.
+    key: Option<gpui::Pixels>,
     undos: Vec<UndoWidth>,
 }
 
@@ -184,6 +215,13 @@ impl UndoWidths {
             #[cfg(test)]
             MEASURED.with(|measured| measured.set(measured.get() + 1));
             Message::lead(window)
+        })
+    }
+
+    /// The room the key takes after an Undo's words.
+    fn key(&mut self, window: &Window) -> gpui::Pixels {
+        *self.key.get_or_insert_with(|| {
+            Button::key_room(Self::measure(window, Type::Small, super::undo_key::KEY))
         })
     }
 
@@ -234,16 +272,18 @@ fn line_id<A>(id: &ElementId, at: usize, line: &PlainLine<A>) -> ElementId {
 /// `small`: a row's own message.
 pub fn message<A: Clone + 'static>(
     id: ElementId,
+    scope: &UndoScope,
     line: PlainLine<A>,
     on_press: OnPress<A>,
     small: bool,
 ) -> Message {
-    message_in(id, line, on_press, small, UndoLabel::Whole)
+    message_in(id, scope, line, on_press, small, UndoLabel::Whole)
 }
 
 /// `message`, with its Undo's label as `undo_label` gave it.
 fn message_in<A: Clone + 'static>(
     id: ElementId,
+    scope: &UndoScope,
     line: PlainLine<A>,
     on_press: OnPress<A>,
     small: bool,
@@ -322,20 +362,26 @@ fn message_in<A: Clone + 'static>(
         message = message.after(super::text::text(Type::Small, c.muted, reason.to_owned()));
     }
     if let Some(undo) = &line.undo {
-        let (line, on_press) = (line.clone(), on_press.clone());
-        // It may start a line (under the words, or wrapped there): its words start at the text
-        // edge, and beside the words the band's gap takes its hang back.
-        let button = undo_button(child("undo"), &undo.label, undo_label);
-        if !under {
-            message = message.hang(button.hang());
-        }
-        message = message.action(button.blocked(undo.locked.clone()).on_click(
-            move |_, window, cx| {
+        // One press for the button and for Ctrl+Z (`kit::undo_key`), so the key does exactly
+        // what the button does.
+        let press: super::undo_key::Press = {
+            let (line, on_press) = (line.clone(), on_press.clone());
+            Rc::new(move |window, cx| {
                 if let Some(press) = line.press_undo() {
                     on_press(&Pressed(RefCell::new(Some(press))), window, cx);
                 }
-            },
-        ));
+            })
+        };
+        // It may start a line (under the words, or wrapped there): its words start at the text
+        // edge, and beside the words the band's gap takes its hang back.
+        let button = undo_button(undo_id(&id), &undo.label, undo_label);
+        if !under {
+            message = message.hang(button.hang());
+        }
+        message = message.action(
+            Undo::with_press(scope, line.ticket_order(), button, press)
+                .blocked(undo.locked.clone()),
+        );
     }
     // A message whose choices have help puts each choice on a line of its own, its help under it
     // (ruling M8: the help reads as its own choice's, never the next one's).
