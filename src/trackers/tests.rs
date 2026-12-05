@@ -678,48 +678,59 @@ fn day_marks_follow_the_campaigns_day_count() {
     // An entry for a day mark that no note in play has is kept and named, as a tracker's.
     assert_eq!(race.trackers.state.unknown, [("old_calendar".into(), 1)]);
 
-    // A failed save records nothing and keeps nothing.
+    // A failed save records nothing and keeps nothing. A user whom file modes do not stop
+    // (root) has no failed save to check.
     let month = race.trackers.state.due[0].clone();
     let mut mode = fs::metadata(&race.campaign.path).unwrap().permissions();
     mode.set_mode(0o555);
     fs::set_permissions(&race.campaign.path, mode.clone()).unwrap();
-    race.trackers
-        .done(&month, &[true], &race.trackers.asker(TRACKERS));
+    let probe = race.campaign.path.join(".mode-probe");
+    let modes_hold = fs::write(&probe, "").is_err();
+    let _ = fs::remove_file(&probe);
+    if modes_hold {
+        race.trackers
+            .done(&month, &[true], &race.trackers.asker(TRACKERS));
+    }
     mode.set_mode(0o755);
     fs::set_permissions(&race.campaign.path, mode).unwrap();
-    assert!(matches!(
-        race.trackers.unrecorded(),
-        Some(Unrecorded::NotSaved(_))
-    ));
-    assert_eq!(file(&race), outside);
-    assert_eq!(race.trackers.state.due[0].days, [92, 122]);
+    if modes_hold {
+        assert!(matches!(
+            race.trackers.unrecorded(),
+            Some(Unrecorded::NotSaved(_))
+        ));
+        assert_eq!(file(&race), outside);
+        assert_eq!(race.trackers.state.due[0].days, [92, 122]);
+    }
 
     // A Timeline that cannot be read: no day notice shows, never an old one, the Due list
     // says why, and an act on a day row writes nothing. A notice at a value still shows.
     let timeline = race.campaign.path.join(crate::timeline::FILE);
     let readable = fs::read(&timeline).unwrap();
     fs::set_permissions(&timeline, fs::Permissions::from_mode(0o000)).unwrap();
-    race.timeline.reload();
-    race.trackers.follow_clock(clock(&race.timeline));
-    let t = &race.trackers;
-    let why = t.state.clock_not_read.clone().unwrap_or_default();
-    // The cause in plain words, from the error's kind (`file_fault`): never the system's.
-    assert!(
-        why.starts_with("Splat has no permission to read Timeline.md."),
-        "{why}"
-    );
-    assert!(!why.contains("os error"), "{why}");
-    assert_eq!(t.due(), 1, "Party's First seal");
-    race.trackers
-        .dismiss(&month, &race.trackers.asker(TRACKERS));
-    assert_eq!(
-        race.trackers.unrecorded(),
-        Some(refused(
-            recorded(&month.name(&race.trackers.rules)),
-            Refused::TimelineUnreadable
-        ))
-    );
-    assert_eq!(file(&race), outside);
+    // A user who may read anything (root) reads it: then there is no failed read to check.
+    if fs::read(&timeline).is_err() {
+        race.timeline.reload();
+        race.trackers.follow_clock(clock(&race.timeline));
+        let t = &race.trackers;
+        let why = t.state.clock_not_read.clone().unwrap_or_default();
+        // The cause in plain words, from the error's kind (`file_fault`): never the system's.
+        assert!(
+            why.starts_with("Splat has no permission to read Timeline.md."),
+            "{why}"
+        );
+        assert!(!why.contains("os error"), "{why}");
+        assert_eq!(t.due(), 1, "Party's First seal");
+        race.trackers
+            .dismiss(&month, &race.trackers.asker(TRACKERS));
+        assert_eq!(
+            race.trackers.unrecorded(),
+            Some(refused(
+                recorded(&month.name(&race.trackers.rules)),
+                Refused::TimelineUnreadable
+            ))
+        );
+        assert_eq!(file(&race), outside);
+    }
     fs::set_permissions(&timeline, fs::Permissions::from_mode(0o644)).unwrap();
 
     // A day passes while Splat is closed: another program adds 30 days to the Timeline.
@@ -793,6 +804,11 @@ fn day_marks_follow_the_campaigns_day_count() {
     ] {
         fs::write(&timeline, text).unwrap();
         fs::set_permissions(&timeline, fs::Permissions::from_mode(mode)).unwrap();
+        // A user who may read anything (root) reads it: no failed read to check.
+        if mode == 0o000 && fs::read(&timeline).is_ok() {
+            fs::set_permissions(&timeline, fs::Permissions::from_mode(0o644)).unwrap();
+            continue;
+        }
         app.trackers.press_done_in_view(&month, vec![true]);
         app.apply_tracker_act();
         fs::set_permissions(&timeline, fs::Permissions::from_mode(0o644)).unwrap();
