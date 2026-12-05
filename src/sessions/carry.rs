@@ -1158,11 +1158,9 @@ impl Mark {
     }
 }
 
-/// One line of the open note that is an embed of a session note's heading, as Read draws it.
+/// One line of the open note that is an embed of a note or of its heading, as Read draws it.
 #[derive(Clone, Debug)]
 pub(super) struct EmbedLine {
-    /// The line as the note holds it.
-    line: String,
     shown: Shown,
 }
 
@@ -1193,6 +1191,8 @@ pub(super) enum EmbedFault {
     Many { name: String, count: usize },
     /// The open note embeds itself.
     Itself { name: String },
+    /// The note's file cannot be read now (gone or unreadable since the index read it).
+    Unreadable { name: String },
 }
 
 impl design::outcome::Fault for EmbedFault {
@@ -1217,6 +1217,10 @@ impl design::outcome::Fault for EmbedFault {
             ),
             Self::Itself { name } => crate::sentence!(
                 "This note embeds itself ({}), so the embed shows nothing.",
+                name
+            ),
+            Self::Unreadable { name } => crate::sentence!(
+                "{} cannot be read now, so its embed shows nothing.",
                 name
             ),
         }
@@ -1244,20 +1248,6 @@ impl design::outcome::Fault for EmbedGone {
     }
 }
 
-/// Whether a link names this file: the link's whole path, by whole folder names, ends the
-/// file's path, as Obsidian reads `Archive/Same`. `Deleted/Same` does not name `Same.md`. A
-/// link's separator is `/` only, as the index reads it.
-fn names_file(path: &Path, link: &str) -> bool {
-    let link = link.to_lowercase();
-    let link = link.trim_start_matches('/').trim_end_matches(".md");
-    let file = path
-        .with_extension("")
-        .to_string_lossy()
-        .replace('\\', "/")
-        .to_lowercase();
-    file == link || file.ends_with(&format!("/{link}"))
-}
-
 /// The target (a note's name or path) and the heading, if any, of a line that is only an embed
 /// of a note or of a note's heading. An embed inside a callout or a list item is not such a
 /// line; nor is an embed of a file that is not a note (an image), or of a block (`#^id`).
@@ -1274,6 +1264,49 @@ fn embed_target(line: &str) -> Option<(&str, Option<&str>)> {
         && !other_file
         && heading.is_none_or(|heading| !heading.is_empty() && !heading.starts_with('^')))
     .then_some((name, heading))
+}
+
+/// The open note's embed lines in order, and each line's place among them.
+#[derive(Default)]
+struct Embeds {
+    lines: Vec<EmbedLine>,
+    by_line: std::collections::HashMap<String, usize>,
+}
+
+/// The session notes by every end of their paths that a link can name (as Obsidian reads a link): whole
+/// folder names, lower case, without `.md`. Made once for each preparation, in O(notes × the
+/// depth of their paths).
+struct SessionPaths(std::collections::HashMap<String, Vec<usize>>);
+
+impl SessionPaths {
+    fn of(notes: &[Note]) -> Self {
+        let mut ends: std::collections::HashMap<String, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (at, note) in notes.iter().enumerate() {
+            let file = note
+                .path
+                .with_extension("")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            let mut end = file.as_str();
+            loop {
+                ends.entry(end.to_owned()).or_default().push(at);
+                match end.split_once('/') {
+                    Some((_, rest)) if !rest.is_empty() => end = rest,
+                    _ => break,
+                }
+            }
+        }
+        Self(ends)
+    }
+
+    /// The notes a link names: the whole path, or its end at a folder, in any case.
+    fn named(&self, link: &str) -> &[usize] {
+        let link = link.to_lowercase();
+        let link = link.trim_start_matches('/').trim_end_matches(".md");
+        self.0.get(link).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// One part of Read's words: Markdown, or the embed with this place in the list.
@@ -1323,28 +1356,32 @@ fn chunks(text: &str, mark: Option<Mark>) -> Vec<Chunk> {
 }
 
 impl Sessions {
-    /// The open note's embeds of notes and of their headings. Each target is resolved as every
-    /// link of the campaign is (`ContentIndex::resolve_link`): a note shows its words, or its
-    /// heading's; a session note's heading that is gone says so (`EmbedGone`); a name no note
-    /// has, a heading the note lacks, a name two notes share and the note itself are each a
-    /// named state (`EmbedFault`); every embed while there is no index stays a link. One level:
-    /// an embed in the shown words is drawn as a link, so no embed can show itself again. The
-    /// words are read here, when Read is prepared, never when the index loads.
+    /// The open note's embeds of notes and of their headings, each line once. Each target is
+    /// resolved as every link of the campaign is (`ContentIndex::resolve_link`): a note shows its
+    /// words, or its heading's, read from its file now; a session note's heading that is gone says
+    /// so (`EmbedGone`); a name no note has, a heading the note lacks, a name two notes share, the
+    /// note itself and a file that cannot be read are each a named state (`EmbedFault`); every
+    /// embed while there is no index stays a link. One level: an embed in the shown words is drawn
+    /// as a link, so no embed can show itself again. The words are read here, when Read is
+    /// prepared (`ReadKey`: a new index after an outside change prepares again), never when the
+    /// index loads and never on a frame. O(the note's lines + its embeds + the session notes).
     fn embeds(
         &self,
         body: &str,
         found: &Headings,
         index: Option<&crate::lookup::ContentIndex>,
         book: &Book,
-    ) -> Vec<EmbedLine> {
+    ) -> Embeds {
         use super::gpui_facade::EmbedFrom;
+        let mut embeds = Embeds::default();
         let Some(index) = index else {
-            return Vec::new();
+            return embeds;
         };
+        let sessions = SessionPaths::of(&self.notes);
+        let root = self.campaign_root();
         let open = self
             .selected
             .and_then(|id| self.notes.iter().find(|note| note.id == id));
-        let mut embeds = Vec::new();
         // The note's lines of words (`Headings::blocks`): an embed in a code block shows as code.
         for block in found.blocks(body, 0..body.len()) {
             let Kind::Words(line) = block.kind else {
@@ -1353,10 +1390,8 @@ impl Sessions {
             let Some((name, heading)) = embed_target(line) else {
                 continue;
             };
-            if embeds
-                .iter()
-                .any(|embed: &EmbedLine| embed.line == line.trim_end())
-            {
+            let line = line.trim_end();
+            if embeds.by_line.contains_key(line) {
                 continue;
             }
             let gone = |heading: &str| {
@@ -1375,29 +1410,27 @@ impl Sessions {
                 // A session note at the link's whole path keeps it a link while it has the
                 // heading: the index has not read the note yet (`refresh`), or the link names
                 // part of its path. Without such a note, or without the heading, it is gone.
-                crate::world::Go::Missing(_) => {
-                    let mut at = self
-                        .notes
-                        .iter()
-                        .filter(|note| names_file(&note.path, name));
-                    match (at.next(), at.next(), heading) {
-                        (None, _, Some(heading)) => gone(heading),
-                        (None, _, None) => fault(EmbedFault::Missing {
-                            name: name.to_owned(),
-                        }),
-                        (Some(note), None, Some(heading))
-                            if fs::read_to_string(&note.path)
-                                .ok()
-                                .and_then(|text| section_text(body_of(&text), heading))
-                                .is_none() =>
-                        {
-                            gone(heading)
-                        }
-                        _ => continue,
+                crate::world::Go::Missing(_) => match (sessions.named(name), heading) {
+                    ([], Some(heading)) => gone(heading),
+                    ([], None) => fault(EmbedFault::Missing {
+                        name: name.to_owned(),
+                    }),
+                    (&[note], Some(heading))
+                        if fs::read_to_string(&self.notes[note].path)
+                            .ok()
+                            .and_then(|text| section_text(body_of(&text), heading))
+                            .is_none() =>
+                    {
+                        gone(heading)
                     }
-                }
+                    _ => continue,
+                },
                 crate::world::Go::Item(at, _) => {
                     let item = &index.items[at];
+                    let session = sessions
+                        .named(&item.entry.path)
+                        .first()
+                        .map(|&note| &self.notes[note]);
                     if open.is_some_and(|note| note.path.ends_with(&item.entry.path)) {
                         fault(EmbedFault::Itself {
                             name: name.to_owned(),
@@ -1406,11 +1439,7 @@ impl Sessions {
                         // A Library entry has its own reader: its embed stays a link to it.
                         continue;
                     } else if item.note_role() == Some(crate::world::Role::Session) {
-                        let Some(note) = self
-                            .notes
-                            .iter()
-                            .find(|note| note.path.ends_with(&item.entry.path))
-                        else {
+                        let Some(note) = session else {
                             continue;
                         };
                         match fs::read_to_string(&note.path)
@@ -1425,13 +1454,20 @@ impl Sessions {
                             None => gone(heading.unwrap_or_default()),
                         }
                     } else {
-                        match part(&item.entry.body) {
-                            Some(words) => Shown::Words {
+                        // The file as it is now, not the words the index read.
+                        let text = root
+                            .as_ref()
+                            .and_then(|root| fs::read_to_string(root.join(&item.entry.path)).ok());
+                        match text.map(|text| part(body_of(&text))) {
+                            None => fault(EmbedFault::Unreadable {
+                                name: name.to_owned(),
+                            }),
+                            Some(Some(words)) => Shown::Words {
                                 from: EmbedFrom::Note(name.to_owned()),
                                 label: item.entry.name.clone(),
                                 words: super::words_to_read(&words, book),
                             },
-                            None => match heading {
+                            Some(None) => match heading {
                                 Some(heading) => fault(EmbedFault::NoSection {
                                     name: name.to_owned(),
                                     heading: heading.to_owned(),
@@ -1448,10 +1484,8 @@ impl Sessions {
                 }),
                 _ => continue,
             };
-            embeds.push(EmbedLine {
-                line: line.trim_end().to_owned(),
-                shown,
-            });
+            embeds.by_line.insert(line.to_owned(), embeds.lines.len());
+            embeds.lines.push(EmbedLine { shown });
         }
         embeds
     }
@@ -1529,18 +1563,16 @@ impl Sessions {
         let found = crate::sessions::headings(&body);
         let embeds = match mark {
             Some(_) => self.embeds(&body, &found, index, book),
-            None => Vec::new(),
+            None => Embeds::default(),
         };
         let marked = match mark {
-            Some(mark) if !embeds.is_empty() => {
+            Some(mark) if !embeds.lines.is_empty() => {
                 // The same blocks as `embeds` read: a line in a code block stays as it is.
                 found
                     .blocks(&body, 0..body.len())
                     .map(|block| {
                         let embed = match block.kind {
-                            Kind::Words(line) => embeds
-                                .iter()
-                                .position(|embed| embed.line == line.trim_end()),
+                            Kind::Words(line) => embeds.by_line.get(line.trim_end()).copied(),
                             Kind::Heading | Kind::Code { .. } => None,
                         };
                         match embed {
@@ -1585,7 +1617,7 @@ impl Sessions {
             summary,
             before,
             after,
-            embeds,
+            embeds: embeds.lines,
         });
         self.carries.read = Some((key, Arc::clone(&prepared)));
         Some(prepared)
@@ -1820,6 +1852,7 @@ mod tests {
             folder: Some(dir.clone()),
             draft: Some(Draft::open(&tonight.path, tonight.id).unwrap()),
             reading_note: true,
+            campaign: Some(campaign.clone()),
             ..Sessions::default()
         };
         let load = || crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -1868,8 +1901,14 @@ mod tests {
             ("chive/Same", false),
             ("Archive\\Same", false),
         ] {
+            let note = Note {
+                path: dir.join("Archive/Same.md"),
+                ..page.notes[0].clone()
+            };
             assert_eq!(
-                names_file(&dir.join("Archive/Same.md"), link),
+                !SessionPaths::of(std::slice::from_ref(&note))
+                    .named(link)
+                    .is_empty(),
                 names,
                 "{link}"
             );
@@ -1924,6 +1963,20 @@ mod tests {
             last.link()
         )));
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), carried);
+        // An embed reads the note's file when Read is prepared, not the words the index read:
+        // with the old index, the gate's new words show; a gone file is a named fault.
+        fs::write(root.path().join("Gate.md"), "The gate is bronze.\n").unwrap();
+        page.carries.scanned();
+        let shown = read(&mut page, &index);
+        assert!(shown.contains("Gate\nThe gate is bronze."), "{shown}");
+        assert!(!shown.contains("The gate is iron."), "{shown}");
+        fs::remove_file(root.path().join("Gate.md")).unwrap();
+        page.carries.scanned();
+        let shown = read(&mut page, &index);
+        assert!(
+            shown.contains("Gate cannot be read now, so its embed shows nothing."),
+            "{shown}"
+        );
     }
 
     /// T18.3: the recap's embed, the plan lines still to come and the open threads, each once,
