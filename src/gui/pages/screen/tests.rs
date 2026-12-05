@@ -4836,30 +4836,30 @@ fn section_tile_states() {
         let words = session_words(&mut shell);
         let recap = crate::sessions::section(&words, "Recap").expect("the heading");
         assert!(
-            words[recap.words].trim_end().ends_with("]] x"),
-            "no link, and the words go on at the caret: {words:?}"
+            words[recap.words].trim_end().ends_with("]] [[gax"),
+            "Escape leaves the words, and they go on at the caret: {words:?}"
         );
-        // The menu belongs to the editor it opened in: once the tile shows another heading, it
+        // The picker belongs to the editor it opened in: once the tile shows another heading, it
         // reads as closed. The body's scroll place belongs to its note and heading too: another
         // heading starts at the top.
         shell.type_text(" /");
-        assert!(shell.bounds("Generate NPC").is_some(), "the menu opens");
-        // The menu ends when its tile leaves the screen: after a change of grid and back it does
+        assert!(shell.bounds("Link picker").is_some(), "the picker opens");
+        // The picker ends when its tile leaves the screen: after a change of grid and back it does
         // not show again without a key. A new `/` in the tile opens it again.
         shell.press("ctrl-2");
         assert_eq!(grid_shown(&mut shell), "Party");
         shell.press("ctrl-1");
         assert_eq!(grid_shown(&mut shell), "Notes");
         assert!(
-            shell.bounds("Generate NPC").is_none(),
-            "a change of grid and back ended the menu"
+            shell.bounds("Link picker").is_none(),
+            "a change of grid and back ended the picker"
         );
         shell.press("alt-3");
         shell.press("enter");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("plan"));
         shell.type_text(" /");
         assert!(
-            shell.bounds("Generate NPC").is_some(),
+            shell.bounds("Link picker").is_some(),
             "a new / opens it again"
         );
         let scrolled = tab_state(&mut shell, "happened", |state| state.body.offset().y);
@@ -4869,8 +4869,8 @@ fn section_tile_states() {
         );
         write_screen(&mut shell, &screen("what happened", "Open threads"));
         assert!(
-            shell.bounds("Generate NPC").is_none(),
-            "the menu of an editor no longer shown reads as closed"
+            shell.bounds("Link picker").is_none(),
+            "the picker of an editor no longer shown is closed"
         );
         assert_eq!(
             tab_state(&mut shell, "happened", |state| state.body.offset().y),

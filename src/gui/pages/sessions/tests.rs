@@ -434,15 +434,13 @@ fn session_notes_small_window() {
         &mut shell,
         "session-notes__04-session-write-note-tab__960x640",
     );
-    // In the tab layout, the `/` menu's Search field is the note's own: the Note tab stays, with
-    // its menu and field.
+    // In the tab layout, the link picker is the note's own: the Note tab stays, with its picker.
     shell.click("Note text");
     shell.press("ctrl-end");
-    shell.type_text(" /");
-    shell.click("Search");
+    shell.type_text(" [[wolf");
     assert!(
-        shell.bounds("Search to link").is_some(),
-        "the note's search field stays drawn in the tab layout"
+        shell.bounds("Link picker").is_some(),
+        "the note's link picker stays drawn in the tab layout"
     );
     assert!(
         shell.bounds("Note text").is_some(),
@@ -2950,7 +2948,7 @@ fn notes_panel_beside_another_page() {
     shell.settle();
     panel_caret(&mut shell, &str::len);
     shell.type_text(" /");
-    assert!(shell.bounds("Generate NPC").is_some());
+    assert!(shell.bounds("Link picker").is_some());
     shell.press("escape");
     assert_eq!(note_words(&mut shell), format!("{sample} /"));
     let task_box = shell
