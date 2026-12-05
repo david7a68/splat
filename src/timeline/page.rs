@@ -8,11 +8,8 @@ use crate::design::{
         PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
     },
 };
-use crate::state_context::StateContext;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use uuid::Uuid;
-
-const UNDO_ADD_FOR: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Filter {
@@ -411,8 +408,8 @@ impl RestRulingAction {
 }
 
 /// The Timeline page's add result: the event the buttons added, until the DM opens another
-/// event, the event is gone from the book, or `UNDO_ADD_FOR` passes on the frame clock, so it
-/// cannot undo the wrong event. The page's owner update (`settle_added`) ends it, before any
+/// event or the event is gone from the book, so it cannot undo the wrong event. No timer ends
+/// it: an Undo stays until the next act on its object (AGENTS.md, Undo). The page's owner update (`settle_added`) ends it, before any
 /// footer reads it.
 pub struct JustAdded {
     file: super::TimelineFile,
@@ -428,7 +425,6 @@ impl design::results::Kept for JustAdded {
         disk_changed: design::results::DiskChanged::Checked,
         press: design::results::Press::Undo,
     };
-    const LIFE: Option<Duration> = Some(UNDO_ADD_FOR);
     fn owner(&self) -> super::TimelineFile {
         self.file.clone()
     }
@@ -713,13 +709,11 @@ impl TimelinePage {
             .end_unreachable(|added| selected.as_ref() == Some(&added.id));
     }
 
-    /// The Add result's owner update, before any footer reads it (ruling L9): its life on the
-    /// frame clock ends it (`Results::expire`, which asks for a repaint at the end); a change of
-    /// the book that lost its event ends it, checked only when the book's revision changed (an
-    /// unreadable book keeps the events it had, so its Add stands until its life ends; a book
-    /// of another file is another owner, so its Add shows no more); another selection ends it.
-    pub fn settle_added(&mut self, ctx: &StateContext, book: &Book) {
-        self.added.expire(ctx);
+    /// The Add result's owner update, before any footer reads it (ruling L9): a change of the
+    /// book that lost its event ends it, checked only when the book's revision changed (an
+    /// unreadable book keeps the events it had, so its Add stands; a book of another file is
+    /// another owner, so its Add shows no more); another selection ends it.
+    pub fn settle_added(&mut self, book: &Book) {
         let revision = book.revision();
         if self.added_seen != Some(revision) {
             self.added_seen = Some(revision);
@@ -919,17 +913,14 @@ impl TimelinePage {
     }
 
     /// An event the DM just added (with the buttons or `Start with day 1`): it opens, its Title
-    /// takes the keyboard, and its result keeps its Undo for `UNDO_ADD_FOR`.
-    pub fn record_added(&mut self, id: String, book: &Book, ctx: &StateContext) {
+    /// takes the keyboard, and its result keeps its Undo until the next act on it.
+    pub fn record_added(&mut self, id: String, book: &Book) {
         self.reveal(&id, book);
         self.focus_title = true;
-        self.added.record_timed(
-            JustAdded {
-                file: book.file(),
-                id,
-            },
-            ctx,
-        );
+        self.added.record(JustAdded {
+            file: book.file(),
+            id,
+        });
     }
 
     /// What the DM chose in the list's message footer, done after the footer is drawn: an Undo
@@ -1460,8 +1451,7 @@ mod tests {
     /// (A gone, B unchanged; an edit that keeps it is the control); and at once when another event
     /// is opened. Unchanged settles build the kept line no more.
     #[test]
-    fn the_add_result_ends_by_the_frame_clock() {
-        let ctx = StateContext::new();
+    fn the_add_result_stays_until_the_next_act_not_a_clock() {
         let dir = tempfile::tempdir().unwrap();
         let mut book = Book::default();
         book.open(Some(dir.path()));
@@ -1485,8 +1475,8 @@ mod tests {
         let add = |page: &mut TimelinePage, book: &mut Book, at: f64| {
             crate::frame_clock::set(at);
             let id = book.add(Kind::Event, None);
-            page.record_added(id.clone(), book, &ctx);
-            page.settle_added(&ctx, book);
+            page.record_added(id.clone(), book);
+            page.settle_added(book);
             assert_eq!(page.selected.as_deref(), Some(id.as_str()), "it opens");
             id
         };
@@ -1497,9 +1487,10 @@ mod tests {
             "the add says so, with its Undo"
         );
         let start = crate::design::results::projection_work();
-        for at in [129.0, 129.5] {
+        // No timer ends it: an Undo stays until the next act on its object.
+        for at in [129.0, 130.0, 10_000.0] {
             crate::frame_clock::set(at);
-            page.settle_added(&ctx, &book);
+            page.settle_added(&book);
             assert_eq!(
                 shows(&mut page, &book, &mut notes),
                 (true, true),
@@ -1511,13 +1502,6 @@ mod tests {
             (quiet.built - start.built, quiet.bytes - start.bytes),
             (0, 0),
             "settles with no change build the kept line no more"
-        );
-        crate::frame_clock::set(130.0);
-        page.settle_added(&ctx, &book);
-        assert_eq!(
-            shows(&mut page, &book, &mut notes),
-            (false, false),
-            "30 s later the words and the Undo are gone together"
         );
         // F2 of the early review: a reload of the book that lost the added event ends its
         // result at the next settle; an edit that keeps it does not.
@@ -1535,7 +1519,7 @@ mod tests {
         book.save();
         edit_on_disk(&|_| true, Some("Toll bridge"));
         assert!(book.read_if_changed());
-        page.settle_added(&ctx, &book);
+        page.settle_added(&book);
         assert_eq!(
             shows(&mut page, &book, &mut notes),
             (true, true),
@@ -1544,7 +1528,7 @@ mod tests {
         let a2_id = a2.clone();
         edit_on_disk(&move |event| event.id != a2_id, None);
         assert!(book.read_if_changed());
-        page.settle_added(&ctx, &book);
+        page.settle_added(&book);
         assert_eq!(
             shows(&mut page, &book, &mut notes),
             (false, false),
@@ -1560,7 +1544,7 @@ mod tests {
         // Another event opened ends it at once.
         let a3 = add(&mut page, &mut book, 300.0);
         page.select(Some(b.clone()));
-        page.settle_added(&ctx, &book);
+        page.settle_added(&book);
         assert_eq!(
             shows(&mut page, &book, &mut notes),
             (false, false),

@@ -137,7 +137,7 @@ pub(crate) fn render(
     };
     let page_width = page_width(root, window, cx);
     {
-        let SplatRoot { app, ctx, .. } = root;
+        let app = &mut root.app;
         let page = &mut app.timeline_page;
         // Only a real change: the first show can already have an event to reveal.
         if page.campaign.is_some_and(|old| old != campaign) {
@@ -150,7 +150,7 @@ pub(crate) fn render(
             };
         }
         page.campaign = Some(campaign);
-        page.settle_added(ctx, &app.timeline);
+        page.settle_added(&app.timeline);
         // A pending reveal is its journey's: a changed selection drops it before any draw.
         if page
             .reveal_checks
@@ -208,8 +208,8 @@ pub(crate) fn render(
         .on_click(cx.listener(|root, _, _, cx| {
             let current = root.app.sessions.current();
             let id = root.app.timeline.add(Kind::Day, current);
-            let SplatRoot { app, ctx, .. } = root;
-            app.timeline_page.record_added(id, &app.timeline, ctx);
+            let app = &mut root.app;
+            app.timeline_page.record_added(id, &app.timeline);
             cx.notify();
         }));
         let body = kit::empty_state(
@@ -509,8 +509,8 @@ fn add_kind(root: &mut SplatRoot, kind: Kind) {
     } else {
         book.add(kind, current)
     };
-    let SplatRoot { app, ctx, .. } = root;
-    app.timeline_page.record_added(id, &app.timeline, ctx);
+    let app = &mut root.app;
+    app.timeline_page.record_added(id, &app.timeline);
 }
 
 /// Whether every kind of the Add strip fits on its line in `room` (`hanging_add_strip`'s fit):

@@ -2735,7 +2735,7 @@ impl Sessions {
                 };
                 // The row after the new one comes into view.
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
-                self.record_plan_add(&id, book, ctx);
+                self.record_plan_add(&id, book);
             }
             PlanAct::OpenScene => {
                 let mut field = crate::design::AddField::default();

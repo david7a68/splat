@@ -50,10 +50,10 @@ impl Owner for FolderLink {
 }
 
 /// `<event> added to <session>.` with `Undo add`: the plan's Add strip added an event to the
-/// session's timeline. It lives `plan::UNDO_ADD_FOR` on the frame clock; the Sessions owner
-/// update (`Sessions::settle_timed`) ends it then, and when the events no longer hold what the
-/// add left (their count, its label), checked only when the book's revision changed. Another
-/// session, or the DM's next act on the plan or its note, ends it (`owner_changed`).
+/// session's timeline. No timer ends it. The Sessions owner update (`Sessions::settle_timed`)
+/// ends it when the events no longer hold what the add left (their count, its label), checked
+/// only when the book's revision changed. Another session, or the DM's next act on the plan or
+/// its note, ends it (`owner_changed`).
 pub(super) struct PlanAdded {
     pub owner: OfSession,
     /// The added event.
@@ -74,7 +74,6 @@ impl Kept for PlanAdded {
         disk_changed: DiskChanged::Checked,
         press: Press::Undo,
     };
-    const LIFE: Option<std::time::Duration> = Some(super::plan::UNDO_ADD_FOR);
     fn owner(&self) -> OfSession {
         self.owner.clone()
     }

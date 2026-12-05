@@ -3168,15 +3168,14 @@ impl Sessions {
     /// here, by the frame clock, and asks for a repaint at its next end, so it ends with no
     /// input. No reader reads the clock.
     fn settle_timed(&mut self, ctx: &StateContext, book: &Book) {
-        self.settle_plan_add(ctx, book);
+        self.settle_plan_add(book);
         self.settle_words(ctx);
     }
 
-    /// The plan's Add result: its life ends it (`Results::expire`); so does a book whose events
-    /// no longer hold what the add left (their count, its label), checked only when the book's
-    /// revision changed (a reload, a file event, an edit), never on an unchanged frame.
-    fn settle_plan_add(&mut self, ctx: &StateContext, book: &Book) {
-        self.added.expire(ctx);
+    /// The plan's Add result: a book whose events no longer hold what the add left (their count,
+    /// its label) ends it, checked only when the book's revision changed (a reload, a file event,
+    /// an edit), never on an unchanged frame.
+    fn settle_plan_add(&mut self, book: &Book) {
         let revision = book.revision();
         if self.added_seen == Some(revision) {
             return;

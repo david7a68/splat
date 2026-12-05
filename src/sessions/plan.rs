@@ -2,7 +2,6 @@
 //! Add strip, a row's menu and its opened detail.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use super::{Plan, Sessions, kept, kept::PlanKind};
-use crate::state_context::StateContext;
 use crate::{
     design::{
         self, Tone,
@@ -29,12 +28,9 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use uuid::Uuid;
-
-/// How long the plan's Add result and its Undo live (`kept::PlanAdded`).
-pub(super) const UNDO_ADD_FOR: Duration = Duration::from_secs(30);
 
 /// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
 /// ruling and the fights in its session) and the saved-run facts' (which of them keep their HP).
@@ -3204,7 +3200,7 @@ impl Sessions {
 
     /// An event the plan's Add strip just added: its title is its kind's word, and its result
     /// (`kept::PlanAdded`) keeps one step of Undo (both UIs).
-    pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book, ctx: &StateContext) {
+    pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book) {
         let session = self.selected;
         if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == *id) {
             event.title = event.kind.word().to_owned();
@@ -3218,7 +3214,7 @@ impl Sessions {
             to: self.session_name(session),
             count: book.events().len(),
         };
-        self.added.record_timed(added, ctx);
+        self.added.record(added);
         self.open_event = None;
     }
 
@@ -5432,7 +5428,7 @@ mod tests {
         let frame = |sessions: &mut Sessions| {
             sessions.last_scan = Some(Instant::now());
             sessions.poll(
-                &StateContext::new(),
+                &crate::state_context::StateContext::new(),
                 home_campaign.as_ref(),
                 &mut Book::default(),
             );
@@ -5865,7 +5861,7 @@ mod tests {
             ..Default::default()
         };
         let settings = ProcessingSettings::default();
-        let ctx = StateContext::new();
+        let ctx = crate::state_context::StateContext::new();
         let mut runs = Revised::new(vec![saved.clone()]);
         // The app's frame: the owner update, then the plan's footer.
         let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
@@ -5896,6 +5892,12 @@ mod tests {
         assert!(
             rest_stands(&lines) && keeps(&lines),
             "the rest's result names the fight that keeps its HP"
+        );
+        // No timer ends it: long after, the result and its Undo stand.
+        crate::frame_clock::set(crate::frame_clock::now() + 10_000.0);
+        assert!(
+            rest_stands(&footer(&mut page, &mut book, &runs)),
+            "the Add result's Undo stands until the next act"
         );
         let book_revision = book.revision();
         runs.revise(|runs| {
@@ -5962,7 +5964,7 @@ mod tests {
             ..Default::default()
         };
         let mut runs = vec![other, saved.clone()];
-        let ctx = StateContext::new();
+        let ctx = crate::state_context::StateContext::new();
         let mut revisions = crate::design::memo::Revised::new(());
         let resume = |page: &mut Sessions,
                       book: &mut Book,
