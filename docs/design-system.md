@@ -474,8 +474,12 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   stepper is read-only, so the two never look alike.
 - A modifier shows `+2` and `−1` with a true minus (`design::signed`) and reads back either form that the
   DM types (`−3`, `-3`, `+2`, `2`). Every typed signed number goes through one reader,
-  `design::parse_signed` (a run's amounts and initiative fields, Arrivals' totals, a typed roll, a
-  tracker's Amount, World's initiative). A number field keeps digits, `+`, `-` and the true minus
+  `design::parse_signed` (a run's initiative fields, Arrivals' totals, a typed roll, a
+  tracker's Amount, World's initiative). A run's Amount has its own reader, `dock::Amount::read`: a leading sign
+  is the verb (`+5` heals 5, `−7` deals 7, `=20` sets current HP to 20), a number or a sum (`3+4`) keeps the
+  pressed key's or button's verb, and words it cannot read stay in Amount with the reason in place of the
+  dock's second line until they change. A press whose verb the sign contradicts (Damage on `+5`) is refused
+  the same way, so a heal is never damage. A number field keeps digits, `+`, `-` and the true minus
   (`design::number_char`), so the DM can type what the app shows. A field never drops a sign from what was
   typed: `3−5` stays as typed and reads as nothing, so no other number is applied.
 - A count that can reach the thousands (`Stepper::grouped`) shows its digits grouped (`1,000`, as

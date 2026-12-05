@@ -1304,9 +1304,9 @@ impl Run {
             .is_some_and(|armed| armed.damage.is_some())
             && self.save_targets().contains(&row)
         {
-            let amount = crate::design::parse_signed(&self.amount)?;
+            let amount = super::dock::Amount::read(&self.amount).ok()?.damage()?;
             return self
-                .save_result(row, &self.amount_command(amount, Command::Damage))
+                .save_result(row, &self.amount_command(amount, super::dock::Act::Damage))
                 .map(BadgeSource::Words);
         }
         // Then a save's applied result: it lives in the run's state, so Undo takes it back.
@@ -2231,7 +2231,8 @@ mod tests {
         let before = hp(&run);
         let log = run.state.log.len();
         // Enter: the dock applies Amount to its targets, then clears both.
-        run.apply(run.amount_command(10, Command::Damage)).unwrap();
+        run.apply(run.amount_command(10, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         run.also.clear();
         run.halved.clear();
@@ -2375,7 +2376,7 @@ mod tests {
     /// What Enter in the dock does: apply Amount to the targets, then clear Amount and them.
     fn enter(run: &mut Run) {
         let amount = run.amount.parse().unwrap();
-        run.apply(run.amount_command(amount, Command::Damage))
+        run.apply(run.amount_command(amount, super::super::dock::Act::Damage))
             .unwrap();
         run.amount.clear();
         run.also.clear();
@@ -2778,7 +2779,7 @@ mod tests {
         // Amount names only rows that are still here.
         let amount = run.amount.parse().unwrap();
         assert!(
-            run.apply(run.amount_command(amount, Command::Damage))
+            run.apply(run.amount_command(amount, super::super::dock::Act::Damage))
                 .is_ok()
         );
     }
@@ -2814,7 +2815,8 @@ mod tests {
         // A DM who types another amount sees what Enter gives.
         run.amount = "7".into();
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
-        run.apply(run.amount_command(7, Command::Damage)).unwrap();
+        run.apply(run.amount_command(7, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
         // A row outside the save's targets says nothing.
@@ -2944,7 +2946,8 @@ mod tests {
         run.state.random = Random::controlled([1, 2, 3]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.amount, "6");
-        run.apply(run.amount_command(6, Command::Damage)).unwrap();
+        run.apply(run.amount_command(6, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         run.also.clear();
         run.halved.clear();
@@ -2969,7 +2972,7 @@ mod tests {
         run.target(later, None);
         assert_eq!(run.amount, "12");
         assert!(
-            run.save_results(&run.amount_command(12, Command::Damage))
+            run.save_results(&run.amount_command(12, super::super::dock::Act::Damage))
                 .contains(&(later, "Failed · 12 damage".into()))
         );
         assert_eq!(
@@ -2996,7 +2999,8 @@ mod tests {
         run.state.random = Random::controlled([2, 3, 4]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.amount, "9");
-        run.apply(run.amount_command(9, Command::Damage)).unwrap();
+        run.apply(run.amount_command(9, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         run.also.clear();
         run.halved.clear();
@@ -3059,7 +3063,8 @@ mod tests {
             .iter()
             .map(|row| run.state.participants[*row].hp)
             .collect();
-        run.apply(run.amount_command(14, Command::Damage)).unwrap();
+        run.apply(run.amount_command(14, super::super::dock::Act::Damage))
+            .unwrap();
         run.amount.clear();
         run.also.clear();
         run.halved.clear();

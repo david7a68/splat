@@ -464,17 +464,17 @@ impl Run {
 
     /// The same step on the selected row and on every other target, as one step of undo. Half
     /// is for damage, and it rounds down.
-    pub fn amount_command(&self, amount: i64, make: fn(usize, i64) -> Command) -> Command {
+    pub fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
         if self.also.is_empty() {
-            return make(self.selected, amount);
+            return act.command(self, self.selected, amount);
         }
-        let halves = matches!(make(0, 0), Command::Damage(..));
+        let halves = act == super::dock::Act::Damage;
         Command::Several(
             self.targets()
                 .into_iter()
                 .map(|index| {
                     let half = halves && self.halved.contains(&index);
-                    make(index, if half { amount / 2 } else { amount })
+                    act.command(self, index, if half { amount / 2 } else { amount })
                 })
                 .collect(),
         )

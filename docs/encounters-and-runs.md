@@ -43,7 +43,8 @@ An encounter group is a set of creatures you can add together during a fight.
    values stay as they were.
 2. Enter or roll initiative. Use **Tie** and the arrows to order tied
    participants. A shared roll needs no tie ruling.
-3. Use **Correct…** in the row menu to fill in missing HP.
+3. Use **Correct…** in the row menu to fill in missing HP. An absent
+   participant needs neither HP nor initiative. Set them when they arrive.
 4. Select **Begin combat**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.
@@ -55,12 +56,15 @@ Moving the current participant takes effect after **Next turn**.
 ### Record damage, conditions and effects
 
 - Select a row, type the final amount and press Enter to apply damage.
-  **Heal** and **Temp HP** are beside it. Ctrl+click adds targets. Use a row's
+  **Heal** and **Temp HP** are beside it. A sign says what Enter does: `+5`
+  heals 5, `-7` deals 7 and `=20` sets current HP to 20. A sum such as `3+4`
+  deals its total. Splat keeps text it cannot read in **Amount** and says why. Ctrl+click adds targets. Use a row's
   half mark to round its damage down for a save.
 - Select **Conditions** to set official conditions. Select a condition's
   name on the row to open its rule. Use **Correct** for HP and initiative
   corrections, notes or sync. At zero HP, party members can record death
-  saves on their cards.
+  saves on their cards. Any HP above zero, from a heal, a typed value or a
+  D&D Beyond sheet, clears the death saves.
 - Use **Effect** or **Other effect…** to write a reminder such as
   `Bless 10 rounds`. A duration counts down at the end of that participant's
   turn. `on its turn` repeats a reminder. You choose when to remove the effect.

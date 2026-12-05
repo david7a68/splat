@@ -117,6 +117,35 @@ fn encounter_run_live() {
     shell.press("enter");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
     shell.capture("encounter-run__05-hp-changed__1200x800");
+    // A leading sign is the verb, and a sum is its total: +3 heals, 1+2 deals 3. Words that
+    // do not read stay in Amount, and the dock says why.
+    shell.type_text("+3");
+    shell.press("enter");
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 4));
+    shell.type_text("1+2");
+    shell.press("enter");
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    shell.type_text("5-");
+    shell.press("enter");
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
+        "5-"
+    );
+    let refused = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("Splat cannot read \u{201c}5-\u{201d}."))
+    };
+    assert!(
+        refused(&mut shell),
+        "the dock says why: {:?}",
+        shell.texts()
+    );
+    shell.capture("encounter-run__05b-amount-refused__1200x800");
+    shell.press("backspace backspace");
+    assert!(!refused(&mut shell), "the reason ends with its words");
 
     // Conditions: the dock opens the tab; a toggle adds one; U takes it back.
     shell.click("id:run-dock-conditions");

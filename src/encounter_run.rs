@@ -303,6 +303,9 @@ pub struct Run {
     pub reroll: Option<rolling::Reroll>,
     /// The DM edited Amount since the run last put a save's damage there.
     pub amount_typed: bool,
+    /// Amount's words that a press could not read, with the reason (`Run::amount_refusal`).
+    /// It shows only while Amount still holds those words.
+    pub amount_refused: Option<(String, String)>,
     /// Participants, by key, whose inspiration the run spent and whose sheet does not show it
     /// yet. Saved with the run.
     pub spent_inspiration: BTreeSet<String>,
@@ -843,6 +846,7 @@ impl Run {
             asking: None,
             reroll: None,
             amount_typed: false,
+            amount_refused: None,
             spent_inspiration: BTreeSet::new(),
             sheet_inspiration: BTreeMap::new(),
             storage: None,
@@ -4505,6 +4509,7 @@ impl Run {
             asking: None,
             reroll: None,
             amount_typed: false,
+            amount_refused: None,
             spent_inspiration: saved.spent_inspiration,
             sheet_inspiration: BTreeMap::new(),
             selected: match saved.state.phase {
@@ -8479,7 +8484,8 @@ mod tests {
         run.halved.insert(1);
         let steps = run.history.len();
         let lines = run.state.log.len();
-        run.apply(run.amount_command(5, Command::Damage)).unwrap();
+        run.apply(run.amount_command(5, super::dock::Act::Damage))
+            .unwrap();
         assert_eq!(run.history.len(), steps + 1);
         assert_eq!(run.state.log.len(), lines + 2);
         assert_eq!(run.state.participants[0].hp, hp[0].map(|n| (n - 5).max(0)));
@@ -8494,7 +8500,7 @@ mod tests {
         // Half is for a save. Healing goes to every target in full.
         run.also.insert(1);
         run.halved.insert(1);
-        match run.amount_command(5, Command::Heal) {
+        match run.amount_command(5, super::dock::Act::Heal) {
             Command::Several(commands) => assert!(
                 commands
                     .iter()
