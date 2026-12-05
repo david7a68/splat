@@ -1349,7 +1349,8 @@ impl SessionPaths {
 /// One part of Read's words: Markdown, or the embed with this place in the list.
 #[derive(Debug)]
 enum Chunk {
-    Words(String),
+    /// Words to read, with their lines that are lines of the note (`lines_at`).
+    Words(String, Arc<[super::gpui_facade::LineAt]>),
     Embed(usize),
 }
 
@@ -1378,7 +1379,7 @@ fn chunks(text: &str, mark: Option<Mark>) -> Vec<Chunk> {
         match mark.and_then(|mark| mark.embed_at(line)) {
             Some(at) => {
                 if !part.trim().is_empty() {
-                    out.push(Chunk::Words(std::mem::take(&mut part)));
+                    out.push(Chunk::Words(std::mem::take(&mut part), Arc::new([])));
                 }
                 part.clear();
                 out.push(Chunk::Embed(at));
@@ -1387,9 +1388,55 @@ fn chunks(text: &str, mark: Option<Mark>) -> Vec<Chunk> {
         }
     }
     if !part.trim().is_empty() {
-        out.push(Chunk::Words(part));
+        out.push(Chunk::Words(part, Arc::new([])));
     }
     out
+}
+
+/// How many of the note's lines a line of Read's words is looked for in, after the last one
+/// found: a line Read changed (a comment taken out, a plan line compacted) is found in none, and
+/// the lines after it are still found. It keeps the map O(the note's lines).
+const LOOK_AHEAD: usize = 64;
+
+/// Each part's lines of words that are lines of `note`, found in order (`LineAt`): one walk over
+/// the note's lines for every part, in Read's order. A line Read drew from other words (a
+/// compacted plan line, a line with a comment taken out) is not found, and keeps no place of
+/// its own: the line found before it stands for it.
+fn place_lines<'a>(note: &str, chunks: impl Iterator<Item = &'a mut Chunk>) {
+    use super::gpui_facade::LineAt;
+    let lines: Vec<(usize, &str)> = note
+        .split_inclusive('\n')
+        .scan(0, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some((start, line.trim_end()))
+        })
+        .collect();
+    let mut next = 0;
+    for chunk in chunks {
+        let Chunk::Words(words, places) = chunk else {
+            continue;
+        };
+        let mut found = Vec::new();
+        let mut read = 0;
+        for line in words.split_inclusive('\n') {
+            let text = line.trim_end();
+            if !text.is_empty()
+                && let Some(ahead) = lines[next.min(lines.len())..]
+                    .iter()
+                    .take(LOOK_AHEAD)
+                    .position(|(_, note)| *note == text)
+            {
+                found.push(LineAt {
+                    read,
+                    note: lines[next + ahead].0,
+                });
+                next += ahead + 1;
+            }
+            read += line.len();
+        }
+        *places = found.into();
+    }
 }
 
 impl Sessions {
@@ -1640,7 +1687,7 @@ impl Sessions {
             (mark, words)
         });
         let text = super::words_to_read(&compact, book);
-        let (before, after, summary) = match summary {
+        let (mut before, mut after, summary) = match summary {
             Some((mark, words)) => match text.split_once(&mark.summary()) {
                 Some((before, after)) => (
                     chunks(before, Some(mark)),
@@ -1651,6 +1698,11 @@ impl Sessions {
             },
             None => (chunks(&text, mark), Vec::new(), None),
         };
+        // The map's note bytes are the draft's words (the editor's bytes), its own heading too.
+        place_lines(
+            draft.body.as_str(),
+            before.iter_mut().chain(after.iter_mut()),
+        );
         let prepared = Arc::new(Prepared {
             written,
             summary,
@@ -1676,7 +1728,10 @@ impl Sessions {
         chunks
             .iter()
             .filter_map(|chunk| match chunk {
-                Chunk::Words(words) => Some(ReadPart::Words(words.clone())),
+                Chunk::Words(words, lines) => Some(ReadPart::Words {
+                    words: words.clone(),
+                    lines: Arc::clone(lines),
+                }),
                 Chunk::Embed(at) => match prepared.embeds.get(*at).map(|embed| &embed.shown) {
                     Some(Shown::Words { from, label, words }) => Some(ReadPart::Embed {
                         from: from.clone(),
@@ -1904,7 +1959,7 @@ mod tests {
                     .into_iter()
                     .chain(view.after)
                     .map(|part| match part {
-                        ReadPart::Words(words) | ReadPart::Gone(words) => words,
+                        ReadPart::Words { words, .. } | ReadPart::Gone(words) => words,
                         ReadPart::Embed { label, words, .. } => format!("{label}\n{words}"),
                     })
                     .collect::<Vec<_>>()
@@ -1954,6 +2009,48 @@ mod tests {
         }
         assert!(shown.contains("Session 1: The Road"), "{shown}");
         assert!(shown.contains("Wolves at the ford."));
+        // Read's place and the note's byte go both ways through the lines Read took from the
+        // note (`LineAt`), across the embeds between: a line Read does not show (one in a
+        // comment) stands at a line before it.
+        let view = with_plan(&[], |plan| {
+            page.gv_read(Some(&index), plan, true, &Book::default())
+                .expect("the Read view")
+        });
+        let body = page
+            .draft
+            .as_ref()
+            .expect("the draft")
+            .body
+            .as_str()
+            .to_owned();
+        let words_at = |place: crate::sessions::page::gpui_facade::ReadPlace| match view
+            .before
+            .iter()
+            .chain(&view.after)
+            .nth(place.part)
+        {
+            Some(ReadPart::Words { words, .. }) => words[place.at..].to_owned(),
+            _ => String::new(),
+        };
+        for line in ["After the comment.", "Rune \u{E000} here."] {
+            let at = body.find(line).expect("in the note");
+            let place = view.read_place(at).expect("Read shows it");
+            assert!(
+                words_at(place).starts_with(line),
+                "{line}: {}",
+                words_at(place)
+            );
+            assert_eq!(view.note_byte(place), Some(at), "{line}");
+        }
+        let secret = body.find("![[Secret]]").expect("in the note");
+        let hidden = view.read_place(secret).expect("a line before it");
+        let after = view.read_place(body.find("After the comment.").expect("in the note"));
+        assert_ne!(
+            Some(hidden),
+            after,
+            "a hidden line is not the line after it"
+        );
+        assert!(view.note_byte(hidden).is_some_and(|at| at < secret));
         // The DM's own private-use letters are words, not marks: Read shows them, and a line of
         // them that looks like an embed's mark is a line of words.
         assert!(

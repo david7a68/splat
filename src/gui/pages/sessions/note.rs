@@ -729,7 +729,7 @@ fn parts(
             let link = follow_link(cx);
             match part {
                 // The frame sets the measure (`frame_width`): the words fill it.
-                ReadPart::Words(words) => {
+                ReadPart::Words { words, .. } => {
                     kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
                         .full_width()
                         .jump_in(scroll)
