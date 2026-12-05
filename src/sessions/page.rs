@@ -328,6 +328,26 @@ struct Form {
     date: String,
     template: String,
     error: Option<String>,
+    /// Its words as it opened (`words`): a close asks first when they changed.
+    opened: [String; 4],
+}
+
+impl Form {
+    /// What the DM types or chooses in it: number, title, date and template.
+    fn words(&self) -> [String; 4] {
+        [
+            self.number.clone(),
+            self.title.clone(),
+            self.date.clone(),
+            self.template.clone(),
+        ]
+    }
+
+    /// A form whose words are as it opened.
+    fn opened(mut self) -> Self {
+        self.opened = self.words();
+        self
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -3282,6 +3302,25 @@ impl Sessions {
         items
     }
 
+    /// The session form, while its words changed since it opened: what a close would lose
+    /// (`Splat::unsaved_items`, and the close guard through `Splat::form_not_saved`).
+    pub fn form_not_saved(&self) -> Option<String> {
+        let form = self
+            .form
+            .as_ref()
+            .filter(|form| form.words() != form.opened)?;
+        Some(match form.editing {
+            None if !form.title.trim().is_empty() => {
+                format!(
+                    "The new session \u{201c}{}\u{201d} is not made yet.",
+                    form.title.trim()
+                )
+            }
+            None => "A new session is not made yet.".to_owned(),
+            Some(_) => "Changes to a session\u{2019}s details are not saved.".to_owned(),
+        })
+    }
+
     pub fn notes_changed_on_disk(&self) -> bool {
         self.draft
             .as_ref()
@@ -3651,14 +3690,18 @@ impl Sessions {
             })
             .or(self.templates.first())
             .map_or_else(String::new, |template| template.name.clone());
-        self.form = Some(Form {
-            editing: None,
-            number: number.to_string(),
-            title: String::new(),
-            date: crate::hermetic::today(),
-            template,
-            error: None,
-        });
+        self.form = Some(
+            Form {
+                editing: None,
+                number: number.to_string(),
+                title: String::new(),
+                date: crate::hermetic::today(),
+                template,
+                error: None,
+                opened: Default::default(),
+            }
+            .opened(),
+        );
     }
 
     /// The form's Create (or Save details): made when nothing blocks it, else the form stays

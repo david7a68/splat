@@ -337,7 +337,7 @@ impl SplatRoot {
     }
 
     /// Whether the window may close now.
-    pub fn should_close(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // An Apply writes notes, routes and sheets on its own thread: quitting between two of
         // its writes would leave them out of step. The window closes when its result is in.
         if self.app.campaign_content.applying() {
@@ -368,9 +368,13 @@ impl SplatRoot {
             || app.sessions.recording()
             || app.sessions.processing()
             || app.sessions.busy_with_edit()
+            || app.sessions.form_not_saved().is_some()
             || app.timeline.not_saved();
         if loses && !app.discard_on_close {
             app.confirm_close = true;
+            // The prompt is the one layer: an open menu or the Keys panel (drawn above dialogs)
+            // closes, so nothing covers it.
+            kit::menu::close_open_popup(window, cx);
             cx.notify();
             return false;
         }

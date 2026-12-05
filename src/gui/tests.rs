@@ -289,6 +289,23 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
         "Escape closed Lookup"
     );
     assert!(form_open(&mut shell), "and not the form");
+    // Ctrl+Q from the title field asks first: the typed title is work a close would lose. Escape
+    // (Keep editing) keeps it.
+    shell.click("Session title");
+    shell.press("ctrl-q");
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "Ctrl+Q asks first about the new session"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.confirm_close));
+    assert!(form_open(&mut shell), "Keep editing keeps the form");
+    assert!(
+        shell
+            .read(|root| root.app.sessions.form_not_saved())
+            .is_some_and(|item| item.contains("Bridge night")),
+        "and its title"
+    );
     // Nothing of the root's is open: the form's own Escape cancels it.
     shell.click("Session title");
     shell.press("escape");
@@ -2021,11 +2038,18 @@ fn dialogs() {
         "Enter keeps editing"
     );
     assert!(shell.read(|root| root.app.library.dirty()));
-    // Ctrl+Q takes the close button's path: the same prompt, and the draft stays.
+    // Ctrl+Q takes the close button's path: the same prompt, and the draft stays. The Keys panel,
+    // open first, closes, so it never covers the prompt.
+    shell.press("f1");
+    assert!(shell.update(|_, _, cx| super::keys::open(cx)));
     shell.press("ctrl-q");
     assert!(
         shell.read(|root| root.app.confirm_close),
         "Ctrl+Q asks first"
+    );
+    assert!(
+        !shell.update(|_, _, cx| super::keys::open(cx)),
+        "the Keys panel closed under the prompt"
     );
     shell.press("escape");
     assert!(!shell.read(|root| root.app.confirm_close));
