@@ -252,6 +252,32 @@ impl Kept for DeletedTemplate {
     }
 }
 
+/// `Deleted “<session>”.` and `Undo delete`: one session's note files with the exact words each
+/// held, which the Undo puts back at their own paths. The session (`OfSession`) owns it: a
+/// delete of another session keeps it, and a file that claims this session again ends it.
+pub(super) struct DeletedSession {
+    pub session: OfSession,
+    pub label: String,
+    /// Each file the delete moved to the Trash, row first: the Trash holds the words, so a
+    /// crash or a close after the delete loses none of them.
+    pub trashed: Vec<splat_campaign::file_batch::Trashed>,
+}
+
+impl Kept for DeletedSession {
+    type Owner = OfSession;
+    const ENDS: Ends = Ends {
+        // Nothing replaces the deleted session: a copy that stayed (its delete was refused)
+        // claims it, and the Undo still puts back the files in the Trash.
+        owner_changed: OwnerChanged::Ends,
+        // Its Undo refuses a file that stands at one of the paths now, and says why.
+        disk_changed: DiskChanged::Stays,
+        press: Press::Undo,
+    };
+    fn owner(&self) -> OfSession {
+        self.session.clone()
+    }
+}
+
 /// `Links now say “<title>”.` and `Undo link update`: the notes a link update wrote. The update's
 /// own state (what each note held) stays with the session page (`updated_links`); this entry is
 /// its result, and ends with it.

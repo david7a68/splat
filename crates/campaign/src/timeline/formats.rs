@@ -308,7 +308,13 @@ pub fn parse_with_sessions(
                 .iter()
                 .filter(|(_, name)| name.eq_ignore_ascii_case(target))
                 .collect();
-            if matches.len() == 1 {
+            // A saved id of a session with no note (deleted, or not synced yet) stays: a new
+            // note that took the old name is another session, and gets none of its events.
+            let saved_gone = row
+                .event
+                .session
+                .is_some_and(|saved| !sessions.contains_key(&saved));
+            if matches.len() == 1 && !saved_gone {
                 row.event.session = Some(*matches[0].0);
             } else {
                 flags.push(Flag::new(
@@ -893,6 +899,19 @@ mod tests {
         let (events, flags) =
             parse_with_sessions(&text.replace("Session 2]]", "Missing]]"), &sessions);
         assert_eq!(events[0].session, Some(first));
+        assert_eq!(flags.len(), 1);
+        // The saved session has no note now (deleted), and a new note took its name: the
+        // event keeps the saved id, and the new session gets none of the old one's events.
+        let gone = Uuid::new_v4();
+        let (events, flags) = parse_with_sessions(
+            &text.replace(&first.to_string(), &gone.to_string()),
+            &sessions,
+        );
+        assert_eq!(
+            events[0].session,
+            Some(gone),
+            "a link does not pass a deleted session's event to a new note with its name"
+        );
         assert_eq!(flags.len(), 1);
     }
     #[test]
