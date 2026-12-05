@@ -912,8 +912,8 @@ Saved and errors keep that left slot. When one cause blocks several controls, st
 save row, run strip or recording row. Other controls use its hover text and accessible description. The rail
 never repeats the sentence. Its campaign switcher keeps its height and a lock; the popup starts with the
 reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter; in a
-narrow column its choices wrap. With no campaign its one command, `Add campaign` (the same words as the page's
-Add campaign button: both open the same form), stays on one line with `S` on
+narrow column its choices wrap. Its last item is the command `Add campaign` (the same words as the page's
+Add campaign button: both open the same form); with no campaign it is the one item. It stays on one line with `S` on
 each side: it uses `Small`, the type of the switcher's own words, because the menu's Strong type does not fit the
 column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
 reason after Unsaved and Discard in the save row. While Save is blocked, Discard is the one way out, so the reason
@@ -2933,7 +2933,7 @@ between character sync blocks. Each block's heading has one form whatever its st
 colour, ` · `, then the status icon and word in the status colour (`Brannoch Vale · ⚠ HP conflict`, `Kestrel Dunmoor ·
 ⟳ Sync pending`). Below the sync blocks, the closed `Prep` and `Combat log` sections share one left
 edge. Signed-out conflicts offer Connect to refresh before Show file. Ended sign-in
-uses muted recovery text; failed Connect retains error state. Sync stopped links to Party and states recovery. It is a warning in the rail and in Party's footer notice alike (R41).
+uses muted recovery text; failed Connect retains error state. Sync stopped links to Party and states recovery: Connect, and sync starts again by itself. It is a warning in the rail and in Party's footer notice alike (R41).
 
 An ended view has one control that takes the ending away. While the ending is the newest Undo step, that is
 `Undo: end encounter`, and no other control shows. Otherwise it is secondary `Continue fight` with the run icon,
@@ -4453,7 +4453,9 @@ first.` instead.
 Show one Connecting state, with Cancel aligned to the column. Connect stays at the cookie field's right edge
 and is primary when a cookie is entered, no campaign form is open and no run owns primary. Keyring warnings
 own Connect again. Put quiet Disconnect after trust text. Settings and rail share an account-status function.
-Rail shortens Signed out of D&D Beyond to Signed out, retaining full hover text. Wrap Connected · not
+Rail shortens Signed out of D&D Beyond to Signed out, retaining full hover text. Not connected is the ordinary
+state of a DM who uses no D&D Beyond, so the rail says it as a fact, `D&D Beyond off`, and its hover says that
+Splat works without it (`Settings::rail_status`). Wrap Connected · not
 remembered on two lines with full hover and accessible text. Settings states recovery once.
 
 The campaign list is as wide as its widest name and link block, an `L` gap and one action column that every row

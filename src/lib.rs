@@ -912,11 +912,7 @@ impl Splat {
     fn statuses(&self, connection: Connection) -> Vec<Status<'static>> {
         let c = colors();
         let _ = connection;
-        let mut account = self.settings.connection_status();
-        if self.settings.signed_out() {
-            account.word = "Signed out";
-        }
-        let mut statuses = vec![account];
+        let mut statuses = vec![self.settings.rail_status()];
         for (dirty, word) in [
             (self.library.dirty(), LIBRARY_DRAFT),
             (
