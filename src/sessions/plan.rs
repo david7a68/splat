@@ -5016,7 +5016,7 @@ mod tests {
         // Row 123, point 3: the plan's rows (`PlanModel`) and the offer's and the write's reader
         // (`plan_links`, through `JourneyPlan::read`) read one plan alike: a duplicate, a link
         // with other words, a done task and a struck-out line.
-        let odd = "## Plan for tonight\n\n- [[Wolf Pack]]\n- [[wolf pack|the wolves]] again\n- [x] [[Bridge Ambush]]\n- ~~[[Shrine]]~~\n- [ ] Warn [[Hobb]] of the [[Shrine]]\n\n## After\n\n[[Shrine]]\n";
+        let odd = "## Plan for tonight\n\n- [[Wolf Pack]]\n- [[wolf pack|the wolves]] again\n- [x] [[Bridge Ambush]]\n- ~~[[Shrine]]~~\n- [ ] Warn [[Hobb]] of the [[Shrine]]\n- [ ] Scout the [[Shrine]] first\n\n## After\n\n[[Shrine]]\n";
         let fights = [
             planned_fight("Wolf Pack", "Encounters/Wolf Pack.md"),
             planned_fight("Bridge Ambush", "Encounters/Bridge Ambush.md"),
@@ -5036,10 +5036,14 @@ mod tests {
             .collect();
         assert_eq!(rows, read, "one reading of the plan's links");
         assert_eq!(rows, ["Wolf Pack", "Wolf Pack", "Bridge Ambush", "Shrine"]);
-        // A scene whose words link a fight stays a scene row, with its box.
+        // A scene whose words link a fight stays a scene row, with its box, also when the
+        // fight is its only link.
         assert_eq!(
             PlanModel::build(odd, &fights, &[], None).scene_lines(),
-            ["- [ ] Warn [[Hobb]] of the [[Shrine]]"]
+            [
+                "- [ ] Warn [[Hobb]] of the [[Shrine]]",
+                "- [ ] Scout the [[Shrine]] first"
+            ]
         );
         let names: Vec<String> = fights.iter().map(|fight| fight.name.clone()).collect();
         let offer = JourneyPlan::read(odd, &[], Some(session), &names, &[]);
