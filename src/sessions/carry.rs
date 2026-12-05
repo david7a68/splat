@@ -1168,14 +1168,59 @@ pub(super) struct EmbedLine {
 
 #[derive(Clone, Debug)]
 enum Shown {
-    /// The heading's words, ready to read, under `From <session>`, which links that session.
+    /// The note's or the heading's words, ready to read, under `From <note>`, which links that
+    /// note.
     Words {
-        from: Uuid,
+        from: super::gpui_facade::EmbedFrom,
         label: String,
         words: String,
     },
-    /// The note or its heading is gone. The line stays in the note.
+    /// A session note or its heading is gone. The line stays in the note.
     Gone(EmbedGone),
+    /// Another note's embed that shows nothing, and why. The line stays in the note.
+    Fault(EmbedFault),
+}
+
+/// Why an embed of a note (`![[Note]]`, `![[Note#Heading]]`) shows nothing: each a named
+/// state, never a silent pick.
+#[derive(Clone, Debug)]
+pub(super) enum EmbedFault {
+    /// No note has the name.
+    Missing { name: String },
+    /// The note has no such heading.
+    NoSection { name: String, heading: String },
+    /// Two or more notes have the name.
+    Many { name: String, count: usize },
+    /// The open note embeds itself.
+    Itself { name: String },
+}
+
+impl design::outcome::Fault for EmbedFault {
+    fn severity(&self) -> design::outcome::Severity {
+        design::outcome::Severity::NeedsFixing
+    }
+    fn cause(&self) -> design::outcome::Sentence {
+        match self {
+            Self::Missing { name } => crate::sentence!(
+                "No note is named {}, so its embed shows nothing. Fix the name in Write.",
+                name
+            ),
+            Self::NoSection { name, heading } => crate::sentence!(
+                "{} has no heading “{}”, so its embed shows nothing. Fix the heading in Write.",
+                name,
+                heading
+            ),
+            Self::Many { name, count } => crate::sentence!(
+                "{} notes are named {}, so its embed shows nothing. Add the note’s folder to the embed in Write.",
+                count,
+                name
+            ),
+            Self::Itself { name } => crate::sentence!(
+                "This note embeds itself ({}), so the embed shows nothing.",
+                name
+            ),
+        }
+    }
 }
 
 /// An embed whose session note or heading is gone, as Read says it in its place: the link's
@@ -1213,15 +1258,22 @@ fn names_file(path: &Path, link: &str) -> bool {
     file == link || file.ends_with(&format!("/{link}"))
 }
 
-/// The target (a note's name or path) and the heading of a line that is only an embed of a
-/// note's heading. An embed inside a callout or a list item is not such a line.
-fn embed_target(line: &str) -> Option<(&str, &str)> {
+/// The target (a note's name or path) and the heading, if any, of a line that is only an embed
+/// of a note or of a note's heading. An embed inside a callout or a list item is not such a
+/// line; nor is an embed of a file that is not a note (an image), or of a block (`#^id`).
+fn embed_target(line: &str) -> Option<(&str, Option<&str>)> {
     let inner = line.trim().strip_prefix("![[")?.strip_suffix("]]")?;
     let inner = inner.split('|').next()?;
-    let (name, heading) = inner.split_once('#')?;
-    let (name, heading) = (name.trim(), heading.trim());
-    (!name.is_empty() && !heading.is_empty() && !heading.starts_with('^'))
-        .then_some((name, heading))
+    let (name, heading) = match inner.split_once('#') {
+        Some((name, heading)) => (name.trim(), Some(heading.trim())),
+        None => (inner.trim(), None),
+    };
+    let file = name.rsplit('/').next().unwrap_or(name).to_lowercase();
+    let other_file = file.contains('.') && !file.ends_with(".md");
+    (!name.is_empty()
+        && !other_file
+        && heading.is_none_or(|heading| !heading.is_empty() && !heading.starts_with('^')))
+    .then_some((name, heading))
 }
 
 /// One part of Read's words: Markdown, or the embed with this place in the list.
@@ -1271,10 +1323,13 @@ fn chunks(text: &str, mark: Option<Mark>) -> Vec<Chunk> {
 }
 
 impl Sessions {
-    /// The open note's embeds of session notes' headings. Each target is resolved as every
-    /// link of the campaign is (`ContentIndex::resolve_link`): a session note shows its
-    /// heading's words; a target that names nothing says its source is gone; any other
-    /// target, an ambiguous one, and every embed while there is no index stay links.
+    /// The open note's embeds of notes and of their headings. Each target is resolved as every
+    /// link of the campaign is (`ContentIndex::resolve_link`): a note shows its words, or its
+    /// heading's; a session note's heading that is gone says so (`EmbedGone`); a name no note
+    /// has, a heading the note lacks, a name two notes share and the note itself are each a
+    /// named state (`EmbedFault`); every embed while there is no index stays a link. One level:
+    /// an embed in the shown words is drawn as a link, so no embed can show itself again. The
+    /// words are read here, when Read is prepared, never when the index loads.
     fn embeds(
         &self,
         body: &str,
@@ -1282,9 +1337,13 @@ impl Sessions {
         index: Option<&crate::lookup::ContentIndex>,
         book: &Book,
     ) -> Vec<EmbedLine> {
+        use super::gpui_facade::EmbedFrom;
         let Some(index) = index else {
             return Vec::new();
         };
+        let open = self
+            .selected
+            .and_then(|id| self.notes.iter().find(|note| note.id == id));
         let mut embeds = Vec::new();
         // The note's lines of words (`Headings::blocks`): an embed in a code block shows as code.
         for block in found.blocks(body, 0..body.len()) {
@@ -1300,11 +1359,17 @@ impl Sessions {
             {
                 continue;
             }
-            let gone = || {
+            let gone = |heading: &str| {
                 Shown::Gone(EmbedGone {
                     name: name.to_owned(),
                     heading: heading.to_owned(),
                 })
+            };
+            let fault = |fault: EmbedFault| Shown::Fault(fault);
+            // The words of the whole body, or of its heading.
+            let part = |body: &str| match heading {
+                Some(heading) => section_text(body, heading),
+                None => Some(body.trim().to_owned()).filter(|words| !words.is_empty()),
             };
             let shown = match index.resolve_link(name, None) {
                 // A session note at the link's whole path keeps it a link while it has the
@@ -1315,40 +1380,69 @@ impl Sessions {
                         .notes
                         .iter()
                         .filter(|note| names_file(&note.path, name));
-                    match (at.next(), at.next()) {
-                        (None, _) => gone(),
-                        (Some(note), None)
+                    match (at.next(), at.next(), heading) {
+                        (None, _, Some(heading)) => gone(heading),
+                        (None, _, None) => fault(EmbedFault::Missing {
+                            name: name.to_owned(),
+                        }),
+                        (Some(note), None, Some(heading))
                             if fs::read_to_string(&note.path)
                                 .ok()
                                 .and_then(|text| section_text(body_of(&text), heading))
                                 .is_none() =>
                         {
-                            gone()
+                            gone(heading)
                         }
                         _ => continue,
                     }
                 }
                 crate::world::Go::Item(at, _) => {
                     let item = &index.items[at];
-                    if item.note_role() != Some(crate::world::Role::Session) {
-                        continue;
-                    }
-                    let Some(note) = self
-                        .notes
-                        .iter()
-                        .find(|note| note.path.ends_with(&item.entry.path))
-                    else {
-                        continue;
-                    };
-                    fs::read_to_string(&note.path)
-                        .ok()
-                        .and_then(|text| section_text(body_of(&text), heading))
-                        .map_or_else(gone, |words| Shown::Words {
-                            from: note.id,
-                            label: note.label(),
-                            words: super::words_to_read(&words, book),
+                    if open.is_some_and(|note| note.path.ends_with(&item.entry.path)) {
+                        fault(EmbedFault::Itself {
+                            name: name.to_owned(),
                         })
+                    } else if item.note_role() == Some(crate::world::Role::Session) {
+                        let Some(note) = self
+                            .notes
+                            .iter()
+                            .find(|note| note.path.ends_with(&item.entry.path))
+                        else {
+                            continue;
+                        };
+                        match fs::read_to_string(&note.path)
+                            .ok()
+                            .and_then(|text| part(body_of(&text)))
+                        {
+                            Some(words) => Shown::Words {
+                                from: EmbedFrom::Session(note.id),
+                                label: note.label(),
+                                words: super::words_to_read(&words, book),
+                            },
+                            None => gone(heading.unwrap_or_default()),
+                        }
+                    } else {
+                        match part(&item.entry.body) {
+                            Some(words) => Shown::Words {
+                                from: EmbedFrom::Note(name.to_owned()),
+                                label: item.entry.name.clone(),
+                                words: super::words_to_read(&words, book),
+                            },
+                            None => match heading {
+                                Some(heading) => fault(EmbedFault::NoSection {
+                                    name: name.to_owned(),
+                                    heading: heading.to_owned(),
+                                }),
+                                // An empty note: nothing to show, and nothing wrong.
+                                None => continue,
+                            },
+                        }
+                    }
                 }
+                crate::world::Go::Many(found) => fault(EmbedFault::Many {
+                    name: name.to_owned(),
+                    count: found.len(),
+                }),
                 _ => continue,
             };
             embeds.push(EmbedLine {
@@ -1511,12 +1605,15 @@ impl Sessions {
                 Chunk::Words(words) => Some(ReadPart::Words(words.clone())),
                 Chunk::Embed(at) => match prepared.embeds.get(*at).map(|embed| &embed.shown) {
                     Some(Shown::Words { from, label, words }) => Some(ReadPart::Embed {
-                        from: *from,
+                        from: from.clone(),
                         label: label.clone(),
                         words: words.clone(),
                     }),
                     Some(Shown::Gone(gone)) => Some(ReadPart::Gone(
                         design::outcome::fault_words(gone).as_str().to_owned(),
+                    )),
+                    Some(Shown::Fault(fault)) => Some(ReadPart::Gone(
+                        design::outcome::fault_words(fault).as_str().to_owned(),
                     )),
                     None => None,
                 },
@@ -1695,6 +1792,24 @@ mod tests {
                 last.link(),
             ),
         );
+        // Embeds of other notes, whole or by heading, and the named states of one that shows
+        // nothing: no such heading, a name two notes share, a name no note has, the note itself.
+        fs::write(
+            root.path().join("Gate.md"),
+            "The gate is iron.\n\n## Guards\n\nTwo guards stand watch.\n",
+        )
+        .unwrap();
+        for folder in ["North", "South"] {
+            fs::create_dir_all(root.path().join(folder)).unwrap();
+            fs::write(root.path().join(folder).join("Twin.md"), "A twin.\n").unwrap();
+        }
+        let mut text = fs::read_to_string(&tonight.path).unwrap();
+        text.push_str(&format!(
+            "\n![[Gate]]\n\n![[Gate#Guards]]\n\n![[Gate#Nobody]]\n\n![[Twin]]\n\n\
+             ![[Nowhere]]\n\n![[{}]]\n",
+            tonight.link()
+        ));
+        fs::write(&tonight.path, text).unwrap();
         let carried = fs::read_to_string(&tonight.path).unwrap();
         let mut page = Sessions {
             selected: Some(tonight.id),
@@ -1780,6 +1895,21 @@ mod tests {
         );
         assert!(shown.contains("The recap’s source is gone: Recent/Same › No such part."));
         assert!(shown.contains("The recap’s source is gone: My missing session › What happened."));
+        assert!(shown.contains("Gate\nThe gate is iron."), "{shown}");
+        assert_eq!(
+            shown.matches("Two guards stand watch.").count(),
+            2,
+            "the whole note and its heading: {shown}"
+        );
+        for named in [
+            "Gate has no heading “Nobody”, so its embed shows nothing.",
+            "2 notes are named Twin, so its embed shows nothing.",
+            "No note is named Nowhere, so its embed shows nothing.",
+            "This note embeds itself (",
+        ] {
+            assert!(shown.contains(named), "{named}: {shown}");
+        }
+        assert!(!shown.contains("A twin."), "no silent pick: {shown}");
         // The last note is renamed outside Splat: its embed now names nothing, and says so.
         fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
         page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));

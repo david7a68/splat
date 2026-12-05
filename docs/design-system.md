@@ -3293,10 +3293,14 @@ found, and any other change of the note's text ends it. A refusal shows in the s
 `Refusal` (`Nothing was carried over from <session> into <session>.`, its cause and its next step; an
 unreadable note is an error, every other cause a warning). A part whose words open a code block they do not close is not
 carried: the result and the hover name it (`Not carried: the open threads. A code block there is not closed.`)
-and the other parts carry; with no other part left, the act is that refusal, its cause the open code block. Read draws an embed of a session note's heading as that heading's words under a
-`Type::Small` muted `From` and, one `S` after it in every layout, a small link to the session. Its target is resolved as every campaign link is
-(`ContentIndex::resolve_link`), with its folder when it has one: a target that two notes share stays a link,
-and so does an embed inside a callout or a list item. A target that names nothing, also after a rename outside
+and the other parts carry; with no other part left, the act is that refusal, its cause the open code block. Read draws a line that is only an embed of a note (`![[Note]]`) or of a note's heading (`![[Note#Heading]]`)
+as those words under a `Type::Small` muted `From` and, one `S` after it in every layout, a small link to the
+session or the note. Its target is resolved as every campaign link is
+(`ContentIndex::resolve_link`), with its folder when it has one. An embed inside a callout or a list item stays a
+link, and so do an embed of a block (`#^id`) and of a file that is not a note. The embedded words show their own
+embeds as links: one level, so no note shows itself again. Each embed that shows nothing is a compact warning that
+names why (`EmbedFault`): a name no note has, a heading the note lacks, a name two or more notes share (Splat
+picks none: the DM adds the folder), and the note itself. A session note's target that names nothing, also after a rename outside
 Obsidian, is a compact warning `BodyMessage` (`EmbedGone`), `The recap’s source is gone: <target> › <heading>. Link the session
 again in Write.`, and the line stays in the note. A session note at the target's whole path (as Obsidian reads
 `Archive/Same`) that has the heading keeps it a link: the index has not read that note yet, or the target names

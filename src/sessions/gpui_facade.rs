@@ -1246,14 +1246,23 @@ impl Sessions {
 pub enum ReadPart {
     /// Markdown to read.
     Words(String),
-    /// An embedded heading of another session's note, under `From <session>`.
+    /// An embedded note, or a note's heading, under `From <note>`.
     Embed {
-        from: Uuid,
+        from: EmbedFrom,
         label: String,
         words: String,
     },
     /// An embed whose source is gone: what Read says in its place.
     Gone(String),
+}
+
+/// Where an embed's `From` link goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmbedFrom {
+    /// A session's note: the session opens.
+    Session(Uuid),
+    /// Another note, by the embed's target: it opens as a note link does.
+    Note(String),
 }
 
 /// The note's Read view.
