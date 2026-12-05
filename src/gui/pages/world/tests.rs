@@ -468,6 +468,11 @@ fn world_held_npc_row_discard_and_undo() {
     let undo = undo_words(crate::design::outcome::Verb::Discard, &name);
     assert!(shell.bounds(&undo).is_some(), "Discard has {undo:?}");
     shell.capture("world-held-npc__04-held-npc-discarded__1200x800");
+    // Back to the note that is still open only shows the page: the Undo stays.
+    shell.click("Timeline");
+    shell.press("alt-left");
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::World);
+    assert!(shell.bounds(&undo).is_some(), "Back keeps {undo:?}");
     shell.click(&undo);
     assert_eq!(
         shell.read(|root| root.app.world_page.held_npc().map(str::to_owned)),
@@ -1481,6 +1486,24 @@ fn links_to_a_heading(level: &str) {
     if level == "##" {
         shell.capture("world-entry-links__02-note-at-its-heading__1200x800");
     }
+    // The window's Back returns to the note the link was followed from, and Forward to the
+    // note, at its place.
+    shell.press("alt-left");
+    assert_eq!(
+        shell.read(|root| root.app.world_page.selected()),
+        Some(warden),
+        "Alt+Left returns to Gate Warden"
+    );
+    shell.press("alt-right");
+    shell.settle();
+    assert_eq!(
+        (
+            shell.read(|root| root.app.world_page.selected()),
+            offset(&mut shell, night)
+        ),
+        (Some(night), night_at),
+        "Alt+Right returns to Night Watch at its heading"
+    );
     // Each note keeps its own place: another long note opens at its top, and the first one
     // comes back where the DM left it.
     shell.update(|root, _, _| root.app.world_page.press_note(warden));
@@ -1517,6 +1540,16 @@ fn links_to_a_heading(level: &str) {
             crate::gui::pages::reader::entry::quiet_frame(&mut shell, "Lookup, a plain note").err(),
         );
     }
+    // With Lookup open and the keyboard on the Timeline page, Alt+Left steps the window, and
+    // Lookup keeps its entry.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("alt-left");
+    assert_eq!(
+        shell.read(|root| (root.app.page, root.app.world_page.selected())),
+        (crate::Page::World, Some(night)),
+        "Alt+Left goes back from Timeline to Night Watch"
+    );
+    assert_eq!(lookup_shows(&mut shell).as_deref(), Some("Night Watch"));
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 }
 
@@ -2546,9 +2579,39 @@ fn world_note_deleted() {
     click_starting(&mut shell, "Watchkeeper · ");
     assert!(shell.bounds("Watch House").is_some());
     shell.capture("world-note-deleted__01-npc-before-place-deleted__1200x800");
+    // The window's history: the NPC, its link to Watch House, Timeline; then Back twice.
+    let house = note_id(&mut shell, "Watch House");
+    let selected = |shell: &mut Shell| shell.read(|root| root.app.world_page.selected());
+    shell.click("Watch House");
+    assert_eq!(
+        selected(&mut shell),
+        Some(house),
+        "the link opens Watch House"
+    );
+    shell.click("Timeline");
+    shell.press("alt-left");
+    shell.press("alt-left");
+    assert_eq!(
+        selected(&mut shell),
+        Some(npc),
+        "Back twice returns to the NPC"
+    );
     std::fs::remove_file(root(&mut shell).join("Locations/Watch House.md")).unwrap();
     reload(&mut shell, None);
     shell.capture("world-note-deleted__02-npc-place-deleted-in-world__1200x800");
+    // A deleted note is no place: Forward goes past it, with no error, and Back past it too.
+    shell.press("alt-right");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        crate::Page::Timeline,
+        "Forward skips the deleted Watch House"
+    );
+    shell.press("alt-left");
+    assert_eq!(
+        shell.read(|root| (root.app.page, root.app.world_page.selected())),
+        (crate::Page::World, Some(npc)),
+        "Back returns to the NPC"
+    );
     look_up(&mut shell, "Watchkeeper");
     shell.capture("world-note-deleted__03-npc-place-deleted-in-lookup__1200x800");
     shell.update(|root, _, _| root.app.lookup.close());

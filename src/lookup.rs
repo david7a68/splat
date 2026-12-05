@@ -2591,9 +2591,10 @@ impl Lookup {
         }
     }
 
-    /// Ctrl+K while Lookup is in its tile: the tile takes the keyboard, with the search
-    /// selected unless Trackers is the view (its keys are its own). Nothing opens or closes.
-    pub fn focus_in_tile(&mut self) {
+    /// Ctrl+K while Lookup is drawn and the keyboard is outside it (in its tile, or the open
+    /// side panel): Lookup takes the keyboard, with the search selected unless Trackers is the
+    /// view (its keys are its own). Nothing opens or closes.
+    pub fn take_keyboard(&mut self) {
         // The field is drawn above Trackers too: Ctrl+K always reaches a search field.
         self.focus_search = SearchFocus::Selected;
         self.trackers_closes = false;

@@ -600,6 +600,68 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         !shell.read(|root| root.app.encounters.encounter_dirty()),
         "Ctrl+S saves"
     );
+    // The window's Back and Forward go between two saved encounters and the list. Unsaved
+    // words hold the editor: a step refuses, says why, and the history does not move.
+    let open = |shell: &mut Shell| shell.read(|root| root.app.encounters.open_encounter());
+    let first = open(&mut shell).expect("the saved encounter");
+    shell.click("id:encounter-back");
+    shell.settle();
+    let other = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:edit:"))
+        .find(|name| *name != edit)
+        .expect("a second encounter");
+    shell.click(&other);
+    let second = open(&mut shell).expect("the second encounter");
+    assert_ne!(first, second);
+    shell.press("alt-left");
+    assert_eq!(
+        open(&mut shell),
+        None,
+        "Alt+Left closes the editor to the list"
+    );
+    shell.press("alt-left");
+    assert_eq!(
+        open(&mut shell),
+        Some(first),
+        "Alt+Left opens the first encounter"
+    );
+    shell.press("alt-right");
+    shell.press("alt-right");
+    assert_eq!(
+        open(&mut shell),
+        Some(second),
+        "Alt+Right returns to the second"
+    );
+    // Back to the first, with the list and the second ahead; unsaved words hold it.
+    shell.press("alt-left");
+    shell.press("alt-left");
+    assert_eq!(
+        open(&mut shell),
+        Some(first),
+        "Back twice returns to the first"
+    );
+    let menu = first_target(&mut shell, "id:roster-menu:");
+    shell.click(&menu);
+    shell.click("Move down");
+    assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
+    shell.press("alt-right");
+    assert_eq!(
+        open(&mut shell),
+        Some(first),
+        "Forward keeps the encounter with unsaved changes"
+    );
+    assert!(
+        shell.read(|root| root.app.encounters.encounter_dirty()),
+        "the changes stay"
+    );
+    shell.press("ctrl-s");
+    shell.press("alt-right");
+    assert_eq!(
+        open(&mut shell),
+        None,
+        "after the save, Forward goes where it would have: the list"
+    );
 }
 
 /// A saved group (Rival Team) opens from the list with its member's changes in one summary; a

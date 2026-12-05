@@ -920,6 +920,16 @@ the default focus when closing could lose work.
 An open menu or drop-down measures its rows from the words, fonts, width and scale. A closed one measures
 no rows.
 
+**Back and Forward.** Alt+Left and Alt+Right, and the mouse's Back and Forward buttons, go back and forward
+through the places the DM visited in this window: a page, and the World note, session, saved encounter or
+Library entry open on it. Every way to move counts (the rail, a link, a search result, `Open in …`, Start
+fight), because the window records the place it shows once a frame, not the move. A step opens its place as
+the rail and a link do: unsaved work stays, and its page says why it holds. A place whose item is gone (a
+deleted note, a closed run) is skipped with no message. The history lasts for the session of the app.
+Lookup keeps its own history. One rule decides which one a key steps: Lookup's while the keyboard is inside
+Lookup (the side panel or the DM screen's Lookup tile), else the window's. The mouse's buttons step Lookup's
+over Lookup, else the window's.
+
 ### The save row
 
 `design::save_row` (`DraftState`, `SaveWord`, `SaveWeight`) decides the state word, Save's weight, why
@@ -1237,7 +1247,7 @@ Only a row too narrow for the short form keeps a slot under it, in both states. 
 a fault owns the pane, or the entry cannot be edited) it stands on the toolbar's own line after the actions when it
 fits whole, else on the line under the toolbar; it is never left out. The waiting actions say the same words on
 hover and as their accessible description. Every toolbar action, Make NPC note and the actions in More included, is a Read control
-(28 px) in one form, its words with no icon (`Copy to…`, `Make NPC note`, `Choose all`; Back keeps its arrow), so the toolbar row has one height and a campaign creature's title sits where a campaign spell's does. Lookup keeps its Back hint; its Back is a Read control (28 px), as its title line's icon buttons are, so the title line has one height with or without Back and the search field below never moves. Both use Alt+Left, and Alt+Right for Forward, which has no button. Lookup takes the key when focus is there. Beside the Library, the mouse's Back and Forward buttons act on the side under the pointer.
+(28 px) in one form, its words with no icon (`Copy to…`, `Make NPC note`, `Choose all`; Back keeps its arrow), so the toolbar row has one height and a campaign creature's title sits where a campaign spell's does. Lookup keeps its Back hint; its Back is a Read control (28 px), as its title line's icon buttons are, so the title line has one height with or without Back and the search field below never moves. The Library's Back is the window's Back (Back and Forward): it shows while Back leads to another Library entry. Lookup's Back is Lookup's own. Both use Alt+Left, and Alt+Right for Forward, which has no button; Lookup takes the keys while the keyboard is inside it, and the mouse's Back and Forward buttons act on the side under the pointer.
 
 Library omits `Library / <kind>` above the title. Its kind line does not repeat the package name: where two
 packages share a name, it adds only the folder that tells them apart (`Creature · CR 1 · ashen-marches/`). Owner status
@@ -1516,7 +1526,7 @@ card the view again. Lookup's place and its NPC are not kept across a restart.
 
 **Trackers** is a view of Lookup, never a third panel (F4). Ctrl+T shows it in the Lookup panel and Ctrl+T again
 shows what Lookup showed before: its entry, its found note or its results; when Ctrl+T opened Lookup, the second
-press closes it. Ctrl+K opens Lookup on what it showed last, also on Trackers. `Back` (and Alt+Left) returns to
+press closes it. Ctrl+K opens Lookup on what it showed last, also on Trackers. While the panel is open and the keyboard is outside it, Ctrl+K gives it the keyboard with its search selected; from inside, Ctrl+K closes it. The rail's `Lookup` opens and closes it. `Back` (and Alt+Left) returns to
 the entry that Lookup held. While Trackers is the view, the search field is empty with its placeholder and no
 `Clear`, so it never reads as a filter of the trackers; Lookup keeps its words for its own view, and words typed in
 the field are a new search that leaves Trackers for its results. An entry that opens from elsewhere takes the panel. The title line says `Trackers` in `Heading`, then `Back` when Lookup holds an entry, and the
@@ -4219,7 +4229,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - It is the window's one Lookup, drawn in the grid in place of the side panel. A grid holds at most one
   (`Add tile` blocks it with `This grid has the Lookup tile.`).
 - While the shown grid has it, Ctrl+K gives it the keyboard with its search selected, Ctrl+T shows Trackers
-  in it and goes back, Alt+Left is its Back, the rail's `Lookup` is Ctrl+K, and a link pressed in any tile
+  in it and goes back, Alt+Left is its Back while the tile has the keyboard (Back and Forward), the rail's `Lookup` is Ctrl+K, and a link pressed in any tile
   opens there. The side panel does not open on that grid. On a grid without it, Lookup is the side panel, as
   on every page.
 - Its Back is the panel's: a quiet Read control with the back icon and the word `Back`, its key in its
