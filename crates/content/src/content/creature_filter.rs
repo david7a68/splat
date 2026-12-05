@@ -190,18 +190,8 @@ impl Facets {
                 facets.add(Facet::Languages, language);
             }
         }
-        for (facet, key) in [
-            (Facet::Resistances, "resistances_text"),
-            (Facet::Immunities, "immunities_text"),
-            (Facet::Vulnerabilities, "vulnerabilities_text"),
-        ] {
-            for piece in text(key)
-                .map(|t| split_top(t, &[',', ';']))
-                .unwrap_or_default()
-            {
-                let word = piece.trim_start_matches("and ").split_whitespace().next();
-                facets.add_known(facet, word.unwrap_or(""), &DEFENCES);
-            }
+        for defence in defences(entry) {
+            facets.add(defence.facet, defence.kind.to_owned());
         }
         if let Some(habitat) = text("habitat_text") {
             for place in habitats_in(habitat) {
@@ -271,6 +261,64 @@ impl Facets {
             }
         }
     }
+}
+
+/// One piece of a creature's resistances, immunities or vulnerabilities: the damage type or
+/// condition it names, and its whole words, which may limit it (`Piercing damage from
+/// weapons wielded by …`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Defence {
+    pub facet: Facet,
+    pub kind: &'static str,
+    pub words: String,
+}
+
+impl Defence {
+    /// Whether it names a type of damage, not a condition.
+    pub fn damage(&self) -> bool {
+        DEFENCES[..13].contains(&self.kind)
+    }
+}
+
+/// A creature's defences, the one reader of them: the filters list them (`Facets::of`), and
+/// the run shows them against typed damage. Each piece's first word names its type.
+pub fn defences(entry: &Entry) -> Vec<Defence> {
+    let creature = entry.fields.get("splat_creature");
+    let mut found = Vec::new();
+    for (facet, key) in [
+        (Facet::Resistances, "resistances_text"),
+        (Facet::Immunities, "immunities_text"),
+        (Facet::Vulnerabilities, "vulnerabilities_text"),
+    ] {
+        let Some(text) = creature
+            .and_then(|c| c.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+        else {
+            continue;
+        };
+        for piece in split_top(text, &[',', ';']) {
+            let piece = piece.trim();
+            let word = piece
+                .trim_start_matches("and ")
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_lowercase();
+            let known = DEFENCES.into_iter().find(|known| {
+                word.split(|c: char| !c.is_alphanumeric())
+                    .any(|part| part == known.to_lowercase())
+            });
+            if let Some(kind) = known {
+                found.push(Defence {
+                    facet,
+                    kind,
+                    words: piece.to_owned(),
+                });
+            }
+        }
+    }
+    found
 }
 
 /// `1/4` is 0.25. A creature without a number has no challenge.
