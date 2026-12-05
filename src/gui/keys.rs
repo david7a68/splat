@@ -29,6 +29,10 @@ actions!(
         OpenSettings,
         /// F11: full screen, or back.
         FullScreen,
+        /// F6: the keyboard to the next pane.
+        NextPane,
+        /// Shift+F6: the keyboard to the previous pane.
+        PreviousPane,
     ]
 );
 
@@ -43,6 +47,8 @@ pub(crate) enum AppKey {
     Save,
     Back,
     Forward,
+    NextPane,
+    PreviousPane,
     Escape,
     Undo,
     Settings,
@@ -68,7 +74,8 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
     row(
         AppKey::Lookup,
         &[Chord::Ctrl("k")],
-        "Open Lookup, or move into it when it is open. In it, Ctrl+K closes it",
+        "Open Lookup, or move into it when it is open. In it, Ctrl+K closes it. \
+         In a note with words selected, it links them",
     ),
     row(
         AppKey::Notes,
@@ -99,6 +106,16 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
         AppKey::Forward,
         &[Chord::Alt("right")],
         "Forward: in Lookup while the keyboard is in it, else to the place Back left",
+    ),
+    row(
+        AppKey::NextPane,
+        &[Chord::Plain("f6")],
+        "The keyboard to the next pane, panel or tile, where it was in it",
+    ),
+    row(
+        AppKey::PreviousPane,
+        &[Chord::Shift("f6")],
+        "The keyboard to the previous pane, panel or tile",
     ),
     row(
         AppKey::Escape,
@@ -154,6 +171,8 @@ fn bound(key: AppKey) -> Vec<Bound> {
             (Box::new(places::Forward), Some("SplatRoot")),
             (Box::new(pages::lookup::Forward), Some("Lookup")),
         ],
+        AppKey::NextPane => one(Box::new(NextPane), None),
+        AppKey::PreviousPane => one(Box::new(PreviousPane), None),
         AppKey::Escape => one(Box::new(super::Dismiss), Some("SplatRoot")),
         // A key listener, not an action (`SplatRoot::undo_key`): a field's own Ctrl+Z binding
         // comes first, and the press needs the key's place.
@@ -250,6 +269,35 @@ pub(crate) fn quit(
     if root.should_close(window, cx) {
         root.close_window(window, cx);
     }
+}
+
+/// F6 and Shift+F6 (`kit::pane_step`, which waits under any raised layer, the close prompt too).
+fn step_pane(
+    root: &mut SplatRoot,
+    forward: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    kit::pane_step::step(forward, &root.focus, window, cx);
+    cx.notify();
+}
+
+pub(crate) fn next_pane(
+    root: &mut SplatRoot,
+    _: &NextPane,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    step_pane(root, true, window, cx);
+}
+
+pub(crate) fn previous_pane(
+    root: &mut SplatRoot,
+    _: &PreviousPane,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    step_pane(root, false, window, cx);
 }
 
 /// Ctrl+,: Settings, as the rail's `Settings` shows it.
@@ -414,7 +462,7 @@ mod tests {
     fn each_page_with_keys_shows_its_sections() {
         const REQUIRED: &[(Page, &str, &str)] = &[
             (Page::Run, "On the run", "Next turn"),
-            (Page::Screen, "On the DM screen", "Next tile"),
+            (Page::Screen, "On the DM screen", "Go to tile N"),
             (Page::Screen, "In a tile", "Press quick action N"),
             (Page::Screen, "In Arrange", "Move the tile"),
             (Page::Library, "In the Library list", "Open the entry"),

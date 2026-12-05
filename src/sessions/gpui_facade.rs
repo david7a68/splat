@@ -12,7 +12,7 @@ use crate::resolved::Resolved;
 use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
-use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Place, Snapshot};
+use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -1573,8 +1573,7 @@ impl Sessions {
     }
 
     /// The app's own write of the whole note, in bytes of the whole note, the caret after it at
-    /// `caret` (the `/` menu's command and link). The words come from a place read now
-    /// (`gv_note_place_read`).
+    /// `caret` (a DM screen tile's write).
     pub fn gv_note_own(&mut self, words: String, caret: usize) {
         let Some(draft) = self.draft.as_mut() else {
             return;
@@ -1596,18 +1595,6 @@ impl Sessions {
             draft.edited();
         }
         self.break_before_words = None;
-    }
-
-    /// The bytes `range` of the note at revision `at` (a view's read), kept for a later event:
-    /// `None` unless they are the draft's words now.
-    pub fn gv_note_place(&self, at: BodyRevision, range: std::ops::Range<usize>) -> Option<Place> {
-        self.draft.as_ref()?.body.place(at, range)
-    }
-
-    /// A kept place of the note, with the words now: `None` when the words changed since.
-    pub fn gv_note_place_read(&self, place: &Place) -> Option<(std::ops::Range<usize>, Snapshot)> {
-        let body = &self.draft.as_ref()?.body;
-        Some((body.read(place)?, body.snapshot()))
     }
 
     /// Ctrl+S in the note: save now.
@@ -2184,6 +2171,8 @@ pub struct PlanView {
     pub menus: std::sync::Arc<super::plan::AddNames>,
     /// The Scene field is open, with its words.
     pub scene_field: Option<String>,
+    /// Why the Scene field's last link was not made (a `Create` that found the file there).
+    pub scene_link_error: Option<String>,
     /// The Scene field takes the keyboard in this frame.
     pub scene_focus: bool,
     /// The first primary action is free (no run open, no recording step).
@@ -2229,6 +2218,9 @@ pub enum PlanAct {
     /// `Scene`: the Scene field opens.
     OpenScene,
     SceneWords(String),
+    /// The Scene field's link was not made: why, beside the field, until its words change or it
+    /// closes.
+    SceneLinkFailed(String),
     SceneAdd,
     SceneCancel,
     /// A fight or group from the Add menus, by name.
@@ -2476,6 +2468,7 @@ impl Sessions {
                 std::sync::Arc::new(super::plan::AddNames::new(plan))
             })),
             scene_field: self.scenes.field.as_ref().map(|field| field.words.clone()),
+            scene_link_error: self.scenes.link_error.clone(),
             scene_focus: std::mem::take(&mut self.scenes.focus_now),
             primary_free: plan.open_run.is_none() && !self.confirm_record,
             open_run: plan.open_run.is_some(),
@@ -2983,7 +2976,9 @@ impl Sessions {
                 if let Some(field) = &mut self.scenes.field {
                     field.words = words;
                 }
+                self.scenes.link_error = None;
             }
+            PlanAct::SceneLinkFailed(error) => self.scenes.link_error = Some(error),
             PlanAct::SceneAdd => {
                 let typed = self
                     .scenes
@@ -2995,7 +2990,10 @@ impl Sessions {
                     self.scene_act(SceneAct::Add(typed), session);
                 }
             }
-            PlanAct::SceneCancel => self.scenes.field = None,
+            PlanAct::SceneCancel => {
+                self.scenes.field = None;
+                self.scenes.link_error = None;
+            }
             PlanAct::PlanName(name) => self.add_to_plan(&name),
             PlanAct::NewFight => self.wants_new_fight = true,
             PlanAct::NewGroup => {
@@ -4053,26 +4051,6 @@ impl Sessions {
         messages.into_plain()
     }
 }
-
-impl Sessions {
-    /// `Save` of a rolled NPC: its World entry, and the link the note takes; or why not.
-    pub fn gv_save_npc(
-        &mut self,
-        generated: &crate::npc_generator::Generated,
-        index: Option<&crate::lookup::ContentIndex>,
-    ) -> Result<String, String> {
-        let campaign = self.campaign.as_ref().ok_or("Open a campaign first.")?;
-        crate::world::create_generated(campaign, generated)?;
-        self.wants_content_refresh = true;
-        Ok(crate::world::new_entry_link(
-            index,
-            &generated.name,
-            &crate::world::WorldType::NPC,
-        ))
-    }
-}
-
-pub use crate::sessions::slash_plain as slash;
 
 #[cfg(test)]
 mod tests {

@@ -47,11 +47,35 @@ impl Checks {
     }
 }
 
+/// What a page is to the checks of the DM's own entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    /// Not one of the DM's entries: a plain note, a package's copy, or a second file with one
+    /// identity (it has its own repair).
+    Other,
+    /// The DM's entry with nothing written in it yet: its body is still what New wrote
+    /// (`world::is_unwritten`). Waiting to be written is no fault, so no check of an entry's
+    /// text or ties reads it.
+    Unwritten,
+    /// The DM's entry with words of its own: every check reads it.
+    Written,
+}
+
+fn page(index: &ContentIndex, item: &Item) -> Page {
+    if item.entry.kind != "world"
+        || !item.is_private()
+        || index.duplicate_world.contains_key(&item.entry.path)
+    {
+        Page::Other
+    } else if super::is_unwritten(&item.entry.name, &item.entry.body) {
+        Page::Unwritten
+    } else {
+        Page::Written
+    }
+}
+
 fn entry(index: &ContentIndex, item: &Item) -> bool {
-    // Two files with one identity have their own repair.
-    item.entry.kind == "world"
-        && item.is_private()
-        && !index.duplicate_world.contains_key(&item.entry.path)
+    page(index, item) != Page::Other
 }
 
 pub fn run(index: &ContentIndex) -> Checks {
@@ -108,10 +132,11 @@ pub fn run(index: &ContentIndex) -> Checks {
                 }
             }
         }
-        if !entry(index, item) {
+        let kind = self::page(index, item);
+        if kind == Page::Other {
             continue;
         }
-        if item.summary().is_empty() {
+        if kind == Page::Written && item.summary().is_empty() {
             checks.no_summary.push(page);
         }
         let mut own = vec![item.entry.name.to_lowercase()];
@@ -143,7 +168,7 @@ pub fn run(index: &ContentIndex) -> Checks {
         .copied()
         .filter(|page| {
             let item = &index.items[*page];
-            entry(index, item)
+            self::page(index, item) == Page::Written
                 && !pointed_at.contains(page)
                 && index.lines_about(item.entry.id).is_empty()
         })
@@ -250,6 +275,25 @@ mod tests {
                 "Setting.md",
                 format!("{said} See [[Kabrigar]].\n\n- [ ] One treaty or several?\n"),
             ),
+            // A note the DM wrote that nothing leads to, and one just made with no words: only
+            // the written one is alone; the new one waits to be written and raises nothing.
+            (
+                "Places/Hidden Shrine.md",
+                entry_note("Hidden Shrine", "splat_type: location", "A shrine.\n"),
+            ),
+            (
+                "Places/Empty Keep.md",
+                entry_note("Empty Keep", "splat_type: location", ""),
+            ),
+            // A picture alone and a heading the DM added are words of the DM's: written.
+            (
+                "Places/Painted Hall.md",
+                entry_note("Painted Hall", "splat_type: location", "![[hall.png]]\n"),
+            ),
+            (
+                "Places/Watch Post.md",
+                entry_note("Watch Post", "splat_type: location", "## Guards\n"),
+            ),
         ];
         for (path, text) in &notes {
             let path = dir.path().join(path);
@@ -319,10 +363,18 @@ mod tests {
             ("Kaun", 2)
         );
         assert_eq!(names(&checks.wanted[0].2), ["Kabrigar", "The Revolt"]);
-        assert_eq!(names(&checks.no_summary), ["Rook"]);
+        assert_eq!(
+            names(&checks.no_summary),
+            ["Painted Hall", "Rook", "Watch Post"],
+            "a new note with no words has no summary to want; a written one does"
+        );
         // Ash and Rook share a name, so each names the other. The revolt names Kabrigar, so
-        // it shows in that page's History.
-        assert_eq!(names(&checks.alone), [] as [&str; 0]);
+        // it shows in that page's History. The new note is not alone: it is not written yet.
+        assert_eq!(
+            names(&checks.alone),
+            ["Hidden Shrine", "Painted Hall", "Watch Post"],
+            "only a written note that nothing leads to is alone"
+        );
         assert_eq!(checks.shared_names.len(), 1);
         assert_eq!(checks.shared_names[0].0, "ash");
         assert_eq!(names(&checks.shared_names[0].1), ["Ash", "Rook"]);
@@ -331,6 +383,6 @@ mod tests {
         // A date on an event's page has its home. A Log line records play, not history.
         let dates: Vec<_> = checks.loose_dates.iter().map(|f| name(&f.page)).collect();
         assert_eq!(dates, ["Kabrigar"]);
-        assert_eq!(checks.problems(), 5);
+        assert_eq!(checks.problems(), 10);
     }
 }
