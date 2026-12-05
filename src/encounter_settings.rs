@@ -531,29 +531,41 @@ fn house_rule_notes(
     document: &CampaignDocument,
 ) -> Vec<(Uuid, String)> {
     let mut notes: Vec<_> = rules_in_use(campaign, catalogue, document)
-        .filter(|(_, _, entry, _)| splat_campaign::trackers::is_house_rule_note(entry))
-        .map(|(id, _, entry, _)| (id, entry.name.clone()))
+        .filter(|(_, _, entry)| splat_campaign::trackers::is_house_rule_note(entry))
+        .map(|(id, _, entry)| (id, entry.name.clone()))
         .collect();
     notes.sort_by_key(|(_, name)| name.to_lowercase());
     notes
 }
 
 /// The rule entries the campaign uses, its own notes and its packages': each with its ID,
-/// whether it is the campaign's own note, the entry, and its rule.
+/// whether it is the campaign's own note, and the entry.
 fn rules_in_use<'a>(
     campaign: &'a Campaign,
     catalogue: &'a Catalogue,
     document: &CampaignDocument,
-) -> impl Iterator<Item = (Uuid, bool, &'a Entry, &'a Value)> {
+) -> impl Iterator<Item = (Uuid, bool, &'a Entry)> {
     let closure = catalogue.closure(&document.selections, campaign.id);
     catalogue.entries.iter().filter_map(move |(id, e)| {
         let own = e.private && e.owner == campaign.id;
-        (own || closure.direct.contains(id) || closure.required.contains_key(id)).then_some((
-            *id,
-            own,
-            &e.entry,
-            e.entry.fields.get("splat_rule")?,
-        ))
+        (own || closure.direct.contains(id) || closure.required.contains_key(id))
+            .then_some((*id, own, &e.entry))
+    })
+}
+
+/// The rules in use whose implementation is one of `contracts`, each with its `splat_rule` value.
+/// The implementation is read first, so a packed rule of another contract stays packed.
+fn contract_rules<'a>(
+    campaign: &'a Campaign,
+    catalogue: &'a Catalogue,
+    document: &CampaignDocument,
+    contracts: &'a [&str],
+) -> impl Iterator<Item = (Uuid, bool, &'a Entry, &'a Value)> {
+    rules_in_use(campaign, catalogue, document).filter_map(|(id, own, entry)| {
+        if !contracts.contains(&entry.fields.rule_implementation()?.trim()) {
+            return None;
+        }
+        Some((id, own, entry, entry.fields.get("splat_rule")?))
     })
 }
 
@@ -564,9 +576,14 @@ pub fn xp_budgets(
     catalogue: &Catalogue,
     document: &CampaignDocument,
 ) -> Option<crate::difficulty::Budgets> {
-    let tables: Vec<_> = rules_in_use(campaign, catalogue, document)
-        .filter_map(|(_, own, _, rule)| Some((own, crate::difficulty::Budgets::of_rule(rule)?)))
-        .collect();
+    let tables: Vec<_> = contract_rules(
+        campaign,
+        catalogue,
+        document,
+        &[crate::difficulty::CONTRACT],
+    )
+    .filter_map(|(_, own, _, rule)| Some((own, crate::difficulty::Budgets::of_rule(rule)?)))
+    .collect();
     let only = |own_only: bool| {
         let mut found = tables.iter().filter(|(own, _)| *own || !own_only);
         match (found.next(), found.next()) {
@@ -583,7 +600,11 @@ fn inspiration_rules(
     catalogue: &Catalogue,
     document: &CampaignDocument,
 ) -> Vec<InspirationRule> {
-    let mut rules: Vec<_> = rules_in_use(campaign, catalogue, document)
+    let contracts = [
+        inspiration::REROLL_CONTRACT,
+        inspiration::ADVANTAGE_CONTRACT,
+    ];
+    let mut rules: Vec<_> = contract_rules(campaign, catalogue, document, &contracts)
         .filter_map(|(id, _, entry, rule)| {
             let effect = Inspiration::from_rule(rule)?.ok()?;
             Some(InspirationRule {
