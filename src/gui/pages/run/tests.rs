@@ -1563,6 +1563,23 @@ fn run_effects_on_rows() {
             .any(|name| name.starts_with("Shield of Faith")),
         "U takes the effect off the row"
     );
+    // Ctrl+Shift+Z puts it back, and so does the Redo control beside Undo; each ends with
+    // nothing left to redo, and Undo takes it off again.
+    let shield = |names: Vec<String>| names.iter().any(|name| name.starts_with("Shield of Faith"));
+    let redo = shell.read(|root| root.app.encounters.run().unwrap().redo_label());
+    let redo = redo.expect("a step to redo");
+    assert!(shell.bounds(&redo).is_some(), "Redo shows beside Undo");
+    // The page has the keyboard: the run's keys are its own there.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.settle();
+    shell.press("ctrl-shift-z");
+    assert!(shield(names()), "Ctrl+Shift+Z redoes the effect");
+    assert!(shell.bounds(&redo).is_none(), "nothing left to redo");
+    shell.press("u");
+    shell.click(&redo);
+    assert!(shield(names()), "the Redo control redoes the effect");
+    shell.press("u");
+    assert!(!shield(names()));
     // The dock's Effect field belongs to its row:
     // its words wait while another row is selected, and Enter adds them to that row only.
     let cultist = participant(&mut shell, "Ember Cultist").key;
