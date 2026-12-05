@@ -273,7 +273,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a page draws itself (the note's `/` menu) starts from it |
-| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open. The caller keeps the filter |
+| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps; `.facts(..)` limits the facts shown. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
@@ -1383,7 +1383,10 @@ Keep search and selection when scope changes. Editing, save state and `Copy toâ€
 package actions are inline. Do not use `module` in the interface. Manage packages uses `Heading` for its
 pane title and `Label` for its sections. A filtered creature, spell or item list shows `MATCHES` and its
 count, even when search is empty. Each of those kinds filters by its own facts (`Filtered::facets`); a search
-shows and applies every kind's.
+shows and applies every kind's. Chosen facts of two kinds match nothing in a search, and the empty list names the
+kinds (`These filters are for spells and items, and no entry is both. Remove a filter.`); Escape clears the
+search. The menu's choices are counted with each changed note and shared with the menu (`LibraryIndex::choices`);
+a fact with more than 40 values builds only the rows in view.
 
 The scope control says `Can use` in both layouts, at the top of the category column. Keep those words
 whole at minimum width. Its menu is as wide as the control, so it stays in the column, `S` clear of the splitter;
