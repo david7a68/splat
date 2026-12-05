@@ -350,6 +350,8 @@ pub struct ContentIndex {
     groups: HashMap<Uuid, Vec<(String, Option<usize>)>>,
     /// The world entries that are part of each entry.
     members: HashMap<Uuid, Vec<usize>>,
+    /// The world entries whose place (`In`) is each entry, in World order.
+    inside: HashMap<Uuid, Vec<usize>>,
     /// The dated entries that concern each entry, oldest first.
     history: HashMap<Uuid, Vec<usize>>,
     /// World entries whose `In` chain leads back to themselves. Each one's list row shows
@@ -935,6 +937,10 @@ impl ContentIndex {
         index.mentions = index.find_mentions();
         // Relations and history are read once, so a reader does no search on each frame.
         for at in index.world.clone() {
+            if let Some(place) = index.parent(at) {
+                let id = index.items[place].entry.id;
+                index.inside.entry(id).or_default().push(at);
+            }
             let groups = index.find_groups(&index.items[at].entry);
             for group in groups.iter().filter_map(|(_, group)| *group) {
                 if group != at {
@@ -1154,7 +1160,7 @@ impl ContentIndex {
         }
         #[allow(
             clippy::expect_used,
-            reason = "a matcher fails only past its size limits, far above a campaign's names"
+            reason = "a matcher fails only past its size limits, far above the names of a campaign"
         )]
         let matcher = AhoCorasick::new(&names).expect("the names make one matcher");
         // Every target that `text` names in whole words, or that one of `links` stands for.
@@ -1825,19 +1831,12 @@ impl ContentIndex {
             .collect()
     }
 
-    /// World entries whose place is this one.
+    /// World entries whose place is this one, read once with the index.
     pub fn inside(&self, entry: &Entry) -> Vec<usize> {
         if entry.kind != "world" {
             return Vec::new();
         }
-        self.world
-            .iter()
-            .copied()
-            .filter(|&at| {
-                self.parent(at)
-                    .is_some_and(|p| self.items[p].entry.id == entry.id)
-            })
-            .collect()
+        self.inside.get(&entry.id).cloned().unwrap_or_default()
     }
 
     /// The pages that link to this one or name it, each once.
@@ -5078,7 +5077,7 @@ mod tests {
         assert_eq!(
             found,
             mentions_by_pairs(&index),
-            "the plain rule's mentions"
+            "the mentions of the plain rule"
         );
         let gate = &found[&index.items[0].entry.id];
         assert!(
