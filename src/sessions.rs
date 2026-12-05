@@ -840,13 +840,15 @@ impl Clone for Template {
 
 /// The headings whose lines Carry over takes to the next session as its open threads, in the
 /// order it looks for them. Each built-in template holds one of them, so what the DM writes there
-/// carries (a test checks every template).
+/// carries (a test checks every template). `Secrets and clues` is not one: Carry over puts what
+/// it carries under the next note's threads heading, where the players' open threads are, and
+/// the DM chooses again in each prep which secrets stay.
 pub const THREAD_HEADINGS: [&str; 2] = ["Open threads", "Next time"];
 
 pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     (
         "Standard session",
-        "# Session {{number}}: {{title}}\n\n{{date}}, {{campaign}}\n\n## Recap of last time\n\n## Plan for tonight\n\n## What happened\n\n## People and places\n\n## Loot and rewards\n\n## Open threads\n\n",
+        "# Session {{number}}: {{title}}\n\n{{date}}, {{campaign}}\n\n## Recap of last time\n\n## Plan for tonight\n\n## Secrets and clues\n\n## What happened\n\n## People and places\n\n## Loot and rewards\n\n## Open threads\n\n",
     ),
     (
         "Short notes",

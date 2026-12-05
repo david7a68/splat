@@ -101,6 +101,9 @@ fights can be taken back in any order. When the last one goes, the note is
 exactly as it was before the first. Any other saved change to the note ends
 these **Undo** actions: your typing, another action, or a change from outside
 Splat. Then **Undo** changes nothing, says why, and goes away.
+The built-in **Standard session** template has a `Secrets and clues` section under
+the plan, for what the players may find out tonight. **Carry over** does not
+bring it forward: choose again in each prep which secrets stay.
 **Page Up** and **Page Down** scroll the note. Open **Templates** from the page header
 and use **← Sessions** to return. Press **Ctrl+J** to open the current note
 beside any page.
