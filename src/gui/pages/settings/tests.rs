@@ -639,7 +639,10 @@ fn signed_in_remote_list_and_link() {
 fn connect_from_the_add_form_comes_into_view() {
     let height = px(480.0);
     let mut shell = Shell::with_size("settings", Seed::Campaign, size(px(960.0), height));
-    shell.click("Settings");
+    // The window is shorter than the smallest Splat is built for (960 x 1080), so the rail's
+    // lower targets do not fit in it: the page opens as a link opens it.
+    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    shell.settle();
     if shell.bounds("connect your account").is_none() {
         shell.click("Add campaign");
     }
