@@ -9,10 +9,11 @@
 //! a hairline at its foot says there is more below (`kit::Pane::scroll_ruled` for a pane).
 use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH, colors};
 use gpui::{
-    Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder, px,
 };
-use gpui_component::scroll::ScrollableElement;
+use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 
 /// A column that fills its parent and scrolls its `content` up and down.
 pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
@@ -26,18 +27,31 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> imp
 
 /// A scroll column whose offset the page keeps and moves (`handle.scroll_to_item`,
 /// `handle.set_offset`).
+///
+/// The bar is on a frame around the scroll, not on the scroll: GPUI moves every child of a scroll
+/// by its offset, so a bar inside it would move up with the words and leave the view.
 pub fn scroll_column_with(
     id: impl Into<ElementId>,
     handle: &ScrollHandle,
     content: impl IntoElement,
 ) -> impl IntoElement {
+    let id = id.into();
     div()
-        .id(id.into())
+        .id(ElementId::NamedChild(
+            std::sync::Arc::new(id.clone()),
+            "frame".into(),
+        ))
+        .relative()
         .size_full()
         .min_h_0()
-        .overflow_y_scroll()
-        .track_scroll(handle)
-        .child(lane(content))
+        .child(
+            div()
+                .id(id)
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(handle)
+                .child(lane(content)),
+        )
         .vertical_scrollbar(handle)
 }
 
@@ -95,11 +109,56 @@ fn lane(content: impl IntoElement) -> impl IntoElement {
     div().w_full().pr(SCROLL_BAR_WIDTH).child(content)
 }
 
-/// A strip that scrolls sideways (a wide table in a reader).
-pub fn sideways(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
-    div()
-        .id(id.into())
-        .w_full()
-        .overflow_x_scrollbar()
-        .child(content)
+/// A strip that scrolls sideways (a wide table in a reader). A plain wheel scrolls the page
+/// around it, as over any other words; Shift+wheel (which the platform sends as a sideways step)
+/// and a sideways swipe scroll the strip. A sideways step at the strip's end stops there: it does
+/// not scroll the page down.
+pub fn sideways(id: impl Into<ElementId>, content: impl IntoElement) -> Sideways {
+    Sideways {
+        id: id.into(),
+        content: content.into_any_element(),
+    }
+}
+
+/// The strip `sideways` makes.
+#[derive(IntoElement)]
+pub struct Sideways {
+    id: ElementId,
+    content: AnyElement,
+}
+
+impl RenderOnce for Sideways {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let child = |name: &'static str| {
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), name.into())
+        };
+        // The strip's offset, kept across frames by its id.
+        let handle = window
+            .use_keyed_state(child("offset"), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        // The bar and the mask are on a frame around the strip: inside it they would move with
+        // the content (`scroll_column_with`).
+        div()
+            .id(child("frame"))
+            .relative()
+            .w_full()
+            .min_w_0()
+            .overflow_x_hidden()
+            .child(
+                div()
+                    .id(self.id)
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .overflow_x_scroll()
+                    // A step with no sideways part is the page's: GPUI would else turn it sideways.
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&handle)
+                    .child(div().flex_none().min_w_full().child(self.content)),
+            )
+            // Takes a sideways step first, so the page never also turns it into a step down.
+            .child(ScrollableMask::new(gpui::Axis::Horizontal, &handle))
+            .horizontal_scrollbar(&handle)
+    }
 }
