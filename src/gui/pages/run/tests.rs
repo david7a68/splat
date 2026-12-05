@@ -638,6 +638,7 @@ fn encounter_run_setup() {
     );
     refused(&mut shell, "4");
     // Shift+F10 opens the keyboard's row's Setup menu, as it opens the row menu in combat.
+    shell.click(&a);
     shell.press("shift-f10");
     let menu = shell.read(|root| {
         let run = root.app.encounters.run().unwrap();
