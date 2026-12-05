@@ -142,10 +142,11 @@ pub(crate) fn render(
     root.app.world_page.refresh(&index, &campaign);
     if root.app.world_page.is_empty(&index) {
         return page
-            .child(kit::empty_state(
+            .child(super::page_empty(
+                crate::Page::World,
                 icons::WORLD,
                 "No world notes yet",
-                "World notes are the Markdown files in this campaign’s World folder.",
+                Some("Each one is a Markdown file in this campaign’s folder."),
                 Some(new_menu("world-empty-new", false, cx)),
             ))
             .into_any_element();
