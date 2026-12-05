@@ -103,7 +103,7 @@ pub fn prompt(
     let c = colors();
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
     if !only_sync || conflict.is_none() {
-        for (item, _) in &items {
+        for (item, ..) in &items {
             dialog = dialog.child(kit::text(Type::Body, c.text, item.clone()));
         }
     }
@@ -204,9 +204,9 @@ fn keep_editing(root: &mut SplatRoot, background: usize, cx: &mut Context<SplatR
     let items = app.unsaved_items();
     app.confirm_close = false;
     if items.len() != background
-        && let Some((_, page)) = items.first()
+        && let Some((_, page, tab)) = items.first()
     {
-        app.page = *page;
+        app.go_to(*page, *tab);
     }
     // Lookup is a panel, not a page, so it opens beside the page on its draft.
     if let Some((id, _)) = app.lookup.reader.unsaved_edits().first() {

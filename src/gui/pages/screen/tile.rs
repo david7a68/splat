@@ -866,7 +866,9 @@ pub(super) fn render(
         .children(below)
         .child(rule)
         .child(kit::gap(S));
-    let mut pane = kit::Pane::new(part("pane")).flush().header(header);
+    let mut pane = kit::Pane::new(pane_id(&key.grid().0, &key.tile().0))
+        .flush()
+        .header(header);
     let scroll = active
         .as_ref()
         .filter(|_| !arranging)
@@ -939,13 +941,16 @@ pub(super) fn render(
         .is_some_and(|drag| drag.key() == key);
     // The whole Lookup tile, title included, is where Lookup takes its keys and the mouse's
     // side buttons, as the side panel's frame is (`pages::lookup::takes_input`).
+    // The box is the tile's Undo surface: the box itself has the keyboard after F6.
     let lookup = !arranging && matches!(&active, Some((_, Kind::Lookup)));
-    let tile_box = div()
-        .id(part("box"))
-        .when(lookup, |tile| {
-            crate::gui::pages::lookup::takes_input(tile, cx)
-        })
-        .relative()
+    let tile_scope = scope_of(&key.grid().0, &key.tile().0);
+    let tile_box = div().id(part("box"));
+    let tile_box = if lookup {
+        crate::gui::pages::lookup::takes_input(tile_box, &tile_scope, cx)
+    } else {
+        tile_scope.surface(tile_box)
+    };
+    let tile_box = tile_box
         .size_full()
         .track_focus(&focus)
         .aria_label(format!("{title}, tile {number}"))
@@ -1548,6 +1553,23 @@ pub(super) fn title_words(title: &crate::screen::Title, color: gpui::Hsla) -> gp
     }
 }
 
+/// The pane of the tile `tile` of grid `grid`.
+fn pane_id(grid: &str, tile: &str) -> ElementId {
+    ElementId::Name(format!("screen-tile-{grid}-{tile}-pane").into())
+}
+
+/// The Undo scope of the tile `tile` of grid `grid`: its box (where the tile's keyboard is) is
+/// its surface, and its results in the page footer are in it, so Ctrl+Z in the tile presses
+/// their Undo and no other tile's (`kit::undo_key`).
+pub(super) fn scope_of(grid: &str, tile: &str) -> kit::UndoScope {
+    kit::UndoScope::new(pane_id(grid, tile))
+}
+
+/// [`scope_of`] the tile of `key`.
+pub(crate) fn scope(key: &TabKey) -> kit::UndoScope {
+    scope_of(&key.grid().0, &key.tile().0)
+}
+
 /// Results issued by a tab's data owner, drawn and pressed in the page footer.
 pub(super) fn result_lines_at(
     root: &mut SplatRoot,
@@ -1572,6 +1594,7 @@ pub(super) fn result_lines_at(
         window,
         cx,
         id,
+        &scope(key),
         lines,
         cx.listener(
             move |root, pressed: &kit::messages::Pressed<TileAct>, _, cx| {

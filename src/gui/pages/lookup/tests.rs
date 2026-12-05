@@ -57,6 +57,21 @@ fn search_open_and_back() {
         !shell.read(|root| root.app.lookup.results_shown()),
         "a scroll over the entry closes the result list"
     );
+    // Ctrl+F in the entry opens its find bar. The bar is inside Lookup, so Ctrl+K there closes
+    // Lookup, as from anywhere inside it; Ctrl+K again opens it.
+    shell.click_at(entry.center());
+    shell.press("ctrl-f");
+    assert!(
+        shell.read(|root| root.pages.lookup.jump.find.is_open()),
+        "Ctrl+F in the entry opens its find bar"
+    );
+    shell.press("ctrl-k");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K from the find bar closes Lookup"
+    );
+    shell.press("ctrl-k");
+    assert!(shell.read(|root| root.app.lookup.open));
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("s");
     shell.press("backspace");
@@ -65,10 +80,36 @@ fn search_open_and_back() {
     shell.press("down");
     let second = shell.read(entry_name);
     assert_ne!(first, second, "Down opens the next match");
+    // Down moves only over the rows the list shows, five of more.
+    assert!(count > 6, "fire finds more than the list shows: {count}");
+    for _ in 0..count {
+        shell.press("down");
+    }
+    let (chosen, shown) = shell.read(|root| {
+        let lookup = &root.app.lookup;
+        (lookup.highlighted(), lookup.result_rows().len())
+    });
+    assert!(
+        chosen + 1 == shown,
+        "Down stops at the last row shown: row {chosen} of {shown}"
+    );
     // A press on a row reads it and closes the list.
     shell.click("id:lookup-result-0");
     assert_eq!(shell.read(entry_name), first);
     assert!(!shell.read(|root| root.app.lookup.results_shown()));
+    // The press left the field: Ctrl+K puts the keyboard back in it and keeps Lookup open.
+    let in_field =
+        |shell: &mut Shell| shell.update(|root, window, cx| super::has_keyboard(root, window, cx));
+    assert!(!in_field(&mut shell));
+    shell.press("ctrl-k");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Ctrl+K keeps Lookup open"
+    );
+    assert!(
+        in_field(&mut shell),
+        "Ctrl+K puts the keyboard in the field"
+    );
     shell.press("escape");
     assert!(
         !shell.read(|root| root.app.lookup.open),
@@ -82,6 +123,30 @@ fn search_open_and_back() {
         "goblin",
         "the old words were selected"
     );
+    // Words that find nothing show no entry, and so no action of one.
+    let goblin = shell.read(entry_name);
+    assert!(goblin.is_some(), "goblin opens an entry");
+    shell.type_text("zzqx");
+    assert_eq!(shell.read(|root| root.app.lookup.match_count()), 0);
+    assert!(
+        shell.read(|root| matches!(
+            root.app.lookup.showing(),
+            crate::lookup::panel_view::Showing::Nothing
+        )),
+        "Nothing found shows no entry"
+    );
+    for _ in 0.."zzqx".len() {
+        shell.press("backspace");
+    }
+    assert_eq!(shell.read(entry_name), goblin, "the match opens again");
+    // With the keyboard in the field, Ctrl+K closes Lookup; once more opens it on its words.
+    shell.press("ctrl-k");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K in the field closes"
+    );
+    shell.press("ctrl-k");
+    assert!(shell.read(|root| root.app.lookup.open));
     // Clear empties the field and the reader; then Generate NPC holds an unsaved NPC.
     shell.click("Clear");
     assert!(shell.read(|root| matches!(
@@ -109,6 +174,44 @@ fn search_open_and_back() {
     );
     // Each shorter word opens its own best match; the last one stays on screen.
     assert!(shell.read(entry_name).is_some(), "an entry stays on screen");
+    // Clear empties the search, and the unsaved NPC stays held: it is not the search's.
+    shell.type_text("goblin");
+    shell.click("Clear");
+    assert_eq!(
+        shell.read(|root| root.app.lookup.generated_name().map(str::to_owned)),
+        npc,
+        "Clear keeps the unsaved NPC"
+    );
+    // A new location made while the NPC is held keeps it: only Save, Discard or a new roll
+    // ends it.
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("Qorvax Wharf");
+    shell.click("id:lookup-new-1");
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    assert!(
+        campaign.join("Locations/Qorvax Wharf.md").exists(),
+        "New location made the note"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.lookup.generated_name().map(str::to_owned)),
+        npc,
+        "a new location keeps the unsaved NPC"
+    );
+    // A read of the content that fails says so, with Retry, and Retry reads it again.
+    shell.update(|root, _, _| root.app.lookup.stop_reading());
+    shell.settle();
+    assert!(shell.read(|root| root.app.lookup.error().is_some()));
+    assert!(
+        !shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "Reading content…"),
+        "a failed read does not say it is reading"
+    );
+    shell.capture("run-lookup__05-read-failed__1200x800");
+    shell.click("Retry");
+    wait_for_index(&mut shell);
+    assert!(shell.read(|root| root.app.lookup.error().is_none()));
 }
 
 /// Escape in the search field closes Lookup.
@@ -192,11 +295,29 @@ fn escape_in_the_field_closes() {
     // with the same results and room measure nothing again.
     shell.press("ctrl-a");
     shell.type_text("a");
-    shell.click("id:lookup-show-all");
-    let rows = shell.read(|root| root.app.lookup.result_rows().len());
-    assert!(rows > 512, "Show all lists many rows: {rows}");
     let measured = |shell: &mut Shell| shell.read(|root| root.pages.lookup.measured);
+    let before = measured(&mut shell);
+    shell.click("id:lookup-show-all");
+    let rows = shell.read(|root| root.app.lookup.result_count());
+    assert!(rows > 512, "Show all lists many rows: {rows}");
     let once = measured(&mut shell);
+    // A row is made, and its detail fitted, only when it comes into view.
+    assert!(
+        once - before < 200,
+        "Show all fits only the rows in view: {} measures for {rows} rows",
+        once - before
+    );
+    // Only the rows in view are made: the last row is not, until the list scrolls to it.
+    assert!(
+        shell.bounds("id:lookup-result-5").is_some(),
+        "a row in view is made"
+    );
+    assert!(
+        shell
+            .bounds(&format!("id:lookup-result-{}", rows - 1))
+            .is_none(),
+        "Show all makes only the rows in view"
+    );
     for _ in 0..3 {
         shell.update(|_, window, _| window.refresh());
         shell.settle();
