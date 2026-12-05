@@ -209,9 +209,10 @@ impl<V: 'static> Keys<V> {
         })
     }
 
-    /// `field` (the list's search) with the list's keys: Up, Down, Page Up, Page Down and Enter.
-    pub fn field(&self, field: impl IntoElement, cx: &mut Context<V>) -> Div {
-        div().capture_key_down(self.handler(true, cx)).child(field)
+    /// `field` (the list's search) with the list's keys: Up, Down, Page Up, Page Down and Enter
+    /// (`TextField::list_keys`: none while an input method composes).
+    pub fn field(&self, field: super::TextField, cx: &mut Context<V>) -> Div {
+        div().child(field.list_keys(self.handler(true, cx)))
     }
 
     /// The list: `rows` makes the rows in view (`Row::listed`, the active one `selected`), each

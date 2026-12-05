@@ -241,7 +241,7 @@ fn scan_fault(path: &Path, error: &std::io::Error) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     format!(
         "Not moved. {}",
-        crate::world::file_fault::FileFault::read(&name, error).message()
+        crate::world::file_fault::FileFault::read(&*name, error).message()
     )
 }
 
@@ -648,7 +648,9 @@ fn transfer_file(
     let removed = {
         #[cfg(test)]
         if let Some(error) = failing_transfer("remove") {
-            Written::Refused(Refusal::Io(error))
+            Written::Refused(Refusal::Io(file_batch::Failed::new(
+                file_batch::Act::Delete,
+            )(error)))
         } else {
             write(source, Some(&bytes), None)
         }
@@ -670,10 +672,12 @@ fn transfer_file(
                 target: target.to_owned(),
             });
         }
-        Written::Refused(Refusal::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+        Written::Refused(Refusal::Io(failed))
+            if failed.error.kind() == std::io::ErrorKind::NotFound =>
+        {
             return Err(gone_after_copy());
         }
-        Written::Refused(Refusal::Io(error)) => return Err(both(error)),
+        Written::Refused(Refusal::Io(failed)) => return Err(both(failed.error)),
         Written::NotRestored { kept, error } => {
             return Err(both(std::io::Error::other(
                 splat_campaign::file_batch::not_restored_words(source, &kept, &error),
@@ -795,7 +799,7 @@ fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option
         .map_err(|refusal| match refusal {
             Refusal::Changed | Refusal::Exists => None,
             Refusal::ReadOnly(reason) => Some(reason.to_owned()),
-            Refusal::Io(error) | Refusal::Unreadable(error) => Some(not_saved(&error)),
+            refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => refusal.not_saved(),
             Refusal::NotRestored(words) => Some(words),
         })
 }
@@ -837,6 +841,11 @@ impl Clone for Template {
         }
     }
 }
+
+/// The headings whose lines Carry over takes to the next session as its open threads, in the
+/// order it looks for them. Each built-in template holds one of them, so what the DM writes there
+/// carries (a test checks every template).
+pub const THREAD_HEADINGS: [&str; 2] = ["Open threads", "Next time"];
 
 pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     (
@@ -1026,27 +1035,31 @@ pub fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
 /// A removal the system refused, in plain words from the error's kind (round 30 B7e): what was
 /// not deleted, and the recovery of the World page's file faults. Never the system's words.
 pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
-    format!("Not deleted. {}", not_done(path, error, "delete"))
+    format!(
+        "Not deleted. {}",
+        not_done(path, error, file_batch::Act::Delete)
+    )
 }
 
-fn not_done(path: &Path, error: &std::io::Error, act: &str) -> String {
-    use crate::world::file_fault::{FileFault, Kind};
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let fault = FileFault::write(&name, error);
-    let (head, tail) = act
-        .split_once(' ')
-        .map_or((act, ""), |(head, tail)| (head, tail));
-    let tail = if tail.is_empty() {
-        String::new()
-    } else {
-        format!(" {tail}")
-    };
-    let what = match fault.kind {
-        Kind::WriteDenied => format!("Splat has no permission to {head} {name}{tail}."),
-        Kind::ReadOnly => format!("The disk is read-only, so Splat cannot {head} {name}{tail}."),
-        _ => format!("Splat cannot {head} {name}{tail}."),
-    };
-    format!("{what} {}", fault.recovery())
+/// A removal the checked write refused, in the words of the act that failed (a read of the
+/// file before the removal, or the removal).
+pub(crate) fn not_deleted_by(path: &Path, refusal: &file_batch::Refusal) -> String {
+    match refusal.fault(path_name(path)) {
+        Some(fault) => format!("Not deleted. {}", fault.message()),
+        None => refusal.words(path),
+    }
+}
+
+/// What the system refused, by its file name: the act, the cause and the recovery.
+fn not_done(path: &Path, error: &std::io::Error, act: file_batch::Act) -> String {
+    crate::world::file_fault::FileFault::of(act, path_name(path), error).message()
+}
+
+fn path_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1143,9 +1156,9 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             path,
             error,
             if trashed {
-                "move to the Trash"
+                file_batch::Act::Trash
             } else {
-                "delete"
+                file_batch::Act::Delete
             },
         )
     };
@@ -1195,8 +1208,11 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
                 put(&mut result.kept, path);
             }
             Written::Refused(Refusal::Changed | Refusal::Exists) => put(&mut result.missing, path),
-            Written::Refused(Refusal::Io(error) | Refusal::Unreadable(error)) => {
-                stop(&mut result, refused(path, &error));
+            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                let words = refusal
+                    .fault(path_name(path))
+                    .map_or_else(|| refusal.words(path), |fault| fault.message());
+                stop(&mut result, words);
                 return result;
             }
             Written::NotRestored { kept, error } => {
@@ -1214,7 +1230,7 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
     };
     let error = failing_remove(&state.path()).map_or_else(|| file_batch::owned::remove(state), Err);
     if let Err(error) = error {
-        result.stopped = Some(not_done(&state.path(), &error, "delete"));
+        result.stopped = Some(not_done(&state.path(), &error, file_batch::Act::Delete));
     }
     result
 }
@@ -1626,18 +1642,12 @@ pub fn plan_entries_in(body: &str, headings: &Headings) -> Vec<PlanEntry> {
     let Some(plan) = headings.section(body, PLAN) else {
         return Vec::new();
     };
-    let comments = crate::note_editor::comments::comments(body);
-    // The comments are in order and apart: one search finds the one that could hold `at`.
-    let commented = |at: usize| {
-        comments
-            .get(comments.partition_point(|comment| comment.end <= at))
-            .is_some_and(|comment| comment.contains(&at))
-    };
+    let comments = crate::note_editor::comments::Commented::of(body);
     headings
         .blocks(body, plan.words)
         .filter_map(|block| {
             let start = block.lines.start;
-            if commented(start) {
+            if comments.holds(start) {
                 return None;
             }
             let line = match block.kind {
@@ -1760,7 +1770,7 @@ pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
 
 /// The same for a note that is not open. Its frontmatter and its other words stay as they are.
 pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, String> {
-    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
     let (front, body) = split_note(&text).unwrap_or(("", &text));
     let mut renamed = body.to_owned();
     if !rename_links(&mut renamed, old, new) {
@@ -1996,7 +2006,9 @@ impl Draft {
             }
             Err(refusal) => self.refuse_save_again(match refusal {
                 Refusal::ReadOnly(reason) => reason.to_owned(),
-                Refusal::Io(error) | Refusal::Unreadable(error) => not_saved(&error),
+                refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => {
+                    refusal.not_saved().unwrap_or_default()
+                }
                 Refusal::NotRestored(words) => words,
                 Refusal::Changed | Refusal::Exists => {
                     not_saved(&std::io::Error::from(std::io::ErrorKind::AlreadyExists))
@@ -2916,13 +2928,17 @@ mod tests {
             ),
             (
                 ErrorKind::Interrupted,
-                "Not saved. File cannot be saved. Check that the disk that holds it is connected, then try again.",
+                "Not saved. File cannot be saved. Check that the disk that holds it is connected, then try again. (The system said: Raw words.)",
             ),
         ] {
             let said = not_saved(&std::io::Error::new(kind, "raw words (os error 99)"));
             assert_eq!(said, words, "{kind:?}");
-            assert!(
-                !said.contains("os error") && !said.contains("raw"),
+            // An unknown kind keeps the system's words, last and in brackets; no kind shows
+            // the error number.
+            assert!(!said.contains("os error"), "{said}");
+            assert_eq!(
+                said.contains("Raw words"),
+                kind == ErrorKind::Interrupted,
                 "{said}"
             );
         }

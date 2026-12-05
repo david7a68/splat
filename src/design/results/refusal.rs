@@ -173,6 +173,8 @@ pub enum Fallback {
     ThisScene,
     /// `that tracker`: a tracker's act, label or name that has no words (M-S0.3)
     ThatTracker,
+    /// `this event`: a Timeline event whose label is blank.
+    ThisEvent,
 }
 
 impl Name {
@@ -190,6 +192,7 @@ impl Name {
                 Fallback::ThatSession => "that session",
                 Fallback::ThisScene => "this scene",
                 Fallback::ThatTracker => "that tracker",
+                Fallback::ThisEvent => "this event",
             }
             .to_owned(),
         )
@@ -266,6 +269,8 @@ pub enum Kind {
     Entry,
     /// A saved run's file, by its fight: `run of Bridge Ambush`.
     Run,
+    /// A Timeline event, by its label: `event “Day 2 · Long rest”`.
+    Event,
 }
 
 impl Kind {
@@ -281,6 +286,7 @@ impl Kind {
             Self::Npc => format!("NPC {name}"),
             Self::Entry => format!("entry “{name}”"),
             Self::Run => format!("run of {name}"),
+            Self::Event => format!("event “{name}”"),
         }
     }
 }
@@ -408,6 +414,8 @@ pub enum Part {
     Table,
     /// `The day count`: the days of the story, from the Timeline.
     DayCount,
+    /// `That event`: a Timeline event, in `Timeline.md`.
+    Event,
 }
 
 impl Part {
@@ -422,13 +430,14 @@ impl Part {
             Self::Mark => "That mark",
             Self::Table => "That table",
             Self::DayCount => "The day count",
+            Self::Event => "That event",
         }
     }
 
     /// Where it changed: on disk, or in its note.
     fn changed(self) -> &'static str {
         match self {
-            Self::Entry | Self::EntryBefore | Self::Notice => "changed on disk",
+            Self::Entry | Self::EntryBefore | Self::Notice | Self::Event => "changed on disk",
             Self::TrackerName | Self::Action | Self::Mark | Self::Table => "changed in its note",
             Self::DayCount => "changed",
         }

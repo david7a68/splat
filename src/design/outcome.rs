@@ -223,7 +223,9 @@ impl Sentence {
     }
 
     /// Words that come from outside the app: an error of the system, a parser's message, a row
-    /// of the DM's own table. They end with an end mark, whatever came, and start with a capital,
+    /// of the DM's own table. They are never rewritten: a system error gets its plain words where
+    /// its type is known (`splat_content::file_fault`), before it comes here. They end with an
+    /// end mark, whatever came, and start with a capital,
     /// except that the first letter is left alone when the first white-space-separated word holds
     /// `/` or `\` or ends in a dot-extension (`.` then one or more letters or digits, after a
     /// letter or digit; Unicode letters count). Blank words are no sentence: `None`, and the
@@ -2507,6 +2509,18 @@ mod tests {
         assert_eq!(
             outside("no such file (os error 2)").as_deref(),
             Some("No such file (os error 2).")
+        );
+        // The DM's own words stay as written, even when they look like a system error: a roll
+        // table's row, a file's name. Only the end mark is added.
+        assert_eq!(
+            outside("Console flashes (os error 13)").as_deref(),
+            Some("Console flashes (os error 13).")
+        );
+        assert_eq!(
+            Sentence::outside_after(crate::lead!("Changed on disk:"), "notes (os error 2).md")
+                .map(|s| s.to_string())
+                .as_deref(),
+            Some("Changed on disk: notes (os error 2).md.")
         );
         assert_eq!(outside(" Done. ").as_deref(), Some("Done."));
         assert_eq!(outside("Go “now”").as_deref(), Some("Go “now”."));
