@@ -622,6 +622,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     pub fn get(&self, owner: &O) -> Option<Shown<'_, T>> {
         self.entries
             .iter()
+            .inspect(|_| projection::count(|work| work.looked += 1))
             .find(|entry| entry.is(owner))
             .map(Self::shown)
     }
@@ -640,6 +641,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.entries
             .iter()
             .rev()
+            .inspect(|_| projection::count(|work| work.looked += 1))
             .filter(move |entry| entry.owner.scope() == scope)
             .map(Self::shown)
     }
@@ -890,6 +892,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// The owner changed by its own later action (a saved edit, a rename, a removal).
     pub fn owner_changed(&mut self, owner: &O) {
         let before = self.entries.len();
+        projection::count(|work| work.looked += before);
         match T::ENDS.owner_changed {
             OwnerChanged::Ends => self.entries.retain(|entry| !entry.is(owner)),
             OwnerChanged::Stays => {}
@@ -901,6 +904,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// ends, in every scope. `reachable` is asked once per result, with its value.
     pub fn end_unreachable(&mut self, mut reachable: impl FnMut(&T) -> bool) {
         let before = self.entries.len();
+        projection::count(|work| work.looked += before);
         self.entries.retain(|entry| reachable(&entry.value));
         self.changed_if_fewer(before);
     }

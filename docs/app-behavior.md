@@ -20,8 +20,11 @@ This reference describes how Splat behaves across pages. The
   Library**.
 - **Lookup** (Ctrl+K) opens beside any page. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
-  Use Alt+Left and Alt+Right, or the mouse Back and Forward buttons, in Lookup
-  and Library.
+  While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
+  and Forward buttons over it, go back and forward in Lookup.
+- Alt+Left and Alt+Right, or the mouse Back and Forward buttons, go back and
+  forward through the pages and notes you visited in this window: a World
+  note, a session, an encounter or a Library entry. Unsaved work stays.
 - While a fight is open, other pages show the turn, **Next turn**, **Undo**
   and **Back to run**.
 - Drag a pane divider to resize it. Double-click it to reset it. With its divider

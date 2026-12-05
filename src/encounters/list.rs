@@ -34,14 +34,8 @@ pub(super) fn ready_reason(
         Some(FIGHT_OPEN)
     } else if row.unfinished_run {
         Some("This fight is unfinished.")
-    } else if template
-        .summary
-        .as_ref()
-        .is_none_or(|roster| roster.words.is_empty())
-    {
-        Some("Add participants first.")
     } else {
-        None
+        template.start_blocked()
     };
     (open, reason)
 }
@@ -192,6 +186,10 @@ pub(super) fn paused_run_detail(
     (parts.join(" · "), until)
 }
 
+/// Why an encounter with a saved run cannot be removed: its runs name it, and History reads
+/// it through them.
+pub const KEPT_BY_RUNS: &str = "Its saved runs keep it. Delete them first.";
+
 /// Whether a run of this encounter is saved: unfinished, ended, or in a file that cannot be read
 /// but names it. Only an encounter with none can be removed.
 pub(super) fn has_saved_run(
@@ -237,6 +235,7 @@ mod iter_2_c_tests {
                     members: vec![crate::difficulty::Member::new(1, "Wolf", false)],
                     ..Default::default()
                 },
+                1,
                 &Default::default(),
             )),
             difficulty: Default::default(),

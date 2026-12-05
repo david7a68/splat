@@ -566,7 +566,7 @@ fn roster_column(
         .child(
             kit::Checkbox::new(
                 "encounter-repeatable",
-                "Keep in Ready during a run",
+                "Keep in Ready when played",
                 roster.repeatable,
             )
             .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
@@ -575,7 +575,7 @@ fn roster_column(
             })),
         )
         .child(kit::help(
-            "Lists this encounter under Ready to run while a fight from it is unfinished. Start fight waits until no fight is open.",
+            "Lists this encounter under Ready to run while a fight from it is unfinished, and after it ends. Without it, a played encounter leaves Ready; History keeps it. Start fight waits until no fight is open.",
         ))
         .child(loot_block(root, view, roster, cx))
         .child(kit::gap(M))
