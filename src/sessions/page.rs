@@ -4044,13 +4044,11 @@ impl Sessions {
     }
 
     /// A press in the Notes panel's footer (both UIs).
-    fn panel_press(&mut self, act: SessionAct) {
-        match act {
-            SessionAct::UndoDrop => {
-                if let Some(draft) = &mut self.draft {
-                    draft.undo_dropped();
-                }
-            }
+    /// A press in the Notes panel's footer. Its Undo acts by the line's ticket, as the page's
+    /// does: a press of a line whose result was replaced does nothing.
+    fn panel_press(&mut self, press: Press<SessionAct>) {
+        match press.id {
+            SessionAct::UndoDrop => self.draft_press(press, false),
             SessionAct::PlayTonight => self.play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             _ => {}
