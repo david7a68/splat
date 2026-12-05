@@ -1862,7 +1862,12 @@ pub struct EventRow {
     pub id: String,
     pub icon: &'static str,
     pub label: String,
-    /// Its summary, and the part of it that is a warning (a length the clock cannot count).
+    /// The second line's facts, the same places on every kind's row: the day (a Day row's own
+    /// name says it), then the event's kind when titled, its length and its place, and the part
+    /// of them that is a warning (`warning`: a length the clock cannot count).
+    pub facts: String,
+    /// The second line's state, after the facts: the open run's state (a link back to it), a
+    /// paused run's, a played fight's, else the event's result.
     pub summary: String,
     pub warning: Option<String>,
     /// A long rest's ruling: whether it restores, as a status after the summary.
@@ -2285,6 +2290,18 @@ impl Sessions {
                 .run
                 .and_then(|run| plan.fight_of_run.get(&run))
                 .map(|&at| plan.fights[at].path.clone());
+            // One recipe for every kind's row: the day, then the event's own facts, then its
+            // state (`EventRow::facts`, `EventRow::summary`).
+            let warning = event.time_warning().filter(|_| event.run.is_none());
+            let own = crate::timeline::plan_facts(event, warning.is_some());
+            let facts = [
+                (event.kind != crate::timeline::Kind::Day && day > 0).then(|| format!("Day {day}")),
+                (!own.is_empty()).then_some(own),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
             let summary = if running {
                 plan.open_state.clone()
             } else if let Some(saved) = &saved {
@@ -2292,9 +2309,8 @@ impl Sessions {
             } else if event.run.is_some() {
                 crate::timeline::played_fight_line(event, running, projection.continues == Some(at))
             } else {
-                event.summary(None)
+                event.result.trim().to_owned()
             };
-            let warning = event.time_warning().filter(|_| event.run.is_none());
             let restores =
                 (event.kind == crate::timeline::Kind::LongRest && saved.is_none() && !running)
                     .then(|| crate::timeline::page::long_rest_status(event.restores));
@@ -2317,6 +2333,7 @@ impl Sessions {
                 id: event.id.clone(),
                 icon: crate::timeline::kind_icon(event.kind),
                 label,
+                facts,
                 summary,
                 warning,
                 restores,

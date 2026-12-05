@@ -3584,6 +3584,12 @@ renamed, never a copy. A fragment that waits in the draft, unsaved, is taken bac
 `The note changed on disk. Choose in the note first.` Today's plan acts, a planned fight's line and Remove from
 tonight, join the draft as typed words do and save with them after the pause.
 
+A Timeline event's plan row has one recipe for every kind (`EventRow`): its name; then its second line, the same
+facts in the same places on every row: the day (`Day 3`; a Day row's name already says it), then the event's own
+facts (its kind when it has a title of its own, its length, its place, a length the clock cannot count in the
+warning colour), then its state (the open run's, as a link back to it; a paused run's; a played fight's; else the
+event's result), then a long rest's ruling as a status. Its actions stand at the right: one action, then its menu.
+
 A task line in the `Plan for tonight` section (`sessions::section`) that links no encounter and no group is a **scene**: a plan row in the
 note's order among the fights still to come, also a line that the DM typed before scenes existed. A nested or
 plain list line gets no row. Every plan row has one leading slot, `Type::Body` wide: a fight's caret, a group's

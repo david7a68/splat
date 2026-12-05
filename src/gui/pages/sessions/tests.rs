@@ -2434,8 +2434,12 @@ fn session_delete_and_undo() {
         "another session opens"
     );
     assert!(
-        shell
-            .read(|root| root.app.timeline.events().iter().any(|e| e.is_in(Some(ford)))),
+        shell.read(|root| root
+            .app
+            .timeline
+            .events()
+            .iter()
+            .any(|e| e.is_in(Some(ford)))),
         "its event stays"
     );
     // The window's trail does not go back to it.
@@ -2450,7 +2454,10 @@ fn session_delete_and_undo() {
     open(&mut shell, gate);
     shell.click("Details");
     shell.click("Delete session");
-    assert!(!gate_path.exists(), "a session with nothing linked goes at once");
+    assert!(
+        !gate_path.exists(),
+        "a session with nothing linked goes at once"
+    );
     // Gate was the session being played: the DM screen plays another now.
     assert_ne!(
         shell.update(|root, _, _| root.app.sessions.played_session()),
