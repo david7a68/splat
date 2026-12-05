@@ -688,17 +688,7 @@ impl SplatRoot {
         if let Some(preview) = pages::reader::render_preview(self, window, cx) {
             return (preview, false);
         }
-        let needs_campaign = matches!(
-            self.app.page,
-            Page::Screen
-                | Page::Sessions
-                | Page::Timeline
-                | Page::Encounters
-                | Page::World
-                | Page::Party
-                | Page::Campaign
-        );
-        if needs_campaign && self.app.campaigns.active_campaign().is_none() {
+        if self.app.page.needs_campaign() && self.app.campaigns.active_campaign().is_none() {
             return (self.no_campaign(cx), false);
         }
         let page = match self.app.page {
@@ -709,14 +699,29 @@ impl SplatRoot {
         (page, true)
     }
 
-    /// A page that needs a campaign, with none open (`Splat::no_campaign`).
+    /// A page that needs a campaign, with none open: the page's purpose line, what a campaign is
+    /// (no campaign yet, as at the first launch) or that none is open, and Add campaign or Choose
+    /// a campaign, with the Library, which works without one, beside it.
     fn no_campaign(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let page = self.app.page;
         let no_campaigns = self.app.campaigns.all().is_empty();
-        let action = if self.app.page == Page::Campaign && no_campaigns {
-            // The Campaign page's own add form is the Settings page area's part.
-            pages::settings::render_add_campaign_form(self, cx)
+        let library = kit::Button::quiet("no-campaign-library", "Open the Library")
+            .icon(icons::LIBRARY)
+            .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Library, cx)));
+        let action = if page == Page::Campaign && no_campaigns {
+            // The Campaign page's own add form is the Settings page area's part; the Library
+            // starts the line below it. Not `line_start`: the line starts at the rail's edge,
+            // and a hanging icon would touch it.
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(theme::L)
+                .child(pages::settings::render_add_campaign_form(self, cx))
+                .child(library)
+                .into_any_element()
         } else {
-            kit::Button::primary(
+            let first = kit::Button::primary(
                 "no-campaign-action",
                 if no_campaigns {
                     "Add campaign"
@@ -730,22 +735,38 @@ impl SplatRoot {
                 }
                 root.app.settings_tab = SettingsTab::Account;
                 root.show_page(Page::Settings, cx);
-            }))
-            .into_any_element()
+            }));
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(theme::L)
+                .child(first)
+                .child(library)
+                .into_any_element()
+        };
+        let (title, then) = if no_campaigns {
+            (
+                "No campaign yet",
+                "Splat keeps a campaign in a folder of Markdown notes. You can edit them in any editor too, and the Library works without one.",
+            )
+        } else {
+            (
+                "No campaign open",
+                "Choose one of your campaigns to work in. The Library works without one.",
+            )
         };
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(kit::page_header(self.app.page.name(), None, Vec::new()))
-            .child(kit::empty_state(
+            .child(kit::page_header(page.name(), None, Vec::new()))
+            .child(pages::page_empty(
+                page,
                 icons::CAMPAIGN,
-                if no_campaigns {
-                    "No campaign yet"
-                } else {
-                    "No campaign open"
-                },
-                "A campaign keeps your notes, party and encounters together. The Library works without one.",
+                title,
+                Some(then),
                 Some(action),
             ))
             .into_any_element()

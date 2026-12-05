@@ -11,7 +11,10 @@ This reference describes how Splat behaves across pages. The
   tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
   a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
-  Splat reopens on the last page or the open run.
+  Splat reopens on the last page or the open run. On a first launch it opens
+  on Encounters. With no campaign, each page that needs one says what it is
+  for and offers **Add campaign** (or **Choose a campaign**) and **Open the
+  Library**.
 - **Lookup** (Ctrl+K) opens beside any page. While it is open, Ctrl+K puts the
   keyboard in its search field with the words selected; with the keyboard already
   there, Ctrl+K closes it. It keeps up to five results above
