@@ -189,6 +189,17 @@ impl SheetShadow {
 }
 
 impl Participant {
+    /// The participant's name as the run shows it wherever the DM reads or picks a row: the
+    /// roster, the dock, the Log, the DM screen. With its tag after it, when it has one
+    /// (`Guard 2 · red base`).
+    pub fn shown_name(&self) -> String {
+        if self.tag.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} · {}", self.name, self.tag)
+        }
+    }
+
     pub fn named_stat_block(&self) -> bool {
         self.npc_identity()
             || self.changes.as_ref().is_some_and(|changes| {
@@ -565,12 +576,15 @@ impl<C> State<C> {
         let p = &mut self.participants[row];
         p.conc_saves.remove(0);
         if made {
-            Ok(format!("{}: concentration save made (DC {dc}).", p.name))
+            Ok(format!(
+                "{}: concentration save made (DC {dc}).",
+                p.shown_name()
+            ))
         } else {
             p.concentration = false;
             Ok(format!(
                 "{}: concentration save failed (DC {dc}). Concentration ends.",
-                p.name
+                p.shown_name()
             ))
         }
     }
@@ -627,7 +641,7 @@ impl<C> State<C> {
         self.phase = Phase::Running;
         Ok(format!(
             "Round 1: {}{TURN}",
-            self.participants[self.order[self.cursor]].name
+            self.participants[self.order[self.cursor]].shown_name()
         ))
     }
 
@@ -658,7 +672,8 @@ impl<C> State<C> {
         }
         let mut words = format!(
             "Round {}: {}{TURN}",
-            self.round, self.participants[starting].name
+            self.round,
+            self.participants[starting].shown_name()
         );
         for line in said {
             words.push(' ');
@@ -687,7 +702,8 @@ impl<C> State<C> {
         self.phase = Phase::Running;
         Ok(format!(
             "Fight continued. Round {}: {}{TURN}",
-            self.round, self.participants[self.order[self.cursor]].name
+            self.round,
+            self.participants[self.order[self.cursor]].shown_name()
         ))
     }
 

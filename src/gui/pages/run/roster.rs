@@ -442,7 +442,7 @@ fn columns(run: &Run, scale: RunScale, fit: Fit, width: f32, window: &Window) ->
         ))
     };
     let longest = run.state.participants.iter().fold(0.0_f32, |longest, p| {
-        longest.max(name(&crate::encounter_run::start::shown_name(p)) + 1.0)
+        longest.max(name(&p.shown_name()) + 1.0)
     });
     let state = px(scale.mark.max(12.0));
     let state_width = [
@@ -500,7 +500,7 @@ fn row_plan(
         window,
         Type::Name,
         Some(px(scale.name)),
-        &crate::encounter_run::start::shown_name(p),
+        &p.shown_name(),
     )) > columns.name_width;
     let name_line = name_line(scale, fit);
     let name_extra = if name_wraps { scale.name * 1.25 } else { 0.0 };
@@ -1413,7 +1413,7 @@ pub(super) fn row(
     let picture = px(columns.picture.min(layout.height - 4.0).max(16.0));
     let art = run.row_art(&root.ctx, p);
     // The name with its tag (`shown_name`), as the plan measured it.
-    let shown = crate::encounter_run::start::shown_name(p);
+    let shown = p.shown_name();
     let name = div()
         .w(px(columns.name_width))
         .flex_none()

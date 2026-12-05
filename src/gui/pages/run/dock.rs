@@ -293,9 +293,9 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
         .ty(Type::Strong)
         .text_color(c.text)
         .line_clamp(2)
-        .child(p.name.clone())
-        .with_tooltip(p.name.clone());
-    let name = kit::target(name, format!("Selected: {}", p.name));
+        .child(p.shown_name())
+        .with_tooltip(p.shown_name());
+    let name = kit::target(name, format!("Selected: {}", p.shown_name()));
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .density(Density::Read)
         .name("Conditions for this participant")

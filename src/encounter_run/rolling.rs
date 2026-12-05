@@ -519,7 +519,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let who = self.state.participants[actor].name.clone();
+        let who = self.state.participants[actor].shown_name();
         let mode = if inspired { Mode::Advantage } else { mode };
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, (0, 0), None, random),
@@ -640,7 +640,7 @@ impl Run {
         if !self.has_inspiration(kept.actor) || !self.reroll_stands(&kept) {
             return Ok(());
         }
-        let who = self.state.participants[kept.actor].name.clone();
+        let who = self.state.participants[kept.actor].shown_name();
         let changes = self.changes(kept.actor);
         let (outcome, ..) = self.record(
             |random| rolls::reroll(&who, &kept.outcome, die, changes, random),
@@ -851,7 +851,7 @@ impl Run {
     pub fn row_menu_sections(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
         let mut sections: Vec<(String, Vec<(String, RowChoice)>)> = Vec::new();
         if let Some(armed) = self.armed.as_ref().filter(|armed| armed.actor != row) {
-            let name = &self.state.participants[row].name;
+            let name = &self.state.participants[row].shown_name();
             let heading = match &armed.link {
                 RollLink::SaveDc { label, ability, .. } => {
                     format!("{name}’s {ability} save against {label}")
@@ -1151,7 +1151,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let who = self.state.participants[actor].name.clone();
+        let who = self.state.participants[actor].shown_name();
         let changes = self.changes(actor);
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, changes, None, random),
@@ -1327,7 +1327,7 @@ impl Run {
             return;
         };
         let save = RollLink::d20(D20::Save, bonus, ability);
-        let name = p.name.clone();
+        let name = p.shown_name();
         match self.record(
             |random| rolls::roll(&name, &save, mode, 0, random),
             |rolled: &Rolled| vec![rolled.line()],
@@ -1362,7 +1362,7 @@ impl Run {
             return;
         };
         let save = RollLink::d20(D20::Save, bonus, "Constitution");
-        let name = self.state.participants[row].name.clone();
+        let name = self.state.participants[row].shown_name();
         match self.record(
             |random| rolls::roll(&name, &save, Mode::Normal, 0, random),
             |rolled: &Rolled| vec![rolled.line()],
@@ -1498,7 +1498,7 @@ impl Run {
             label: label.clone(),
             parts: parts.to_vec(),
         };
-        let who = self.state.participants[armed.actor].name.clone();
+        let who = self.state.participants[armed.actor].shown_name();
         let changes = self.changes(armed.actor);
         let outcome = self.record(
             |random| rolls::make(&who, &link, Mode::Normal, changes, None, random),

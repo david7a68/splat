@@ -1490,7 +1490,7 @@ impl Run {
         acted: bool,
         roster_ties: bool,
     ) -> String {
-        let name = &state.participants[index].name;
+        let name = &state.participants[index].shown_name();
         let at = state.order.iter().position(|i| *i == index);
         if at == Some(state.cursor) {
             if State::moves_after_turn(state).is_none() {
@@ -2139,7 +2139,7 @@ impl Run {
                         roll_initiative(&mut next.random, bonus, leader.initiative_mode)?;
                     let names: Vec<_> = members
                         .iter()
-                        .map(|i| next.participants[*i].name.clone())
+                        .map(|i| next.participants[*i].shown_name())
                         .collect();
                     results.push(format!(
                         "{}: {die} {} = {total}",
@@ -2234,7 +2234,7 @@ impl Run {
                 format!(
                     "{} moved before {} at\u{a0}{}.{}",
                     Self::arrival_name(&next, first, &target),
-                    next.participants[before].name,
+                    next.participants[before].shown_name(),
                     display(next.participants[before].initiative),
                     if waits { " It acts next round." } else { "" }
                 )
@@ -2503,7 +2503,10 @@ impl Run {
         // A use spent, through the effect's one move function (`effect::Move::Spend`).
         if let Command::Spend(_, at) = command {
             let line = effect::press(state, index, at, effect::Move::Spend)?.line;
-            return Ok(format!("{}: {line}", state.participants[index].name));
+            return Ok(format!(
+                "{}: {line}",
+                state.participants[index].shown_name()
+            ));
         }
         // Typed words name a participant by name; the effect keeps that participant's key.
         let typed = match &command {
@@ -2577,7 +2580,7 @@ impl Run {
                 p.shared_roll = None;
                 let change = format!("Initiative set to {}.", display(total));
                 if state.phase == Phase::Running {
-                    let label = format!("{}: {change}", p.name);
+                    let label = format!("{}: {change}", p.shown_name());
                     let at = state.order.iter().position(|i| *i == index);
                     // The current row keeps its place until its turn ends. Another row moves
                     // only when its total puts it somewhere else, so a tie keeps its order.
@@ -2724,7 +2727,7 @@ impl Run {
             }
             _ => return Err("Invalid participant command.".into()),
         };
-        let label = format!("{}: {change}", p.name);
+        let label = format!("{}: {change}", p.shown_name());
         if state.phase == Phase::Setup {
             State::sort_initiative(state);
         }
@@ -3378,7 +3381,8 @@ impl Run {
     }
     pub fn strip(&self) -> Strip {
         use crate::combat_sync::SyncState;
-        let name = |index: usize| self.state.participants[index].name.clone();
+        // The shown name, with its tag: the header and the DM screen's run tile read it.
+        let name = |index: usize| self.state.participants[index].shown_name();
         Strip {
             round: self.state.round,
             current: self.current().map(name),
@@ -5586,7 +5590,7 @@ impl Run {
         p.conditions.push(Condition::Label(words.to_owned()));
         let undo_label = format!("{words} on {}", p.name);
         let target = Some(p.name.clone());
-        let line = format!("{}: Condition added: {words}.", p.name);
+        let line = format!("{}: Condition added: {words}.", p.shown_name());
         next.log.push(line);
         next.cast = None;
         next.last_change = Some(Self::change_with_result(

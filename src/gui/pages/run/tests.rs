@@ -496,6 +496,35 @@ fn encounter_run_live() {
         "the row shows the tag: {tagged:?}"
     );
     shell.capture("encounter-run__09c-tag-on-the-row__1200x800");
+    // The tag shows wherever the row's name does (`Participant::shown_name`): the dock, the
+    // Log, and the turn strip that the header and the DM screen's run tile read.
+    assert!(
+        shell.bounds("Selected: Ember Cultist · Blue").is_some(),
+        "the dock shows the tag"
+    );
+    let (line, current) = shell.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let at = run
+            .state
+            .participants
+            .iter()
+            .position(|p| p.name == "Ember Cultist")
+            .unwrap();
+        run.run_command(Command::Damage(at, 1));
+        let line = run.state.log.last().cloned().unwrap_or_default();
+        let current = run.current().unwrap();
+        run.run_command(Command::Tag(current, "Green".into()));
+        cx.notify();
+        (line, run.strip().current)
+    });
+    assert!(
+        line.starts_with("Ember Cultist · Blue: "),
+        "the Log: {line}"
+    );
+    assert!(
+        current.is_some_and(|name| name.ends_with(" · Green")),
+        "the strip names the current row with its tag"
+    );
 }
 
 /// The live run at the smallest window.

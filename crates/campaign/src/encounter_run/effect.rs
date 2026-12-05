@@ -454,7 +454,7 @@ pub fn press<C>(
         .participants
         .get_mut(index)
         .ok_or("Participant is missing.")?;
-    let (key, name) = (p.key.clone(), p.name.clone());
+    let (key, name) = (p.key.clone(), p.shown_name());
     let Some(Condition::Effect(effect)) = p.conditions.get_mut(at) else {
         return Err(refused().into());
     };
@@ -477,7 +477,7 @@ pub fn turn<C>(
     let whose = turn.key.clone();
     let mut lines = Vec::new();
     for p in &mut state.participants {
-        let (key, name) = (p.key.clone(), p.name.clone());
+        let (key, name) = (p.key.clone(), p.shown_name());
         for condition in &mut p.conditions {
             if let Condition::Effect(effect) = condition
                 && let Some(stepped) = effect.step(
