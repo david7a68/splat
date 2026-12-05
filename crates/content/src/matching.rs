@@ -1,6 +1,7 @@
 //! Typed words against names and note text: each word on its own, in any order, and with a
 //! small typo allowed. "healing potion" and "potoin of healng" both find Potion of Healing.
 
+pub mod choices;
 mod index;
 mod names;
 mod postings;
