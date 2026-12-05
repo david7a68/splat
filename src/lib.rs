@@ -1335,6 +1335,11 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_note_link(&target, from, ctx);
         }
+        if let Some(to) = markdown_view::take_destination(ctx) {
+            self.notes_give_way();
+            self.lookup.open_destination(&to);
+            ctx.request_repaint();
+        }
         if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
             && let Some(module) = self
