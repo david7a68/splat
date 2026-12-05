@@ -1021,6 +1021,11 @@ impl Encounters {
                     return false;
                 }
                 match (act, &unfinished) {
+                    // This encounter's own fight is the open one: the DM goes back to it.
+                    (HeadAct::Start { .. }, Some(run)) if self.open_run_is(run) => {
+                        self.go_to_run = true;
+                        self.error = None;
+                    }
                     (HeadAct::Start { .. }, Some(run)) => self.open_saved_run(&run.path, active),
                     _ => self.open_run(active, modules),
                 }
@@ -1068,7 +1073,7 @@ impl Encounters {
         // The open run is this encounter's own: Start takes the DM to it, and nothing waits.
         let own_open = unfinished
             .as_ref()
-            .is_some_and(|run| self.run_is_at(&run.path));
+            .is_some_and(|run| self.open_run_is(run));
         let draft = self.draft.as_ref()?;
         let roster_reason = Entry::parse(&draft.path, &draft.source)
             .ok()

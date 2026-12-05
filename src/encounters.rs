@@ -3978,12 +3978,15 @@ impl Encounters {
     pub fn take_refusal(&mut self) -> Option<String> {
         self.error.take()
     }
-    /// Whether the open run is the one saved at `path`.
-    pub(super) fn run_is_at(&self, path: &std::path::Path) -> bool {
+    /// Whether `row` is the open run's own fight: its file and its id, as the saved runs tell
+    /// two fights apart (`runs::covers`). A sync can put another fight at the open run's
+    /// path; that one is not the open fight. The editor's `Go to the run` and its press both
+    /// ask this one question.
+    pub(super) fn open_run_is(&self, row: &crate::encounter_run::SavedRunInfo) -> bool {
         self.run
             .as_ref()
-            .and_then(crate::encounter_run::Run::path)
-            .is_some_and(|open| open == path)
+            .and_then(crate::encounter_run::Run::live_info)
+            .is_some_and(|open| runs::covers(&open, row))
     }
     /// Reopen a saved run, to read it or go on with it.
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
@@ -3991,11 +3994,6 @@ impl Encounters {
             Ok(summary) if summary.ended => {
                 self.set_history_read(Some((path.to_path_buf(), summary)));
                 self.history_reveal = true;
-                self.error = None;
-            }
-            // Its own run is the open one: the DM goes back to it.
-            Ok(_) if self.run_is_at(path) => {
-                self.go_to_run = true;
                 self.error = None;
             }
             Ok(_) if self.has_run() => self.error = Some(BLOCKED_BY_RUN.to_owned()),
@@ -8636,6 +8634,16 @@ mod tests {
             "an unchanged poll keeps the revision and copies no fact of the run"
         );
         let current = editor.run().unwrap().live_info().unwrap().id;
+        // Review of PR 1080: the open fight is known by its file and its id. Another fight
+        // that a sync put at its path is not it, so its editor offers no `Go to the run`.
+        let open = editor.run().unwrap().live_info().unwrap();
+        assert!(editor.open_run_is(&open));
+        let mut other = open.clone();
+        other.id = Some(Uuid::new_v4());
+        assert!(
+            !editor.open_run_is(&other),
+            "another fight at the open run's path is not the open fight"
+        );
         editor.open_saved_run(&path, &campaign);
         assert_eq!(editor.run().unwrap().live_info().unwrap().id, current);
         assert_eq!(fs::read(&path).unwrap(), bytes);
