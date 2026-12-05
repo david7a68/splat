@@ -298,18 +298,9 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
         .iter()
         .filter_map(|segment| segment.mark.clone().map(|mark| &source[mark]))
         .collect();
-    assert_eq!(marks, ["- ", "- [ ] ", "- ", "- "]);
+    assert_eq!(marks, ["- ", "- [ ] ", "- ", "- "], "each item's mark");
     // An item with no words after a space on its first line has none: it opens as source.
-    let source = "-
-- # h
-- > q
-- \\*x
-- [ ]
-- - a
-> - q
-1.  one
-- [x] 
-- ";
+    let source = "-\n- # h\n- > q\n- \\*x\n- [ ]\n- - a\n> - q\n1.  one\n- [x] \n- ";
     let marks: Vec<_> = segments(source)
         .iter()
         .map(|segment| segment.mark.clone().map(|mark| &source[mark]))
@@ -327,7 +318,8 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
             Some("1.  "),
             Some("- [x] "),
             Some("- ")
-        ]
+        ],
+        "an item with no words after a space has no mark"
     );
     // A block the caller manages is one segment, whatever it holds: a Splat data call-out
     // (its lines, a list and a blank quote line inside) and a Splat comment.
@@ -740,7 +732,11 @@ fn widen_then_settle() {
     let feed = source.find("Feed").unwrap();
     let mut model = NoteModel::new(source);
     model.set_selection(Selection::caret(feed + 2));
-    assert_eq!(model.view().unwrap().text, "Feed");
+    assert_eq!(
+        model.view().unwrap().text,
+        "Feed",
+        "an item opens at its words"
+    );
     assert_eq!(model.seat_kind(), Some(BlockKind::Item));
     model.set_selection(Selection::of(feed - 2..feed, false));
     assert_eq!(model.view().unwrap().text, "- [ ] Feed");
