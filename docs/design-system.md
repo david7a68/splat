@@ -274,7 +274,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a page draws itself (the note's `/` menu) starts from it |
 | Creature filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open. The caller keeps the filter |
-| Menu layer | `menu::layer_for(&id, content)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
+| Menu layer | `menu::layer_for(&id, content, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
@@ -302,14 +302,23 @@ Menus, drop-downs and popovers keep which one is open in a GPUI global (`kit::me
 open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, cx)` and
 `close_open_popup` exist for keys.
 
-- A press outside an open layer closes it and does nothing else: it presses no control under it and
-  opens no other menu. A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back
+- A press outside an open layer closes it and does nothing else: it presses no control under it,
+  opens no other menu and gives no splitter the keyboard. There is one path for it: each open layer
+  marks the place it covers (`menu::dismiss_outside`, the kit's layers and the note's `/` menu), and the
+  root takes the press before any control hears it (`menu::press_outside`). A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back
   to what had it when the layer opened; a close by the pointer leaves it where the pointer put it.
 - A menu's keys (`MenuButton`, `Dropdown`, `StatusMenu`): as it opens, its chosen item, else its first
   enabled one, has the keyboard. Down and Up move over the enabled items and wrap at the ends; Home and
   End go to the first and the last; a typed letter or digit goes to the next enabled item whose words
   start with it. Enter or Space acts and closes the menu. These keys come before a page's own keys
-  (the Library's Up, Down and Space). A blocked item takes no keyboard.
+  (the Library's Up, Down and Space). A blocked item takes no keyboard. The row with the keyboard comes
+  into view as the menu opens and after each key.
+- A menu knows each choice by its identity, never by its place. A choice of the app's own words is
+  its words (`MenuItem::new`, `Dropdown::new`); a choice of the DM's data is its object's id
+  (`MenuItem::keyed(id, words)`, `Dropdown::keyed(id, name, [(value, words)], chosen)`), so two
+  encounters of one name stay two choices. Two choices of one menu with one identity stop a debug
+  build. When the choice with the keyboard leaves the list (a sync removed it), the menu closes before
+  a key can act on the choice in its place.
 - A menu item may show the key that does the same outside the menu (`MenuItem::key`, `F2`): faint
   `Small` at the row's end, as a button's key.
 
