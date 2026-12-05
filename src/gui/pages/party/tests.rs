@@ -447,6 +447,33 @@ fn party_sync_editor() {
             "the member made by hand is saved"
         );
         shell.capture(&format!("signed-in__09-hand-beside-linked__{size}"));
+        // The party bar: the member made by hand's hover names where its HP comes from.
+        shell.update(|root, _, _| root.app.sessions.party_bar = Some(true));
+        shell.click("Session");
+        let item = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Bex Hand · HP 22/22"))
+            .expect("the bar holds the member made by hand");
+        assert!(
+            item.contains(splat_party::party_bar::HpFrom::Sheet.words()),
+            "its HP is the note's: {item}"
+        );
+        let at = shell.bounds(&item).expect("its item").center();
+        shell.update(move |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
+        });
+        for _ in 0..20 {
+            shell.wait(std::time::Duration::from_millis(50));
+        }
+        shell.capture(&format!("signed-in__11-hand-hp-hover__{size}"));
+        shell.click("Party");
         if w < 1000.0 {
             shell.press("ctrl-k");
             shell.click("Back to the party");
