@@ -953,6 +953,43 @@ fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<(Rewri
     }
 }
 
+/// A URL pasted over selected words: the words become a link to it, `[words](url)`, as one
+/// edit, the caret after the link. `None` (the paste then puts the text in as it is) when nothing
+/// is selected, the selection runs over a line break or touches source no rule may change (code,
+/// HTML, a table, a comment), or the pasted text is not one web or mail address. A URL with a
+/// bracket in it goes in angle brackets, so the link ends where the URL does.
+pub fn link_over(words: &str, selection: Range<usize>, reversed: bool, pasted: &str) -> Option<Edit> {
+    let end = floor_boundary(words, selection.end.max(selection.start));
+    let range = floor_boundary(words, selection.start.min(selection.end)).min(end)..end;
+    let url = pasted.trim();
+    let address = ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| url.len() > scheme.len() && url[..scheme.len()].eq_ignore_ascii_case(scheme));
+    let selected = &words[range.clone()];
+    if range.is_empty()
+        || !address
+        || url.chars().any(char::is_whitespace)
+        || selected.contains(['\n', '\r'])
+        || Reading::of(words).verbatim(&range)
+    {
+        return None;
+    }
+    let target = if url.contains(['(', ')', '<', '>']) {
+        format!("<{}>", url.replace(['<', '>'], ""))
+    } else {
+        url.to_owned()
+    };
+    let text = format!("[{selected}]({target})");
+    let caret = range.start + text.len();
+    Some(Edit::Replace {
+        before: Selection::of(range.clone(), reversed),
+        after: Selection::of(caret..caret, false),
+        range,
+        text,
+        joining: Joining::Alone,
+    })
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod samples;
 #[cfg(test)]

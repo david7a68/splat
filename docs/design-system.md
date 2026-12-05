@@ -3217,6 +3217,10 @@ moves the blocks below it.
   Undo step, and Undo gives back the words and the selection from before it. While the input
   method holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition
   goes on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
+  Ctrl+V of one web or mail address over selected words on one line makes them a link,
+  `[words](url)` (`markdown_keys::link_over`; a URL with a bracket goes in `<…>`), one Undo step, the caret
+  after it; in code, a table, HTML or a comment, with no selection, or for any other text, the paste
+  puts the text in. Ctrl+Shift+V puts the clipboard's text in as typed words, a URL too.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - While the left button is held, no block opens or closes: the rows under the pointer stay where they are
   from the press to the release (the hold). The note's frame keeps its words in place when it takes the

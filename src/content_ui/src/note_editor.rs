@@ -1703,7 +1703,32 @@ impl NoteModel {
         if !reader(&self.source, &proposal) {
             return None;
         }
-        let edit = proposal.edit;
+        self.apply_replace(proposal.edit)
+    }
+
+    /// A URL pasted over selected words (`markdown_keys::link_over`): the words become a link
+    /// to it, as one edit that comes back for the draft (one Undo step). `None`, and nothing
+    /// changes, where the rule does not apply (the paste then goes in as text), in a block the
+    /// caller manages, or when nothing is open.
+    pub fn paste_link(&mut self, pasted: &str) -> Option<Edit> {
+        let selection = self.selection()?;
+        let managed =
+            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
+        if managed(selection.range().start) || managed(selection.range().end) {
+            return None;
+        }
+        let edit = markdown_keys::link_over(
+            &self.source,
+            selection.range(),
+            selection.reversed(),
+            pasted,
+        )?;
+        self.apply_replace(edit)
+    }
+
+    /// Make one rule's replace (a Markdown key, a pasted link) and leave its selection: the one
+    /// path by which a rule's edit changes the words.
+    fn apply_replace(&mut self, edit: Edit) -> Option<Edit> {
         let Edit::Replace {
             range, text, after, ..
         } = &edit
