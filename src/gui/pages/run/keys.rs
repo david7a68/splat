@@ -360,14 +360,10 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 run.arm_by_number(number);
             }
         }
-        RunKey::Undo => {
-            run.undo();
-            run.follow_with_keyboard();
-        }
-        RunKey::Redo => {
-            run.redo();
-            run.follow_with_keyboard();
-        }
+        // A history key leaves the keyboard where it was, so Undo, Undo, Redo, Redo work in a
+        // row; only a click on the control sends it to Amount.
+        RunKey::Undo => run.undo(),
+        RunKey::Redo => run.redo(),
         RunKey::Next => run.run_command(crate::encounter_run::Command::Next),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),

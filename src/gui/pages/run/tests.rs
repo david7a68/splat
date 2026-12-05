@@ -1760,28 +1760,46 @@ fn run_effects_on_rows() {
         "the row's second line shows the effect: {:?}",
         names()
     );
-    shell.press("u");
-    assert!(
-        !names()
-            .iter()
-            .any(|name| name.starts_with("Shield of Faith")),
-        "U takes the effect off the row"
-    );
-    // Ctrl+Shift+Z puts it back, and so does the Redo control beside Undo; each ends with
-    // nothing left to redo, and Undo takes it off again.
     let shield = |names: Vec<String>| names.iter().any(|name| name.starts_with("Shield of Faith"));
+    let blinded = |shell: &mut Shell| {
+        participant(shell, "Ember Cultist")
+            .conditions
+            .iter()
+            .any(|c| c.name().contains("Blinded"))
+    };
+    // The page has the keyboard (in Amount, Ctrl+Z and Ctrl+Shift+Z are the field's own).
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.settle();
+    shell.press("u");
+    assert!(!shield(names()), "U takes the effect off the row");
+    // The run's history keys leave the keyboard where it was, so they work in a row: U again
+    // takes back the step before (Blinded's removal), and Ctrl+Shift+Z twice puts both back, in
+    // order, with no move of the focus.
+    shell.press("u");
+    assert!(blinded(&mut shell), "a second U puts Blinded back");
+    shell.press("ctrl-shift-z");
+    assert!(!blinded(&mut shell), "Ctrl+Shift+Z redoes the older step first");
+    assert!(!shield(names()));
+    shell.press("ctrl-shift-z");
+    assert!(shield(names()), "Ctrl+Shift+Z again redoes the effect");
+    // The Redo control beside Undo puts it back too, and then nothing is left to redo.
+    shell.press("u");
     let redo = shell.read(|root| root.app.encounters.run().unwrap().redo_label());
     let redo = redo.expect("a step to redo");
     assert!(shell.bounds(&redo).is_some(), "Redo shows beside Undo");
-    // The page has the keyboard: the run's keys are its own there.
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.settle();
+    // In a text field, Ctrl+Shift+Z is the field's own Redo, not the run's.
+    shell.click("Amount");
+    shell.type_text("12");
+    shell.press("ctrl-z");
+    let amount = |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().amount.clone());
+    assert_eq!(amount(&mut shell), "", "Ctrl+Z in Amount takes back its typing");
     shell.press("ctrl-shift-z");
-    assert!(shield(names()), "Ctrl+Shift+Z redoes the effect");
-    assert!(shell.bounds(&redo).is_none(), "nothing left to redo");
-    shell.press("u");
+    assert_eq!(amount(&mut shell), "12", "Ctrl+Shift+Z in Amount redoes its typing");
+    assert!(!shield(names()), "and not the run's step");
+    shell.press("backspace backspace");
     shell.click(&redo);
     assert!(shield(names()), "the Redo control redoes the effect");
+    assert!(shell.bounds(&redo).is_none(), "nothing left to redo");
     shell.press("u");
     assert!(!shield(names()));
     // The dock's Effect field belongs to its row:
