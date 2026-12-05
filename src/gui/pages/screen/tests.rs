@@ -257,10 +257,11 @@ fn play_shows_the_party_and_the_fight() {
                 !conditions.is_empty(),
                 "a player in the fight has a condition"
             );
+            let painted_now = painted(&mut shell);
             for words in conditions {
                 assert!(
-                    shell.bounds(&format!("conditions {words}")).is_some(),
-                    "the party tile shows {words}"
+                    painted_now.contains(&words),
+                    "the party tile paints {words}: {painted_now}"
                 );
             }
             // A frame with no change works out neither the session being played nor the party
@@ -1077,6 +1078,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         }
         // A fight that ended offers its result first: `Continue fight` shows its icon only (its
         // words are in its row's name above) until its row has the keyboard.
+        assert!(
+            words.contains("Party won · Round 1"),
+            "the finished fight's row paints its result: {words}"
+        );
         assert!(
             !words.contains("Continue fight") && words.contains("Start fight"),
             "a planned fight's row says its act, a finished one its result: {words}"
