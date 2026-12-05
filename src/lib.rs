@@ -1067,7 +1067,7 @@ impl Splat {
             Err(error) => {
                 self.encounters.say_settings_error(error);
                 self.page = Page::Campaign;
-                self.campaign_tab = CampaignTab::RunSettings;
+                self.set_campaign_tab(CampaignTab::RunSettings);
             }
         }
     }

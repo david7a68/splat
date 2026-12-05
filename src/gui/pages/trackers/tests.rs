@@ -204,7 +204,7 @@ fn no_note_in_play_routes_to_the_rules() {
     );
     capture(&mut shell, "trackers__00-no-house-rules__1200x800");
     shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
-    shell.update(|root, _, _| root.app.campaign_tab = crate::CampaignTab::RunSettings);
+    shell.update(|root, _, _| root.app.set_campaign_tab(crate::CampaignTab::RunSettings));
     shell.settle();
     let make_in_rules = format!("id:run-make-rule-{}", campaign_id(&mut shell));
     assert!(
@@ -248,7 +248,7 @@ fn no_note_in_play_routes_to_the_rules() {
     capture(&mut shell, "trackers__00b-made-a-house-rule__1200x800");
     // Switched off, the note is there to turn on: the next step is the route.
     shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
-    shell.update(|root, _, _| root.app.campaign_tab = crate::CampaignTab::RunSettings);
+    shell.update(|root, _, _| root.app.set_campaign_tab(crate::CampaignTab::RunSettings));
     shell.settle();
     shell.click("House rules");
     shell.click("Save run settings");

@@ -125,7 +125,7 @@ pub(super) fn render(
             Some(words.into()),
             None,
             div().child(
-                Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)
+                kit::Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)
                     .blocked(root.app.encounters.make_house_rule_blocked())
                     .on_click(cx.listener(|root, _, _, cx| {
                         root.app.trackers.wants_house_rule_note = true;
