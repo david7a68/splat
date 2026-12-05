@@ -350,6 +350,61 @@ fn the_kit_parts_work() {
         undo.top() < text.bottom() && undo.left() - text.right() == super::theme::L,
         "the Undo after the words keeps its place: {text:?} {undo:?}"
     );
+    // Ctrl+Z presses the newest Undo where the keyboard is (`kit::undo_key`), as its button does.
+    // Rook's result is newer than Ash's, and each is in a pane of its own.
+    let undone = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let gallery = root.gallery.as_mut().expect("the gallery");
+            std::mem::take(&mut gallery.pressed).join(",")
+        })
+    };
+    let keyed = |shell: &mut Shell, ticket: u64| {
+        shell.update(move |_, window, cx| {
+            super::kit::undo_key::shows_key(
+                Some(crate::design::ResultOrder::numbered(ticket)),
+                window,
+                cx,
+            )
+        })
+    };
+    let (ash, rook) = (u64::MAX / 2, u64::MAX / 2 + 1);
+    // The keyboard in Ash's pane: Ash's Undo shows the key and takes it, never Rook's newer one
+    // in the other pane.
+    shell.click("id:g-in-ash");
+    undone(&mut shell);
+    assert!(
+        keyed(&mut shell, ash) && !keyed(&mut shell, rook),
+        "Ash's line shows Ctrl+Z"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-ash", "the pane's own Undo");
+    shell.click("id:g-in-rook");
+    assert!(
+        keyed(&mut shell, rook) && !keyed(&mut shell, ash),
+        "Rook's line shows Ctrl+Z"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-rook");
+    // The keyboard on the page, in no pane: the page's newest Undo.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-rook", "the page's newest");
+    // A text field keeps Ctrl+Z for its own edits; an open menu takes it from every result.
+    shell.click("Campaign name");
+    assert!(
+        !keyed(&mut shell, ash) && !keyed(&mut shell, rook),
+        "no line shows the key"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "", "a field's Ctrl+Z is its own");
+    shell.click("Packages");
+    shell.press("ctrl-z");
+    assert_eq!(
+        undone(&mut shell),
+        "",
+        "an open menu takes no result's Undo"
+    );
+    shell.press("escape");
     let gallery = |shell: &mut Shell, read: fn(&Gallery) -> String| {
         shell.read(|root| read(root.gallery.as_ref().expect("the gallery")))
     };

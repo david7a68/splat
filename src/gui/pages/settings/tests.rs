@@ -289,8 +289,9 @@ fn remove_asks_first() {
         "the fixture holds the name"
     );
     std::fs::write(&manifest, &renamed).unwrap();
-    // Undo of A: its registration comes back at its place, open again; B stays removed.
-    shell.click(&format!("Undo remove {}", first.name));
+    // Undo of A by Ctrl+Z, which presses the newest Undo where the keyboard is (A's, the newer
+    // of the two): its registration comes back at its place, open again; B stays removed.
+    shell.press("ctrl-z");
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
     assert!(
@@ -340,7 +341,17 @@ fn remove_asks_first() {
     shell.click("Remove…");
     shell.click("Remove from Splat");
     std::fs::remove_file(&manifest).unwrap();
-    shell.click(&format!("Undo remove {}", second.name));
+    // Ctrl+Z does what the Undo does: it refuses, and says why.
+    shell.press("ctrl-z");
+    shell.settle();
+    let why = format!("Undo cannot put {} back", second.name);
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with(&why)),
+        "the refusal says why: {:?}",
+        crate::gui::kit::probe::names()
+    );
     assert!(
         shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
         "a removed campaign whose Campaign.md is gone stays removed"

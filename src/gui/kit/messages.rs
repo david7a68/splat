@@ -19,7 +19,8 @@ use crate::design::outcome::plain::{ChoiceForm, PlainLine};
 use crate::gui::icons;
 use crate::gui::theme::{Density, Type, colors};
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, div,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -71,6 +72,7 @@ pub fn lines_in<A: Clone + 'static>(
     width: gpui::Pixels,
     widths: &mut UndoWidths,
     window: &Window,
+    cx: &App,
     on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
     let id: ElementId = id.into();
@@ -79,7 +81,8 @@ pub fn lines_in<A: Clone + 'static>(
         .into_iter()
         .enumerate()
         .map(|(at, line)| {
-            let label = label_of(&line, window, widths, width);
+            let keyed = super::undo_key::shows_key(line.ticket_order(), window, cx);
+            let label = label_of(&line, window, widths, width, keyed);
             message_in(
                 line_id(&id, at, &line),
                 line,
@@ -118,15 +121,22 @@ fn undo_button(id: ElementId, words: &str, label: UndoLabel) -> Button {
     .line_start()
 }
 
-/// Use the whole label if its button fits on a line at the message's text edge.
+/// Use the whole label if its button fits on a line at the message's text edge. `keyed`: it
+/// shows Ctrl+Z after its words (`kit::undo_key`).
 fn undo_label(
     window: &Window,
     widths: &mut UndoWidths,
     width: gpui::Pixels,
     words: &str,
+    keyed: bool,
 ) -> UndoLabel {
     let (button, hang) = widths.whole(window, words);
-    if widths.lead(window) + button - hang <= width {
+    let key = if keyed {
+        widths.key(window)
+    } else {
+        gpui::px(0.0)
+    };
+    if widths.lead(window) + button + key - hang <= width {
         UndoLabel::Whole
     } else {
         UndoLabel::Short
@@ -139,9 +149,10 @@ fn label_of<A>(
     window: &Window,
     widths: &mut UndoWidths,
     width: gpui::Pixels,
+    keyed: bool,
 ) -> UndoLabel {
     line.undo.as_ref().map_or(UndoLabel::Whole, |undo| {
-        undo_label(window, widths, width, &undo.label)
+        undo_label(window, widths, width, &undo.label, keyed)
     })
 }
 
@@ -157,6 +168,8 @@ thread_local! {
 pub struct UndoWidths {
     /// The message's lead (`Message::lead`), whose icons' font is fixed: measured once.
     lead: Option<gpui::Pixels>,
+    /// The room Ctrl+Z takes after an Undo's words (`Button::key_room`): measured once.
+    key: Option<gpui::Pixels>,
     undos: Vec<UndoWidth>,
 }
 
@@ -184,6 +197,13 @@ impl UndoWidths {
             #[cfg(test)]
             MEASURED.with(|measured| measured.set(measured.get() + 1));
             Message::lead(window)
+        })
+    }
+
+    /// The room the key takes after an Undo's words.
+    fn key(&mut self, window: &Window) -> gpui::Pixels {
+        *self.key.get_or_insert_with(|| {
+            Button::key_room(Self::measure(window, Type::Small, super::undo_key::KEY))
         })
     }
 
@@ -226,6 +246,24 @@ fn line_id<A>(id: &ElementId, at: usize, line: &PlainLine<A>) -> ElementId {
         None => format!("line-{at}"),
     };
     ElementId::NamedChild(std::sync::Arc::new(id.clone()), SharedString::from(name))
+}
+
+/// A kept line's Undo, with Ctrl+Z after its words while the key presses it
+/// (`kit::undo_key::shows_key`).
+#[derive(IntoElement)]
+struct KeyedUndo {
+    button: Button,
+    order: Option<crate::design::ResultOrder>,
+}
+
+impl RenderOnce for KeyedUndo {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if super::undo_key::shows_key(self.order, window, cx) {
+            self.button.key(super::undo_key::KEY)
+        } else {
+            self.button
+        }
+    }
 }
 
 /// One line as a message: its words, its file line and help, its Undo first, then its choices
@@ -322,20 +360,34 @@ fn message_in<A: Clone + 'static>(
         message = message.after(super::text::text(Type::Small, c.muted, reason.to_owned()));
     }
     if let Some(undo) = &line.undo {
-        let (line, on_press) = (line.clone(), on_press.clone());
+        // One press for the button and for Ctrl+Z (`kit::undo_key`), so the key does exactly
+        // what the button does.
+        let press: super::undo_key::Press = {
+            let (line, on_press) = (line.clone(), on_press.clone());
+            Rc::new(move |window, cx| {
+                if let Some(press) = line.press_undo() {
+                    on_press(&Pressed(RefCell::new(Some(press))), window, cx);
+                }
+            })
+        };
         // It may start a line (under the words, or wrapped there): its words start at the text
         // edge, and beside the words the band's gap takes its hang back.
         let button = undo_button(child("undo"), &undo.label, undo_label);
         if !under {
             message = message.hang(button.hang());
         }
-        message = message.action(button.blocked(undo.locked.clone()).on_click(
-            move |_, window, cx| {
-                if let Some(press) = line.press_undo() {
-                    on_press(&Pressed(RefCell::new(Some(press))), window, cx);
-                }
-            },
-        ));
+        let order = line.ticket_order();
+        if let Some(order) = order {
+            let waits = undo.locked.is_some();
+            message = message.mark(super::undo_key::register(
+                order,
+                (!waits).then(|| press.clone()),
+            ));
+        }
+        let button = button
+            .blocked(undo.locked.clone())
+            .on_click(move |_, window, cx| press(window, cx));
+        message = message.action(KeyedUndo { button, order });
     }
     // A message whose choices have help puts each choice on a line of its own, its help under it
     // (ruling M8: the help reads as its own choice's, never the next one's).

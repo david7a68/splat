@@ -142,16 +142,18 @@ impl RenderOnce for Pane {
             (find, bar)
         });
         let (find, bar) = find.unzip();
+        // The keyboard in the pane presses only its own results' Undo (`kit::undo_key`).
         div()
+            .key_context(super::undo_key::pane_context(&self.id))
+            .relative()
+            .child(super::undo_key::register_pane(&self.id))
             .flex()
             .flex_col()
             .size_full()
             .min_h_0()
             .when(self.padded, |pane| pane.px(M))
             .when_some(find, |pane, find| {
-                pane.relative()
-                    .on_action(find.on_find())
-                    .child(find.region())
+                pane.on_action(find.on_find()).child(find.region())
             })
             .when_some(self.header, |pane, header| pane.child(header))
             .children(bar)

@@ -815,6 +815,7 @@ fn result_elements<A: Clone + 'static>(
         width,
         &mut root.pages.screen.undo_widths,
         window,
+        cx,
         press,
     );
     orders

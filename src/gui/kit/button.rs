@@ -255,6 +255,11 @@ impl Button {
         (self.padding() * 2.0 + icon + words).max(self.height)
     }
 
+    /// The room a key (`key`) takes after the words, its words `words` wide in `Small`.
+    pub(super) fn key_room(words: Pixels) -> Pixels {
+        S + words
+    }
+
     /// How far a `line_start` button hangs left of its frame's place: its padding, and its
     /// icon's slot, so its words start at the text edge. A row of actions that may start a line
     /// (`kit::Message`'s band) adds it to the gap before them.

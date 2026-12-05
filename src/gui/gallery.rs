@@ -2,6 +2,7 @@
 //! page agents how each looks and the tests can drive the parts that keep state (a text field, a
 //! menu, a dialog). `Shell::update(|root, ..| root.gallery = Some(Gallery::default()))` shows it.
 use super::{SplatRoot, icons, kit, theme};
+use crate::design::outcome::plain::PlainLine;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use theme::{L, Type, colors};
 
@@ -27,6 +28,42 @@ fn press(
         }
         cx.notify();
     }
+}
+
+/// Orders of the gallery's kept lines: later than any a test's results are issued.
+const GALLERY_ORDERS: u64 = u64::MAX / 2;
+
+/// A pane `name`, `width` wide, with a button in its body and `line` in its footer, whose Undo's press is
+/// `word` in `pressed`.
+fn undo_pane(
+    name: &'static str,
+    width: gpui::Pixels,
+    line: PlainLine<()>,
+    word: &'static str,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let lines = kit::messages::lines(
+        gpui::ElementId::Name(format!("g-lines-{name}").into()),
+        vec![line],
+        cx.listener(move |root, pressed: &kit::messages::Pressed<()>, _, cx| {
+            if pressed.take().is_some()
+                && let Some(gallery) = &mut root.gallery
+            {
+                gallery.pressed.push(word);
+            }
+            cx.notify();
+        }),
+    );
+    let mut pane = kit::Pane::new(gpui::ElementId::Name(format!("g-pane-{name}").into()))
+        .flush()
+        .child(kit::Button::quiet(
+            gpui::ElementId::Name(format!("g-in-{name}").into()),
+            format!("Edit {name}"),
+        ));
+    for line in lines {
+        pane = pane.footer(line);
+    }
+    div().w(width).h(px(150.0)).child(pane).into_any_element()
 }
 
 /// Draw the gallery.
@@ -192,32 +229,6 @@ pub(crate) fn render(
                     )),
             ),
         )
-        // A footer line's Undo: under its help it starts its line at the text; with no help it
-        // follows the words.
-        .children(kit::messages::lines(
-            "g-lines",
-            {
-                let mut helped = crate::design::outcome::plain::PlainLine::<()>::for_test(
-                    "Removed Ash.",
-                    Some(1),
-                );
-                helped.help = vec!["Its notes stay in the campaign folder.".to_owned()];
-                helped.undo = Some(crate::design::outcome::plain::PlainUndo {
-                    label: "Undo remove Ash".to_owned(),
-                    locked: None,
-                });
-                let mut plain = crate::design::outcome::plain::PlainLine::<()>::for_test(
-                    "Removed Rook.",
-                    Some(2),
-                );
-                plain.undo = Some(crate::design::outcome::plain::PlainUndo {
-                    label: "Undo remove Rook".to_owned(),
-                    locked: None,
-                });
-                vec![helped, plain]
-            },
-            |_, _, _| {},
-        ))
         .child(
             row()
                 .child(kit::status(&kit::Status::new(
@@ -256,6 +267,28 @@ pub(crate) fn render(
         "g-markdown",
         "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",
     ));
+    // A footer line's Undo: under its help it starts its line at the text; with no help it
+    // follows the words. Each is in a pane of its own, with a button in its body: Ctrl+Z
+    // presses the newest Undo of the pane that has the keyboard (`kit::undo_key`).
+    let ash_pane = undo_pane(
+        "ash",
+        px(320.0),
+        {
+            let mut helped =
+                PlainLine::for_test_undo("Removed Ash.", GALLERY_ORDERS, "Undo remove Ash", ());
+            helped.help = vec!["Its notes stay in the campaign folder.".to_owned()];
+            helped
+        },
+        "undo-ash",
+        cx,
+    );
+    let rook_pane = undo_pane(
+        "rook",
+        px(420.0),
+        PlainLine::for_test_undo("Removed Rook.", GALLERY_ORDERS + 1, "Undo remove Rook", ()),
+        "undo-rook",
+        cx,
+    );
     let mut page = div()
         .flex()
         .flex_col()
@@ -282,9 +315,23 @@ pub(crate) fn render(
                 .flex()
                 .flex_row()
                 .gap(theme::XL)
-                .child(messages)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(theme::S)
+                        .child(messages)
+                        .child(ash_pane),
+                )
                 .child(lists)
-                .child(markdown),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(L)
+                        .child(markdown)
+                        .child(rook_pane),
+                ),
         )
         .child(kit::empty_state(
             icons::CAMPAIGN,

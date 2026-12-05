@@ -46,6 +46,7 @@ pub mod tabs;
 pub mod text;
 pub mod title;
 pub mod tooltip;
+pub mod undo_key;
 pub mod value_block;
 pub mod virtual_list;
 

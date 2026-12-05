@@ -376,6 +376,18 @@ impl SplatRoot {
         true
     }
 
+    /// Whether the run keeps Ctrl+Z for its own one Undo now (`pages::run::keys`): on its page,
+    /// while it runs. Then a result line on the run's page does not take the key
+    /// (`kit::undo_key::OWNER`), so one press never acts twice.
+    fn run_keeps_undo_key(&self) -> bool {
+        self.app.page == Page::Run
+            && self
+                .app
+                .encounters
+                .run()
+                .is_some_and(|run| run.state.phase == crate::encounter_run::Phase::Running)
+    }
+
     /// Whether a modal is open: the close prompt or the copy dialog (`Splat::modal_open`).
     pub fn modal_open(&self, cx: &App) -> bool {
         self.app.copy_dialog.is_some()
@@ -991,6 +1003,7 @@ impl Render for SplatRoot {
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
         self.app.begin_draw();
         kit::find::begin_frame(window, cx);
+        kit::undo_key::begin_frame(self.run_keeps_undo_key(), window, cx);
         pages::screen::begin_results(self);
         let c = colors();
         let rail = rail::render(self, self.connection(), window, cx);
@@ -1112,6 +1125,16 @@ impl Render for SplatRoot {
             .on_action(cx.listener(pages::lookup::forward))
             // The DM screen's keys, wherever the keyboard is while it is shown.
             .on_key_down(cx.listener(pages::screen::key_down))
+            // Ctrl+Z that no field, page or part took: the newest Undo where the keyboard is
+            // (`kit::undo_key`). Not a listener of the root's: the press updates the root.
+            .on_key_down({
+                let page = self.focus.clone();
+                move |event, window, cx| {
+                    if kit::undo_key::key_down(event, &page, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }
+            })
             .relative()
             .flex()
             .flex_row()
@@ -1137,6 +1160,7 @@ impl Render for SplatRoot {
             ))
             .child(main)
             .children(dialogs.into_iter().flatten())
+            .child(kit::undo_key::end_frame(self.focus.clone()))
     }
 }
 
