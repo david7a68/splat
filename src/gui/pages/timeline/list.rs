@@ -68,7 +68,7 @@ pub(crate) fn render(
                     let index = *view.rows.get(row)?;
                     let event = root.app.timeline.events().get(index)?;
                     let session = event
-                        .session
+                        .own_session()
                         .and_then(|id| sessions.iter().find(|session| session.id == id))
                         .map(|session| short_session(&session.label));
                     let words = root.app.timeline_page.row_words(

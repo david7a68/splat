@@ -970,7 +970,7 @@ impl Reader {
         let open = self.held.log_fields.get(&key)?;
         Some(LogFieldView {
             stamp: self
-                .line_stamp()
+                .line_stamp_of(key)
                 .map(|stamp| format!("{}:", plain_named_links(&stamp, index.session_names()))),
             words: open.field.words.clone(),
             name: format!("Log line for {}", item.entry.name),

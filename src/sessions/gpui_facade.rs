@@ -55,7 +55,8 @@ pub struct ListRow {
     pub title: String,
     /// The note's file name, when another row has the same title and date.
     pub file: Option<String>,
-    /// The second line: the date or a recording state, then `Playing` for the current session.
+    /// The second line: the date, a recording state after it, then `Playing` for the current
+    /// session.
     pub detail: String,
     /// The state's icon, word and colour (a live recording, a processed result), if any.
     pub state: Option<super::RecordingStatus>,
@@ -338,11 +339,7 @@ impl Sessions {
                             .to_string_lossy()
                             .into_owned()
                     }),
-                    detail: if state.is_some() {
-                        String::new()
-                    } else {
-                        note.date.clone()
-                    },
+                    detail: note.date.clone(),
                     state,
                     playing: current == Some(note.id),
                     selected: self.selected == Some(note.id),
@@ -1568,6 +1565,11 @@ impl Sessions {
 
     /// Whether the note's editor should ask for the keyboard now (the Notes panel opened, words
     /// typed elsewhere wait), without taking the request.
+    /// A session was just made: the plan's first Add action takes the keyboard, once.
+    pub fn gv_take_plan_focus(&mut self) -> bool {
+        std::mem::take(&mut self.focus_plan)
+    }
+
     pub fn gv_wants_focus(&self) -> bool {
         self.focus_notes || self.refocus_note
     }
@@ -2022,6 +2024,8 @@ pub struct PlanView {
     pub menus: std::sync::Arc<super::plan::AddNames>,
     /// The Scene field is open, with its words.
     pub scene_field: Option<String>,
+    /// The Scene field takes the keyboard in this frame.
+    pub scene_focus: bool,
     /// The first primary action is free (no run open, no recording step).
     pub primary_free: bool,
     pub open_run: bool,
@@ -2251,6 +2255,7 @@ impl Sessions {
                 std::sync::Arc::new(super::plan::AddNames::new(plan))
             })),
             scene_field: self.scenes.field.as_ref().map(|field| field.words.clone()),
+            scene_focus: std::mem::take(&mut self.scenes.focus_now),
             primary_free: plan.open_run.is_none() && !self.confirm_record,
             open_run: plan.open_run.is_some(),
             fold: fold_line.then_some((projection.scene_count, folded)),
@@ -2750,13 +2755,9 @@ impl Sessions {
                 };
                 // The row after the new one comes into view.
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
-                self.record_plan_add(&id, book, ctx);
+                self.record_plan_add(&id, book);
             }
-            PlanAct::OpenScene => {
-                let mut field = crate::design::AddField::default();
-                field.focus = true;
-                self.scenes.field = Some(field);
-            }
+            PlanAct::OpenScene => self.scenes.open_field(),
             PlanAct::SceneWords(words) => {
                 if let Some(field) = &mut self.scenes.field {
                     field.words = words;
@@ -2786,8 +2787,8 @@ impl Sessions {
             }
             PlanAct::RemoveEvent(id) => self.remove_plan_event(&id, book),
             PlanAct::AddToNotes(link) => {
-                if session.is_some() && self.add_to_note(&link) {
-                    self.end_plan_add();
+                if session.is_some() {
+                    self.add_to_note(&link);
                 }
             }
             PlanAct::StartFight(path) => self.wants_fight = Some(path),
@@ -2872,7 +2873,6 @@ impl Sessions {
             }
             PlanAct::RestRuling(id, restores) => {
                 crate::timeline::page::RestRulingAction::Set(restores).apply(book, &id);
-                self.end_plan_add();
             }
             PlanAct::Travel(id, act) => {
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));

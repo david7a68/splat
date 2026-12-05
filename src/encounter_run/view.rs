@@ -1878,7 +1878,7 @@ pub fn snapshot_notice(
         .unwrap_or_default()
         .to_string_lossy();
     // The card says first what it shows: the copy the run took at its start.
-    let kind = if snapshot.fields.contains_key("splat_external") {
+    let kind = if crate::encounter_run::party_member(snapshot) {
         "sheet"
     } else {
         "stat block"

@@ -40,6 +40,25 @@ pub fn comments(words: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// The comments of one text (`comments`), to ask whether a place in it is inside one. Every
+/// reader that leaves out a commented line (the plan's lines, Carry over) asks here, so they
+/// agree about which lines a comment holds.
+pub struct Commented(Vec<Range<usize>>);
+
+impl Commented {
+    pub fn of(words: &str) -> Self {
+        Self(comments(words))
+    }
+
+    /// Whether byte `at` is inside a comment. The comments are in order and apart: one search
+    /// finds the one that could hold `at`.
+    pub fn holds(&self, at: usize) -> bool {
+        self.0
+            .get(self.0.partition_point(|comment| comment.end <= at))
+            .is_some_and(|comment| comment.contains(&at))
+    }
+}
+
 /// `words` without their comments (`comments`): the words a reader of the note sees. A step
 /// that splits, copies or draws a note's words for reading takes them from here, once, before
 /// it splits them, so no part of it can cut a comment in two or see a line inside one.

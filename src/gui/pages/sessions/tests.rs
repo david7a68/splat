@@ -315,6 +315,10 @@ fn read_draws_obsidian_constructs() {
         );
         set_note(&mut shell, &words);
         shell.press("ctrl-s");
+        // A new session opens on its plan; at 960 the note is on its own tab.
+        if shell.bounds("id:session-tabs-Note").is_some() {
+            shell.click("id:session-tabs-Note");
+        }
         shell.click("Read");
         capture(
             &mut shell,
@@ -1998,9 +2002,36 @@ fn plan_scene_add_and_tick() {
     let mut shell = Shell::new("session-plan-scene", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
-    shell.click("id:plan-add-more-button");
-    shell.click("Scene");
-    shell.click("Plan a scene: words, a person or a place");
+    // A new session starts in the plan: Enter opens the Add strip's Fight.
+    shell.press("enter");
+    assert!(
+        shell.bounds("New encounter").is_some(),
+        "the keyboard is on the plan's Fight: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.press("escape");
+    // At the narrow size the plan and the note have a tab each: Create opens the plan's, so its
+    // Fight can take the keyboard there too.
+    let mut narrow = Shell::with_size(
+        "session-plan-scene-narrow",
+        Seed::Campaign,
+        size(px(SMALL.0), px(SMALL.1)),
+    );
+    narrow.click("Session");
+    new_session(&mut narrow, TITLE);
+    capture(
+        &mut narrow,
+        "session-plan-scene__00-created-narrow__960x640",
+    );
+    narrow.press("enter");
+    assert!(
+        narrow.bounds("New encounter").is_some(),
+        "at the narrow size too, the keyboard is on the plan's Fight: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    drop(narrow);
+    // The Scene field takes the keyboard as it opens.
+    shell.click("Add a scene");
     shell.type_text("Meet the ferryman");
     shell.press("enter");
     assert!(note_words(&mut shell).contains("- [ ] Meet the ferryman"));
@@ -4403,6 +4434,14 @@ fn plan_fight_picker_search() {
     shell.click("Write");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.focus(window, cx));
+    // Write put a fresh line under What happened, a step of the note's history: Ctrl+Z takes it
+    // back first, then Fight 8.
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        second,
+        "Ctrl+Z takes Write's line back"
+    );
     shell.press("ctrl-z");
     assert_eq!(
         note_words(&mut shell),
@@ -4602,6 +4641,13 @@ fn log_from_play() {
         &mut shell,
         "log-from-play__01-done-scene-add-to-log__1200x800",
     );
+    assert!(
+        !shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("Logged this session")),
+        "no row says Logged before the Log holds a line"
+    );
     shell.click(&format!("More actions for {VARRA}: {WORDS}"));
     assert!(
         shell.bounds("Add to Log").is_some(),
@@ -4631,6 +4677,28 @@ fn log_from_play() {
         &mut shell,
         "log-from-play__02-log-line-added-in-lookup__1200x800",
     );
+    // Back on the plan, the entry's facts say its Log holds a line of this session, on both of
+    // its rows (a Log line does not say which scene it came from), and Add to Log stays.
+    shell.click("Close Lookup");
+    crate::gui::pages::trackers::tests::read_content_again(&mut shell);
+    shell.settle();
+    let logged_rows = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .filter(|(text, _)| text.ends_with("· Logged this session"))
+            .count()
+    };
+    assert_eq!(
+        logged_rows(&mut shell),
+        2,
+        "both rows of the logged entry say Logged this session"
+    );
+    assert!(
+        shell.bounds(&short).is_some(),
+        "Add to Log stays on the row for another line"
+    );
+    capture(&mut shell, "log-from-play__03-scene-logged__1200x800");
 }
 
 /// `prep-to-table` (T4.1-T4.3): a planned encounter's run from setup to its first turn: the setup,
@@ -5234,8 +5302,6 @@ fn the_note_editor_on_the_page() {
     let path = shell
         .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the note's file");
-    shell.press("ctrl-s");
-    let file = std::fs::read_to_string(&path).expect("the note's file");
     // B6: Write gives the note the keyboard with the caret under `What happened`, as before.
     shell.click("Read");
     shell.click("Write");
@@ -5247,6 +5313,10 @@ fn the_note_editor_on_the_page() {
         (under..under + 2).contains(&caret),
         "Write put the caret under What happened: {caret} for {under}"
     );
+    // Write's fresh line is saved at Ctrl+S (a new session's keyboard starts in the plan, so the
+    // note gets its fresh line here).
+    shell.press("ctrl-s");
+    let file = std::fs::read_to_string(&path).expect("the note's file");
     // B7: a walk through the whole note and back asks for no save and changes no byte.
     let saved = |shell: &mut Shell| {
         shell
