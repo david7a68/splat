@@ -40,6 +40,7 @@ pub mod contracts;
 pub mod creature_filter;
 pub mod definitions;
 pub mod dice_text;
+pub mod dm_words;
 pub mod encounter_group;
 pub mod inspiration;
 pub mod overrides;
@@ -54,6 +55,7 @@ pub mod loot;
 mod markdown;
 mod model;
 pub mod spell_rolls;
+pub mod uses;
 pub use markdown::{body_text, inline_text};
 mod shared;
 pub mod stat_blocks;
@@ -1358,6 +1360,15 @@ pub struct Folder {
     /// reading is reused because no text changed. A cache built from readings compares these,
     /// never addresses, which a freed reading can hand to the next one.
     generation: u64,
+    /// What each file in `texts` uses (`uses::of_file`), in the same order. A file whose text
+    /// is the same as in the folder's last reading keeps that reading's list unread.
+    uses: Vec<Arc<[uses::UseTarget]>>,
+    /// The files in `texts` that use each target: the index `users` reads.
+    users: std::collections::HashMap<uses::UseTarget, Vec<usize>>,
+    /// How many files this reading read for their uses: the files that changed since the last.
+    uses_read: usize,
+    /// Each entry's place in `entries`, by path (`note`).
+    entry_at: std::collections::HashMap<String, usize>,
 }
 
 /// A file's text, or for an ordinary note only enough to see that it changed.
@@ -1408,6 +1419,28 @@ impl Folder {
             .filter(|error| !self.broken.contains_key(&error.path))
     }
 
+    /// The paths of the files that use `target` (`uses::of_file`): a note or a plain file.
+    pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
+        self.users
+            .get(target)
+            .into_iter()
+            .flatten()
+            .map(|&at| self.texts[at].0.as_str())
+    }
+
+    /// The note at this path: a valid entry, or a broken note whose facts are known.
+    pub fn note(&self, path: &str) -> Option<&Entry> {
+        self.entry_at
+            .get(path)
+            .map(|&at| &self.entries[at])
+            .or_else(|| self.broken.get(path))
+    }
+
+    /// How many files this reading read for their uses (tests): one after one file changed.
+    pub fn uses_read(&self) -> usize {
+        self.uses_read
+    }
+
     /// The text of a note, or of a file with a problem, as this reading saw it.
     pub fn text(&self, path: &str) -> Option<&str> {
         self.by_path
@@ -1418,11 +1451,14 @@ impl Folder {
 
 /// [`read_directory`], shared: later reads of unchanged notes return the same `Folder`.
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
+    /// Each file's links as it was walked: `None` when the last reading had the same text.
+    type Links = Vec<Option<Vec<uses::UseTarget>>>;
     fn walk(
         root: &Path,
         current: &Path,
         files: &mut Vec<(String, Text, bool)>,
         errors: &mut Vec<Diagnostic>,
+        (previous, links): (Option<&Folder>, &mut Links),
     ) -> Result<(), String> {
         let mut report = |path: &Path, message: String| {
             errors.push(Diagnostic {
@@ -1476,7 +1512,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                 continue;
             }
             if meta.is_dir() {
-                walk(root, &path, files, errors)?
+                walk(root, &path, files, errors, (previous, &mut *links))?
             } else if path.extension().is_some_and(|x| x == "md") {
                 let text = match unless_vanished(std::fs::read_to_string(&path)) {
                     Ok(Some(text)) => text,
@@ -1531,12 +1567,21 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                     }
                 };
                 // A problem names this file, and a repair needs its text.
-                let text = if note || errors.len() != problems {
-                    Text::Kept(text)
+                let (kept, plain) = if note || errors.len() != problems {
+                    (Text::Kept(text), None)
                 } else {
-                    Text::digest(&text)
+                    (Text::digest(&text), Some(text))
                 };
-                files.push((name, text, note));
+                let text = plain.as_deref().or(kept.as_str()).unwrap_or_default();
+                // Its links, unless the last reading read the same text.
+                let same = previous.is_some_and(|previous| {
+                    previous
+                        .by_path
+                        .get(&name)
+                        .is_some_and(|&at| previous.texts[at].1 == kept)
+                });
+                links.push((!same).then(|| uses::of_file(text, None)));
+                files.push((name, kept, note));
             }
         }
         Ok(())
@@ -1550,7 +1595,15 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut texts = Vec::new();
     let mut walked = Vec::new();
-    walk(root, root, &mut texts, &mut walked)?;
+    let previous = read_cache::last(&key);
+    let mut links = Vec::new();
+    walk(
+        root,
+        root,
+        &mut texts,
+        &mut walked,
+        (previous.as_deref(), &mut links),
+    )?;
     if let Some(found) = read_cache::find(&key, &texts, &walked) {
         return Ok(found);
     }
@@ -1587,10 +1640,51 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
         list_formats::resolve(entry, &catalogue, source);
     }
-    let broken = known
+    let broken: std::collections::BTreeMap<String, Entry> = known
         .into_iter()
         .map(|entry| (entry.path.clone(), entry))
         .collect();
+    // Each file's uses: a changed note adds its reference fields to its links; an unchanged
+    // file keeps the last reading's list. Then the index by target.
+    let notes: std::collections::HashMap<&str, &Entry> = entries
+        .iter()
+        .chain(broken.values())
+        .map(|entry| (entry.path.as_str(), entry))
+        .collect();
+    let mut uses_read = 0;
+    let file_uses: Vec<Arc<[uses::UseTarget]>> = texts
+        .iter()
+        .zip(links)
+        .map(|((path, _, _), links)| match links {
+            Some(mut links) => {
+                uses_read += 1;
+                if let Some(entry) = notes.get(path.as_str()) {
+                    let fields = uses::of_file("", Some(entry));
+                    links.extend(fields);
+                    links.sort_unstable();
+                    links.dedup();
+                }
+                Arc::from(links)
+            }
+            None => {
+                let previous = previous.as_deref().expect("a kept list has a last reading");
+                previous.uses[previous.by_path[path]].clone()
+            }
+        })
+        .collect();
+    drop(notes);
+    let entry_at = entries
+        .iter()
+        .enumerate()
+        .map(|(at, entry)| (entry.path.clone(), at))
+        .collect();
+    let mut users: std::collections::HashMap<uses::UseTarget, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (at, targets) in file_uses.iter().enumerate() {
+        for target in targets.iter() {
+            users.entry(target.clone()).or_default().push(at);
+        }
+    }
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let folder = Arc::new(Folder {
         texts,
@@ -1600,6 +1694,10 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         errors,
         broken,
         generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        uses: file_uses,
+        users,
+        uses_read,
+        entry_at,
     });
     read_cache::keep(key, folder.clone());
     Ok(folder)
@@ -1632,6 +1730,11 @@ mod read_cache {
             locks.retain(|_, lock| Arc::strong_count(lock) > 1);
         }
         locks.entry(key.clone()).or_default().clone()
+    }
+
+    /// The folder's last reading, whatever its texts.
+    pub(super) fn last(key: &Key) -> Option<Arc<Folder>> {
+        CACHE.lock().ok()?.as_ref()?.get(key).cloned()
     }
 
     pub(super) fn find(
