@@ -1209,8 +1209,7 @@ fn make_folder(path: &str) -> Result<(), String> {
     if path.exists() {
         return Ok(());
     }
-    std::fs::create_dir_all(path)
-        .map_err(|error| format!("Could not create the campaign folder: {error}"))
+    std::fs::create_dir_all(path).map_err(splat_content::file_fault::on_make_folder(path))
 }
 
 /// The open import form (`Campaigns::remote`).

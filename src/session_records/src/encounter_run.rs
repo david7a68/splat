@@ -92,14 +92,10 @@ impl RunFolderFault {
     }
 
     pub fn unreadable(folder: &Path, error: &std::io::Error) -> Self {
-        let cause = match error.kind() {
-            std::io::ErrorKind::PermissionDenied => "Splat has no permission to open it",
-            std::io::ErrorKind::NotADirectory => "it, or a folder above it, is a file",
-            _ => "the system did not let Splat list its files",
-        };
+        // The cause's words have one owner, shared with every file fault.
         Self::Unreadable {
             folder: folder.to_path_buf(),
-            cause,
+            cause: splat_content::file_fault::FileFault::read(folder, error).cause(),
         }
     }
 
@@ -248,7 +244,7 @@ impl DeletedRun {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 Err(splat_campaign::file_batch::Refusal::Exists.words(&self.path))
             }
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(splat_content::file_fault::on_write(&self.path)(error)),
         }
     }
 }

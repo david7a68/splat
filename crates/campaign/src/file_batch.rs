@@ -44,6 +44,8 @@
 //! there. That decision is made in one place, `swap::take`.
 use crate::changes::Side;
 use sha2::{Digest, Sha256};
+pub use splat_content::file_fault::{Act, Failed};
+use splat_content::file_fault::{FileFault, cause, shown, system_said};
 pub mod owned;
 pub mod trash;
 pub mod wav;
@@ -186,19 +188,37 @@ pub enum Refusal {
     Exists,
     /// The file is there and cannot be read: its error.
     Unreadable(io::Error),
-    /// The system refused: its error.
-    Io(io::Error),
+    /// The system refused: its error, with the act that failed (save, delete, make the
+    /// folder), set where the call failed.
+    Io(Failed),
 }
 
 impl Refusal {
-    /// The refusal in words that name `path`.
+    /// The refusal in words that name `path` as fault words name a file (`file_fault::shown`).
     pub fn words(&self, path: &Path) -> String {
-        match self {
-            Self::Changed | Self::Exists => format!(
+        match self.fault(path) {
+            Some(fault) => fault.message(),
+            None => format!(
                 "{} changed on disk. No outside edit was replaced.",
-                path.display()
+                shown(path)
             ),
-            Self::Unreadable(error) | Self::Io(error) => format!("{}: {error}", path.display()),
+        }
+    }
+
+    /// The system's fault, with the act that failed; `None` for a changed or taken file.
+    pub fn fault(&self, path: impl AsRef<Path>) -> Option<FileFault> {
+        match self {
+            Self::Changed | Self::Exists => None,
+            Self::Unreadable(error) => Some(FileFault::read(path, error)),
+            Self::Io(failed) => Some(failed.fault(path)),
+        }
+    }
+
+    /// The system's error, when the system refused.
+    pub fn error(&self) -> Option<&io::Error> {
+        match self {
+            Self::Changed | Self::Exists => None,
+            Self::Unreadable(error) | Self::Io(Failed { error, .. }) => Some(error),
         }
     }
 }
@@ -237,18 +257,23 @@ impl<T> Written<T> {
 
 /// The words for a write that is on disk but whose folder was not synced.
 pub fn unsynced_words(path: &Path, error: &io::Error) -> String {
-    format!(
-        "{} was saved, but the system did not confirm it ({error}). Save again before you close Splat.",
-        path.display()
-    )
+    let words = format!(
+        "{} was saved, but the system did not confirm it. Save again before you close Splat.",
+        shown(path)
+    );
+    match system_said(&error.to_string()) {
+        Some(said) => format!("{words} {said}"),
+        None => words,
+    }
 }
 
 /// The words for an outside file that could not go back to `path`.
 pub fn not_restored_words(path: &Path, kept: &Path, error: &io::Error) -> String {
     format!(
-        "{} changed on disk while Splat wrote it, and the other file could not go back ({error}). It is kept at {}. Compare the two files.",
-        path.display(),
-        kept.display()
+        "{} changed on disk while Splat wrote it, and the other file could not go back. {} It is kept beside it as {}. Compare the two files.",
+        shown(path),
+        cause(error),
+        shown(kept)
     )
 }
 
@@ -309,7 +334,7 @@ pub fn discard_identified(path: &Path, seen: &Identity, bin: &trash::Bin) -> Wri
 fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
     let trash = match bin.for_file(path) {
         Ok(trash) => trash,
-        Err(error) => return Written::Refused(Refusal::Io(error)),
+        Err(error) => return Written::Refused(Refusal::Io(Failed::new(Act::Trash)(error))),
     };
     let into = match trash {
         None => None,
@@ -319,7 +344,7 @@ fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
             }
             match trash.slot(path) {
                 Ok(slot) => Some(slot),
-                Err(error) => return Written::Refused(Refusal::Io(error)),
+                Err(error) => return Written::Refused(Refusal::Io(Failed::new(Act::Trash)(error))),
             }
         }
     };
@@ -485,7 +510,7 @@ pub fn apply(changes: &[Change]) -> Applied {
         if !paths.insert(&change.path) {
             return Applied::Refused(format!(
                 "{} occurs twice in this save.",
-                change.path.display()
+                shown(&change.path)
             ));
         }
         let before = change.before.as_deref().map(Seen::Bytes);
@@ -627,14 +652,16 @@ fn stage<'a>(
 ) -> Result<Pending<'a>, Refusal> {
     let staged = match after {
         Some(bytes) => {
-            let parent = parent(path).map_err(Refusal::Io)?;
+            let saving = |error| Refusal::Io(Failed::new(Act::Save)(error));
+            let parent = parent(path).map_err(saving)?;
             if expected.is_none() {
-                fs::create_dir_all(parent).map_err(Refusal::Io)?;
+                fs::create_dir_all(parent)
+                    .map_err(|error| Refusal::Io(Failed::new(Act::MakeFolder)(error)))?;
             }
-            let mut temp = swap_name().tempfile_in(parent).map_err(Refusal::Io)?;
+            let mut temp = swap_name().tempfile_in(parent).map_err(saving)?;
             temp.write_all(bytes)
                 .and_then(|()| temp.as_file().sync_all())
-                .map_err(Refusal::Io)?;
+                .map_err(saving)?;
             Some((temp, bytes))
         }
         None => None,
@@ -720,7 +747,7 @@ fn commit_once(pending: Pending<'_>) -> Committed {
                 Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
                     Committed::Refused(Refusal::Exists)
                 }
-                Err(error) => Committed::Refused(Refusal::Io(error.error)),
+                Err(error) => Committed::Refused(Refusal::Io(Failed::new(Act::Save)(error.error))),
             },
             None => match holds(path, None) {
                 Ok(()) => Committed::Done(None),
@@ -728,10 +755,15 @@ fn commit_once(pending: Pending<'_>) -> Committed {
             },
         };
     };
+    let act = match (&staged, into) {
+        (Some(_), _) => Act::Save,
+        (None, Some(_)) => Act::Trash,
+        (None, None) => Act::Delete,
+    };
     match swap::take(path, staged, into) {
         Taken::Displaced(displaced) => displaced.settle(expected),
         Taken::Gone => Committed::Refused(Refusal::Changed),
-        Taken::Failed(error) => Committed::Refused(Refusal::Io(error)),
+        Taken::Failed(error) => Committed::Refused(Refusal::Io(Failed::new(act)(error))),
         // A move to the Trash is never the compare-then-rename: `take` refuses it there.
         Taken::Unsupported(staged) => compare_then_move(path, expected, staged),
     }
@@ -785,13 +817,18 @@ fn compare_then_move(
     };
     #[cfg(test)]
     tests::at(tests::Moment::BeforeMove, path);
+    let act = if staged.is_some() {
+        Act::Save
+    } else {
+        Act::Delete
+    };
     let moved = match staged {
         Some((temp, _)) => temp.persist(path).map(drop).map_err(|e| e.error),
         None => fs::remove_file(path),
     };
     match moved {
         Ok(()) => Committed::Done(held),
-        Err(error) => Committed::Refused(Refusal::Io(error)),
+        Err(error) => Committed::Refused(Refusal::Io(Failed::new(act)(error))),
     }
 }
 

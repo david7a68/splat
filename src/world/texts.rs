@@ -871,7 +871,7 @@ impl Texts {
                 Refusal::Unreadable(error) => {
                     super::file_fault::FileFault::read(relative, &error).message()
                 }
-                Refusal::Io(error) => super::file_fault::write_error(relative)(error),
+                Refusal::Io(failed) => failed.fault(relative).message(),
                 Refusal::NotRestored(words) => words,
             })
     }

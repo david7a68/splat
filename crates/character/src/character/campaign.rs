@@ -502,7 +502,7 @@ fn retire_plan(
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.to_string().into()),
+            Err(e) => return Err(splat_content::file_fault::on_read(&path)(e).into()),
         };
         let copy = parts(&text);
         let edited = !copy.intact;
@@ -713,12 +713,12 @@ pub(super) fn archive_copy(path: &Path, text: &str) -> Result<PathBuf, CampaignC
             Ok(bytes) if bytes == text.as_bytes() => return Ok(archive),
             Ok(_) => continue,
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string().into()),
+            Err(e) => return Err(splat_content::file_fault::on_read(&archive)(e).into()),
         }
         match disk::create(&archive, text.as_bytes()) {
             Ok(()) => return Ok(archive),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.to_string().into()),
+            Err(e) => return Err(splat_content::file_fault::on_write(&archive)(e).into()),
         }
     }
     Err("Could not choose an archive name.".into())

@@ -52,9 +52,11 @@ pub fn repair_lengths<T>(
         .read(true)
         .write(true)
         .open(path)
-        .map_err(|e| e.to_string())?;
+        .map_err(splat_content::file_fault::on_write(path))?;
+    let reading = splat_content::file_fault::on_read(path);
+    let saving = splat_content::file_fault::on_write(path);
     let len = |file: &fs::File| file.metadata().map(|meta| meta.len());
-    let measured = len(&file).map_err(|e| e.to_string())?;
+    let measured = len(&file).map_err(&reading)?;
     let (value, lengths) = measure(&mut Measured(&mut file))?;
     #[cfg(test)]
     super::tests::at(super::tests::Moment::BeforeMove, path);
@@ -64,21 +66,21 @@ pub fn repair_lengths<T>(
     if lengths.data_at < 12 || lengths.data_at + 4 > measured {
         return Err(format!(
             "{}: the measured header does not fit the file. Nothing was written.",
-            path.display()
+            splat_content::file_fault::shown(path)
         ));
     }
-    if len(&file).map_err(|e| e.to_string())? != measured {
+    if len(&file).map_err(&reading)? != measured {
         return Err(format!(
             "{} changed while Splat measured it. Nothing was written.",
-            path.display()
+            splat_content::file_fault::shown(path)
         ));
     }
     for (at, bytes) in [(4, lengths.riff), (lengths.data_at, lengths.data)] {
         file.seek(SeekFrom::Start(at))
             .and_then(|_| file.write_all(&bytes.to_le_bytes()))
-            .map_err(|e| e.to_string())?;
+            .map_err(&saving)?;
     }
-    file.sync_all().map_err(|e| e.to_string())?;
+    file.sync_all().map_err(&saving)?;
     super::counted(
         path,
         crate::changes::Side::Unknown,

@@ -3,7 +3,8 @@
 //! Amount, Damage, Heal, Temp HP, the dice and Roll. Line two: the selected name, Conditions,
 //! Conc, Absent and Effect; the effect field for that row while it is open; or how to give half
 //! while several rows are targets.
-use super::{number_text, on_run};
+use super::on_run;
+use crate::encounter_run::dock::Press;
 use crate::encounter_run::{Command, Phase, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -33,13 +34,18 @@ pub(super) fn render(
 ) -> impl IntoElement {
     let c = colors();
     let narrow = f32::from(width) < ALL_WORDS_FROM;
-    let value = crate::design::parse_signed(&run.amount);
-    let empty = value.is_none().then_some("Type an amount first.");
+    // A button is blocked only while Amount is empty: words it cannot use stay, and its
+    // press says why under them (`Run::use_amount`).
+    let empty = run
+        .amount
+        .trim()
+        .is_empty()
+        .then_some("Type an amount first.");
     let amount = div()
         .key_context("RunAmount")
         .w(px(if narrow { 76.0 } else { 84.0 }))
         .flex_none()
-        .on_key_down(cx.listener(amount_keys))
+        .on_key_down(super::keys::listener(cx, amount_keys))
         .child(
             kit::TextField::new(
                 ("run-amount", run.id().as_u128() as u64),
@@ -51,11 +57,8 @@ pub(super) fn render(
             .focus(run.focus_amount)
             .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
                 if let Some(run) = root.app.encounters.run_mut() {
-                    let digits = number_text(words);
-                    if run.amount != digits {
-                        run.amount = digits;
-                        run.amount_typed = true;
-                    }
+                    // The words as typed: `dock::Amount::read` alone judges them.
+                    run.edit_amount(words.to_owned());
                 }
                 cx.notify();
             })),
@@ -64,20 +67,20 @@ pub(super) fn render(
         .density(Density::Glance)
         .hint("Apply damage. Temporary HP absorbs it first.")
         .blocked(empty)
-        .on_click(on_run(cx, move |run| apply(run, Command::Damage)));
+        .on_click(on_run(cx, move |run| run.use_amount(Press::Damage)));
     let damage = if narrow { damage } else { damage.key("Enter") };
     let heal = kit::Button::quiet("run-heal", "Heal")
         .density(Density::Glance)
         .hint("Heal (Shift+Enter)")
         .blocked(empty)
-        .on_click(on_run(cx, move |run| apply(run, Command::Heal)));
+        .on_click(on_run(cx, move |run| run.use_amount(Press::Heal)));
     let temp = kit::Button::quiet("run-temp-hp", "Temp HP")
         .icon(icons::TEMP_HP)
         .density(Density::Glance)
         .name("Replace temporary HP")
         .hint("Replace temporary HP with this amount")
         .blocked(empty)
-        .on_click(on_run(cx, move |run| apply(run, Command::TempHp)));
+        .on_click(on_run(cx, move |run| run.use_amount(Press::TempHp)));
     let first = div()
         .flex()
         .flex_row()
@@ -94,7 +97,42 @@ pub(super) fn render(
         .child(temp)
         .child(div().flex_1())
         .child(dice(run, narrow, cx));
-    let second = if !run.also.is_empty() {
+    let second = if let Some(reason) = run.amount_refusal() {
+        // A press that Amount's words refused says why, in place of line two, until those
+        // words change.
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .min_h(px(28.0))
+            .child(kit::target(
+                div().child(kit::status(&kit::Status::new(
+                    icons::WARN,
+                    reason.to_owned(),
+                    c.result.warning,
+                ))),
+                reason.to_owned(),
+            ))
+            .into_any_element()
+    } else if let Some(damage) = run.hit_offer().map(|offer| offer.damage) {
+        // An attack's total short of the AC left Amount empty: one press or I puts its damage
+        // there. The page still gives no verdict.
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(theme::S)
+            .min_h(Density::Read.control())
+            .child(
+                kit::Button::secondary("run-hit-offer", format!("If it hits: {damage}"))
+                    .density(Density::Read)
+                    .name(format!("If it hits: put {damage} damage in Amount"))
+                    .hint("The total is below its AC. Put the damage in Amount if it hits.")
+                    .key(if run.lookup_open { "" } else { "I" })
+                    .on_click(on_run(cx, Run::take_hit_offer)),
+            )
+            .into_any_element()
+    } else if !run.also.is_empty() {
         div()
             .flex()
             .flex_row()
@@ -135,19 +173,6 @@ pub(super) fn render(
         )
 }
 
-/// Damage, Heal or Temp HP by the amount, on the selected row and every other target, as one
-/// step; then the amount clears and the keyboard goes back to it.
-pub(super) fn apply(run: &mut Run, make: fn(usize, i64) -> Command) {
-    let Some(amount) = crate::design::parse_signed(&run.amount) else {
-        return;
-    };
-    let command = run.amount_command(amount, make);
-    run.run_command(command);
-    run.amount.clear();
-    run.clear_targets();
-    run.follow_with_keyboard();
-}
-
 /// Enter and Shift+Enter in Amount: damage and heal (Shift first, so a heal is never damage).
 /// Beside Notes, a letter in Amount goes on to the note with the digits before it.
 fn amount_keys(
@@ -161,14 +186,11 @@ fn amount_keys(
     };
     let keys = &event.keystroke;
     if keys.key == "enter" && !keys.modifiers.control && !keys.modifiers.alt {
-        apply(
-            run,
-            if keys.modifiers.shift {
-                Command::Heal
-            } else {
-                Command::Damage
-            },
-        );
+        run.enter(if keys.modifiers.shift {
+            Press::ShiftEnter
+        } else {
+            Press::Enter
+        });
         cx.stop_propagation();
         cx.notify();
         return;
@@ -383,8 +405,9 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .flex_row()
         .items_center()
         .min_h(Density::Read.control())
-        .on_key_down(
-            cx.listener(move |root: &mut SplatRoot, event: &KeyDownEvent, _, cx| {
+        .on_key_down(super::keys::listener(
+            cx,
+            move |root: &mut SplatRoot, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key != "escape" {
                     return;
                 }
@@ -398,8 +421,8 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 }
                 cx.stop_propagation();
                 cx.notify();
-            }),
-        )
+            },
+        ))
         .child(
             kit::TextField::new(ElementId::Name(format!("run-effect-{key}").into()), words)
                 .placeholder(hint.clone())
