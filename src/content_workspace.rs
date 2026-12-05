@@ -2706,6 +2706,16 @@ impl CopyPlan {
         }
         self.save_one().map_err(|error| take_back(written, error))
     }
+    /// The notes `save` makes, each with the exact words it writes: the shared copies first, then
+    /// this one (`Made::files`).
+    pub fn files(&self) -> Result<Vec<(PathBuf, String)>, String> {
+        let mut files = Vec::new();
+        for dependency in &self.shared {
+            files.extend(dependency.files()?);
+        }
+        files.push((note_path(&self.root, &self.relative)?, self.text.clone()));
+        Ok(files)
+    }
     fn save_one(&self) -> Result<Entry, String> {
         let path = note_path(&self.root, &self.relative)?;
         fs::create_dir_all(path.parent().ok_or("Missing destination folder")?)
@@ -4004,5 +4014,93 @@ mod tests {
                 .iter()
                 .all(|error| !error.contains(&package.to_string()))
         );
+    }
+}
+
+/// A change of a campaign's package choices: the choices before and after it.
+#[derive(Clone, Debug)]
+pub struct ChoiceChange {
+    pub campaign: Campaign,
+    pub before: Vec<PackageSelection>,
+    pub after: Vec<PackageSelection>,
+}
+
+impl ChoiceChange {
+    /// `change` runs on `campaign`, and the choices are read before and after it.
+    pub fn record(
+        campaign: &Campaign,
+        change: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let before = CampaignDocument::load(campaign)?.selections;
+        change()?;
+        let after = CampaignDocument::load(campaign)?.selections;
+        Ok(Self {
+            campaign: campaign.clone(),
+            before,
+            after,
+        })
+    }
+}
+
+/// Why an Undo of a made entry wrote nothing: a note it made holds other words now.
+pub fn made_note_changed(path: &Path) -> String {
+    format!(
+        "{} changed since it was made. Nothing was undone.",
+        path.display()
+    )
+}
+
+/// Why an Undo of a choice wrote nothing: the campaign's choices changed since.
+pub const MADE_CHOICES_CHANGED: &str =
+    "Campaign choices changed since. Nothing was undone. Edit the package choices in Campaign.";
+
+/// What a create, a copy or a choice made: the notes it wrote, each with its exact words, and
+/// the package choices it changed. Its one Undo (`undo`) puts back the bytes there were: the
+/// notes go, and the choices go back. It refuses, with its reason and before it writes, when a
+/// note or the choices changed since.
+#[derive(Clone, Debug, Default)]
+pub struct Made {
+    pub files: Vec<(PathBuf, String)>,
+    pub choice: Option<ChoiceChange>,
+}
+
+impl Made {
+    /// Whether everything it made still holds what it made: each note its words, the choices
+    /// their `after`. `Err`: why not, in words.
+    pub fn check(&self) -> Result<(), String> {
+        for (path, text) in &self.files {
+            if fs::read(path).ok().as_deref() != Some(text.as_bytes()) {
+                return Err(made_note_changed(path));
+            }
+        }
+        if let Some(choice) = &self.choice
+            && CampaignDocument::load(&choice.campaign)?.selections != choice.after
+        {
+            return Err(MADE_CHOICES_CHANGED.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Takes back what it made: each note goes while it holds the words it was made with, then
+    /// the choices go back. `Err`: why it stopped, in words.
+    pub fn undo(&self) -> Result<(), String> {
+        self.check()?;
+        let mut words = Vec::new();
+        for (path, text) in self.files.iter().rev() {
+            let outcome = crate::file_batch::write(path, Some(text.as_bytes()), None);
+            words.extend(outcome.words(path));
+        }
+        if !words.is_empty() {
+            return Err(words.join(" "));
+        }
+        if let Some(choice) = &self.choice {
+            let mut document = CampaignDocument::load(&choice.campaign)?;
+            if document.selections != choice.after {
+                return Err(MADE_CHOICES_CHANGED.to_owned());
+            }
+            document.selections = choice.before.clone();
+            document.save()?;
+        }
+        Ok(())
     }
 }

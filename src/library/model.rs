@@ -277,6 +277,8 @@ pub enum ReaderAct {
     OpenWorld,
     /// An encounter opens in the Encounters editor (`open_elsewhere`).
     OpenEncounter,
+    /// An entry the campaign owns goes, with Undo (`delete_entry`).
+    Delete,
 }
 
 /// A Library entry that the app opens on its own page, by its id (`Library::open_elsewhere`).
@@ -1673,6 +1675,14 @@ impl Library {
         if let Some(label) = choose {
             actions.push((label, ReaderAct::Choose, draft_reason.map(str::to_owned)));
         }
+        // Delete entry, last: an entry the campaign owns. Its result has Undo.
+        if matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some() && editable {
+            actions.push((
+                "Delete entry",
+                ReaderAct::Delete,
+                draft_reason.map(str::to_owned),
+            ));
+        }
         let cites =
             can_make == Some(None) || choose.is_some() || (can_copy && copy_waits.is_none());
         let save_row = editable && (self.source || dirty) && !conflict;
@@ -2259,13 +2269,15 @@ impl Library {
                     });
                 }
             }
+            ReaderAct::Delete => self.delete_entry(),
             ReaderAct::Choose => {
                 if let Owner::Package(module) = &note.owner {
                     if note.entry.as_ref().is_some_and(|e| e.kind == "package") {
                         let module = module.clone();
                         self.choose_all(&module, campaigns);
                     } else if let Some(entry) = &note.entry {
-                        self.use_entry = Some((module.id, entry.id));
+                        let (module, entry) = (module.clone(), entry.clone());
+                        self.choose_entry(&module, &entry, campaigns);
                     }
                 }
             }
@@ -2958,6 +2970,20 @@ impl Library {
         match result {
             Ok(entry) => {
                 let used = self.choose_new_entry(&owner, entry.id, campaigns);
+                // What Create entry made, for its Undo: the note, then the choice.
+                if let Ok(file) = note_path(&root, &path) {
+                    self.kept.set_made((
+                        crate::content_workspace::Made {
+                            files: vec![(file, text.clone())],
+                            choice: used.as_ref().ok().cloned().flatten(),
+                        },
+                        crate::sentence!("{} created.", entry.name),
+                        crate::design::outcome::UndoStep::of(
+                            crate::design::outcome::Verb::Add,
+                            entry.name.clone(),
+                        ),
+                    ));
+                }
                 let l = self.loaded.as_mut().unwrap();
                 if !self.new_not_used
                     && used.is_ok()

@@ -37,6 +37,10 @@ pub(super) enum KeptKind {
     Heading,
     Vital,
     Copy,
+    /// A new entry, a copy or a choice for the campaign, with its Undo (`MadeResult`).
+    Made,
+    /// A campaign entry that Delete entry took away, with its Undo (`DeletedEntry`).
+    Deleted,
 }
 
 /// Whose a mark is: its kind, and for a copy the file it linked (its package root and path) and
@@ -104,6 +108,18 @@ pub(super) type DiscardedDraft = (OwnerKey, String, String);
 /// stands while the list keeps that scope and has no query (M-L0.4b).
 pub(super) type ScopeWidened = (String, Scope);
 
+/// What Create entry, Create copy or Choose for this campaign made, its result's words and its
+/// Undo step. One at a time: the newest such act replaces it.
+pub(super) type MadeResult = (
+    crate::content_workspace::Made,
+    Sentence,
+    crate::design::outcome::UndoStep,
+);
+
+/// A file Delete entry took away: its path, the exact bytes it held, and its result's words. Its
+/// Undo puts the bytes back while no file has taken the path.
+pub(super) type DeletedEntry = (PathBuf, Vec<u8>, Sentence, String);
+
 /// The Library's kept results, behind the one boundary that changes data and mark together.
 #[derive(Default)]
 pub(super) struct LibraryKept {
@@ -118,6 +134,8 @@ pub(super) struct LibraryKept {
     removed: Option<LetGo>,
     heading: Option<HeadingFix>,
     vital: Option<StatFix>,
+    made: Option<MadeResult>,
+    deleted: Option<DeletedEntry>,
     copies: Vec<DependencyUndo>,
 }
 
@@ -156,6 +174,8 @@ impl LibraryKept {
         Removed: removed: LetGo => removed, set_removed, take_removed;
         Heading: heading: HeadingFix => heading, set_heading, take_heading;
         Vital: vital: StatFix => vital, set_vital, take_vital;
+        Made: made: MadeResult => made, set_made, take_made;
+        Deleted: deleted: DeletedEntry => deleted, set_deleted, take_deleted;
     }
 
     /// The open campaign, as the app gives it each frame: Remove's record keeps the first one it

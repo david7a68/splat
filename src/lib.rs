@@ -1103,6 +1103,9 @@ impl Splat {
         if let Some(id) = dialog.add_to_draft.take() {
             self.encounters.add_to_draft(id);
         }
+        if let Some((made, name)) = dialog.made.take() {
+            self.library.copy_made(made, name);
+        }
         if let Some(root) = dialog.refresh.take() {
             self.library
                 .refresh_destination(&root, ctx, &self.campaigns);
@@ -1129,11 +1132,7 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_note_link(&target, from, ctx);
         }
-        if let Some((package, entry)) = self
-            .library
-            .use_entry
-            .take()
-            .or_else(|| ctx.take(requests::USE_PACKAGE_ENTRY))
+        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
             && let Some(module) = self
                 .campaigns

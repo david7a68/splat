@@ -29,6 +29,9 @@ pub struct CopyDialog {
     completed_path: Option<PathBuf>,
     /// The DM chose to add the copy to the open draft.
     pub add_to_draft: Option<Uuid>,
+    /// What the last Create copy made, with the copy's name: the Library keeps it as its result
+    /// with Undo (`Library::copy_made`), taken as the dialog follows.
+    pub made: Option<(crate::content_workspace::Made, String)>,
 }
 impl CopyDialog {
     pub fn prefer_package(&mut self, package: Uuid) {
@@ -71,6 +74,7 @@ impl CopyDialog {
             not_used: false,
             completed_path: None,
             add_to_draft: None,
+            made: None,
         }
     }
 
@@ -182,6 +186,8 @@ impl CopyDialog {
         let Some(plan) = &self.plan else {
             return;
         };
+        let mut made_out = None;
+        let not_used = self.not_used;
         let result = destinations
             .iter()
             .find(|(c, id, ..)| Some((*c, *id)) == self.destination)
@@ -191,21 +197,42 @@ impl CopyDialog {
                 if d.3 != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
                 }
+                let files = plan.files()?;
                 let entry = plan.save()?;
+                // What the copy made, for its Undo in the Library: the notes, then the choice.
+                let mut made = crate::content_workspace::Made {
+                    files,
+                    choice: None,
+                };
                 if !d.0
-                    && !self.not_used
+                    && !not_used
                     && let Some(campaign) = campaigns.active_campaign()
                 {
-                    crate::content_workspace::use_in_campaign(
-                        &campaign,
-                        d.1,
-                        d.2.strip_prefix("Package · ").unwrap_or(&d.2),
-                        Some(entry.id),
-                    )
-                    .map_err(|e| format!("Copy saved. Could not use it in this campaign: {e}"))?;
+                    let chosen = crate::content_workspace::ChoiceChange::record(&campaign, || {
+                        crate::content_workspace::use_in_campaign(
+                            &campaign,
+                            d.1,
+                            d.2.strip_prefix("Package · ").unwrap_or(&d.2),
+                            Some(entry.id),
+                        )
+                    });
+                    match chosen {
+                        Ok(choice) => made.choice = Some(choice),
+                        Err(e) => {
+                            // The copy stands: its Undo still takes it back.
+                            made_out = Some((made, entry.name.clone()));
+                            return Err(format!(
+                                "Copy saved. Could not use it in this campaign: {e}"
+                            ));
+                        }
+                    }
                 }
+                made_out = Some((made, entry.name.clone()));
                 Ok(entry)
             });
+        if made_out.is_some() {
+            self.made = made_out;
+        }
         match result {
             Ok(_) => {
                 // A creature copied to the active campaign can join the open draft now. A copy

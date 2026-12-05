@@ -316,7 +316,6 @@ pub struct Library {
     focus_package_name: bool,
     package_path: Option<PathBuf>,
     package_folder_changed: bool,
-    pub use_entry: Option<(Uuid, Uuid)>,
     source: bool,
     reselect: Option<FileId>,
     pub copy: Option<crate::content_workspace::CopySource>,
@@ -439,6 +438,21 @@ impl Library {
             KeptKind::PackageUse => Said::new(PACKAGE_USE_RESULT)
                 .undo(undo(PACKAGE_CHOICE_UNDO))
                 .into(),
+            KeptKind::Deleted => {
+                let (_, _, words, name) = self.kept.deleted()?;
+                Said::new(words.clone())
+                    .undo(results.draft_lock(
+                        UndoStep::of(Verb::Delete, name.as_str()),
+                        LibraryPress::Undo,
+                    ))
+                    .into()
+            }
+            KeptKind::Made => {
+                let (_, words, step) = self.kept.made()?;
+                Said::new(words.clone())
+                    .undo(results.draft_lock(step.clone(), LibraryPress::Undo))
+                    .into()
+            }
             KeptKind::Manifest => {
                 let write = self.kept.manifest()?;
                 let step = UndoStep::of(Verb::Write, write.path().to_string());
@@ -624,6 +638,8 @@ impl Library {
             }));
         }
         for (kind, shows) in [
+            (KeptKind::Made, true),
+            (KeptKind::Deleted, true),
             (KeptKind::Unregistered, true),
             (KeptKind::PackageUse, results.package_use),
             (KeptKind::Manifest, results.manifest),
@@ -931,6 +947,14 @@ impl Library {
     fn forget_changed_undos(&mut self) {
         use crate::content_workspace::{CampaignDocument, holds};
         self.kept.forget_manifest_if_changed();
+        // A note it made, or the choices it changed, changed since: its Undo ends.
+        if self
+            .kept
+            .made()
+            .is_some_and(|(made, ..)| made.check().is_err())
+        {
+            let _ = self.kept.take_made();
+        }
         if self
             .kept
             .identities()
@@ -969,14 +993,22 @@ impl Library {
         owner: &Owner,
         entry: Uuid,
         campaigns: &Campaigns,
-    ) -> Result<(), PageError> {
+    ) -> Result<Option<crate::content_workspace::ChoiceChange>, PageError> {
         let (false, Owner::Package(module), Some(campaign)) =
             (self.new_not_used, owner, campaigns.active_campaign())
         else {
-            return Ok(());
+            return Ok(None);
         };
-        crate::content_workspace::use_in_campaign(&campaign, module.id, &module.name, Some(entry))
-            .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
+        crate::content_workspace::ChoiceChange::record(&campaign, || {
+            crate::content_workspace::use_in_campaign(
+                &campaign,
+                module.id,
+                &module.name,
+                Some(entry),
+            )
+        })
+        .map(Some)
+        .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
     }
 
     /// The manifest repair: `Package.md` written again for `module`. Its result, with Undo, is
@@ -1932,6 +1964,8 @@ impl Library {
                 Some(KeptKind::Unregistered) => self.undo_unregister(campaigns),
                 Some(KeptKind::PackageUse) => self.undo_package_use(),
                 Some(KeptKind::Manifest) => self.undo_manifest(),
+                Some(KeptKind::Made) => self.undo_made(),
+                Some(KeptKind::Deleted) => self.undo_delete(),
                 // Gone (replaced or ended since its line was drawn), or a kind that no typed
                 // footer shows yet.
                 _ => {}
@@ -2342,6 +2376,172 @@ impl Library {
                 self.error = Some(PageError::Own(CHOICES_CHANGED.clone()));
             }
             Err(NotUndone::Failed(error)) => self.error = Some(error.into()),
+        }
+    }
+
+    /// The Undo of a new entry, a copy or a choice: what it made goes, while all of it still
+    /// holds what it made. A note or the choices that changed since end it, with the reason; a
+    /// write that failed keeps it, with the error, so the DM can try again.
+    fn undo_made(&mut self) {
+        let Some((made, ..)) = self.kept.made() else {
+            return;
+        };
+        let changed = made.check().err();
+        let result = match changed {
+            Some(reason) => Err((reason, true)),
+            None => made.undo().map_err(|error| (error, false)),
+        };
+        let folder = made
+            .choice
+            .as_ref()
+            .map(|choice| choice.campaign.path.clone())
+            .or_else(|| {
+                made.files
+                    .first()
+                    .and_then(|(path, _)| path.parent().map(Path::to_path_buf))
+            });
+        match result {
+            Ok(()) => {
+                let _ = self.kept.take_made();
+                self.stale = true;
+                self.content_changed = folder;
+            }
+            Err((reason, ends)) => {
+                if ends {
+                    let _ = self.kept.take_made();
+                }
+                self.error = Some(reason.into());
+            }
+        }
+    }
+
+    /// Delete entry: the open entry's file goes, while it holds the words the Library read, and
+    /// the newest kept result keeps its exact bytes for Undo. Only an entry the campaign owns,
+    /// with no unsaved draft.
+    fn delete_entry(&mut self) {
+        use splat_campaign::file_batch::write;
+        let Some(i) = self.selected() else {
+            return;
+        };
+        if self.dirty() {
+            return;
+        }
+        let note = &self.loaded.as_ref().unwrap().notes[i];
+        let (Owner::Campaign(campaign), Some(root)) = (&note.owner, note.owner.root()) else {
+            return;
+        };
+        let Ok(path) = note_path(root, &note.path) else {
+            return;
+        };
+        // The bytes on disk are the ones the Library read (line endings aside), or nothing goes.
+        let bytes = match fs::read(&path) {
+            Ok(bytes)
+                if String::from_utf8_lossy(&bytes).replace("\r\n", "\n") == note.text.as_str() =>
+            {
+                bytes
+            }
+            _ => {
+                self.error = Some(
+                    splat_campaign::file_batch::Refusal::Changed
+                        .words(&path)
+                        .into(),
+                );
+                return;
+            }
+        };
+        let names = self.loaded.as_ref().unwrap().dependents(note);
+        let name = note.name().to_owned();
+        let words = if names.is_empty() {
+            crate::sentence!("{} deleted.", name)
+        } else {
+            crate::sentence!(
+                "{} deleted. {} now needs a missing entry.",
+                name,
+                name_list(&names)
+            )
+        };
+        let campaign_path = campaign.path.clone();
+        let outcome = write(&path, Some(&bytes), None);
+        if let Some(error) = outcome.words(&path) {
+            self.error = Some(error.into());
+        }
+        if matches!(
+            outcome,
+            splat_campaign::file_batch::Written::Done(())
+                | splat_campaign::file_batch::Written::Unsynced(..)
+        ) {
+            self.kept.set_deleted((path, bytes, words, name));
+            self.stale = true;
+            self.content_changed = Some(campaign_path);
+        }
+    }
+
+    /// Undo delete: the file's exact bytes go back to its path, while no file has taken it.
+    fn undo_delete(&mut self) {
+        use splat_campaign::file_batch::{Written, write};
+        let Some((path, bytes, ..)) = self.kept.deleted() else {
+            return;
+        };
+        let outcome = write(path, None, Some(bytes));
+        let words = match &outcome {
+            Written::Refused(_) => Some(format!(
+                "{} is taken by another file now. Nothing was undone.",
+                path.display()
+            )),
+            other => other.words(path),
+        };
+        let folder = path.parent().map(Path::to_path_buf);
+        if matches!(
+            outcome,
+            Written::Done(()) | Written::Unsynced(..) | Written::Refused(_)
+        ) {
+            let _ = self.kept.take_deleted();
+        }
+        if let Some(words) = words {
+            self.error = Some(words.into());
+        }
+        self.stale = true;
+        self.content_changed = folder;
+    }
+
+    /// A copy the copy dialog made: the newest kept result, with Undo (`undo_made`).
+    pub fn copy_made(&mut self, made: crate::content_workspace::Made, name: String) {
+        self.kept.set_made((
+            made,
+            crate::sentence!("{} copied.", name),
+            UndoStep::of(Verb::Copy, name),
+        ));
+    }
+
+    /// `Choose for this campaign` on a package entry: the entry is chosen for the open campaign,
+    /// and the choice is the newest kept result, with Undo.
+    fn choose_entry(&mut self, module: &Module, entry: &Entry, campaigns: &Campaigns) {
+        let Some(campaign) = campaigns.active_campaign() else {
+            return;
+        };
+        let result = crate::content_workspace::ChoiceChange::record(&campaign, || {
+            crate::content_workspace::use_in_campaign(
+                &campaign,
+                module.id,
+                &module.name,
+                Some(entry.id),
+            )
+        });
+        match result {
+            Ok(choice) => {
+                self.kept.set_made((
+                    crate::content_workspace::Made {
+                        files: Vec::new(),
+                        choice: Some(choice),
+                    },
+                    crate::sentence!("{} is now chosen for this campaign.", entry.name),
+                    PACKAGE_CHOICE_UNDO,
+                ));
+                self.stale = true;
+                self.reconcile_registrations(campaigns);
+                self.content_changed = Some(campaign.path);
+            }
+            Err(error) => self.error = Some(error.into()),
         }
     }
 

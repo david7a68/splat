@@ -311,6 +311,20 @@ fn library_author() {
     );
     assert!(shell.read(|root| root.app.library.source_open()));
     shell.capture("library-author__11-new-entry-created__1200x800");
+    // The new entry leaves its result, with Undo: Undo takes its file away.
+    let made = package_folder(&mut shell).join("Creatures/Cinder Hound.md");
+    assert!(made.is_file(), "Create entry wrote {}", made.display());
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("Cinder Hound created.")),
+        "{:?}",
+        names_starting("Undo")
+    );
+    shell.click("Undo add Cinder Hound");
+    loaded(&mut shell);
+    assert!(!made.exists(), "Undo removed the new entry's file");
 }
 
 const DRAFT_WORDS: &str = "Rangers of the ash line are exempt. ";
@@ -353,9 +367,9 @@ fn library_scope() {
     let mut shell = Shell::new("library-scope", Seed::Campaign);
     library(&mut shell);
     search(&mut shell, "fireball");
-    // The built-in Fireball, by its row's whole name: the campaign's own Fireball's row starts with
-    // the same words.
-    shell.click("Fireball · Spell · Level 3");
+    // The built-in Fireball, by its row's whole name: a row that shares its name with the
+    // campaign's own Fireball says its source, SRD.
+    shell.click("Fireball · Spell · Level 3 · SRD");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     assert!(
         shell.bounds("Show file").is_none(),
@@ -389,6 +403,30 @@ fn library_scope() {
         "Back returns to the built-in Fireball"
     );
     shell.capture("library-scope__03-campaign-fireball__1200x800");
+    // Delete entry takes the campaign's Fireball away, with Undo; Undo puts its exact bytes back.
+    let file = shell
+        .read(|root| root.app.library.open_file())
+        .expect("the campaign Fireball's file");
+    let bytes = std::fs::read(&file).unwrap();
+    shell.click("Delete entry");
+    loaded(&mut shell);
+    assert!(!file.exists(), "Delete entry removed {}", file.display());
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("Fireball deleted.")),
+        "{:?}",
+        names_starting("Undo")
+    );
+    shell.click("Undo delete Fireball");
+    loaded(&mut shell);
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        bytes,
+        "Undo puts the exact bytes back"
+    );
+    open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     scope(&mut shell, "Ashen Marches");
     shell.click("About Ashen Marches");
     assert_eq!(
@@ -2123,6 +2161,33 @@ fn package_duplicate_id() {
         shell.bounds("Choose for this campaign").is_none(),
         "the copy is chosen"
     );
+    // The choice leaves its result, with Undo: Undo un-chooses it, and the campaign file has its
+    // bytes back. Then it is chosen again for the steps below.
+    let campaign_file = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+        crate::content_workspace::CampaignDocument::load(&campaign)
+            .map(|document| campaign.path.join(document.path))
+            .expect("the campaign file")
+    });
+    shell.click("Undo package choice");
+    loaded(&mut shell);
+    assert!(
+        shell.bounds("Choose for this campaign").is_some(),
+        "Undo un-chooses the copy: {:?}",
+        names_starting("Undo")
+    );
+    let unchosen = std::fs::read(&campaign_file).unwrap();
+    shell.click("Choose for this campaign");
+    loaded(&mut shell);
+    shell.click("Undo package choice");
+    loaded(&mut shell);
+    assert_eq!(
+        std::fs::read(&campaign_file).unwrap(),
+        unchosen,
+        "Undo puts the campaign file's bytes back"
+    );
+    shell.click("Choose for this campaign");
+    loaded(&mut shell);
     // 07: the repaired encounter keeps the original's wolves (HP 22).
     open_paused_encounter(&mut shell);
     assert!(
@@ -3357,7 +3422,9 @@ fn package_folder_copied() {
     );
     // Both folders' repairs, single and whole-folder, each with the consequence under it.
     let repairs = |shell: &mut Shell| {
+        // The repairs only: a package creature's toolbar also has `Make NPC note`.
         let mut choices = names_starting("Make ");
+        choices.retain(|name| name != "Make NPC note");
         choices.sort();
         choices.dedup();
         let mut consequences: Vec<String> = shell
