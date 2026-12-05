@@ -79,7 +79,6 @@ pub use crate::matching::Needle;
 /// the words.
 pub(super) type Query = Rc<Revised<Needle>>;
 
-
 /// The number of `held` in the documents drawn: the same match of its document, or the first
 /// of that document at or after its place (the last when none is). `None` when its document is
 /// not drawn or has no match.

@@ -1123,7 +1123,11 @@ fn typed_text(
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
     let template = named(&folder, &type_label(kind));
     let Some(template) = template else {
-        return Ok(format!("{}\n{}", frontmatter(id, name, kind)?, new_body(name)));
+        return Ok(format!(
+            "{}\n{}",
+            frontmatter(id, name, kind)?,
+            new_body(name)
+        ));
     };
     let stamp = crate::hermetic::local_stamp();
     let mut filled = fill(&template.body, &Values::now(name, &stamp));
