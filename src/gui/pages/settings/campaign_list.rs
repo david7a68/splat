@@ -399,7 +399,7 @@ pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
         {
             CampaignSave::Details
         }
-        crate::Page::Campaign if root.app.campaign_tab == crate::CampaignTab::Link => {
+        crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
             if editing && !root.app.campaigns.form_unchanged() {
                 CampaignSave::Details
             } else {
@@ -733,7 +733,7 @@ fn import(
                                 app.dndbeyond
                                     .choose_link(&mut app.campaigns, Some(remote.clone()));
                                 // The link's result, with its Undo, is Link and folder's.
-                                app.campaign_tab = crate::CampaignTab::Link;
+                                app.set_campaign_tab(crate::CampaignTab::Link);
                                 root.show_page(crate::Page::Campaign, cx);
                             }
                             cx.notify();

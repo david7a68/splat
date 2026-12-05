@@ -930,7 +930,7 @@ impl SplatRoot {
     /// The Campaign page: its header (`Campaign entries` opens the Library) and tabs are the
     /// shell's; each tab's body is the Campaigns page area's.
     fn campaign_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let context = (self.app.campaign_tab == CampaignTab::Packages)
+        let context = (self.app.campaign_tab() == CampaignTab::Packages)
             .then(|| self.app.campaign_content.context().into());
         let entries = kit::Button::quiet("campaign-entries", "Campaign entries")
             .icon(icons::DOCUMENT)
@@ -939,7 +939,7 @@ impl SplatRoot {
                 root.app.library.show_campaign_entries();
                 root.show_page(Page::Library, cx);
             }));
-        let tab = match self.app.campaign_tab {
+        let tab = match self.app.campaign_tab() {
             CampaignTab::Packages => 0,
             CampaignTab::RunSettings => 1,
             CampaignTab::Link => 2,
@@ -950,14 +950,14 @@ impl SplatRoot {
             tab,
         )
         .on_select(cx.listener(|root, index: &usize, _, cx| {
-            root.app.campaign_tab = match index {
+            root.app.set_campaign_tab(match index {
                 0 => CampaignTab::Packages,
                 1 => CampaignTab::RunSettings,
                 _ => CampaignTab::Link,
-            };
+            });
             cx.notify();
         }));
-        let body = match self.app.campaign_tab {
+        let body = match self.app.campaign_tab() {
             CampaignTab::Packages => pages::campaigns::render_packages(self, window, cx),
             CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),
             CampaignTab::Link => pages::campaigns::render_link(self, window, cx),

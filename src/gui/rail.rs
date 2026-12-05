@@ -478,7 +478,7 @@ fn rail_status(
                 } else {
                     app.page = page;
                     if let Some(tab) = tab {
-                        app.campaign_tab = tab;
+                        app.set_campaign_tab(tab);
                     }
                 }
             }

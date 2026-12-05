@@ -581,7 +581,7 @@ fn signed_in_remote_list_and_link() {
     );
     assert!(
         shell.read(|root| root.app.page == Page::Campaign
-            && root.app.campaign_tab == crate::CampaignTab::Link)
+            && root.app.campaign_tab() == crate::CampaignTab::Link)
     );
     // The link's result there has Undo: the campaign has no link again.
     assert!(shell.bounds("Campaign link saved.").is_some());

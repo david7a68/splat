@@ -139,7 +139,9 @@ fn start_process() -> Option<Option<ui_state::InstanceLock>> {
 
 struct Splat {
     page: Page,
-    campaign_tab: CampaignTab,
+    /// The Campaign tab the DM chose last for each campaign, kept for the session
+    /// (`campaign_tab`). A campaign not shown yet opens on Packages.
+    campaign_tabs: std::collections::HashMap<uuid::Uuid, CampaignTab>,
     settings_tab: SettingsTab,
     /// How far a touchpad scroll moves content. It belongs to this computer, not a campaign.
     touchpad_speed: touchpad::TouchpadSpeed,
@@ -192,7 +194,7 @@ impl Default for Splat {
     fn default() -> Self {
         Self {
             page: Page::default(),
-            campaign_tab: CampaignTab::default(),
+            campaign_tabs: Default::default(),
             settings_tab: SettingsTab::default(),
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             shown_page: Page::default(),
@@ -366,7 +368,7 @@ impl Page {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum CampaignTab {
     #[default]
     Packages,
@@ -383,6 +385,24 @@ enum SettingsTab {
 }
 
 impl Splat {
+    /// The Campaign page's tab for the open campaign: the one the DM chose last for it in this
+    /// session, else Packages, where a campaign gets its content (a new one's first step is Add
+    /// package) and where the header's content issues are repaired.
+    fn campaign_tab(&self) -> CampaignTab {
+        self.campaigns
+            .active_id()
+            .and_then(|id| self.campaign_tabs.get(&id).copied())
+            .unwrap_or_default()
+    }
+
+    /// Show `tab` on the Campaign page, for the open campaign only: another campaign keeps its
+    /// own tab.
+    fn set_campaign_tab(&mut self, tab: CampaignTab) {
+        if let Some(id) = self.campaigns.active_id() {
+            self.campaign_tabs.insert(id, tab);
+        }
+    }
+
     /// Restore what this computer remembers (`ui_state`): the page, the session played, the
     /// open run, the touchpad speed. The app calls it once before its first frame.
     fn restore(&mut self) -> ui_state::UiState {
@@ -1280,7 +1300,7 @@ impl Splat {
         }
         if ctx.take(requests::OPEN_CAMPAIGN_PACKAGES).is_some() {
             self.page = Page::Campaign;
-            self.campaign_tab = CampaignTab::Packages;
+            self.set_campaign_tab(CampaignTab::Packages);
         }
         if let Some(position) = self
             .encounters
@@ -1367,15 +1387,15 @@ impl Splat {
         }
         if std::mem::take(&mut self.sessions.wants_campaign_link) {
             self.page = Page::Campaign;
-            self.campaign_tab = CampaignTab::Link;
+            self.set_campaign_tab(CampaignTab::Link);
         }
         if std::mem::take(&mut self.trackers.wants_rules) {
             self.page = Page::Campaign;
-            self.campaign_tab = CampaignTab::RunSettings;
+            self.set_campaign_tab(CampaignTab::RunSettings);
         }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;
-            self.campaign_tab = CampaignTab::RunSettings;
+            self.set_campaign_tab(CampaignTab::RunSettings);
         }
         let asker = self.plan_asker.take();
         if let Some(campaign) = &active {
@@ -1486,11 +1506,12 @@ impl Splat {
                 self.settings.focus_sign_in();
             }
             let new_group = std::mem::take(&mut run.wants_new_group);
-            if std::mem::take(&mut run.wants_packages) {
-                self.page = Page::Campaign;
-                self.campaign_tab = CampaignTab::Packages;
-            }
+            let packages = std::mem::take(&mut run.wants_packages);
             let group = run.wants_group_editor.take();
+            if packages {
+                self.page = Page::Campaign;
+                self.set_campaign_tab(CampaignTab::Packages);
+            }
             if let Some(path) = group
                 && let Some(campaign) = &active
             {
@@ -1511,7 +1532,7 @@ impl Splat {
         }
         if std::mem::take(&mut self.party_page.wants_link_page) {
             self.page = Page::Campaign;
-            self.campaign_tab = CampaignTab::Link;
+            self.set_campaign_tab(CampaignTab::Link);
         }
         if std::mem::take(&mut self.sessions.wants_sessions_page) {
             self.page = Page::Sessions;

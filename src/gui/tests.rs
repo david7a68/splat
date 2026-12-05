@@ -1848,7 +1848,7 @@ fn nav_state() {
     );
     shell.click("Campaign");
     assert!(
-        shell.read(|root| root.app.campaign_tab == CampaignTab::RunSettings),
+        shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings),
         "the Campaign page reopens its last tab"
     );
     // A drop-down's value is in `Body`, as a text field's is.

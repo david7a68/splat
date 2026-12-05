@@ -21,8 +21,32 @@ fn campaign(name: &str) -> Shell {
 fn link_and_folder() {
     let mut shell = campaign("campaign-link");
     shell.click("Link and folder");
-    assert!(shell.read(|root| root.app.campaign_tab == CampaignTab::Link));
+    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Link));
     shell.capture("campaign-link__01-link-and-folder__1200x800");
+    // The tab is the campaign's for the session: another campaign opens on its own (Packages
+    // first, then the one the DM chose there), and this one comes back on Link and folder.
+    let first = shell.read(|root| root.app.campaigns.active_id().expect("a campaign"));
+    let other = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .find(|campaign| campaign.id != first)
+            .expect("a second campaign")
+            .id
+    });
+    let open = |shell: &mut Shell, id: uuid::Uuid| {
+        shell.update(|root, _, cx| {
+            root.app.campaigns.choose(Some(id));
+            cx.notify();
+        });
+        shell.read(|root| root.app.campaign_tab())
+    };
+    assert_eq!(open(&mut shell, other), CampaignTab::Packages);
+    shell.click("Rules and runs");
+    assert_eq!(open(&mut shell, first), CampaignTab::Link);
+    assert_eq!(open(&mut shell, other), CampaignTab::RunSettings);
+    assert_eq!(open(&mut shell, first), CampaignTab::Link);
     let active = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"));
     shell.click("id:link-edit-details");
     assert_eq!(
@@ -84,7 +108,7 @@ fn link_and_folder() {
     shell.capture("campaign-link__03-folder-missing__1200x800");
     crate::hermetic::closed::next_folder(moved.clone());
     shell.click("Choose its new folder…");
-    assert!(shell.read(|root| root.app.campaign_tab == CampaignTab::Link));
+    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Link));
     assert_eq!(
         shell.read(|root| root.app.campaigns.form_words().1.to_owned()),
         moved.to_string_lossy()
@@ -104,7 +128,7 @@ fn link_and_folder() {
 #[test]
 fn packages_choose_and_discard() {
     let mut shell = campaign("campaign-content");
-    assert!(shell.read(|root| root.app.campaign_tab == CampaignTab::Packages));
+    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Packages));
     for _ in 0..200 {
         if shell.read(|root| !root.app.campaign_content.loading()) {
             break;
@@ -112,6 +136,20 @@ fn packages_choose_and_discard() {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // The tab says what a package is, in the Library's words, and Add package… opens the
+    // Library's package form.
+    assert!(shown(
+        &mut shell,
+        crate::library::presentation::PACKAGE_MEANS
+    ));
+    shell.click("Add package…");
+    assert_eq!(shell.read(|root| root.app.page), Page::Library);
+    assert!(
+        shell.read(|root| root.app.library.forms().0),
+        "Manage packages is open"
+    );
+    shell.click("Campaign");
+    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Packages));
     // The package list's splitter (`kit::EdgeColumn`): a drag moves its edge and the width is saved
     // under its id; a new start draws it there; Home gives the natural width back.
     let saved = |shell: &mut Shell| {
@@ -463,7 +501,7 @@ fn packages_choose_and_discard() {
 fn rules_and_runs_discard_and_undo() {
     let mut shell = campaign("campaign-rules");
     shell.click("Rules and runs");
-    assert!(shell.read(|root| root.app.campaign_tab == CampaignTab::RunSettings));
+    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings));
     for _ in 0..200 {
         if shell.read(|root| root.app.encounters.run_form().is_some()) {
             break;
