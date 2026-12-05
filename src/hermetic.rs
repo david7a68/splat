@@ -21,6 +21,24 @@ pub fn pick_folder() -> Option<PathBuf> {
     rfd::FileDialog::new().pick_folder()
 }
 
+/// The DM's Documents folder (else their home folder): where Splat proposes a first campaign's
+/// folder. Test builds get a folder name under the system's temporary folder, never made.
+pub fn documents() -> Option<PathBuf> {
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        let dirs = directories::UserDirs::new()?;
+        Some(
+            dirs.document_dir()
+                .unwrap_or_else(|| dirs.home_dir())
+                .to_path_buf(),
+        )
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        Some(std::env::temp_dir().join("splat-test-documents"))
+    }
+}
+
 pub fn pick_folder_from(parent: Option<&std::path::Path>) -> Option<PathBuf> {
     #[cfg(not(any(test, feature = "test-support")))]
     {

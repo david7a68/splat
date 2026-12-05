@@ -46,6 +46,54 @@ fn link_and_folder() {
         shell.read(|root| root.app.sessions.folder_text().to_owned()),
         saved
     );
+    // The open, unchanged details form does not take Ctrl+S from the folder the DM edits: the
+    // folder's Save shows the key, and the key leaves the details form open.
+    shell.click("id:session_folder");
+    shell.type_text(" more");
+    use crate::gui::pages::settings::campaign_list::{CampaignSave, campaign_save};
+    assert!(
+        shell.read(|root| campaign_save(root) == CampaignSave::SessionFolder),
+        "the folder owns Ctrl+S, and only its Save shows the key"
+    );
+    shell.press("ctrl-s");
+    assert_eq!(
+        shell.read(|root| root.app.campaigns.editing()),
+        Some(active.id),
+        "Ctrl+S did not press the unchanged details form's Save"
+    );
+    assert!(
+        shell.bounds("id:session-folder-discard").is_none(),
+        "Ctrl+S saved the folder"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.sessions.folder_text().to_owned()),
+        format!("{saved} more")
+    );
+    // A moved campaign folder: Packages offers to choose where it is now, first. The choice
+    // opens the details form here with that folder, and Ctrl+S saves it (the tab's save while
+    // the form is open).
+    let moved = active.path.with_file_name(format!("{} moved", active.name));
+    std::fs::rename(&active.path, &moved).unwrap();
+    shell.click("Packages");
+    assert!(shown(&mut shell, "The campaign folder is missing."));
+    let choose = shell
+        .bounds("Choose its new folder…")
+        .expect("the first choice");
+    let create = shell.bounds("Create campaign folder").expect("the second");
+    assert!(choose.left() < create.left(), "{choose:?} {create:?}");
+    shell.capture("campaign-link__03-folder-missing__1200x800");
+    crate::hermetic::closed::next_folder(moved.clone());
+    shell.click("Choose its new folder…");
+    assert!(shell.read(|root| root.app.campaign_tab == CampaignTab::Link));
+    assert_eq!(
+        shell.read(|root| root.app.campaigns.form_words().1.to_owned()),
+        moved.to_string_lossy()
+    );
+    shell.press("ctrl-s");
+    assert_eq!(
+        shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.path)),
+        Some(moved.canonicalize().unwrap())
+    );
     // Offline, the link's help leads to the account in Settings (iter1-C).
     shell.click("id:link-open-settings");
     assert_eq!(shell.read(|root| root.app.page), Page::Settings);
@@ -670,6 +718,9 @@ fn packages_review_and_apply() {
         shell.bounds("Apply 1 change").is_some(),
         "the list shows with its Apply"
     );
+    // The save row above names its own subject, so it does not read as the review's.
+    assert!(shown(&mut shell, "Selections saved"));
+    assert!(!shown(&mut shell, "No changes"));
     assert!(
         shell
             .bounds("Kept Rod (item): remove; no current entry uses it")

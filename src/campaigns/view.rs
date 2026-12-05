@@ -64,21 +64,52 @@ impl Campaigns {
         self.confirm_remove = None;
     }
 
-    /// `Remove from Splat`: Splat forgets the campaign; its folder stays.
+    /// `Remove from Splat`: Splat forgets the campaign; its folder stays. When it was open,
+    /// the first campaign left opens in its place. The result says so, with Undo.
     pub fn remove_confirmed(&mut self) {
         let Some(id) = self.confirm_remove.take() else {
             return;
         };
         let mut data = self.data.clone();
-        data.campaigns.retain(|c| c.id != id);
-        if data.active_campaign_id == Some(id) {
-            data.active_campaign_id = None;
+        let Some(at) = data.campaigns.iter().position(|c| c.id == id) else {
+            return;
+        };
+        let campaign = data.campaigns.remove(at);
+        let opened = (data.active_campaign_id == Some(id)).then(|| {
+            data.active_campaign_id = data.campaigns.first().map(|c| c.id);
+            data.active_campaign_id
+        });
+        if opened.is_some() {
+            // Another campaign: a discarded details draft was the removed campaign's.
+            self.end_discard();
         }
-        self.save(data);
-        // The result of registering a removed campaign ends with it.
-        if !self.data.campaigns.iter().any(|c| c.id == id) {
-            self.campaign_copy = None;
-            self.results.owner_changed(&super::FormResult::Added);
+        let before = self
+            .store
+            .as_ref()
+            .and_then(|store| store.baseline())
+            .map(<[u8]>::to_vec);
+        match self.persist(data) {
+            Ok(()) => {
+                self.clear_form();
+                // The result of registering a removed campaign ends with it.
+                self.campaign_copy = None;
+                self.results.owner_changed(&super::FormResult::Added);
+                let written = self
+                    .store
+                    .as_ref()
+                    .and_then(|store| store.baseline())
+                    .map(<[u8]>::to_vec);
+                if let (Some(before), Some(written)) = (before, written) {
+                    self.results.record(FormKept::Removed(super::Removal {
+                        campaign,
+                        at,
+                        opened,
+                        before,
+                        written,
+                    }));
+                }
+            }
+            Err(error) => self.error = Some(error),
         }
     }
 
@@ -121,7 +152,8 @@ impl Campaigns {
             .map(FormReason::words)
     }
 
-    /// `Will create …/Salt Road`: the folder the add form makes, by its last name.
+    /// `Will create /home/…/Salt Road`: the folder the add form makes, whole, while it does not
+    /// exist yet.
     pub fn form_preview(&self) -> Option<String> {
         folder_preview(&self.path)
     }

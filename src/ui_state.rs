@@ -73,6 +73,25 @@ pub struct UiState {
     /// The DM screen's row height on this computer and the grid shown in each campaign.
     #[serde(default)]
     pub dm_screen: crate::screen::Kept,
+    /// Each window's size and place, by the window's name (`MAIN_WINDOW` for now). A file
+    /// without it opens the window at its default size, centred.
+    #[serde(default)]
+    pub windows: BTreeMap<String, WindowPlace>,
+}
+
+/// The name of the app's one window for now, in `UiState::windows`.
+pub const MAIN_WINDOW: &str = "main";
+
+/// Where a window was and how large, in the screen's logical pixels: its size when not
+/// maximized, and whether it was maximized.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 #[derive(Default)]
@@ -196,6 +215,20 @@ mod tests {
                 )]);
                 kept
             },
+            windows: BTreeMap::new(),
+        };
+        let state = UiState {
+            windows: BTreeMap::from([(
+                MAIN_WINDOW.to_owned(),
+                WindowPlace {
+                    x: 40.0,
+                    y: 30.0,
+                    width: 1400.0,
+                    height: 900.0,
+                    maximized: true,
+                },
+            )]),
+            ..state
         };
         store.save(&state);
         assert_eq!(Store::at(path.clone()).load(), state);
@@ -209,6 +242,7 @@ mod tests {
         fs::write(&path, r#"{"page":"Party","touchpad_speed":4}"#).unwrap();
         let read = Store::at(path.clone()).load();
         assert_eq!(read.page.as_deref(), Some("Party"));
+        assert!(read.windows.is_empty(), "no place kept: the default size");
         assert_eq!(read.touchpad_speed, crate::touchpad::TouchpadSpeed::Four);
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());

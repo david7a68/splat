@@ -23,6 +23,30 @@ pub struct Glance {
     pub spell_dc: Option<i64>,
     /// A run's entries while the member is in one, or the sheet's names as labels.
     pub conditions: Vec<Condition>,
+    /// Where this member's HP comes from: one member can be in the open fight and another not.
+    pub hp_from: HpFrom,
+}
+
+/// Where one member's HP comes from, strongest first (`Party::glances`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HpFrom {
+    /// The open fight's row.
+    Fight,
+    /// Tonight's fights (or the planned long rest).
+    Tonight,
+    /// The sheet as last fetched.
+    Sheet,
+}
+
+impl HpFrom {
+    /// The hover's words after the HP: `from the open fight`.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Fight => "from the open fight",
+            Self::Tonight => "from tonight’s fights",
+            Self::Sheet => "from the sheet",
+        }
+    }
 }
 
 /// Where the numbers come from, as a status: an icon, a word and a colour. `short` names the
@@ -72,6 +96,7 @@ impl Glance {
         if self.temp > 0 {
             hp.push_str(&format!(" · Temp HP {}", self.temp));
         }
+        hp.push_str(&format!(" · {}", self.hp_from.words()));
         let mut armor = format!("AC {}", known(self.ac));
         if let Some(dc) = self.spell_dc {
             armor.push_str(&format!(" · Spell save DC {dc}"));
