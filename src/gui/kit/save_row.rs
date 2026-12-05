@@ -30,7 +30,7 @@ pub const APPLIES_AT_ONCE: &str = "Applies at once.";
 /// A settings form's save row: its state and quiet `Discard` at the left, its Save at the right,
 /// and under it, while the form has changes, why Save waits.
 #[derive(IntoElement)]
-#[must_use = "put it under the form's fields"]
+#[must_use = "put it under the fields"]
 pub struct SaveRow {
     id: SharedString,
     label: SharedString,
