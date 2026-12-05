@@ -621,28 +621,23 @@ impl ByHand {
         let Some(draft) = &mut self.form else {
             return;
         };
-        let written = match &draft.of {
-            None => new_note(&draft.form).and_then(|(path, text)| {
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "a party member's note, not a world note"
-                )]
-                crate::library::write_note(&root, &path, None, &text).map(|entry| entry.id)
-            }),
-            Some((id, path, baseline)) => {
-                let id = *id;
-                edited_note(baseline, &draft.form).and_then(|text| {
-                    if text == *baseline {
-                        return Ok(id);
-                    }
-                    #[allow(
-                        clippy::disallowed_methods,
-                        reason = "a party member's note, not a world note"
-                    )]
-                    crate::library::write_note(&root, path, Some(baseline), &text).map(|_| id)
-                })
-            }
+        // The one write: a new note where none is, or a note that still holds `baseline`.
+        let planned = match &draft.of {
+            None => new_note(&draft.form).map(|(path, text)| (path, None, text)),
+            Some((_, path, baseline)) => edited_note(baseline, &draft.form)
+                .map(|text| (path.clone(), Some(baseline.clone()), text)),
         };
+        let written = planned.and_then(|(path, baseline, text)| {
+            if baseline.as_deref() == Some(text.as_str()) {
+                return Entry::parse(&path, &text).map(|entry| entry.id);
+            }
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "a party member’s note, not a world note"
+            )]
+            let wrote = crate::library::write_note(&root, &path, baseline.as_deref(), &text);
+            wrote.map(|entry| entry.id)
+        });
         match written {
             Ok(id) => {
                 self.reload();
@@ -684,7 +679,7 @@ mod tests {
         assert_eq!(path, "Characters/Mira Vey.md");
         assert!(
             text.contains("Splat data (edit in Splat)") && !text.contains("D&D Beyond"),
-            "{text}"
+            "a hand-made note is edited in Splat: {text}"
         );
         let entry = Entry::parse(&path, &text).unwrap();
         assert_eq!(
@@ -824,6 +819,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
         let draft = party.form.as_ref().unwrap();
         assert!(draft.error.is_some(), "the save says why");
-        assert_eq!(draft.form.level, "3", "the DM's value stays");
+        assert_eq!(draft.form.level, "3", "the DM’s value stays");
     }
 }

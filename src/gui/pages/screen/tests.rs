@@ -5547,7 +5547,7 @@ fn a_tile_kind_keeps_only_view_state() {
     const ALLOWED: &[&str] = &[
         // The party's inputs of its last projection, and the projection by their revisions.
         "Option<Revised<Inputs>>",
-        "Memo<(Revision, Revision, Revision), Arc<Projection>>",
+        "Memo<(Revision, Revision, Revision, Revision), Arc<Projection>>",
         // The quick actions and the Due list as they resolve, by revision.
         "Memo<(Revision, Revision), Arc<Chosen>>",
         "Memo<Revision, Arc<DueList>>",
