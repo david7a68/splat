@@ -278,7 +278,12 @@ impl Participant {
             }
         }
         // Free words from an encounter stay labels: nothing typed in prep starts to count.
-        let conditions: Vec<Condition> = conditions.into_iter().map(Condition::Label).collect();
+        let mut conditions: Vec<Condition> = conditions.into_iter().map(Condition::Label).collect();
+        // A creature's counters come from its stat block: legendary actions, recharges and
+        // uses a day (`effect::from_stat_block`).
+        if !party_member(&entry) {
+            conditions.extend(effect::from_stat_block(&entry.body));
+        }
         let counter = |name: &str| {
             initial
                 .get("death_saves")
@@ -613,13 +618,32 @@ impl<C> State<C> {
             return Err(NOBODY_PRESENT.into());
         }
         let ending = self.order[self.cursor];
+        let (from, round) = (self.participants[ending].initiative, self.round);
         Self::end_turn(self, roster_ties)?;
+        let starting = self.order[self.cursor];
+        // The turn's edges move the effects that follow them (`effect::turn`): the end of the
+        // turn that ends, then the start of the next. Its reminders at a count and its rolls
+        // are said with the turn, for the DM to see now.
+        let ended = effect::turn(self, effect::Edge::End, ending)?;
         self.log
-            .extend(effect::count_down(&mut self.participants[ending]));
-        Ok(format!(
+            .extend(ended.into_iter().map(|stepped| stepped.line));
+        let mut said = effect::passed(self, from, self.round != round, starting);
+        for stepped in effect::turn(self, effect::Edge::Start, starting)? {
+            if stepped.roll.is_some() {
+                said.push(stepped.line);
+            } else {
+                self.log.push(stepped.line);
+            }
+        }
+        let mut words = format!(
             "Round {}: {}{TURN}",
-            self.round, self.participants[self.order[self.cursor]].name
-        ))
+            self.round, self.participants[starting].name
+        );
+        for line in said {
+            words.push(' ');
+            words.push_str(&line);
+        }
+        Ok(words)
     }
 
     pub fn end(&mut self, outcome: String) -> Result<String, String> {

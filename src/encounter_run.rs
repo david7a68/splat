@@ -378,6 +378,10 @@ pub struct Run {
     /// `Loot copied.`: the copy action, at the `revision` it was made. Undo and any new step
     /// (a roll among them) end it. Never saved.
     pub loot_copied: Option<u64>,
+    /// `Log copied.`: the Log the copy held, by the `revision` and the Log's length when it
+    /// was made (`Run::copy_log`). Undo, any new step and any new line, such as a dock roll's,
+    /// end it. Never saved.
+    log_copied: Option<(u64, usize)>,
     /// What each group in Arrivals would make the fight, with the XP its members on the other
     /// side add, worked out for one `revision`, one read of the groups and one scale. Never saved.
     pub arrival_words: Option<(ArrivalKey, ArrivalWords)>,
@@ -763,10 +767,12 @@ pub enum Command {
     /// Words the DM typed for a condition or an effect, read with their time.
     Condition(usize, String),
     RemoveCondition(usize, usize),
-    /// Spend one use of the effect at this place, or give all back when none are left.
+    /// Spend one use of the effect at this place; with none left it is refused.
     Spend(usize, usize),
     /// Mark the recharge effect at this place spent, or roll to make it ready again.
     Recharge(usize, usize),
+    /// Give every use of the effect at this place back, or make its recharge ready.
+    Refill(usize, usize),
     Concentration(usize, bool),
     DeathSaves(usize, u8, u8),
     Note(usize, String),
@@ -943,6 +949,7 @@ impl Run {
             dm_steps: 0,
             revision: crate::design::memo::Revised::new(0),
             loot_copied: None,
+            log_copied: None,
             arrival_words: None,
             arrival_lines: crate::difficulty::Kept::default(),
             arrival_lines_seen: None,
@@ -1898,6 +1905,25 @@ impl Run {
             _ => None,
         }
     }
+    /// The Log as plain text in story order, oldest first, under the fight's name: what
+    /// `Copy log` puts on the clipboard. The Log panel shows the newest first.
+    pub fn log_text(&self) -> String {
+        let mut text = format!("{}\n", self.name);
+        for line in &self.state.log {
+            text.push('\n');
+            text.push_str(line);
+        }
+        text
+    }
+    /// `Copy log`: the Log's text, and the Log it holds kept for `log_is_copied`.
+    pub fn copy_log(&mut self) -> String {
+        self.log_copied = Some((*self.revision, self.state.log.len()));
+        self.log_text()
+    }
+    /// Whether the clipboard still holds this Log: no step, Undo or new line since the copy.
+    pub fn log_is_copied(&self) -> bool {
+        self.log_copied == Some((*self.revision, self.state.log.len()))
+    }
     /// This run's own id, the same in every frame and every save.
     pub fn id(&self) -> Uuid {
         self.id
@@ -2228,9 +2254,12 @@ impl Run {
             Command::TableRoll(roll) => roll.resolve(&mut next.random)?,
             Command::ConcSave(row, made) => next.record_conc_save(row, made)?,
             Command::Recharge(index, at) => {
-                let done = effect::recharge(&mut next, index, at)?;
+                let done = effect::press(&mut next, index, at, effect::Move::Recharge)?;
                 recharged = done.roll;
                 done.line
+            }
+            Command::Refill(index, at) => {
+                effect::press(&mut next, index, at, effect::Move::Refill)?.line
             }
             Command::Loot(rolls) => {
                 let mut lines = loot::roll(&mut next, rolls)?;
@@ -2372,6 +2401,22 @@ impl Run {
             | Command::Tag(i, ..) => *i,
             _ => return Err("Invalid participant command.".into()),
         };
+        // A use spent, through the effect's one move function (`effect::Move::Spend`).
+        if let Command::Spend(_, at) = command {
+            let line = effect::press(state, index, at, effect::Move::Spend)?.line;
+            return Ok(format!("{}: {line}", state.participants[index].name));
+        }
+        // Typed words name a participant by name; the effect keeps that participant's key.
+        let typed = match &command {
+            Command::Condition(_, typed) => Some(Condition::read_for(typed, |name| {
+                state
+                    .participants
+                    .iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(name))
+                    .map(|p| p.key.clone())
+            })?),
+            _ => None,
+        };
         let p = state
             .participants
             .get_mut(index)
@@ -2478,8 +2523,8 @@ impl Run {
                     "Marked absent; retains initiative and state.".into()
                 }
             }
-            Command::Condition(_, typed) => {
-                let condition = Condition::read(&typed);
+            Command::Condition(..) => {
+                let condition = typed.ok_or("Enter a condition name.")?;
                 if condition.name().is_empty() {
                     return Err("Enter a condition name.".into());
                 }
@@ -2521,18 +2566,6 @@ impl Run {
                 }
                 let removed = p.conditions.remove(i);
                 format!("{} removed: {}.", kind(&removed), removed.words())
-            }
-            Command::Spend(_, at) => {
-                let Some(Condition::Effect(effect::Effect {
-                    name,
-                    time: effect::Time::Uses { uses, left },
-                })) = p.conditions.get_mut(at)
-                else {
-                    return Err("That effect has no uses.".into());
-                };
-                // At none left, the same target gives them all back.
-                *left = if *left == 0 { *uses } else { *left - 1 };
-                format!("{name}: {left} of {uses} left.")
             }
             Command::Concentration(_, value) => {
                 p.concentration = value;
@@ -2941,18 +2974,16 @@ impl Run {
                     name(i)
                 ),
             },
-            Command::Spend(i, at) => match condition(i, at).and_then(Condition::time) {
-                Some(effect::Time::Uses { left: 0, .. }) => format!(
-                    "{} back on {}",
-                    condition(i, at).map_or("uses", Condition::name),
-                    name(i)
-                ),
-                _ => format!(
-                    "spend {} on {}",
-                    condition(i, at).map_or("a use", Condition::name),
-                    name(i)
-                ),
-            },
+            Command::Spend(i, at) => format!(
+                "spend {} on {}",
+                condition(i, at).map_or("a use", Condition::name),
+                name(i)
+            ),
+            Command::Refill(i, at) => format!(
+                "refill {} on {}",
+                condition(i, at).map_or("an effect", Condition::name),
+                name(i)
+            ),
             Command::Recharge(i, at) => match condition(i, at).and_then(Condition::time) {
                 Some(effect::Time::Recharge { spent: false, .. }) => format!(
                     "{} spent",
@@ -4741,6 +4772,7 @@ impl Run {
             dm_steps: 0,
             revision: crate::design::memo::Revised::new(0),
             loot_copied: None,
+            log_copied: None,
             arrival_words: None,
             arrival_lines: crate::difficulty::Kept::default(),
             arrival_lines_seen: None,
@@ -5588,6 +5620,28 @@ mod tests {
         );
     }
 
+    /// Give row `row` a field of its stat block in every state of the run, its Undo steps too,
+    /// such as `splat_stats` `save_constitution` or `splat_creature` `resistances_text`.
+    pub(super) fn with_field(run: &mut Run, row: usize, group: &str, key: &str, value: Value) {
+        for state in run.history.iter_mut().chain([&mut run.state]) {
+            let Some(p) = state.participants.get_mut(row) else {
+                continue;
+            };
+            let mut entry = (*p.definition).clone();
+            if !entry.fields.contains_key(group) {
+                entry
+                    .fields
+                    .insert(group.into(), Value::Mapping(Mapping::new()));
+            }
+            entry
+                .fields
+                .get_mut(group)
+                .and_then(Value::as_mapping_mut)
+                .expect("a group of fields")
+                .insert(key.into(), value.clone());
+            p.definition = Arc::new(entry);
+        }
+    }
     pub(super) fn run() -> Run {
         let entry = creature();
         Run::new(
@@ -6082,19 +6136,32 @@ mod tests {
         );
         let up = format!("{}: Poisoned · time is up.", names[0]);
         assert_eq!(run.state.log.iter().filter(|line| **line == up).count(), 1);
-        // A use is spent in one step; at none left the same act gives all back.
-        for (left, label) in [
-            ("2 of 3", "spend Legendary actions on"),
-            ("1 of 3", "spend Legendary actions on"),
-            ("0 of 3", "spend Legendary actions on"),
-            ("3 of 3", "Legendary actions back on"),
+        // A use is spent in one step; at none left a spend is refused, and a refill gives
+        // every use back.
+        for (command, left, label) in [
+            (Command::Spend(2, 1), "2 of 3", "spend"),
+            (Command::Spend(2, 1), "1 of 3", "spend"),
+            (Command::Spend(2, 1), "0 of 3", "spend"),
+            (Command::Refill(2, 1), "3 of 3", "refill"),
         ] {
-            run.apply(Command::Spend(2, 1)).unwrap();
+            if label == "refill" {
+                assert_eq!(
+                    run.apply(Command::Spend(2, 1)),
+                    Err(
+                        "No use of Legendary actions is left. Refill it to give the uses back."
+                            .into()
+                    )
+                );
+            }
+            run.apply(command).unwrap();
             assert_eq!(
                 run.state.participants[2].conditions,
                 vec!["Poisoned".to_owned(), format!("Legendary actions {left}")]
             );
-            assert_eq!(run.undo_label(), format!("Undo: {label} {}", names[2]));
+            assert_eq!(
+                run.undo_label(),
+                format!("Undo: {label} Legendary actions on {}", names[2])
+            );
         }
         // A ready recharge is marked spent; a spent one rolls on the run's dice.
         run.apply(Command::Recharge(1, 2)).unwrap();
@@ -6188,6 +6255,63 @@ mod tests {
             (run.conc_save_dc(1), run.conc_save_dc(2)),
             (Some(20), Some(30))
         );
+        // The DC rolls the save with the creature's Constitution save bonus, from the row menu
+        // or the mark, and records it by the DC through the same step, with Undo. A row whose
+        // stat block gives no bonus offers only the record.
+        let menu = |run: &Run, row| -> Vec<String> {
+            run.row_menu_sections(row)
+                .into_iter()
+                .filter(|(heading, _)| heading.starts_with("Concentration save"))
+                .flat_map(|(_, items)| items.into_iter().map(|(words, _)| words))
+                .collect()
+        };
+        assert_eq!(
+            menu(&run, 1),
+            ["Save made", "Save failed: concentration ends"]
+        );
+        let mut stat = Mapping::new();
+        stat.insert("value".into(), 3.into());
+        with_field(
+            &mut run,
+            1,
+            "splat_stats",
+            "save_constitution",
+            Value::Mapping(stat),
+        );
+        assert_eq!(menu(&run, 1)[0], "Roll the save (+3)");
+        let log = run.state.log.len();
+        run.state.random = Random::controlled([16]);
+        run.row_choice(1, rolling::RowChoice::ConcRoll);
+        assert!(
+            !run.state.participants[1].concentration,
+            "19 is short of DC 20, so concentration ends: {:?}",
+            &run.state.log[log..]
+        );
+        assert_eq!(
+            run.undo_label(),
+            format!("Undo: concentration save failed for {}", names[1])
+        );
+        run.undo();
+        let log = run.state.log.len();
+        run.state.random = Random::controlled([17]);
+        run.row_choice(1, rolling::RowChoice::ConcRoll);
+        assert_eq!(
+            run.undo_label(),
+            format!("Undo: concentration save made for {}", names[1])
+        );
+        assert!(
+            run.state.log[log..]
+                .iter()
+                .any(|line| line.contains("Constitution save")),
+            "the second roll is in the Log: {:?}",
+            &run.state.log[log..]
+        );
+        assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (None, Some(30)));
+        run.undo();
+        assert_eq!(
+            (run.conc_save_dc(1), run.conc_save_dc(2)),
+            (Some(20), Some(30))
+        );
         run.apply(Command::Damage(2, 24)).unwrap();
         assert_eq!(run.conc_save_dc(2), Some(12), "new damage, new DC");
         run.apply(Command::ConcSave(2, false)).unwrap();
@@ -6200,6 +6324,149 @@ mod tests {
         let max = run.state.participants[0].max_hp;
         run.apply(Command::Health(0, Some(5), max)).unwrap();
         assert_eq!(run.conc_save_dc(0), None);
+    }
+
+    /// An effect's clock says whose turn moves it; a count at an initiative reminds when the
+    /// turn passes it; a creature's stat block gives its counters, which come back and roll at
+    /// the start of its turn. Undo of the turn takes all of it back.
+    #[test]
+    fn a_turn_moves_each_effect_by_its_clock() {
+        let mut drake = creature();
+        drake.body = "## Actions\n\n**Fire Breath (Recharge 6).** Dexterity Saving Throw: DC 13.\n\n## Legendary Actions\n\nLegendary Action Uses: 2. After another creature’s turn, the drake can expend a use.\n".into();
+        let participants = [drake, creature(), creature()]
+            .into_iter()
+            .enumerate()
+            .map(|(i, entry)| {
+                Participant::new(
+                    format!("slot{i}"),
+                    "enemies".into(),
+                    entry,
+                    &Mapping::new(),
+                    true,
+                )
+                .unwrap()
+            })
+            .collect();
+        let mut run = Run::new("Ambush".into(), participants, String::new()).unwrap();
+        assert_eq!(
+            run.state.participants[0].conditions,
+            vec!["Poisoned", "Legendary actions 2 of 2", "Fire Breath ready"],
+            "the stat block's counters"
+        );
+        begin(&mut run);
+        // Row 2 joined late and has no initiative yet: it acts last.
+        run.state.participants[2].initiative = None;
+        let names: Vec<String> = run
+            .state
+            .participants
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        // Row 2 is held by row 1's spell (15): it goes down at the start of row 1's turn.
+        run.apply(Command::Condition(
+            2,
+            format!("Hold Person 2 rounds, start of {}’s turn", names[1]),
+        ))
+        .unwrap();
+        assert_eq!(
+            run.apply(Command::Condition(
+                2,
+                "Bless 2 rounds, end of Nobody’s turn".into()
+            )),
+            Err("No one in this fight is named Nobody.".into())
+        );
+        run.apply(Command::Condition(0, "Lair action at 12".into()))
+            .unwrap();
+        run.apply(Command::Condition(0, "Rally at 25".into()))
+            .unwrap();
+        run.apply(Command::Spend(0, 1)).unwrap();
+        run.apply(Command::Recharge(0, 2)).unwrap();
+        let counters = |run: &Run| run.state.participants[0].conditions[1..3].to_vec();
+        assert_eq!(
+            counters(&run),
+            vec!["Legendary actions 1 of 2", "Fire Breath spent"]
+        );
+        run.apply(Command::Next).unwrap();
+        let last = |run: &Run| run.state.log.last().cloned().unwrap_or_default();
+        assert!(
+            last(&run).ends_with("’s turn."),
+            "from 20 to 15 passes no count: {}",
+            last(&run)
+        );
+        assert_eq!(
+            run.state.participants[2].conditions[1],
+            "Hold Person · last round"
+        );
+        assert_eq!(
+            run.turn_reminders().map(|(whole, ..)| whole).as_deref(),
+            Some(format!("{}: Hold Person · last round", names[2]).as_str()),
+            "the caster's turn reminds of the count it moves"
+        );
+        // From 15 to the row with no initiative, at the end of the order, the turn passes 12.
+        run.apply(Command::Next).unwrap();
+        assert!(
+            last(&run).ends_with("’s turn. Lair action at 12."),
+            "the last row, with no initiative, passes 12: {}",
+            last(&run)
+        );
+        // The start of the drake's turn: every use back, and the spent breath rolls.
+        run.state.random = Random::controlled([6]);
+        run.apply(Command::Next).unwrap();
+        assert!(
+            last(&run).ends_with(&format!(
+                "{}: Fire Breath: Rolled 6 · ready again.",
+                names[0]
+            )),
+            "{}",
+            last(&run)
+        );
+        assert!(!last(&run).contains("Lair action"), "20 does not pass 12");
+        assert!(
+            last(&run).contains("’s turn. Rally at 25."),
+            "a new round passes 25: {}",
+            last(&run)
+        );
+        assert_eq!(
+            counters(&run),
+            vec!["Legendary actions 2 of 2", "Fire Breath ready"]
+        );
+        run.undo();
+        assert_eq!(
+            counters(&run),
+            vec!["Legendary actions 1 of 2", "Fire Breath spent"]
+        );
+        // Undo puts back the dice with the state: the same turn again rolls the same number.
+        run.apply(Command::Next).unwrap();
+        assert!(
+            last(&run).ends_with(&format!(
+                "{}: Fire Breath: Rolled 6 · ready again.",
+                names[0]
+            )),
+            "{}",
+            last(&run)
+        );
+        // The next start of row 1's turn ends the hold's time; the drake's end does not move it.
+        assert_eq!(
+            run.state.participants[2].conditions[1],
+            "Hold Person · last round"
+        );
+        run.apply(Command::Next).unwrap();
+        assert_eq!(
+            run.state.participants[2].conditions[1],
+            "Hold Person · time is up"
+        );
+        run.apply(Command::Recharge(0, 2)).unwrap();
+        run.state.random = Random::controlled([1]);
+        run.apply(Command::Next).unwrap();
+        run.apply(Command::Next).unwrap();
+        assert!(
+            last(&run).ends_with(&format!(
+                "{}: Fire Breath: Rolled 1 · still spent.",
+                names[0]
+            )),
+            "a roll of 1 keeps it spent: {}",
+            last(&run)
+        );
     }
 
     #[test]
