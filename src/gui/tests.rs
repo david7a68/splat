@@ -339,8 +339,12 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
         "Escape closed Lookup"
     );
     assert!(form_open(&mut shell), "and not the form");
-    // Ctrl+Q from the title field asks first: the typed title is work a close would lose. Escape
-    // (Keep editing) keeps it.
+    // The typed title is work a close would lose: the close button asks first, and so does
+    // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
+    let close = |shell: &mut Shell| shell.update(|root, window, cx| root.should_close(window, cx));
+    assert!(!close(&mut shell), "the typed title keeps the window open");
+    shell.press("escape");
+    assert!(form_open(&mut shell), "Keep editing keeps the form");
     shell.click("Session title");
     shell.press("ctrl-q");
     assert!(
