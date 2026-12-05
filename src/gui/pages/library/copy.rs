@@ -110,8 +110,19 @@ pub(super) fn render(
     frame = frame.child(kit::text(
         Type::Body,
         c.text,
-        "This makes a separate copy you can change. Links to the original stay as they are.",
+        "This makes a separate copy you can change.",
     ));
+    // What the copy does to links, before the DM saves: one that keeps the name makes a link by
+    // that name ask which entry it means.
+    frame = frame.child(match crate::copy_dialog::same_name_warning(dialog) {
+        Some(words) => kit::Message::new(kit::Tone::Warning, words).into_any_element(),
+        None => kit::text(
+            Type::Body,
+            c.text,
+            "Links to the original stay as they are.",
+        )
+        .into_any_element(),
+    });
     if dialog.loading() {
         frame = frame.child(kit::text(
             Type::Body,
@@ -137,10 +148,12 @@ pub(super) fn render(
         "Destination",
         None,
         None,
-        kit::Dropdown::new(
+        kit::Dropdown::keyed(
             "copy-destination",
             "Destination",
-            destinations.iter().map(|d| d.2.clone()),
+            destinations
+                .iter()
+                .map(|d| (format!("{:?}/{:?}", d.0, d.1), d.2.clone())),
             chosen,
         )
         .on_select(cx.listener(move |root, at: &usize, _, cx| {

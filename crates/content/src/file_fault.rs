@@ -40,16 +40,20 @@ pub enum Act {
     Read,
     Save,
     Delete,
+    /// Move the file to the system Trash.
+    Trash,
     MakeFolder,
 }
 
 impl Act {
-    fn verb(self) -> &'static str {
+    /// The act done to `object`: `delete Notes.md`, `move it to the Trash`.
+    fn on(self, object: &str) -> String {
         match self {
-            Self::Read => "read",
-            Self::Save => "save",
-            Self::Delete => "delete",
-            Self::MakeFolder => "make the folder",
+            Self::Read => format!("read {object}"),
+            Self::Save => format!("save {object}"),
+            Self::Delete => format!("delete {object}"),
+            Self::Trash => format!("move {object} to the Trash"),
+            Self::MakeFolder => format!("make the folder {object}"),
         }
     }
 }
@@ -162,22 +166,28 @@ impl FileFault {
     }
 
     fn headline_for(&self, path: &str) -> String {
-        let verb = self.act.verb();
+        let act = |object: &str| self.act.on(object);
         match self.kind {
             Kind::NotText => format!("Splat cannot read {path} as text."),
             Kind::ReadDenied => format!("Splat has no permission to read {path}."),
-            Kind::WriteDenied => format!("Splat has no permission to {verb} {path}."),
-            Kind::ReadOnly => format!("The disk is read-only, so Splat cannot {verb} {path}."),
+            Kind::WriteDenied => format!("Splat has no permission to {}.", act(path)),
+            Kind::ReadOnly => format!("The disk is read-only, so Splat cannot {}.", act(path)),
             Kind::Gone => format!("Splat cannot find {path}."),
             Kind::FolderIsFile => {
-                format!("A folder in the path of {path} is a file, so Splat cannot {verb} it.")
+                format!(
+                    "A folder in the path of {path} is a file, so Splat cannot {}.",
+                    act("it")
+                )
             }
             Kind::Exists => format!("{path} already exists."),
-            Kind::DiskFull => format!("The disk is full, so Splat cannot {verb} {path}."),
-            Kind::Busy => format!("Another program is using {path}, so Splat cannot {verb} it."),
-            Kind::EndsEarly => format!("{path} ends early, so Splat cannot {verb} it."),
+            Kind::DiskFull => format!("The disk is full, so Splat cannot {}.", act(path)),
+            Kind::Busy => format!(
+                "Another program is using {path}, so Splat cannot {}.",
+                act("it")
+            ),
+            Kind::EndsEarly => format!("{path} ends early, so Splat cannot {}.", act("it")),
             Kind::CannotRead => format!("Splat cannot open {path}."),
-            Kind::CannotWrite => format!("Splat cannot {verb} {path}."),
+            Kind::CannotWrite => format!("Splat cannot {}.", act(path)),
         }
     }
 
@@ -257,6 +267,7 @@ impl FileFault {
             Kind::WriteDenied => match self.act {
                 Act::Read | Act::Save => "No permission to save",
                 Act::Delete => "No permission to delete",
+                Act::Trash => "No permission to move to the Trash",
                 Act::MakeFolder => "No permission to make the folder",
             },
             Kind::ReadOnly => "Disk is read-only",
@@ -270,6 +281,7 @@ impl FileFault {
             Kind::CannotWrite => match self.act {
                 Act::Read | Act::Save => "File cannot be saved",
                 Act::Delete => "File cannot be deleted",
+                Act::Trash => "File cannot be moved to the Trash",
                 Act::MakeFolder => "Folder cannot be made",
             },
         }
@@ -530,6 +542,18 @@ mod tests {
             ),
             (
                 io::ErrorKind::PermissionDenied,
+                Act::Trash,
+                Kind::WriteDenied,
+                "no permission to move NPCs/Rook.md to the Trash.",
+            ),
+            (
+                io::ErrorKind::ResourceBusy,
+                Act::Trash,
+                Kind::Busy,
+                "so Splat cannot move it to the Trash.",
+            ),
+            (
+                io::ErrorKind::PermissionDenied,
                 Act::MakeFolder,
                 Kind::WriteDenied,
                 "no permission to make the folder",
@@ -548,6 +572,7 @@ mod tests {
                 Act::Save => FileFault::write("NPCs/Rook.md", &error),
                 Act::Delete => FileFault::delete("NPCs/Rook.md", &error),
                 Act::MakeFolder => FileFault::make_folder("NPCs/Rook.md", &error),
+                Act::Trash => FileFault::of(Act::Trash, "NPCs/Rook.md", &error),
             };
             assert_eq!(fault.kind, expected, "{kind:?} {act:?}");
             let message = fault.message();
