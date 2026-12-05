@@ -844,13 +844,15 @@ impl Clone for Template {
 
 /// The headings whose lines Carry over takes to the next session as its open threads, in the
 /// order it looks for them. Each built-in template holds one of them, so what the DM writes there
-/// carries (a test checks every template).
+/// carries (a test checks every template). `Secrets and clues` is not one: Carry over puts what
+/// it carries under the next note's threads heading, where the players' open threads are, and
+/// the DM chooses again in each prep which secrets stay.
 pub const THREAD_HEADINGS: [&str; 2] = ["Open threads", "Next time"];
 
 pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     (
         "Standard session",
-        "# Session {{number}}: {{title}}\n\n{{date}}, {{campaign}}\n\n## Recap of last time\n\n## Plan for tonight\n\n## What happened\n\n## People and places\n\n## Loot and rewards\n\n## Open threads\n\n",
+        "# Session {{number}}: {{title}}\n\n{{date}}, {{campaign}}\n\n## Recap of last time\n\n## Plan for tonight\n\n## Secrets and clues\n\n## What happened\n\n## People and places\n\n## Loot and rewards\n\n## Open threads\n\n",
     ),
     (
         "Short notes",
@@ -921,6 +923,22 @@ pub fn restore_template(path: &Path, name: &str, body: &str) -> Result<(), Strin
         }
         Err(error) => Err(not_created(&error)),
     }
+}
+
+/// Puts a deleted session's files back, each at its own path with the exact words it had (an
+/// Undo). It never replaces a file: when a file stands at one of the paths now, it writes none
+/// and says which.
+pub fn restore_session(files: &[(PathBuf, String)]) -> Result<(), String> {
+    if let Some((path, _)) = files.iter().find(|(path, _)| path.exists()) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!(
+            "Not put back. A file named “{name}” is in its place now. Look at it first."
+        ));
+    }
+    for (path, text) in files {
+        write_new_io(path, text).map_err(|error| not_created(&error))?;
+    }
+    Ok(())
 }
 
 /// A recording's file name as the DM reads it, with the time written as a time.
@@ -3930,7 +3948,14 @@ mod tests {
                 reads.push(folder_read::file_reads() - before);
             };
             let mut scan = |folder: &mut folder_read::SessionFolder| scan_at(folder, later());
+            let work = folder_read::index_work();
             scan(&mut folder);
+            let after = folder_read::index_work();
+            assert_eq!(
+                (after.0 - work.0, after.1 - work.1),
+                if size > 64 { (1, 0) } else { (0, size) },
+                "the first scan makes the search index once, or follows a few notes"
+            );
             assert_eq!(
                 folder.notes().len(),
                 size,
@@ -3951,6 +3976,33 @@ mod tests {
                     .clone()
             };
             assert_eq!(title(&folder, ids[7]), "Ford at night", "the changed note");
+            // The list's search follows the read: by a note's words, name and date.
+            let found = |folder: &folder_read::SessionFolder, words: &str| {
+                let mut found: Vec<Uuid> = folder
+                    .search(words)
+                    .expect("words to look for")
+                    .into_iter()
+                    .collect();
+                found.sort();
+                found
+            };
+            assert_eq!(found(&folder, "night"), [ids[7]], "the changed name");
+            assert_eq!(
+                folder_read::index_work().1 - after.1,
+                1,
+                "the index followed only the changed note"
+            );
+            assert_eq!(
+                found(&folder, "what happened").len(),
+                size,
+                "every note's words"
+            );
+            assert_eq!(found(&folder, "2026-11").len(), size, "every date");
+            assert_eq!(
+                folder.search("  -- "),
+                None,
+                "no letters or digits: no search"
+            );
             fs::write(
                 dir.path().join("Session new.md"),
                 note_text(Uuid::new_v4(), size, "Ford"),
@@ -3961,6 +4013,10 @@ mod tests {
             fs::remove_file(dir.path().join("Session 3.md")).unwrap();
             scan(&mut folder);
             assert_eq!(folder.notes().len(), size, "the removed note left");
+            assert!(
+                !folder.search("ford").expect("words").contains(&ids[3]),
+                "the removed note's words left the search"
+            );
             let saved = folder
                 .notes()
                 .iter()

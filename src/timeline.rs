@@ -367,6 +367,13 @@ impl EventDisplay for Event {
     }
 }
 
+/// A plan row's facts of the event itself, before its state: its kind when it has a title of its
+/// own, its length, its place, and a length the clock cannot count (`warning`). The plan puts
+/// the day before them and the state after them, the same places on every kind's row.
+pub fn plan_facts(event: &Event, warning: bool) -> String {
+    event_parts(event, None, "", warning)
+}
+
 fn event_parts(event: &Event, session: Option<&str>, result: &str, warning: bool) -> String {
     let mut parts = Vec::new();
     // An untitled event already shows its kind as its name.

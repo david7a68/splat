@@ -3,9 +3,9 @@
 //! A scan lists the folder and takes each file's stamp (its length and times). It reads only a
 //! new file, a file whose stamp changed, a file read within a tick of its last change, and a
 //! file it could not open; it drops a file that left. A quiet scan of 1,500 notes reads no
-//! file. The Sessions page takes its list, the names of the notes it cannot read and each
-//! note's links on disk from here only. An owner is of one folder: its first scan of a folder
-//! always says the list changed.
+//! file. The Sessions page takes its list, the names of the notes it cannot read, each note's
+//! links on disk and the list's search (`search`) from here only. An owner is of one folder: its
+//! first scan of a folder always says the list changed.
 
 use splat_campaign::file_batch::owned::Owned;
 use splat_content_ui::session_notes::{
@@ -28,6 +28,19 @@ const TICK: Duration = Duration::from_secs(2);
 thread_local! {
     /// The files `SessionFolder` read on this thread: notes and the note paths file.
     static FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The search index's work on this thread: how often it was made whole, and how many files
+    /// it followed one by one.
+    static INDEX_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The search index's work on this thread so far: (made whole, files followed one by one).
+#[cfg(any(test, feature = "test-support"))]
+pub fn index_work() -> (usize, usize) {
+    INDEX_WORK.with(std::cell::Cell::get)
 }
 
 /// The files `SessionFolder` read on this thread so far.
@@ -139,6 +152,125 @@ pub struct SessionFolder {
     unreadable: Vec<String>,
     /// The list changed since `remember` last kept its paths.
     remember_due: bool,
+    /// Each file's searched words, in an index that follows each read (`Words`).
+    words: Words,
+}
+
+/// The words of each file of the folder as last read, for the list's search: a session's label,
+/// date and the words of its note, in lower case, in a word index (`WordIndex`). A read of one
+/// file changes only that file's words (`WordIndex::apply`), and a file that leaves gives its
+/// place to the next new one, so the index follows a change in O(changed files) and a search
+/// reads the index, never a note.
+#[derive(Default)]
+struct Words {
+    /// Each file's place in the index.
+    places: HashMap<PathBuf, usize>,
+    /// Each place's file (`None`: free).
+    paths: Vec<Option<PathBuf>>,
+    /// The places of files that left, for the next new file.
+    free: Vec<usize>,
+    /// Each place's words as the index holds them: its different words, sorted, one space
+    /// between (what `apply` takes out when the file changes).
+    held: Vec<Box<str>>,
+    index: splat_content::matching::WordIndex,
+    /// The places whose words changed since the index last followed them, with the words the
+    /// index holds for each (`settle`).
+    pending: HashMap<usize, Box<str>>,
+    /// Changes with each change of the words: the list's search is kept until it does.
+    revision: u64,
+}
+
+/// The most files a scan changes one by one in the index; past it the index is made again at
+/// once (a first scan, a folder brought in by a sync), so a scan costs O(words), never a move
+/// of the sorted words for each new word.
+const CHANGED_MOST: usize = 64;
+
+impl Words {
+    /// The file at `path` now has `text` (a label, a date and words; any case).
+    fn set(&mut self, path: &Path, text: &str) {
+        let lower = text.to_lowercase();
+        let mut words: Vec<&str> = splat_content::matching::words(&lower).collect();
+        words.sort_unstable();
+        words.dedup();
+        let held: Box<str> = words.join(" ").into();
+        let place = match self.places.get(path) {
+            Some(&place) => place,
+            None => {
+                let place = self.free.pop().unwrap_or(self.held.len());
+                if place == self.held.len() {
+                    self.held.push(Box::default());
+                    self.paths.push(None);
+                }
+                self.places.insert(path.to_owned(), place);
+                self.paths[place] = Some(path.to_owned());
+                place
+            }
+        };
+        if self.held[place] == held {
+            return;
+        }
+        let old = std::mem::replace(&mut self.held[place], held);
+        self.pending.entry(place).or_insert(old);
+        self.revision += 1;
+    }
+
+    /// The file at `path` left: its words leave the index and its place is free.
+    fn remove(&mut self, path: &Path) {
+        let Some(place) = self.places.remove(path) else {
+            return;
+        };
+        let old = std::mem::take(&mut self.held[place]);
+        self.pending.entry(place).or_insert(old);
+        self.paths[place] = None;
+        self.free.push(place);
+        self.revision += 1;
+    }
+
+    /// The index follows the changed places: one by one for a few, else made again at once.
+    fn settle(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        INDEX_WORK.with(|work| {
+            let (made, followed) = work.get();
+            work.set(if self.pending.len() > CHANGED_MOST {
+                (made + 1, followed)
+            } else {
+                (made, followed + self.pending.len())
+            });
+        });
+        if self.pending.len() > CHANGED_MOST {
+            let held = &self.held;
+            self.index =
+                splat_content::matching::WordIndex::new(held.len(), |at, add| add(&held[at]));
+            self.pending.clear();
+            return;
+        }
+        for (place, old) in self.pending.drain() {
+            let new = &self.held[place];
+            self.index.apply(place, |add| add(&old), |add| add(new));
+        }
+    }
+
+    /// The places whose words hold every run of letters and digits of `search` (each run inside
+    /// one word), sorted. `None` when `search` has no letters or digits: it holds nothing to look
+    /// for.
+    fn holding(&self, search: &str) -> Option<Vec<usize>> {
+        let lower = search.to_lowercase();
+        let mut found: Option<Vec<usize>> = None;
+        for run in splat_content::matching::words(&lower) {
+            let places = self.index.holding_phrase(run);
+            found = Some(match found {
+                None => places,
+                Some(before) => before
+                    .into_iter()
+                    .filter(|place| places.binary_search(place).is_ok())
+                    .collect(),
+            });
+        }
+        found
+    }
 }
 
 impl SessionFolder {
@@ -175,10 +307,18 @@ impl SessionFolder {
         }
         // A file left only when fewer were listed than are kept.
         if listed != self.files.len() {
-            self.files.retain(|_, kept| kept.seen == scan);
+            let words = &mut self.words;
+            self.files.retain(|path, kept| {
+                let stays = kept.seen == scan;
+                if !stays {
+                    words.remove(path);
+                }
+                stays
+            });
             changed = true;
         }
         changed |= self.follow_known(folder, now);
+        self.words.settle();
         if changed {
             self.list(folder);
         }
@@ -201,7 +341,24 @@ impl SessionFolder {
             Some(Found::Unread { last, .. } | Found::Unopened { last }) => last.clone(),
             _ => None,
         };
-        let found = found_in(&path, last);
+        let (found, text) = found_in(&path, last);
+        match (&found, text) {
+            (Found::Note { note, .. }, Some(body)) => {
+                self.words
+                    .set(&path, &format!("{}\n{}\n{body}", note.label(), note.date));
+            }
+            (
+                Found::Note { note, .. }
+                | Found::Unread {
+                    last: Some(note), ..
+                }
+                | Found::Unopened { last: Some(note) },
+                _,
+            ) => self
+                .words
+                .set(&path, &format!("{}\n{}", note.label(), note.date)),
+            _ => self.words.remove(&path),
+        }
         let changed = before.as_ref() != Some(&found);
         // A file that did not open is tried again at every scan.
         let settled = stamp.settled(now) && !matches!(found, Found::Unopened { .. });
@@ -235,6 +392,7 @@ impl SessionFolder {
             return false;
         }
         let changed = self.take(path.to_owned(), stamp, now);
+        self.words.settle();
         if changed {
             self.list(&folder);
         }
@@ -303,6 +461,34 @@ impl SessionFolder {
         &self.notes
     }
 
+    /// The listed sessions whose label, date or note words hold every run of letters and digits
+    /// of `search` (each inside one word), as a set of ids; any file of a session counts. `None`
+    /// when `search` has no letters or digits. It reads the index, not the notes: its cost
+    /// follows the matches, not the folder.
+    pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
+        let places = self.words.holding(search)?;
+        Some(
+            places
+                .into_iter()
+                .filter_map(|place| self.words.paths.get(place)?.as_ref())
+                .filter_map(|path| match &self.files.get(path)?.found {
+                    Found::Note { note, .. }
+                    | Found::Unread {
+                        last: Some(note), ..
+                    }
+                    | Found::Unopened { last: Some(note) } => Some(note.id),
+                    _ => None,
+                })
+                .filter(|id| self.rows.contains_key(id))
+                .collect(),
+        )
+    }
+
+    /// Changes with each change of the searched words.
+    pub fn words_revision(&self) -> u64 {
+        self.words.revision
+    }
+
     /// The folder's own files that claim a session whose properties cannot be read, by name.
     pub fn unreadable(&self) -> &[String] {
         &self.unreadable
@@ -367,29 +553,33 @@ impl SessionFolder {
     }
 }
 
-/// What the file at `path` holds now. A file that cannot be read now keeps `last`, the note it
-/// was the row of. Links are found only in a session's words.
-fn found_in(path: &Path, last: Option<Note>) -> Found {
+/// What the file at `path` holds now, and a session note's words (its body). A file that cannot
+/// be read now keeps `last`, the note it was the row of. Links are found only in a session's
+/// words.
+fn found_in(path: &Path, last: Option<Note>) -> (Found, Option<String>) {
     let Ok(bytes) = read(path) else {
-        return Found::Unopened { last };
+        return (Found::Unopened { last }, None);
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return Found::Unread {
+        let found = Found::Unread {
             named: false,
             mentions: None,
             last,
         };
+        return (found, None);
     };
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
-        return Found::Note { note, mentions };
+        let body = super::body_of(&text).to_owned();
+        return (Found::Note { note, mentions }, Some(body));
     }
     if unreadable_note(path, &text) {
-        return Found::Unread {
+        let found = Found::Unread {
             named: true,
             mentions: Some(crate::timeline::referenced_ids(&text)),
             last,
         };
+        return (found, None);
     }
-    Found::Other
+    (Found::Other, None)
 }

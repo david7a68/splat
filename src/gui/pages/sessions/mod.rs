@@ -68,6 +68,10 @@ pub struct State {
     /// Each Add menu's list of names (Fight, Group): its scroll and its active row. A new
     /// search or a new opening clears the row.
     pub(super) add_menu: [crate::gui::kit::KeyList; 2],
+    /// The session list's scroll, its active row and its keyboard (`list::render`).
+    pub(super) list_keys: crate::gui::kit::KeyList,
+    /// The build of the list the active row is a place in (`ListModel::made`, `list::render`).
+    pub(super) list_seen: Option<u64>,
     /// The Add strip's Fight button: a new session's keyboard starts there.
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
@@ -226,7 +230,7 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    let dialog = recordings::delete_dialog(root, cx);
+    let dialog = recordings::delete_dialog(root, cx).or_else(|| form::delete_dialog(root, cx));
     div()
         .flex()
         .flex_col()

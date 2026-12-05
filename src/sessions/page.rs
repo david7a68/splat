@@ -250,6 +250,8 @@ pub enum SessionAct {
     UndoDrop,
     /// `Undo delete` of a deleted template.
     UndoDeleteTemplate,
+    /// `Undo delete` of a deleted session.
+    UndoDeleteSession,
     /// The notes panel's `Play it tonight` and `New session`.
     PlayTonight,
     NewSession,
@@ -605,6 +607,37 @@ pub struct SceneLog {
     pub session: Option<crate::world::SceneSession>,
 }
 
+/// `Delete this session?`: the session, and what points at it and stays, read at the press.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeleteAsk {
+    pub id: Uuid,
+    pub label: String,
+    /// Its Timeline events with a fight's run (`event.run`), and its other events.
+    pub fights: usize,
+    pub events: usize,
+    pub recordings: usize,
+}
+
+impl DeleteAsk {
+    /// What stays, in words: `These stay: 2 fights, 3 Timeline events and 1 recording.`
+    pub fn stays(&self) -> String {
+        let parts: Vec<String> = [
+            (self.fights, "fight", "fights"),
+            (self.events, "Timeline event", "Timeline events"),
+            (self.recordings, "recording", "recordings"),
+        ]
+        .into_iter()
+        .filter(|(count, _, _)| *count > 0)
+        .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
+        .collect();
+        match parts.as_slice() {
+            [] => String::new(),
+            [one] => format!("This stays: {one}."),
+            [rest @ .., last] => format!("These stay: {} and {last}.", rest.join(", ")),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Sessions {
     /// `<file> is now a separate session.` and its Undo.
@@ -701,6 +734,18 @@ pub struct Sessions {
     /// The listed notes. Every change gives a new revision, so what is worked out from them
     /// (the session being played) is kept until they change.
     notes: crate::design::memo::Revised<Vec<Note>>,
+    /// The words of the session list's search.
+    pub(super) list_search: String,
+    /// The session list as rows, kept for the notes, their words and the search it was made
+    /// for (`gv_list`): a frame with no change makes nothing.
+    pub(super) list_model: Option<(gpui_facade::ListKey, std::rc::Rc<gpui_facade::ListModel>)>,
+    /// How many times the list was made (`ListModel::made`).
+    pub(super) list_builds: u64,
+    /// The notes that share their label and date with another note, by the notes' revision.
+    pub(super) list_twins: crate::design::memo::Memo<
+        crate::design::memo::Revision,
+        std::sync::Arc<std::collections::HashSet<Uuid>>,
+    >,
     /// Where each note's id is in `notes`, made once per change of them: a frame finds a note
     /// by its id without a scan of the list (`gv_note_of`).
     ids: crate::design::memo::Memo<
@@ -753,6 +798,10 @@ pub struct Sessions {
     /// A deleted template's words, for its `Undo delete`.
     /// Each deleted template's result and Undo, by its file.
     deleted_templates: design::Results<kept::Template, kept::DeletedTemplate>,
+    /// Each deleted session's result and Undo, by the session (`kept::DeletedSession`).
+    deleted_sessions: design::Results<kept::OfSession, kept::DeletedSession>,
+    /// The session the delete dialog asks about, with what stays, as read at the press.
+    delete_ask: Option<DeleteAsk>,
     /// The words a draft's warning dropped, as their result (`Undo reload`, `Undo discard`).
     dropped: design::Results<kept::DraftFile, kept::Dropped>,
     recordings: Vec<Recording>,
@@ -2241,6 +2290,22 @@ impl Sessions {
             crate::design::memo::Changed::Yes
         });
         self.unreadable = self.folder_read.unreadable().to_vec();
+        // A file that claims a deleted session again (a sync brought it back) ends its result:
+        // its Undo would find the file there.
+        let root = self.page().root;
+        let back: Vec<kept::OfSession> = self
+            .deleted_sessions
+            .newest_first(&root)
+            .map(|shown| shown.value().session.clone())
+            .filter(|owner| {
+                owner
+                    .session
+                    .is_some_and(|id| self.folder_read.notes().iter().any(|note| note.id == id))
+            })
+            .collect();
+        for owner in back {
+            self.deleted_sessions.owner_changed(&owner);
+        }
     }
 
     /// Read the file at `path` again now, after Splat wrote it, so its row and links follow the
@@ -4496,6 +4561,17 @@ impl Sessions {
                 .into()
             }));
         }
+        // A deleted session's result, in the footer of the session the page shows after it.
+        for shown in self.deleted_sessions.newest_first(&page.root) {
+            messages.kept(shown.outcome(frame, |deleted| {
+                Said::new(crate::sentence!("Deleted “{}”.", deleted.label))
+                    .undo(
+                        UndoStep::of(Verb::Delete, deleted.label.clone())
+                            .pressed_as(SessionAct::UndoDeleteSession),
+                    )
+                    .into()
+            }));
+        }
         let mine = self.of_session(self.selected);
         // Round 30 `recording-result-owner`: a saved recording's result, in its own session's
         // footer while its file stands (`RecordingSaved`).
@@ -4578,6 +4654,11 @@ impl Sessions {
                     let _ = self.saved.use_press_by(ticket);
                 }
             }
+            SessionAct::UndoDeleteSession => {
+                if let Some(ticket) = press.ticket {
+                    self.undo_delete_session(ticket);
+                }
+            }
             _ => return Some(press),
         }
         None
@@ -4599,7 +4680,8 @@ impl Sessions {
             SessionAct::UndoMove
             | SessionAct::UndoIdentity
             | SessionAct::UndoMarker
-            | SessionAct::DismissSaved => {}
+            | SessionAct::DismissSaved
+            | SessionAct::UndoDeleteSession => {}
             // A success's close icon uses its kept line up, by its ticket; another notice's ends
             // the page's notice.
             SessionAct::Dismiss => match press.ticket {
@@ -4676,6 +4758,198 @@ impl Sessions {
                 self.select_template(&deleted.name);
             }
             Err(ByTicket::Failed(error)) => self.template_error = Some(error),
+            Err(ByTicket::Gone) => {}
+        }
+    }
+
+    /// `Delete session…` in Session details. With nothing that points at the session, it goes
+    /// at once, with `Undo delete`; else the dialog says what stays first (`delete_ask`). Its
+    /// Timeline events, its fights' runs and its recordings are never deleted with it: they
+    /// keep the session's id, so its Undo links them again.
+    pub fn press_delete_session(&mut self, book: &Book) {
+        let Some(id) = self.form.as_ref().and_then(|form| form.editing) else {
+            return;
+        };
+        let Some(note) = self.notes.iter().find(|note| note.id == id) else {
+            return;
+        };
+        let (mut fights, mut events) = (0, 0);
+        for event in book.events().iter().filter(|event| event.is_in(Some(id))) {
+            if event.run.is_some() {
+                fights += 1;
+            } else {
+                events += 1;
+            }
+        }
+        let recordings = match &self.folder {
+            Some(folder) => list_recordings(folder, id).len(),
+            None => 0,
+        };
+        let ask = DeleteAsk {
+            id,
+            label: note.label(),
+            fights,
+            events,
+            recordings,
+        };
+        if fights + events + recordings == 0 {
+            self.delete_session(id);
+        } else {
+            self.delete_ask = Some(ask);
+        }
+    }
+
+    /// The delete dialog's question, while it waits.
+    pub fn delete_ask(&self) -> Option<&DeleteAsk> {
+        self.delete_ask.as_ref()
+    }
+
+    /// The dialog's `Delete session`.
+    pub fn confirm_delete_session(&mut self) {
+        if let Some(ask) = self.delete_ask.take() {
+            self.delete_session(ask.id);
+        }
+    }
+
+    /// The dialog's `Keep the session`, or Escape.
+    pub fn keep_session(&mut self) {
+        self.delete_ask = None;
+    }
+
+    /// The session's note goes: its file, and each other file that claims it (a sync's copy),
+    /// each only while it holds the words Splat read (the open draft's baseline for its row).
+    /// Words not saved are saved first; a draft that cannot save, an open run of the session,
+    /// or its recording or processing stop the delete, with the reason in the form.
+    fn delete_session(&mut self, id: Uuid) {
+        let Some(note) = self.notes.iter().find(|note| note.id == id).cloned() else {
+            return;
+        };
+        let label = note.label();
+        let busy = if self
+            .open_run
+            .as_ref()
+            .is_some_and(|(_, session)| *session == id)
+        {
+            Some("Not deleted. A fight of this session is open. Close the run first.")
+        } else if self.live.as_ref().is_some_and(|live| live.session == id) {
+            Some("Not deleted. This session is recording. Stop the recording first.")
+        } else if self.job.as_ref().is_some_and(|(_, session)| *session == id) {
+            Some(
+                "Not deleted. A recording of this session is processing. Wait for it, or cancel it.",
+            )
+        } else {
+            None
+        };
+        let refuse = |sessions: &mut Self, words: String| {
+            if let Some(form) = &mut sessions.form {
+                form.error = Some(words);
+            }
+        };
+        if let Some(words) = busy {
+            refuse(self, words.to_owned());
+            return;
+        }
+        let open = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.path == note.path);
+        if open && let Some(draft) = &mut self.draft {
+            draft.save();
+            if draft.unsaved() {
+                refuse(
+                    self,
+                    format!(
+                        "Not deleted. “{label}” has words that are not saved. Save them first."
+                    ),
+                );
+                return;
+            }
+        }
+        let mut files = Vec::new();
+        for path in std::iter::once(&note.path).chain(&note.also) {
+            let read = match (&self.draft, open && *path == note.path) {
+                (Some(draft), true) => draft.file_text().map(str::to_owned),
+                _ => fs::read_to_string(path).ok(),
+            };
+            let Some(read) = read else {
+                continue;
+            };
+            files.push((path.clone(), read));
+        }
+        let mut taken = Vec::new();
+        let mut error = None;
+        use splat_campaign::file_batch::{Refusal, Written};
+        for (path, read) in files {
+            if let Some(failed) = super::failing_remove(&path) {
+                error = Some(super::not_deleted(&path, &failed));
+                break;
+            }
+            match splat_campaign::file_batch::write(&path, Some(read.as_bytes()), None) {
+                Written::Done(()) | Written::Unsynced((), _) => taken.push((path, read)),
+                Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    error = Some(format!(
+                        "Not deleted. “{name}” changed on disk. Look at it again, then delete it."
+                    ));
+                    break;
+                }
+                Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                    error = Some(super::not_deleted_by(&path, &refusal));
+                    break;
+                }
+                outcome @ Written::NotRestored { .. } => {
+                    error = outcome.words(&path);
+                    break;
+                }
+            }
+        }
+        if taken.is_empty() {
+            if let Some(words) = error {
+                refuse(self, words);
+            }
+            return;
+        }
+        // The row after it in the list (else the one before) is shown next, so the result
+        // stands in a session's footer.
+        let at = self.notes.iter().position(|note| note.id == id);
+        let next = at.and_then(|at| {
+            self.notes
+                .get(at + 1)
+                .or_else(|| at.checked_sub(1).and_then(|before| self.notes.get(before)))
+                .map(|note| note.id)
+        });
+        if open {
+            self.draft = None;
+        }
+        self.form = None;
+        self.deleted_sessions.record(kept::DeletedSession {
+            session: self.of_session(Some(id)),
+            label,
+            files: taken,
+        });
+        if self.selected == Some(id) {
+            self.selected = None;
+        }
+        self.refresh();
+        self.select(next);
+        if let Some(words) = error {
+            self.say(Tone::Error, words, next);
+        }
+    }
+
+    /// `Undo delete` of a session: its files come back at their own paths with their exact
+    /// words, and it opens. A file at one of the paths now keeps its words, and the Undo says
+    /// why.
+    fn undo_delete_session(&mut self, ticket: design::results::Ticket) {
+        match self
+            .deleted_sessions
+            .undo_by(ticket, |deleted| super::restore_session(&deleted.files))
+        {
+            Ok((deleted, ())) => {
+                self.refresh();
+                self.select(deleted.session.session);
+            }
+            Err(ByTicket::Failed(error)) => self.say(Tone::Error, error, self.selected),
             Err(ByTicket::Gone) => {}
         }
     }
