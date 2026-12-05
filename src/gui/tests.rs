@@ -594,6 +594,25 @@ fn columns_keep_the_widths_the_dm_drags() {
         "a double-click gives back the rail's natural width"
     );
     assert_eq!(saved(&mut shell, "navigation"), None);
+    // A press beside the splitter, then a quick one on it, is no double-click on it: the width
+    // the DM dragged stays.
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.drag(edge.center(), point(px(200.0), y));
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.click_at_count(point(edge.right() + px(2.0), y), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(
+        saved(&mut shell, "navigation"),
+        Some(200.0),
+        "a press beside the splitter and one on it keep the width"
+    );
+    shell.click_at_count(edge.center(), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(saved(&mut shell, "navigation"), None);
     // Lookup beside the page at the window's share; dragged wider; Left on its splitter. Its
     // rail toggle gives its state apart from its name.
     assert!(shell.bounds("Lookup (open)").is_none(), "Lookup is closed");

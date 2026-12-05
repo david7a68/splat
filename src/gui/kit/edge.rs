@@ -242,6 +242,7 @@ fn splitter(
     let key = column.key;
     let keys = column.clone();
     let press = column.clone();
+    let band_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "splitter".into());
     let band = div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id),
@@ -264,17 +265,24 @@ fn splitter(
         // A press on the band gives it the keyboard before an element drawn over its outer half
         // takes the press (the shell's page area beside the rail's splitter holds a focus handle
         // and is drawn after the rail). The drag still starts: it does not wait on this.
-        // The second press of a double-click gives back the natural width, as Home does.
         .capture_any_mouse_down({
             let focus = focus.clone();
-            move |event, window, cx| {
+            move |_, window, cx| {
                 window.focus(&focus, cx);
                 window.prevent_default();
-                if event.button == gpui::MouseButton::Left && event.click_count == 2 {
-                    press.reset(window, cx);
-                }
             }
         })
+        // A double-click on it gives back the natural width, as Home does.
+        .child(
+            double_press_layer(
+                band_id,
+                std::rc::Rc::new(move |window: &mut Window, cx: &mut App| press.reset(window, cx)),
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)
@@ -309,4 +317,62 @@ fn splitter(
                 .hover(|line| line.bg(c.rule)),
         );
     super::target(band, format!("Resize {} column", column.name))
+}
+
+/// The splitter that took the last left press, by its id: a double-click counts only when both
+/// of its presses were on one splitter.
+#[derive(Default)]
+struct PressedSplitter(Option<ElementId>);
+
+impl Global for PressedSplitter {}
+
+/// One left or other press seen by splitter `id` (`over`: the press is on it). Whether it is the
+/// second press of a double-click whose first press was on this splitter too. A press anywhere
+/// else forgets this splitter, so a press beside it and a quick press on it are no double-click.
+fn second_press(id: &ElementId, over: bool, event: &gpui::MouseDownEvent, cx: &mut App) -> bool {
+    let last = &mut cx.default_global::<PressedSplitter>().0;
+    if !over {
+        if last.as_ref() == Some(id) {
+            *last = None;
+        }
+        return false;
+    }
+    if event.button != gpui::MouseButton::Left {
+        *last = None;
+        return false;
+    }
+    let double = event.click_count == 2 && last.as_ref() == Some(id);
+    *last = Some(id.clone());
+    double
+}
+
+/// A splitter's way back to its natural width (`EdgeColumn::reset`, `panes::reset_column`).
+pub(super) type Reset = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Watch the window's presses for splitter `id` laid out at `hitbox`: the second press of a
+/// double-click on it calls `reset`, after the whole press (a drag's handle has its press
+/// first). Every splitter kind resets through this, so none counts a click on another place.
+pub(super) fn watch_double_press(
+    id: ElementId,
+    hitbox: gpui::Hitbox,
+    reset: Reset,
+    window: &mut Window,
+) {
+    window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+        if phase != gpui::DispatchPhase::Capture {
+            return;
+        }
+        if second_press(&id, hitbox.is_hovered(window), event, cx) {
+            let reset = reset.clone();
+            window.defer(cx, move |window, cx| reset(window, cx));
+        }
+    });
+}
+
+/// An element over a splitter's band that watches presses for it (`watch_double_press`).
+fn double_press_layer(id: ElementId, reset: Reset) -> gpui::Canvas<gpui::Hitbox> {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, _| watch_double_press(id, hitbox, reset, window),
+    )
 }

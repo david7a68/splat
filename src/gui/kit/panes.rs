@@ -314,7 +314,7 @@ impl RenderOnce for Columns {
             .collect();
         // Where each splitter's band was laid out in this frame, for the press that gives it the
         // keyboard (`press_layer`).
-        let mut presses: Vec<(Band, FocusHandle, Reset)> = Vec::new();
+        let mut presses: Vec<(Band, FocusHandle, ElementId, Reset)> = Vec::new();
         for (at, (column, splitter)) in self.columns.into_iter().zip(splitters).enumerate() {
             // A saved column is a harness target by its key (`column world_list_panel`).
             let content = match column.key {
@@ -328,13 +328,17 @@ impl RenderOnce for Columns {
             let content = match splitter {
                 Some(splitter) => {
                     let key = splitter.key;
+                    let band_id = ElementId::NamedChild(
+                        std::sync::Arc::new(self.id.clone()),
+                        SharedString::from(format!("splitter-{at}")),
+                    );
                     let (band, laid, focus) =
                         splitter.render(&self.id, at, (&state, &save), window, cx);
                     let reset: Reset = {
                         let state = state.clone();
                         std::rc::Rc::new(move |window, cx| reset_column(key, &state, window, cx))
                     };
-                    presses.push((laid, focus, reset));
+                    presses.push((laid, focus, band_id, reset));
                     // The band first: its Tab stop comes before the pane's own controls, as the
                     // edge stands left of them.
                     div()
@@ -420,8 +424,7 @@ fn splitter_look(
 /// Where a splitter's band was laid out in this frame.
 type Band = std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>;
 
-/// A splitter's way back to its column's default width (`reset_column`).
-type Reset = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+use super::edge::Reset;
 
 /// The column's own width, in the columns as a fresh page lays them out: the saved width goes,
 /// and the panels start again from their widths (the others' saved ones stay). A resize to the
@@ -448,12 +451,12 @@ fn reset_column(
 /// hitbox over the handle's grab band, laid out after the panels so the handle is under it: a
 /// layer drawn over the columns (a dialog's backdrop, a menu) covers it too, and then the press
 /// is the layer's. The second press of a double-click gives the column back its default width.
-fn press_layer(presses: Vec<(Band, FocusHandle, Reset)>) -> impl IntoElement {
+fn press_layer(presses: Vec<(Band, FocusHandle, ElementId, Reset)>) -> impl IntoElement {
     canvas(
         move |_, window, _| {
             presses
                 .iter()
-                .filter_map(|(band, focus, reset)| {
+                .filter_map(|(band, focus, id, reset)| {
                     let band = band.get()?;
                     let grab = gpui::Bounds::new(
                         gpui::point(band.left() - SPLITTER_WIDTH / 2.0, band.top()),
@@ -462,26 +465,20 @@ fn press_layer(presses: Vec<(Band, FocusHandle, Reset)>) -> impl IntoElement {
                     Some((
                         window.insert_hitbox(grab, gpui::HitboxBehavior::Normal),
                         focus.clone(),
+                        id.clone(),
                         reset.clone(),
                     ))
                 })
                 .collect::<Vec<_>>()
         },
         |_, hitboxes, window, _| {
-            for (hitbox, focus, reset) in hitboxes {
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            for (hitbox, focus, id, reset) in hitboxes {
+                super::edge::watch_double_press(id, hitbox.clone(), reset, window);
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
-                        // After the whole press: no part behind takes the keyboard back, and the
-                        // handle's own press is done before the widths start again.
-                        let (focus, reset) = (focus.clone(), reset.clone());
-                        let double =
-                            event.button == gpui::MouseButton::Left && event.click_count == 2;
-                        window.defer(cx, move |window, cx| {
-                            window.focus(&focus, cx);
-                            if double {
-                                reset(window, cx);
-                            }
-                        });
+                        // After the whole press: no part behind takes the keyboard back.
+                        let focus = focus.clone();
+                        window.defer(cx, move |window, cx| window.focus(&focus, cx));
                     }
                 });
             }

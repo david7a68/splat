@@ -673,9 +673,10 @@ package, Register a copy; the Library's New entry):
 
 - The rail, page lists and panels have a splitter on their inner edge: a band `SPLITTER_WIDTH` (10 px)
   wide, as tall as the column. Tab gives it focus, shown by an accent line. Left and Right move its edge by
-  `L`. Home restores its natural width, which follows the window again; a double-click on it does the same,
-  through the same function. The chosen width is saved after a drag or a key and kept across restarts. Each splitter has an accessible name (`Resize Lookup column`)
-  and key help. A column keeps the page's room (`page_keeps`, `RUN_LIST_KEEPS`). Content next to it
+  `L`. Home restores its natural width, which follows the window again; a double-click on it (both
+  presses on it) does the same, through the same function. The chosen width is saved after a drag or a
+  key and kept across restarts. Each splitter has an accessible name (`Resize Lookup column`) and key
+  help. A column keeps the page's room (`page_keeps`, `RUN_LIST_KEEPS`). Content next to it
   reaches the column's edge, with its text measured inside it.
 - Lookup, Notes and the run's panels share one width rule, with separate participant and fight tabs.
 - A pane that can hold an action at its text edge keeps a gutter at least `L` wide, so the target never
