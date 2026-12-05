@@ -1069,7 +1069,7 @@ impl RenderOnce for Markdown {
                         let found = Rc::new(crate::design::memo::Revised::new(found::matches(
                             &shown,
                             within.clone(),
-                            &**words,
+                            &words,
                         )));
                         kept.found = Some(KeptFound {
                             blocks: kept.blocks_made,
