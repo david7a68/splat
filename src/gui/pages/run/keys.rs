@@ -113,6 +113,7 @@ fn take(
         "a" if letters => run.focus_amount = true,
         "c" if letters => run.open_conditions_tab(),
         "e" if letters => run.open_effect_field(),
+        "i" if letters && run.hit_offer().is_some() => run.take_hit_offer(),
         digit if digit.len() == 1 && digit.chars().all(|c| c.is_ascii_digit()) && !in_amount => {
             run.amount.push_str(digit);
             run.focus_amount = true;

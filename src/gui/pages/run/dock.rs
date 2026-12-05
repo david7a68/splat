@@ -117,6 +117,24 @@ pub(super) fn render(
                 reason.to_owned(),
             ))
             .into_any_element()
+    } else if let Some(damage) = run.hit_offer().map(|offer| offer.damage) {
+        // An attack's total short of the AC left Amount empty: one press or I puts its damage
+        // there. The page still gives no verdict.
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(theme::S)
+            .min_h(Density::Read.control())
+            .child(
+                kit::Button::secondary("run-hit-offer", format!("If it hits: {damage}"))
+                    .density(Density::Read)
+                    .name(format!("If it hits: put {damage} damage in Amount"))
+                    .hint("The total is below its AC. Put the damage in Amount if it hits.")
+                    .key(if run.lookup_open { "" } else { "I" })
+                    .on_click(on_run(cx, Run::take_hit_offer)),
+            )
+            .into_any_element()
     } else if !run.also.is_empty() {
         div()
             .flex()

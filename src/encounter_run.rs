@@ -303,6 +303,9 @@ pub struct Run {
     pub reroll: Option<rolling::Reroll>,
     /// The DM edited Amount since the run last put a save's damage there.
     pub amount_typed: bool,
+    /// An attack's damage that Amount did not take because the total was below the target's
+    /// AC (`rolling::HitOffer`): the dock offers it, `If it hits: 10`.
+    pub hit_offer: Option<rolling::HitOffer>,
     /// Amount's words that a press could not read, with the reason (`Run::amount_refusal`).
     /// It shows only while Amount still holds those words.
     pub amount_refused: Option<(String, String)>,
@@ -849,6 +852,7 @@ impl Run {
             reroll: None,
             amount_typed: false,
             amount_refused: None,
+            hit_offer: None,
             spent_inspiration: BTreeSet::new(),
             sheet_inspiration: BTreeMap::new(),
             storage: None,
@@ -4518,6 +4522,7 @@ impl Run {
             reroll: None,
             amount_typed: false,
             amount_refused: None,
+            hit_offer: None,
             spent_inspiration: saved.spent_inspiration,
             sheet_inspiration: BTreeMap::new(),
             selected: match saved.state.phase {

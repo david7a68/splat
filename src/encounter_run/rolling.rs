@@ -111,6 +111,35 @@ pub enum RowChoice {
     ConcSave(bool),
 }
 
+/// An attack's damage held back from Amount because the total was short of the AC. It is the
+/// attack roll's, by `dm_steps`: any later act of the DM, another selection or words in Amount
+/// end it (`Run::hit_offer`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HitOffer {
+    pub row: usize,
+    pub damage: i64,
+    step: usize,
+}
+
+impl Run {
+    /// The damage the dock offers, `If it hits: 10`, while its attack is the DM's newest act,
+    /// its row is selected and Amount is empty.
+    pub fn hit_offer(&self) -> Option<&HitOffer> {
+        self.hit_offer.as_ref().filter(|offer| {
+            offer.step == self.dm_steps && offer.row == self.selected && self.amount.is_empty()
+        })
+    }
+
+    /// Put the offered damage in Amount, for Enter or Damage to apply.
+    pub fn take_hit_offer(&mut self) {
+        if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {
+            self.amount = damage.to_string();
+            self.hit_offer = None;
+            self.focus_amount = true;
+        }
+    }
+}
+
 /// `link` with this damage in place of its own.
 fn with_damage(link: &RollLink, parts: Vec<DamagePart>) -> RollLink {
     match link.clone() {
@@ -865,9 +894,25 @@ impl Run {
                 None => format!("{} to hit", first.total),
             });
         }
+        self.hit_offer = None;
         if let Some(damage) = &outcome.damage {
             words.push(format!("{} damage", damage.total));
-            self.amount = damage.total.max(0).to_string();
+            // Still no verdict, but a total below the AC (or a natural 1) leaves Amount empty,
+            // so the DM's habitual Enter deals nothing: the dock offers the damage instead.
+            let short = outcome.first.as_ref().is_some_and(|first| {
+                first.natural != Some(20)
+                    && (first.natural == Some(1) || armor.is_some_and(|armor| first.total < armor))
+            });
+            if short {
+                self.amount.clear();
+                self.hit_offer = Some(HitOffer {
+                    row,
+                    damage: damage.total.max(0),
+                    step: self.dm_steps,
+                });
+            } else {
+                self.amount = damage.total.max(0).to_string();
+            }
         }
         let words = words.join(" · ");
         // A fresh attack takes the place of a result applied on this row before (a save's that
@@ -1980,6 +2025,8 @@ mod tests {
         let actor = run.current().unwrap();
         let target = (0..3).find(|row| *row != actor).unwrap();
         inspired_player(&mut run, actor);
+        // An AC the roll meets, so its damage goes in Amount.
+        run.state.participants[target].armor_class = Some(5);
         run.roll_link(ask(attack(), actor));
         // A player's tile only targets; `Roll for them` rolls: d20 11, damage 1 and 5.
         run.target(target, None);
@@ -2025,6 +2072,9 @@ mod tests {
         let actor = run.current().unwrap();
         let target = (0..3).find(|row| *row != actor).unwrap();
         inspired_player(&mut run, actor);
+        // An AC every roll but a natural 1 meets, so its damage goes in Amount.
+        run.state.participants[target].armor_class = Some(1);
+        run.state.random = Random::controlled([11, 1, 5, 6]);
         run.roll_link(ask(attack(), actor));
         run.target(target, None);
         run.row_choice(target, RowChoice::Roll(Mode::Normal, false));
@@ -2151,7 +2201,10 @@ mod tests {
         run.row_choice(target, RowChoice::Damage(0));
         assert!(log_has(&run, "2d8"), "{:?}", run.state.log);
         assert!(run.asking.is_none());
-        assert!(!run.amount.is_empty());
+        assert!(
+            !run.amount.is_empty() || run.hit_offer().is_some(),
+            "the damage is in Amount, or offered when the total is short of the AC"
+        );
     }
 
     #[test]
@@ -2913,9 +2966,10 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         let armor = run.state.participants[target].armor_class.unwrap();
         run.roll_link(ask(attack(), actor));
-        // Below the AC, at it, and a natural 1: each the same plain comparison, and Amount
-        // gets the damage every time, for the DM to rule on.
-        for face in [armor - 5, armor - 4, 1] {
+        // Below the AC, at it, and a natural 1: each the same plain comparison, for the DM to
+        // rule on. At or above the AC Amount gets the damage; short of it Amount stays empty,
+        // so Enter deals nothing, and the dock offers the damage instead.
+        for (face, meets) in [(armor - 5, false), (armor - 4, true), (1, false)] {
             run.state.random = Random::controlled([face as u32, 1, 1]);
             run.target(target, None);
             let badge = run.row_badge(target).unwrap();
@@ -2925,8 +2979,24 @@ mod tests {
                     && !badge.contains("Misses"),
                 "iter-19-R-ST2: {face}: {badge}"
             );
-            assert_eq!(run.amount, "4");
+            if meets {
+                assert_eq!((run.amount.as_str(), run.hit_offer()), ("4", None));
+            } else {
+                assert_eq!(run.amount, "", "{face}");
+                assert_eq!(run.hit_offer().map(|offer| offer.damage), Some(4));
+            }
         }
+        // One press puts the offer in Amount; the offer then ends.
+        run.take_hit_offer();
+        assert_eq!((run.amount.as_str(), run.hit_offer()), ("4", None));
+        // The offer is its attack's: another act of the DM ends it.
+        run.amount.clear();
+        run.state.random = Random::controlled([1, 1, 1]);
+        run.target(target, None);
+        assert!(run.hit_offer().is_some());
+        let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
+        run.apply(Command::Note(other, "Unrelated".into())).unwrap();
+        assert_eq!(run.hit_offer(), None);
     }
 
     #[test]

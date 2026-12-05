@@ -2807,7 +2807,11 @@ quiet, a quiet one that starts a line with `line_start`, so its words start at t
 for those at or above DC`, or for a player's attack `Roll for them`. Each other row shows its roll words in accent Small in one place, at every size: the line under its
 name, after its conditions (and after its state word where the row has no state column), never in the state column.
 They are the chance to hit it while an attack is armed, with the way it rolls (`51% to hit · advantage`), then the
-result against it, a plain comparison with no hit or miss verdict (`17 vs AC 13 · 10 damage`). They take the longest
+result against it, a plain comparison with no hit or miss verdict (`17 vs AC 13 · 10 damage`). A total at or
+above the AC puts the damage in Amount. A total below it, or a natural 1 that is not also a natural 20, leaves Amount
+empty, so the DM's habitual Enter deals nothing: the dock's second line offers `If it hits: 10`, a secondary button
+that I also presses, which puts the damage in Amount. The offer is the attack roll's: the DM's next act, another
+selection or words in Amount end it (`rolling::HitOffer`). They take the longest
 form that fits whole, dropping words before the result first; the result's last two parts (the comparison or save
 outcome, and the damage with its `(half)`) never drop. A roll result is never cut, and it does not change a row's height while it fits: when the
 result does not fit whole after the effects and the save DC, the row without them shows it whole if it can; else
