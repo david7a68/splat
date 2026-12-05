@@ -110,11 +110,11 @@ pub(crate) enum Mode {
 }
 
 /// What the picker's rows read (the picker's view): the editor's link source, as its host gave
-/// it in the last frame, and the mode; and how many notes the last search found.
+/// it in the last frame, and the mode; and how many notes the last search shows and found.
 pub(crate) struct LinkView {
     links: Option<NoteLinks>,
     mode: Mode,
-    found: Cell<usize>,
+    found: Cell<(usize, usize)>,
 }
 
 /// A row: a note by its file, or a command.
@@ -159,7 +159,7 @@ impl PickerSource<LinkView> for Rows {
                     Some(links) if !words.trim().is_empty() => links.find(words, BEST),
                     _ => (Vec::new(), 0),
                 };
-                view.found.set(all);
+                view.found.set((found.len(), all));
                 Found::Notes(found)
             }
         }
@@ -272,7 +272,7 @@ impl NoteState {
                 self.links_state.view = Some(cx.new(|_| LinkView {
                     links: Some(links),
                     mode: Mode::Notes,
-                    found: Cell::new(0),
+                    found: Cell::new((0, 0)),
                 }));
             }
         }
@@ -808,10 +808,8 @@ pub(super) fn layer(
                 .links_state
                 .view
                 .as_ref()
-                .map_or(0, |view| view.read(cx).found.get());
-            let count = shown.list.as_ref().map_or(0, |list| list.count(cx));
-            // The rows less `Create`: the notes shown.
-            let notes = count.saturating_sub(1);
+                .map_or((0, 0), |view| view.read(cx).found.get());
+            let (notes, all) = all;
             if all > notes && notes > 0 {
                 column = column.child(crate::gui::kit::text(
                     Type::Small,

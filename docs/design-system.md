@@ -3627,23 +3627,37 @@ list alone, in the list's footer), never under the list. A campaign change or an
 
 Every note editor (`NoteEditor`: the session note, World's and Lookup's notes, a DM screen tile) has one
 link picker, owned by the editor part (`moves::links`). It reads the campaign's notes from the content
-index (`LinkSource`), never every note: a key asks for the rows in view only.
+index (`LinkSource`), never every note: `find` ranks only the best rows (`ContentIndex::search_best`, 8)
+and gives the count, and a key asks for the rows in view only. The source holds the index weakly, so an
+old index is freed when the campaign is read again.
 
-- `[[` opens it under the marks. The words typed after them find notes, World notes, creatures, sessions,
-  encounters and book entries by name, best first. Up and Down choose, Enter writes the link in place of
-  the marks and the words. The link is `ContentIndex::link_to`'s, the form the Reader reads back to the
-  note chosen: a bare name when it names that note only, else its path or key with the name shown. Two
-  notes of one name are two rows, each with its folder. `Create “words”` makes a World note of the words
-  (the World's create path; it never writes over a file) and links it.
+- `[[` opens it under the marks, where a link can go: not in code, inline code, HTML, a `%%` comment or
+  the front matter. The words typed after them find notes, World notes, creatures, sessions, encounters
+  and book entries by name, heading or words in the note, best first. While the campaign is read, the list
+  says so. Up and Down choose, Enter writes the link in place of the marks and the words. The footer says
+  how many it found when it shows only the best.
+- A row is a FILE (`NoteKey`: id and path): two copies of one note, or two notes of one name, are two rows,
+  each with its path. The link is checked before the pick: it must lead back to that file by the rule
+  every link host uses (`ContentIndex::note_link`, the card's `Destination`). A link the vault reads too
+  is plain; one only Splat reads (a book's entry, a file no name or path can name alone) says
+  `Splat only` on its row before the pick. In a table the link's bar is `\|`.
+- `Create “words”` plans a World note of the words first (the World's create path; it never writes over a
+  file), writes the link, then makes the file. When the file cannot be made, the picker says why and the
+  link is taken back.
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
-  The letters typed after the `/` narrow the list; with only the `/`, Enter ends the line. Both commands
-  work in every editor, so no host gives commands of its own.
-- Ctrl+K with words selected on one line opens the picker for those words; the link shows them. With
-  no selection Ctrl+K opens Lookup.
-- Escape, a press outside, a new line, a caret moved away or a change the DM did not type (a sync, an
-  outside edit) closes it and leaves the words as they are. An input method's keys stay the
-  composition's.
+  The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
+  line. `and/or`, `3/4` and a URL open nothing. Both commands work in every editor, so no host gives
+  commands of its own.
+- Ctrl+K with words selected on one line opens the picker with a search field; the words selected are
+  the words shown, and the search starts from them. White space at either end stays outside the link.
+  Over part of a link, the whole link is taken and keeps the words it shows. With no selection Ctrl+K
+  opens Lookup.
+- The picker holds the range typed, by both ends. Escape, a press outside, a new line, a caret moved away
+  or a change the DM did not type (a sync, an outside edit, the app's own write) closes it and leaves the
+  words as they are. A pick is an exact edit (`Exact::Pick`): when the draft's words changed since the
+  row was drawn, the draft refuses it and no word changes. While an input method composes, Escape and
+  Ctrl+K are the composition's.
 - The written link is one step of its own: one Ctrl+Z takes it back, and leaves the marks and the
   words as typed.
 
@@ -3861,7 +3875,8 @@ DM sees that a plan holds scenes. The empty plan says so too: `A plan holds toni
 events. Use Add to plan one.` It opens one `add_field` at
 the end of the plan, `Plan a scene: words, a person or a place`, with a `Link a person or a place` picker under it
 (a `Picker` over the note editor's link source, `gui::links::Notes`: a pick puts the note's link after the words,
-and `Create “words”` makes the note), with `Add` and quiet `Cancel` placed as every
+and `Create “words”` makes the note; when it cannot, an error message under the field says why and
+the words stay as typed), with `Add` and quiet `Cancel` placed as every
 `add_field` places them, and at most four World entries as suggestions under its action line. Enter or `Add` adds `- [ ] <words>` at the end of the plan (a note with no plan gets the heading at its
 end), keeps the field open, and shows `Scene added to tonight.` with `Undo add scene` directly under the field's action line, so
 the field does not move for it; once the field closes, the result is in the plan's message footer. Escape or

@@ -10908,6 +10908,14 @@ fn the_link_picker() {
         shell.press("down");
         shell.settle();
         asked.push(super::ROWS_ASKED.with(Cell::get));
+        let footer = format!(
+            "The best {} of {count}. Type more words to narrow them.",
+            super::BEST
+        );
+        assert!(
+            shell.texts().iter().any(|(words, _)| *words == footer),
+            "the list says it shows the best of {count}"
+        );
     }
     assert!(asked[0] > 0, "the rows in view were asked: {asked:?}");
     assert_eq!(
