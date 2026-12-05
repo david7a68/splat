@@ -1,8 +1,8 @@
 //! The recording settings' reads and acts, free of any toolkit, for the GPUI tab
 //! (`src/gui/pages/settings/recording.rs`).
 use super::{
-    KeySlot, LLM_CHOICES, OTHER_SERVICE, ProcessingSettings, Provider, Reply, SPEECH_CHOICES,
-    SettingsFault, Text, key_service_name,
+    Config, HeldKey, KeySlot, LLM_CHOICES, OTHER_SERVICE, ProcessingSettings, Provider, Reply,
+    SPEECH_CHOICES, SettingsFault, Text, key_service_name,
 };
 use crate::credentials;
 use crate::design::outcome::{Fault as _, plain::PlainLine};
@@ -24,6 +24,79 @@ pub enum Setting {
 pub enum Prompt {
     Clean,
     Review,
+}
+
+impl Prompt {
+    /// Its field in the settings file.
+    pub(super) fn field(self) -> &'static str {
+        match self {
+            Self::Clean => "clean_prompt",
+            Self::Review => "review_prompt",
+        }
+    }
+}
+
+/// A press in the Recording tab's footer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// `Undo change to … instructions`, of a Reset.
+    UndoReset(Prompt),
+    /// `Undo discard of …`, of the form's Discard.
+    UndoDiscard,
+    /// The settings file could not be read: read it again.
+    ReadAgain,
+    /// The settings file could not be read: replace it with the form's settings.
+    Replace,
+    /// The settings file is gone: make it again with the form's settings.
+    MakeAgain,
+    /// Fields changed in the form and in the file: the file's words go into the form.
+    UseFile,
+    /// Fields changed in the form and in the file: the form's words stay, and Save writes them.
+    KeepMine,
+}
+
+/// The Recording and processing form: the owner of its Discard's result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordingForm;
+
+impl crate::design::results::Owner for RecordingForm {
+    type Scope = ();
+    fn scope(&self) -> &() {
+        &()
+    }
+}
+
+/// `Discard` of the form: the draft it dropped.
+pub struct FormDiscard {
+    draft: Config,
+}
+
+impl crate::design::results::Kept for FormDiscard {
+    type Owner = RecordingForm;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        // The form's next edit, Save or Discard, and any read of the file (`read_file`).
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        disk_changed: crate::design::results::DiskChanged::Stays,
+        press: crate::design::results::Press::Undo,
+    };
+    fn owner(&self) -> RecordingForm {
+        RecordingForm
+    }
+}
+
+impl FormDiscard {
+    /// `Recording and processing changes discarded.` with `Undo discard of recording and
+    /// processing changes`.
+    pub(super) fn outcome() -> crate::design::outcome::KeptOutcome<Press> {
+        use crate::design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
+        KeptOutcome::Notice(
+            Notice::new(crate::sentence!(
+                "Recording and processing changes discarded."
+            )),
+            UndoStep::of(Verb::Discard, "recording and processing changes")
+                .pressed_as(Press::UndoDiscard),
+        )
+    }
 }
 
 impl crate::design::results::Owner for Prompt {
@@ -55,7 +128,7 @@ impl crate::design::results::Kept for PromptReset {
 impl PromptReset {
     /// `First pass instructions are Splat’s own again.` with `Undo change to first pass
     /// instructions`.
-    pub(super) fn outcome(&self) -> crate::design::outcome::KeptOutcome<Prompt> {
+    pub(super) fn outcome(&self) -> crate::design::outcome::KeptOutcome<Press> {
         use crate::design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
         let (said, object) = match self.prompt {
             Prompt::Clean => (
@@ -69,7 +142,7 @@ impl PromptReset {
         };
         KeptOutcome::Notice(
             Notice::new(said),
-            UndoStep::of(Verb::Change, object).pressed_as(self.prompt),
+            UndoStep::of(Verb::Change, object).pressed_as(Press::UndoReset(self.prompt)),
         )
     }
 }
@@ -149,12 +222,28 @@ impl ProcessingSettings {
         }
     }
 
+    /// The input the form shows as chosen (`None`: the system default).
+    pub fn chosen_input(&self) -> Option<&str> {
+        self.draft.input.as_deref()
+    }
+
+    /// The one edit of the form: `change` applies to the draft only. When it changed the draft,
+    /// the row stops saying `Saved` and Discard's Undo ends. True when it changed.
+    fn edit(&mut self, change: impl FnOnce(&mut Config)) -> bool {
+        let mut draft = self.draft.clone();
+        change(&mut draft);
+        if draft == self.draft {
+            return false;
+        }
+        self.draft = draft;
+        self.just_saved = false;
+        self.discards.owner_changed(&RecordingForm);
+        true
+    }
+
     /// The DM chose an input (`None`: the system default).
     pub fn set_input(&mut self, input: Option<String>) {
-        if self.draft.input != input {
-            self.draft.input = input;
-            self.just_saved = false;
-        }
+        self.edit(|draft| draft.input = input);
     }
 
     /// The service names a choice lists, and the one chosen now.
@@ -189,9 +278,10 @@ impl ProcessingSettings {
             .iter()
             .find(|(name, ..)| *name == chosen)
             .map_or(("", ""), |(_, url, model)| (*url, *model));
-        self.draft.speech_url = url.to_owned();
-        self.draft.speech_model = model.to_owned();
-        self.just_saved = false;
+        self.edit(|draft| {
+            draft.speech_url = url.to_owned();
+            draft.speech_model = model.to_owned();
+        });
     }
 
     /// The DM chose a transcript and summary service.
@@ -206,10 +296,11 @@ impl ProcessingSettings {
                 (Provider::OpenAiCompatible, "", ""),
                 |(_, provider, url, model)| (*provider, *url, *model),
             );
-        self.draft.provider = provider;
-        self.draft.llm_url = url.to_owned();
-        self.draft.llm_model = model.to_owned();
-        self.just_saved = false;
+        self.edit(|draft| {
+            draft.provider = provider;
+            draft.llm_url = url.to_owned();
+            draft.llm_model = model.to_owned();
+        });
     }
 
     /// The transcript service the form shows is the Codex command (no address, no key).
@@ -233,16 +324,14 @@ impl ProcessingSettings {
 
     /// An edit of a text setting changes the draft.
     pub fn set_setting(&mut self, setting: Setting, words: &str) {
-        let value = match Text::from(setting) {
-            Text::SpeechUrl => &mut self.draft.speech_url,
-            Text::SpeechModel => &mut self.draft.speech_model,
-            Text::LlmUrl => &mut self.draft.llm_url,
-            Text::LlmModel => &mut self.draft.llm_model,
-        };
-        if value != words {
-            *value = words.to_owned();
-            self.just_saved = false;
-        }
+        self.edit(|draft| {
+            *match Text::from(setting) {
+                Text::SpeechUrl => &mut draft.speech_url,
+                Text::SpeechModel => &mut draft.speech_model,
+                Text::LlmUrl => &mut draft.llm_url,
+                Text::LlmModel => &mut draft.llm_model,
+            } = words.to_owned();
+        });
     }
 
     pub fn prompt(&self, prompt: Prompt) -> &str {
@@ -272,22 +361,14 @@ impl ProcessingSettings {
         }
     }
 
-    fn prompt_mut(&mut self, prompt: Prompt) -> &mut String {
-        match prompt {
-            Prompt::Clean => &mut self.draft.clean_prompt,
-            Prompt::Review => &mut self.draft.review_prompt,
-        }
-    }
-
-    /// The one edit of an instruction in the draft: true when its words changed.
+    /// An edit of an instruction in the draft: true when its words changed.
     fn write_prompt(&mut self, prompt: Prompt, words: &str) -> bool {
-        let value = self.prompt_mut(prompt);
-        if value == words {
-            return false;
-        }
-        *value = words.to_owned();
-        self.just_saved = false;
-        true
+        self.edit(|draft| {
+            *match prompt {
+                Prompt::Clean => &mut draft.clean_prompt,
+                Prompt::Review => &mut draft.review_prompt,
+            } = words.to_owned();
+        })
     }
 
     /// `Reset`: Splat's own instruction comes back in the draft, and the DM's words wait in a
@@ -299,28 +380,44 @@ impl ProcessingSettings {
         }
     }
 
-    /// A press in the tab's footer: `Undo change to … instructions` puts the DM's words back
-    /// in the draft.
-    pub fn footer_press(&mut self, press: crate::design::outcome::Press<Prompt>) {
-        let Some(ticket) = press.ticket else {
-            return;
-        };
-        let mut resets = std::mem::take(&mut self.prompt_resets);
-        let _ = resets.undo_by(ticket, |reset| {
-            self.write_prompt(reset.prompt, &reset.words);
-            Ok::<(), ()>(())
-        });
-        self.prompt_resets = resets;
+    /// A press in the tab's footer: an Undo puts the words it kept back in the draft; a
+    /// choice about the settings file is a move of its state (`file_choice`).
+    pub fn footer_press(&mut self, press: crate::design::outcome::Press<Press>) {
+        match press.id {
+            Press::UndoReset(_) => {
+                let Some(ticket) = press.ticket else {
+                    return;
+                };
+                let mut resets = std::mem::take(&mut self.prompt_resets);
+                let _ = resets.undo_by(ticket, |reset| {
+                    self.write_prompt(reset.prompt, &reset.words);
+                    Ok::<(), ()>(())
+                });
+                self.prompt_resets = resets;
+            }
+            Press::UndoDiscard => {
+                let Some(ticket) = press.ticket else {
+                    return;
+                };
+                let mut discards = std::mem::take(&mut self.discards);
+                let _ = discards.undo_by(ticket, |discard| {
+                    self.edit(|draft| *draft = discard.draft.clone());
+                    Ok::<(), ()>(())
+                });
+                self.discards = discards;
+            }
+            other => self.file_choice(other),
+        }
     }
 
     /// The form differs from the saved settings: its save row says `Unsaved`, the rail names
     /// the draft, and closing the window asks first.
     pub fn settings_unsaved(&self) -> bool {
-        self.draft != self.config
+        self.draft != self.saved
     }
 
     /// The form's save row (`kit::SaveRow`): its state from the draft, the last Save and its
-    /// failure.
+    /// failure, and the settings file's state.
     pub fn settings_state(&self) -> crate::design::DraftState<'static> {
         use crate::design::save_row::{Changed, DraftOrigin, Primary};
         let changed = self.settings_unsaved();
@@ -335,29 +432,40 @@ impl ProcessingSettings {
         if changed && self.save_error.is_some() {
             state = state.not_saved();
         }
+        if let Some(why) = self.file_wait() {
+            state = state.waits(why);
+        }
         state
     }
 
-    /// `Save settings` (or Ctrl+S): the one write of the form. An outside change of the file
-    /// keeps its words and the form's changes on top of them (`read_again_under_draft`).
+    /// `Save settings` (or Ctrl+S): the one write of the form, while it has changes.
     pub fn save_settings(&mut self) {
-        if !self.settings_unsaved() {
-            return;
-        }
-        let draft = self.draft.clone();
-        if self.write_settings(&draft).is_ok() {
-            self.config = draft;
-            self.just_saved = true;
+        if self.settings_unsaved() {
+            self.save_settings_now();
         }
     }
 
-    /// `Discard`: the saved settings come back in the form, and the Resets' results end.
+    /// Write the form. Nothing is written unless the file is in step (`write_settings`).
+    pub(super) fn save_settings_now(&mut self) {
+        if let Ok(draft) = self.write_settings(|settings| settings.draft.clone()) {
+            self.saved = draft;
+            self.just_saved = true;
+            self.discards.owner_changed(&RecordingForm);
+        }
+    }
+
+    /// `Discard`: the saved settings come back in the form, and the dropped draft waits in a
+    /// result with Undo. The Resets' results end.
     pub fn discard_settings(&mut self) {
-        self.draft = self.config.clone();
+        let draft = std::mem::replace(&mut self.draft, self.saved.clone());
         self.just_saved = false;
         self.save_error = None;
         for prompt in [Prompt::Clean, Prompt::Review] {
             self.prompt_resets.owner_changed(&prompt);
+        }
+        self.discards.owner_changed(&RecordingForm);
+        if draft != self.saved {
+            self.discards.record(FormDiscard { draft });
         }
     }
 
@@ -422,27 +530,38 @@ impl ProcessingSettings {
     }
 
     /// `Save key`: a key is its own small form with its own Save. It is for the service the
-    /// form shows; the key is usable at once and saves to the keyring in the background.
+    /// form shows. Only when the settings file holds that service as the key's does the key
+    /// become usable and go to the keyring (in the background). A failed write changes nothing:
+    /// the key in use stays, and the typed key stays for another try.
     pub fn save_key(&mut self, slot: KeySlot, ctx: &StateContext) {
-        let mut saved = self.config.clone();
+        let service = match slot {
+            KeySlot::Speech => self.draft.speech_url.clone(),
+            KeySlot::Llm => self.draft.llm_url.clone(),
+        };
+        let written = self.write_settings(|settings| {
+            let mut saved = settings.saved.clone();
+            match slot {
+                KeySlot::Speech => saved.speech_key_for = service.clone(),
+                KeySlot::Llm => saved.llm_key_for = service.clone(),
+            }
+            saved
+        });
+        let Ok(saved) = written else {
+            return;
+        };
+        self.saved = saved;
         match slot {
-            KeySlot::Speech => {
-                self.draft.speech_key_for = self.draft.speech_url.clone();
-                saved.speech_key_for = self.draft.speech_url.clone();
-            }
-            KeySlot::Llm => {
-                self.draft.llm_key_for = self.draft.llm_url.clone();
-                saved.llm_key_for = self.draft.llm_url.clone();
-            }
-        }
-        if self.write_settings(&saved).is_ok() {
-            self.config = saved;
+            KeySlot::Speech => self.draft.speech_key_for = service.clone(),
+            KeySlot::Llm => self.draft.llm_key_for = service.clone(),
         }
         let key = Zeroizing::new(self.field(slot).typing.trim().to_owned());
         self.field(slot).typing.zeroize();
         self.field(slot).typing.clear();
-        // Usable at once, even if the keyring is locked.
-        *self.held(slot) = Some(key.clone());
+        // Usable at once for its service, even if the keyring is locked.
+        *self.held(slot) = Some(HeldKey {
+            key: key.clone(),
+            service,
+        });
         if let Some(tx) = self.replies.as_ref().map(|(tx, _)| tx.clone()) {
             let ctx = ctx.waker();
             credentials::in_background(move || {
@@ -467,7 +586,7 @@ impl ProcessingSettings {
     }
 
     /// The tab's footer (`messages`), as plain lines.
-    pub fn footer_lines(&self) -> Vec<PlainLine<Prompt>> {
+    pub fn footer_lines(&self) -> Vec<PlainLine<Press>> {
         let frame = crate::design::outcome::PaneFrame::new();
         self.messages(&frame).into_plain()
     }

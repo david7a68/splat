@@ -91,7 +91,7 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
         Recorder::Found { help, inputs } => {
             column = column.child(div().pb(L).child(kit::help(help)));
             if let Some(inputs) = inputs {
-                let chosen = root.app.processing.config.input.clone();
+                let chosen = root.app.processing.chosen_input().map(str::to_owned);
                 let at = inputs.iter().position(|(name, _)| *name == chosen);
                 let names: Vec<String> = inputs.iter().map(|(_, words)| words.clone()).collect();
                 let values: Vec<Option<String>> =

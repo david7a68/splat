@@ -450,7 +450,7 @@ fn recording_tab() {
     // One rule for the tab: every change above waits for Save settings. Nothing is in use yet,
     // the rail names the draft, and Ctrl+S saves it.
     let in_use =
-        |shell: &mut Shell| shell.read(|root| root.app.processing.config.clean_prompt.clone());
+        |shell: &mut Shell| shell.read(|root| root.app.processing.in_use().clean_prompt.clone());
     let rail = |shell: &mut Shell| {
         shell
             .texts()
@@ -483,6 +483,25 @@ fn recording_tab() {
         shell.bounds("Table microphone").is_some(),
         "the input drop-down has the keyboard: {:?}",
         crate::gui::kit::probe::names()
+    );
+    // The drop-down shows the form's choice, also before Save; the input in use changes on
+    // Save only.
+    shell.click("Table microphone");
+    let input = |shell: &mut Shell| shell.read(|root| root.app.processing.in_use().input.clone());
+    let shown = |shell: &mut Shell| {
+        shell.click("Recording input");
+        let shown = shell.bounds("Table microphone (checked)").is_some();
+        shell.press("escape");
+        shown
+    };
+    assert!(shown(&mut shell), "the drop-down shows the chosen input");
+    assert_eq!(input(&mut shell), None, "not in use before Save");
+    shell.press("ctrl-s");
+    assert!(shown(&mut shell), "and after Save");
+    assert_eq!(
+        input(&mut shell).as_deref(),
+        Some("table.mic"),
+        "in use after Save"
     );
 }
 
