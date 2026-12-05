@@ -562,6 +562,14 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
         // A line with a link is a full target tall.
         words.line = words.line.max(XL);
     }
+    if let Some((caret, id)) = block_id(&words) {
+        // A `[[Note#^id]]` jump lands here, as on a heading. Read leaves the id out; Write
+        // draws it as written.
+        if !blocks.written {
+            words.truncate(words.text[..caret].trim_end().len());
+        }
+        blocks.push_at(Block::Heading(format!("^{id}")), span.clone());
+    }
     blocks.push_at(
         Block::Paragraph(Box::new(Paragraph {
             words,
@@ -771,6 +779,14 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
                     title,
                     id,
                 }) => {
+                    // A relative link to a note (`[Gate](Gate.md)`) is a note link, as Obsidian
+                    // follows it.
+                    let dest_url = match self.index.and(relative_note(&dest_url)) {
+                        Some(note) => {
+                            CowStr::from(format!("{}{note}", crate::markdown_view::NOTE_LINK))
+                        }
+                        None => dest_url,
+                    };
                     let dest_url = match self.index {
                         Some(index) => match index.reader_destination(&dest_url, self.from) {
                             Cow::Owned(marked) => CowStr::from(marked),
@@ -1009,6 +1025,92 @@ impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Iterator for Uncommented
             }
         }
     }
+}
+
+/// The note a relative Markdown link names (`Gate.md`, `Places/Gate%20House.md#Door`,
+/// `../Gate`), as a note link's target: the path without `./`, `../` and `.md`, its `%` escapes
+/// read, and its heading. None for a link with a scheme (`https:`, `splat-note:`), one to a place
+/// in the same note (`#Door`), and one to a file that is not a note (`map.png`).
+fn relative_note(destination: &str) -> Option<String> {
+    let destination = destination.trim();
+    if destination.is_empty() || destination.starts_with(['#', '/']) {
+        return None;
+    }
+    if let Some(colon) = destination.find(':')
+        && !destination[..colon].contains(['/', '#'])
+    {
+        return None;
+    }
+    let decoded = percent_decoded(destination)?;
+    let (path, heading) = match decoded.split_once('#') {
+        Some((path, heading)) => (path, Some(heading)),
+        None => (decoded.as_str(), None),
+    };
+    let mut path = path;
+    loop {
+        match path.strip_prefix("./").or_else(|| path.strip_prefix("../")) {
+            Some(rest) => path = rest,
+            None => break,
+        }
+    }
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let path = match file.rsplit_once('.') {
+        Some((_, extension)) if extension.eq_ignore_ascii_case("md") => {
+            &path[..path.len() - extension.len() - 1]
+        }
+        Some(_) => return None,
+        None => path,
+    };
+    if path.is_empty() {
+        return None;
+    }
+    Some(match heading {
+        Some(heading) => format!("{path}#{heading}"),
+        None => path.to_owned(),
+    })
+}
+
+/// `text` with each `%XX` escape read as its byte; none when the bytes are not UTF-8.
+fn percent_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        let escaped = (byte == b'%')
+            .then(|| text.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(value) => {
+                out.push(value);
+                at += 3;
+            }
+            None => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Where an Obsidian block id (` ^id` at the end of a paragraph or a list item) starts in drawn
+/// `words`: a `[[Note#^id]]` link lands on its block. None in code.
+fn block_id(words: &Words) -> Option<(usize, String)> {
+    if words
+        .looks
+        .last()
+        .is_some_and(|(_, look)| look.role == Type::Mono)
+    {
+        return None;
+    }
+    let text = words.text.trim_end();
+    let caret = text.rfind('^')?;
+    let id = &text[caret + 1..];
+    let alone = caret == 0 || text[..caret].ends_with([' ', '\t']);
+    (alone && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then(|| (caret, id.to_owned()))
 }
 
 /// `text` without its first byte (`first`) or its last: an ASCII bracket.
@@ -1408,9 +1510,16 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 }
                 if let Some(name) = dest_url.strip_prefix(crate::lookup::MISSING_LINK) {
                     let name = name.to_owned();
+                    // The warning is in the link's marks, as its words are: a key's style
+                    // around the link holds it too.
+                    let marked = Look {
+                        strong: strong > 0,
+                        emphasis: italic,
+                        ..Look::plain(prose, c.result.warning)
+                    };
                     let icon = Look {
                         icon: true,
-                        ..Look::plain(prose, c.result.warning)
+                        ..marked
                     };
                     words.append_event(
                         icons::WARN,
@@ -1422,7 +1531,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     );
                     words.append_event(
                         " ",
-                        Look::plain(prose, c.result.warning),
+                        marked,
                         line,
                         parsed,
                         range.start..range.start,
@@ -2275,6 +2384,22 @@ mod tests {
             "Write draws a folded callout whole: {:?}",
             kinds(&written.blocks)
         );
+        // A block id (` ^id`) is a landing for `[[Note#^id]]`, as a heading is: Read leaves
+        // the id out, Write draws it as written.
+        let marked = "The ford is deep. ^ford-1\n\n- Bring rope ^rope\n\nNo id^here.\n";
+        assert_eq!(
+            kinds(&tracked(marked, false).blocks),
+            [
+                "heading ^ford-1",
+                "The ford is deep.",
+                "heading ^rope",
+                "[• ]Bring rope",
+                "No id^here.",
+            ]
+        );
+        assert!(
+            kinds(&tracked(marked, true).blocks).contains(&"The ford is deep. ^ford-1".to_owned())
+        );
         // Obsidian's `%%` comments (`note_editor::comments`): Read draws none of their words,
         // nor the blocks inside one; Write keeps each line and folds the comment to its mark.
         let commented =
@@ -2614,6 +2739,22 @@ mod tests {
         assert_eq!(
             links_of(&indexed("Cast [[Fireball]].")),
             [("Fireball".into(), LinkTarget::Note("Fireball".into()))]
+        );
+        // A relative Markdown link to a note is a note link (`relative_note`), and one to a
+        // note no one wrote is marked missing; a picture's file and a web page are not notes.
+        assert_eq!(
+            links_of(&indexed(
+                "Cast [it](Fireball.md), [this](../spells/Fire%20Wall.md#Damage), [map](map.png) \
+                 and [web](https://a.example)."
+            )),
+            [
+                ("it".into(), LinkTarget::Note("Fireball".into())),
+                (
+                    "this".into(),
+                    LinkTarget::Missing("spells/Fire Wall#Damage".into())
+                ),
+                ("web".into(), LinkTarget::Url("https://a.example".into())),
+            ]
         );
         // Issue 994: the Reader draws the one parse of the words (`note_editor::parse`), so the
         // index changes no block, and the note's model reads the same blocks. A link's `|` in a
