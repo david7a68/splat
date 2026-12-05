@@ -156,6 +156,8 @@ pub struct Markdown {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The find whose matches the document marks (`find`).
     find: Option<super::find::FindHandle>,
+    /// How the find's replace changes the document's words (`replace`).
+    replace: Option<super::find::Replacer>,
 }
 
 struct Hole {
@@ -371,6 +373,7 @@ impl Markdown {
             landing: None,
             entry: None,
             find: None,
+            replace: None,
         }
     }
 
@@ -598,6 +601,14 @@ impl Markdown {
     /// (`jump::PaneJump`): only that pane's jump lands on this document's headings.
     pub fn lands(mut self, landing: &Landing) -> Self {
         self.landing = Some(landing.clone());
+        self
+    }
+
+    /// How the find's replace (Ctrl+H) changes the words: the owner of the words makes each
+    /// replace an edit of its own (the note editor in Write). Without it, the find bar shows no
+    /// replace row for this document.
+    pub fn replace(mut self, replace: super::find::Replacer) -> Self {
+        self.replace = Some(replace);
         self
     }
 
@@ -1081,7 +1092,7 @@ impl RenderOnce for Markdown {
                         found
                     }
                 });
-                Some(find.report(&self.id, found, window, cx))
+                Some(find.report(&self.id, found, self.replace.clone(), window, cx))
             }
             _ => {
                 if kept.read(cx).found.is_some() {

@@ -687,6 +687,43 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         before_key,
         "Undo of the key gives back the words and the selection"
     );
+    // The find's replace (Ctrl+H): the ranges still a match become the words, all as one step,
+    // the caret after the last; a range no longer a match, or out of order, is left. Undo gives
+    // back the exact words and the selection.
+    let before = (doc.model.source().to_owned(), doc.model.selection());
+    let steps = doc.steps().0;
+    let wolves = before.0.find("Wolves").expect("the words");
+    let (edit, count) = doc
+        .model
+        .replace_matches(
+            &[0..4, 5..6, wolves..wolves + 6, 1..3],
+            "Fox",
+            |words, range| matches!(&words[range.clone()], "Road" | "Wolves"),
+        )
+        .expect("two ranges are still matches");
+    assert_eq!(count, 2);
+    doc.hand(Taken::Edited(edit));
+    let replaced = before
+        .0
+        .replacen("Road", "Fox", 1)
+        .replacen("Wolves", "Fox", 1);
+    assert_eq!(doc.model.source(), replaced);
+    let caret = replaced.rfind("Fox").expect("the last replace") + 3;
+    assert_eq!(doc.model.selection(), Some(Selection::caret(caret)));
+    assert_eq!(doc.steps().0, steps + 1, "a replace is one step");
+    assert!(doc.undo());
+    assert_eq!(
+        (doc.model.source().to_owned(), doc.model.selection()),
+        before,
+        "Undo of the replace gives back the words and the selection"
+    );
+    assert!(
+        doc.model
+            .replace_matches(&[0..4], "Fox", |_, _| false)
+            .is_none(),
+        "no match left: nothing changes"
+    );
+    assert_eq!(doc.model.source(), before.0);
     // A program's own replace is one step that Undo takes back, the selection with it.
     let before = (doc.model.source().to_owned(), doc.model.selection());
     let words = format!("{}Ash.\n", doc.model.source());

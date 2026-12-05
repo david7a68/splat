@@ -311,7 +311,8 @@ impl NoteEditor {
 
     /// The host's find (`kit::find`): the drawn blocks mark its matches while its bar is open,
     /// and its current match comes into the note's view. The open block shows its source as
-    /// typed, unmarked.
+    /// typed, unmarked. The find's replace (Ctrl+H, with `FindHandle::on_replace` on the host)
+    /// changes the note through its one edit path: each replace is one Undo step.
     pub fn find(mut self, find: &super::find::FindHandle) -> Self {
         self.find = Some(find.clone());
         self
@@ -675,7 +676,16 @@ fn document(
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .when_some(landing, |reader, landing| reader.lands(landing))
-        .when_some(find, |reader, find| reader.find(find))
+        .when_some(find, |reader, find| {
+            let replacing = state.clone();
+            reader
+                .find(find)
+                .replace(Rc::new(move |query, ranges, with, window, cx| {
+                    replacing.update(cx, |state, cx| {
+                        state.replace(query, ranges, with, window, cx)
+                    })
+                }))
+        })
         .source_probe(probe)
         // The Reader says only what the press is on; the byte comes from the editor's one
         // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.

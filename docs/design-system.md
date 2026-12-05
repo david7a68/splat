@@ -937,6 +937,15 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   takes the keyboard with its words selected; else the first text's bar opens. While a raised layer is drawn
   (a `Dialog`, a `kit::layer` menu, the full-size figure, the slash menu), Ctrl+F chooses only from the
   targets in the top layer and does nothing under it: a new raised layer starts with `find::layer_start`.
+- Find and replace (Ctrl+H, `find::FindReplace`, taken by `FindHandle::on_replace` on the host): the find bar
+  opens, and while a document drawn can replace its words (`Markdown::replace`: the note editor in Write) a
+  second row shows under it: the `Replace with` field, then `Replace` and `Replace all` (quiet buttons).
+  Enter in the field replaces the current match and the next becomes current; Ctrl+Alt+Enter replaces every
+  match. A replace changes only `found::Match::source`: the source bytes that hold the match exactly as it is
+  drawn (a match across a mark, a field drawn in other words, or a cell whose row the source does not pair
+  match for match has none, and is left). The document checks each range is still a match and makes them one
+  edit through its own edit path (`NoteModel::replace_matches`): one Undo step in the note. The count's place
+  says what the replace did (`Replaced 3`, `Replaced 3; 1 left (formatting)`) until the DM's next move.
 
 ### Known gaps
 

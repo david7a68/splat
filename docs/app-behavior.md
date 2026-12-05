@@ -59,6 +59,10 @@ This reference describes how Splat behaves across pages. The
   Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
+- Ctrl+H in a note in Write opens the find bar with a `Replace with` row.
+  Enter there replaces the current match, Ctrl+Alt+Enter (or `Replace all`)
+  every match. Each replace is one Ctrl+Z in the note. A match that crosses
+  formatting (`**bold** word`) is not replaced, and the bar says so.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a

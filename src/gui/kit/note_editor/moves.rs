@@ -1928,6 +1928,32 @@ impl NoteState {
         }
     }
 
+    /// The find's replace (Ctrl+H, `kit::find::Replacer`): the ranges still a match of `query`
+    /// become `with`, as one edit of the DM's through the note's one edit path (one Undo step).
+    /// How many it replaced.
+    pub(super) fn replace(
+        &mut self,
+        query: &crate::gui::kit::find::Needle,
+        ranges: &[std::ops::Range<usize>],
+        with: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        self.inputs += 1;
+        let replaced = self.dm(window, cx, |model, _, _| {
+            model.replace_matches(ranges, with, |words, range| {
+                query.matches(words, range.clone()).first() == Some(range)
+            })
+        });
+        let count = replaced.map_or(0, |(edit, count)| {
+            self.note.edited(edit);
+            count
+        });
+        self.flush(window, cx);
+        cx.notify();
+        count
+    }
+
     /// Ctrl+Enter: with the caret inside a link's source, follow it (as Ctrl+click does); else
     /// nothing, and no line is added. The link resolves against the whole note.
     fn follow_link_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {

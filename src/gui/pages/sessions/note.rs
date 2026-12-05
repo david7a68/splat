@@ -612,6 +612,7 @@ fn drawn_editor(
     let drawn = div()
         .key_context("SessionNote")
         .on_action(find.on_find())
+        .on_action(find.on_replace())
         .child(find.region())
         .relative()
         .size_full()

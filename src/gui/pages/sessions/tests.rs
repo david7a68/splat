@@ -5812,6 +5812,45 @@ fn find_in_the_note() {
             .is_empty(),
         "no mark stays after the bar closes"
     );
+    // Ctrl+H in Write: the bar opens with its replace row. Enter in the row replaces the
+    // current match, Ctrl+Alt+Enter every match, each through the note's edit path: each is one
+    // Ctrl+Z in the note, which puts back the exact words.
+    let original = note_words(&mut shell);
+    shell.press("ctrl-h");
+    assert!(
+        shell.bounds("Replace with").is_some(),
+        "Ctrl+H shows the replace row"
+    );
+    shell.click("Replace with");
+    shell.type_text("Lamp");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell).matches("Lamp line").count(),
+        1,
+        "Enter replaces the current match"
+    );
+    assert!(painted(&mut shell, "Replaced 1"), "{:?}", shell.texts());
+    capture(&mut shell, "session-find__03-replace__960x1080");
+    shell.press("ctrl-alt-enter");
+    let all = note_words(&mut shell);
+    assert!(
+        !all.to_lowercase().contains("lantern") && all.contains("Lamp line 7 "),
+        "Replace all replaces every match: {all}"
+    );
+    assert!(painted(&mut shell, "Replaced 39"), "{:?}", shell.texts());
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell).matches("Lamp line").count(),
+        1,
+        "one Ctrl+Z takes back Replace all"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        original,
+        "and one more the first replace"
+    );
     // Read: a press in the text, then Ctrl+F with the keyboard on the page. The bar opens with
     // its words.
     shell.click("Read");
