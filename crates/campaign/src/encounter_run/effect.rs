@@ -5,7 +5,7 @@
 //!
 //! An effect's life is one state machine: `Time` holds its state, and `Effect::step` is the one
 //! function that moves it, for a turn's start or end (`Move::Turn`) and for the DM's presses
-//! (`Move::Spend`, `Move::Recharge`). Which turn moves it is its `Clock`.
+//! (`Move::Spend`, `Move::Recharge`, `Move::Refill`). Which turn moves it is its `Clock`.
 use crate::content::overrides::same_condition;
 use serde::{Deserialize, Serialize};
 use splat_content::dice::Random;
@@ -84,10 +84,13 @@ impl Time {
 pub enum Move<'a> {
     /// This edge of the turn of the participant with this key.
     Turn { edge: Edge, whose: &'a str },
-    /// One use spent. At none left, the DM's press gives every use back: a hand edit.
+    /// One use spent. At none left it is refused: a counter at 0 stays at 0 until its turn
+    /// or a `Refill` gives the uses back.
     Spend,
     /// A ready recharge is spent; a spent one rolls a d6 on the run's dice.
     Recharge,
+    /// The DM's hand edit: every use back, or a spent recharge ready without a roll.
+    Refill,
 }
 
 /// What a move changed: the Log's line and, for a press that rolled, its result (X4).
@@ -154,9 +157,28 @@ impl Effect {
                 let Time::Uses { uses, left } = time else {
                     return Err("That effect has no uses.".into());
                 };
-                *left = if *left == 0 { *uses } else { *left - 1 };
+                if *left == 0 {
+                    return Err(format!(
+                        "No use of {name} is left. Refill it to give the uses back."
+                    ));
+                }
+                *left -= 1;
                 Ok(said(format!("{name}: {left} of {uses} left.")))
             }
+            Move::Refill => match time {
+                Time::Uses { uses, left } if *left < *uses => {
+                    *left = *uses;
+                    Ok(said(format!("{who}: {name} back to {uses}.")))
+                }
+                Time::Recharge { spent, .. } if *spent => {
+                    *spent = false;
+                    Ok(said(format!("{who}: {name} ready.")))
+                }
+                Time::Uses { .. } | Time::Recharge { .. } => {
+                    Err(format!("{name} is already full."))
+                }
+                _ => Err("That effect has no uses or recharge.".into()),
+            },
             Move::Recharge => match time {
                 Time::Recharge {
                     spent: spent @ false,
@@ -415,8 +437,8 @@ impl From<&str> for Condition {
     }
 }
 
-/// The DM's press on the effect at `at` of the participant at `index`: `Move::Spend` or
-/// `Move::Recharge`, through `Effect::step`.
+/// The DM's press on the effect at `at` of the participant at `index`: `Move::Spend`,
+/// `Move::Recharge` or `Move::Refill`, through `Effect::step`.
 pub fn press<C>(
     state: &mut super::State<C>,
     index: usize,
@@ -425,6 +447,7 @@ pub fn press<C>(
 ) -> Result<Stepped, String> {
     let refused = || match to {
         Move::Spend => "That effect has no uses.",
+        Move::Refill => "That effect has no uses or recharge.",
         _ => "That effect has no recharge.",
     };
     let p = state
@@ -488,10 +511,7 @@ pub fn passed<C>(
     let Some(to) = state.participants.get(to) else {
         return Vec::new();
     };
-    let (from, to) = (
-        from.unwrap_or(i64::MIN),
-        to.initiative.unwrap_or(i64::MIN),
-    );
+    let (from, to) = (from.unwrap_or(i64::MIN), to.initiative.unwrap_or(i64::MIN));
     let crossed = |count: i64| {
         if wrapped {
             from >= count || to < count
@@ -977,6 +997,30 @@ mod tests {
             Condition::Effect(legendary.clone()),
             "Legendary actions 1 of 3"
         );
+        // At 0 a counter stays at 0: no use is left to spend, and a press gives none back.
+        spend(&mut legendary);
+        let mut at_zero = legendary.clone();
+        assert_eq!(
+            at_zero
+                .step("drake", "Drake", Move::Spend, &mut random)
+                .err(),
+            Some("No use of Legendary actions is left. Refill it to give the uses back.".into())
+        );
+        assert_eq!(
+            Condition::Effect(at_zero.clone()),
+            "Legendary actions 0 of 3"
+        );
+        let refilled = at_zero
+            .step("drake", "Drake", Move::Refill, &mut random)
+            .unwrap()
+            .unwrap();
+        assert_eq!(refilled.line, "Drake: Legendary actions back to 3.");
+        assert_eq!(
+            at_zero
+                .step("drake", "Drake", Move::Refill, &mut random)
+                .err(),
+            Some("Legendary actions is already full.".into())
+        );
         let turn = |edge, whose| Move::Turn { edge, whose };
         // Another's turn, or the end of its own, gives nothing back; the start of its own
         // turn gives every use back.
@@ -1004,6 +1048,22 @@ mod tests {
                 .is_none()
         );
         assert_eq!(Condition::Effect(spit), "Ember Spit 1 of 2");
+        let mut ready = counters[1].clone();
+        let Condition::Effect(breath) = &mut ready else {
+            panic!("an effect");
+        };
+        breath
+            .step("drake", "Drake", Move::Recharge, &mut random)
+            .unwrap();
+        let line = breath
+            .step("drake", "Drake", Move::Refill, &mut random)
+            .unwrap()
+            .map(|stepped| (stepped.line, stepped.roll.is_none()));
+        assert_eq!(
+            line,
+            Some(("Drake: Fire Breath ready.".into(), true)),
+            "a refill makes a recharge ready without a roll"
+        );
         // A spent recharge rolls at the start of its turn, and says the result.
         let Condition::Effect(mut breath) = counters[1].clone() else {
             panic!("an effect");

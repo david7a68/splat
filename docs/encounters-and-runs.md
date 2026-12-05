@@ -72,20 +72,24 @@ Moving the current participant takes effect after **Next turn**.
   turn. Add `, start of turn` to count at its start, or `, end of Mara’s turn`
   to count on another participant's turn, such as the caster's; that turn's
   reminders name it. `Dodge until the start of its next turn` lasts one turn.
-  `Lair action at 20` reminds you when the turn passes initiative 20.
+  `Lair action at 20` reminds you when the turn passes initiative 20, once a
+  round. A participant with no initiative counts as last.
   `on its turn` repeats a reminder. You choose when to remove the effect.
 - A creature's stat block gives its counters when it joins the run: its
   legendary actions, which come back at the start of its turn; each
   `(Recharge 5–6)` action, which rolls at the start of its turn when spent and
-  says the result; and each `(2/Day)` action, which only goes down. You can
-  change each one as any other effect.
+  says the result; and each `(2/Day)` action, which only goes down. A counter
+  at 0 stays at 0 until its turn gives the uses back or you select **Refill**
+  in the row's menu (Shift+F10), which also spends, marks and rolls them. You
+  can change each one as any other effect.
 - Damage to a row marked Conc gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
   menu (Shift+F10) to roll it or record it. A spell tile of a spell that needs
   concentration marks its caster.
 - Rolled damage of a type that the target resists, is immune or vulnerable to
   shows on its row with the damage after it, such as `Resists fire: 6`. The
-  row's menu puts that number in Amount. You decide.
+  row's menu puts that number in Amount. A defence with conditions, such as
+  `from magic weapons`, shows its words and both numbers. You decide.
 - **Copy log** in the Log tab copies the whole log, oldest first, as text.
 - Enter a dice expression such as `2d6 + 3` in **Dice**, then select **Roll**.
   The result goes in the log. Undo applies to the preceding change. The roll

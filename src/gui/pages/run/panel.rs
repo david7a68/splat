@@ -1479,7 +1479,7 @@ pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
         )
         .into_any_element();
     }
-    let copied = run.log_copied == Some(*run.revision);
+    let copied = run.log_is_copied();
     let copy = div()
         .flex()
         .flex_row()
@@ -1495,8 +1495,7 @@ pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
                     cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
                         // Made at the press: a long Log costs nothing on each frame.
                         if let Some(run) = root.app.encounters.run_mut() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(run.log_text()));
-                            run.log_copied = Some(*run.revision);
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(run.copy_log()));
                         }
                         cx.notify();
                     }),

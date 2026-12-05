@@ -306,9 +306,7 @@ pub fn defences(entry: &Entry) -> Vec<Defence> {
                 .iter()
                 .map(|piece| {
                     let piece = piece.trim_start_matches("and ").trim();
-                    let (word, rest) = piece
-                        .split_once(char::is_whitespace)
-                        .unwrap_or((piece, ""));
+                    let (word, rest) = piece.split_once(char::is_whitespace).unwrap_or((piece, ""));
                     let rest = rest.trim().to_lowercase();
                     let rest = match rest.strip_prefix("damage") {
                         Some(after) if after.is_empty() || after.starts_with(' ') => {
@@ -319,7 +317,10 @@ pub fn defences(entry: &Entry) -> Vec<Defence> {
                     (word.to_lowercase(), rest)
                 })
                 .collect();
-            let shared = pieces.last().map(|(_, rest)| rest.clone()).unwrap_or_default();
+            let shared = pieces
+                .last()
+                .map(|(_, rest)| rest.clone())
+                .unwrap_or_default();
             for (word, rest) in &pieces {
                 let known = DEFENCES.into_iter().find(|known| {
                     word.split(|c: char| !c.is_alphanumeric())
@@ -891,9 +892,7 @@ mod tests {
 
     #[test]
     fn printed_lists_name_only_their_values() {
-        let fields = concat!(
-            "| Size | Medium |\n| Type | Fiend (Devil) |\n| Alignment | Lawful Evil |\n| Speed | 30 ft., Fly 40 ft. (hover) |\n| Challenge | 1/4 (XP 50; PB +2) |\n| Languages | Understands Common and Draconic but can’t speak |\n| Resistances | Cold; Piercing damage from weapons wielded by creatures under the effect of a Bless spell |\n| Immunities | Fire, Poison; Charmed (except from its vampire master), Poisoned |\n| Habitat | Forest, Planar (Abyss, Nine Hells) |\n| Vulnerabilities | Thunder; Bludgeoning, Piercing, and Slashing from nonmagical attacks |",
-        );
+        let fields = "| Size | Medium |\n| Type | Fiend (Devil) |\n| Alignment | Lawful Evil |\n| Speed | 30 ft., Fly 40 ft. (hover) |\n| Challenge | 1/4 (XP 50; PB +2) |\n| Languages | Understands Common and Draconic but can’t speak |\n| Resistances | Cold; Piercing damage from weapons wielded by creatures under the effect of a Bless spell |\n| Immunities | Fire, Poison; Charmed (except from its vampire master), Poisoned |\n| Habitat | Forest, Planar (Abyss, Nine Hells) |\n| Vulnerabilities | Thunder; Bludgeoning, Piercing, and Slashing from nonmagical attacks |";
         let facets = creature(fields);
         let values = |facet| facets.values(facet).collect::<Vec<_>>();
         assert_eq!(values(Facet::Movement), ["Fly", "Hover"]);
@@ -928,7 +927,10 @@ mod tests {
                 ("Piercing", Some(bless.to_owned())),
                 ("Fire", None),
                 ("Poison", None),
-                ("Charmed", Some("(except from its vampire master)".to_owned())),
+                (
+                    "Charmed",
+                    Some("(except from its vampire master)".to_owned())
+                ),
                 ("Poisoned", None),
                 ("Thunder", None),
                 ("Bludgeoning", nonmagical.clone()),

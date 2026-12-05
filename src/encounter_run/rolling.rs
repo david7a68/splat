@@ -227,6 +227,11 @@ pub enum RowChoice {
     ConcRoll,
     /// Put the damage after the row's defences in Amount (`Run::defence`).
     Defended(i64),
+    /// A counter of the row, by its place in its conditions: the same commands as the
+    /// counter's own press on the row.
+    Spend(usize),
+    Recharge(usize),
+    Refill(usize),
 }
 
 /// An attack's damage held back from Amount because the total was short of the AC: the
@@ -790,6 +795,15 @@ impl Run {
                 self.follow_with_keyboard();
                 return;
             }
+            RowChoice::Spend(at) | RowChoice::Recharge(at) | RowChoice::Refill(at) => {
+                self.run_command(match choice {
+                    RowChoice::Spend(_) => Command::Spend(row, at),
+                    RowChoice::Recharge(_) => Command::Recharge(row, at),
+                    _ => Command::Refill(row, at),
+                });
+                self.follow_with_keyboard();
+                return;
+            }
             RowChoice::ConcSave(made) => {
                 self.run_command(Command::ConcSave(row, made));
                 // The menu closes: the keyboard goes back for the next number.
@@ -909,6 +923,45 @@ impl Run {
                     ])
                     .collect(),
             ));
+        }
+        // The row's counters, for the keyboard: each with the moves its state allows.
+        let counters: Vec<(String, RowChoice)> = self
+            .state
+            .participants
+            .get(row)
+            .into_iter()
+            .flat_map(|p| p.conditions.iter().enumerate())
+            .flat_map(|(at, condition)| {
+                let name = condition.name();
+                match condition.time() {
+                    Some(super::effect::Time::Uses { uses, left }) => [
+                        (left > 0).then(|| {
+                            (
+                                format!("Spend one use of {name} ({left} of {uses} left)"),
+                                RowChoice::Spend(at),
+                            )
+                        }),
+                        (left < uses).then(|| (format!("Refill {name}"), RowChoice::Refill(at))),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                    Some(super::effect::Time::Recharge { spent: false, .. }) => {
+                        vec![(format!("Mark {name} spent"), RowChoice::Recharge(at))]
+                    }
+                    Some(super::effect::Time::Recharge { spent: true, .. }) => vec![
+                        (
+                            format!("Roll the recharge of {name}"),
+                            RowChoice::Recharge(at),
+                        ),
+                        (format!("Mark {name} ready"), RowChoice::Refill(at)),
+                    ],
+                    _ => Vec::new(),
+                }
+            })
+            .collect();
+        if !counters.is_empty() {
+            sections.push(("Counters".to_owned(), counters));
         }
         sections
     }

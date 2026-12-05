@@ -1049,13 +1049,21 @@ fn second_line(
                                 None => run.open_conditions_tab(),
                             }
                         }
+                        // A press on a counter or a concentration mark acts on its own row
+                        // and keeps the selection, its targets and the rolled damage.
                         Act::Effect(act, at, name) => {
-                            run.select(index);
-                            let there = run.state.participants[index]
+                            let condition = run.state.participants[index]
                                 .conditions
                                 .get(at)
-                                .is_some_and(|condition| condition.name() == name);
-                            if there {
+                                .filter(|condition| condition.name() == name);
+                            let empty = matches!(
+                                condition.and_then(Condition::time),
+                                Some(Time::Uses { left: 0, .. })
+                            );
+                            if empty {
+                                // None left: the row menu has Refill; a press gives none back.
+                                kit::menu::open_popup(row_menu_id(&key), window, cx);
+                            } else if condition.is_some() {
                                 run.run_command(match act {
                                     EffectAct::Spend => Command::Spend(index, at),
                                     EffectAct::Recharge => Command::Recharge(index, at),
@@ -1064,7 +1072,6 @@ fn second_line(
                             }
                         }
                         Act::ConcSave(bonus) => {
-                            run.select(index);
                             if bonus.is_some() {
                                 run.roll_conc_save(index);
                             } else {
@@ -1106,7 +1113,7 @@ fn act_name(p: &Participant, act: &Act, words: &str) -> String {
         Act::Effect(EffectAct::Remove, _, name) => format!("Remove {name}"),
         Act::Effect(EffectAct::Spend, at, name) => match condition(*at).and_then(Condition::time) {
             Some(Time::Uses { left: 0, .. }) => {
-                format!("Give back every use of {name} of {}", p.name)
+                format!("No use of {name} of {} is left: open its menu", p.name)
             }
             _ => format!("Spend one use of {name} of {}", p.name),
         },

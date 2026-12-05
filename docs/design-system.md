@@ -2781,10 +2781,14 @@ after it move only at `last round` and `time is up`, when the DM must look. Its 
 round`, `Bless · time is up` (the `result.warning` icon, words in `text`), `Legendary actions 2 of 3`, `Fire
 Breath ready`, `Fire Breath spent ⚄`. An official condition's name opens its rule; the count is its own
 target of at least `XL`: a running count or words shown on each turn open Conditions, `time is up` removes,
-uses spend one (at none, give all back), a ready recharge is marked spent and a spent one rolls 1d6: its die
+uses spend one (at none it stays at 0 and opens the row's menu, where `Refill` gives the uses back), a ready
+recharge is marked spent and a spent one rolls 1d6: its die
 shows in the dice total's place, named `Rolled 2 for Cinder Drake: Fire Breath`, and the run's footer and the
 total's hover say `Rolled 2 for Cinder Drake: Fire Breath still spent.` until the DM's next act: any step, roll or
-Undo. The row's
+Undo. The row's menu (Shift+F10) has the same moves under `Counters`: `Spend one use of Legendary actions (2 of 3
+left)`, `Refill Legendary actions`, `Mark Fire Breath spent`, `Roll the recharge of Fire Breath` and `Mark Fire Breath
+ready`, each the same command as the press. A press on a counter or a concentration DC acts on its own row and
+changes no selection, target, ½ mark or Amount. The row's
 hover and accessible name hold every whole word. After damage to a row marked Conc, `Conc save DC 12` ends
 its second line while that row's save is due, only in the room that the effects leave; else only in the hover and the
 accessible name. The save is the row's, in the run's state (`State::conc_checks`): it ends when the DM records it
@@ -2804,9 +2808,13 @@ Rolled damage of a type keeps its parts by type with its result (an attack's bad
 a target row whose defences name that type ends its roll words with them and the damage after them, `· Resists
 fire: 6` (`Run::defence`, from `creature_filter::defences`, the one reader the filters use too; immune is 0,
 resistance halves, vulnerability doubles, on the target's own share of a save). It ends with the result it reads.
-For the only target, the row's menu offers `Use 6 in Amount`; the DM decides. The Log tab's `Copy log` (quiet,
-`line_start`) copies the run's name and its whole Log, oldest first, as plain text, made at the press; `Log
-copied.` stands beside it until the run's next step or Undo.
+For the only target, the row's menu offers `Use 6 in Amount`; the DM decides. A defence with words that limit it
+(`Piercing damage from magic weapons`; in a group such as `Bludgeoning, Piercing, and Slashing from nonmagical
+attacks` the last words limit each piece) says them and both numbers, `· Resists piercing from magic weapons: 10 or
+20`, and the menu offers `Use 10 in Amount: it holds` and `Use 20 in Amount: it does not`, never one number as fact.
+The Log tab's `Copy log` (quiet, `line_start`) copies the run's name and its whole Log, oldest first, as plain text,
+made at the press; `Log copied.` stands beside it while the Log is the one it copied: the run's next step, Undo or
+any new line, such as a dock roll's, ends it.
 
 The notice line has a third part after the state notice and the sheet summary: the current turn's reminders,
 from effects with a time, `Tone::Info` icon `PIN` and `text` words. They show whole in the room that the state
