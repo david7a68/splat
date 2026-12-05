@@ -17,6 +17,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, mpsc},
 };
+use splat_content::matching::choices::ChoiceList;
 use uuid::Uuid;
 
 use crate::matching::{self, Rank, Typed, names_lower_word};
@@ -379,6 +380,9 @@ pub struct ContentIndex {
     /// Each World note's fault, the one record its list row, the header's count and the count's
     /// menu read. Found the first time a page asks; a file change makes a new index (FI2).
     note_faults: std::sync::OnceLock<world::NoteFaults>,
+    /// The lists World's value pickers offer (Stat block, Place, Part of), made the first time a
+    /// picker opens; a file change makes a new index (`world_choices`).
+    world_choices: std::sync::OnceLock<WorldChoices>,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Vec<String>>,
     /// World notes whose name another World note also has, found once when the index loads, so
@@ -1617,6 +1621,39 @@ impl ContentIndex {
     /// A World note's name as a result or a chooser shows it: with its folder when another World
     /// note has the same name (`Watch House (Locations)`), so the two can be told apart. The
     /// shared names are found when the index loads.
+    /// The lists World's value pickers offer, each with its name index, made once for this
+    /// index (the first time a picker opens): never at a frame or a key.
+    pub fn world_choices(&self) -> &WorldChoices {
+        self.world_choices.get_or_init(|| {
+            let row = |at: usize| {
+                let entry = &self.items[at].entry;
+                (entry.id, entry.name.clone(), Some(entry.path.clone()))
+            };
+            let notes: Vec<usize> = self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.is_private() && item.entry.kind == "world")
+                .map(|(at, _)| at)
+                .collect();
+            let location = |at: &usize| {
+                world::world_type(&self.items[*at].entry) == world::WorldType::LOCATION
+            };
+            let places = notes
+                .iter()
+                .filter(|at| location(at))
+                .chain(notes.iter().filter(|at| !location(at)));
+            WorldChoices {
+                notes: ChoiceList::new(notes.iter().map(|&at| row(at))),
+                places: ChoiceList::new(places.map(|&at| row(at))),
+                creatures: ChoiceList::new(self.creatures.iter().map(|&at| {
+                    let item = &self.items[at];
+                    (item.entry.id, item.entry.name.clone(), Some(item.owner.clone()))
+                })),
+            }
+        })
+    }
+
     pub(crate) fn shown_name(&self, at: usize) -> String {
         #[cfg(any(test, feature = "test-support"))]
         SHOWN_NAMES.with(|count| count.set(count.get() + 1));
@@ -3219,6 +3256,16 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
 #[path = "lookup/held.rs"]
 mod held;
 pub use held::{HeldEnd, HeldNpc};
+
+/// What World's value pickers offer (`ContentIndex::world_choices`): the campaign's World notes
+/// in index order (Part of), the same with locations first (Place), and the creatures (Stat
+/// block). Each row's key is its note's id; two of one name show their file, or a creature's
+/// owner.
+pub struct WorldChoices {
+    pub notes: ChoiceList<Uuid>,
+    pub places: ChoiceList<Uuid>,
+    pub creatures: ChoiceList<Uuid>,
+}
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
 

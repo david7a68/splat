@@ -14,6 +14,7 @@ use gpui::{
     AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
 };
+use splat_content::matching::choices::{ChoiceDetail, ChoiceList, Found};
 use uuid::Uuid;
 
 /// The label column of a value row.
@@ -391,7 +392,7 @@ pub(crate) fn render_reader(
     if editing {
         // The edit form takes the value rows' place; the text stays below it.
         column = column.child(super::panes::edit_form(
-            root, host, item, index, campaign, cx,
+            root, host, item, index, campaign, window, cx,
         ));
     } else {
         column = column.child(faults(&facts, host, item, campaign, cx));
@@ -1223,7 +1224,7 @@ fn values(
     }
     let reader = &mut host.reader(root);
     if reader.picker_view().is_some() {
-        column = column.child(picker(root, host, item, index, false, cx));
+        column = column.child(picker(root, host, item, index, false, window, cx));
     }
     column = column.child(status_field(root, host, item, cx));
     if crate::world::fights(&item.entry) {
@@ -1355,15 +1356,18 @@ fn place_chooser(
     column.into_any_element()
 }
 
-/// The open picker of a value: its search field, its matches, Part of's removes, a new
-/// location's form, `Clear value` and `Cancel`. `in_form`: the edit form's picker, whose choice
-/// goes to the form (its groups), not to the note.
+/// The open picker of a value: a `kit::Picker` over the campaign's notes (Place, Part of) or
+/// creatures (Stat block), opened with it, whose first row is `Clear value` and, for Place and
+/// Part of, a last row that creates a note of the typed words. Part of also shows its
+/// `Remove <group>` and `Cancel`; the other pickers close as their search closes. `in_form`: the
+/// edit form's picker, whose choice goes to the form (its groups), not to the note.
 pub(super) fn picker(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
     index: &ContentIndex,
     in_form: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let reader = &mut host.reader(root);
@@ -1374,10 +1378,19 @@ pub(super) fn picker(
     let Some(view) = reader.picker_view() else {
         return div().into_any_element();
     };
+    let key = view.key;
+    let picker_id = host.id(gpui::ElementId::Name(format!("world-picker-{key}").into()));
     if view.focus {
         reader.picker_focused();
+        kit::picker::open(picker_id.clone(), window, cx);
+    } else if key != "part_of" && !kit::menu::is_open(&picker_id, cx) {
+        // Its search closed with no choice (Escape, a press outside): so does the picker.
+        reader.escape();
+        window.refresh();
+        return div().into_any_element();
     }
-    let (matches, removes) = reader.picker_matches(item, index, draft);
+    let leave_out = reader.picker_leave_out(item, index, draft);
+    let removes = reader.picker_removes(item, draft);
     let id = item.entry.id;
     let pick = move |cx: &mut Context<SplatRoot>, pick: PickAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
@@ -1391,123 +1404,174 @@ pub(super) fn picker(
             }
         })
     };
+    let (trigger, placeholder) = match key {
+        "in" => ("Place", "Choose a place"),
+        "part_of" => ("Add to a group", "Add to a group"),
+        _ => ("Stat block", "Choose a stat block"),
+    };
+    let mut part = kit::Picker::new(
+        picker_id,
+        trigger,
+        ValueChoices {
+            key,
+            leave_out: leave_out.clone(),
+        },
+        cx,
+    )
+    .search_name(view.label)
+    .placeholder(placeholder)
+    .clear("Clear value");
+    // The value now: the note's place or stat block. Part of has several: its first group
+    // stands for them, so `Clear value` is not marked while it has one (the groups are left
+    // out of the rows, so no row is marked either).
+    let now = if key == "part_of" {
+        leave_out.get(1).and_then(|group| index.position(*group))
+    } else {
+        host.reader(root)
+            .value_rows(item, index)
+            .into_iter()
+            .find(|row| row.key == key)
+            .and_then(|row| match row.value {
+                ValueShown::Link(at, _) => Some(at),
+                _ => None,
+            })
+    };
+    if let Some(at) = now {
+        let words = if key == "part_of" {
+            placeholder.to_owned()
+        } else {
+            index.items[at].entry.name.clone()
+        };
+        part = part.chosen(words, Some(index.items[at].entry.id));
+    }
+    part = match key {
+        "in" => part.create("Create location"),
+        "part_of" => part.create("Create group"),
+        _ => part,
+    };
+    let part = part.on_pick(move |root, pick, _, cx| {
+        let Some((campaign, index)) = super::world(root) else {
+            return;
+        };
+        let Some(at) = index.position(id) else {
+            return;
+        };
+        let act = match pick {
+            kit::Pick::Row(to) => match index.position(to) {
+                Some(to) => PickAct::Match(to),
+                None => return,
+            },
+            kit::Pick::Clear => PickAct::Clear,
+            kit::Pick::Create(words) if key == "in" => PickAct::CreateLocation(words.to_string()),
+            kit::Pick::Create(words) => PickAct::CreateGroup(words.to_string()),
+        };
+        let item = &index.items[at];
+        let page = ReaderAct {
+            reader: host.reader(root),
+            nav: None,
+        };
+        let nav = if in_form {
+            page.reader.pick_into_draft(act, item, &index, &campaign);
+            None
+        } else {
+            page.reader.pick_and_change(act, item, &index, &campaign)
+        };
+        if let Some(nav) = nav.or(page.nav) {
+            host.take_nav(root, nav, &index);
+        }
+        cx.notify();
+    });
     let mut column = div()
         .flex()
         .flex_col()
         .gap(theme::XS)
         .py(theme::S)
         .max_w(theme::FORM_WIDTH)
-        .child(
-            kit::TextField::new(
-                host.id(gpui::ElementId::Name(
-                    format!("world-picker-{}", view.key).into(),
-                )),
-                view.search,
-            )
-            .search()
-            .placeholder(view.label)
-            .name(view.label)
-            .focus_selected(view.focus)
-            .on_change(on_words(cx, move |root, words| {
-                host.reader(root).set_picker_search(words);
-            }))
-            .on_escape(on_key(cx, move |root, campaign, index, _, _| {
-                if let Some(at) = index.position(id) {
-                    let _ = host.reader(root).pick_value(
-                        PickAct::Cancel,
-                        &index.items[at],
-                        index,
-                        campaign,
-                        None,
-                    );
-                }
-            })),
-        );
-    for (at, name) in matches {
-        // The match by its identity: its place is found again at the press.
-        let to = index.items[at].entry.id;
-        column = column.child(
-            kit::Link::new(host.id(("world-pick", at)), name)
-                .wrap()
-                .on_click(on_item::<gpui::ClickEvent>(
-                    cx,
-                    host,
-                    id,
-                    move |page, item, index, campaign| {
-                        let pick = PickAct::Match(index.position(to)?);
-                        if in_form {
-                            page.reader.pick_into_draft(pick, item, index, campaign);
-                            None
-                        } else {
-                            page.reader.pick_and_change(pick, item, index, campaign)
-                        }
-                    },
-                )),
-        );
+        .child(part);
+    if key == "part_of" {
+        for (at, name) in removes.into_iter().enumerate() {
+            column = column.child(
+                kit::Button::quiet(host.id(("world-pick-remove", at)), name)
+                    .line_start()
+                    .on_click(pick(cx, PickAct::Remove(at))),
+            );
+        }
+        column = column.child(kit::button::line(vec![
+            kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
+                .on_click(pick(cx, PickAct::Cancel)),
+        ]));
     }
-    for (at, name) in removes.into_iter().enumerate() {
-        column = column.child(
-            kit::Button::quiet(host.id(("world-pick-remove", at)), name)
-                .line_start()
-                .on_click(pick(cx, PickAct::Remove(at))),
-        );
+    column.into_any_element()
+}
+
+/// A World value picker's list (`ContentIndex::world_choices`), less the notes it leaves out:
+/// the note itself, and for Part of the groups it is already part of. It reads the index the
+/// page reads, made once for each read of the notes; its revision is that index's.
+struct ValueChoices {
+    key: &'static str,
+    leave_out: Vec<Uuid>,
+}
+
+impl ValueChoices {
+    fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
+        let choices = index.world_choices();
+        match self.key {
+            "in" => &choices.places,
+            "part_of" => &choices.notes,
+            _ => &choices.creatures,
+        }
     }
-    if view.key == "in" {
-        let reason = view
-            .new_location
-            .trim()
-            .is_empty()
-            .then_some("Type a name first.");
-        column = column.child(
-            kit::QuietSection::new(
-                host.id(("world-new-location", id.as_u128() as u64)),
-                "New location…",
-            )
-            .child(kit::field(
-                "Location name",
-                None,
-                None,
-                kit::TextField::new(
-                    host.id(("world-new-location-name", id.as_u128() as u64)),
-                    view.new_location,
-                )
-                .name("Location name")
-                .on_change(on_words(cx, move |root, words| {
-                    host.reader(root).set_new_location(words);
-                })),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(theme::S)
-                    .child(
-                        kit::Button::secondary(
-                            host.id("world-create-location"),
-                            "Create location here",
-                        )
-                        .blocked(reason)
-                        .on_click(pick(cx, PickAct::CreateLocation)),
-                    )
-                    .when_some(reason, |line, reason| {
-                        line.child(kit::text(theme::Type::Small, theme::colors().muted, reason))
-                    }),
-            ),
-        );
+}
+
+impl kit::PickerSource<SplatRoot> for ValueChoices {
+    type Key = Uuid;
+    type Matches = Option<Found>;
+    type Revision = Option<u64>;
+
+    fn revision(&self, root: &SplatRoot) -> Option<u64> {
+        root.app.lookup.index().map(|index| index.generation())
     }
-    let mut actions = Vec::new();
-    if view.key != "part_of" {
-        actions.push(
-            kit::Button::quiet(host.id("world-pick-clear"), "Clear value")
-                .on_click(pick(cx, PickAct::Clear)),
-        );
+
+    fn find(&self, root: &SplatRoot, words: &str) -> Option<Found> {
+        let index = root.app.lookup.index()?;
+        Some(self.list(&index).find(words, &self.leave_out))
     }
-    actions.push(
-        kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
-            .on_click(pick(cx, PickAct::Cancel)),
-    );
-    column.child(kit::button::line(actions)).into_any_element()
+
+    fn count(&self, found: &Option<Found>) -> usize {
+        found.as_ref().map_or(0, Found::len)
+    }
+
+    fn rows(
+        &self,
+        root: &SplatRoot,
+        found: &Option<Found>,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<Uuid>> {
+        let (Some(index), Some(found)) = (root.app.lookup.index(), found) else {
+            return Vec::new();
+        };
+        let creature = self.key == "creature";
+        self.list(&index)
+            .rows(found, range)
+            .into_iter()
+            .map(|row| kit::PickerRow {
+                key: row.key,
+                words: row.words.into(),
+                detail: row.detail.map(|detail| match detail {
+                    ChoiceDetail::File(owner) if creature => kit::picker::Detail::Words(owner.into()),
+                    ChoiceDetail::File(path) => kit::picker::Detail::Path(path.into()),
+                    ChoiceDetail::Place(place) => {
+                        kit::picker::Detail::Words(format!("Note {place}").into())
+                    }
+                }),
+            })
+            .collect()
+    }
+
+    fn position(&self, root: &SplatRoot, found: &Option<Found>, key: &Uuid) -> Option<usize> {
+        let index = root.app.lookup.index()?;
+        self.list(&index).position(found.as_ref()?, key)
+    }
 }
 
 /// The Status field while it is open: its words, and while they differ from the note's, the

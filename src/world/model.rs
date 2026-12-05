@@ -95,9 +95,7 @@ pub struct PickerView {
     pub key: &'static str,
     /// The search field's name and placeholder (`Find a location`).
     pub label: &'static str,
-    pub search: String,
-    pub new_location: String,
-    /// The field asks for the keyboard once.
+    /// The search is to open, once, as the picker opens.
     pub focus: bool,
 }
 
@@ -111,8 +109,10 @@ pub enum PickAct {
     /// `Clear value`.
     Clear,
     Cancel,
-    /// `Create location here`.
-    CreateLocation,
+    /// `Create location “words”` (Place): a new location note, which becomes the place.
+    CreateLocation(String),
+    /// `Create group “words”` (Part of): a new faction note, which joins the groups.
+    CreateGroup(String),
 }
 
 /// An open `Add to Log` field.
@@ -729,11 +729,7 @@ impl Reader {
             self.status_editing = true;
             self.status_select = true;
         } else {
-            self.picker = Some(Picker {
-                key,
-                focus: true,
-                ..Default::default()
-            });
+            self.picker = Some(Picker { key, focus: true });
         }
     }
 
@@ -775,8 +771,6 @@ impl Reader {
                 "part_of" => "Find a group",
                 _ => "Find a stat block",
             },
-            search: picker.search.clone(),
-            new_location: picker.new_location.clone(),
             focus: picker.focus,
         })
     }
@@ -788,18 +782,6 @@ impl Reader {
         }
     }
 
-    pub fn set_picker_search(&mut self, words: &str) {
-        if let Some(picker) = &mut self.picker {
-            words.clone_into(&mut picker.search);
-        }
-    }
-
-    pub fn set_new_location(&mut self, words: &str) {
-        if let Some(picker) = &mut self.picker {
-            words.clone_into(&mut picker.new_location);
-        }
-    }
-
     /// The groups the picker starts from: the draft's, or the note's.
     fn picker_groups(item: &Item, draft_groups: Option<&[Value]>) -> Vec<Value> {
         draft_groups.map_or_else(
@@ -808,63 +790,35 @@ impl Reader {
         )
     }
 
-    /// The picker's matches (at most five), by place and the name they show, and Part of's
-    /// `Remove <group>` names.
-    pub fn picker_matches(
+    /// The notes the open picker leaves out: the note itself, and for Part of the groups it is
+    /// already part of (a few).
+    pub fn picker_leave_out(
         &self,
         item: &Item,
         index: &ContentIndex,
         draft_groups: Option<&[Value]>,
-    ) -> (Vec<(usize, String)>, Vec<String>) {
-        let Some(picker) = &self.picker else {
-            return (Vec::new(), Vec::new());
-        };
-        let key = picker.key;
-        let groups = Self::picker_groups(item, draft_groups);
-        let joined: Vec<usize> = groups
+    ) -> Vec<Uuid> {
+        let mut out = vec![item.entry.id];
+        if self.picker.as_ref().is_some_and(|picker| picker.key == "part_of") {
+            out.extend(
+                Self::picker_groups(item, draft_groups)
+                    .iter()
+                    .filter_map(|value| index.world_value_target(value))
+                    .map(|at| index.items[at].entry.id),
+            );
+        }
+        out
+    }
+
+    /// Part of's `Remove <group>` names, one for each group, while its picker is open.
+    pub fn picker_removes(&self, item: &Item, draft_groups: Option<&[Value]>) -> Vec<String> {
+        if self.picker.as_ref().is_none_or(|picker| picker.key != "part_of") {
+            return Vec::new();
+        }
+        Self::picker_groups(item, draft_groups)
             .iter()
-            .filter_map(|value| index.world_value_target(value))
-            .collect();
-        let matches = if key == "creature" {
-            index.creatures_matching(&picker.search, 5)
-        } else {
-            let wanted = picker.search.to_lowercase();
-            let mut found: Vec<(bool, usize)> = index
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(at, i)| {
-                    i.is_private()
-                        && i.entry.kind == "world"
-                        && i.entry.id != item.entry.id
-                        && !(key == "part_of" && joined.contains(at))
-                        && i.entry.name.to_lowercase().contains(&wanted)
-                })
-                .map(|(at, i)| {
-                    (
-                        key == "in" && world_type(&i.entry) != crate::world::WorldType::LOCATION,
-                        at,
-                    )
-                })
-                .collect();
-            found.sort_by_key(|&(later, _)| later);
-            found.into_iter().map(|(_, at)| at).take(5).collect()
-        };
-        let removes = if key == "part_of" {
-            groups
-                .iter()
-                .map(|group| format!("Remove {}", link_name(group, "group")))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        (
-            matches
-                .into_iter()
-                .map(|at| (at, index.shown_name(at)))
-                .collect(),
-            removes,
-        )
+            .map(|group| format!("Remove {}", link_name(group, "group")))
+            .collect()
     }
 
     /// The value a picker press chooses (`Value::Null` clears it), or none; the picker closes
@@ -898,8 +852,8 @@ impl Reader {
             PickAct::Remove(_) => None,
             PickAct::Clear => Some(Value::Null),
             PickAct::Cancel => None,
-            PickAct::CreateLocation => {
-                let name = picker.new_location.trim().to_owned();
+            PickAct::CreateLocation(ref name) => {
+                let name = name.trim().to_owned();
                 if name.is_empty() {
                     return None;
                 }
@@ -915,6 +869,25 @@ impl Reader {
                     }
                 }
             }
+            PickAct::CreateGroup(ref name) if key == "part_of" => {
+                let name = name.trim().to_owned();
+                if name.is_empty() {
+                    return None;
+                }
+                match create_at(campaign, &name, &WorldType::from_words("faction"), "") {
+                    Ok((_, path)) => {
+                        // By its file, as Place's `Always use this one` links.
+                        let mut groups = groups;
+                        groups.push(format!("[[{}]]", path.trim_end_matches(".md")).into());
+                        Some(Value::Sequence(groups))
+                    }
+                    Err(error) => {
+                        self.error = Some(error);
+                        None
+                    }
+                }
+            }
+            PickAct::CreateGroup(_) => None,
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;

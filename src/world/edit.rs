@@ -2262,11 +2262,7 @@ impl Reader {
 
     /// `Change` of a value in the form: its picker opens (Part of waits while it is not read).
     pub fn press_draft_change(&mut self, key: &'static str) {
-        self.picker = Some(super::Picker {
-            key,
-            focus: true,
-            ..Default::default()
-        });
+        self.picker = Some(super::Picker { key, focus: true });
     }
 
     /// A picker press in the edit form: the value it chooses goes to the form, not the note.

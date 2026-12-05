@@ -978,6 +978,7 @@ pub(super) fn edit_form(
     item: &Item,
     index: &ContentIndex,
     campaign: &Campaign,
+    window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = theme::colors();
@@ -1101,7 +1102,7 @@ pub(super) fn edit_form(
             );
         }
         if picker_key == Some(key) {
-            form = form.child(super::reader::picker(root, host, item, index, true, cx));
+            form = form.child(super::reader::picker(root, host, item, index, true, window, cx));
         }
     }
     form = form.child(kit::field(

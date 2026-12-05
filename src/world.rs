@@ -1764,11 +1764,11 @@ pub fn make_npc_note(
     Ok(id)
 }
 
+/// An open value picker: its value's key, and whether its search is still to open (once).
+/// The search's words are the kit picker's own (`kit::Picker`).
 #[derive(Default)]
 struct Picker {
     key: &'static str,
-    search: String,
-    new_location: String,
     focus: bool,
 }
 

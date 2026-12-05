@@ -1194,38 +1194,63 @@ fn world_broken_note_repair() {
     shell.capture("world-broken-note__10-broken-note-repaired__1200x800");
 }
 
-/// Escape closes an open picker, and the page keeps the note.
+/// A value's picker is a search (`kit::Picker`): Change opens it with the keyboard in its
+/// search; `Clear value` is its first row and `Create location “words”` its last; two notes of
+/// one name are two rows, told apart by their folders, and Down, Enter picks the second by its
+/// id. Escape closes the picker, and the page keeps the note.
 #[test]
 fn world_escape_closes_a_picker() {
     let mut shell = world("world-escape", default_size());
-    let rook = entry(&mut shell, "NPCs/Rook.md", "Rook", "npc", "");
+    entry(&mut shell, "Locations/Old Yard.md", "Old Yard", "location", "");
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_in: '[[Old Yard]]'",
+        "Keeps the yard.\n",
+    );
+    let north = entry(&mut shell, "Locations/North/Gate House.md", "Gate House", "location", "");
+    let south = entry(&mut shell, "Locations/South/Gate House.md", "Gate House", "location", "");
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
-    shell.click("Change Stat block");
+    shell.click("Change Place");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_some()));
-    // #1013 item 9: the picker's own actions are one line of quiet actions.
-    one_line_of_actions(&mut shell, "Clear value", "Cancel");
+    shell.type_text("gate house");
+    let rows = [
+        ("Gate House · Locations/North", north),
+        ("Gate House · Locations/South", south),
+    ]
+    .map(|(name, id)| (shell.bounds(name).map(|at| at.origin.y), id));
+    assert!(
+        rows.iter().all(|(at, _)| at.is_some())
+            && shell.bounds("Clear value").is_some()
+            && shell.bounds("Create location “gate house”").is_some(),
+        "two places of one name are two rows, after Clear value, before Create: {rows:?}"
+    );
     shell.capture("world-escape__01-picker-open__1200x800");
+    let second = rows
+        .iter()
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+        .map(|(_, id)| *id)
+        .unwrap();
+    shell.press("down");
+    shell.press("enter");
+    let path = root(&mut shell).join("NPCs/Rook.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let file = if second == south { "South" } else { "North" };
+    assert!(
+        saved.contains(&format!("[[Locations/{file}/Gate House|Gate House]]")),
+        "Rook's place is the second Gate House, by its file: {saved}"
+    );
+    reload(&mut shell, None);
+    shell.click("Change Stat block");
+    assert!(shell.bounds("Find a stat block").is_some(), "its search is open");
     shell.press("escape");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_none()));
+    assert!(shell.bounds("Find a stat block").is_none(), "and its search");
     assert_eq!(
         shell.read(|root| root.app.world_page.selected()),
         Some(rook)
-    );
-}
-
-/// `first` and `second` are one line of quiet actions (`kit::button::line`, #1013 item 9): the
-/// second stands `S` after the first's frame, or starts its line where the first does.
-fn one_line_of_actions(shell: &mut Shell, first: &str, second: &str) {
-    let one = shell.bounds(first).expect(first);
-    let two = shell.bounds(second).expect(second);
-    assert!(
-        if two.top() > one.bottom() {
-            two.left() == one.left()
-        } else {
-            two.left() == one.right() + crate::gui::theme::S
-        },
-        "{first} and {second} are one line of actions: {one:?} {two:?}"
     );
 }
 
