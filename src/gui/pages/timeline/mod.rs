@@ -513,13 +513,22 @@ fn add_kind(root: &mut SplatRoot, kind: Kind) {
     app.timeline_page.record_added(id, &app.timeline);
 }
 
+/// A kind's word on the Add strip. A fight here is a Timeline event with no encounter, so its
+/// button says so; the plan's `Fight` picks an encounter.
+fn add_word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Encounter => "Fight event",
+        kind => kind.word(),
+    }
+}
+
 /// Whether every kind of the Add strip fits on its line in `room` (`hanging_add_strip`'s fit):
 /// the buttons' natural widths and the gaps between them.
 fn strip_fits(window: &Window, room: Pixels) -> bool {
     use crate::gui::pages::trackers::measure;
     let buttons: Pixels = ADD_KINDS
         .iter()
-        .map(|kind| measure::button_width(window, kind.word(), true))
+        .map(|&kind| measure::button_width(window, add_word(kind), true))
         .fold(px(0.0), |a, b| a + b);
     buttons + XS * (ADD_KINDS.len() - 1) as f32 <= room
 }
@@ -554,10 +563,15 @@ fn add_strip(
         .children(ADD_KINDS.iter().filter(|kind| shown(kind)).map(|&kind| {
             kit::Button::quiet(
                 SharedString::from(format!("timeline-add-{}", kind.word())),
-                kind.word(),
+                add_word(kind),
             )
             .icon(kind_icon(kind))
-            .name(format!("Add {}", kind.word()))
+            .name(format!("Add {}", add_word(kind)))
+            .when(kind == Kind::Encounter, |button| {
+                button.hint(
+                    "Adds a fight to the timeline. To plan an encounter, use a session’s plan.",
+                )
+            })
             .density(Density::Read)
             .blocked(blocked)
             .on_click(cx.listener(move |root, _, _, cx| {
@@ -573,7 +587,7 @@ fn add_strip(
             .collect();
         let hint = rest
             .iter()
-            .map(|kind| kind.word())
+            .map(|&kind| add_word(kind))
             .collect::<Vec<_>>()
             .join(", ");
         let mut more = kit::MenuButton::new(
@@ -586,7 +600,7 @@ fn add_strip(
         );
         for kind in rest {
             more = more.item(
-                kit::MenuItem::new(kind.word())
+                kit::MenuItem::new(add_word(kind))
                     .icon(kind_icon(kind))
                     .blocked(blocked)
                     .on_click(cx.listener(move |root, _, _, cx| {

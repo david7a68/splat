@@ -511,7 +511,7 @@ fn the_add_strip_shares_more_when_short() {
         shell.read(|root| root.app.lookup.open),
         "Lookup beside the page"
     );
-    for kept in ["Add Fight", "Add Long rest"] {
+    for kept in ["Add Fight event", "Add Long rest"] {
         assert!(shell.bounds(kept).is_some(), "{kept} stays on the line");
     }
     assert!(shell.bounds("Add Day").is_none(), "Day goes to More");
