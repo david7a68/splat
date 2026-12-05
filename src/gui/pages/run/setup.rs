@@ -101,8 +101,8 @@ fn message_footer(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> 
     })
 }
 
-/// The header: the title with the ties, Roll NPCs and Begin combat with its reason; the
-/// ready line; then Add to fight and Undo.
+/// The header: the title with the ties, Roll NPCs and Begin combat; the line with why Begin
+/// combat waits or who goes first; then Add to fight and Undo.
 fn header(
     run: &Run,
     begin_focus: Option<&gpui::FocusHandle>,
@@ -171,11 +171,6 @@ fn header(
                     run.panel = Panel::Reference;
                     run.run_command(Command::Begin);
                 })),
-        )
-        .children(
-            blocked
-                .clone()
-                .map(|reason| kit::text(Type::Small, c.muted, reason)),
         );
     let first = div()
         .flex()
@@ -185,7 +180,16 @@ fn header(
         .child(title)
         .child(roll)
         .child(begin);
-    let ready = blocked.is_none().then(|| {
+    // Why Begin combat waits, or who goes first, on the line under the header: it wraps there
+    // and never pushes the button into the side panel.
+    let ready = if let Some(reason) = blocked.clone() {
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .child(kit::text(Type::Small, c.muted, reason).min_w_0())
+            .into_any_element()
+    } else {
         let first = run
             .state
             .order
@@ -212,7 +216,7 @@ fn header(
             .child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
             .child(kit::text(Type::Small, c.muted, words).min_w_0())
             .into_any_element()
-    });
+    };
     let undo = if run.history.is_empty() {
         div()
             .flex()
@@ -255,7 +259,7 @@ fn header(
         .gap(theme::XS)
         .pb(theme::XS)
         .child(first)
-        .children(ready)
+        .child(ready)
         .child(
             div()
                 .flex()

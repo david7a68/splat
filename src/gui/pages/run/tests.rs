@@ -404,6 +404,17 @@ fn encounter_run_small() {
         "10",
         "I puts the offer in Amount"
     );
+
+    // The Keys panel lists the key table at the narrowest window.
+    shell.click("Keys");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Shift+F10 or Menu"),
+        "the panel names the row menu's keys"
+    );
+    shell.capture("encounter-run__09b-keys-panel__960x640");
 }
 
 /// Setup: rows with their initiative, Roll NPCs, Begin combat waits for initiative, and typed
