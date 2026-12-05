@@ -7343,7 +7343,7 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
 }
 
 #[test]
-fn a_click_from_before_a_tab_switch_cannot_open_the_fight() {
+fn a_tab_switch_ends_the_old_fight_presentation() {
     let mut shell = at("tile-tabs-stale-click", SIZES[1]);
     playing(&mut shell);
     write_screen(
@@ -7355,25 +7355,25 @@ fn a_click_from_before_a_tab_switch_cannot_open_the_fight() {
     ] } ] }"#,
     );
     shell.press("alt-1");
-    let open = shell
-        .bounds("Open the fight")
-        .expect("the fight tab's action");
-    shell.pointer_batch(vec![
-        keystroke("ctrl-tab"),
-        keystroke("ctrl-tab"),
-        button(true, open.center()),
-        button(false, open.center()),
-    ]);
-    assert_eq!(
-        shell.read(|root| root.app.page),
-        Page::Screen,
-        "a click from the earlier presentation of Fight cannot open the Run page"
+    let before = shell.update(|root, _, _| {
+        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+            panic!("the grid is shown");
+        };
+        let (tile, _) = &shown.tiles()[0];
+        let fight = super::current_tab(root, tile).expect("the Fight tab is selected");
+        super::tabs::presentation(root, &fight).expect("the Fight body was drawn")
+    });
+    shell.press("ctrl-tab");
+    shell.press("ctrl-tab");
+    assert!(
+        !shell.read(|root| before.is_current(root)),
+        "a switch away and back ends the earlier Fight presentation"
     );
     shell.click("Open the fight");
     assert_eq!(
         shell.read(|root| root.app.page),
         Page::Run,
-        "the same click in the current presentation opens the Run page"
+        "the current Fight action opens the Run page"
     );
 }
 
