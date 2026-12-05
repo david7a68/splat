@@ -60,38 +60,74 @@ pub fn bar_has_keyboard(window: &Window) -> bool {
         .any(|context| context.contains(BAR))
 }
 
-/// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case (each
-/// character compared in lower case, whole: a character whose lower case is two letters matches
-/// only both). Empty for an empty query.
-///
-/// It costs O(length of `within` + length of `query`): the text is put in lower case once, with
-/// each lower-case byte's source character, and `memchr::memmem` (Two-Way: linear time for any
-/// text and query, a pasted query that nearly matches a long run too) finds the query in it. A
-/// find that lands inside one character's lower case is not a match, and the next search starts
-/// one byte on.
+/// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case
+/// (`Needle::matches`). Empty for an empty query. A caller that finds one query in many texts
+/// makes its `Needle` once.
 pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
-    let needle: String = query.chars().flat_map(char::to_lowercase).collect();
-    let mut found = Vec::new();
-    let (Some(hay), false) = (text.get(within.clone()), needle.is_empty()) else {
-        return found;
-    };
-    let (folded, source) = folded(hay);
-    let finder = memchr::memmem::Finder::new(needle.as_bytes());
-    let mut from = 0;
-    while let Some(at) = finder.find(&folded.as_bytes()[from..]) {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    Needle::new(query).matches(text, within)
+}
+
+/// The DM's find words, made ready once for each change of them: in lower case, with their
+/// matcher (`memchr::memmem`, Two-Way). A find over many texts (each paragraph of a note) uses
+/// one, so a long pasted query is put in lower case and prepared once, not once per text.
+pub struct Needle {
+    words: String,
+    folded: String,
+    finder: memchr::memmem::Finder<'static>,
+}
+
+impl Needle {
+    pub fn new(words: &str) -> Self {
         #[cfg(test)]
-        TRIED.with(|tried| tried.set(tried.get() + 1));
-        let (start, end) = (from + at, from + at + needle.len());
-        match (source[start], source[end]) {
-            (Some(first), Some(last)) => {
-                found.push(within.start + first..within.start + last);
-                from = end;
-            }
-            _ => from = start + 1,
+        NEEDLES.with(|needles| needles.set(needles.get() + 1));
+        let folded: String = words.chars().flat_map(char::to_lowercase).collect();
+        let finder = memchr::memmem::Finder::new(folded.as_bytes()).into_owned();
+        Self {
+            words: words.to_owned(),
+            folded,
+            finder,
         }
     }
-    found
+
+    /// The matches in `text[within]`, in order and not overlapping, ignoring case (each
+    /// character compared in lower case, whole: a character whose lower case is two letters
+    /// matches only both). Empty for empty words.
+    ///
+    /// It costs O(length of `within` + length of the words): the text is put in lower case once,
+    /// with each lower-case byte's source character, and the matcher finds the words in it
+    /// (linear time for any text and words, a pasted query that nearly matches a long run too).
+    /// A find that lands inside one character's lower case is not a match, and the next search
+    /// starts one byte on.
+    pub fn matches(&self, text: &str, within: Range<usize>) -> Vec<Range<usize>> {
+        let mut found = Vec::new();
+        let (Some(hay), false) = (text.get(within.clone()), self.folded.is_empty()) else {
+            return found;
+        };
+        let (folded, source) = folded(hay);
+        let mut from = 0;
+        while let Some(at) = self.finder.find(&folded.as_bytes()[from..]) {
+            #[cfg(test)]
+            TRIED.with(|tried| tried.set(tried.get() + 1));
+            let (start, end) = (from + at, from + at + self.folded.len());
+            match (source[start], source[end]) {
+                (Some(first), Some(last)) => {
+                    found.push(within.start + first..within.start + last);
+                    from = end;
+                }
+                _ => from = start + 1,
+            }
+        }
+        found
+    }
 }
+
+/// The DM's words while the bar is open and holds some, made ready, as one version: a document
+/// keys its matches by its revision, so a frame that changes nothing neither copies nor compares
+/// the words.
+pub(super) type Query = Rc<Revised<Needle>>;
 
 /// `hay` in lower case, and for each of its bytes (and its end) the byte of `hay` whose
 /// character's lower case starts there; `None` inside one character's lower case.
@@ -111,6 +147,8 @@ fn folded(hay: &str) -> (String, Vec<Option<usize>>) {
 thread_local! {
     /// The places `matches` tried a match at, for the near-miss bound.
     pub(crate) static TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The needles made (`Needle::new`), for the bound of one per query.
+    pub(crate) static NEEDLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The documents a find's reports and frame ends looked at, for the cost bound of a text
     /// of many documents.
     pub(crate) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -253,6 +291,8 @@ impl Bar {
 #[derive(Default)]
 struct State {
     bar: Bar,
+    /// The open bar's words, made ready (`Needle`), made again only when they change.
+    query: Option<Query>,
     /// The documents' matches in the last frame that drew them, in draw order.
     shown: Vec<Reported>,
     /// Each shown document's first match, counted over the documents before it, and the total:
@@ -287,6 +327,19 @@ impl FindHandle {
         let mut state = self.0.borrow_mut();
         let bar = std::mem::take(&mut state.bar);
         state.bar = bar.step(step);
+        // The query follows the open bar's words: made again only when they change.
+        let words = match &state.bar {
+            Bar::Open(open) if !open.words.is_empty() => Some(open.words.as_str()),
+            _ => None,
+        };
+        let same = match (&state.query, words) {
+            (Some(query), Some(words)) => query.words == words,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            state.query = words.map(|words| Rc::new(Revised::new(Needle::new(words))));
+        }
     }
 
     fn open_state(&self) -> Option<Open> {
@@ -300,11 +353,9 @@ impl FindHandle {
         self.open_state().is_some()
     }
 
-    /// The DM's words while the bar is open and holds some: what a document marks.
-    pub(super) fn words(&self) -> Option<String> {
-        self.open_state()
-            .map(|open| open.words)
-            .filter(|words| !words.is_empty())
+    /// The DM's words while the bar is open and holds some, made ready: what a document marks.
+    pub(super) fn query(&self) -> Option<Query> {
+        self.0.borrow().query.clone()
     }
 
     /// Ctrl+F in the host: the bar opens, or, open, its field takes the keyboard again with its
@@ -395,22 +446,24 @@ impl FindHandle {
         window: &mut Window,
         cx: &mut App,
     ) -> Marks {
-        let open = self.open_state().unwrap_or_default();
         let (current, reveal) = {
             let mut state = self.0.borrow_mut();
+            let (current, reveal) = match &state.bar {
+                Bar::Open(open) => (open.current, open.reveal),
+                Bar::Closed { .. } => (None, false),
+            };
             #[cfg(test)]
             WALKED.with(|walked| walked.set(walked.get() + 1));
             // A document the last frame did not draw starts after every match counted.
             let before = state.starts.get(id).copied().unwrap_or(state.total);
-            let current = open
-                .current
+            let current = current
                 .and_then(|at| at.checked_sub(before))
                 .filter(|at| *at < found.len());
             state.drawing.push(Reported {
                 id: id.clone(),
                 found: found.clone(),
             });
-            (current, open.reveal && current.is_some())
+            (current, reveal && current.is_some())
         };
         self.schedule(window, cx);
         Marks {

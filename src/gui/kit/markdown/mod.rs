@@ -617,7 +617,8 @@ struct KeptFound {
     /// The version of the blocks the matches were found in: they are made again with the words
     /// or their context.
     blocks: Option<crate::design::memo::Revision>,
-    words: String,
+    /// The version of the find's words (`find::Query`).
+    query: crate::design::memo::Revision,
     within: Range<usize>,
     /// The note editor's open block, which shows its source (`found::Shown::hole`).
     hole: Option<Range<usize>>,
@@ -931,7 +932,7 @@ impl RenderOnce for Markdown {
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
         // The find's words, while its bar is open: the document marks their matches.
-        let find_words = self.find.as_ref().and_then(super::find::FindHandle::words);
+        let find_words = self.find.as_ref().and_then(super::find::FindHandle::query);
         let track_source = on_press_source.is_some()
             || !self.selection.is_empty()
             || find_words.is_some()
@@ -1051,7 +1052,7 @@ impl RenderOnce for Markdown {
                 let found = kept.update(cx, |kept, _| match &kept.found {
                     Some(found)
                         if found.blocks == kept.blocks_made
-                            && found.words == words
+                            && found.query == words.revision()
                             && found.within == within
                             && found.hole == hole =>
                     {
@@ -1067,11 +1068,11 @@ impl RenderOnce for Markdown {
                         let found = Rc::new(crate::design::memo::Revised::new(found::matches(
                             &shown,
                             within.clone(),
-                            &words,
+                            &**words,
                         )));
                         kept.found = Some(KeptFound {
                             blocks: kept.blocks_made,
-                            words,
+                            query: words.revision(),
                             within,
                             hole,
                             found: found.clone(),

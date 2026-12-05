@@ -9,7 +9,7 @@
 //! source itself is searched.
 use super::parse::Block;
 use super::source::{BlockSource, ShownByte, SourceByte};
-use crate::gui::kit::find;
+use crate::gui::kit::find::Needle;
 use std::ops::Range;
 
 /// A document as it is drawn: its prepared blocks, each with its source when the blocks keep it,
@@ -24,11 +24,12 @@ pub(super) struct Shown<'a> {
 /// The matches of `query` in the words `shown` draws within source bytes `within`, as source
 /// ranges in source order. It costs O(length of the words + matches log matches), once for each
 /// change of the words, the query or the open block: never on a frame that changes nothing.
-pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
+pub(super) fn matches(
+    shown: &Shown<'_>,
+    within: Range<usize>,
+    query: &Needle,
+) -> Vec<Range<usize>> {
     let mut found = Vec::new();
-    if query.is_empty() {
-        return found;
-    }
     let hole = shown
         .hole
         .clone()
@@ -51,7 +52,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &str) -> V
                     continue;
                 };
                 let text = &paragraph.words.text;
-                for range in find::matches(text, 0..text.len(), query) {
+                for range in query.matches(text, 0..text.len()) {
                     let start = map.at(ShownByte(range.start), false);
                     let end = map.at(ShownByte(range.end), true);
                     if let (Some(SourceByte(start)), Some(SourceByte(end))) = (start, end) {
@@ -74,7 +75,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &str) -> V
                     let count: usize = (0..table.columns.len())
                         .map(|position| {
                             let cell = table.cell(row, position);
-                            find::matches(cell, 0..cell.len(), query).len()
+                            query.matches(cell, 0..cell.len()).len()
                         })
                         .sum();
                     if keep(&line) {
@@ -90,7 +91,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &str) -> V
                 let count: usize = rows
                     .iter()
                     .flatten()
-                    .map(|cell| find::matches(cell, 0..cell.len(), query).len())
+                    .map(|cell| query.matches(cell, 0..cell.len()).len())
                     .sum();
                 if keep(&range) {
                     found.extend(std::iter::repeat_n(range, count));
@@ -105,7 +106,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &str) -> V
                     block_source.range.start.0,
                     block_source.range.end.0,
                 );
-                let count = find::matches(title, 0..title.len(), query).len();
+                let count = query.matches(title, 0..title.len()).len();
                 if keep(&range) {
                     found.extend(std::iter::repeat_n(range, count));
                 }
@@ -125,7 +126,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &str) -> V
     }
     if let Some(hole) = hole {
         let part = hole.start.max(within.start)..hole.end.min(within.end);
-        found.extend(find::matches(shown.source, part, query));
+        found.extend(query.matches(shown.source, part));
     }
     found.sort_by_key(|range| (range.start, range.end));
     found
@@ -174,7 +175,7 @@ mod tests {
             source: markdown,
             hole,
         };
-        matches(&shown, 0..markdown.len(), query)
+        matches(&shown, 0..markdown.len(), &Needle::new(query))
             .into_iter()
             .map(|range| markdown[range].to_owned())
             .collect()
