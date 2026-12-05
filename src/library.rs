@@ -2420,11 +2420,11 @@ impl Library {
         }
     }
 
-    /// Delete entry: the open entry's file goes, while it holds the words the Library read, and
-    /// the newest kept result keeps its exact bytes for Undo. Only an entry the campaign owns,
-    /// with no unsaved draft.
+    /// Delete entry: the open entry's file goes, while it holds the words the Library read
+    /// (`file_batch::remove_seen`), and its result keeps the exact bytes it removed for Undo. Only
+    /// an entry the campaign owns, with no unsaved draft, in a file and folder Splat may write.
     fn delete_entry(&mut self) {
-        use splat_campaign::file_batch::write;
+        use splat_campaign::file_batch::{Print, Written, remove_seen};
         let Some(i) = self.selected() else {
             return;
         };
@@ -2438,22 +2438,11 @@ impl Library {
         let Ok(path) = note_path(root, &note.path) else {
             return;
         };
-        // The bytes on disk are the ones the Library read (line endings aside), or nothing goes.
-        let bytes = match fs::read(&path) {
-            Ok(bytes)
-                if String::from_utf8_lossy(&bytes).replace("\r\n", "\n") == note.text.as_str() =>
-            {
-                bytes
-            }
-            _ => {
-                self.error = Some(
-                    splat_campaign::file_batch::Refusal::Changed
-                        .words(&path)
-                        .into(),
-                );
-                return;
-            }
-        };
+        // A file Splat may not save, it may not delete either.
+        if let Some(read_only) = ReadOnly::of(root, &path) {
+            self.error = Some(read_only.delete_reason().to_owned().into());
+            return;
+        }
         let names = self.loaded.as_ref().unwrap().dependents(note);
         let name = note.name().to_owned();
         let words = if names.is_empty() {
@@ -2465,18 +2454,14 @@ impl Library {
                 name_list(&names)
             )
         };
-        let campaign_path = campaign.path.clone();
-        let outcome = write(&path, Some(&bytes), None);
+        let (campaign_path, campaign_id) = (campaign.path.clone(), campaign.id);
+        let outcome = remove_seen(&path, &Print::of(note.text.as_bytes()));
         if let Some(error) = outcome.words(&path) {
             self.error = Some(error.into());
         }
-        if matches!(
-            outcome,
-            splat_campaign::file_batch::Written::Done(())
-                | splat_campaign::file_batch::Written::Unsynced(..)
-        ) {
+        if let Written::Done(bytes) | Written::Unsynced(bytes, _) = outcome {
             self.kept
-                .set_deleted((path, bytes, words, name, campaign.id));
+                .set_deleted((path, bytes, words, name, campaign_id));
             self.stale = true;
             self.content_changed = Some(campaign_path);
         }

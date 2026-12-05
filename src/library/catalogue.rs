@@ -3223,6 +3223,16 @@ impl ReadOnly {
             Self::Folder => "The campaign folder is read only. Make it writable, then Save again.",
         }
     }
+
+    /// Why Delete entry wrote nothing.
+    pub fn delete_reason(self) -> &'static str {
+        match self {
+            Self::File => "This file is read only. Make it writable, then delete it again.",
+            Self::Folder => {
+                "The campaign folder is read only. Make it writable, then delete the entry again."
+            }
+        }
+    }
 }
 
 pub fn write_note(

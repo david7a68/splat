@@ -489,6 +489,47 @@ fn library_scope() {
         .read(|root| root.app.library.open_file())
         .expect("the campaign Fireball's file");
     let bytes = std::fs::read(&file).unwrap();
+    let says = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains(words))
+    };
+    let set_mode = |path: &std::path::Path, mode| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // A read-only file stays, as it does for Save, and the reason says so.
+    set_mode(&file, 0o444);
+    shell.click("Delete entry");
+    set_mode(&file, 0o644);
+    assert!(
+        file.is_file() && says(&mut shell, "This file is read only."),
+        "Delete entry keeps a read-only file"
+    );
+    // A file that changed after the Library showed it keeps the other words.
+    let mut edited = bytes.clone();
+    edited.extend_from_slice(b"\nA line a sync added.\n");
+    splat_campaign::file_batch::outside::write(&file, &edited).unwrap();
+    shell.click("Delete entry");
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        edited,
+        "Delete entry keeps words it did not read"
+    );
+    // Line endings are not words: a note read with `\r\n` endings goes, and Undo puts those
+    // exact bytes back.
+    let crlf = String::from_utf8(bytes.clone())
+        .unwrap()
+        .replace('\n', "\r\n")
+        .into_bytes();
+    splat_campaign::file_batch::outside::write(&file, &crlf).unwrap();
+    reload(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.library.open_file()).as_ref(),
+        Some(&file),
+        "the reload keeps the campaign's Fireball open"
+    );
     shell.click("Delete entry");
     loaded(&mut shell);
     assert!(!file.exists(), "Delete entry removed {}", file.display());
@@ -504,9 +545,10 @@ fn library_scope() {
     loaded(&mut shell);
     assert_eq!(
         std::fs::read(&file).unwrap(),
-        bytes,
+        crlf,
         "Undo puts the exact bytes back"
     );
+    splat_campaign::file_batch::outside::write(&file, &bytes).unwrap();
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     scope(&mut shell, "Ashen Marches");
     shell.click("About Ashen Marches");
