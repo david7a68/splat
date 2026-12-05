@@ -113,12 +113,54 @@ pub fn with_other(name: Option<Rank>, other: bool) -> Option<Rank> {
     }
 }
 
-/// The different words in lower-case `text`, sorted, for a search of note text.
-pub fn word_set(text: &str) -> Vec<String> {
-    let mut set: Vec<String> = words(text).map(str::to_owned).collect();
-    set.sort_unstable();
-    set.dedup();
-    set
+/// Lower-case note text and the byte ranges of its different words, sorted by word.
+#[derive(Default)]
+pub struct TextWords {
+    text: Box<str>,
+    ranges: Box<[std::ops::Range<usize>]>,
+}
+
+impl std::ops::Deref for TextWords {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl TextWords {
+    pub fn new(text: String) -> Self {
+        let text = text.into_boxed_str();
+        let start = text.as_ptr().addr();
+        let mut ranges: Vec<_> = words(&text)
+            .map(|word| {
+                let at = word.as_ptr().addr() - start;
+                at..at + word.len()
+            })
+            .collect();
+        ranges.sort_unstable_by(|a, b| text[a.clone()].cmp(&text[b.clone()]));
+        ranges.dedup_by(|a, b| text[a.clone()] == text[b.clone()]);
+        Self {
+            text,
+            ranges: ranges.into_boxed_slice(),
+        }
+    }
+
+    /// A note's text used for finding links, with its search words kept by another reader.
+    pub fn unranked(text: String) -> Self {
+        Self {
+            text: text.into_boxed_str(),
+            ..Self::default()
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub fn words(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.ranges.iter().map(|span| &self.text[span.clone()])
+    }
 }
 
 /// How well a typed word fits a word. Better fits sort first.
@@ -234,21 +276,14 @@ impl Typed {
     /// A row found by its name or its lower-case text: the name as typed, then the text as
     /// typed (tier `from`), then each typed word in the text (`from + 1`) or the start of each
     /// (`from + 2`), then a typo in the name, then, last of all, a typo in the text.
-    /// `text_words` is `word_set` of the text.
-    pub fn with_text(
-        &self,
-        name: Option<Rank>,
-        text: &str,
-        text_words: &[String],
-        from: u8,
-    ) -> Option<Rank> {
+    pub fn with_text(&self, name: Option<Rank>, text: &TextWords, from: u8) -> Option<Rank> {
         if name.is_some_and(|rank| !rank.typo) {
             return name;
         }
-        if !self.phrase.is_empty() && text.contains(&self.phrase) {
+        if !self.phrase.is_empty() && text.as_str().contains(&self.phrase) {
             return Some(Rank::typed(from));
         }
-        match self.in_text(text_words) {
+        match self.in_text(text) {
             Some(Fit::Exact) => Some(Rank::typed(from + 1)),
             Some(Fit::Start) => Some(Rank::typed(from + 2)),
             _ if name.is_some() => name,
@@ -278,8 +313,8 @@ impl Typed {
     }
 
     /// The worst fit when each typed word fits some word of the text. `set` is sorted, as
-    /// `word_set` makes it. A word of the text can fit more than one typed word.
-    fn in_text(&self, set: &[String]) -> Option<Fit> {
+    /// `TextWords` makes it. A word of the text can fit more than one typed word.
+    fn in_text(&self, set: &TextWords) -> Option<Fit> {
         if self.words.is_empty() {
             return None;
         }
@@ -319,15 +354,17 @@ fn augment(
     false
 }
 
-fn best_in_set(set: &[String], typed: &str) -> Option<Fit> {
-    let from = set.partition_point(|word| word.as_str() < typed);
-    match set.get(from) {
+fn best_in_set(set: &TextWords, typed: &str) -> Option<Fit> {
+    let from = set
+        .ranges
+        .partition_point(|span| &set.text[span.clone()] < typed);
+    match set.ranges.get(from).map(|span| &set.text[span.clone()]) {
         Some(word) if word == typed => return Some(Fit::Exact),
         Some(word) if word.starts_with(typed) => return Some(Fit::Start),
         _ => {}
     }
     let limit = typos_allowed(typed);
-    (limit > 0 && set.iter().any(|word| within(word, typed, limit))).then_some(Fit::Typo)
+    (limit > 0 && set.words().any(|word| within(word, typed, limit))).then_some(Fit::Typo)
 }
 
 /// `fit` as typed: no typo.
@@ -481,7 +518,7 @@ mod tests {
 
     #[test]
     fn text_needs_each_typed_word_somewhere() {
-        let set = word_set("the smugglers hide in the harbor at night");
+        let set = TextWords::new("the smugglers hide in the harbor at night".into());
         assert_eq!(
             Typed::new("harbor smugglers").in_text(&set),
             Some(Fit::Exact)
@@ -594,25 +631,25 @@ mod tests {
     fn text_ranks_after_the_name_and_a_typo_in_text_comes_last() {
         let typed = Typed::new("smugglers");
         let text = "the smugglers hide here";
-        let set = word_set(text);
+        let set = TextWords::new(text.into());
         assert_eq!(
-            typed.with_text(Some(Rank::typed(2)), text, &set, 7),
+            typed.with_text(Some(Rank::typed(2)), &set, 7),
             Some(Rank::typed(2))
         );
-        assert_eq!(typed.with_text(None, text, &set, 7), Some(Rank::typed(7)));
+        assert_eq!(typed.with_text(None, &set, 7), Some(Rank::typed(7)));
         let typed = Typed::new("hide smugglers");
-        assert_eq!(typed.with_text(None, text, &set, 7), Some(Rank::typed(8)));
+        assert_eq!(typed.with_text(None, &set, 7), Some(Rank::typed(8)));
         assert_eq!(
-            typed.with_text(Some(Rank::typo(0)), text, &set, 7),
+            typed.with_text(Some(Rank::typo(0)), &set, 7),
             Some(Rank::typed(8))
         );
         let typed = Typed::new("smuglers");
         assert_eq!(
-            typed.with_text(Some(Rank::typo(0)), text, &set, 7),
+            typed.with_text(Some(Rank::typo(0)), &set, 7),
             Some(Rank::typo(0))
         );
-        assert_eq!(typed.with_text(None, text, &set, 7), Some(Rank::typo(1)));
-        assert_eq!(Typed::new("castle").with_text(None, text, &set, 7), None);
+        assert_eq!(typed.with_text(None, &set, 7), Some(Rank::typo(1)));
+        assert_eq!(Typed::new("castle").with_text(None, &set, 7), None);
     }
 
     #[test]

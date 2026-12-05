@@ -113,11 +113,6 @@ impl OfferedGroups {
         offered
     }
 }
-#[cfg(test)]
-fn stat(entry: &Entry, name: &str) -> Option<i64> {
-    let stat = entry.fields.get("splat_stats")?.get(name)?;
-    stat.get("value").and_then(Value::as_i64)
-}
 /// One creature of an encounter group: at full HP, on the group's side unless it says
 /// otherwise. A run needs known HP once combat begins, so a creature with none is refused.
 fn group_member(
@@ -4861,7 +4856,13 @@ impl Run {
         };
         for run in &mut runs {
             if run.id.is_some_and(|id| changed_elsewhere.contains(&id)) {
-                run.label.insert_str(after_copy(run), "Changed on disk · ");
+                run.label.insert_str(
+                    after_copy(run),
+                    &format!(
+                        "{} · ",
+                        crate::design::save_row::SaveWord::ChangedOnDisk.words()
+                    ),
+                );
             }
         }
         let mut identities = BTreeMap::<Uuid, Vec<PathBuf>>::new();
@@ -5754,7 +5755,7 @@ mod tests {
         assert_eq!(p.conditions, vec!["Poisoned"]);
         assert_eq!(p.successes, 1);
         entry.fields.insert("splat_stats".into(), Value::Null);
-        assert_eq!(stat(&p.definition, "max_hp"), Some(20));
+        assert_eq!(p.definition.fields.stat("max_hp"), Some(20));
         let mut run = run();
         let before = run.state.participants[1].hp();
         run.apply(Command::Damage(0, 8)).unwrap();
@@ -9632,6 +9633,7 @@ mod tests {
         late.apply(Command::Damage(0, 2)).unwrap();
         late.party = Some(Arc::new(vec![Arc::new(RunCreature {
             entry: definition,
+            source: None,
             lower: "hero".into(),
             detail: String::new(),
             hp_missing: false,
@@ -11060,6 +11062,7 @@ mod tests {
         entry.name = "Wolf".into();
         Arc::new(RunCreature {
             entry: Arc::new(entry),
+            source: None,
             lower: "wolf".into(),
             detail: "A wolf".into(),
             hp_missing: false,
@@ -11207,6 +11210,7 @@ mod tests {
         let named = |name: &str| {
             Arc::new(RunCreature {
                 entry: Arc::new(creature()),
+                source: None,
                 lower: name.into(),
                 detail: String::new(),
                 hp_missing: false,
@@ -11254,6 +11258,7 @@ mod tests {
         blank.fields.clear();
         let unknown = [Arc::new(RunCreature {
             entry: Arc::new(blank),
+            source: None,
             lower: "blank".into(),
             detail: String::new(),
             hp_missing: false,
@@ -11896,7 +11901,7 @@ mod tests {
         assert_eq!(p.initiative_bonus, Some(5));
         assert_eq!(p.side, "rivals");
         assert_eq!(p.conditions, vec!["Poisoned", "Prone"], "added to its own");
-        assert_eq!(stat(&p.definition, "max_hp"), Some(20));
+        assert_eq!(p.definition.fields.stat("max_hp"), Some(20));
         let changes = p.changes.as_ref().unwrap();
         assert_eq!(
             changes.base.max_hp,

@@ -2,7 +2,18 @@
   pkgs,
   lib,
   ...
-}: {
+}: let
+  # GUI test captures (`gui::harness`) use an Intel or AMD GPU when there is one, otherwise
+  # Mesa's software Vulkan driver.
+  lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json";
+  withSoftwareVulkan = command: ''
+    case ":$VK_DRIVER_FILES:" in
+      *":${lavapipe}:"*) ;;
+      *) export VK_DRIVER_FILES="''${VK_DRIVER_FILES:+$VK_DRIVER_FILES:}${lavapipe}" ;;
+    esac
+    ${command}
+  '';
+in {
   imports = [./nix/rust-toolchain.nix];
   # GPUI builds against fontconfig, FreeType, xkbcommon, Wayland and xcb through pkg-config.
   packages = with pkgs; [git pkg-config alejandra dbus] ++ lib.optionals stdenv.isLinux [util-linux fontconfig freetype libxkbcommon wayland libxcb vulkan-loader];
@@ -23,16 +34,24 @@
   ]);
 
   env.__EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
-  # GUI test captures (`gui::harness`) use Mesa's Vulkan drivers: an Intel or AMD GPU when there
-  # is one, otherwise the software rasterizer. NVIDIA's own driver is not listed: Nix's Vulkan
-  # loader does not find its library.
-  env.VK_DRIVER_FILES = builtins.concatStringsSep ":" (
-    map (name: "${pkgs.mesa}/share/vulkan/icd.d/${name}_icd.x86_64.json") [
-      "intel"
-      "radeon"
-      "lvp"
-    ]
-  );
+  # The app uses the GPU's own Mesa Vulkan driver: `enterShell` lists the driver for each Intel or
+  # AMD GPU it finds. The Vulkan loader starts every listed driver, and the AMD and software
+  # drivers bring LLVM, about 30 MB in each process that lists them, so a driver for a GPU that is
+  # not there is not listed. NVIDIA's own driver is not listed: Nix's Vulkan loader does not find
+  # its library. With no Intel or AMD GPU, the shell lists Mesa's software Vulkan driver (lavapipe)
+  # in their place. The tests always list it (`withSoftwareVulkan`).
+  enterShell = ''
+    drivers=
+    for vendor in $(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u); do
+      case "$vendor" in
+        0x8086) driver=intel ;;
+        0x1002) driver=radeon ;;
+        *) continue ;;
+      esac
+      drivers="''${drivers:+$drivers:}${pkgs.mesa}/share/vulkan/icd.d/''${driver}_icd.x86_64.json"
+    done
+    export VK_DRIVER_FILES="''${drivers:-${lavapipe}}"
+  '';
 
   scripts.dev-run.exec = "cargo run --locked";
   # Test targets unify test-support features from dev dependencies. Lint the normal
@@ -51,10 +70,10 @@
     if [ "''${1:-}" = "--" ]; then
       shift
     fi
-    cargo test --locked --package splat --lib -- "$filter" "$@"
+    ${withSoftwareVulkan ''cargo test --locked --package splat --lib -- "$filter" "$@"''}
     status=$?
     echo "Captures: $PWD/artifacts/screenshots/gpui"
     exit "$status"
   '';
-  enterTest = "cargo test --locked";
+  enterTest = withSoftwareVulkan "cargo test --locked";
 }

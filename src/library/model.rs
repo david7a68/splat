@@ -291,8 +291,9 @@ pub const OPEN_NEEDS_ONE_FILE: &str =
 pub enum ListMove {
     /// The selected row comes into view, centred: it arrived by a link, a search or a create.
     Reveal,
-    /// The list goes back to this scroll offset (Back or Forward): where the DM left it.
-    Restore(f32),
+    /// Back or Forward: the list shows the place the window kept for its view
+    /// (`kit::list_place`), and the selected row only comes into view.
+    Restore,
 }
 
 /// A reader toolbar extra.
@@ -561,10 +562,12 @@ impl Library {
         &self.search
     }
 
-    /// The list's scroll offset as the list drew it: the place a trail step records, so Back
-    /// shows the list where the DM left it.
-    pub fn note_list_top(&mut self, top: f32) {
-        self.list_top = top;
+    /// The file of row `row` of the list's matches, in one step: the row's id for the place the
+    /// window keeps.
+    pub fn row_file(&self, row: usize) -> Option<(OwnerKey, &str)> {
+        let loaded = self.loaded.as_ref()?;
+        let note = &loaded.notes[self.matches.as_ref()?.1.note(row)?];
+        Some((note.owner.key(), note.path.as_str()))
     }
 
     /// The facts the list filters by now, and the entries they find: in a search every fact
@@ -824,21 +827,22 @@ impl Library {
         let query = self.search.trim().to_lowercase();
         let filter = self.filter();
         let filtering = !filter.is_empty();
+        let found_for = |kept: &ListQuery| {
+            kept.scope == scope
+                && kept.section == self.section
+                && kept.unreadable_kind == self.unreadable_kind
+                && kept.words == query
+                && kept.filter == filter
+        };
         if self.matches_scope != Some(scope)
             || self
                 .matches
                 .as_ref()
-                .is_none_or(|(section, cached_query, found)| {
-                    *section != self.section || *cached_query != query || !found.of(notes)
-                })
-            || self.matched_filter != filter
+                .is_none_or(|(kept, found)| !found_for(kept) || !found.of(notes))
         {
-            self.matched_filter = filter.clone();
             // A new scope shows the selected row, unless Back or Forward already asked for the
             // place the DM left (`ListMove::Restore`).
-            if self.matches_scope != Some(scope)
-                && !matches!(self.list_move, Some(ListMove::Restore(_)))
-            {
+            if self.matches_scope != Some(scope) && self.list_move != Some(ListMove::Restore) {
                 self.list_move = Some(ListMove::Reveal);
             }
             self.matches_scope = Some(scope);
@@ -848,7 +852,14 @@ impl Library {
                 &query,
                 &filter,
             );
-            self.matches = Some((self.section, query.clone(), found));
+            let kept = ListQuery {
+                scope,
+                section: self.section,
+                unreadable_kind: self.unreadable_kind,
+                words: query.clone(),
+                filter,
+            };
+            self.matches = Some((kept, found));
         }
         let mut groups = Vec::new();
         for &(group, sections) in Section::GROUPS {
@@ -888,10 +899,10 @@ impl Library {
                     let found = self
                         .matches
                         .as_ref()
-                        .filter(|(_, kept, _)| {
-                            searching && *kept == query && self.matches_scope == Some(scope)
+                        .filter(|(kept, _)| {
+                            searching && kept.words == query && self.matches_scope == Some(scope)
                         })
-                        .map(|(.., found)| found.len());
+                        .map(|(_, found)| found.len());
                     (found.unwrap_or(count), found.is_some())
                 } else {
                     (count, true)
@@ -917,7 +928,7 @@ impl Library {
             .filter(|section| count_of(*section) > 0)
             .map(|section| (section, section.label()))
             .collect();
-        let matches = &self.matches.as_ref().unwrap().2;
+        let matches = &self.matches.as_ref().unwrap().1;
         // Keep the reader in sync with the visible list without dropping an unsaved draft.
         let whole_catalogue = self.section == Section::All && query.is_empty();
         let mut select = None;
@@ -982,7 +993,7 @@ impl Library {
         }
         let selected = self.selected();
         let selected_row = selected.and_then(|selected| {
-            let matches = &self.matches.as_ref()?.2;
+            let matches = &self.matches.as_ref()?.1;
             if let Some(row) = self
                 .selected_row
                 .filter(|&row| matches.note(row) == Some(selected))
@@ -997,7 +1008,7 @@ impl Library {
         });
         let list_move = self.list_move.take().filter(|step| match step {
             ListMove::Reveal => selected_row.is_some(),
-            ListMove::Restore(_) => true,
+            ListMove::Restore => true,
         });
         self.list_hidden = list_hidden;
         let _ = index;
@@ -1024,7 +1035,7 @@ impl Library {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> Option<EntryRow> {
         let loaded = self.loaded.as_ref()?;
-        let i = self.matches.as_ref()?.2.note(row)?;
+        let i = self.matches.as_ref()?.1.note(row)?;
         let note = &loaded.notes[i];
         let subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
         Some(EntryRow {
@@ -2355,7 +2366,7 @@ impl Library {
                     note.path = path;
                 }
                 if let Some(text) = change.text {
-                    note.text = crate::design::memo::Revised::new(text);
+                    note.text = crate::design::memo::Revised::new(text.into());
                 }
             });
         }
@@ -3052,7 +3063,7 @@ impl Library {
                 }
                 let at = l.apply(NoteChange::Add(Note {
                     path,
-                    text: crate::design::memo::Revised::new(text.clone()),
+                    text: crate::design::memo::Revised::new(text.clone().into()),
                     entry: Some(entry),
                     error: None,
                     fault: None,

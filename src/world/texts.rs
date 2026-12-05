@@ -81,7 +81,7 @@ impl NoteFile for WorldFile {
     /// splits by its own name.
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
         let name = splat::content::Entry::parse("note.md", text)
-            .map_or_else(|_| self.name.clone(), |entry| entry.name);
+            .map_or_else(|_| self.name.clone(), |entry| entry.name.clone());
         super::edit::split_text(text, &name)
     }
 
@@ -707,6 +707,16 @@ impl Texts {
             .iter()
             .map(|text| text.campaign)
             .collect()
+    }
+
+    /// Whether note `id`'s draft in `place` holds words its file does not: over the drafts the
+    /// DM opened, never the notes.
+    pub fn unsaved_at(&self, id: Uuid, place: Place) -> bool {
+        self.store
+            .borrow()
+            .texts
+            .iter()
+            .any(|text| text.id == id && text.place == place && text.draft.unsaved())
     }
 
     /// Whether any draft, in any campaign, holds words the file does not.

@@ -263,7 +263,11 @@ pub enum Primary {
     Elsewhere,
 }
 
-/// The state word of a save row, in the order the rules check them.
+/// The state word of a save row, in the order the rules check them, and the one set of words
+/// for the state of any saved work: `Saved`, `Saving…` (an autosave that has not written yet),
+/// `Unsaved` and `Not saved` (the disk refused the write). A view that shows a save state takes
+/// its word here (`words`, `status`); the design lint refuses those words anywhere else
+/// (`phrase-owner`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveWord {
     /// Save's own check refuses the draft, changed or not, or the draft has a fault that Save
@@ -275,6 +279,8 @@ pub enum SaveWord {
     ChangedOnDisk,
     /// The disk refused the last Save of this draft.
     NotSaved,
+    /// Work that saves by itself has changed, and its write has not run yet.
+    Saving,
     Unsaved,
     /// The draft on screen was saved and has not changed since.
     Saved,
@@ -291,6 +297,7 @@ impl SaveWord {
             Self::New => "New",
             Self::ChangedOnDisk => "Changed on disk",
             Self::NotSaved => "Not saved",
+            Self::Saving => "Saving…",
             Self::Unsaved => "Unsaved",
             Self::Saved => "Saved",
             Self::Repair => "Repair",
@@ -310,6 +317,7 @@ impl SaveWord {
             Self::NotSaved => (icons::ERROR, d.invalid),
             Self::New => (icons::DRAFT, d.clean),
             Self::ChangedOnDisk => (icons::WARN, d.external),
+            Self::Saving => (icons::BUSY, colors().muted),
             Self::Unsaved => (icons::DRAFT, d.unsaved),
             Self::Saved => (icons::OK, d.saved),
             Self::Repair => Tone::Warning.parts(),

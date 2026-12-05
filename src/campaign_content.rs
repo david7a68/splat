@@ -121,7 +121,7 @@ impl Uses {
 
 pub struct Snapshot {
     document: CampaignDocument,
-    catalogue: Catalogue,
+    catalogue: Arc<Catalogue>,
     /// The closure of these selections. It is too slow to calculate on every frame. Only
     /// `Snapshot::close` sets it, and the needed entries' index with it.
     closure: (Vec<PackageSelection>, Closure),
@@ -148,7 +148,7 @@ pub struct Snapshot {
 impl Snapshot {
     /// The one way to make a snapshot: the closure of the document's selections, the
     /// subtitles, and each package's name index, worked out from `catalogue` once.
-    fn new(document: CampaignDocument, catalogue: Catalogue) -> Self {
+    fn new(document: CampaignDocument, catalogue: Arc<Catalogue>) -> Self {
         let entry_words = catalogue
             .modules
             .iter()

@@ -197,6 +197,7 @@ fn row(
     .listed()
     .height(row_height())
     .selected(row.selected)
+    .unsaved(row.unsaved)
     .child(content);
     if !locked {
         item = item.on_click(cx.listener(move |root, _, _, cx| {
@@ -223,7 +224,11 @@ fn row(
         .into_any_element()
 }
 
-pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    root: &mut SplatRoot,
+    _window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let locked = root.app.sessions.gv_locked();
     let model = root.app.sessions.gv_list();
@@ -242,6 +247,17 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .into_any_element()
     } else {
         let playing = root.app.sessions.gv_list_playing();
+        // The list's place in the window, for its search and by the session at its top: a
+        // note that comes or goes keeps it. Asked for one or two rows on a quiet frame.
+        let handle = root.pages.sessions.list_keys.scroll().clone();
+        let place = kit::PlaceKey::new("session-list", root.app.campaigns.active_id())
+            .view(&root.app.sessions.gv_list_search().trim().to_lowercase());
+        let sessions = &root.app.sessions;
+        root.pages.lists.keep(&place, &handle, count, |at| {
+            sessions
+                .gv_list_id(&model, at)
+                .map(|id| kit::RowKey::of(&id))
+        });
         let keys = &mut root.pages.sessions.list_keys;
         // The list's keyboard place is the kit's (`KeyList::fill`); made here once.
         let _ = keys.focus_handle(cx);

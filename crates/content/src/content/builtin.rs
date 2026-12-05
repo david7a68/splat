@@ -11,6 +11,10 @@ use std::{
 
 pub const SOURCE_URL: &str =
     "https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf";
+/// The official PDF that `source.txt` was extracted from, relative to the repository root. The app
+/// does not embed it.
+const SOURCE_PDF: &str = "builtin/srd-5.2.1.pdf";
+const SOURCE_TEXT: &str = "builtin/srd-5.2.1/source.txt";
 const PDF_HASH: &str = "8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87";
 const TEXT_HASH: &str = "4456eaa81743ed341c13f19d1d7ced344a6adcbb15367941875ee45cd3f2e562";
 const COUNTS: [(&str, usize); 6] = [
@@ -52,7 +56,17 @@ pub fn source_file(path: &str) -> Option<&'static [u8]> {
     splat_assets::SRD.get_file(path).map(|file| file.contents())
 }
 
-pub fn load() -> Package {
+/// The SHA-256 of a source a definition cites, by its path from the repository root: pinned for
+/// the PDF and `source.txt`, which the app does not embed, and computed for an embedded note.
+pub fn source_hash(path: &str) -> Option<String> {
+    match path {
+        SOURCE_PDF => Some(PDF_HASH.to_owned()),
+        SOURCE_TEXT => Some(TEXT_HASH.to_owned()),
+        _ => source_file(path.strip_prefix("builtin/srd-5.2.1/")?).map(hash),
+    }
+}
+
+fn embedded_files() -> BTreeMap<String, &'static [u8]> {
     fn files<'a>(dir: &'a Dir<'a>, out: &mut BTreeMap<String, &'a [u8]>) {
         for file in dir.files() {
             out.insert(file.path().to_string_lossy().into_owned(), file.contents());
@@ -63,17 +77,64 @@ pub fn load() -> Package {
     }
     let mut contents = BTreeMap::new();
     files(&splat_assets::SRD, &mut contents);
-    verify(&contents)
+    contents
 }
 
-/// The SRD entries, verified once. They are embedded, so they cannot change while the app runs.
+/// The embedded notes together with the source files only this check reads.
+fn verification_files() -> BTreeMap<String, &'static [u8]> {
+    let mut files = embedded_files();
+    files.extend(
+        splat_assets::SRD_CHECK_FILES
+            .iter()
+            .map(|(path, bytes)| ((*path).to_owned(), *bytes)),
+    );
+    files
+}
+
+pub fn load() -> Package {
+    verify(&verification_files())
+}
+
+/// The SRD notes, parsed once for use in the app. `load` also audits their original sources.
 pub fn entries() -> &'static [Entry] {
     static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
-    ENTRIES.get_or_init(|| load().entries)
+    ENTRIES.get_or_init(|| {
+        let files = embedded_files();
+        let Ok(inventory) = read_inventory(&files) else {
+            return Vec::new();
+        };
+        let fields = super::fields::FieldPool::default();
+        inventory
+            .files
+            .par_iter()
+            .filter_map(|record| {
+                let bytes = files.get(&record.path)?;
+                let mut entry = parse_note(record, bytes, Entry::parse_embedded).ok()?;
+                entry.fields.pack(&fields, false);
+                Some(entry)
+            })
+            .collect()
+    })
 }
 
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+fn read_inventory(files: &BTreeMap<String, &[u8]>) -> Result<Inventory, String> {
+    let bytes = files
+        .get("inventory.json")
+        .ok_or("Missing inventory.json")?;
+    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+}
+
+fn parse_note<'a>(
+    record: &Record,
+    bytes: &'a [u8],
+    parse: impl FnOnce(&str, &'a str) -> Result<Entry, String>,
+) -> Result<Entry, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    parse(&record.path, text)
 }
 
 fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
@@ -85,11 +146,7 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
             message: message.into(),
         })
     };
-    let inventory = files
-        .get("inventory.json")
-        .ok_or_else(|| "Missing inventory.json".to_string())
-        .and_then(|bytes| serde_json::from_slice::<Inventory>(bytes).map_err(|e| e.to_string()));
-    let inventory = match inventory {
+    let inventory = match read_inventory(files) {
         Ok(value) => value,
         Err(message) => {
             error("inventory.json", &message);
@@ -118,10 +175,12 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
             "Source identity, page count, or category counts differ from pinned SRD 5.2.1",
         );
     }
-    for (path, expected) in [("source.pdf", PDF_HASH), ("source.txt", TEXT_HASH)] {
-        if files.get(path).is_none_or(|bytes| hash(bytes) != expected) {
-            error(path, "Missing or changed pinned source");
-        }
+    // The PDF stays in the repository (`SOURCE_PDF`), not in the app: nothing in the app reads it.
+    if files
+        .get("source.txt")
+        .is_none_or(|bytes| hash(bytes) != TEXT_HASH)
+    {
+        error("source.txt", "Missing or changed pinned source");
     }
     for path in ["LICENSE.txt", "Package.md"] {
         if files
@@ -133,7 +192,6 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
         }
     }
     let mut expected_files: BTreeSet<String> = [
-        "source.pdf",
         "source.txt",
         "LICENSE.txt",
         "inventory.json",
@@ -149,14 +207,9 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
         .files
         .par_iter()
         .map(|record| {
-            files.get(&record.path).map(|bytes| {
-                (
-                    hash(bytes),
-                    std::str::from_utf8(bytes)
-                        .map_err(|e| e.to_string())
-                        .and_then(|text| Entry::parse(&record.path, text)),
-                )
-            })
+            files
+                .get(&record.path)
+                .map(|bytes| (hash(bytes), parse_note(record, bytes, Entry::parse)))
         })
         .collect::<Vec<_>>()
         .into_iter();
@@ -262,7 +315,7 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
     }
     let mut report = validate(&entries);
     report.errors.extend(errors);
-    report.limitations.push("Complete original PDF and all page text are included. Named entries are source excerpts, not typed spells, items, or creatures. PDF extraction can change table layout; consult the original PDF for typography.".into());
+    report.limitations.push("All page text is included. The original PDF is not: the repository keeps it beside the package. Named entries are source excerpts, not typed spells, items, or creatures. PDF extraction can change table layout; consult the original PDF for typography.".into());
     Package { entries, report }
 }
 
@@ -307,21 +360,12 @@ mod tests {
 
     #[test]
     fn altered_or_missing_content_fails_verification() {
-        let mut files = BTreeMap::new();
-        fn collect(dir: &Dir<'static>, files: &mut BTreeMap<String, &'static [u8]>) {
-            for file in dir.files() {
-                files.insert(file.path().to_string_lossy().into_owned(), file.contents());
-            }
-            for subdir in dir.dirs() {
-                collect(subdir, files);
-            }
-        }
-        collect(&splat_assets::SRD, &mut files);
-        files.insert("source.pdf".into(), b"changed");
+        let mut files = verification_files();
+        files.insert("source.txt".into(), b"changed");
         files.insert("pages/001.md".into(), b"changed");
         files.remove("spell/acid_arrow.md");
         let report = verify(&files).report;
-        for path in ["source.pdf", "pages/001.md", "spell/acid_arrow.md"] {
+        for path in ["source.txt", "pages/001.md", "spell/acid_arrow.md"] {
             assert!(
                 report.errors.iter().any(|e| e.path == path),
                 "Missing diagnostic for {path}"

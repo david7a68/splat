@@ -62,6 +62,8 @@ pub struct ListRow {
     pub state: Option<super::RecordingStatus>,
     pub playing: bool,
     pub selected: bool,
+    /// Its note has work that is not saved (`Sessions::unsaved_note`).
+    pub unsaved: bool,
     /// The full words of a short state, for the row's name and hover.
     pub spoken: Option<String>,
 }
@@ -495,6 +497,9 @@ impl Sessions {
             state,
             playing: current == Some(note.id),
             selected: self.selected == Some(note.id),
+            unsaved: self
+                .unsaved_note()
+                .is_some_and(|draft| draft.path == note.path),
             spoken,
         }
     }
