@@ -218,9 +218,8 @@ fn dice(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl IntoElemen
             } else {
                 run.dice.trim().to_owned()
             };
-            match run.roll_dice(&expression) {
-                Err(error) => run.error = Some(error),
-                Ok(()) => run.note.clear(),
+            if let Err(error) = run.roll_dice(&expression) {
+                run.error = Some(error);
             }
             run.follow_with_keyboard();
         }
