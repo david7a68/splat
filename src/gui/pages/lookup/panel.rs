@@ -85,7 +85,10 @@ pub(crate) fn view(
     // (`design::focus_and_select`). Emptying the field from the keyboard keeps what the reader
     // shows and the held NPC; only Clear empties the reader too.
     let has_words = !lookup.query().is_empty();
+    // The field tells each frame it is drawn with the keyboard (`render_panel` clears it).
+    let has_keyboard = root.pages.lookup.search_has_keyboard.clone();
     let field = TextField::new("lookup_search", lookup.query().to_owned())
+        .on_focused(move |_, _| has_keyboard.set(true))
         .search()
         .placeholder(search_hint(f32::from(width)))
         .name(crate::lookup::SEARCH_NAME)
@@ -120,15 +123,7 @@ pub(crate) fn view(
         .flex_row()
         .items_center()
         .gap(S)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .when_some(root.pages.lookup.search_focus.clone(), |line, focus| {
-                    line.track_focus(&focus)
-                })
-                .child(field),
-        )
+        .child(div().flex_1().min_w_0().child(field))
         .when(has_words, |line| {
             line.child(
                 Button::quiet("lookup-search-clear", "Clear").on_click(cx.listener(

@@ -2153,6 +2153,13 @@ fn lookup_follows_the_grid_and_the_page() {
         Place::Panel,
         "the panel comes back as the DM left it"
     );
+    // The keyboard is not in the panel's field: Ctrl+K puts it there, and again closes it.
+    shell.press("ctrl-k");
+    assert_eq!(
+        lookup_place(&mut shell),
+        Place::Panel,
+        "Ctrl+K first gives the field the keyboard"
+    );
     shell.press("ctrl-k");
     assert_eq!(lookup_place(&mut shell), Place::Closed, "Ctrl+K closes it");
     shell.press("ctrl-1");

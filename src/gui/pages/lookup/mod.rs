@@ -31,8 +31,9 @@ pub struct State {
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     /// The panel's keyboard place, so Back by key knows whether the keyboard is in Lookup.
     pub(super) panel_focus: Option<FocusHandle>,
-    /// The search field's keyboard place, so Ctrl+K knows whether the keyboard is in it.
-    pub(super) search_focus: Option<FocusHandle>,
+    /// Whether the search field had the keyboard when it was last drawn, as the field itself
+    /// tells (`TextField::on_focused`), so Ctrl+K knows whether the keyboard is in it.
+    pub(super) search_has_keyboard: std::rc::Rc<std::cell::Cell<bool>>,
     /// The result list's scroll, which follows the row an arrow key chose.
     pub(super) results_scroll: gpui::ScrollHandle,
     /// A pure memo of the result rows' fitted details (`panel::fitted_detail`): by a row's own
@@ -134,16 +135,11 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
         KeyBinding::new("alt-right", Forward, Some("SplatRoot")),
     ]);
     root.pages.lookup.panel_focus = Some(cx.focus_handle());
-    root.pages.lookup.search_focus = Some(cx.focus_handle());
 }
 
-/// Whether the keyboard is in Lookup's search field.
-pub(crate) fn search_focused(root: &SplatRoot, window: &Window, cx: &App) -> bool {
-    root.pages
-        .lookup
-        .search_focus
-        .as_ref()
-        .is_some_and(|focus| focus.contains_focused(window, cx))
+/// Whether the keyboard is in Lookup's search field, as of its last draw.
+pub(crate) fn search_focused(root: &SplatRoot, _: &Window, _: &App) -> bool {
+    root.pages.lookup.search_has_keyboard.get()
 }
 
 /// Alt+Left at the root (`history_input`): Lookup goes Back while it is open, unless the
@@ -233,6 +229,8 @@ pub(crate) fn render_panel(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    // Until the search field says otherwise in this frame, it does not have the keyboard.
+    root.pages.lookup.search_has_keyboard.set(false);
     let body = if root.app.lookup.on_trackers() {
         super::trackers::render_view(root, None, window, cx)
     } else {
@@ -250,6 +248,7 @@ pub(crate) fn in_tile(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    root.pages.lookup.search_has_keyboard.set(false);
     let body = match host {
         None => super::trackers::render_view(root, Some(width), window, cx),
         Some(host) => panel::view(root, host, width, window, cx),
