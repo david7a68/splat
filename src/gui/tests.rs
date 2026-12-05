@@ -2371,6 +2371,7 @@ fn a_list_keeps_its_place_after_a_visit() {
                 root.app.library.selected(),
                 root.app.party.by_hand.selected,
                 root.app.party.reader.selected.clone(),
+                root.app.timeline_page.selected.clone(),
             )
         })
     };
@@ -2428,6 +2429,65 @@ fn a_list_keeps_its_place_after_a_visit() {
         );
         assert_eq!(chosen(&mut shell), before, "{word}: the chosen row stays");
     }
+    // The Timeline keeps a place for each set of filters: a search, then the list without it.
+    let name = first(&mut shell, Page::Timeline);
+    let place = shell.bounds(&name).expect("the Timeline row");
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.search = "Road 1".into();
+        cx.notify();
+    });
+    shell.settle();
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.search.clear();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(
+        shell.bounds(&name),
+        Some(place),
+        "Timeline: the list without its search is where it was"
+    );
+    // Sessions, half a row in (a real column's scroll): another campaign, then back. The row
+    // and the pixels into it come back.
+    shell.click("Session");
+    shell.settle();
+    let name = first(&mut shell, Page::Sessions);
+    let place = shell.bounds(&name).expect("the session row");
+    let here = shell.read(|root| root.app.campaigns.active_id());
+    let other = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.id)
+            .find(|&id| Some(id) != root.app.campaigns.active_id())
+            .expect("another campaign")
+    });
+    for campaign in [Some(other), here] {
+        shell.update(move |root, _, cx| {
+            root.app.campaigns.choose(campaign);
+            cx.notify();
+        });
+        shell.settle();
+    }
+    wait_for(&mut shell, "the sessions are read again", |root| {
+        !root.app.sessions.gv_list_rows().is_empty()
+    });
+    shell.settle();
+    assert_eq!(
+        shell.bounds(&name),
+        Some(place),
+        "Session: the row and the pixels into it come back after another campaign"
+    );
+    // A quiet frame asks the place for one or two row keys, whatever the count of rows: 20
+    // sessions here.
+    let keys = crate::design::list_place::keys_made();
+    shell.settle();
+    let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
+    assert!(
+        per_frame <= 2,
+        "Session: a quiet frame made {per_frame} row keys"
+    );
     // The Encounters ledger, over a campaign with groups.
     let mut shell = Shell::with_size(
         "gpui-list-places-groups",
@@ -2479,5 +2539,12 @@ fn a_list_keeps_its_place_after_a_visit() {
         shell.bounds("In progress 2"),
         Some(place),
         "Encounters: the list keeps its place after a visit to another page"
+    );
+    let keys = crate::design::list_place::keys_made();
+    shell.settle();
+    let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
+    assert!(
+        per_frame <= 2,
+        "Encounters: a quiet frame made {per_frame} row keys"
     );
 }

@@ -3550,7 +3550,11 @@ impl Sessions {
             DraftState::Clean => (icons::OK, SaveWord::Saved.words(), c.document.clean),
             DraftState::Saved => (icons::OK, SaveWord::Saved.words(), c.document.saved),
             DraftState::Unsaved => (icons::DRAFT, SaveWord::Unsaved.words(), c.document.unsaved),
-            DraftState::Conflict => (icons::WARN, "Changed on disk", c.document.external),
+            DraftState::Conflict => (
+                icons::WARN,
+                SaveWord::ChangedOnDisk.words(),
+                c.document.external,
+            ),
             DraftState::Missing => (icons::WARN, "File gone", c.document.external),
             DraftState::Failed(_) => (icons::ERROR, SaveWord::NotSaved.words(), c.document.invalid),
         };

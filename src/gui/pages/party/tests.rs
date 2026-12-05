@@ -240,6 +240,13 @@ fn a_party_made_by_hand() {
             .expect("Ana's row");
         let marks = crate::gui::kit::probe::find_all("Unsaved");
         assert_eq!(marks.len(), 2, "the row and the title line: {marks:?}");
+        let heading = shell
+            .bounds("id:party-hand-unsaved")
+            .expect("the form's title line has the mark");
+        assert!(
+            marks.iter().any(|mark| heading.contains(&mark.center())),
+            "the title's mark is one of the two"
+        );
         assert!(
             marks.iter().any(|mark| row.contains(&mark.center())),
             "Ana's row has the mark"

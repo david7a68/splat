@@ -179,8 +179,6 @@ pub(super) fn render(
         .keep(&place, &state, rows.len(), |at| rows.get(at).map(Flat::key));
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
-    // The notes with unsaved edits, read once for the rows in view.
-    let unsaved = root.app.unsaved_world_notes();
     div()
         .flex()
         .flex_col()
@@ -223,7 +221,7 @@ pub(super) fn render(
         .child(div().flex_1().min_h_0().child(kit::measured_column(
             "world-list",
             &state,
-            move |at, _, cx| row(&rows[at], at, &entity, &unsaved, cx),
+            move |at, _, cx| row(&rows[at], at, &entity, cx),
         )))
         .into_any_element()
 }
@@ -245,13 +243,7 @@ fn press(
 }
 
 /// One row, laid out when it is in view.
-fn row(
-    flat: &Flat,
-    at: usize,
-    entity: &WeakEntity<SplatRoot>,
-    unsaved: &[uuid::Uuid],
-    cx: &mut App,
-) -> AnyElement {
+fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> AnyElement {
     let c = theme::colors();
     let page = entity
         .upgrade()
@@ -310,10 +302,14 @@ fn row(
             }
         }
         Flat::Note(note) => {
-            let selected = entity
-                .upgrade()
-                .is_some_and(|root| root.read(cx).app.world_page.row_selected(note.id));
-            note_row(note, selected, unsaved.contains(&note.id), entity).into_any_element()
+            let (selected, unsaved) = entity.upgrade().map_or((false, false), |root| {
+                let app = &root.read(cx).app;
+                (
+                    app.world_page.row_selected(note.id),
+                    app.world_note_unsaved(note.id),
+                )
+            });
+            note_row(note, selected, unsaved, entity).into_any_element()
         }
         Flat::BrokenHeading(count) => kit::heading(
             kit::Heading::Group {

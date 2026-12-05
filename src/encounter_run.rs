@@ -4736,7 +4736,13 @@ impl Run {
         };
         for run in &mut runs {
             if run.id.is_some_and(|id| changed_elsewhere.contains(&id)) {
-                run.label.insert_str(after_copy(run), "Changed on disk · ");
+                run.label.insert_str(
+                    after_copy(run),
+                    &format!(
+                        "{} · ",
+                        crate::design::save_row::SaveWord::ChangedOnDisk.words()
+                    ),
+                );
             }
         }
         let mut identities = BTreeMap::<Uuid, Vec<PathBuf>>::new();

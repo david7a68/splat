@@ -11,7 +11,7 @@ use crate::design::{
 use std::time::Instant;
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Filter {
     #[default]
     All,
@@ -672,6 +672,13 @@ impl TimelinePage {
     /// Open `selected`. An Add result stays: it belongs to its event, not to the selection.
     pub fn select(&mut self, selected: Option<String>) {
         self.selected = selected;
+    }
+
+    /// The one value the list view is made from (`ListView::make`): the filter, the words and
+    /// the session. The list's place in the window is kept for each (`kit::PlaceKey::view`), so
+    /// a filter added here is in that key too. As of the last `view`.
+    pub fn list_filters(&self) -> &(Filter, String, Option<Uuid>) {
+        &self.filters.0
     }
 
     /// The list view for this frame: worked out again only when the book or the filters

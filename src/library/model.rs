@@ -534,17 +534,11 @@ impl Library {
         &self.search
     }
 
-    /// The list's view: its scope, section and search. Each view keeps its own place in the
-    /// window (`kit::PlaceKey::view`).
-    pub fn list_view_key(&self) -> (Scope, Section, &str) {
-        (self.scope, self.section, &self.search)
-    }
-
     /// The file of row `row` of the list's matches, in one step: the row's id for the place the
     /// window keeps.
     pub fn row_file(&self, row: usize) -> Option<(OwnerKey, &str)> {
         let loaded = self.loaded.as_ref()?;
-        let note = &loaded.notes[self.matches.as_ref()?.2.note(row)?];
+        let note = &loaded.notes[self.matches.as_ref()?.1.note(row)?];
         Some((note.owner.key(), note.path.as_str()))
     }
 
@@ -791,16 +785,19 @@ impl Library {
         let query = self.search.trim().to_lowercase();
         let filtering =
             (self.section == Section::Creatures || searching) && !self.filter.is_empty();
+        let found_for = |kept: &ListQuery| {
+            kept.scope == scope
+                && kept.section == self.section
+                && kept.unreadable_kind == self.unreadable_kind
+                && kept.words == query
+                && kept.filter == self.filter
+        };
         if self.matches_scope != Some(scope)
             || self
                 .matches
                 .as_ref()
-                .is_none_or(|(section, cached_query, found)| {
-                    *section != self.section || *cached_query != query || !found.of(notes)
-                })
-            || self.matched_filter != self.filter
+                .is_none_or(|(kept, found)| !found_for(kept) || !found.of(notes))
         {
-            self.matched_filter = self.filter.clone();
             // A new scope shows the selected row, unless Back or Forward already asked for the
             // place the DM left (`ListMove::Restore`).
             if self.matches_scope != Some(scope) && self.list_move != Some(ListMove::Restore) {
@@ -813,7 +810,14 @@ impl Library {
                 &query,
                 &self.filter,
             );
-            self.matches = Some((self.section, query.clone(), found));
+            let kept = ListQuery {
+                scope,
+                section: self.section,
+                unreadable_kind: self.unreadable_kind,
+                words: query.clone(),
+                filter: self.filter.clone(),
+            };
+            self.matches = Some((kept, found));
         }
         let mut groups = Vec::new();
         for &(group, sections) in Section::GROUPS {
@@ -853,10 +857,10 @@ impl Library {
                     let found = self
                         .matches
                         .as_ref()
-                        .filter(|(_, kept, _)| {
-                            searching && *kept == query && self.matches_scope == Some(scope)
+                        .filter(|(kept, _)| {
+                            searching && kept.words == query && self.matches_scope == Some(scope)
                         })
-                        .map(|(.., found)| found.len());
+                        .map(|(_, found)| found.len());
                     (found.unwrap_or(count), found.is_some())
                 } else {
                     (count, true)
@@ -882,7 +886,7 @@ impl Library {
             .filter(|section| count_of(*section) > 0)
             .map(|section| (section, section.label()))
             .collect();
-        let matches = &self.matches.as_ref().unwrap().2;
+        let matches = &self.matches.as_ref().unwrap().1;
         // Keep the reader in sync with the visible list without dropping an unsaved draft.
         let whole_catalogue = self.section == Section::All && query.is_empty();
         let mut select = None;
@@ -943,7 +947,7 @@ impl Library {
         }
         let selected = self.selected();
         let selected_row = selected.and_then(|selected| {
-            let matches = &self.matches.as_ref()?.2;
+            let matches = &self.matches.as_ref()?.1;
             if let Some(row) = self
                 .selected_row
                 .filter(|&row| matches.note(row) == Some(selected))
@@ -985,7 +989,7 @@ impl Library {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> Option<EntryRow> {
         let loaded = self.loaded.as_ref()?;
-        let i = self.matches.as_ref()?.2.note(row)?;
+        let i = self.matches.as_ref()?.1.note(row)?;
         let note = &loaded.notes[i];
         let subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
         Some(EntryRow {

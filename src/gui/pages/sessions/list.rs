@@ -3,16 +3,20 @@
 //! unsaved words need a choice.
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, div,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*,
 };
 use theme::{Density, M, S, Type, XS, colors};
 
-pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let locked = root.app.sessions.gv_locked();
     let rows = root.app.sessions.gv_list_rows();
-    let rows = rows.into_iter().map(|row| {
+    let elements = rows.iter().map(|row| {
         let title_ty = if row.selected {
             Type::Strong
         } else {
@@ -82,18 +86,22 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             }));
         }
         // A row's height follows its wrapped title, at least a Glance target.
-        (
-            kit::RowKey::of(&id),
-            div()
-                .w_full()
-                .child(item)
-                .when(locked, |row| row.opacity(0.5))
-                .into_any_element(),
-        )
+        div()
+            .w_full()
+            .child(item)
+            .when(locked, |row| row.opacity(0.5))
+            .into_any_element()
     });
-    let rows: Vec<_> = rows.collect();
+    let elements = elements.collect();
     let key = kit::PlaceKey::new("session-list", root.app.campaigns.active_id());
-    kit::kept_column(&mut root.pages.lists, &key, gpui::px(2.0), rows)
+    kit::kept_column(
+        &mut root.pages.lists,
+        &key,
+        gpui::px(2.0),
+        elements,
+        |at| rows.get(at).map(|row| kit::RowKey::of(&row.id)),
+        window,
+    )
 }
 
 trait SmallText {

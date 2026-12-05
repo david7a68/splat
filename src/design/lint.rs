@@ -342,7 +342,13 @@ fn phrase_owner(path: &str, words: &str) -> bool {
         (
             matches!(
                 words,
-                "Saved" | "Saving…" | "Unsaved" | "Not saved" | "Notes saved" | "Changes saved"
+                "Saved"
+                    | "Saving…"
+                    | "Unsaved"
+                    | "Not saved"
+                    | "Changed on disk"
+                    | "Notes saved"
+                    | "Changes saved"
             ),
             "src/design/save_row.rs",
         ),
@@ -1423,7 +1429,14 @@ fn the_message_rules_find_what_they_should() {
     );
     assert!(rules("src/a.rs", "const A: &str = \"Dismiss\";").is_empty());
     // A save state's word outside `SaveWord`; the same word in a longer sentence passes.
-    for word in ["Saved", "Saving…", "Unsaved", "Not saved", "Notes saved"] {
+    for word in [
+        "Saved",
+        "Saving…",
+        "Unsaved",
+        "Not saved",
+        "Changed on disk",
+        "Notes saved",
+    ] {
         assert_eq!(
             rules("src/a.rs", &format!("const A: &str = \"{word}\";")),
             ["phrase-owner"],

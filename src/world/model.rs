@@ -688,6 +688,7 @@ impl Reader {
     pub fn press_change(&mut self, key: &'static str, item: &Item) {
         if key == "status" {
             status(&item.entry).clone_into(&mut self.status);
+            status(&item.entry).clone_into(&mut self.status_start);
             self.status_editing = true;
             self.status_select = true;
         } else {

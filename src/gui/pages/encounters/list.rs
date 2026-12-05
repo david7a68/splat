@@ -210,8 +210,11 @@ fn columns(window: &mut Window, ledger: &Ledger) -> Columns {
     let mut widest = px(0.0);
     let mut in_progress = px(0.0);
     for row in &ledger.in_progress {
-        let icons =
-            usize::from(row.open.is_none()) + usize::from(row.detail.contains("Changed on disk"));
+        let icons = usize::from(row.open.is_none())
+            + usize::from(
+                row.detail
+                    .contains(crate::design::save_row::SaveWord::ChangedOnDisk.words()),
+            );
         widest = widest.max(facts(window, &row.name, &row.detail, icons));
         let last = match &row.open {
             Some(word) => kit::measure::width(window, Type::Small, word) + L,
@@ -283,11 +286,15 @@ fn ledger_body(
     let (groups_open, history_open) = (state.groups_open, state.history_open);
     let c = colors();
     // Each block of the ledger is a row of the column, by its id: the window keeps the row at
-    // the top (`kit::list_place`).
-    let mut body: Vec<(kit::RowKey, AnyElement)> = Vec::new();
-    let mut put = |key: kit::RowKey, block: AnyElement| body.push((key, block));
+    // the top (`kit::list_place`). An id is made into a key only when the place asks for it.
+    let mut body: Vec<AnyElement> = Vec::new();
+    let mut ids: Vec<Block> = Vec::new();
+    let mut put = |id, block: AnyElement| {
+        ids.push(id);
+        body.push(block);
+    };
     if let Some(issues) = issues_block(&ledger.issues, state.issues_open, cx) {
-        put(kit::RowKey::of(&"issues"), issues.into_any_element());
+        put(Block::Named("issues"), issues.into_any_element());
     }
 
     // In progress.
@@ -296,29 +303,29 @@ fn ledger_body(
         heading = heading.child(kit::text(Type::Label, c.muted, format!("· {order}")));
     }
     put(
-        kit::RowKey::of(&"in-progress"),
+        Block::Named("in-progress"),
         div().pb(XS).child(heading).into_any_element(),
     );
     if let Some(words) = &ledger.in_progress_reason {
         put(
-            kit::RowKey::of(&"in-progress-reason"),
+            Block::Named("in-progress-reason"),
             reason(words.clone()).into_any_element(),
         );
     }
     for row in &ledger.in_progress {
         put(
-            kit::RowKey::of(&("run", &row.path)),
+            Block::Run(&row.path),
             run_row(row, &columns, cx).into_any_element(),
         );
     }
     put(
-        kit::RowKey::of(&"in-progress-end"),
+        Block::Named("in-progress-end"),
         kit::gap(L).into_any_element(),
     );
 
     // Ready to run.
     put(
-        kit::RowKey::of(&"ready"),
+        Block::Named("ready"),
         div()
             .pb(XS)
             .child(kit::label("Ready to run", ledger.ready.len()))
@@ -326,31 +333,28 @@ fn ledger_body(
     );
     if let Some(blocked) = ledger.ready_blocked {
         put(
-            kit::RowKey::of(&"ready-blocked"),
+            Block::Named("ready-blocked"),
             reason(blocked).into_any_element(),
         );
     }
     if ledger.ready.is_empty() {
         put(
-            kit::RowKey::of(&"ready-none"),
+            Block::Named("ready-none"),
             reason("None ready. Select New encounter.").into_any_element(),
         );
     }
     for row in &ledger.ready {
         put(
-            kit::RowKey::of(&("ready", &row.path)),
+            Block::Ready(&row.path),
             ready_row(row, &columns, cx).into_any_element(),
         );
     }
-    put(
-        kit::RowKey::of(&"ready-end"),
-        kit::gap(L).into_any_element(),
-    );
+    put(Block::Named("ready-end"), kit::gap(L).into_any_element());
 
     // Groups.
     if ledger.groups.is_empty() {
         put(
-            kit::RowKey::of(&"groups"),
+            Block::Named("groups"),
             div()
                 .child(div().pb(XS).child(kit::label("Groups", 0)))
                 .child(reason("No groups yet. Select New group."))
@@ -367,11 +371,11 @@ fn ledger_body(
                 cx.notify();
             }),
         );
-        put(kit::RowKey::of(&"groups"), heading.into_any_element());
+        put(Block::Named("groups"), heading.into_any_element());
         if groups_open {
             for (index, set) in ledger.groups.iter().enumerate() {
                 put(
-                    kit::RowKey::of(&("set", &set.title)),
+                    Block::Set(&set.title),
                     div()
                         .pl(L)
                         .child(kit::heading(
@@ -385,7 +389,7 @@ fn ledger_body(
                 );
                 for row in &set.rows {
                     put(
-                        kit::RowKey::of(&("group", &row.path)),
+                        Block::Group(&row.path),
                         div()
                             .pl(L)
                             .child(group_row(row, &columns, cx))
@@ -395,10 +399,7 @@ fn ledger_body(
             }
         }
     }
-    put(
-        kit::RowKey::of(&"groups-end"),
-        kit::gap(L).into_any_element(),
-    );
+    put(Block::Named("groups-end"), kit::gap(L).into_any_element());
 
     // History.
     let names = ledger
@@ -412,12 +413,30 @@ fn ledger_body(
         .fold(px(0.0), Pixels::max)
         .ceil();
     let names = names.min((columns.facts - L * 2.0).max(px(80.0)));
-    put(
-        kit::RowKey::of(&"history"),
-        history_block(&ledger.history, &columns, history_open, names, cx).into_any_element(),
-    );
+    history_blocks(&ledger.history, &columns, history_open, names, &mut put, cx);
     let key = kit::PlaceKey::new("encounters-ledger", root.app.campaigns.active_id());
-    kit::kept_column(&mut root.pages.lists, &key, px(0.0), body)
+    kit::kept_column(
+        &mut root.pages.lists,
+        &key,
+        px(0.0),
+        body,
+        |at| ids.get(at).map(kit::RowKey::of),
+        window,
+    )
+}
+
+/// A block of the ledger by its identity: a heading by its name, a row by its file, a history
+/// run by its file. Made into a row key only when the list's place asks for it.
+#[derive(Hash)]
+enum Block<'a> {
+    Named(&'static str),
+    Run(&'a std::path::Path),
+    Ready(&'a str),
+    Set(&'a str),
+    Group(&'a str),
+    Session(&'a str),
+    Past(&'a std::path::Path),
+    Unreadable(&'a str),
 }
 
 /// A section heading that opens and closes (`design::section_opened`): a caret, then the words.
@@ -772,18 +791,25 @@ fn group_row(row: &GroupRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
 /// A group fault's repair: Campaign → Packages, or the group's editor.
 type Repair = Box<dyn Fn(&mut SplatRoot)>;
 
-fn history_block(
-    history: &History,
+fn history_blocks<'a>(
+    history: &'a History,
     columns: &Columns,
     open: bool,
     names: Pixels,
+    put: &mut impl FnMut(Block<'a>, AnyElement),
     cx: &mut Context<SplatRoot>,
-) -> Div {
-    let mut block = div().flex().flex_col();
+) {
     if let Some(words) = &history.reason {
-        return block
-            .child(div().pb(XS).child(kit::label("History", 0)))
-            .child(reason(words.clone()));
+        put(
+            Block::Named("history"),
+            div()
+                .flex()
+                .flex_col()
+                .child(div().pb(XS).child(kit::label("History", 0)))
+                .child(reason(words.clone()))
+                .into_any_element(),
+        );
+        return;
     }
     let forced = history
         .sessions
@@ -791,50 +817,74 @@ fn history_block(
         .flat_map(|(_, runs)| runs)
         .any(|run| run.read.is_some());
     let open = open || forced;
-    block = block.child(section_heading(
-        "encounters-history-section",
-        "History",
-        history.count,
-        open,
-        cx.listener(|root: &mut SplatRoot, _, _, cx| {
-            root.pages.encounters.history_open ^= true;
-            cx.notify();
-        }),
-    ));
+    put(
+        Block::Named("history"),
+        section_heading(
+            "encounters-history-section",
+            "History",
+            history.count,
+            open,
+            cx.listener(|root: &mut SplatRoot, _, _, cx| {
+                root.pages.encounters.history_open ^= true;
+                cx.notify();
+            }),
+        )
+        .into_any_element(),
+    );
     if !open {
-        return block;
+        return;
     }
-    let mut sessions = div().flex().flex_col().pl(L);
+    // Each session's heading and each run (with its read rows when open) is a block of its own,
+    // so the window keeps the run at the top by its file.
     for (index, (label, runs)) in history.sessions.iter().enumerate() {
-        sessions = sessions.child(kit::heading(
-            kit::Heading::Group {
-                title: label,
-                count: runs.len(),
-            },
-            index == 0,
-        ));
+        put(
+            Block::Session(label),
+            div()
+                .pl(L)
+                .child(kit::heading(
+                    kit::Heading::Group {
+                        title: label,
+                        count: runs.len(),
+                    },
+                    index == 0,
+                ))
+                .into_any_element(),
+        );
         for run in runs {
-            sessions = sessions.child(past_row(run, columns, cx));
+            let mut block = div()
+                .flex()
+                .flex_col()
+                .pl(L)
+                .child(past_row(run, columns, cx));
             if let Some(read) = &run.read {
-                sessions = sessions
+                block = block
                     .child(read_run(read, run, names, cx))
                     .child(kit::gap(L));
             }
+            put(Block::Past(&run.path), block.into_any_element());
         }
     }
     if !history.unreadable.is_empty() {
-        sessions = sessions.child(kit::heading(
-            kit::Heading::Group {
-                title: &format!("Unreadable {}", history.unreadable.len()),
-                count: 0,
-            },
-            false,
-        ));
+        put(
+            Block::Named("history-unreadable"),
+            div()
+                .pl(L)
+                .child(kit::heading(
+                    kit::Heading::Group {
+                        title: &format!("Unreadable {}", history.unreadable.len()),
+                        count: 0,
+                    },
+                    false,
+                ))
+                .into_any_element(),
+        );
         for label in &history.unreadable {
-            sessions = sessions.child(reason(label.clone()));
+            put(
+                Block::Unreadable(label),
+                div().pl(L).child(reason(label.clone())).into_any_element(),
+            );
         }
     }
-    block.child(sessions)
 }
 
 fn past_row(row: &PastRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> Div {

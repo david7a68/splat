@@ -87,9 +87,10 @@ pub(super) fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::Men
 pub(super) fn detail_line(detail: &str, status: bool) -> Div {
     let c = colors();
     let parts: Vec<&str> = detail.split(" · ").collect();
-    let warning = parts
-        .iter()
-        .position(|part| matches!(*part, "Changed on disk" | "Offered in no fight"));
+    let warning = parts.iter().position(|part| {
+        *part == crate::design::save_row::SaveWord::ChangedOnDisk.words()
+            || *part == "Offered in no fight"
+    });
     let mut line = div()
         .flex()
         .flex_row()

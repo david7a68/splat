@@ -166,15 +166,18 @@ impl RenderOnce for Row {
 pub fn unsaved_mark(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
     use super::WithTooltip as _;
     let word = crate::design::save_row::SaveWord::Unsaved.words();
+    let id = id.into();
+    let name = element_name(&id);
     let mark = div()
-        .id(id.into())
+        .id(id)
         .flex_none()
         .ty(Type::Body)
         .text_color(colors().document.unsaved)
         .aria_label(word)
         .child(crate::gui::icons::DRAFT)
         .with_tooltip(word);
-    target(mark, word)
+    // Found by its words, and by its id: a test tells the title's mark from a row's.
+    target(target(mark, word), name)
 }
 
 /// The selected state's mark: a bar at the start of a selected row, over its fill. The fill alone

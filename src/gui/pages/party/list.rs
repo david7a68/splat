@@ -5,8 +5,8 @@ use crate::gui::kit::{self, Row, WithTooltip as _};
 use crate::gui::theme::{M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
-    prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
 
 const AC_WIDTH: Pixels = px(34.0);
@@ -33,7 +33,12 @@ fn numbers(cells: impl IntoIterator<Item = (Pixels, AnyElement)>) -> gpui::Div {
 }
 
 /// The list's header, its rule and its rows, in a column that scrolls.
-pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn list(
+    root: &mut SplatRoot,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let wide = width - crate::gui::theme::M >= COMPARE_FROM;
     let label = |words: &'static str| kit::text(Type::Label, c.muted, words).into_any_element();
@@ -77,7 +82,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     let hand_selected = party.by_hand.selected;
     let unsaved = party.by_hand.unsaved();
     let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
-    let mut rows: Vec<(kit::RowKey, AnyElement)> = Vec::new();
+    let mut rows: Vec<AnyElement> = Vec::new();
     for member in &reader.members {
         let record = reader.sheets.get(&member.id);
         let from_fights = record.and_then(|record| party.tonight_values(record));
@@ -114,7 +119,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             selected: selected.as_deref() == Some(member.id.as_str()),
             unsaved: false,
         };
-        rows.push((kit::RowKey::of(&data.id), row(data, wide, cx)));
+        rows.push(row(data, wide, cx));
     }
     for member in party.by_hand.members() {
         let facts = &member.facts;
@@ -143,8 +148,9 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             selected: hand_selected == Some(member.id),
             unsaved: unsaved == Some(splat_party::members::FormOf::Member(member.id)),
         };
-        rows.push((kit::RowKey::of(&data.id), row(data, wide, cx)));
+        rows.push(row(data, wide, cx));
     }
+    let by_hand = party.by_hand.members();
     let key = kit::PlaceKey::new("party_members_list", root.app.campaigns.active_id());
     div()
         .flex()
@@ -158,6 +164,16 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             &key,
             px(0.0),
             rows,
+            // A row's id by its number: the linked members, then those made by hand.
+            |at| {
+                match reader.members.get(at) {
+                    Some(member) => Some(kit::RowKey::of(&member.id)),
+                    None => by_hand
+                        .get(at - reader.members.len())
+                        .map(|member| kit::RowKey::of(&member.id)),
+                }
+            },
+            window,
         )))
         .into_any_element()
 }

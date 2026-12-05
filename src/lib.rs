@@ -846,14 +846,13 @@ impl Splat {
         ]
     }
 
-    /// The World notes with edits that are not saved, in either reader: the one answer for
-    /// their list rows' marks, the reader's title and the leave question (`unsaved_items`).
-    pub(crate) fn unsaved_world_notes(&self) -> Vec<uuid::Uuid> {
+    /// Whether World note `id` has work that is not saved, in either reader: the one answer
+    /// for its list row's mark and the reader's title (`world::Reader::unsaved`); the leave
+    /// question (`unsaved_items`) names the same sources.
+    pub(crate) fn world_note_unsaved(&self, id: uuid::Uuid) -> bool {
         self.world_readers()
             .into_iter()
-            .flat_map(|(reader, _)| reader.unsaved_edits())
-            .map(|(id, _)| id)
-            .collect()
+            .any(|(reader, _)| reader.unsaved(id))
     }
 
     /// What the World page, Lookup and the roll tables in them need from the rest of the app.

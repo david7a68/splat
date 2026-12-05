@@ -49,7 +49,8 @@ pub(crate) fn render(
     // The list's place in the window, by the event at its top; then the page's own move.
     {
         let events = root.app.timeline.events();
-        let key = kit::PlaceKey::new("timeline-list", root.app.campaigns.active_id());
+        let key = kit::PlaceKey::new("timeline-list", root.app.campaigns.active_id())
+            .view(root.app.timeline_page.list_filters());
         root.pages
             .lists
             .keep(&key, &root.pages.timeline.list, view.rows.len(), |row| {

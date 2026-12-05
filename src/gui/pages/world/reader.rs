@@ -789,11 +789,11 @@ fn title_line(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    let unsaved = root.app.unsaved_world_notes().contains(&id);
+    let unsaved = root.app.world_note_unsaved(id);
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
     let mut actions = Vec::new();
-    // The note's unsaved edits, marked as its list row is (`Splat::unsaved_world_notes`).
+    // The note's unsaved edits, marked as its list row is (`Splat::world_note_unsaved`).
     if unsaved {
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }

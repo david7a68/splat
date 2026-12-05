@@ -70,6 +70,7 @@ fn about_row(
     note: crate::library::NoteAt,
     label: String,
     selected: bool,
+    unsaved: bool,
     cx: &mut Context<SplatRoot>,
 ) -> kit::Row {
     let c = colors();
@@ -90,6 +91,7 @@ fn about_row(
     kit::Row::new("library-about", label.clone())
         .height(Density::Read.row())
         .selected(selected)
+        .unsaved(unsaved)
         .children(mark.map(|(icon, tone)| kit::icon(icon, ty, tone).mr(XS)))
         .child(
             div()
@@ -146,9 +148,13 @@ pub(super) fn sections_column(
         .gap(XS)
         .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
         .children(list.about.as_ref().map(|(index, label, selected)| {
-            div()
-                .pr(SCROLL_BAR_WIDTH)
-                .child(about_row(*index, label.clone(), *selected, cx))
+            div().pr(SCROLL_BAR_WIDTH).child(about_row(
+                *index,
+                label.clone(),
+                *selected,
+                root.app.library.note_unsaved(*index),
+                cx,
+            ))
         }))
         .child(
             div()
@@ -302,7 +308,13 @@ pub(super) fn entries_column(
             }),
     );
     if compact && let Some((at, label, selected)) = &list.about {
-        column = column.child(about_row(*at, label.clone(), *selected, cx));
+        column = column.child(about_row(
+            *at,
+            label.clone(),
+            *selected,
+            root.app.library.note_unsaved(*at),
+            cx,
+        ));
     }
     if list.creatures_or_search {
         let library = &root.app.library;
@@ -392,12 +404,18 @@ pub(super) fn entries_column(
     let handle = root.pages.library.keys.scroll().clone();
     // The list's place in the window, for its view and by the file at its top; then the page's
     // own move.
+    // Back or Forward: the place the trail kept with the entry comes back first.
+    if let Some(place) = root.app.library.take_restore_list() {
+        root.pages.lists.restore(place);
+    }
     let library = &root.app.library;
     let key = kit::PlaceKey::new("library-entries", root.app.campaigns.active_id())
-        .view(&library.list_view_key());
+        .view(&library.list_query());
     root.pages.lists.keep(&key, &handle, list.rows, |row| {
         library.row_file(row).map(|file| kit::RowKey::of(&file))
     });
+    let place = root.pages.lists.place(&key);
+    root.app.library.set_list_place(place);
     match (list.list_move, list.selected_row) {
         (Some(ListMove::Reveal), Some(row)) => handle.scroll_to_item(row, ScrollStrategy::Center),
         // Back or Forward: the list at its kept place, and the open row in view.

@@ -289,7 +289,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Page header (`title`) | `page_header(title, Option<context>, Vec<AnyElement>)`, `page_header_with(title, Option<AnyElement>, Vec<AnyElement>)`, `title::actions(items)` | A page's first line, rule and `L`. `_with` for a context that is an element (a status). See [Title lines](#title-lines) |
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, cx.processor(\|root, range, window, cx\| Vec<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (World's headings and notes; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state, and give it to `ListPlaces::keep` with the rows' ids |
-| List place (`list_place`) | `root.pages.lists.keep(&PlaceKey::new(list, campaign).view(&view), &handle, count, \|row\| Some(RowKey::of(&id)))`, `kept_column(&mut root.pages.lists, &key, gap, rows)` | The row at a list's top, kept by the window for each list, campaign and view (Lists and rows). `kept_column` is a scroll column of keyed rows whose scroll the window keeps |
+| List place (`list_place`) | `root.pages.lists.keep(&PlaceKey::new(list, campaign).view(&view), &handle, count, \|row\| Some(RowKey::of(&id)))`, `kept_column(&mut root.pages.lists, &key, gap, rows, \|row\| id, window)` | The row at a list's top, kept by the window for each list, campaign and view (Lists and rows). `kept_column` is a scroll column whose scroll the window keeps; a row's id is asked for only when the place needs it |
 | Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, cx.processor(\|root, range, window, cx\| Vec<Row::listed()>), cx)`, `keys.active(root)`, `keys.act(root, row, window, cx)`; the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | A long list with a search, walked by the keyboard (an Add menu's names, Packages' needed entries). One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. The active row comes into view. Tab leaves the list. Its rows are `Row::listed()`, which take no focus of their own |
 | Key table (`key_table`) | `const KEYS: &[KeyRow<Action>] = &[KeyRow { action, chords: &[Chord::Plain("n")], words }, …]`; `key_table::find(KEYS, key, modifiers, ctrl)` in the page's key listener; `key_table::panel(KEYS)` in its Keys panel | A page's keys as one table: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `Digit`, `CtrlDigit`, or a listed-only `Click`) and its words. The dispatch and the Keys panel read the same rows, so a key cannot exist without its row. The run page is its first user (`run/keys.rs`) |
 | Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
@@ -654,18 +654,24 @@ package, Register a copy; the Library's New entry):
 - A row whose object has unsaved work or a kept draft ends with one quiet mark (`Row::unsaved`,
   `kit::unsaved_mark`): the draft icon in the `unsaved` tone, named `Unsaved` for a screen reader and on hover.
   The object's title line shows the same mark. One function of the object's owner answers for the row, the
-  title and the leave question, so they cannot differ: `Library::unsaved_entry`, `Splat::unsaved_world_notes`
-  (both readers), `Sessions::unsaved_note` (a note whose write waits for the DM; an autosave that has not run
+  title and the leave question, so they cannot differ: `Library::unsaved_entry` (entry rows and the About
+  row ask it through `note_unsaved`), `world::Reader::unsaved` by note id (edit form, Status words, kept
+  Status words of a note left, Log line, text; `Splat::world_note_unsaved` asks both readers),
+  `Sessions::unsaved_note` (a note whose write waits for the DM; an autosave that has not run
   is not one) and `ByHand::unsaved`. The Encounters list never shows beside an open encounter or group, so it
   has no mark.
-- A list keeps its place (`kit::list_place`). The window keeps, for each list, campaign and view (a scope,
-  a search), the row at the top of the list by its id and how far into it the view starts. A visit to
-  another page, a change of the notes while the DM is away (a sync, a note added above) and a rebuilt list
-  show that row at the top again while it is still there; a list at its very top stays there, so rows that
-  came above show; another campaign or a new view starts at its top. A page gives the part its rows' ids (`ListPlaces::keep`, or `kept_column` for a column whose rows
-  are all built) and keeps no scroll of its own. The chosen row is the page's own state, by its id. A pane
-  around such a list does not scroll (`Pane::fixed`). A quiet frame looks at one row; only a changed list
-  looks for its kept row, once.
+- A list keeps its place (`kit::list_place`, its data in `design::list_place`). The window keeps, for each
+  list, campaign and view, the row at the top of the list by its id and how far into it the view starts.
+  The view is the one value the page makes the list from (the Library's `ListQuery`, the Timeline's
+  filters), so every filter and search has a place of its own. A visit to another page, another campaign
+  and back, a change of the notes while the DM is away (a sync, a note added above) and a rebuilt list show
+  that row at the top again, to the pixel, while it is still there; a list at its very top stays there, so
+  rows that came above show; a new view starts at its top. A page's trail keeps the place too: the
+  Library's Back shows the list as it was with the entry. A page gives the part its rows' ids one at a
+  time (`ListPlaces::keep`, or `kept_column` for a column whose rows are all built) and keeps no scroll of
+  its own. The chosen row is the page's own state, by its id. A pane around such a list does not scroll
+  (`Pane::fixed`). A quiet frame asks for one or two row ids; only a changed list looks for its kept row,
+  once. The window keeps 256 places; the least recently used leaves first.
 - A long list that builds only its rows in view and is walked by the keyboard (a search's matches) is a
   key list (`kit::key_list`): one Tab stop, one active row that the arrows, Page Up, Page Down, Home and
   End move into view, and Enter or Space acts on it. A page does not keep a second active row or scroll
@@ -985,7 +991,8 @@ follows `DraftState::can_save` through the root's save owner (`gui::pages::save_
 binding is the only `Ctrl+S` binding: `design::results::STAGED` counts it, so a page cannot add its own.
 
 The words of a save state are one set, wherever work saves (a Save, an autosave, a staged change): `Saved`,
-`Saving…` (an autosave that has not written yet), `Unsaved` and `Not saved` (the disk refused the write).
+`Saving…` (an autosave that has not written yet), `Unsaved`, `Not saved` (the disk refused the write) and
+`Changed on disk` (the file changed under the work; also a saved run's label part).
 `SaveWord` owns them (`words`, `status`); a view that shows a save state takes its word there, and its tone may
 be its context's (a saved session note is muted). The design lint refuses those words, and the forms they
 replaced (`Notes saved`), anywhere else (`phrase-owner`). A line on another page that names its work keeps its

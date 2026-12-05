@@ -443,7 +443,7 @@ fn notes_view(
     if !beside {
         let sessions = &root.app.sessions;
         if sessions.gv_list_only() && !sessions.gv_form_open() {
-            return list::render(root, cx);
+            return list::render(root, window, cx);
         }
         let form_open = sessions.gv_form_open();
         let back = (!form_open).then(|| {
@@ -486,7 +486,10 @@ fn notes_view(
     if list_hides {
         return body;
     }
-    let list = div().size_full().pr(S).child(list::render(root, cx));
+    let list = div()
+        .size_full()
+        .pr(S)
+        .child(list::render(root, window, cx));
     kit::Columns::new("session-columns")
         .column(LIST_WIDTH, LIST_MIN..LIST_MAX, list)
         .saved("session_list_panel")
