@@ -105,7 +105,7 @@ and `src/design/tokens.rs` tests the contrast pairs (text 4.5:1; large text and 
 
 | Family | Tokens | Words and shapes that go with them |
 |---|---|---|
-| Surface | `page rail raised well hover selected selected_mark current_row` | Recessed, raised, sunken; `selected_mark` is the bar at a selected row's start |
+| Surface | `page rail raised well hover raised_hover selected selected_mark current_row` | Recessed, raised, sunken; `selected_mark` is the bar at a selected row's start; `raised_hover` is a hovered row on the raised surface (a menu's item, a picker's row: `Row::raised`) |
 | Line | `hairline rule field_border` | Decorative rules, and the 3:1 field edge |
 | Text | `text muted faint disabled` | Primary, secondary, tertiary |
 | Accent | `accent accent_fill accent_hover on_accent focus` | Focus also has a 2 px ring |
@@ -378,8 +378,12 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   (`Add campaign`).
 - With the keyboard: Enter or Space opens the list on the chosen row; the menu's keys above move, and
   the focused row is always in view; Enter or Space chooses; Escape closes. Focus then goes back to the
-  control. A blocked drop-down closes its list, takes no choice or command, shows a lock and says why on
-  hover and in its accessible description.
+  control. A blocked trigger (a `Dropdown` or a `Picker` with `blocked`) is still a Tab stop and still
+  opens, by a press or a key: its reason is the first line of its layer, in muted `Small`, and every
+  choice and command under it is blocked, so a press or a key chooses nothing. A picker's layer holds
+  only the reason. So the DM on the keyboard reads why, as the DM with a pointer does. The reason is
+  also its hover and its accessible description; `lock_when_blocked` shows a lock in place of the
+  caret. The rule lives in the trigger part (`menu::ChoiceFrame`, `menu::blocked_reason`).
 - A header above a split gives a drop-down the list pane's current room; it cannot widen the part's
   room. Timeline's header menus open below on the control's row, with the part's height cap and inner
   scroll.
@@ -625,8 +629,8 @@ package, Register a copy; the Library's New entry):
   beside the turn bar. The design lint counts a selected fill written by hand outside the kit
   (`selected-fill`).
   The fill alone cannot carry selection: faint words on it keep 4.5:1, so it stays near hover, and the
-  bar meets 3:1. `tokens::row_states_stand_apart` holds the floors (hover on the page and selected on
-  hover at least 1.1:1, the current row on selected 1.2:1, the mark 3:1 on its fills).
+  bar meets 3:1. `tokens::row_states_stand_apart` holds the floors (hover on the page, `raised_hover`
+  on the raised surface and selected on hover at least 1.1:1, the current row on selected 1.2:1, the mark 3:1 on its fills).
 - A list whose rows hold facts and actions puts its actions in one column `L` after its widest facts
   (I6). Spare width lies after the actions, never between the facts and the actions. When the widest
   facts, `L` and the widest actions do not fit a row, every row keeps its actions at its far edge, or,
@@ -735,7 +739,11 @@ package, Register a copy; the Library's New entry):
   scrolls it. Its words sit `PART_INSET` (the focus ring's width and a hairline) inside its edge, so the
   focus ring never crosses a letter.
 - A body control that gains the keyboard scrolls whole into view above the footer, with its whole field
-  block (caption, control, help, error) or its action's help line. The pane checks this again when its
+  block (caption, control, help, error) or its action's help line. One owner: the kit's focusable
+  parts (`Button`, `Checkbox`, `Switch`, `TextField`, `TextEditor`, a drop-down's trigger) ask with
+  `reveal::on_focus` once, as the keyboard comes by a key, and every scroll column (`scroll_column`,
+  `scroll_column_with`, so every `Pane`) takes the ask and scrolls the least that shows the control.
+  The ask covers the control only; its caption, help and error are not part of it yet. The pane checks this again when its
   room changes or the block changes, and scrolls only when the block is not whole in view. Nothing moves
   while the pointer presses, holds or releases in that column. The DM's own wheel is never pulled back. A
   block taller than the view is never pulled to its top by a click.
