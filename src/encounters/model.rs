@@ -1181,7 +1181,10 @@ impl Encounters {
                 design::save_row::SaveWeight::Primary
             ),
             save_blocked: state.save_blocked().map(str::to_owned),
-            start_word: if own_open {
+            // Its press saves a changed draft first, and its word says so.
+            start_word: if own_open && dirty {
+                "Save and go to the run"
+            } else if own_open {
                 "Go to the run"
             } else if unfinished.is_some() {
                 "Resume"

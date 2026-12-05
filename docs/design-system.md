@@ -2375,8 +2375,9 @@ rows match the file again, as after `Undo replacement`, says `No changes`. A Sav
 replacement's result and its Undo. Save encounter
 also gives the open fight from that encounter its new read-aloud text and notes for Prep; its roster and combat
 state stay, and other changes wait for the next fight. An unfinished encounter
-offers Resume, moves Start another fight into its menu and keeps run state in the save row. Blocked Start
-fight says `Close the open run first.` beside it. The actions are measured as they are drawn, in their widest
+offers Resume, moves Start another fight into its menu and keeps run state in the save row. When its fight is the
+open run (the same file and run id), Resume is `Go to the run`, or `Save and go to the run` while the draft has changes,
+which it saves first. Blocked Start fight says `Close the open run first.` beside it. The actions are measured as they are drawn, in their widest
 weight, and the place is planned from the widths only, so nothing moves while the DM types. The roster and Add
 participants are one composite (`PaneColumns`: the roster has the rest of the room, Add participants trails at the
 right at its own or dragged width); the head resolves their edges before it paints, so the name ends at the

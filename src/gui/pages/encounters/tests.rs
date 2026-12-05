@@ -362,9 +362,15 @@ fn a_new_encounter_is_built_saved_and_removed() {
         !shown(&mut shell, "Close the open run first."),
         "the editor of the open run's encounter offers Go to the run"
     );
-    // Keep in Ready brings it to Ready during its run.
+    assert!(shell.bounds("Go to the run").is_some(), "a clean draft goes back");
+    // Keep in Ready brings it to Ready during its run. A changed draft is saved on the way,
+    // and the word says so.
     shell.click("Keep in Ready when played");
-    shell.click("Go to the run");
+    assert!(
+        shell.bounds("Go to the run").is_none(),
+        "a changed draft does not only go back"
+    );
+    shell.click("Save and go to the run");
     shell.settle();
     assert_eq!(shell.read(|root| root.app.page), crate::Page::Run);
     // T6: Remove stays in the menu of an encounter that a saved run keeps, blocked: a press
