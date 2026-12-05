@@ -310,8 +310,8 @@ pub struct Segment {
     /// A list item's mark: from its marker (`-`, `1.`) to its words, the spaces after the marker
     /// and a task's box among them. The Reader draws it in its own column, so an open seat of
     /// the item starts at its words while the selection does not reach into it (`derived`).
-    /// `None` for every other segment, and for an item with no words after a space on its
-    /// first line (`-` alone, `- # heading`, `- > quote`, `- \*escaped`): it opens as source.
+    /// An empty item ends at its mark, with or without a space. A mark before a different
+    /// block on the same line (`- # heading`, `- > quote`) stays in source.
     pub mark: Option<Range<usize>>,
 }
 
@@ -368,8 +368,8 @@ struct Split {
 
 /// The mark of the list item whose marker is at byte `marker` (`Segment::mark`), from the first
 /// event in the item after its task box (`first`, at bytes `at`): its words start on the
-/// marker's line, after a space or a tab, so no byte but the mark's lies before them, and only
-/// indentation and quote marks lie before the marker (a second item on the line has none).
+/// marker's line, after a space or a tab unless the item is empty, and only indentation and
+/// quote marks lie before the marker (a second item on the line has none).
 fn item_mark(
     source: &str,
     marker: usize,
@@ -399,8 +399,12 @@ fn item_mark(
     let alone = source[line_start..marker]
         .chars()
         .all(|c| matches!(c, ' ' | '\t' | '>'));
-    (alone && marker < words && words <= line_end && source[..words].ends_with([' ', '\t']))
-        .then_some(marker..words)
+    let separated = source[..words].ends_with([' ', '\t']);
+    (alone
+        && marker < words
+        && words <= line_end
+        && (separated || matches!(first, Event::End(TagEnd::Item))))
+    .then_some(marker..words)
 }
 
 fn split(source: &str, managed: Option<Managed>) -> Split {
@@ -703,8 +707,8 @@ enum ModeMove {
     Open(Selection),
     /// When open, this selection, the seat derived from it; at rest, stay at rest.
     Place(Selection),
-    /// An edit or a caret move inside the seat: this selection, the seat ending at `end`.
-    Track(Selection, NoteByte),
+    /// An edit or caret move inside the seat: this selection and its seat as the input holds it.
+    Track(Selection, Seat),
     Widen(Toward),
     /// The seat becomes the derived one.
     Settle,
@@ -759,10 +763,7 @@ impl Mode {
             (_, ModeMove::Open(selection)) => open(selection),
             (Mode::AtRest, _) => Mode::AtRest,
             (Mode::Open { .. }, ModeMove::Place(selection)) => open(selection),
-            (Mode::Open { seat, .. }, ModeMove::Track(selection, end)) => Mode::Open {
-                selection,
-                seat: Seat { end, ..seat },
-            },
+            (Mode::Open { .. }, ModeMove::Track(selection, seat)) => Mode::Open { selection, seat },
             (Mode::Open { selection, seat }, ModeMove::Widen(toward)) => Mode::Open {
                 selection,
                 seat: widened(segments, seat, toward, window).unwrap_or(seat),
@@ -967,6 +968,8 @@ enum Since {
     Edit,
     /// The caret moved, or other words came.
     Move,
+    /// The DM placed a caret at the typing position of a displayed row.
+    TypingPosition,
 }
 
 impl NoteModel {
@@ -1143,6 +1146,17 @@ impl NoteModel {
                 .as_ref()
                 .is_some_and(|mark| mark.end == seat.start.0);
         (starts && segment.text.end == seat.end.0).then_some(segment.kind)
+    }
+
+    /// The first typing position on a source line. A list item's first line starts after
+    /// its mark for ordinary navigation.
+    pub fn line_words_start(&self, line_start: usize) -> usize {
+        let segment = &self.segments[owner(&self.segments, line_start)];
+        segment
+            .mark
+            .as_ref()
+            .filter(|_| segment.text.start == line_start)
+            .map_or(line_start, |mark| mark.end)
     }
 
     /// What the view must show, once open.
@@ -1409,7 +1423,7 @@ impl NoteModel {
                     return Taken::Same;
                 }
                 self.since = Since::Move;
-                self.go(ModeMove::Track(now, seat.end));
+                self.go(ModeMove::Track(now, seat));
                 return Taken::Moved;
             }
             None => (0, 0),
@@ -1436,6 +1450,18 @@ impl NoteModel {
         // typed there are a new line of the part, so the next heading keeps its own line (and a
         // note that ends on the heading's line gets a line ending before them).
         let gap = seat.range().is_empty() && self.gap() == Some(seat.start);
+        let added = &text[prefix..text.len() - suffix];
+        // A bare mark has no separator. Add it in the same edit as the first words,
+        // outside the text area, so its own bytes and selection still line up.
+        let needs_separator = self.since == Since::TypingPosition
+            && seat.range().is_empty()
+            && !added.is_empty()
+            && !added.starts_with([' ', '\t', '\n'])
+            && !self.source[..at].ends_with([' ', '\t'])
+            && self.segments[owner(&self.segments, at)]
+                .mark
+                .as_ref()
+                .is_some_and(|mark| mark.end == at);
         let (lead, trail) = match gap {
             true if at == self.source.len() => (
                 if self.source.ends_with('\n') {
@@ -1446,9 +1472,10 @@ impl NoteModel {
                 "",
             ),
             true => ("", "\n"),
+            false if needs_separator => (" ", ""),
             false => ("", ""),
         };
-        let new_part = format!("{lead}{}{trail}", &text[prefix..text.len() - suffix]);
+        let new_part = format!("{lead}{added}{trail}");
         self.source
             .replace_range(at..at + old_part.len(), &new_part);
         self.resplit();
@@ -1479,11 +1506,11 @@ impl NoteModel {
         self.go(if gap {
             ModeMove::Open(after)
         } else {
-            ModeMove::Track(after, end)
+            ModeMove::Track(after, Seat { start, end })
         });
         let joining = match std::mem::take(&mut self.since) {
             Since::Edit => Joining::Continues,
-            Since::Move => Joining::AfterMove,
+            Since::Move | Since::TypingPosition => Joining::AfterMove,
         };
         Taken::Edited(Edit::Replace {
             range: at..at + old_part.len(),
@@ -1499,6 +1526,13 @@ impl NoteModel {
     pub fn set_selection(&mut self, selection: Selection) {
         self.since = Since::Move;
         self.go(ModeMove::Open(self.clip(selection)));
+    }
+
+    /// A click or plain vertical move to a row's typing position. Starting to type here can
+    /// supply the separator of a bare list mark as part of the first edit.
+    pub fn set_typing_caret(&mut self, at: NoteByte) {
+        self.set_selection(self.caret(at.0));
+        self.since = Since::TypingPosition;
     }
 
     /// Open at the window's start when at rest (the note took the keyboard); else nothing
@@ -1598,7 +1632,7 @@ impl NoteModel {
         };
         // A selection the draft's write states (this view's carried or changed edit, Undo, an
         // own write) is no move of the DM's: a typing group goes on when the history lets it.
-        if !stated {
+        if !stated || self.since == Since::TypingPosition {
             self.since = Since::Move;
         }
         let after = after.unwrap_or_default();

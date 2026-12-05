@@ -3077,6 +3077,101 @@ fn moves_between_blocks_keep_the_row_before_the_next_frame() {
             "the unpainted block keeps the adjacent row"
         );
     }
+    empty_list_items_open_at_their_words(&mut shell);
+}
+
+fn empty_list_items_open_at_their_words(shell: &mut Shell) {
+    use gpui_component::input::MoveDown;
+
+    let words = "- Alpha\n- \n - \n-\n- Omega";
+    let pair = show(shell, words);
+    let alpha = words.find("Alpha").unwrap();
+    let omega = words.find("Omega").unwrap();
+    let [spaced, indented, bare] = [8..10, 11..14, 15..16];
+    let empty = [&spaced, &indented, &bare];
+    let check_placement = |shell: &mut Shell, at: usize, action: &str| {
+        assert_eq!(
+            pair.state(shell, Which::Note).1,
+            at..at,
+            "{action} lands after the empty item's marker"
+        );
+        assert!(pair.open_text(shell).is_empty(), "the mark stays drawn");
+    };
+    for (from, key, items) in [
+        (alpha, "down", empty),
+        (omega, "up", [&bare, &indented, &spaced]),
+    ] {
+        pair.reset(shell, Which::Note, words, from..from, false);
+        for item in items {
+            shell.press(key);
+            check_placement(shell, item.end, key);
+        }
+    }
+
+    pair.reset(shell, Which::Note, words, alpha..alpha, false);
+    let note = pair.note.clone();
+    let rapid = shell.update(move |_, window, cx| {
+        let focus = note.input(cx).read(cx).focus_handle(cx);
+        focus.dispatch_action(&MoveDown, window, cx);
+        focus.dispatch_action(&MoveDown, window, cx);
+        note.caret(cx)
+    });
+    assert_eq!(
+        rapid, indented.end,
+        "a second Down before the next frame lands after the marker too"
+    );
+
+    for item in empty {
+        pair.reset(shell, Which::Note, words, alpha..alpha, false);
+        let (note, start) = (pair.note.clone(), item.start);
+        let mark = shell.update(move |_, _, cx| {
+            note.drawn_marks(cx)
+                .into_iter()
+                .find(|(_, at)| *at == start)
+                .expect("the empty item draws a marker")
+                .0
+        });
+        shell.click_at(mark.center());
+        check_placement(shell, item.end, "click");
+        let note = pair.note.clone();
+        let left = shell.update(move |_, _, cx| note.input(cx).read(cx).input_bounds().left());
+        assert_eq!(left, mark.right(), "typing starts where the mark ends");
+    }
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        words,
+        "moves write nothing"
+    );
+    shell.type_text("Q");
+    let typed = words.replace("\n-\n", "\n- Q\n");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        typed,
+        "the first letter adds the missing separator"
+    );
+    for (key, expected) in [("ctrl-z", words), ("ctrl-y", typed.as_str())] {
+        shell.press(key);
+        assert_eq!(
+            pair.state(shell, Which::Note).0,
+            expected,
+            "{key} edits both"
+        );
+    }
+    shell.press("home");
+    assert_eq!(
+        pair.state(shell, Which::Note).1,
+        bare.start..bare.start,
+        "Home still reaches the raw marker"
+    );
+
+    pair.reset(shell, Which::Note, "", 0..0, false);
+    shell.type_text("-");
+    shell.type_text("Q");
+    assert_eq!(
+        pair.state(shell, Which::Note).0,
+        "-Q",
+        "typing a dash and a letter in place preserves both as typed"
+    );
 }
 
 #[test]
@@ -4490,9 +4585,9 @@ fn walk_drag(
     let in_view = |frame: gpui::Bounds<gpui::Pixels>, at: gpui::Point<gpui::Pixels>| {
         at.y > frame.top() && at.y < frame.bottom() && at.x < frame.right() - px(4.0)
     };
-    // An item with no words after its mark (`-` alone, `- # heading`) has its mark's stop at
-    // its line's start, and a point on it gives the item's words (a press on a mark goes to its
-    // words): no target of the oracle. An item with words has no stop on its mark.
+    // An item that opens whole (`- # heading`) has a stop at its line's start, but a press on
+    // that mark goes to the item's words. Leave those stops out of the press oracle. An item
+    // that opens at its words, even an empty one, has no stop on its mark.
     let marked = |words: &str, at: usize| {
         let line = words[at.min(words.len())..].trim_start_matches(' ');
         (at == 0 || words[..at].ends_with('\n'))

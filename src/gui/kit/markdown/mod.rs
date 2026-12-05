@@ -2102,10 +2102,9 @@ impl Draw {
     ) -> AnyElement {
         let row = matches!(self.mode, Mode::Row { .. });
         let room = XL * paragraph.depth as f32;
-        // Rule V: the mark is drawn, so its line's start is a stop of the item's first row, at
-        // the mark's left edge, unless the item's mark stays drawn while its words are open
-        // (`Paragraph::words_at`): then the words' start is the row's first stop, and a step onto
-        // it keeps the mark drawn. The open block's rows are the text area's.
+        // Rule V: an item that opens at its words (`Paragraph::words_at`) only has stops in
+        // the body to the right of its mark, even when that body is empty. Other marks give
+        // a stop at the line's start. The open block's rows are the text area's.
         let (hidden, recorded) = match marked {
             Marked::Row { hidden } => (hidden, true),
             Marked::Open => (false, false),
@@ -2168,12 +2167,11 @@ impl Draw {
         cx: &mut App,
     ) -> AnyElement {
         let words = &paragraph.words;
-        let text = SharedString::from(words.text.clone());
-        let styled = StyledText::new(text.clone()).with_runs(runs(words));
-        let mut words_part = words::Words::new(self.part(Part::Words(at)), text.clone(), styled);
-        if !hidden && let Some((presses, block)) = self.recorder(at).zip(self.source_of(at)) {
-            words_part = words_part.source(presses, block.range.clone(), words.source.clone());
-        }
+        let recording = if hidden {
+            None
+        } else {
+            self.recorder(at).zip(self.source_of(at))
+        };
         let block = div()
             .relative()
             .w_full()
@@ -2182,6 +2180,28 @@ impl Draw {
             .when(!hidden && self.presses.is_some(), |block| {
                 block.cursor_text()
             });
+        if words.text.is_empty()
+            && let Some(start) = paragraph.words_at
+            && let Some((recorder, source_block)) = &recording
+        {
+            // An empty item has one caret position at the text edge. Record the full line so
+            // a click on the marker and a vertical move both reach that position.
+            let recorder = recorder.clone();
+            let range = source_block.range.clone();
+            let line = source::SourceByte(start)..range.end;
+            return block
+                .h(words.line)
+                .child(source::position(move |bounds| {
+                    recorder.row(bounds, range.clone(), line.clone(), source::Look::Blank);
+                }))
+                .into_any_element();
+        }
+        let text = SharedString::from(words.text.clone());
+        let styled = StyledText::new(text.clone()).with_runs(runs(words));
+        let mut words_part = words::Words::new(self.part(Part::Words(at)), text.clone(), styled);
+        if let Some((presses, block)) = recording {
+            words_part = words_part.source(presses, block.range.clone(), words.source.clone());
+        }
         // The words where they are seen (main's text probe), linked or not.
         #[cfg(test)]
         let block = super::shown_text(block, &words.text);

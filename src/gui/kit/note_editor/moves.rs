@@ -1470,7 +1470,12 @@ impl NoteState {
     /// column does not scroll to the caret: it is where the pointer is.
     fn click(&mut self, held: Held, window: &mut Window, cx: &mut Context<Self>) -> Pointer {
         let Held {
-            press, grip, at, ..
+            press,
+            grip,
+            at,
+            shift,
+            clicks,
+            ..
         } = held;
         // The click's record keeps the frame its press was read on: a scroll while the button
         // was held makes the next press a first press.
@@ -1482,7 +1487,11 @@ impl NoteState {
         let placed = self.dm(window, cx, |model, _, _| {
             let selection = model.read(&grip)?.selection;
             let at = model.carry(&at)?;
-            model.set_selection(selection);
+            if !shift && clicks <= 1 && selection.range().is_empty() {
+                model.set_typing_caret(selection.head);
+            } else {
+                model.set_selection(selection);
+            }
             Some(model.stamp(at))
         });
         self.note.revealed();
@@ -2092,17 +2101,11 @@ impl NoteState {
                     None => (selection.head, Some(row)),
                 },
             };
-            let next = if shift {
-                let (anchor, head) = (selection.anchor.get(), target.get());
-                model.select(anchor.min(head)..anchor.max(head), head < anchor)
-            } else {
-                model.caret(target.get())
-            };
-            model.set_selection(next);
+            land_vertical(model, selection, target, shift);
             let landed = landed
                 .filter(|_| model.seat() == Some(seat))
                 .map(|row| (target, seat, row));
-            let selection = model.selection().unwrap_or(next);
+            let selection = model.selection().unwrap_or(selection);
             Vertical::Moved(Some(model.stamp(Run {
                 x,
                 landed,
@@ -2179,9 +2182,21 @@ enum Vertical {
     AtRest,
 }
 
+/// Both the drawn row and hard-line paths place the same kind of caret or selection.
+fn land_vertical(model: &mut NoteModel, from: Selection, head: NoteByte, shift: bool) {
+    if shift {
+        model.set_selection(Selection { head, ..from });
+    } else if head != from.head {
+        model.set_typing_caret(head);
+    } else if from.anchor != head {
+        model.set_selection(model.caret(head.get()));
+    }
+}
+
 /// The model's fallback for Up and Down, total over the note's lines: the hard line above or
-/// below the head, at the same column in characters, clipped to that line's length. On the
-/// note's first or last line the caret stays (Shift: it goes to the note's start or end).
+/// below the head, at the same column in characters, clipped to that line's length. A plain
+/// move lands at or after a list item's mark. On the note's first or last line the caret
+/// stays (Shift: it goes to the note's start or end).
 fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
     let Some(selection) = model.selection() else {
         return Vertical::AtRest;
@@ -2210,12 +2225,17 @@ fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
     };
     let target = match line {
         Some(line) => {
-            let text = &source[line.clone()];
-            line.start
+            let text = &source[line.start..line.end];
+            let at = line.start
                 + text
                     .char_indices()
                     .nth(column)
-                    .map_or(text.len(), |(at, _)| at)
+                    .map_or(text.len(), |(at, _)| at);
+            if shift {
+                at
+            } else {
+                at.max(model.line_words_start(line.start))
+            }
         }
         None if shift => match toward {
             Toward::Start => 0,
@@ -2228,13 +2248,7 @@ fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
             return Vertical::AtEdge;
         }
     };
-    let next = if shift {
-        let anchor = selection.anchor.get();
-        model.select(anchor.min(target)..anchor.max(target), target < anchor)
-    } else {
-        model.caret(target)
-    };
-    model.set_selection(next);
+    land_vertical(model, selection, model.byte(target), shift);
     Vertical::Moved(None)
 }
 

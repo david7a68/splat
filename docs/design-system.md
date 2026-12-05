@@ -3027,10 +3027,12 @@ and opening it moves no other block. An open list item keeps its mark (its bulle
 drawn in the mark's column, and its source starts at its words, so the words do not move when it opens.
 The mark shows as source only while the selection reaches into it: Left from the words' start, Home,
 Shift+Home, Backspace and a delete to the line's start there act on the mark's bytes as in a plain text
-area, and the mark is drawn again when the caret goes back to the words. An item whose first line has no
-words after its mark and a space (`-` alone, `- # heading`) opens with its mark as source. The frame's
-focus colour is the only sign of the keyboard. A new note is at rest, fully drawn; an empty one says
-`Nothing written yet.` in Small muted words. Once open, a block stays open while the keyboard is
+area, and the mark is drawn again when the caret goes back to the words. Up, Down and a click on an
+empty item put the caret after its mark and any spaces. If a click or plain Up or Down places the caret
+after a bare mark, the first text typed there adds a space if needed. A block such as `- # heading`
+opens with its mark as source. The frame's focus colour is the only sign of the keyboard. A new note is
+fully drawn at rest. An empty note says `Nothing written yet.` in Small muted words.
+Once open, a block stays open while the keyboard is
 elsewhere. Line endings are not words: the note reads a file's `\r\n` as `\n`, and so does text from outside
 where it enters (a paste, clipboard words typed beside the Notes panel,
 generated words), before any place is taken from it; a save writes `\n`. The Undo of a saved act runs only
@@ -3062,10 +3064,10 @@ moves the blocks below it.
   run's x (a row shorter than it takes its end), but where V6 brings it back. A row's stops are the bytes the caret is drawn at on
   it, and the row's end is one of them. On a drawn row they are the bytes
   the Reader draws a caret at (`DrawnRow`): a byte on a soft wrap is a stop of both rows, a byte the
-  Reader does not draw (a line's hidden blanks, a list item's mark) is none, and a row with no words has
-  one, its source start. A list item's mark is a stop at its left edge, its line's start, when the item
-  has no words after it; else the item's first stop is its words' start, so a step onto it keeps the
-  mark drawn. V4: the caret is then drawn on that row. A row is named by its block's source start and
+  Reader does not draw (a line's hidden blanks, a list item's mark) is none. An empty list item has
+  one stop at its typing position to the right of its mark. A blank line has one stop at its source
+  start. The mark of an item that opens whole as source gives a stop at its line's start.
+  V4: the caret is then drawn on that row. A row is named by its block's source start and
   its line in the block, not by its y, since opening a block can move rows. In the open block a row that
   goes on after a soft wrap ends before its last letter, since a caret at the wrap itself is drawn at the
   next row's start. V5: the next letter goes where the caret is drawn. V6: Down then Up (and Up then Down)
@@ -3081,8 +3083,9 @@ moves the blocks below it.
   note, so the run goes on across it. No move waits for a paint: when the frame on screen is not of
   the current words, seat, selection and window (another key or a write since the paint), the move takes
   the model's hard lines at once: the line above or below in the source, at the same column in characters,
-  clipped to that line's end; on the first or last line the caret stays (Shift: the start or end). That
-  fallback keeps no x: the next key starts a run. Ctrl+Enter with the caret inside a
+  clipped to that line's end. A plain move also stops at or after a list item's mark. On the first or
+  last line the caret stays (Shift: the start or end). That fallback keeps no x: the next key starts
+  a run. Ctrl+Enter with the caret inside a
   link's source follows the link, as Ctrl+click does, and resolves it against the whole note (a reference
   defined in another block); elsewhere it does nothing and adds no line. The note's keys act only while the
   note's own input has the keyboard: a control inside a drawn block (a typed roll) keeps its own. Every key
