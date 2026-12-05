@@ -326,6 +326,8 @@ thread_local! {
 #[derive(Default)]
 pub struct ContentIndex {
     pub campaign: Option<Campaign>,
+    /// The packages it was loaded with, so an action can read the files again (`reloaded`).
+    modules: Vec<Module>,
     pub items: Vec<Item>,
     usable: Option<HashSet<Uuid>>,
     package_owners: HashMap<Uuid, Uuid>,
@@ -483,6 +485,16 @@ impl Item {
 
     pub fn is_note(&self) -> bool {
         matches!(self.source, Source::Note(_))
+    }
+
+    /// A heading of a note, which Lookup finds as its own item: not a file.
+    pub fn is_heading(&self) -> bool {
+        matches!(self.source, Source::Heading(..))
+    }
+
+    /// A file in the campaign's folder (not a package's, not a heading).
+    pub fn is_campaign_file(&self) -> bool {
+        self.private && !self.is_heading()
     }
 
     /// The hash of this world entry's whole file text as the index read it (`text_hash`).
@@ -688,7 +700,131 @@ pub enum WikiLink {
     Link { destination: String, words: String },
 }
 
+/// Add `position` to a list of positions that are added in order, once: compares with the last
+/// one only, so a name that many notes share costs one compare per note, never a walk.
+fn push_once(positions: &mut Vec<usize>, position: usize) {
+    debug_assert!(positions.last().is_none_or(|&last| last <= position));
+    if positions.last() != Some(&position) {
+        positions.push(position);
+    }
+}
+
+/// What a relative Markdown link (`[Gate](Gate.md)`) names, by the reader's rule
+/// (`ContentIndex::relative_link`). `section` is `#` and the heading, or empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelativeLink {
+    /// The note at this place in the index.
+    Note(usize, String),
+    /// A path from the note's folder (`./`, `../`) where there is no note: `shown` is the path
+    /// as placed, or as written when it leaves the campaign's folder.
+    Missing(String, String),
+    /// No note at that path: the path is read as a name, as a `[[link]]` is.
+    Name(String, String),
+}
+
+/// `path` read from `folder` (both from the campaign's root), each `.` and `..` taken away:
+/// none when it leaves the campaign's folder.
+fn in_folder(folder: &str, path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// `text` with each `%XX` escape read as its byte; none when the bytes are not UTF-8.
+pub fn percent_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        let escaped = (byte == b'%')
+            .then(|| text.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(value) => {
+                out.push(value);
+                at += 3;
+            }
+            None => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 impl ContentIndex {
+    /// The same campaign and packages read again from disk, as they are now: for an action
+    /// that must decide on the files, not on what the last load saw.
+    pub fn reloaded(&self) -> Result<Self, String> {
+        Self::load(&self.modules, self.campaign.as_ref())
+    }
+
+    /// What a relative Markdown link to a note names (`Gate.md`, `Places/Gate%20House.md#Door`,
+    /// `../Gate`), as Obsidian follows it: its `%` escapes read, its path taken from the folder
+    /// of the note it is in (`from`; the campaign's root without one). A path that starts with
+    /// `./` or `../` names only that place. Any other path that names no note there is then read
+    /// from the campaign's root, and then as a name. None for a link with a scheme (`https:`,
+    /// `splat-note:`), one to a place in the same note (`#Door`), and one to a file that is not
+    /// a note (`map.png`). The reader draws it (`relative_note`) and a file rename changes it
+    /// (`world::FileRename`) by this one rule.
+    pub fn relative_link(&self, destination: &str, from: Option<Uuid>) -> Option<RelativeLink> {
+        let destination = destination.trim();
+        if destination.is_empty() || destination.starts_with(['#', '/']) {
+            return None;
+        }
+        if let Some(colon) = destination.find(':')
+            && !destination[..colon].contains(['/', '#'])
+        {
+            return None;
+        }
+        let decoded = percent_decoded(destination)?;
+        let (path, heading) = match decoded.split_once('#') {
+            Some((path, heading)) => (path, Some(heading)),
+            None => (decoded.as_str(), None),
+        };
+        let file = path.rsplit('/').next().unwrap_or(path);
+        let path = match file.rsplit_once('.') {
+            Some((_, extension)) if extension.eq_ignore_ascii_case("md") => {
+                &path[..path.len() - extension.len() - 1]
+            }
+            Some(_) => return None,
+            None => path,
+        };
+        if file.is_empty() || path.is_empty() {
+            return None;
+        }
+        let section = heading.map_or_else(String::new, |heading| format!("#{heading}"));
+        // The folder of the note the link is in, from the campaign's root.
+        let folder = from
+            .and_then(|id| self.position(id))
+            .map(|at| self.items[at].entry.path.as_str())
+            .and_then(|path| path.rsplit_once('/'))
+            .map_or("", |(folder, _)| folder);
+        let placed = in_folder(folder, path);
+        if let Some(at) = placed.as_deref().and_then(|placed| self.at_path(placed)) {
+            return Some(RelativeLink::Note(at, section));
+        }
+        if path.starts_with("./") || path.starts_with("../") {
+            let shown = placed.unwrap_or_else(|| path.to_owned());
+            return Some(RelativeLink::Missing(shown, section));
+        }
+        Some(match self.at_path(path) {
+            Some(at) => RelativeLink::Note(at, section),
+            None => RelativeLink::Name(path.to_owned(), section),
+        })
+    }
+
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
         let catalogue = Catalogue::load(modules, campaign)?;
         let usable = campaign.map(|campaign| {
@@ -873,6 +1009,7 @@ impl ContentIndex {
         items.sort_by(|a, b| a.lower.cmp(&b.lower).then(a.entry.id.cmp(&b.entry.id)));
         let mut index = Self {
             campaign: campaign.cloned(),
+            modules: modules.to_vec(),
             usable,
             package_owners: catalogue
                 .entries
@@ -932,10 +1069,7 @@ impl ContentIndex {
                     .into_iter()
                     .map(str::to_ascii_lowercase);
                 for name in [item.lower.clone(), stem, path].into_iter().chain(aliases) {
-                    let positions = index.link_names.entry(name).or_default();
-                    if positions.last() != Some(&position) {
-                        positions.push(position);
-                    }
+                    push_once(index.link_names.entry(name).or_default(), position);
                 }
             }
             if item.private && !heading {
@@ -945,10 +1079,10 @@ impl ContentIndex {
                     index.files.entry(path).or_default().push(position);
                 }
                 for alias in world::aliases(&item.entry) {
-                    let positions = index.files.entry(alias.to_lowercase()).or_default();
-                    if !positions.contains(&position) {
-                        positions.push(position);
-                    }
+                    push_once(
+                        index.files.entry(alias.to_lowercase()).or_default(),
+                        position,
+                    );
                 }
             }
             if item.in_world() {
@@ -1899,15 +2033,6 @@ impl ContentIndex {
         let mut pages: Vec<usize> = self.lines_about(id).iter().map(|m| m.source).collect();
         pages.dedup();
         pages
-    }
-
-    /// The campaign's notes that link to or name the note at `at`, other than it, for a rename
-    /// of its links (`link_rename`): its mentions, one look-up, never a walk of every note.
-    pub fn linking_notes(&self, at: usize) -> Vec<usize> {
-        self.mentions_of(self.items[at].entry.id)
-            .into_iter()
-            .filter(|&source| source != at && self.items[source].private)
-            .collect()
     }
 
     /// True when a link that names `name` can mean only the note at `at`: no other note has

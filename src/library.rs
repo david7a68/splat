@@ -1014,8 +1014,8 @@ impl Library {
         }) {
             let _ = self.kept.take_package_use();
         }
-        self.link_edits
-            .disk_changed(|result| result.edits.on_disk());
+        // A linking file that holds other bytes leaves its Undo for good (`LinkEdits::check`).
+        self.link_edits.disk_changed(|result| result.edits.check());
     }
 
     /// A new entry made in a package is chosen for the open campaign, unless the DM unticked
@@ -1884,14 +1884,20 @@ impl Library {
                         })
                     })
                     .collect();
-                let renames = [(offer.old.as_str(), offer.new.as_str())];
-                let written = crate::link_rename::LinkEdits::write(files, &renames, || {
-                    if loaded.offer_holds_on_disk(&offer) {
-                        Ok(())
-                    } else {
-                        Err(LINKS_NOT_CHANGED.as_str().into())
-                    }
-                });
+                let (old_name, new_name) = (offer.old.clone(), offer.new.clone());
+                let rule = crate::link_rename::by_name(&old_name, &new_name);
+                let renames = crate::link_rename::Renames {
+                    link: &rule,
+                    markdown: None,
+                };
+                let written =
+                    crate::link_rename::LinkEdits::write(files, Vec::new(), renames, || {
+                        if loaded.offer_holds_on_disk(&offer) {
+                            Ok(())
+                        } else {
+                            Err(LINKS_NOT_CHANGED.as_str().into())
+                        }
+                    });
                 let LinkOffer {
                     owner,
                     source,

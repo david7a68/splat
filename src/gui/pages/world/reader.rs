@@ -1020,8 +1020,8 @@ fn faults(
                 format!("Rename the note to {stem}"),
             )
             .density(theme::Density::Read)
-            .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                page.reader.rename_note(campaign, item, &to_note)
+            .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
+                page.reader.rename_note(campaign, item, index, &to_note)
             })),
         );
         if let Some(to) = file {

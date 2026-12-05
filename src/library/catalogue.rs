@@ -1532,12 +1532,16 @@ impl Loaded {
         }
         #[cfg(any(test, feature = "test-support"))]
         RENAME_LINK_SCANS.with(|scans| scans.set(scans.get() + 1));
+        let rule = crate::link_rename::by_name(old, new);
         let count = crate::link_rename::LinkEdits::count(
             self.notes
                 .iter()
                 .filter(|note| note.owner.root().is_some())
-                .map(|note| note.text.as_str()),
-            &[(old, new)],
+                .map(|note| (note.path.as_str(), note.text.as_str())),
+            crate::link_rename::Renames {
+                link: &rule,
+                markdown: None,
+            },
         );
         *cache = Some(((old.to_owned(), new.to_owned()), count));
         count
@@ -3026,8 +3030,8 @@ pub struct OfferSource {
 
 /// A link update's result and its Undo. It belongs to the renamed entry and shows only in its
 /// reader: while another entry is open it is hidden, not ended. It ends on its owner's next link
-/// update or saved edit, its Undo, or when no file it wrote still holds its bytes (each file's
-/// Undo is its own, `link_rename::LinkEdits`). Its Undo gives back
+/// update or saved edit, its Undo, or when its Undo owns no file: a file leaves its Undo for
+/// good at the first reload that sees other bytes in it (`link_rename::LinkEdits::check`). Its Undo gives back
 /// the rename's offer, so the links that say the old name again can be changed again (round 26
 /// FD6).
 pub struct LinkResult {
@@ -3041,7 +3045,7 @@ pub struct LinkResult {
 
 impl design::results::Kept for LinkResult {
     type Owner = LinkOwner;
-    /// A saved edit of its entry ends it; a reload keeps it while its files hold what it wrote;
+    /// A saved edit of its entry ends it; a reload keeps it while its Undo owns a file;
     /// it leaves by its Undo only when the Undo works.
     const ENDS: design::results::Ends = design::results::Ends {
         owner_changed: design::results::OwnerChanged::Ends,

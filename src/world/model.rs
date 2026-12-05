@@ -205,6 +205,14 @@ impl Reader {
         {
             self.end(Slot::Change);
         }
+        // A linking file that holds other bytes leaves the file rename's Undo for good.
+        // Every other result stays as it was.
+        self.held.results.disk_changed(|result| {
+            if let ReaderResult::FileRename(rename) = result {
+                rename.links_read_again();
+            }
+            true
+        });
         if self.kept.as_ref().is_some_and(|(path, text)| {
             campaign
                 .is_none_or(|campaign| read(campaign.path.join(path)).ok().as_deref() != Some(text))
@@ -434,8 +442,14 @@ impl Reader {
     }
 
     /// `Rename the note to <stem>`: the note takes its file's name, in one write with an Undo.
-    pub fn rename_note(&mut self, campaign: &Campaign, item: &Item, stem: &str) -> Option<Nav> {
-        let go = self.note_renamed(campaign, item, stem)?;
+    pub fn rename_note(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        stem: &str,
+    ) -> Option<Nav> {
+        let go = self.note_renamed(campaign, item, index, stem)?;
         self.settle(go)
     }
 
@@ -444,8 +458,11 @@ impl Reader {
         &mut self,
         campaign: &Campaign,
         item: &Item,
+        index: &ContentIndex,
         stem: &str,
     ) -> Option<Go> {
+        // Links by the old name are not changed: the result says so when other notes name it.
+        let named = !index.mentions_of(item.entry.id).is_empty();
         let result = (|| {
             let written = self.held.texts.write(
                 campaign,
@@ -466,7 +483,11 @@ impl Reader {
             written.change(
                 campaign.id,
                 &item.entry.path,
-                format!("Name changed to {stem}."),
+                if named {
+                    format!("Name changed to {stem}. Links that use the old name were not changed.")
+                } else {
+                    format!("Name changed to {stem}.")
+                },
                 ChangeKind::Name,
             )
         })();
@@ -508,44 +529,20 @@ impl Reader {
         let texts = self.held.texts.clone();
         texts.save_now(campaign.id, item.entry.id);
         texts.save_pending();
-        // The notes that link to it, by the link index (one look-up), read as they are now. A
-        // bare link changes only when its old and new names mean this note alone.
-        let at = index.position(item.entry.id);
-        let linking = at.map_or_else(Vec::new, |at| {
-            index
-                .linking_notes(at)
-                .into_iter()
-                .filter_map(|source| {
-                    let path = &index.items[source].entry.path;
-                    Some(crate::link_rename::Linking {
-                        root: campaign.path.clone(),
-                        path: path.clone(),
-                        text: file_fault::read_note(&campaign.path, path).ok()?,
-                    })
-                })
-                .collect()
-        });
-        let file_name = |path: &str| {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            name.trim_end_matches(".md").to_owned()
+        // The links are decided on the files as they are now: the saves above and any change
+        // from outside since the last load (a sync's new alias) are in this reading.
+        let fresh = match index.reloaded() {
+            Ok(fresh) => fresh,
+            Err(error) => {
+                self.error = Some(error);
+                return None;
+            }
         };
-        let bare = at.is_some_and(|at| {
-            index.names_only(&file_name(&item.entry.path), at)
-                && index.names_only(&file_name(to), at)
-        });
-        let names = moved_names(&item.entry.path, to, bare);
         let result = file_fault::read_note(&campaign.path, &item.entry.path).and_then(|text| {
             if item.source_text() == Some(crate::lookup::text_hash(&text))
                 || texts.holds(campaign, item.entry.id, &text)
             {
-                FileRename::apply(
-                    &texts,
-                    campaign,
-                    (&item.entry.path, to),
-                    &text,
-                    linking,
-                    &names,
-                )
+                FileRename::apply(&texts, campaign, (&item.entry.path, to), &text, &fresh)
             } else {
                 Err(format!(
                     "{} changed on disk. Nothing was renamed.",

@@ -95,18 +95,20 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             .collect();
         ContentEdits::write(files).unwrap()
     };
-    // A link update that wrote the file `change_outside` changes.
-    let link_edit = |tag: &str| {
-        let before = fs::read_to_string(root.join(&paths[1])).unwrap();
-        let after = format!("{before}\n{tag}\n");
-        fs::write(root.join(&paths[1]), &after).unwrap();
-        crate::link_rename::LinkEdits::fixture(vec![(
-            root.clone(),
-            paths[1].clone(),
-            before,
-            after,
-        )])
+    // A link update that wrote `files` of the two: [1] is the one `change_outside` changes.
+    let link_edit_of = |tag: &str, files: &[usize]| {
+        let written = files
+            .iter()
+            .map(|&at| {
+                let before = fs::read_to_string(root.join(&paths[at])).unwrap();
+                let after = format!("{before}\n{tag}\n");
+                fs::write(root.join(&paths[at]), &after).unwrap();
+                (root.clone(), paths[at].clone(), before, after)
+            })
+            .collect();
+        crate::link_rename::LinkEdits::fixture(written)
     };
+    let link_edit = |tag: &str| link_edit_of(tag, &[1]);
     // Changes one file outside Splat, reloads, and returns the raw bytes left on disk.
     let change_outside = |library: &mut Library| {
         let target = root.join(&paths[1]);
@@ -201,6 +203,59 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     library.forget_changed_undos();
     assert!(!library.link_edits.is_empty());
     change_outside(&mut library);
+    assert!(library.link_edits.is_empty());
+    // A link update of both files: the outside edit of [1] (which `change_outside` then takes
+    // back, so [1] holds the update's bytes again) takes [1] out of its Undo for good. The
+    // result stays for [0], and its Undo puts back [0] only and names [1].
+    let owner = LinkOwner {
+        id: Uuid::nil(),
+        root: root.clone(),
+    };
+    let both_before: Vec<String> = paths
+        .iter()
+        .map(|path| fs::read_to_string(root.join(path)).unwrap())
+        .collect();
+    library.link_edits.record(LinkResult {
+        owner: Uuid::nil(),
+        source: OfferSource {
+            root: root.clone(),
+            path: paths[0].clone(),
+            text: String::new(),
+        },
+        edits: link_edit_of("both", &[0, 1]),
+        old: "Cinder Wolf".into(),
+        new: "Ash Wolf".into(),
+    });
+    let one_after = fs::read_to_string(root.join(&paths[1])).unwrap();
+    change_outside(&mut library);
+    assert_eq!(fs::read_to_string(root.join(&paths[1])).unwrap(), one_after);
+    library.forget_changed_undos();
+    let kept = library
+        .link_edits
+        .get(&owner)
+        .expect("the update still owns [0]")
+        .value()
+        .edits
+        .undo()
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join(&paths[0])).unwrap(),
+        both_before[0],
+        "[0] is back"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(&paths[1])).unwrap(),
+        one_after,
+        "[1] left the Undo when it changed, and keeps its bytes"
+    );
+    assert_eq!(
+        kept.iter()
+            .map(|kept| kept.path.as_str())
+            .collect::<Vec<_>>(),
+        [paths[1].as_str()]
+    );
+    fs::write(root.join(&paths[1]), &both_before[1]).unwrap();
+    library.forget_changed_undos();
     assert!(library.link_edits.is_empty());
 
     // `Undo package choice`: only the package choices count.
