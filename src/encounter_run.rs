@@ -14,6 +14,8 @@ pub mod notice;
 #[path = "encounter_run/rolling.rs"]
 pub mod rolling;
 use splat_campaign::encounter_run::undo;
+#[path = "encounter_run/start.rs"]
+pub mod start;
 #[path = "encounter_run/view.rs"]
 pub mod view;
 use crate::encounter_settings::{Grouping, GroupingWords, Initiative};
@@ -449,6 +451,11 @@ pub struct Run {
     pub heal_fields: BTreeMap<String, String>,
     /// Correct's `Heal` field takes focus on its next frame.
     pub focus_heal: bool,
+    /// Correct's `Tag` words typed and not set yet, by the key of the row they are for
+    /// (`set_tag`). Setting the tag, or Escape in its field, ends its row's words.
+    pub tag_fields: BTreeMap<String, String>,
+    /// Correct's `Tag` field takes focus on its next frame.
+    pub focus_tag: bool,
     pub roster_height: f32,
     pub sync_to_restore: Vec<String>,
     /// Sync starts by itself for each linked player, and again after a connection comes back.
@@ -732,6 +739,12 @@ pub enum Command {
     RollNpcs(Grouping),
     Npc(usize, bool),
     RollMode(usize, i8),
+    /// The creature group of this row takes its initiative by a roll or by its score.
+    InitiativeBy(usize, start::InitiativeBy),
+    /// The creature group of this row takes its HP as the average or rolled from its dice.
+    HpBy(usize, start::HpBy),
+    /// A short tag on the row, such as a miniature's colour; empty words take it away.
+    Tag(usize, String),
     Begin,
     Next,
     Move(usize, usize),
@@ -968,6 +981,8 @@ impl Run {
             focus_other_effect: false,
             heal_fields: BTreeMap::new(),
             focus_heal: false,
+            tag_fields: BTreeMap::new(),
+            focus_tag: false,
             roster_height: 0.0,
             sync_to_restore: Vec::new(),
             keep_party_synced: false,
@@ -2010,17 +2025,29 @@ impl Run {
                 }
                 let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
                 let mut group_order = Vec::new();
+                // A creature group on its score takes the score, never a roll.
+                let mut scored: BTreeMap<String, Vec<usize>> = BTreeMap::new();
                 for (i, p) in next.participants.iter().enumerate().filter(|(_, p)| p.npc) {
+                    if p.initiative_by == start::InitiativeBy::Score {
+                        scored
+                            .entry(Self::roll_key(p, Grouping::Identical))
+                            .or_default()
+                            .push(i);
+                        continue;
+                    }
                     let key = Self::roll_key(p, grouping);
                     if !groups.contains_key(&key) {
                         group_order.push(key.clone());
                     }
                     groups.entry(key).or_default().push(i);
                 }
-                if groups.is_empty() {
+                if groups.is_empty() && scored.is_empty() {
                     return Err("No NPCs are marked for initiative.".into());
                 }
                 let mut results = Vec::new();
+                for rows in scored.values() {
+                    results.push(start::take_scores(&mut next, rows)?);
+                }
                 for group in group_order {
                     let members = &groups[&group];
                     let leader = &next.participants[members[0]];
@@ -2054,6 +2081,15 @@ impl Run {
                     results.join("; ")
                 )
             }
+            Command::InitiativeBy(index, by) => {
+                let line = start::initiative_by(&mut next, index, by)?;
+                if self.initiative.roster_ties {
+                    next.order = (0..next.participants.len()).collect();
+                }
+                State::sort_initiative(&mut next);
+                line
+            }
+            Command::HpBy(index, by) => start::hp_by(&mut next, index, by)?,
             Command::Begin => next.begin(roster_ties)?,
             Command::Next => next.next_turn(roster_ties)?,
             Command::MoveArrivalBefore(first, before) => {
@@ -2332,7 +2368,8 @@ impl Run {
             | Command::Spend(i, ..)
             | Command::Concentration(i, ..)
             | Command::DeathSaves(i, ..)
-            | Command::Note(i, ..) => *i,
+            | Command::Note(i, ..)
+            | Command::Tag(i, ..) => *i,
             _ => return Err("Invalid participant command.".into()),
         };
         let p = state
@@ -2353,6 +2390,18 @@ impl Run {
                 }
                 p.initiative_mode = value;
                 format!("Initiative mode: {}.", mode_label(value))
+            }
+            Command::Tag(_, typed) => {
+                let tag = start::tag_words(&typed)?;
+                if tag == p.tag {
+                    return Err("The row already has this tag.".into());
+                }
+                p.tag = tag;
+                if p.tag.is_empty() {
+                    "Tag removed.".into()
+                } else {
+                    format!("Tagged “{}”.", p.tag)
+                }
             }
             Command::Health(_, hp, max) => {
                 p.set_health(hp, max)?;
@@ -2726,6 +2775,7 @@ impl Run {
             .retain(|key, _| keys.contains(key.as_str()));
         self.heal_fields
             .retain(|key, _| keys.contains(key.as_str()));
+        self.tag_fields.retain(|key, _| keys.contains(key.as_str()));
         if self
             .effect_open
             .as_deref()
@@ -2802,6 +2852,15 @@ impl Run {
             Command::RollNpcs(_) => "NPC initiative roll".into(),
             Command::Npc(i, _) => format!("NPC control on {}", name(i)),
             Command::RollMode(i, _) => format!("roll mode on {}", name(i)),
+            Command::InitiativeBy(i, by) => {
+                format!(
+                    "initiative by {} for {}",
+                    start::initiative_word(*by),
+                    name(i)
+                )
+            }
+            Command::HpBy(i, by) => format!("{} HP for {}", start::hp_word(*by), name(i)),
+            Command::Tag(i, _) => format!("tag on {}", name(i)),
             Command::Begin => "begin combat".into(),
             Command::Next => "next turn".into(),
             // FJ5: the row and its direction, as Undo names every other step's act.
@@ -4719,6 +4778,8 @@ impl Run {
             focus_other_effect: false,
             heal_fields: BTreeMap::new(),
             focus_heal: false,
+            tag_fields: BTreeMap::new(),
+            focus_tag: false,
             roster_height: 0.0,
             sync_to_restore: Vec::new(),
             keep_party_synced: saved.keep_party_synced,
@@ -5489,7 +5550,7 @@ mod tests {
     }
     use crate::combat_sync::SyncState;
     fn creature() -> Entry {
-        Entry::parse("monster.md", &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: Guard\nsplat_creature: {{type: humanoid}}\nsplat_stats:\n  max_hp: {{value: 20}}\n  armor_class: {{value: 16}}\n  initiative: {{value: 2}}\nsplat_initial:\n  hp: 17\n  temporary_hp: 3\n  conditions: [Poisoned]\n  death_saves: {{successes: 1, failures: 0}}\n", Uuid::new_v4()), "\n## Actions\nSpear attack.\n").expect("schema-2 fixture")).unwrap()
+        Entry::parse("monster.md", &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: Guard\nsplat_creature: {{type: humanoid, hit_points_text: '20 (3d8 + 7)'}}\nsplat_stats:\n  max_hp: {{value: 20}}\n  armor_class: {{value: 16}}\n  initiative: {{value: 2}}\nsplat_initial:\n  hp: 17\n  temporary_hp: 3\n  conditions: [Poisoned]\n  death_saves: {{successes: 1, failures: 0}}\n", Uuid::new_v4()), "\n## Actions\nSpear attack.\n").expect("schema-2 fixture")).unwrap()
     }
     /// Round 28 (R, step 2): a step's footer result is owned by its step of this run. A new
     /// step's result is newer; Undo ends it and the step before shows its own result, with its
@@ -8643,6 +8704,121 @@ mod tests {
         run.state.participants[2].initiative_group = Some("wave".into());
         run.apply(Command::RollNpcs(Grouping::Explicit)).unwrap();
         assert_eq!(run.state.participants[2].initiative, Some(12));
+        // A creature group by its score: 10 + its bonus for every row of it, and Roll NPCs
+        // keeps the score; by roll again, one roll for the group.
+        let mut run = super::tests::run();
+        run.state.participants[0].npc = false;
+        run.state.participants[0].initiative = Some(19);
+        run.state.random = Random::controlled([3, 3, 3, 15]);
+        run.apply(Command::InitiativeBy(1, start::InitiativeBy::Score))
+            .unwrap();
+        let rows = |run: &Run| {
+            run.state
+                .participants
+                .iter()
+                .map(|p| (p.initiative, p.initiative_by))
+                .collect::<Vec<_>>()
+        };
+        let score = (Some(12), start::InitiativeBy::Score);
+        assert_eq!(
+            rows(&run)[1..],
+            [score, score],
+            "every row of the creature takes its score"
+        );
+        assert_eq!(run.undo_label(), "Undo: initiative by score for Guard 2");
+        run.apply(Command::RollNpcs(Grouping::Individual)).unwrap();
+        assert_eq!(rows(&run)[1..], [score, score], "Roll NPCs keeps the score");
+        assert_eq!(rows(&run)[0].0, Some(19), "and the player's total");
+        run.apply(Command::InitiativeBy(2, start::InitiativeBy::Roll))
+            .unwrap();
+        let rolled = (Some(5), start::InitiativeBy::Roll);
+        assert_eq!(
+            rows(&run)[1..],
+            [rolled, rolled],
+            "by roll, one roll for the group"
+        );
+        // HP rolled from the stat block's dice, each row its own roll; the average again.
+        run.state.random = Random::controlled([1, 2, 3, 8, 8, 8]);
+        run.apply(Command::HpBy(1, start::HpBy::Rolled)).unwrap();
+        let hp = |run: &Run| {
+            run.state.participants[1..]
+                .iter()
+                .map(|p| (p.hp(), p.max_hp, p.hp_by))
+                .collect::<Vec<_>>()
+        };
+        let by = start::HpBy::Rolled;
+        assert_eq!(
+            hp(&run),
+            [(Some(13), Some(13), by), (Some(31), Some(31), by)],
+            "each row rolls 3d8 + 7"
+        );
+        assert!(
+            run.state
+                .log
+                .last()
+                .unwrap()
+                .contains("HP rolled from 3d8 + 7"),
+            "{:?}",
+            run.state.log.last()
+        );
+        // A tag, kept with the run; a run file saved before tags and these choices reads as
+        // a roll, the average and no tag.
+        run.apply(Command::Tag(1, "  red   base ".into())).unwrap();
+        assert_eq!(run.state.participants[1].tag, "red base");
+        assert!(
+            run.apply(Command::Tag(1, "x".repeat(start::TAG_LIMIT + 1)))
+                .is_err()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Uuid::new_v4();
+        run.configure_storage(campaign, dir.path(), Initiative::default())
+            .unwrap();
+        let path = run.storage.as_ref().unwrap().path.to_path_buf();
+        let reopened = Run::open(&path, campaign).unwrap();
+        assert_eq!(hp(&reopened), hp(&run), "the rolled HP stays rolled");
+        assert_eq!(rows(&reopened), rows(&run));
+        assert_eq!(
+            reopened.state.participants[1].tag, "red base",
+            "the tag is saved"
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(r#""hp_by": "rolled""#) && text.contains(r#""tag": "red base""#));
+        // The same file as a run saved before these fields: none of them, anywhere.
+        fn strip(value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::Object(fields) => {
+                    for key in ["tag", "hp_by", "initiative_by"] {
+                        fields.remove(key);
+                    }
+                    fields.values_mut().for_each(strip);
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let mut older: serde_json::Value = serde_json::from_str(&text).unwrap();
+        strip(&mut older);
+        let older_path = path.with_file_name("Older.json");
+        fs::write(&older_path, serde_json::to_vec_pretty(&older).unwrap()).unwrap();
+        let old = Run::open(&older_path, campaign).unwrap();
+        let p = &old.state.participants[1];
+        assert_eq!(
+            (p.tag.as_str(), p.hp_by, p.initiative_by),
+            ("", start::HpBy::Average, start::InitiativeBy::Roll),
+            "a run file without the fields reads as today"
+        );
+        run.apply(Command::HpBy(2, start::HpBy::Average)).unwrap();
+        let by = start::HpBy::Average;
+        assert_eq!(
+            hp(&run),
+            [(Some(20), Some(20), by), (Some(20), Some(20), by)]
+        );
+        run.undo();
+        assert_eq!(
+            hp(&run)[0].2,
+            start::HpBy::Rolled,
+            "Undo takes the choice back"
+        );
     }
     #[test]
     fn one_npc_roll_can_use_another_rule_and_the_campaign_rule_stays() {

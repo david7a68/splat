@@ -59,6 +59,30 @@ impl Default for Initiative {
     }
 }
 
+/// How a creature's row takes its initiative: by a roll (as Roll NPCs does), or by its stat
+/// block's initiative score (10 + its bonus). A save without the field reads as `Roll`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InitiativeBy {
+    #[default]
+    Roll,
+    Score,
+}
+/// How a creature's row takes its HP: the stat block's average, or rolled from its dice. A
+/// save without the field reads as `Average`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HpBy {
+    #[default]
+    Average,
+    Rolled,
+}
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+/// The longest tag, in characters: a word or two that matches a miniature.
+pub const TAG_LIMIT: usize = 16;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Participant {
     pub key: String,
@@ -106,6 +130,16 @@ pub struct Participant {
     /// The encounter group this participant arrived in, during the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_from: Option<AddedFrom>,
+    /// A short tag the DM gives this row during the run, such as a miniature's colour, shown
+    /// on the row. Saves from before tags do not have it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tag: String,
+    /// How this row took its initiative and its HP in Setup. Saves from before these choices
+    /// do not have them, and read as today's roll and average.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub initiative_by: InitiativeBy,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub hp_by: HpBy,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Changes {
@@ -286,6 +320,9 @@ impl Participant {
                 overrides: overrides.clone(),
             }),
             added_from: None,
+            tag: String::new(),
+            initiative_by: InitiativeBy::Roll,
+            hp_by: HpBy::Average,
             definition: Arc::new(entry),
             initial,
         })

@@ -128,6 +128,9 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         started,
         changes,
         added_from,
+        tag,
+        initiative_by,
+        hp_by,
     } = a;
     Arc::ptr_eq(definition, &b.definition)
         && hp == &b.hp
@@ -154,6 +157,9 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         && combat_values == &b.combat_values
         && changes == &b.changes
         && initial == &b.initial
+        && tag == &b.tag
+        && initiative_by == &b.initiative_by
+        && hp_by == &b.hp_by
 }
 
 impl Lines {
@@ -488,10 +494,13 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         started,
         changes: _,
         added_from: _,
+        tag,
+        initiative_by: _,
+        hp_by: _,
     } = row;
     [
         std::mem::size_of::<Participant>(),
-        kept.key.len() + kept.name.len() + kept.side.len() + notes.len(),
+        kept.key.len() + kept.name.len() + kept.side.len() + notes.len() + tag.len(),
         owned(&kept.initial),
         owned(&kept.changes),
         owned(&kept.added_from),

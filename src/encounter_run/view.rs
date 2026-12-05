@@ -1717,6 +1717,22 @@ impl Run {
         }
     }
 
+    /// Set the tag typed in Correct for the row with this key, by one step (`Command::Tag`);
+    /// words that cannot be a tag set nothing, and the footer says why.
+    pub fn set_tag(&mut self, key: &str) {
+        let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
+            return;
+        };
+        let Some(words) = self.tag_fields.get(key).cloned() else {
+            return;
+        };
+        self.run_command(Command::Tag(index, words));
+        if self.error.is_none() {
+            self.tag_fields.remove(key);
+            self.return_focus = self.lookup_open;
+        }
+    }
+
     /// The one step for the button, a drop and Enter in the total: the total typed beside it,
     /// or a roll. A group whose Add waits (`add_waits`) does not join, and the footer says why.
     pub fn add_group_from_panel(&mut self, id: Uuid) {

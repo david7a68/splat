@@ -1270,6 +1270,16 @@ fn record(
             )
             .child(kit::text(Type::Small, color, words));
     }
+    // A short tag that matches a miniature, shown on the row.
+    column = column
+        .child(kit::heading(
+            kit::Heading::Group {
+                title: "Tag",
+                count: 0,
+            },
+            false,
+        ))
+        .child(tag_row(run, index, cx));
     // The DM's notes on this participant.
     let empty = run.note.trim().is_empty();
     let note_text = run.note.clone();
@@ -1414,6 +1424,76 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
                 cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
                     heal_click(root, cx)
                 }),
+            ),
+        )
+}
+
+/// Correct's `Tag`: the row's tag, kept by the run (`Run::set_tag`). Enter or `Set tag` sets
+/// the words typed; empty words take the tag away; Escape drops the words typed.
+fn tag_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let c = colors();
+    let p = &run.state.participants[index];
+    let key = p.key.clone();
+    let typed = run.tag_fields.get(&key).cloned();
+    let unchanged = typed.as_deref().is_none_or(|words| words.trim() == p.tag);
+    let set = {
+        let key = key.clone();
+        move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.set_tag(&key);
+            }
+            cx.notify();
+        }
+    };
+    let set_click = set.clone();
+    let typing = key.clone();
+    let escaping = key;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(theme::XS)
+        .child(
+            div()
+                .w(px(110.0))
+                .child(kit::text(Type::Small, c.muted, "Tag")),
+        )
+        .child(
+            div().key_context("RunField").w(px(160.0)).child(
+                kit::TextField::new(
+                    ElementId::Name(format!("run-correct-tag-{}", p.key).into()),
+                    typed.unwrap_or_else(|| p.tag.clone()),
+                )
+                .placeholder("Red base")
+                .name(format!("Tag for {}", p.name))
+                .focus(run.focus_tag)
+                .on_change(
+                    cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.tag_fields.insert(typing.clone(), words.to_owned());
+                        }
+                        cx.notify();
+                    }),
+                )
+                .on_enter(super::plain(cx, move |root, _, cx| set(root, cx)))
+                .on_escape(super::plain(cx, move |root, _, cx| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        run.tag_fields.remove(&escaping);
+                    }
+                    cx.notify();
+                })),
+            ),
+        )
+        .child(
+            kit::Button::secondary(
+                ElementId::Name(format!("run-correct-tag-button-{}", p.key).into()),
+                "Set tag",
+            )
+            .name(format!("Set the tag for {}", p.name))
+            .density(Density::Read)
+            .blocked(unchanged.then_some("Type a new tag first."))
+            .on_click(
+                cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| set_click(root, cx)),
             ),
         )
 }
