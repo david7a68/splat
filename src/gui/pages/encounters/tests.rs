@@ -211,9 +211,11 @@ fn a_new_encounter_is_built_saved_and_removed() {
         before + 2,
         "Enter adds the best match"
     );
-    // Down from the search goes into the results (`kit::Keys`); Enter adds the active result,
-    // not the best match. Shift+F10 opens the active result's menu, and a right-click on
-    // another result opens that one's.
+    // Down from the search goes into the results (`kit::Keys`), and the active result shows its
+    // mark while the search keeps the keyboard; Enter adds the active result, not the best
+    // match. Shift+F10 opens the active result's menu, and a right-click on another result
+    // opens that one's. A control inside a row keeps its own Enter: with the second result
+    // active, Shift+Tab from the list reaches the first result's Add, and Enter adds that one.
     let found = shell.update(|root, _, _| {
         let filter = super::editor::filter(&root.ctx);
         root.app
@@ -236,6 +238,16 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "two results to add: {found:?}"
     );
     shell.press("down down");
+    let mark = shell
+        .bounds("Keyboard row")
+        .expect("the active result shows its mark");
+    let second = shell
+        .bounds(&format!("Add {}", found[1].0))
+        .expect("the second result's Add");
+    assert!(
+        mark.top() <= second.top() && second.bottom() <= mark.bottom(),
+        "the mark is on the second result: {mark:?} {second:?}"
+    );
     shell.press("shift-f10");
     assert!(
         shell.bounds("Open in Lookup").is_some(),
@@ -260,8 +272,6 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "a right-click opens the same menu"
     );
     shell.press("escape");
-    // A control inside a row keeps its own Enter: with the second result active, Shift+Tab
-    // from the list reaches the first result's Add, and Enter adds that one, not the active row.
     shell.update(|root, window, cx| {
         let list = root.pages.encounters.results.focus_handle(cx);
         window.focus(&list, cx);
@@ -273,9 +283,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         (before + 4, Some(&found[0].0)),
         "Enter on the first result's Add adds the first, not the active row: {names:?}"
     );
-    // The search keeps the keyboard with its words selected: typing replaces them.
-    shell.click("Find a creature or party member");
-    shell.press("ctrl-a");
+    // The search has the keyboard again with its words selected: typing replaces them.
     shell.type_text("cultist");
     let add = first_target(&mut shell, "id:add:");
     shell.click(&add);

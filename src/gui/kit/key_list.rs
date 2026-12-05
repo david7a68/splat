@@ -39,6 +39,9 @@ struct Objects {
     menu: Option<SharedString>,
     /// The list's element id, as it last drew: its rows' menus are named from it.
     id: Option<ElementId>,
+    /// The search field over the list (`Keys::field`), as its last key found it: while it has
+    /// the keyboard, the active row shows its mark.
+    field: Option<FocusHandle>,
     /// A list of rows of their own heights (`Keys::measured`): its state, which a move scrolls.
     measured: Option<gpui::ListState>,
 }
@@ -703,7 +706,11 @@ impl<V: 'static> Keys<V> {
         let keys = self.clone();
         cx.listener(move |view, event: &KeyDownEvent, window, cx| {
             let list = (keys.owner)(view);
-            if !from_field && !list.focus_handle(cx).is_focused(window) {
+            if from_field {
+                // The field that controls the list: while it has the keyboard, the active row
+                // shows its mark (`framed`).
+                list.objects.field = window.focused(cx);
+            } else if !list.focus_handle(cx).is_focused(window) {
                 // A control inside a row (a link, a button) has the keyboard: its Enter and
                 // Space are its own, and no row command acts.
                 return;
@@ -779,10 +786,18 @@ impl<V: 'static> Keys<V> {
         let list_id = list_id.clone();
         let entity = cx.entity().downgrade();
         let focus = (self.owner)(view).focus_handle(cx);
+        let field = (self.owner)(view).objects.field.clone();
         let active = self.active(view);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
         move |range, window, cx| {
-            let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+            // The keyboard's row shows its ring while the list has the keyboard, or its search
+            // field does (the field moves the active row: the DM sees which one Enter takes).
+            let typed = window.last_input_was_keyboard();
+            let listed = typed && focus.is_focused(window);
+            let searched = typed
+                && active.is_some()
+                && field.as_ref().is_some_and(|field| field.is_focused(window));
+            let ring = listed || searched;
             // The row that holds the list's keyboard place: the active row in view, else the
             // first row in view.
             let holds = match &holder {
@@ -814,14 +829,15 @@ impl<V: 'static> Keys<V> {
                     let keyboard = active.or(holds.filter(|_| holder.is_row()));
                     if ring && keyboard == Some(at) {
                         // The keyboard's row: the ring inside its edge, over its content.
-                        frame = frame.child(
+                        frame = frame.child(super::target(
                             div()
                                 .absolute()
                                 .inset_0()
                                 .rounded(RADIUS_CONTROL)
                                 .border(FOCUS_WIDTH)
                                 .border_color(c.focus),
-                        );
+                            "Keyboard row",
+                        ));
                     }
                     let Some(object) = index.as_ref().and_then(|index| index.id(at)) else {
                         return frame.into_any_element();
