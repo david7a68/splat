@@ -1366,8 +1366,9 @@ impl Splat {
             self.lookup.refresh();
         }
         if let Some(words) = markdown_view::take_lookup_link(ctx) {
+            let from = ctx.take(requests::CLICKED_READER_DOCUMENT).flatten();
             self.notes_give_way();
-            self.lookup.open_words(&words);
+            self.lookup.open_words(&words, from);
         }
         if let Some(id) = self.library.peek.take() {
             self.notes_give_way();

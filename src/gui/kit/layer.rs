@@ -80,6 +80,25 @@ pub fn attach(
     match_width: bool,
     layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
 ) -> Div {
+    placed(container.relative(), id, match_width, false, layer)
+}
+
+/// A layer that only shows words (a link's card, `kit::link_card`), placed as `attach` places
+/// one, from its parent's box: add it as a child of the trigger. It is no menu, takes no press,
+/// and is not where Ctrl+F finds.
+pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
+    let over = gpui::div().absolute().top_0().left_0().size_full();
+    placed(over, id, false, true, layer)
+}
+
+/// `container` with the canvas that records the trigger's box and the deferred layer.
+fn placed(
+    container: Div,
+    id: &ElementId,
+    match_width: bool,
+    passive: bool,
+    layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
+) -> Div {
     let anchor = ANCHORS.with(|anchors| {
         anchors
             .borrow_mut()
@@ -89,7 +108,6 @@ pub fn attach(
     });
     let record = anchor.clone();
     container
-        .relative()
         .child(
             canvas(
                 move |trigger, window, _| {
@@ -114,6 +132,7 @@ pub fn attach(
                 build: Some(Box::new(layer)),
                 child: None,
                 shown: false,
+                passive,
             })
             // Above a dialog (`kit::Dialog`, 2), so a drop-down in a dialog opens over it.
             .with_priority(3),
@@ -166,6 +185,8 @@ struct Placed {
     child: Option<AnyElement>,
     /// Placed in this frame (its trigger is in view).
     shown: bool,
+    /// Only words: no menu's, and not where Ctrl+F finds (`passive`).
+    passive: bool,
 }
 
 /// The child's layout and the limits it was laid out with.
@@ -273,7 +294,9 @@ impl Element for Placed {
             child.prepaint(window, cx)
         });
         self.shown = true;
-        super::menu::mark_drawn(&self.id, cx);
+        if !self.passive {
+            super::menu::mark_drawn(&self.id, cx);
+        }
     }
 
     fn paint(
@@ -290,7 +313,9 @@ impl Element for Placed {
             && let Some(child) = self.child.as_mut()
         {
             // Ctrl+F finds only in the open layer (`kit::find`).
-            super::find::layer_painted(window, cx);
+            if !self.passive {
+                super::find::layer_painted(window, cx);
+            }
             child.paint(window, cx);
         }
     }

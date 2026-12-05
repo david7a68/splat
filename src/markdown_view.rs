@@ -23,7 +23,8 @@ pub fn take_lookup_link(ctx: &StateContext) -> Option<String> {
 }
 
 /// Give a pressed bold reference to Lookup, as a press in the Reader does ([`take_lookup_link`]).
-pub fn send_lookup_link(ctx: &StateContext, words: String) {
+pub fn send_lookup_link(ctx: &StateContext, words: String, from: Option<uuid::Uuid>) {
+    ctx.set(crate::requests::CLICKED_READER_DOCUMENT, from);
     ctx.set(CLICKED_LOOKUP, words);
 }
 

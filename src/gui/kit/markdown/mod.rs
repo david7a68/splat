@@ -2359,12 +2359,19 @@ impl Draw {
         let reveal = (ring && !self.shown(id, ring, window, cx))
             .then(|| self.column.clone())
             .flatten();
+        // A link to a note or an entry has its card (`kit::link_card`): the object a press opens.
+        let view = Arc::new(self.id.clone());
+        let card = card_subject(target, self.document).map(|subject| {
+            let link = part_id(&view, Part::Link(id, 0));
+            let drawn = super::link_card::prepare(&link, &subject, Some(&focus), window, cx);
+            (link, subject, drawn)
+        });
         let kept = self.kept.read(cx).words.get(&(at, index)).cloned();
         let (tip, name) = match kept {
             Some(kept) => kept,
             None => {
                 let made = (
-                    hint(target, self.ctx.as_ref(), self.document).map(SharedString::from),
+                    hint(target).map(SharedString::from),
                     SharedString::from(accessible_name(
                         words,
                         target,
@@ -2406,9 +2413,9 @@ impl Draw {
         #[cfg(test)]
         let stop_row = self.stop_row(at);
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
-        let view = Arc::new(self.id.clone());
         let words = words.clone();
         Rc::new(move |lines: &[Bounds<Pixels>]| {
+            let last = lines.len().saturating_sub(1);
             lines
                 .iter()
                 .enumerate()
@@ -2445,7 +2452,19 @@ impl Draw {
                         acts_at_release(element, &prepared, control, move |window, cx| {
                             press(window, cx)
                         });
-                    if let Some(tip) = &tip {
+                    if let Some((link, subject, drawn)) = &card {
+                        let at = super::link_card::At {
+                            link: link.clone(),
+                            anchor: part_id(&view, Part::Link(id, line)),
+                        };
+                        element = super::link_card::hook(
+                            element,
+                            at,
+                            line == last,
+                            subject.clone(),
+                            drawn,
+                        );
+                    } else if let Some(tip) = &tip {
                         element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
                     if line == 0 {
@@ -2916,6 +2935,8 @@ fn follow(
     window: &mut Window,
     cx: &mut App,
 ) {
+    // The link is followed: its card goes (`kit::link_card`).
+    super::link_card::pressed(window, cx);
     if let Some(on_target) = on_target {
         on_target(target, window, cx);
         return;
@@ -2945,7 +2966,7 @@ fn follow(
         }
         LinkTarget::Lookup(words) => {
             if let Some(ctx) = ctx {
-                crate::markdown_view::send_lookup_link(ctx, words.clone());
+                crate::markdown_view::send_lookup_link(ctx, words.clone(), from.document);
             }
         }
         LinkTarget::Roll(link) => {
@@ -2981,27 +3002,30 @@ fn resolve(
     index.resolve_link(note, from)
 }
 
-/// A link's hover words: where it goes, or why it goes nowhere.
-fn hint(
-    target: &LinkTarget,
-    ctx: Option<&StateContext>,
-    from: Option<uuid::Uuid>,
-) -> Option<String> {
+/// A link's hover words, for a link with no card: where a web link goes, what a dice link rolls.
+fn hint(target: &LinkTarget) -> Option<String> {
     match target {
-        LinkTarget::Missing(_) => Some("Not found in this campaign".to_owned()),
         LinkTarget::Url(url) => Some(url.clone()),
         LinkTarget::Roll(link) => Some(crate::rolls::hint(link)),
-        LinkTarget::Lookup(_) => None,
-        // A linked world page says what it is before the DM opens it.
-        LinkTarget::Note(note) => {
-            let index = link_index(ctx?)?;
-            match resolve(&index, note, from) {
-                crate::world::Go::Item(at, _) if !index.items[at].summary().is_empty() => {
-                    Some(index.items[at].summary().to_owned())
-                }
-                _ => None,
-            }
+        LinkTarget::Missing(_) | LinkTarget::Note(_) | LinkTarget::Lookup(_) => None,
+    }
+}
+
+/// What a link's card shows (`kit::link_card`): the object a press on it opens, found as the
+/// press finds it (`follow`). A web or dice link has none, and a missing link has no target: its
+/// warning mark says it opens nothing.
+fn card_subject(
+    target: &LinkTarget,
+    from: Option<uuid::Uuid>,
+) -> Option<super::link_card::Subject> {
+    match target {
+        LinkTarget::Note(words) | LinkTarget::Lookup(words) => {
+            Some(super::link_card::Subject::Written {
+                target: words.clone(),
+                from,
+            })
         }
+        LinkTarget::Missing(_) | LinkTarget::Url(_) | LinkTarget::Roll(_) => None,
     }
 }
 
