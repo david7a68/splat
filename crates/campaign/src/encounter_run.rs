@@ -878,6 +878,10 @@ fn valid_state<C>(state: &State<C>) -> bool {
                 && p.successes <= 3
                 && p.failures <= 3
                 && (-1..=1).contains(&p.initiative_mode)
+                // Concentration saves are owed only while the row concentrates, each DC as
+                // `take_damage` gives it.
+                && (p.concentration || p.conc_saves.is_empty())
+                && p.conc_saves.iter().all(|dc| (10..=30).contains(dc))
         })
         && (state.phase == Phase::Setup || (state.unfit_for_combat().is_none() && state.round > 0))
 }

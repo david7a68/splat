@@ -6771,6 +6771,27 @@ mod tests {
         assert!(problems[0].ends_with(why), "{problems:?}");
         assert_eq!(fs::read(&path).unwrap(), broken);
         assert!(Run::open(&path, Uuid::new_v4()).is_err());
+
+        // #1138: a row owes concentration saves only while it concentrates, each DC from 10 to
+        // 30 as the app writes them. A hand-edited queue outside that stops this file only.
+        for (concentration, saves, opens) in [
+            (true, serde_json::json!([20, 10]), true),
+            (false, serde_json::json!([20]), false),
+            (true, serde_json::json!([9]), false),
+            (true, serde_json::json!([4294967295u64]), false),
+        ] {
+            let mut owed: serde_json::Value = serde_json::from_slice(&external).unwrap();
+            owed["undo"] = serde_json::Value::Null;
+            owed["state"]["participants"][0]["concentration"] = concentration.into();
+            owed["state"]["participants"][0]["conc_saves"] = saves.clone();
+            fs::write(&path, serde_json::to_vec(&owed).unwrap()).unwrap();
+            let read = Run::open(&path, campaign).map(|_| ());
+            if opens {
+                assert_eq!(read, Ok(()), "{saves}");
+            } else {
+                assert_eq!(read.err().as_deref(), Some(why), "{concentration} {saves}");
+            }
+        }
     }
     /// 20 participants with a printed stat block each, and a full Undo of 100 steps of play:
     /// damage, conditions, a group that arrives, standalone rolls, initiative corrections,
