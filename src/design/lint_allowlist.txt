@@ -87,6 +87,9 @@ src/gui/pages/lookup/mod.rs page-focus 2
 src/gui/pages/party/bar.rs page-focus 3
 # Reader: each control in an entry (a link, a dice number) is a Tab stop with its own handle.
 src/gui/pages/reader/entry/mod.rs page-focus 3
+# Run: Begin combat's button (Enter after the last initiative goes there) and the first
+# Conditions toggle (C moves the keyboard there).
+src/gui/pages/run/mod.rs page-focus 2
 # DM screen: the band's grid dots (Tab stops), each tile's box and its rows' parts (the tile
 # contract's focus rule), and the shared strip's unselected tabs (Tab stops).
 src/gui/pages/screen/band.rs page-focus 3
@@ -103,3 +106,7 @@ src/gui/pages/sessions/slash.rs page-focus 1
 # World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field.
 src/gui/pages/world/panes.rs page-focus 1
 src/gui/pages/world/reader.rs page-focus 3
+# A system error turned straight into words (`raw-io-error`): the GUI tests' fixtures stop a
+# test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
+src/commands.rs raw-io-error 1
+src/fixtures.rs raw-io-error 16

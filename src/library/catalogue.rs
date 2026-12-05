@@ -54,15 +54,10 @@ pub const UNREAD_EDIT: design::outcome::Sentence =
 /// A read fault's first sentence in the reader, below the file line that names the file: it
 /// says `this file`, so the path shows once. Messages away from the reader keep the path.
 fn fault_here(fault: &FileFault) -> String {
-    use crate::world::file_fault::Kind;
-    match fault.kind {
-        Kind::NotText => "Splat cannot read this file as text.".to_owned(),
-        Kind::ReadDenied => "Splat has no permission to read this file.".to_owned(),
-        Kind::Gone => "Splat cannot find this file.".to_owned(),
-        Kind::CannotRead => "Splat cannot open this file.".to_owned(),
-        Kind::WriteDenied | Kind::ReadOnly | Kind::Exists | Kind::DiskFull | Kind::CannotWrite => {
-            fault.headline()
-        }
+    // The words are the owner's (`file_fault`), naming `this file`.
+    match fault.act {
+        crate::world::file_fault::Act::Read => fault.headline_naming("this file"),
+        _ => fault.headline(),
     }
 }
 
@@ -3158,7 +3153,9 @@ pub fn row_line_without_fault(line: &str) -> String {
 }
 
 pub fn local_module(path: &Path) -> Result<Module, String> {
-    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    let path = path
+        .canonicalize()
+        .map_err(splat_content::file_fault::on_read(path))?;
     let (entries, _) = content::read_directory(&path)?;
     module_from_entries(path, &entries)
 }
@@ -3335,7 +3332,7 @@ pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module,
             "Enter a name, a new absolute folder path, and a namespace such as my_homebrew.".into(),
         );
     }
-    fs::create_dir(path).map_err(|e| format!("Could not create a new package folder: {e}"))?;
+    fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
     #[allow(
         clippy::disallowed_methods,
@@ -3362,9 +3359,7 @@ pub(crate) fn note_path_rule(relative: &str) -> Option<&'static str> {
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if fs::symlink_metadata(root)
-        .map_err(|error| {
-            crate::world::file_fault::FileFault::read(&root.display().to_string(), &error).message()
-        })?
+        .map_err(|error| crate::world::file_fault::FileFault::read(root, &error).message())?
         .file_type()
         .is_symlink()
     {
@@ -3463,7 +3458,7 @@ pub fn write_note_bytes(
             Refusal::Unreadable(error) => {
                 crate::world::file_fault::FileFault::read(relative, &error).message()
             }
-            Refusal::Io(error) => crate::world::file_fault::write_error(relative)(error),
+            Refusal::Io(failed) => failed.fault(relative).message(),
             Refusal::NotRestored(words) => words,
         })
         .map(|wrote| (entry, wrote))
@@ -3507,7 +3502,10 @@ fn problem_note(
 pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
     let mut notes = Vec::new();
     if let Some(module) = module {
-        let path = module.path.canonicalize().map_err(|e| e.to_string())?;
+        let path = module
+            .path
+            .canonicalize()
+            .map_err(splat_content::file_fault::on_read(&module.path))?;
         let folder = content::read_folder(&path)?;
         let (entries, mut errors) = (folder.entries.clone(), folder.errors.clone());
         let manifest_path = crate::content_workspace::manifest_path_in(&folder, module);

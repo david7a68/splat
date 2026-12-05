@@ -484,7 +484,8 @@ impl GroupDraft {
         draft
     }
     pub(super) fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let text = fs::read_to_string(note_path(root, path)?).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(note_path(root, path)?)
+            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let mut entry = Entry::parse(path, &text)?;
         let (entries, _) = splat::content::read_directory(root)?;
         splat::content::list_formats::resolve(&mut entry, &entries, "");
@@ -689,7 +690,9 @@ impl GroupDraft {
             return Ok(());
         };
         let path = note_path(&campaign.path, &self.path)?;
-        if fs::read_to_string(&path).map_err(|e| e.to_string())? != *baseline {
+        if fs::read_to_string(&path).map_err(splat_content::file_fault::on_read(&path))?
+            != *baseline
+        {
             return Err(format!(
                 "{} changed on disk. Reload before deleting it.",
                 self.name
@@ -956,8 +959,8 @@ impl GroupDraft {
     }
     pub(super) fn write(&mut self, campaign: &Campaign, text: &str) -> Result<(), String> {
         let path = note_path(&campaign.path, &self.path)?;
-        fs::create_dir_all(path.parent().ok_or("Missing group folder")?)
-            .map_err(|e| e.to_string())?;
+        let folder = path.parent().ok_or("Missing group folder")?;
+        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         #[allow(
             clippy::disallowed_methods,
             reason = "an encounter or group note, not a world note"
