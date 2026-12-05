@@ -750,7 +750,16 @@ save row writes to `impl plain::Sink<'f, A>`. A view with its own choice look (a
 number or value first; `.`, `?` or `!` last; curly apostrophes; no code word such as `identity`, `cached`
 or `keyring`. Words from outside the app go through `Sentence::outside`, which adds the end mark and the
 capital (it leaves the first letter alone when the first word is a path or a file name). A message that
-names a file or a path uses `Sentence::outside_after(lead!("Changed on disk:"), text)`. A fault's words
+names a file or a path uses `Sentence::outside_after(lead!("Changed on disk:"), text)`. A file, folder or
+program that the system refuses gets its words from one owner, `splat_content::file_fault`: what Splat
+could not do (the act is kept with the error where the call failed, `Failed`), the file, the cause from
+the error's kind (no permission, not found, a folder in the path is a file, ends early, disk full or
+read-only, in use by another program, not UTF-8 text) and the recovery. An unknown kind adds the system's
+own words last, in brackets, without the error number. The owner names a file by `shown`: a campaign path
+as given, an absolute path by its file name only, so no computer path reaches a campaign file. The design
+lint counts a `map_err` or a match arm that turns a file, temporary file or process error straight into
+words (`raw-io-error`). The escapes never rewrite words: the DM's own text, `(os error 13)` included,
+shows as written. A fault's words
 have one form, `<name> · line N: <Cause>` (`fault_words`): the cause starts with a capital, and `line`
 stays lowercase (R36). Choice words that hold the DM's data are `ChoiceWords` (`choice!("Repair {}",
 name)`): no `String` is ever a whole label. When the line is short, every object is cut to the same number

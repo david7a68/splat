@@ -922,14 +922,19 @@ pub fn check_saved_text(text: &str) -> Result<(), String> {
 pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
     const LIMIT: u64 = 64 * 1024 * 1024;
     let too_large = "Saved run exceeds the size limit.";
-    let file = fs::File::open(path).map_err(|error| error.to_string())?;
-    if file.metadata().map_err(|error| error.to_string())?.len() > LIMIT {
+    let file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
+    if file
+        .metadata()
+        .map_err(splat_content::file_fault::on_read(path))?
+        .len()
+        > LIMIT
+    {
         return Err(too_large.into());
     }
     let mut bytes = Vec::new();
     file.take(LIMIT + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
+        .map_err(splat_content::file_fault::on_read(path))?;
     if bytes.len() as u64 > LIMIT {
         return Err(too_large.into());
     }

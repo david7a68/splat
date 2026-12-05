@@ -452,7 +452,7 @@ impl Manifest {
                     moves_field: false,
                 });
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(splat_content::file_fault::on_read(&path)(e)),
         };
         let entry = Entry::parse(MANIFEST, &previous)?;
         match entry.fields.get(FORM) {
@@ -830,7 +830,7 @@ fn package_write(
     if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
         return Err("This package file is read only.".into());
     }
-    let previous = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let previous = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
     package_change(live, &previous, &previous, note, ids)
 }
 /// `package_write` on `current`, a text that another change of this Apply already made of the
@@ -2685,7 +2685,7 @@ fn remove(
 /// path, then the holding file goes.
 fn finish_holding(note: &PackagePath) -> Result<PathBuf, String> {
     let path = note.holding();
-    let held = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let held = fs::read_to_string(&path).map_err(splat_content::file_fault::on_read(&path))?;
     let archive =
         super::campaign::archive_copy(note.as_path(), &held).map_err(|e| e.to_string())?;
     drop_holding(&path, &held)?;
@@ -2735,12 +2735,12 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
             drop_holding(&holding, &left)?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(splat_content::file_fault::on_read(&holding)(e)),
     }
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Retired::Gone),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(splat_content::file_fault::on_read(path)(e)),
     };
     let copy = super::campaign::parts(&text);
     if !copy.intact {
@@ -2763,7 +2763,7 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
             ));
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Retired::Gone),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(splat_content::file_fault::on_write(&holding)(e)),
     }
     // The note's own name goes only while it holds the words read and archived above; an
     // editor's save in between stays at the path (`file_batch`). Until the holding name goes, a
@@ -2773,8 +2773,8 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
         // A failed folder sync is not shown: the review's row has no notice for it (a gap the
         // PR names).
         Written::Done(()) | Written::Unsynced((), _) => Retired::Archived(archive),
-        Written::Refused(splat_campaign::file_batch::Refusal::Io(error)) => {
-            return Err(error.to_string());
+        Written::Refused(refusal @ splat_campaign::file_batch::Refusal::Io(_)) => {
+            return Err(refusal.words(path));
         }
         Written::Refused(_) => Retired::Kept("It changed during the removal.".into()),
         outcome @ Written::NotRestored { .. } => {
@@ -2783,7 +2783,8 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
     };
     // The holding name is the same file as the note was: its bytes are archived, or still at
     // the path. It goes only while it holds the bytes read now.
-    let held = fs::read_to_string(&holding).map_err(|e| e.to_string())?;
+    let held =
+        fs::read_to_string(&holding).map_err(splat_content::file_fault::on_read(&holding))?;
     drop_holding(&holding, &held)?;
     Ok(retired)
 }
@@ -2815,7 +2816,9 @@ pub(super) fn replace(
         Written::Refused(Refusal::Changed | Refusal::Exists) => {
             Err(format!("{} changed during the save.", path.display()))
         }
-        Written::Refused(Refusal::Unreadable(e) | Refusal::Io(e)) => Err(e.to_string()),
+        Written::Refused(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
+            Err(refusal.words(path))
+        }
         outcome @ Written::NotRestored { .. } => Err(outcome.words(path).unwrap_or_default()),
     }
 }

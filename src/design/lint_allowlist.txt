@@ -106,3 +106,7 @@ src/gui/pages/sessions/slash.rs page-focus 1
 # World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field.
 src/gui/pages/world/panes.rs page-focus 1
 src/gui/pages/world/reader.rs page-focus 3
+# A system error turned straight into words (`raw-io-error`): the GUI tests' fixtures stop a
+# test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
+src/commands.rs raw-io-error 1
+src/fixtures.rs raw-io-error 16

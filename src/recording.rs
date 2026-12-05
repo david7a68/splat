@@ -235,11 +235,22 @@ fn stop_with_parent(command: &mut Command) {
     }
 }
 
+/// Why a recorder did not start: the call that failed, set where it failed, so the words name
+/// the file or the program that the system refused.
+#[derive(Debug)]
+enum StartFault {
+    /// The temporary file that keeps the recorder's own messages.
+    Log(std::io::Error),
+    /// The recorder program itself.
+    Program(std::io::Error),
+}
+
 impl Recorder {
     /// Start at `path`, which must not exist yet.
     pub fn start(tool: Tool, input: Option<&str>, path: PathBuf) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Could not create the folder: {e}"))?;
+            fs::create_dir_all(parent)
+                .map_err(splat_content::file_fault::on_make_folder(parent))?;
         }
         #[cfg(any(test, feature = "test-support"))]
         if tool == Tool::Simulated {
@@ -247,24 +258,33 @@ impl Recorder {
                 &path,
                 wav_bytes(&vec![1000_i16; SAMPLE_RATE as usize]),
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(splat_content::file_fault::on_write(&path))?;
             return Ok(Self::with(Capture::Simulated, path));
         }
         let command = tool.command(input, &path);
-        Self::spawn(command, path)
-            .map_err(|error| format!("{} did not start. {error}", tool.name()))
+        Self::spawn(command, path).map_err(|fault| match fault {
+            StartFault::Log(error) => {
+                splat_content::file_fault::FileFault::write("the recorder’s temporary log", &error)
+                    .message()
+            }
+            StartFault::Program(error) => splat_content::file_fault::program_fault(
+                &format!("{} did not start", tool.name()),
+                &error,
+            ),
+        })
     }
 
-    fn spawn(mut command: Command, path: PathBuf) -> Result<Self, String> {
+    fn spawn(mut command: Command, path: PathBuf) -> Result<Self, StartFault> {
         command.env_remove("LD_LIBRARY_PATH");
         stop_with_parent(&mut command);
-        let errors = tempfile::tempfile().map_err(|e| e.to_string())?;
+        let errors = tempfile::tempfile().map_err(StartFault::Log)?;
+        let log = errors.try_clone().map_err(StartFault::Log)?;
         let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(errors.try_clone().map_err(|e| e.to_string())?)
+            .stderr(log)
             .spawn()
-            .map_err(|e| e.to_string())?;
+            .map_err(StartFault::Program)?;
         Ok(Self::with(Capture::Child { child, errors }, path))
     }
 
@@ -350,7 +370,7 @@ impl Recorder {
             }
             Ok(None) => {}
             Err(error) => {
-                self.health = Health::Stopped(error.to_string());
+                self.health = Health::Stopped(splat_content::file_fault::cause(&error));
                 return;
             }
         }
@@ -492,13 +512,18 @@ pub struct Layout {
 
 impl Layout {
     pub fn read(path: &Path) -> Result<Self, String> {
-        Self::of(&mut fs::File::open(path).map_err(|e| e.to_string())?)
+        Self::of(
+            &mut fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?,
+            path,
+        )
     }
 
-    /// The layout of the WAV bytes `file` reads, from its start to its end.
-    fn of(file: &mut (impl Read + Seek)) -> Result<Self, String> {
-        let size = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
-        file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    /// The layout of the WAV bytes `file` reads, from its start to its end. `path` names the
+    /// file in a fault's words.
+    fn of(file: &mut (impl Read + Seek), path: &Path) -> Result<Self, String> {
+        let fault = splat_content::file_fault::on_read(path);
+        let size = file.seek(SeekFrom::End(0)).map_err(&fault)?;
+        file.seek(SeekFrom::Start(0)).map_err(&fault)?;
         let mut start = [0; 12];
         file.read_exact(&mut start)
             .map_err(|_| "The recording is too short to read.".to_owned())?;
@@ -508,15 +533,14 @@ impl Layout {
         let mut format = None;
         let mut position = 12;
         while position + 8 <= size {
-            file.seek(SeekFrom::Start(position))
-                .map_err(|e| e.to_string())?;
+            file.seek(SeekFrom::Start(position)).map_err(&fault)?;
             let mut head = [0; 8];
-            file.read_exact(&mut head).map_err(|e| e.to_string())?;
+            file.read_exact(&mut head).map_err(&fault)?;
             let length = u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
             match &head[0..4] {
                 b"fmt " => {
                     let mut body = [0; 16];
-                    file.read_exact(&mut body).map_err(|e| e.to_string())?;
+                    file.read_exact(&mut body).map_err(&fault)?;
                     format = Some((
                         u16::from_le_bytes([body[0], body[1]]),
                         u16::from_le_bytes([body[2], body[3]]),
@@ -570,7 +594,7 @@ impl Layout {
         let block = self.block().max(1);
         let limit = (self.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER as u64));
         let limit = (limit - limit % block).max(block);
-        let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
         let mut parts = Vec::new();
         let mut start = 0;
         while start < self.data_length {
@@ -578,7 +602,7 @@ impl Layout {
             let length = if remaining <= limit {
                 remaining
             } else {
-                limit - self.quiet_offset(&mut file, start, limit)?
+                limit - self.quiet_offset(&mut file, path, start, limit)?
             };
             parts.push(Part { start, length });
             start += length;
@@ -587,7 +611,14 @@ impl Layout {
     }
 
     /// How far before the limit to cut, in bytes.
-    fn quiet_offset(&self, file: &mut fs::File, start: u64, limit: u64) -> Result<u64, String> {
+    fn quiet_offset(
+        &self,
+        file: &mut fs::File,
+        path: &Path,
+        start: u64,
+        limit: u64,
+    ) -> Result<u64, String> {
+        let fault = splat_content::file_fault::on_read(path);
         if self.bits != 16 {
             return Ok(0);
         }
@@ -600,9 +631,9 @@ impl Layout {
             return Ok(0);
         }
         file.seek(SeekFrom::Start(self.data_start + start + limit - reach))
-            .map_err(|e| e.to_string())?;
+            .map_err(&fault)?;
         let mut bytes = vec![0; reach as usize];
-        file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+        file.read_exact(&mut bytes).map_err(&fault)?;
         // The latest frame wins a tie, so that silence costs no length.
         let quietest = bytes
             .chunks_exact(frame as usize)
@@ -621,14 +652,15 @@ impl Layout {
 
     /// One part, as a complete WAV file of its own.
     pub fn read_part(&self, path: &Path, part: Part) -> Result<Vec<u8>, String> {
-        let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+        let fault = splat_content::file_fault::on_read(path);
+        let mut file = fs::File::open(path).map_err(&fault)?;
         file.seek(SeekFrom::Start(self.data_start + part.start))
-            .map_err(|e| e.to_string())?;
+            .map_err(&fault)?;
         let mut bytes =
             wav_header(part.length as u32, self.rate, self.channels, self.bits).to_vec();
         file.take(part.length)
             .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
+            .map_err(&fault)?;
         Ok(bytes)
     }
 
@@ -651,7 +683,7 @@ pub struct Part {
 /// measured from: a recording that a sync puts at the path meanwhile keeps its bytes.
 fn repair_header(path: &Path) -> Result<(), String> {
     splat_campaign::file_batch::wav::repair_lengths(path, |file| {
-        let layout = Layout::of(file)?;
+        let layout = Layout::of(file, path)?;
         Ok((
             (),
             layout
@@ -700,7 +732,7 @@ impl Empty {
                 bytes,
             });
         }
-        let layout = Layout::of(&mut io::Cursor::new(&bytes)).ok()?;
+        let layout = Layout::of(&mut io::Cursor::new(&bytes), Path::new("")).ok()?;
         let frame = u64::from(layout.channels) * u64::from(layout.bits).div_ceil(8);
         (layout.data_length < frame.max(1)).then(|| Self {
             path: path.to_owned(),

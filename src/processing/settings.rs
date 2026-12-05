@@ -185,7 +185,7 @@ impl Store {
                 self.baseline = None;
                 Ok(Config::default())
             }
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(splat_content::file_fault::on_read(path)(e)),
         }
     }
 
@@ -197,7 +197,11 @@ impl Store {
         let now = match fs::read(path) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(NotWritten::Failed(e.to_string())),
+            Err(e) => {
+                return Err(NotWritten::Failed(
+                    splat_content::file_fault::on_read(path)(e),
+                ));
+            }
         };
         if now != self.baseline {
             return Err(NotWritten::Outside);
@@ -213,11 +217,12 @@ impl Store {
 )]
 fn write(path: &Path, config: &Config) -> Result<Vec<u8>, String> {
     let parent = path.parent().ok_or("No parent folder")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
     let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temp.write_all(&bytes).map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
+    let saving = splat_content::file_fault::on_write(path);
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(&saving)?;
+    temp.write_all(&bytes).map_err(&saving)?;
+    temp.persist(path).map_err(|e| saving(e.error))?;
     Ok(bytes)
 }
 

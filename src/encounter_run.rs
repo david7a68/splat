@@ -4333,16 +4333,17 @@ impl Run {
         if !storage.root.is_dir() {
             return Err(WriteFault::FolderGone);
         }
-        fs::create_dir_all(parent)
-            .map_err(|e| WriteFault::Failed(format!("Could not create run folder: {e}")))?;
+        fs::create_dir_all(parent).map_err(|e| {
+            WriteFault::Failed(splat_content::file_fault::on_make_folder(parent)(e))
+        })?;
         let path = &storage.path;
         let written = match write(path, storage.baseline().map(Vec::as_slice), Some(bytes)) {
             Written::Done(()) => Ok(None),
             // On disk: the caller moves the baseline, then shows the folder's fault.
             outcome @ Written::Unsynced(..) => Ok(outcome.words(path)),
             Written::Refused(Refusal::Changed | Refusal::Exists) => Err(WriteFault::Changed),
-            Written::Refused(Refusal::Unreadable(error) | Refusal::Io(error)) => {
-                Err(WriteFault::Failed(error.to_string()))
+            Written::Refused(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
+                Err(WriteFault::Failed(refusal.words(path)))
             }
             // Another file is kept beside; the run meets the file as it is now.
             outcome @ Written::NotRestored { .. } => Err(WriteFault::NotRestored(
@@ -4366,7 +4367,7 @@ impl Run {
         let read = match fs::read(&storage.path) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(splat_content::file_fault::on_read(&storage.path)(e)),
         };
         self.baseline_moved(read);
         self.disk_conflict = false;
@@ -4395,7 +4396,7 @@ impl Run {
             .unwrap_or(&self.name)
             .to_owned();
         let copy_number = fs::read_dir(directory)
-            .map_err(|e| e.to_string())?
+            .map_err(splat_content::file_fault::on_read(directory))?
             .filter_map(Result::ok)
             .filter_map(|file| read_saved(&file.path(), storage.campaign).ok())
             .filter(|saved| saved.name.split(" · saved ").next() == Some(base_name.as_str()))
@@ -5316,6 +5317,13 @@ mod tests {
                     .starts_with("Splat cannot read the run folder ")
             );
             assert!(!error.message().contains("os error"), "{}", error.message());
+            assert!(
+                error
+                    .message()
+                    .contains(": A folder in its path is a file."),
+                "folder-is-file: {}",
+                error.message()
+            );
             assert!(
                 error
                     .list_words(false)
