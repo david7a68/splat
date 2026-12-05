@@ -46,6 +46,18 @@ pub(crate) fn render(
         )
         .into_any_element();
     }
+    // The list's place in the window, by the event at its top; then the page's own move.
+    {
+        let events = root.app.timeline.events();
+        let key = kit::PlaceKey::new("timeline-list", root.app.campaigns.active_id())
+            .view(root.app.timeline_page.list_filters());
+        root.pages
+            .lists
+            .keep(&key, &root.pages.timeline.list, view.rows.len(), |row| {
+                let event = events.get(*view.rows.get(row)?)?;
+                Some(kit::RowKey::of(&event.id))
+            });
+    }
     // The row before the target comes to the top, as the list opened before.
     if let Some(target) = root.app.timeline_page.scroll_to.take()
         && let Some(row) = view.rows.iter().position(|&index| index == target)

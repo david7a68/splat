@@ -17,6 +17,10 @@ pub struct ResultRow {
     pub title: String,
     pub detail: String,
     pub selected: bool,
+    /// Where the row goes (its card, `kit::link_card`): an entry's, not a found note's.
+    pub to: Option<super::card::Destination>,
+    /// An arrow key made it the highlighted row: the keyboard is on it.
+    pub active: bool,
 }
 
 /// What the reader part of the panel shows now.
@@ -95,6 +99,7 @@ impl Lookup {
                 new_name,
             });
             self.highlight = 0;
+            self.arrowed = false;
             self.show_all = false;
         }
         query
@@ -166,15 +171,22 @@ impl Lookup {
             return None;
         }
         Some(match *self.hits().get(row)? {
-            Hit::Entry(position) => ResultRow {
-                title: index.name_of(&index.items[position]).to_owned(),
-                detail: index.result_detail(position),
-                selected: self.reading_written.is_none() && row == self.highlight,
-            },
+            Hit::Entry(position) => {
+                let selected = self.reading_written.is_none() && row == self.highlight;
+                ResultRow {
+                    title: index.name_of(&index.items[position]).to_owned(),
+                    detail: index.result_detail(position),
+                    selected,
+                    to: Some(index.result_destination(position)),
+                    active: selected && self.arrowed,
+                }
+            }
             Hit::Written(at) => ResultRow {
                 title: self.written[at].title.clone(),
                 detail: self.written[at].detail.clone(),
                 selected: self.reading_written == Some(at) && row == self.highlight,
+                to: None,
+                active: false,
             },
         })
     }
@@ -203,6 +215,7 @@ impl Lookup {
             return;
         };
         self.highlight = row;
+        self.arrowed = false;
         match hit {
             Hit::Entry(position) => self.open_result(&index, position),
             Hit::Written(at) => {
@@ -230,6 +243,7 @@ impl Lookup {
         };
         if let Some(row) = next {
             self.choose_result(row, true);
+            self.arrowed = true;
         }
     }
 

@@ -614,7 +614,7 @@ pub(super) fn sheet_in_header(run: &Run, width: Pixels, window: &Window) -> Opti
 /// form with its target.
 fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
     let (notice, state) = notice_width(run, width, window);
-    let room = width - notice - theme::L;
+    let room = width - notice - theme::L - redo_width(run, window);
     if state {
         return room;
     }
@@ -684,13 +684,41 @@ fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
 
 /// The width Undo takes on the line in `room`: its button, or `Nothing to undo` beside it.
 fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
+    let redo = redo_width(run, window);
     if run.history.is_empty() {
         return empty_undo_width(run, window)
             + theme::S
-            + measure::width(window, Type::Small, run.empty_undo_words());
+            + measure::width(window, Type::Small, run.empty_undo_words())
+            + redo;
     }
     let (words, key) = undo_words(run, room, window);
-    undo_width(window, &words, key)
+    undo_width(window, &words, key) + redo
+}
+
+/// The room Redo takes after Undo, with its gap: none while there is nothing to redo.
+fn redo_width(run: &Run, window: &Window) -> Pixels {
+    if run.redo_step().is_some() {
+        measure::button_width(window, "Redo", true, None) + theme::S
+    } else {
+        px(0.0)
+    }
+}
+
+/// Redo after Undo, while a step Undo took back can come back (`Run::redo_step`): `Redo`, its
+/// whole label its name and hover. Its key is Ctrl+Shift+Z.
+pub(super) fn redo(run: &Run, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
+    let label = run.redo_label()?;
+    Some(
+        kit::Button::secondary("run-redo", "Redo")
+            .icon(icons::REDO)
+            .density(Density::Read)
+            .name(label.clone())
+            .hint(format!("{label} (Ctrl+Shift+Z)"))
+            .on_click(on_run(cx, |run| {
+                run.redo();
+                run.follow_with_keyboard();
+            })),
+    )
 }
 
 /// The blocked Undo as `undo_button` draws it while there is nothing to undo: `Undo`, and its
@@ -768,7 +796,8 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
                     super::on_run_plain(cx, |_| {}),
                 )
                 .fixed_width(),
-            );
+            )
+            .children(redo(run, cx));
     }
     // Measured (`undo_words`): it never shows `Ctrl+Z`; its key is `U`, and Ctrl+Z.
     let (words, key) = undo_words(run, room, window);
@@ -785,4 +814,5 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
         )
         .fixed_width(),
     )
+    .children(redo(run, cx))
 }

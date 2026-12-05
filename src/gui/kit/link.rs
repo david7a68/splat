@@ -26,6 +26,8 @@ pub struct Link {
     fit: Fit,
     hint: Option<SharedString>,
     name: Option<SharedString>,
+    /// Where an object link goes (`Link::object`): its card (`kit::link_card`).
+    opens: Option<super::link_card::Destination>,
     on_click: Option<OnClick>,
     /// The caller's focus handle, the reveal it carries while it takes the keyboard, and its
     /// harness name while it shows the ring (`keyboard`).
@@ -61,6 +63,7 @@ impl Link {
             fit: Fit::Whole,
             hint: None,
             name: None,
+            opens: None,
             on_click: None,
             keyboard: None,
         }
@@ -90,6 +93,21 @@ impl Link {
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    /// A link to a campaign or Library object: `to` is where its press goes, found once by its
+    /// host (`lookup::card`), or `None` when its host has no link index (no campaign is open).
+    /// Resting the pointer on it, or the keyboard, shows the card of `to` (`kit::link_card`); it
+    /// has no `hint`. A link to an act or a web address is a `Link::new`, and has no card.
+    pub fn object(
+        id: impl Into<ElementId>,
+        words: impl Into<SharedString>,
+        to: Option<super::link_card::Destination>,
+    ) -> Self {
+        Self {
+            opens: to,
+            ..Self::new(id, words)
+        }
     }
 
     /// The accessible name, when it says more than the words. The harness finds the link by it
@@ -122,7 +140,7 @@ impl Link {
 }
 
 impl RenderOnce for Link {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let name = self.name.clone().unwrap_or_else(|| self.words.clone());
         let mut link = div()
@@ -141,12 +159,31 @@ impl RenderOnce for Link {
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(name.clone());
         let mut ring = None;
+        let mut card = None;
         link = match self.keyboard {
             Some((focus, reveal, named)) => {
                 ring = named;
+                if let Some(subject) = self.opens.take() {
+                    let keyboard = super::link_card::keyboard_on(&focus, window);
+                    let drawn = super::link_card::prepare(&self.id, &subject, keyboard, window, cx);
+                    card = Some((subject, drawn));
+                }
                 link.track_focus(&focus).children(reveal)
             }
-            None => link.focusable().tab_stop(true),
+            None => match self.opens.take() {
+                // A card needs to know when the link has the keyboard: the link keeps its handle.
+                Some(subject) => {
+                    let focus = window
+                        .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+                        .read(cx)
+                        .clone();
+                    let keyboard = super::link_card::keyboard_on(&focus, window);
+                    let drawn = super::link_card::prepare(&self.id, &subject, keyboard, window, cx);
+                    card = Some((subject, drawn));
+                    link.track_focus(&focus.tab_stop(true))
+                }
+                None => link.focusable().tab_stop(true),
+            },
         };
         link = match self.fit {
             // GPUI measures a text's smallest width as its whole line, so in a row a wrapped
@@ -171,11 +208,24 @@ impl RenderOnce for Link {
             let shown = super::shown_text(shown, &self.words);
             shown
         };
-        if let Some(hint) = self.hint {
-            link = link.tooltip(tip(hint));
+        match card {
+            // The link is its own box: the card opens from it.
+            Some((to, drawn)) => {
+                link = super::link_card::hook(link, self.id.clone(), self.id.clone(), to, &drawn)
+                    .children(super::link_card::layer(&drawn, None));
+            }
+            None => {
+                if let Some(hint) = self.hint {
+                    link = link.tooltip(tip(hint));
+                }
+            }
         }
         if let Some(on_click) = self.on_click {
-            link = link.on_click(move |event, window, cx| on_click(event, window, cx));
+            // A press by the keyboard follows the link too: its card goes.
+            link = link.on_click(move |event, window, cx| {
+                super::link_card::followed(window, cx);
+                on_click(event, window, cx)
+            });
         }
         let link = match self.name.filter(|name| *name != self.words) {
             Some(name) => target(link, name),

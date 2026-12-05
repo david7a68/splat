@@ -322,6 +322,46 @@ pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
     }
 }
 
+/// The choice a link to several notes waits for (`world::Reader::choose_link`): its words and
+/// one link to each note. Lookup draws it with no entry open too.
+pub(crate) fn link_choices(
+    root: &mut SplatRoot,
+    host: Host,
+    index: &ContentIndex,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let reader = host.reader(root);
+    if reader.link_choices().is_empty() {
+        return None;
+    }
+    let c = theme::colors();
+    let mut column = div().flex().flex_col();
+    column = column.child(kit::text(
+        theme::Type::Small,
+        c.muted,
+        format!("{} Choose one.", crate::lookup::card::LINK_MANY),
+    ));
+    for &position in reader.link_choices() {
+        let to = index.items[position].entry.id;
+        column = column.child(
+            kit::Link::object(
+                host.id(("world-many", position)),
+                index.items[position].entry.path.clone(),
+                index.destination_of(to),
+            )
+            .wrap()
+            .on_click(act(cx, move |root, _, index, _, _| {
+                if let Some(position) = index.position(to)
+                    && let Some(nav) = host.reader(root).choose_many(index, position)
+                {
+                    host.take_nav(root, nav, index);
+                }
+            })),
+        );
+    }
+    Some(column.into_any_element())
+}
+
 /// The reader's body for the note `item`, in `host`'s reader.
 pub(crate) fn render_reader(
     root: &mut SplatRoot,
@@ -344,33 +384,9 @@ pub(crate) fn render_reader(
     let form_focused = jump.focused(&[Field::Status], window, cx);
     let text_focused = jump.focused(&[Field::Text], window, cx);
     let compact = host.reader(root).compact;
-    let reader = &mut host.reader(root);
     let mut column = div().flex().flex_col().w_full().pb(theme::L);
     // A link to several notes waits for the DM's choice, above the text.
-    if !reader.link_choices().is_empty() {
-        column = column.child(kit::text(
-            theme::Type::Small,
-            c.muted,
-            "This link matches more than one note. Choose one.",
-        ));
-        for &position in reader.link_choices() {
-            let to = index.items[position].entry.id;
-            column = column.child(
-                kit::Link::new(
-                    host.id(("world-many", position)),
-                    index.items[position].entry.path.clone(),
-                )
-                .wrap()
-                .on_click(act(cx, move |root, _, index, _, _| {
-                    if let Some(position) = index.position(to)
-                        && let Some(nav) = host.reader(root).choose_many(index, position)
-                    {
-                        host.take_nav(root, nav, index);
-                    }
-                })),
-            );
-        }
-    }
+    column = column.children(link_choices(root, host, index, cx));
     column = column.child(title_line(root, host, item, index, campaign, cx));
     let log = log_field(root, host, item, index, campaign, cx);
     let editing = host.reader(root).editing(id, campaign);
@@ -792,10 +808,15 @@ fn title_line(
     campaign: &Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let id = item.entry.id;
+    let unsaved = root.app.world_note_unsaved(id);
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
-    let id = item.entry.id;
     let mut actions = Vec::new();
+    // The note's unsaved edits, marked as its list row is (`Splat::world_note_unsaved`).
+    if unsaved {
+        actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
+    }
     let action = |cx: &mut Context<SplatRoot>, act: TitleAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
             page.reader.press_title(act, item, index, Some(campaign));
@@ -1157,10 +1178,14 @@ fn values(
     for row in rows {
         let key = row.key;
         let value: AnyElement = match row.value {
-            ValueShown::Link(at, name) => kit::Link::new(host.id(("world-value", at)), name)
-                .wrap()
-                .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
-                .into_any_element(),
+            ValueShown::Link(at, name) => kit::Link::object(
+                host.id(("world-value", at)),
+                name,
+                index.destination_of(index.items[at].entry.id),
+            )
+            .wrap()
+            .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
+            .into_any_element(),
             ValueShown::PlaceChoices(words) => div()
                 .flex()
                 .flex_row()
@@ -1194,10 +1219,14 @@ fn values(
                 .gap_x(theme::S)
                 .children(groups.into_iter().enumerate().map(|(n, (name, target))| {
                     match target {
-                        Some(at) => kit::Link::new(host.id(("world-group", n)), name)
-                            .wrap()
-                            .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
-                            .into_any_element(),
+                        Some(at) => kit::Link::object(
+                            host.id(("world-group", n)),
+                            name,
+                            index.destination_of(index.items[at].entry.id),
+                        )
+                        .wrap()
+                        .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
+                        .into_any_element(),
                         None => missing(&name).into_any_element(),
                     }
                 }))
@@ -1311,7 +1340,7 @@ fn place_chooser(
         .child(kit::text(
             theme::Type::Small,
             c.muted,
-            "This link matches more than one note. Choose one.",
+            format!("{} Choose one.", crate::lookup::card::LINK_MANY),
         ));
     for at in crate::world::model::place_choices(index, id) {
         let path = index.items[at].entry.path.clone();
@@ -1328,9 +1357,13 @@ fn place_chooser(
                     // takes the next line rather than run over the file: a link does not wrap
                     // inside a row (kit `Link::wrap`).
                     div().flex_none().min_w(width).child(
-                        kit::Link::new(host.id(("world-place-file", at)), path.clone())
-                            .wrap()
-                            .on_click(on_item(cx, host, id, go(to))),
+                        kit::Link::object(
+                            host.id(("world-place-file", at)),
+                            path.clone(),
+                            index.destination_of(to),
+                        )
+                        .wrap()
+                        .on_click(on_item(cx, host, id, go(to))),
                     ),
                 )
                 .child(
@@ -1546,17 +1579,14 @@ fn status_field(
         .max_w(theme::FORM_WIDTH)
         .child(kit::field("Status", None, None, field));
     if unsaved {
-        let c = theme::colors();
         block = block.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(theme::S)
-                .child(kit::status(&kit::Status::new(
-                    icons::DRAFT,
-                    "Unsaved",
-                    c.document.unsaved,
+                .child(kit::status(&kit::Status::of(
+                    &crate::design::save_row::SaveWord::Unsaved.status(),
                 )))
                 .child(
                     kit::Button::secondary(host.id("world-save-status"), "Save status")
@@ -1732,10 +1762,14 @@ fn duplicate_values(
     let mut column = div().flex().flex_col();
     for (label, name, target) in crate::world::Reader::duplicate_rows(item, index) {
         let value = match target {
-            Some(at) => kit::Link::new(host.id(("world-dup-value", at)), name)
-                .wrap()
-                .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
-                .into_any_element(),
+            Some(at) => kit::Link::object(
+                host.id(("world-dup-value", at)),
+                name,
+                index.destination_of(index.items[at].entry.id),
+            )
+            .wrap()
+            .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
+            .into_any_element(),
             None if label == "Status" => {
                 kit::text(theme::Type::Body, c.text, name).into_any_element()
             }
@@ -2012,9 +2046,13 @@ fn related(
             .flex()
             .flex_col()
             .child(
-                kit::Link::new(host.id(("world-related", at)), page.name)
-                    .wrap()
-                    .on_click(on_item(cx, host, id, go(index.items[at].entry.id))),
+                kit::Link::object(
+                    host.id(("world-related", at)),
+                    page.name,
+                    index.destination_of(index.items[at].entry.id),
+                )
+                .wrap()
+                .on_click(on_item(cx, host, id, go(index.items[at].entry.id))),
             )
             .when(!page.detail.is_empty(), |row| {
                 row.child(kit::text(theme::Type::Small, c.muted, page.detail))
@@ -2082,9 +2120,13 @@ fn related(
         for (source, name, lines, more) in group.pages {
             let to = index.items[source].entry.id;
             section = section.child(
-                kit::Link::new(host.id(("world-from-page", source)), name)
-                    .wrap()
-                    .on_click(on_item(cx, host, id, go(to))),
+                kit::Link::object(
+                    host.id(("world-from-page", source)),
+                    name,
+                    index.destination_of(to),
+                )
+                .wrap()
+                .on_click(on_item(cx, host, id, go(to))),
             );
             for (line_at, line) in lines.into_iter().enumerate() {
                 let heading = line.heading.clone();
@@ -2128,9 +2170,13 @@ fn related(
             .child(kit::text(theme::Type::Small, c.muted, "Also linked from"));
         for (source, name) in facts.also {
             line = line.child(
-                kit::Link::new(host.id(("world-also", source)), name)
-                    .wrap()
-                    .on_click(on_item(cx, host, id, go(index.items[source].entry.id))),
+                kit::Link::object(
+                    host.id(("world-also", source)),
+                    name,
+                    index.destination_of(index.items[source].entry.id),
+                )
+                .wrap()
+                .on_click(on_item(cx, host, id, go(index.items[source].entry.id))),
             );
         }
         column = column.child(line);

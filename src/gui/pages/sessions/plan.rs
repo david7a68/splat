@@ -835,9 +835,16 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
         let inner = &rest[start + 2..start + end];
         let (target, shown) = inner.split_once('|').unwrap_or((inner, inner));
         let target = target.split('#').next().unwrap_or(target).to_owned();
-        let link = kit::Link::new(id(format!("plan-scene-link-{line}-{at}")), shown.to_owned())
-            .wrap()
-            .on_click(on(cx, PlanAct::ReadEncounter(target)));
+        // A scene's link opens as the session note's own links do: by its exact name.
+        let to = kit::markdown::link_index_of(cx)
+            .map(|index| crate::sessions::note_link_destination(&index, &target));
+        let link = kit::Link::object(
+            id(format!("plan-scene-link-{line}-{at}")),
+            shown.to_owned(),
+            to,
+        )
+        .wrap()
+        .on_click(on(cx, PlanAct::ReadEncounter(target)));
         at += 1;
         rest = &rest[start + end + 2..];
         // Words that touch the link (`[[Varra]]:`) follow it with no gap, as the note has them.
@@ -917,6 +924,7 @@ fn event_row(
         id: event,
         icon: _,
         label,
+        facts,
         summary,
         warning,
         restores,
@@ -950,33 +958,39 @@ fn event_row(
             .flex_wrap()
             .items_baseline()
             .gap_x(XS);
+        // The facts first (the day, the kind, the length, the place), a warning in its tone.
+        match warning
+            .as_deref()
+            .and_then(|w| facts.find(w).map(|i| (i, w.len())))
+        {
+            Some((start, len)) => {
+                line = line
+                    .child(small(facts[..start].to_owned()))
+                    .child(kit::text(
+                        Type::Small,
+                        c.result.warning,
+                        facts[start..start + len].to_owned(),
+                    ))
+                    .child(small(facts[start + len..].to_owned()));
+            }
+            None if !facts.is_empty() => line = line.child(small(facts.clone())),
+            None => {}
+        }
+        // Then the state: an open run's leads back to it.
+        if !summary.is_empty() && !facts.is_empty() {
+            line = line.child(small("·"));
+        }
         if running {
             line = line.child(
                 kit::Button::quiet(id(format!("plan-back-{event}")), summary.clone())
                     .plain()
                     .on_click(on(cx, PlanAct::BackToRun)),
             );
-        } else {
-            match warning
-                .as_deref()
-                .and_then(|w| summary.find(w).map(|i| (i, w.len())))
-            {
-                Some((start, len)) => {
-                    line = line
-                        .child(small(summary[..start].to_owned()))
-                        .child(kit::text(
-                            Type::Small,
-                            c.result.warning,
-                            summary[start..start + len].to_owned(),
-                        ))
-                        .child(small(summary[start + len..].to_owned()));
-                }
-                None if !summary.is_empty() => line = line.child(small(summary.clone())),
-                None => {}
-            }
+        } else if !summary.is_empty() {
+            line = line.child(small(summary.clone()));
         }
         if let Some(status) = restores {
-            if !summary.is_empty() {
+            if !summary.is_empty() || !facts.is_empty() {
                 line = line.child(small("·"));
             }
             line = line.child(kit::status(&kit::Status::of(&status)));
@@ -1463,8 +1477,13 @@ fn fight_row(
             div()
                 .flex()
                 .child(
-                    kit::Link::new(id(format!("plan-read-encounter-{path}")), "Read encounter")
-                        .on_click(on(cx, PlanAct::ReadEntry(row_id))),
+                    kit::Link::object(
+                        id(format!("plan-read-encounter-{path}")),
+                        "Read encounter",
+                        kit::markdown::link_index_of(cx)
+                            .and_then(|index| index.destination_of(row_id)),
+                    )
+                    .on_click(on(cx, PlanAct::ReadEntry(row_id))),
                 )
                 .into_any_element(),
             (probes, at),
