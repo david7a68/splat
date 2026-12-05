@@ -193,6 +193,16 @@ fn encounter_run_live() {
     let (also, halved, selected) = targets(&mut shell);
     assert_eq!(also.len(), 1, "Ctrl+click adds {other} as a target");
     assert!(halved.is_empty());
+    // The mark has its own place in the row: it covers neither the initiative nor the name.
+    let mark = shell.bounds("Half damage for Ember Cultist").unwrap();
+    let number = shell.bounds("Initiative of Ember Cultist").unwrap();
+    let name = shell.bounds("Name of Ember Cultist").unwrap();
+    for (covered, under) in [("the initiative", number), ("the name", name)] {
+        assert!(
+            !mark.intersects(&under),
+            "the ½ mark is clear of {covered}: {mark:?} and {under:?}"
+        );
+    }
     shell.click("Half damage for Ember Cultist");
     assert_eq!(
         targets(&mut shell),
@@ -599,6 +609,102 @@ fn encounter_run_setup() {
         shell.read(|root| root.app.encounters.run().unwrap().setup_blocked()),
         None
     );
+    // A short rest before combat: the row menu's Heal… puts the keyboard in Correct's Heal, and
+    // Enter heals by the amount, by the run's one step, up to the maximum. Words typed for
+    // another row stay its own, and Undo takes the heal back.
+    let (a, b) = (players[0].clone(), players[1].clone());
+    let max = shell.update(|root, _, _| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let at = |name: &str| {
+            run.state
+                .participants
+                .iter()
+                .position(|p| p.name == name)
+                .unwrap()
+        };
+        let (a, b) = (at(&a), at(&b));
+        let max = run.state.participants[a].max_hp.unwrap();
+        run.run_command(Command::Health(a, Some(max - 8), Some(max)));
+        run.select(b);
+        run.panel = Panel::Record;
+        max
+    });
+    shell.settle();
+    shell.click(&format!("Heal {b} by"));
+    shell.type_text("3");
+    shell.click(&format!("More actions for {a}"));
+    shell.click("Heal…");
+    shell.type_text("5");
+    shell.capture("encounter-run__12c-setup-heal__1200x800");
+    shell.press("enter");
+    let b_key = participant(&mut shell, &b).key;
+    assert_eq!(
+        (
+            participant(&mut shell, &a).hp(),
+            shell.read(|root| root.app.encounters.run().unwrap().heal_fields.clone())
+        ),
+        (Some(max - 3), [(b_key, "3".to_owned())].into()),
+        "Heal… heals {a} by 5, and {b}'s words stay"
+    );
+    let undo =
+        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().undo_label());
+    assert_eq!(undo(&mut shell), format!("Undo: 5 healing to {a}"));
+    // Words that are not a whole number, and a heal at full HP, change nothing: not HP, not
+    // the log, not the last Undo step. The footer says why.
+    let refused = |shell: &mut Shell, words: &str| {
+        let log = shell.read(|root| root.app.encounters.run().unwrap().state.log.len());
+        let (hp, step) = (participant(shell, &a).hp(), undo(shell));
+        shell.click(&format!("Heal {a} by"));
+        shell.press("ctrl-a backspace");
+        shell.type_text(words);
+        shell.press("enter");
+        assert_eq!(
+            (
+                participant(shell, &a).hp(),
+                shell.read(|root| root.app.encounters.run().unwrap().state.log.len()),
+                undo(shell),
+                shell.read(|root| root.app.encounters.run().unwrap().error.is_some()),
+            ),
+            (hp, log, step, true),
+            "{words:?} heals nothing"
+        );
+    };
+    refused(&mut shell, "1.5");
+    shell.press("ctrl-a backspace");
+    shell.type_text("20");
+    shell.press("enter");
+    assert_eq!(
+        participant(&mut shell, &a).hp(),
+        Some(max),
+        "a heal stops at the maximum"
+    );
+    refused(&mut shell, "4");
+    // Shift+F10 opens the keyboard's row's Setup menu, as it opens the row menu in combat.
+    shell.click(&a);
+    shell.press("shift-f10");
+    let menu = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state.participants[run.key_row()].key.clone()
+    });
+    assert!(
+        shell.update(|_, _, cx| crate::gui::kit::menu::is_open(
+            &super::setup::row_menu_id(&menu),
+            cx
+        )),
+        "Shift+F10 opens the Setup row menu"
+    );
+    shell.press("escape");
+    shell.click(&format!("Undo: 20 healing to {a}"));
+    assert_eq!(
+        participant(&mut shell, &a).hp(),
+        Some(max - 3),
+        "Undo takes it back"
+    );
+    shell.update(|root, _, _| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.heal_fields.clear();
+        run.panel = Panel::Record;
+    });
     // Every row has an initiative: each says its place in the order.
     let order: Vec<String> = shell.read(|root| {
         let run = root.app.encounters.run().unwrap();
@@ -1307,6 +1413,28 @@ fn run_arrivals_add_tie_and_drag() {
     );
     shell.capture("run-arrivals__01-groups-with-fight-after__1200x800");
 
+    // A party member marked absent shows under `Party not in the fight`, and arrives by its
+    // own press; every member present, the section goes.
+    let absent = shell.update(|root, _, _| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let at = run
+            .state
+            .participants
+            .iter()
+            .position(crate::encounter_run::is_player)
+            .unwrap();
+        run.run_command(Command::Presence(at, false));
+        run.state.participants[at].name.clone()
+    });
+    shell.settle();
+    shell.capture("run-arrivals__01b-party-not-in-the-fight__1200x800");
+    shell.click(&format!("Mark {absent} present"));
+    assert!(participant(&mut shell, &absent).present, "{absent} arrives");
+    assert!(
+        shell.bounds(&format!("Mark {absent} present")).is_none(),
+        "a member who is here is not offered"
+    );
+
     // A total that ties a present row: Enter adds the group, and the footer offers the Move.
     let (before_count, tie) = shell.read(|root| {
         let run = root.app.encounters.run().unwrap();
@@ -1358,6 +1486,48 @@ fn run_arrivals_add_tie_and_drag() {
         shell.read(|root| root.app.encounters.run().unwrap().state.participants.len()),
         before + second_count,
         "a drop on the initiative list adds {second}"
+    );
+
+    // A group whose Add waits does not drag: no grab, no drag, and its name says why. Enter in
+    // its total, the keyboard's Add, says the same reason and adds nothing.
+    assert!(
+        shell.drag_starts(&format!("Drag {second} to the initiative list")),
+        "a group whose Add runs starts a drag"
+    );
+    shell.click(&format!("Initiative total for {first}"));
+    shell.type_text("x");
+    let waits = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        let group = run
+            .groups
+            .iter()
+            .flat_map(|groups| groups.iter())
+            .find(|group| group.name == first)
+            .unwrap();
+        run.add_waits_words(group)
+            .expect("a total that is not a number waits")
+    });
+    let blocked = format!("{first} cannot join now {waits}");
+    assert!(
+        shell
+            .bounds(&format!("Drag {first} to the initiative list"))
+            .is_none(),
+        "a waiting group offers no drag"
+    );
+    assert!(
+        !shell.drag_starts(&blocked),
+        "a waiting group does not start a drag"
+    );
+    let count = shell.read(|root| root.app.encounters.run().unwrap().state.participants.len());
+    shell.click(&format!("Initiative total for {first}"));
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            (run.state.participants.len(), run.error.clone())
+        }),
+        (count, Some(waits)),
+        "Enter says why the group waits"
     );
 }
 

@@ -47,6 +47,9 @@ An encounter group is a set of creatures you can add together during a fight.
    participant needs neither HP nor initiative to begin. Before they arrive,
    set their current and maximum HP in **Correct**; Splat refuses to mark them
    present without it. A missing initiative puts them last until you set it.
+   To heal before the fight, for example after a short rest, use **Heal…** in
+   the row menu, type the amount and press Enter. Healing stops at the
+   maximum, and Undo takes it back.
 4. Select **Begin combat**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.
@@ -136,7 +139,14 @@ total, and after the last one to **Begin combat**.
 Open **Add to fight**. Search for a creature or enter a name and HP for a
 creature that exists only in this run. For a group, choose **Add** or drag it
 onto the initiative list. Enter a total to use it for the whole group. Clear
-the field to roll using the campaign's initiative rule.
+the field to roll using the campaign's initiative rule. A group that cannot
+join now does not drag; its hover says why, and so does Enter in its total.
+
+A party member who is not in the fight shows under **Party not in the
+fight**. Enter their total, or leave it blank to roll their own initiative,
+and choose **Add**:
+they join with the HP they had after the session's last fight or rest. A
+member who is in the fight as absent has **Mark present**.
 
 A tied arrival offers **Move before**. The current turn stays active.
 Undo removes a group as one step.

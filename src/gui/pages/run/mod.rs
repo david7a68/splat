@@ -186,6 +186,7 @@ pub(crate) fn render(
         run.focus_outcome = false;
         run.focus_field = None;
         run.focus_other_effect = false;
+        run.focus_heal = false;
         run.ad_hoc.focus_hp = false;
         for field in run.effect_fields.values_mut() {
             field.focus = false;
