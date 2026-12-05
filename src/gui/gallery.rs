@@ -23,6 +23,8 @@ pub(crate) struct Gallery {
     pub revision: u64,
     pub fight: Option<u32>,
     pub picked: Option<kit::Pick<u32>>,
+    /// The second picker's fight (`Rematch`): its own owner.
+    pub rematch: Option<u32>,
 }
 
 thread_local! {
@@ -33,18 +35,21 @@ thread_local! {
 }
 
 /// The gallery picker's fights: `Fight N`, except that the first two are both `Bridge Ambush`,
-/// told apart by their files.
+/// in two folders, told apart by their files.
 struct Fights;
 
-/// A fight's words and detail.
+/// A fight's words and file, while another has its words.
 fn fight(key: u32) -> (String, Option<String>) {
-    if key < 2 {
-        (
+    match key {
+        0 => (
             "Bridge Ambush".to_owned(),
-            Some(format!("Bridge Ambush {}.md", key + 1)),
-        )
-    } else {
-        (format!("Fight {key}"), None)
+            Some("Encounters/North/Bridge Ambush.md".to_owned()),
+        ),
+        1 => (
+            "Bridge Ambush".to_owned(),
+            Some("Encounters/South/Bridge Ambush.md".to_owned()),
+        ),
+        _ => (format!("Fight {key}"), None),
     }
 }
 
@@ -108,7 +113,7 @@ impl kit::PickerSource<SplatRoot> for Fights {
                 kit::PickerRow {
                     key,
                     words: words.into(),
-                    detail: detail.map(Into::into),
+                    detail: detail.map(|path| kit::picker::Detail::Path(path.into())),
                 }
             })
             .collect()
@@ -236,7 +241,30 @@ pub(crate) fn render(
                 cx.notify();
             }),
     ));
-    let fields = fields.child(fights);
+    let rematch = div().w(px(240.0)).child(kit::field(
+        "Rematch",
+        None,
+        None,
+        kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx)
+            .chosen(
+                gallery
+                    .rematch
+                    .map_or_else(|| "No rematch".to_owned(), |key| fight(key).0),
+                gallery.rematch,
+            )
+            .search_name("Find a rematch")
+            .clear("No rematch")
+            .on_pick(|root, pick, _, cx| {
+                if let Some(gallery) = &mut root.gallery {
+                    gallery.rematch = match pick {
+                        kit::Pick::Row(key) => Some(key),
+                        _ => None,
+                    };
+                }
+                cx.notify();
+            }),
+    ));
+    let fields = fields.child(fights).child(rematch);
     let choices = row()
         .child(
             kit::Segmented::new(
