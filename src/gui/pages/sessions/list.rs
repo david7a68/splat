@@ -224,6 +224,17 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let locked = root.app.sessions.gv_locked();
     let model = root.app.sessions.gv_list();
     let count = model.len();
+    // The active row is a place in this list: a new list (a search, a note that came or went)
+    // starts with none, so the keyboard never lands on another session.
+    let state = &mut root.pages.sessions;
+    if !state
+        .list_seen
+        .as_ref()
+        .is_some_and(|seen| std::rc::Rc::ptr_eq(seen, &model))
+    {
+        state.list_keys.reset();
+        state.list_seen = Some(std::rc::Rc::clone(&model));
+    }
     let search = search(root, cx);
     let body = if model.nothing_found {
         kit::text(Type::Body, c.muted, "No session holds these words.")

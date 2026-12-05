@@ -96,7 +96,10 @@ fn load_note(shell: &mut Shell, words: &str) {
 /// look at it at 1200 × 800.
 fn without_secrets(shell: &mut Shell) {
     let words = note_words(shell);
-    assert!(words.contains("## Secrets and clues\n\n"), "the standard template");
+    assert!(
+        words.contains("## Secrets and clues\n\n"),
+        "the standard template"
+    );
     set_note(shell, &words.replace("## Secrets and clues\n\n", ""));
     shell.update(|root, _, _| root.app.sessions.flush());
 }
@@ -1998,6 +2001,30 @@ fn list_toggle_key_and_button() {
         shell.read(|root| root.app.sessions.gv_selected()),
         Some(ford),
         "Down, then Enter, opens the found session"
+    );
+    // The keyboard's row is a place in the list: a list that changes under it starts with no
+    // row, so Enter never opens another session.
+    shell.click("Search the sessions");
+    shell.press("down");
+    assert_eq!(
+        shell.update(|root, _, _| root.pages.sessions.list_keys.active(1)),
+        Some(0),
+        "Down put the keyboard on the row"
+    );
+    std::fs::write(
+        folder.join("Session 80.md"),
+        note(80, 80, "Ferry", "The ferryman sleeps."),
+    )
+    .unwrap();
+    shell.update(|root, _, cx| {
+        root.app.sessions.refresh();
+        cx.notify();
+    });
+    assert!(shows(&mut shell, "Session 80: Ferry · 2026-02-01"));
+    assert_eq!(
+        shell.update(|root, _, _| root.pages.sessions.list_keys.active(2)),
+        None,
+        "a new list has no keyboard row"
     );
     // The index follows an outside change of one note: the copy now holds the words too.
     std::fs::write(&copy_file, note(71, 70, "Mill", "The ferryman rows back.")).unwrap();

@@ -30,6 +30,19 @@ thread_local! {
     static FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The search index's work on this thread: how often it was made whole, and how many files
+    /// it followed one by one.
+    static INDEX_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The search index's work on this thread so far: (made whole, files followed one by one).
+#[cfg(any(test, feature = "test-support"))]
+pub fn index_work() -> (usize, usize) {
+    INDEX_WORK.with(std::cell::Cell::get)
+}
+
 /// The files `SessionFolder` read on this thread so far.
 #[cfg(any(test, feature = "test-support"))]
 pub fn file_reads() -> usize {
@@ -160,9 +173,17 @@ struct Words {
     /// between (what `apply` takes out when the file changes).
     held: Vec<Box<str>>,
     index: splat_content::matching::WordIndex,
+    /// The places whose words changed since the index last followed them, with the words the
+    /// index holds for each (`settle`).
+    pending: HashMap<usize, Box<str>>,
     /// Changes with each change of the words: the list's search is kept until it does.
     revision: u64,
 }
+
+/// The most files a scan changes one by one in the index; past it the index is made again at
+/// once (a first scan, a folder brought in by a sync), so a scan costs O(words), never a move
+/// of the sorted words for each new word.
+const CHANGED_MOST: usize = 64;
 
 impl Words {
     /// The file at `path` now has `text` (a label, a date and words; any case).
@@ -189,8 +210,7 @@ impl Words {
             return;
         }
         let old = std::mem::replace(&mut self.held[place], held);
-        let new = &self.held[place];
-        self.index.apply(place, |add| add(&old), |add| add(new));
+        self.pending.entry(place).or_insert(old);
         self.revision += 1;
     }
 
@@ -200,10 +220,37 @@ impl Words {
             return;
         };
         let old = std::mem::take(&mut self.held[place]);
-        self.index.apply(place, |add| add(&old), |_| {});
+        self.pending.entry(place).or_insert(old);
         self.paths[place] = None;
         self.free.push(place);
         self.revision += 1;
+    }
+
+    /// The index follows the changed places: one by one for a few, else made again at once.
+    fn settle(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        INDEX_WORK.with(|work| {
+            let (made, followed) = work.get();
+            work.set(if self.pending.len() > CHANGED_MOST {
+                (made + 1, followed)
+            } else {
+                (made, followed + self.pending.len())
+            });
+        });
+        if self.pending.len() > CHANGED_MOST {
+            let held = &self.held;
+            self.index =
+                splat_content::matching::WordIndex::new(held.len(), |at, add| add(&held[at]));
+            self.pending.clear();
+            return;
+        }
+        for (place, old) in self.pending.drain() {
+            let new = &self.held[place];
+            self.index.apply(place, |add| add(&old), |add| add(new));
+        }
     }
 
     /// The places whose words hold every run of letters and digits of `search` (each run inside
@@ -271,6 +318,7 @@ impl SessionFolder {
             changed = true;
         }
         changed |= self.follow_known(folder, now);
+        self.words.settle();
         if changed {
             self.list(folder);
         }
@@ -344,6 +392,7 @@ impl SessionFolder {
             return false;
         }
         let changed = self.take(path.to_owned(), stamp, now);
+        self.words.settle();
         if changed {
             self.list(&folder);
         }

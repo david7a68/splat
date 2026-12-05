@@ -3948,7 +3948,14 @@ mod tests {
                 reads.push(folder_read::file_reads() - before);
             };
             let mut scan = |folder: &mut folder_read::SessionFolder| scan_at(folder, later());
+            let work = folder_read::index_work();
             scan(&mut folder);
+            let after = folder_read::index_work();
+            assert_eq!(
+                (after.0 - work.0, after.1 - work.1),
+                if size > 64 { (1, 0) } else { (0, size) },
+                "the first scan makes the search index once, or follows a few notes"
+            );
             assert_eq!(
                 folder.notes().len(),
                 size,
@@ -3980,6 +3987,11 @@ mod tests {
                 found
             };
             assert_eq!(found(&folder, "night"), [ids[7]], "the changed name");
+            assert_eq!(
+                folder_read::index_work().1 - after.1,
+                1,
+                "the index followed only the changed note"
+            );
             assert_eq!(
                 found(&folder, "what happened").len(),
                 size,
