@@ -2,7 +2,7 @@
 //! and Begin combat with its reason, Add to fight and Undo; each participant's row with its
 //! initiative, Roll, tie moves, place, Absent and menu; the message footer; Close run.
 use super::{Side, on_command, on_run, panel, plain, run_title, save_status};
-use crate::encounter_run::{Command, Panel, Participant, Run, view};
+use crate::encounter_run::{Command, Panel, Participant, Run, start, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -39,12 +39,16 @@ pub(super) fn render(
     } else {
         room - side - theme::M
     };
+    // The room a menu of this column keeps inside: the column, clear of the rows' scroll
+    // bar lane and of the panel's splitter (`kit::layer`).
     let main = div()
+        .relative()
         .flex()
         .flex_col()
         .h_full()
         .w(width)
         .flex_none()
+        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(header(run, root.pages.run.begin_focus.as_ref(), cx))
         .child(kit::rule())
         .children(roster_faults(run))
@@ -76,7 +80,8 @@ pub(super) fn render(
                 .child(super::footer::close_button(run, "run-close", false, cx))
                 .child(div().flex_1())
                 .child(save_status(run)),
-        );
+        )
+        .child(kit::layer::room_end());
     let mut page = div().flex().flex_row().size_full().child(main);
     if !run.hide_panel {
         let panel = panel::render(root, run, side, arrivals, window, cx);
@@ -242,7 +247,9 @@ fn header(
                 run.return_focus = run.lookup_open;
             }),
         ))
-    };
+    }
+    // The header's one Redo, as in combat: the Undo of Begin combat leaves the fight to redo.
+    .children(super::header::redo(run, cx));
     let add = kit::Button::secondary("run-add-to-fight", "Add to fight")
         .icon(icons::ADD)
         .name("Add to fight")
@@ -448,7 +455,7 @@ fn row(
     .selected(!present)
     .on_click(on_command(cx, Command::Presence(index, !present)));
     let expanded = run.setup_expanded == Some(index);
-    let menu = kit::MenuButton::new(
+    let mut menu = kit::MenuButton::new(
         row_menu_id(&p.key),
         kit::Button::quiet(
             ElementId::Name(format!("run-setup-more-{}", p.key).into()),
@@ -472,17 +479,83 @@ fn row(
         run.close_lookup = true;
         run.focus_heal = true;
     })))
-    .item(
-        kit::MenuItem::new(if expanded {
-            "Hide NPC and roll mode"
-        } else {
-            "Change NPC and roll mode"
-        })
-        .on_click(on_run(cx, move |run| {
-            run.setup_expanded = if expanded { None } else { Some(index) };
-            run.return_focus = run.lookup_open;
-        })),
-    );
+    // A short tag that matches a miniature: Correct, with the keyboard in its `Tag` field.
+    .item(kit::MenuItem::new("Tag…").on_click(on_run(cx, move |run| {
+        run.selected = index;
+        run.panel = Panel::Record;
+        run.close_lookup = true;
+        run.focus_tag = true;
+    })));
+    // How this creature's group starts: its initiative and its HP, for every row of it.
+    if p.npc {
+        let bonus = p.initiative_bonus;
+        let score = bonus.map(start::score);
+        let dice = start::hp_dice(p);
+        let choices = [
+            (
+                start::InitiativeBy::Roll,
+                "Roll initiative".to_owned(),
+                start::creature_initiative_refusal(&run.state, index),
+            ),
+            (
+                start::InitiativeBy::Score,
+                score.map_or_else(
+                    || "Initiative score".to_owned(),
+                    |score| format!("Initiative score ({score})"),
+                ),
+                start::creature_initiative_refusal(&run.state, index),
+            ),
+        ];
+        for (at, (by, words, blocked)) in choices.into_iter().enumerate() {
+            let item = kit::MenuItem::new(words)
+                .checked(p.initiative_by == by)
+                .blocked(blocked)
+                .on_click(on_command(cx, Command::InitiativeBy(index, by)));
+            menu = menu.item(if at == 0 {
+                item.heading_before("Every row of this creature")
+            } else {
+                item
+            });
+        }
+        let average = start::average_hp(p);
+        for (by, words) in [
+            (
+                start::HpBy::Average,
+                average.map_or_else(
+                    || "Average HP".to_owned(),
+                    |hp| format!("Average HP ({hp})"),
+                ),
+            ),
+            (
+                start::HpBy::Rolled,
+                dice.as_ref().map_or_else(
+                    || "Rolled HP".to_owned(),
+                    |dice| format!("Rolled HP ({dice})"),
+                ),
+            ),
+        ] {
+            menu = menu.item(
+                kit::MenuItem::new(words)
+                    .checked(p.hp_by == by)
+                    .blocked(run.hp_choice_refusal(index, by))
+                    .on_click(on_command(cx, Command::HpBy(index, by))),
+            );
+        }
+    }
+    let mode_item = kit::MenuItem::new(if expanded {
+        "Hide NPC and roll mode"
+    } else {
+        "Change NPC and roll mode"
+    });
+    let mode_item = if p.npc {
+        mode_item.rule_before()
+    } else {
+        mode_item
+    };
+    let menu = menu.item(mode_item.on_click(on_run(cx, move |run| {
+        run.setup_expanded = if expanded { None } else { Some(index) };
+        run.return_focus = run.lookup_open;
+    })));
     let line = div()
         .flex()
         .flex_row()
@@ -568,6 +641,9 @@ fn detail_line(run: &Run, p: &Participant) -> Vec<(String, gpui::Hsla)> {
     if !p.present {
         parts.push(("Absent".to_owned(), c.muted));
     }
+    if !p.tag.is_empty() {
+        parts.push((format!("Tag: {}", p.tag), c.text));
+    }
     let mut numbers = format!(
         "{} · HP {}",
         crate::design::reader::human_label(&p.side),
@@ -586,6 +662,12 @@ fn detail_line(run: &Run, p: &Participant) -> Vec<(String, gpui::Hsla)> {
     }
     if p.npc_identity() {
         parts.push((format!("as {}", p.definition.name), c.muted));
+    }
+    if p.initiative_by == start::InitiativeBy::Score {
+        parts.push(("Initiative score".to_owned(), c.muted));
+    }
+    if p.hp_by == start::HpBy::Rolled {
+        parts.push(("Rolled HP".to_owned(), c.muted));
     }
     for condition in &p.conditions {
         parts.push((condition.words(), c.muted));

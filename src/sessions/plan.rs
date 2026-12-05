@@ -6020,6 +6020,51 @@ mod tests {
             "the open run is not resumed"
         );
 
+        // One recipe for every kind's row (audit: plan event rows showed different fields per
+        // kind): the day first (a Day row's name says it), then the event's own facts, then its
+        // state. A Day, a Travel with a length and a place, a long rest, and an event with a
+        // result, after the paused fight.
+        let day = book.add(Kind::Day, Some(session));
+        let travel = book.add(Kind::Travel, Some(session));
+        let rest = book.add_long_rest(Some(session));
+        let fell = book.add(Kind::Event, Some(session));
+        for (id, duration, place, result) in [
+            (&travel, "2 days", "Old road", ""),
+            (&fell, "", "", "The bridge fell"),
+        ] {
+            let event = book.event_mut(id).unwrap();
+            event.duration = duration.into();
+            event.place = place.into();
+            event.result = result.into();
+        }
+        let rows: Vec<(String, String, String)> =
+            with_bare_plan(&runs, revisions.revision(), None, |plan| {
+                page.gv_plan(&mut book, plan, None)
+                    .rows
+                    .into_iter()
+                    .filter_map(|row| match row {
+                        PlanRow::Event(event) => Some((event.id, event.facts, event.summary)),
+                        _ => None,
+                    })
+                    .collect()
+            });
+        let row = |id: &str| {
+            rows.iter()
+                .find(|(row, ..)| row == id)
+                .map(|(_, facts, summary)| (facts.as_str(), summary.as_str()))
+                .unwrap()
+        };
+        assert_eq!(row(&day), ("", ""), "a Day row's name is its day");
+        assert_eq!(row(&travel), ("Day 1 · 2 days · Old road", ""));
+        // The journey moved the clock two days on.
+        assert_eq!(row(&rest), ("Day 3", ""), "its ruling follows as a status");
+        assert_eq!(row(&fell), ("Day 3", "The bridge fell"));
+        let fight = &book.events()[0].id;
+        assert!(
+            !row(fight).1.is_empty() && !row(fight).0.contains(row(fight).1),
+            "a fight's state follows its facts: {rows:?}"
+        );
+
         // Issue #1041, at scale, through the displayed plan: 200 planned fights not yet played,
         // half with a paused run their save names and half with a paused run of a save that
         // names none, and 200 played fights whose runs ended. The rows look each run up: a

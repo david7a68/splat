@@ -475,7 +475,9 @@ fn ledger_body(
         &mut put,
         cx,
     );
-    let key = kit::PlaceKey::new("encounters-ledger", root.app.campaigns.active_id());
+    // The search's words are the list's view: each search keeps its own place.
+    let key = kit::PlaceKey::new("encounters-ledger", root.app.campaigns.active_id())
+        .view(&words.trim().to_lowercase());
     kit::kept_column(
         &mut root.pages.lists,
         &key,
@@ -749,23 +751,15 @@ fn ready_row(row: &ReadyRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
 /// opens, in the text colour and underlined while the pointer is on it. Its keyboard path is the
 /// row's `Edit`.
 fn ready_facts(row: &ReadyRow, line: impl IntoElement, cx: &mut Context<SplatRoot>) -> Div {
-    let c = colors();
-    let name = kit::target(
-        div()
-            .id(ElementId::Name(format!("ready-name:{}", row.path).into()))
-            .min_w_0()
-            .min_h(crate::gui::theme::MIN_TARGET)
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .ty(Type::Strong)
-            .text_color(c.text)
-            .hover(|style| style.underline())
-            // The words in a box of their own that may shrink, so a long name ends in `…`.
-            .child(div().min_w_0().truncate().child(row.name.clone()))
-            .on_click(act(cx, ListAction::Edit(row.path.clone()))),
-        format!("Open {}", row.name),
-    );
+    let to = kit::markdown::link_index_of(cx).map(|index| index.note_link(&row.path, None));
+    let name = kit::Link::object(
+        ElementId::Name(format!("ready-name:{}", row.path).into()),
+        row.name.clone(),
+        to,
+    )
+    .cut()
+    .name(format!("Open {}", row.name))
+    .on_click(act(cx, ListAction::Edit(row.path.clone())));
     div()
         .flex()
         .flex_col()
@@ -775,7 +769,7 @@ fn ready_facts(row: &ReadyRow, line: impl IntoElement, cx: &mut Context<SplatRoo
         .children(
             row.planned
                 .as_ref()
-                .map(|planned| kit::text(Type::Small, c.muted, planned.clone()).truncate()),
+                .map(|planned| kit::text(Type::Small, colors().muted, planned.clone()).truncate()),
         )
 }
 

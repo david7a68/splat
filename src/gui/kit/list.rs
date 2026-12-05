@@ -26,6 +26,9 @@ pub struct Row {
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
     focus: Option<gpui::FocusHandle>,
+    /// The object the row opens, and whether the keyboard made it the active row: its card
+    /// (`object`).
+    object: Option<(super::link_card::Destination, bool)>,
 }
 
 impl Row {
@@ -42,6 +45,7 @@ impl Row {
             children: Vec::new(),
             on_click: None,
             focus: None,
+            object: None,
         }
     }
 
@@ -109,8 +113,22 @@ impl ParentElement for Row {
     }
 }
 
+impl Row {
+    /// A row that opens an object (`to`): resting the pointer on it, or an arrow key making it
+    /// the `active` row, shows the object's card (`kit::link_card`), as a link to it does.
+    pub fn object(mut self, to: Option<super::link_card::Destination>, active: bool) -> Self {
+        self.object = to.map(|to| (to, active));
+        self
+    }
+}
+
 impl RenderOnce for Row {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let card = self.object.map(|(to, active)| {
+            let keyboard = active && window.last_input_was_keyboard();
+            let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);
+            (to, drawn)
+        });
         let c = colors();
         let mut row = div()
             .id(self.id.clone())
@@ -153,6 +171,10 @@ impl RenderOnce for Row {
             row = row
                 .cursor_pointer()
                 .on_click(move |event, window, cx| on_click(event, window, cx));
+        }
+        if let Some((to, drawn)) = card {
+            row = super::link_card::hook(row, self.id.clone(), self.id.clone(), to, &drawn)
+                .children(super::link_card::layer(&drawn, None));
         }
         let row = target(row, self.name.clone());
         target(row, element_name(&self.id))

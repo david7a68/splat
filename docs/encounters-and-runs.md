@@ -51,9 +51,19 @@ An encounter group is a set of creatures you can add together during a fight.
    To heal before the fight, for example after a short rest, use **Heal…** in
    the row menu, type the amount and press Enter. Healing stops at the
    maximum, and Undo takes it back.
+   For a creature, the row menu also chooses how every row of that creature
+   starts, in any group or arrival: **Roll initiative** or **Initiative
+   score** (10 + its bonus), and **Average HP** or **Rolled HP** (each row rolls
+   its own from the stat block's dice). Other creatures in the same group keep
+   their values. **Roll NPCs** keeps a score. Each choice is
+   one step with Undo, and the run keeps it.
 4. Select **Begin combat**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.
+
+To match a miniature, give a row a short tag: **Tag…** in the setup row
+menu, or the **Tag** field in **Correct** during combat. The roster shows the
+tag after the name, the Log records it, and Undo takes it away.
 
 To change initiative during combat, select the total, type the new value and
 press Enter. Escape keeps the old value. The current participant keeps its turn.
@@ -86,6 +96,10 @@ Moving the current participant takes effect after **Next turn**.
   at 0 stays at 0 until its turn gives the uses back or you select **Refill**
   in the row's menu (Shift+F10), which also spends, marks and rolls them. You
   can change each one as any other effect.
+- Each hit on a row marked Conc gives it one more save, and you make them in
+  order: the row shows the oldest DC, and its menu says how many more are due.
+  A failed save ends the rest. The saves stay when you close and reopen the
+  fight.
 - Damage to a row marked Conc gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
   menu (Shift+F10) to roll it or record it. A spell tile of a spell that needs
@@ -113,6 +127,7 @@ words typed with nothing focused go to the note.
 | T | Replace temporary HP with the amount |
 | A | Focus the amount |
 | U or Ctrl+Z | Undo |
+| Ctrl+Shift+Z | Redo the step Undo took back |
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
 | Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage |

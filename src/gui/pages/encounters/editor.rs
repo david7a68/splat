@@ -14,7 +14,7 @@ use crate::state_context::{Slot, StateContext};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::model::DuplicateRepair;
 use splat_encounters_ui::encounters::model::{
@@ -1787,31 +1787,21 @@ fn result_row(
     }
 }
 
-/// A creature's name that opens its entry in Lookup (`creature_name_link`): its words in the
-/// text colour, underlined while the pointer is on it.
+/// A creature's name that opens its entry in Lookup (`creature_name_link`): an object link,
+/// cut with `…`, with the creature's card.
 fn name_link(row: &ResultRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let c = colors();
     let peek = row.id;
-    kit::target(
-        div()
-            .id(ElementId::Name(format!("result-read:{}", row.id).into()))
-            .min_w_0()
-            .min_h(Density::Read.control() - XS)
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .ty(Type::Body)
-            .text_color(c.text)
-            .hover(|style| style.underline())
-            // The words in a box of their own that may shrink, so a long name ends in `…`
-            // where a flex item's words would only be clipped.
-            .child(div().min_w_0().truncate().child(row.name.clone()))
-            .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                root.app.encounters.peek = Some(peek);
-                cx.notify();
-            })),
+    let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(peek));
+    kit::Link::object(
+        ElementId::Name(format!("result-read:{}", row.id).into()),
         row.name.clone(),
+        to,
     )
+    .cut()
+    .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+        root.app.encounters.peek = Some(peek);
+        cx.notify();
+    }))
 }
 
 /// A result row's height: its two lines and its Add, with room between rows; a third line while
