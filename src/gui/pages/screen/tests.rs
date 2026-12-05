@@ -3137,8 +3137,7 @@ fn entry_tile_search() {
     let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
     let in_search = focused(&mut shell);
     assert!(
-        in_search.is_some()
-            && shell.update(|_, window, cx| crate::gui::kit::layer::raised_drawn(window, cx)),
+        in_search.is_some() && painted(&mut shell).contains("Goblin"),
         "the search has the keyboard and its results show"
     );
     shell.press("f6");
