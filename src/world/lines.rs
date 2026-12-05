@@ -52,6 +52,16 @@ impl Line {
         crate::matching::names_lower_word(&self.lower, lower_name)
     }
 
+    /// The words that `names` reads, for a scan for many names at once.
+    pub(crate) fn lower(&self) -> &str {
+        &self.lower
+    }
+
+    /// The links that `links_to` reads.
+    pub(crate) fn links(&self) -> &[String] {
+        &self.links
+    }
+
     /// The pages this line links to, as the note wrote each one, with any heading.
     pub fn link_targets(&self) -> &[String] {
         &self.targets
