@@ -1149,7 +1149,7 @@ fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(crate::file_fault::cause(&error)),
     }
 }
 
@@ -1436,9 +1436,9 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         };
         let listing = match std::fs::read_dir(current) {
             Ok(listing) => listing,
-            Err(error) if current == root => return Err(format!("{}: {error}", root.display())),
+            Err(error) if current == root => return Err(crate::file_fault::on_read(root)(error)),
             Err(error) => {
-                report(current, error.to_string());
+                report(current, crate::file_fault::cause(&error));
                 return Ok(());
             }
         };
@@ -1446,7 +1446,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         for entry in listing {
             match entry {
                 Ok(entry) => paths.push(entry.path()),
-                Err(error) => report(current, error.to_string()),
+                Err(error) => report(current, crate::file_fault::cause(&error)),
             }
         }
         paths.sort();

@@ -352,7 +352,7 @@ fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
     match fs::read_to_string(note_path(root, path)?) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{path}: {error}")),
+        Err(error) => Err(splat_content::file_fault::FileFault::read(path, &error).message()),
     }
 }
 
