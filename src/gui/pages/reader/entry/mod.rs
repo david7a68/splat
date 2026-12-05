@@ -148,6 +148,8 @@ pub struct EntryView {
     on_named: Option<OnNote>,
     jump: Option<ScrollHandle>,
     landing: Option<kit::markdown::Landing>,
+    /// The pane's find: the entry's prose marks its matches (`find`).
+    find: Option<kit::FindHandle>,
     wide: bool,
     /// The caller's element in place of the drawn sections (`text`).
     text: Option<AnyElement>,
@@ -178,6 +180,7 @@ impl EntryView {
             on_named: None,
             jump: None,
             landing: None,
+            find: None,
             wide: false,
             text: None,
         }
@@ -303,6 +306,14 @@ impl EntryView {
         self
     }
 
+    /// The pane's find (`kit::find`): while its bar is open, the entry's prose (its sections,
+    /// summaries and rules text) marks the matches, and the current one comes into view. The
+    /// stat block's numbers and the tiles are not searched.
+    pub fn find(mut self, find: &kit::FindHandle) -> Self {
+        self.find = Some(find.clone());
+        self
+    }
+
     /// The entry drawn now with links the caller borrows (the Library's own notes, which it does
     /// not share), in place of the links given to `new`.
     pub fn render_with(self, links: &dyn Links, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -336,6 +347,8 @@ pub(super) struct Out<'w> {
     pub jump: Option<ScrollHandle>,
     /// The pane's side of its typed jump to a heading (`EntryView::lands`).
     pub landing: Option<kit::markdown::Landing>,
+    /// The pane's find (`EntryView::find`).
+    pub find: Option<kit::FindHandle>,
     /// Tables may pass the measure: every other part keeps it itself.
     pub wide: bool,
     items: Vec<AnyElement>,
@@ -479,6 +492,9 @@ impl Out<'_> {
         if let Some(landing) = &self.landing {
             markdown = markdown.lands(landing);
         }
+        if let Some(find) = &self.find {
+            markdown = markdown.find(find);
+        }
         self.notes_to_caller(markdown).into_any_element()
     }
 
@@ -487,7 +503,8 @@ impl Out<'_> {
         let markdown = kit::Markdown::new(id, text.clone())
             .fields()
             .document(self.document)
-            .entry(self.name.clone());
+            .entry(self.name.clone())
+            .when_some(self.find.as_ref(), |markdown, find| markdown.find(find));
         self.notes_to_caller(markdown).into_any_element()
     }
 
@@ -613,6 +630,7 @@ impl EntryView {
             on_named: self.on_named.clone(),
             jump: self.jump.clone(),
             landing: self.landing.clone(),
+            find: self.find.clone(),
             wide: self.wide,
             items: Vec::new(),
             count: 0,

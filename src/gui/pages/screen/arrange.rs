@@ -205,7 +205,11 @@ fn on_tile(
 /// A move of the mode at this event (`super::mode`); the act a release gives goes to the one
 /// commit.
 pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Context<SplatRoot>) {
-    let ground = super::ground(root, window, cx);
+    // `Arrange` needs no session played: it starts on the grid either way.
+    let ground = match to {
+        Move::Arrange { .. } => super::ground_to_arrange(root, window, cx),
+        _ => super::ground(root, window, cx),
+    };
     // `Arrange` starts only on a grid that is not stacked at this event, whatever the control
     // painted.
     let to = match to {
@@ -345,6 +349,7 @@ pub(super) fn band(
         let grid = grid.clone();
         add_tile = add_tile.item(
             kit::MenuItem::new(kind.spec().title)
+                .detail(kind.spec().about)
                 .blocked(blocked)
                 .on_click(cx.listener(move |root, _, window, cx| {
                     add(root, &grid, Some(make()), window, cx);
@@ -352,9 +357,13 @@ pub(super) fn band(
         );
     }
     let empty_grid = grid.clone();
-    add_tile = add_tile.item(kit::MenuItem::new(Tile::EMPTY_TITLE).on_click(
-        cx.listener(move |root, _, window, cx| add(root, &empty_grid, None, window, cx)),
-    ));
+    add_tile = add_tile.item(
+        kit::MenuItem::new(Tile::EMPTY_TITLE)
+            .detail(Tile::EMPTY_ABOUT)
+            .on_click(
+                cx.listener(move |root, _, window, cx| add(root, &empty_grid, None, window, cx)),
+            ),
+    );
     let height = screen::settings(&root.app.screen_kept).row_height;
     let row_height = kit::Stepper::new(
         "screen-row-height",
@@ -382,6 +391,7 @@ pub(super) fn band(
         .items_center()
         .gap(S)
         .flex_none()
+        .child(super::keys::button())
         .child(add_tile)
         .child(
             div()
@@ -390,7 +400,8 @@ pub(super) fn band(
                 .items_center()
                 .gap(XS)
                 .child(kit::text(Type::Small, colors().muted, "Row height"))
-                .child(row_height),
+                .child(row_height)
+                .child(kit::text(Type::Small, colors().muted, "px")),
         )
         .child(done)
         .into_any_element();

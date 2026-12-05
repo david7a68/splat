@@ -436,6 +436,13 @@ impl RenderOnce for TextField {
             None => frame.child(element),
         };
         frame = frame.child(caret_mark(input_caret(input.clone())));
+        // A search field is where Ctrl+F puts the keyboard in its part of the window
+        // (`find::fallback`).
+        if self.search {
+            frame = frame.child(super::find::register(super::find::Target::Search(
+                input.clone(),
+            )));
+        }
         // For tests: the words' own room, inside the frame's edge and padding, under
         // `<name> words` (a narrow field's placeholder must fit it whole).
         #[cfg(test)]

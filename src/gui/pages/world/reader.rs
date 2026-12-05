@@ -91,9 +91,11 @@ pub(super) fn render(
     let footer = footer::render(lines, cx);
     let body = render_reader(root, Host::World, (item, at), index, campaign, window, cx);
     let scroll = root.pages.world.jump.scroll(item.entry.id);
+    let find = root.pages.world.jump.find.clone();
     let mut pane = kit::Pane::new(("world-reader", item.entry.id.as_u128() as u64))
         .flush()
-        .scroll(&scroll);
+        .scroll(&scroll)
+        .find(&find, "Find in note");
     for line in footer {
         pane = pane.footer(line);
     }
@@ -172,6 +174,9 @@ pub(crate) struct Jump {
     /// takes it. It ends as `kit::markdown::jump` says, or when the reader no longer shows that
     /// note (`pages::end_heading_asks`).
     pub(crate) asked: kit::markdown::PaneJump<Uuid>,
+    /// This reader's find in the note it shows (`kit::find`): the pane's bar and the note's
+    /// documents share it.
+    pub(crate) find: kit::FindHandle,
     /// The fields of the reader that own Escape while they have the keyboard (the Log field,
     /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
     /// the reader asks whether one of them holds the keyboard.
@@ -333,6 +338,7 @@ pub(crate) fn render_reader(
     let jump = host.jump(root);
     let scroll = jump.scroll(id);
     let landing = jump.asked.landing().clone();
+    let find = jump.find.clone();
     let log_focused = jump.focused(&[Field::Log], window, cx);
     let form_focused = jump.focused(&[Field::Status], window, cx);
     let text_focused = jump.focused(&[Field::Text], window, cx);
@@ -412,10 +418,17 @@ pub(crate) fn render_reader(
         .filter(|shared| shared.generation() == index.generation())
         .map(|shared| (shared, at));
     if facts.plain_note {
-        column =
-            column.children(shared.map(|shown| {
-                note_text(host, item, shown, &facts, compact, (&scroll, &landing), cx)
-            }));
+        column = column.children(shared.map(|shown| {
+            note_text(
+                host,
+                item,
+                shown,
+                &facts,
+                compact,
+                (&scroll, &landing, &find),
+                cx,
+            )
+        }));
         column = column.child(related(host, item, index, cx));
         if facts.make_type {
             column = column.child(make_type(root, host, item, cx));
@@ -432,8 +445,17 @@ pub(crate) fn render_reader(
             Some(index) => crate::gui::pages::reader::entry::index_links(index),
             None => std::rc::Rc::new(crate::library::view::NoLinks),
         };
-        let text = writable
-            .then(|| text_editor(root, host, item, campaign, (&scroll, &landing), window, cx));
+        let text = writable.then(|| {
+            text_editor(
+                root,
+                host,
+                item,
+                campaign,
+                (&scroll, &landing, &find),
+                window,
+                cx,
+            )
+        });
         column = column.children(shared.map(|shown| {
             entry_text(
                 host,
@@ -442,7 +464,7 @@ pub(crate) fn render_reader(
                 links,
                 (empty_value_block, text),
                 related,
-                (&scroll, &landing),
+                (&scroll, &landing, &find),
                 cx,
             )
         }));
@@ -462,7 +484,11 @@ fn entry_text(
     links: std::rc::Rc<dyn crate::library::view::Links>,
     (empty_value_block, text): (bool, Option<AnyElement>),
     related: impl IntoElement,
-    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
+    (scroll, landing, find): (
+        &gpui::ScrollHandle,
+        &kit::markdown::Landing,
+        &kit::FindHandle,
+    ),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let item = &index.items[at];
@@ -528,6 +554,7 @@ fn entry_text(
     .on_note(follow)
     .jump_in(scroll)
     .lands(landing)
+    .find(find)
     .into_any_element()
 }
 
@@ -555,7 +582,11 @@ fn text_editor(
     host: Host,
     item: &Item,
     campaign: &Campaign,
-    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
+    (scroll, landing, find): (
+        &gpui::ScrollHandle,
+        &kit::markdown::Landing,
+        &kit::FindHandle,
+    ),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -619,6 +650,7 @@ fn text_editor(
     .managed(crate::world::texts::managed_block)
     .scroll_in(scroll)
     .lands(landing)
+    .find(find)
     .on_note_link(follow)
     .on_edit(move |edit, base, _, cx| {
         on_edit
@@ -1715,7 +1747,11 @@ fn note_text(
     shown: (std::sync::Arc<ContentIndex>, usize),
     facts: &BodyFacts,
     compact: bool,
-    (scroll, landing): (&gpui::ScrollHandle, &kit::markdown::Landing),
+    (scroll, landing, find): (
+        &gpui::ScrollHandle,
+        &kit::markdown::Landing,
+        &kit::FindHandle,
+    ),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
@@ -1759,6 +1795,7 @@ fn note_text(
                 on_named: None,
                 at_top: false,
                 landing: Some(landing.clone()),
+                find: Some(find.clone()),
             },
         ))
         .into_any_element()
@@ -1773,6 +1810,8 @@ pub(crate) struct Links {
     /// The pane's side of its typed jump to a heading, when the reader is a pane's that
     /// navigates (World's, Lookup's): only its own jump lands here.
     pub landing: Option<kit::markdown::Landing>,
+    /// The pane's find, whose matches the note's words mark (`kit::find`).
+    pub find: Option<kit::FindHandle>,
     /// The words start the reader's body (no title above them): the first heading takes no
     /// room above it, so the body's first line stands at the body's top gap.
     pub at_top: bool,
@@ -1850,6 +1889,7 @@ impl RenderOnce for NoteSections {
                     on_note,
                     on_named,
                     landing,
+                    find,
                     at_top,
                 },
             tile,
@@ -1876,6 +1916,7 @@ impl RenderOnce for NoteSections {
             .when_some(landing.as_ref(), |markdown, landing| {
                 markdown.lands(landing)
             })
+            .when_some(find.as_ref(), |markdown, find| markdown.find(find))
             .on_note(move |note, window, cx| on_note(note, window, cx));
         if tile {
             markdown = markdown.wide_tables().unruled_headings();

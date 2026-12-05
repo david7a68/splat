@@ -30,7 +30,7 @@ pub struct State {
     /// The reader's scroll and its heading jump.
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     /// The panel's keyboard place, so Back by key knows whether the keyboard is in Lookup.
-    pub(super) panel_focus: Option<FocusHandle>,
+    pub(crate) panel_focus: Option<FocusHandle>,
     /// The keyboard place of the search field on screen, Lookup's or Trackers' in its place
     /// (`search_field`), so Ctrl+K knows whether the keyboard is in it.
     search_keyboard: crate::gui::kit::FocusSlot,

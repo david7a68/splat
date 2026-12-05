@@ -784,9 +784,48 @@ fn session_recording_states() {
         assert!(shell.bounds(name).is_some(), "step 35 shows {name:?}");
     }
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_some()));
+    // The shell's disk has a Trash: the dialog says the files go there, and asks no "for good".
+    let texts = shell.texts();
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.contains("its summary to the Trash.")),
+        "the dialog says the recording goes to the Trash: {texts:?}"
+    );
+    assert!(shell.bounds("Delete for good").is_none());
     shell.click("Keep the recording");
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_none()));
     assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    // A disk with no Trash: the dialog asks to delete for good, and says it cannot be undone.
+    let trash = |data: Option<std::path::PathBuf>| {
+        splat_campaign::file_batch::trash::set_test_trash(
+            splat_campaign::file_batch::trash::TestTrash { data, top: None },
+        );
+    };
+    trash(None);
+    shell.click(&menu);
+    shell.click("Delete…");
+    let texts = shell.texts();
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.contains("This disk has no Trash")
+                && text.contains("for good. You cannot undo this.")),
+        "the dialog says the delete is for good: {texts:?}"
+    );
+    assert!(shell.bounds("Delete for good").is_some());
+    capture(
+        &mut shell,
+        "session-recording__35-recording-delete-for-good__1200x800",
+    );
+    shell.click("Keep the recording");
+    assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    let data = std::path::Path::new(&path)
+        .ancestors()
+        .find(|folder| folder.join(".data").is_dir())
+        .expect("the shell's data folder")
+        .join(".data");
+    trash(Some(data.clone()));
     // Process again replaces only what its dialog showed: a summary that a sync changes while
     // the dialog is open stays.
     shell.click(&menu);
@@ -807,12 +846,23 @@ fn session_recording_states() {
     std::fs::write(&summary, "The summary synced again.").expect("the synced summary");
     shell.click("Delete recording");
     let name = summary.file_name().unwrap().to_string_lossy();
-    let kept = format!(
-        "Recording deleted. {name} changed on disk after you chose Delete, so Splat kept it."
+    let audio = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy();
+    // The words name what moved (the audio first) and the kept summary, and only once.
+    let (moved, kept) = (
+        format!("Moved {audio}"),
+        format!("to the Trash. Splat kept {name}: it changed on disk after you chose Delete."),
     );
     assert!(
-        shell.texts().iter().any(|(text, _)| *text == kept),
-        "the result names the kept summary: {:?}",
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with(&moved)
+                && text.ends_with(&kept)
+                && text.matches(&*name).count() == 1),
+        "the result names what moved and the kept summary: {:?}",
         shell.texts()
     );
     assert_eq!(
@@ -821,6 +871,10 @@ fn session_recording_states() {
         "the synced summary stays"
     );
     assert!(!std::path::Path::new(&path).exists(), "the audio is gone");
+    assert!(
+        data.join("Trash/files").join(&*audio).exists(),
+        "the audio is in the Trash"
+    );
     capture(
         &mut shell,
         "session-recording__36-recording-delete-kept__1200x800",
@@ -5408,4 +5462,215 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
     shell_at(shell, "03-heading-open", words.find("What happened"));
     shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
     shell_at(shell, "05-table-open", words.find("| Wolf"));
+}
+
+/// The words painted in the last frame, inside their clip (`Shell::texts`).
+fn painted(shell: &mut Shell, words: &str) -> bool {
+    shell
+        .texts()
+        .iter()
+        .any(|(text, at)| text == words && at.size.height > px(0.0))
+}
+
+/// Ctrl+F in the session note, in Write and in Read: the bar marks every match ignoring case,
+/// counts them, Enter and Shift+Enter go through them and bring each into view, and Escape
+/// closes it and gives the keyboard back to the note. The bar keeps its words for the next open.
+#[test]
+fn find_in_the_note() {
+    let mut shell = Shell::with_size("session-find", Seed::Campaign, size(px(960.0), px(1080.0)));
+    shell.click("Session");
+    // An earlier session, whose What happened the note embeds below.
+    new_session(&mut shell, "The Ferry Road");
+    let earlier = note_words(&mut shell).replacen(
+        "## What happened\n",
+        "## What happened\n\nThe ferry waits at dawn.\n",
+        1,
+    );
+    set_note(&mut shell, &earlier);
+    shell.update(|root, _, _| root.app.sessions.flush());
+    new_session(&mut shell, TITLE);
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &long_note(&words).replace("Lantern line 7 ", "LANTERN line 7 "),
+    );
+    shell.press("ctrl-s");
+    if shell.bounds("Note text").is_none() {
+        shell.click("Note");
+    }
+    shell.click("Note text");
+    let note = note_handle(&mut shell);
+    assert!(shell.bounds("Find").is_none(), "the bar is closed");
+    shell.press("ctrl-f");
+    assert!(
+        shell.bounds("Find").is_some(),
+        "Ctrl+F in the note opens its bar"
+    );
+    shell.type_text("lantern");
+    assert!(
+        painted(&mut shell, "1 of 40"),
+        "the count: {:?}",
+        shell.texts()
+    );
+    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    assert!(
+        marks.iter().filter(|(_, current)| *current).count() >= 1
+            && marks.iter().filter(|(_, current)| !*current).count() >= 1,
+        "the matches in view are marked, the current one apart: {marks:?}"
+    );
+    shell.press("enter");
+    assert!(
+        painted(&mut shell, "2 of 40"),
+        "Enter goes to the next match"
+    );
+    assert!(
+        !painted(&mut shell, "Lantern line 40 of the night watch."),
+        "the last line starts below the view"
+    );
+    shell.press("shift-enter");
+    shell.press("shift-enter");
+    assert!(
+        painted(&mut shell, "40 of 40"),
+        "Shift+Enter goes back and wraps"
+    );
+    assert!(
+        painted(&mut shell, "Lantern line 40 of the night watch."),
+        "the current match comes into view"
+    );
+    capture(&mut shell, "session-find__01-write__960x1080");
+    crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    shell.press("escape");
+    assert!(shell.bounds("Find").is_none(), "Escape closes the bar");
+    assert!(
+        shell.update(move |_, window, cx| note.focused(window, cx)),
+        "the keyboard is back in the note"
+    );
+    assert!(
+        crate::gui::kit::markdown::FOUND
+            .with(|marks| marks.take())
+            .is_empty(),
+        "no mark stays after the bar closes"
+    );
+    // Read: a press in the text, then Ctrl+F with the keyboard on the page. The bar opens with
+    // its words.
+    shell.click("Read");
+    let line = shell
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text == "Gulls circle the mast.")
+        .map(|(_, at)| at.center())
+        .expect("the Read view's words");
+    shell.click_at(line);
+    shell.press("ctrl-f");
+    assert!(
+        shell.bounds("Find").is_some(),
+        "Ctrl+F in Read opens the bar"
+    );
+    assert!(
+        painted(&mut shell, "1 of 40"),
+        "the bar keeps its words: {:?}",
+        shell.texts()
+    );
+    shell.press("shift-enter");
+    assert!(
+        painted(&mut shell, "Lantern line 40 of the night watch."),
+        "the current match comes into Read's view"
+    );
+    capture(&mut shell, "session-find__02-read__960x1080");
+    shell.type_text("nothing like it");
+    assert!(painted(&mut shell, "No matches"), "{:?}", shell.texts());
+    shell.press("escape");
+    assert!(
+        shell.bounds("Find").is_none(),
+        "Escape closes the bar in Read"
+    );
+    // Cost, in Read with the bar open. A link near each end of the note keeps a row built at
+    // each end (for Tab): a frame that changes nothing visits only the matches of the rows
+    // built, so 300 more matches between them add none, and a scroll adds only the rows it
+    // shows. Each embedded section reports once a frame: twice the embeds is twice the work.
+    let last = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == "The Ferry Road")
+                .map(crate::sessions::Note::link)
+        })
+        .expect("the earlier session");
+    let read = |shell: &mut Shell, far: usize, embeds: usize| {
+        let far: String = (1..=far)
+            .map(|n| format!("Lantern far line {n}.\n\n"))
+            .collect();
+        let embeds: String = (0..embeds)
+            .map(|_| format!("![[{last}#What happened]]\n\nLantern between.\n\n"))
+            .collect();
+        let note = long_note(&words).replacen(
+            "## What happened\n",
+            &format!("## What happened\n\nSee [[{last}]] first.\n\n{embeds}"),
+            1,
+        );
+        let note = note.replacen(
+            "Lantern line 40 of the night watch.\n\n",
+            &format!("Lantern line 40 of the night watch.\n\n{far}See [[{last}]] last.\n\n"),
+            1,
+        );
+        set_note(shell, &note);
+        shell.update(|root, _, _| root.app.sessions.flush());
+        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.settle();
+    };
+    let quiet = |shell: &mut Shell| {
+        crate::gui::kit::markdown::VISITED.with(|visited| visited.set(0));
+        crate::gui::kit::find::WALKED.with(|walked| walked.set(0));
+        shell.update(|_, _, cx| cx.refresh_windows());
+        shell.settle();
+        (
+            crate::gui::kit::markdown::VISITED.with(std::cell::Cell::get),
+            crate::gui::kit::find::WALKED.with(std::cell::Cell::get),
+        )
+    };
+    read(&mut shell, 0, 0);
+    shell.click_at(line);
+    shell.press("ctrl-f");
+    shell.type_text("lantern");
+    assert!(painted(&mut shell, "1 of 40"), "{:?}", shell.texts());
+    let (visited, _) = quiet(&mut shell);
+    assert!(visited > 0, "a quiet frame marks the matches in view");
+    read(&mut shell, 300, 0);
+    assert!(painted(&mut shell, "1 of 340"), "{:?}", shell.texts());
+    let (far, _) = quiet(&mut shell);
+    assert!(
+        far <= visited + 2,
+        "matches far off screen are not visited: {far} against {visited}"
+    );
+    crate::gui::kit::markdown::VISITED.with(|visited| visited.set(0));
+    shell.scroll(
+        line,
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    let scrolled = crate::gui::kit::markdown::VISITED.with(std::cell::Cell::get);
+    assert!(
+        scrolled > 0 && scrolled <= visited * 3,
+        "a scroll visits the rows it shows: {scrolled} against {visited}"
+    );
+    let embedded = || {
+        crate::gui::kit::probe::names()
+            .iter()
+            .filter(|name| name.starts_with("id:session-read-") && name.ends_with("-from"))
+            .count()
+    };
+    read(&mut shell, 0, 4);
+    assert_eq!(embedded(), 4, "Read draws the four embeds");
+    let (_, four) = quiet(&mut shell);
+    read(&mut shell, 0, 8);
+    assert_eq!(embedded(), 8, "Read draws the eight embeds");
+    let (_, eight) = quiet(&mut shell);
+    assert!(
+        four > 0 && eight <= four * 2 + 4,
+        "twice the embeds is twice the find's work: {four}, then {eight}"
+    );
+    shell.press("escape");
 }

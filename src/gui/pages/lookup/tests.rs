@@ -57,6 +57,26 @@ fn search_open_and_back() {
         !shell.read(|root| root.app.lookup.results_shown()),
         "a scroll over the entry closes the result list"
     );
+    // Ctrl+F in the entry opens its find bar. With the keyboard in the bar, Ctrl+K gives it
+    // to the search field and leaves the bar open; Ctrl+K again closes Lookup.
+    shell.click_at(entry.center());
+    shell.press("ctrl-f");
+    assert!(
+        shell.read(|root| root.pages.lookup.jump.find.is_open()),
+        "Ctrl+F in the entry opens its find bar"
+    );
+    shell.press("ctrl-k");
+    assert!(
+        shell.read(|root| root.app.lookup.open && root.pages.lookup.jump.find.is_open()),
+        "Ctrl+K from the find bar keeps Lookup and the bar open"
+    );
+    shell.press("ctrl-k");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K in the field closes Lookup with the find bar open"
+    );
+    shell.press("ctrl-k");
+    assert!(shell.read(|root| root.app.lookup.open));
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("s");
     shell.press("backspace");
