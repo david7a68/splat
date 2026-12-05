@@ -247,13 +247,15 @@ pub fn spell_facts(spell: &serde_yaml_ng::Value) -> Vec<(String, String)> {
     else {
         return Vec::new();
     };
-    table
+    // The class list goes last: the facts a DM casts by come first.
+    let mut facts: Vec<(String, String)> = table
         .rows
         .into_iter()
         .filter_map(|row| {
             let label = &row[0].value;
             let value = row[1].value.replace("\\|", "|");
-            if !["Casting Time", "Range", "Components", "Duration"].contains(&label.as_str())
+            if !["Casting Time", "Range", "Components", "Duration", "Classes"]
+                .contains(&label.as_str())
                 || value.is_empty()
             {
                 return None;
@@ -267,7 +269,12 @@ pub fn spell_facts(spell: &serde_yaml_ng::Value) -> Vec<(String, String)> {
             };
             Some((label.clone(), value))
         })
-        .collect()
+        .collect();
+    if let Some(at) = facts.iter().position(|(label, _)| label == "Classes") {
+        let classes = facts.remove(at);
+        facts.push(classes);
+    }
+    facts
 }
 
 /// What a spell or an encounter shows under its title: groups of facts, then an encounter's
@@ -336,6 +343,15 @@ mod tests {
         let facts = spell_facts(&spell);
         assert_eq!(facts[0].1, "Action or Ritual");
         assert_eq!(facts[3].1, "Concentration, up to 1 minute");
+        // A spell with a class list shows it, after the facts a DM casts by.
+        spell["classes"] = serde_yaml_ng::from_str("[wizard, sorcerer]").unwrap();
+        let facts = spell_facts(&spell);
+        assert_eq!(
+            facts
+                .last()
+                .map(|(label, value)| (label.as_str(), value.as_str())),
+            Some(("Classes", "Wizard, Sorcerer"))
+        );
     }
 
     #[test]

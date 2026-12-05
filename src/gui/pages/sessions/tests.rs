@@ -784,9 +784,48 @@ fn session_recording_states() {
         assert!(shell.bounds(name).is_some(), "step 35 shows {name:?}");
     }
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_some()));
+    // The shell's disk has a Trash: the dialog says the files go there, and asks no "for good".
+    let texts = shell.texts();
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.contains("its summary to the Trash.")),
+        "the dialog says the recording goes to the Trash: {texts:?}"
+    );
+    assert!(shell.bounds("Delete for good").is_none());
     shell.click("Keep the recording");
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_none()));
     assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    // A disk with no Trash: the dialog asks to delete for good, and says it cannot be undone.
+    let trash = |data: Option<std::path::PathBuf>| {
+        splat_campaign::file_batch::trash::set_test_trash(
+            splat_campaign::file_batch::trash::TestTrash { data, top: None },
+        );
+    };
+    trash(None);
+    shell.click(&menu);
+    shell.click("Delete…");
+    let texts = shell.texts();
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.contains("This disk has no Trash")
+                && text.contains("for good. You cannot undo this.")),
+        "the dialog says the delete is for good: {texts:?}"
+    );
+    assert!(shell.bounds("Delete for good").is_some());
+    capture(
+        &mut shell,
+        "session-recording__35-recording-delete-for-good__1200x800",
+    );
+    shell.click("Keep the recording");
+    assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    let data = std::path::Path::new(&path)
+        .ancestors()
+        .find(|folder| folder.join(".data").is_dir())
+        .expect("the shell's data folder")
+        .join(".data");
+    trash(Some(data.clone()));
     // Process again replaces only what its dialog showed: a summary that a sync changes while
     // the dialog is open stays.
     shell.click(&menu);
@@ -807,12 +846,23 @@ fn session_recording_states() {
     std::fs::write(&summary, "The summary synced again.").expect("the synced summary");
     shell.click("Delete recording");
     let name = summary.file_name().unwrap().to_string_lossy();
-    let kept = format!(
-        "Recording deleted. {name} changed on disk after you chose Delete, so Splat kept it."
+    let audio = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy();
+    // The words name what moved (the audio first) and the kept summary, and only once.
+    let (moved, kept) = (
+        format!("Moved {audio}"),
+        format!("to the Trash. Splat kept {name}: it changed on disk after you chose Delete."),
     );
     assert!(
-        shell.texts().iter().any(|(text, _)| *text == kept),
-        "the result names the kept summary: {:?}",
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with(&moved)
+                && text.ends_with(&kept)
+                && text.matches(&*name).count() == 1),
+        "the result names what moved and the kept summary: {:?}",
         shell.texts()
     );
     assert_eq!(
@@ -821,6 +871,10 @@ fn session_recording_states() {
         "the synced summary stays"
     );
     assert!(!std::path::Path::new(&path).exists(), "the audio is gone");
+    assert!(
+        data.join("Trash/files").join(&*audio).exists(),
+        "the audio is in the Trash"
+    );
     capture(
         &mut shell,
         "session-recording__36-recording-delete-kept__1200x800",

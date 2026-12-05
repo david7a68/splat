@@ -450,6 +450,8 @@ pub struct MenuItem {
     icon: Option<&'static str>,
     checked: Option<bool>,
     blocked: Option<SharedString>,
+    /// One muted line under its words that says what the choice is.
+    detail: Option<SharedString>,
     destructive: bool,
     rule_before: bool,
     key: Option<SharedString>,
@@ -474,6 +476,7 @@ impl MenuItem {
             icon: None,
             checked: None,
             blocked: None,
+            detail: None,
             destructive: false,
             rule_before: false,
             key: None,
@@ -502,6 +505,13 @@ impl MenuItem {
     /// A choice that is on or off (a filter): a check before its words when on.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
+        self
+    }
+
+    /// One muted `Small` line under its words that says what the choice is (a tile kind's
+    /// `about`). A blocked item shows its reason in that place instead.
+    pub fn detail(mut self, words: impl Into<SharedString>) -> Self {
+        self.detail = Some(words.into());
         self
     }
 
@@ -568,6 +578,13 @@ impl MenuItem {
         // all made from, here.
         let checked = self.checked;
         let mark = self.icon.or(checked.filter(|on| *on).map(|_| icons::OK));
+        // The line under the words (a blocked reason, else the detail) is part of the item: in
+        // its one target, its one focus place and its accessible name.
+        let note = self.blocked.clone().or(self.detail.clone());
+        let spoken: SharedString = match &note {
+            Some(note) => format!("{}. {note}", self.label).into(),
+            None => self.label.clone(),
+        };
         let mut row = div()
             .id(id.clone())
             .flex()
@@ -580,7 +597,8 @@ impl MenuItem {
             .track_focus(&focus)
             .role(gpui::Role::MenuItem)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
-            .aria_label(self.label.clone())
+            .when(note.is_some(), |row| row.py(XS))
+            .aria_label(spoken)
             // A checked item says so to assistive technology, as its painted mark does.
             .when_some(checked, |row, on| {
                 row.aria_toggled(gpui::accesskit::Toggled::from(on))
@@ -602,8 +620,12 @@ impl MenuItem {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .ty(Type::Body)
-                    .child(self.label.clone()),
+                    .flex()
+                    .flex_col()
+                    .child(div().ty(Type::Body).child(self.label.clone()))
+                    .when_some(note, |words, note| {
+                        words.child(super::text::text(Type::Small, c.muted, note))
+                    }),
             )
             .when_some(self.key, |row, key| {
                 row.child(
@@ -646,22 +668,13 @@ impl MenuItem {
             initial: initial(&self.label),
             act,
         });
-        let mut item = div()
+        let item = div()
             .flex()
             .flex_col()
             .when(self.rule_before, |item| {
                 item.child(div().py(XS).child(super::rule()))
             })
             .child(target(row, self.label.clone()));
-        if let Some(reason) = self.blocked {
-            item = item.child(
-                div()
-                    .pl(S + if icon_slot { ICON_SLOT } else { px(0.0) })
-                    .pr(S)
-                    .pb(XS)
-                    .child(super::text::text(Type::Small, c.muted, reason)),
-            );
-        }
         // Tests: the checked value the mark and the accessible state are made from, by the
         // item's words. The accessibility tree itself cannot be read in the headless window.
         let item = match checked {

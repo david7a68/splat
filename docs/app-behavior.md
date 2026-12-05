@@ -9,7 +9,7 @@ This reference describes how Splat behaves across pages. The
 - The campaign switcher stays above the sidebar pages. **DM screen** comes
   first: while a session is played it shows the party and the open fight as
   tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
-  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid.
+  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** in its band lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
@@ -19,8 +19,8 @@ This reference describes how Splat behaves across pages. The
   the reader and marks the open one. **Show all** opens the full list in place.
   Use Alt+Left and Alt+Right, or the mouse Back and Forward buttons, in Lookup
   and Library.
-- While a fight is open, other pages show the turn, **Next turn** and
-  **Back to run**.
+- While a fight is open, other pages show the turn, **Next turn**, **Undo**
+  and **Back to run**.
 - Drag a pane divider to resize it. With its divider focused, use Left or Right
   to resize it in 16 px steps or Home to reset it. Splat remembers your widths.
 - At narrow widths, the Session plan and note have separate tabs. The same
@@ -50,6 +50,13 @@ This reference describes how Splat behaves across pages. The
 - A bold phrase opens Lookup when it resolves to an entry. Markdown and wiki
   links keep their destinations. Tab reaches each link. Enter or Space opens it.
   Each link has its own target, at least 24 px square.
+- In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
+  **Delete entry** (on an entry the campaign owns) each leave a result with
+  Undo. Undo refuses, with its reason, when a file or the campaign's choices
+  changed since. In the search field, Down moves into the list; the list takes
+  Home, End, Page Up and Page Down, and Escape clears the search's words. Back
+  shows the list where you left it. A World note or an encounter of the open
+  campaign has **Open in World** or **Open in Encounters**.
 - Creature filters are available in Library browsing, Library search and
   encounter search. Filter by habitat, type, size, alignment, challenge, movement,
   senses, languages, resistances, immunities or vulnerabilities. Remove a filter
@@ -86,6 +93,15 @@ This reference describes how Splat behaves across pages. The
   remaining parts. Replacing a processed result requires confirmation.
 - The sidebar keeps **Processed** and any warning until a later job replaces the
   result. Opening the session clears the unread notice.
+- **Delete…** asks first. It moves the recording and the files made from it to
+  the system Trash, and the result names each file that moved, stayed or was
+  gone. Splat has no Undo for it: put the files back from the Trash. When the
+  disk has no Trash, the dialog says that the delete is for good and cannot be
+  undone, and its button is **Delete for good**. A delete that the system
+  refuses stops at that file, and the result says which files moved.
+- **Process again…** moves a review or warning that the new result does not have
+  to the Trash, and its message says so (or that it is deleted for good where the
+  disk has no Trash).
 - The run notice leaves room for Undo. The short label keeps the action, amount
   and copy number. Hover for the full text. Sync conflicts appear before
   recording silence, which appears before connection notices.
