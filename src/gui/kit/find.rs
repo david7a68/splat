@@ -354,12 +354,7 @@ impl FindHandle {
     }
 
     fn total(&self) -> usize {
-        self.0
-            .borrow()
-            .shown
-            .iter()
-            .map(|reported| reported.found.len())
-            .sum()
+        self.0.borrow().total
     }
 
     /// Enter (`forward`) or Shift+Enter: the next or previous match, which comes into view.
@@ -396,13 +391,10 @@ impl FindHandle {
         let open = self.open_state().unwrap_or_default();
         let (current, reveal) = {
             let mut state = self.0.borrow_mut();
-            let mut before = 0;
-            for reported in &state.shown {
-                if reported.id == *id {
-                    break;
-                }
-                before += reported.found.len();
-            }
+            #[cfg(test)]
+            WALKED.with(|walked| walked.set(walked.get() + 1));
+            // A document the last frame did not draw starts after every match counted.
+            let before = state.starts.get(id).copied().unwrap_or(state.total);
             let current = open
                 .current
                 .and_then(|at| at.checked_sub(before))
@@ -438,10 +430,21 @@ impl FindHandle {
                 let mut state = handle.0.borrow_mut();
                 state.scheduled = false;
                 let drawing = std::mem::take(&mut state.drawing);
+                #[cfg(test)]
+                WALKED.with(|walked| walked.set(walked.get() + drawing.len()));
                 let same = drawing.len() == state.shown.len()
                     && drawing.iter().zip(&state.shown).all(|(now, was)| {
                         now.id == was.id && now.found.revision() == was.found.revision()
                     });
+                if !same {
+                    let mut total = 0;
+                    state.starts.clear();
+                    for reported in &drawing {
+                        state.starts.entry(reported.id.clone()).or_insert(total);
+                        total += reported.found.len();
+                    }
+                    state.total = total;
+                }
                 state.shown = drawing;
                 !same
             };
