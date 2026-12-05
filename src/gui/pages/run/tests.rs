@@ -1335,7 +1335,7 @@ fn run_arrivals_add_tie_and_drag() {
             .state
             .participants
             .iter()
-            .position(|p| crate::encounter_run::is_player(p))
+            .position(crate::encounter_run::is_player)
             .unwrap();
         run.run_command(Command::Presence(at, false));
         run.state.participants[at].name.clone()
