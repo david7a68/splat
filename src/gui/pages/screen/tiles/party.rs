@@ -263,6 +263,7 @@ fn item(
         };
     };
     let parts = bar::parts(glance, projection.step, &projection.source.word, window);
+    let conditions = conditions(glance);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let content = if wide {
         table_row(
@@ -270,9 +271,10 @@ fn item(
             &projection.columns,
             projection.step,
             &format!("{tile} row {at}"),
+            conditions,
         )
     } else {
-        wrapped(parts)
+        wrapped(parts, conditions)
     };
     let member = glance.id.clone();
     RowContent {
@@ -290,7 +292,13 @@ fn item(
 
 /// The parts in the table's columns: each starts at one x in every row, and a part a row does
 /// not have leaves its place empty. `name` names the stat cells for the harness.
-fn table_row(parts: bar::Parts, columns: &Columns, step: Step, name: &str) -> AnyElement {
+fn table_row(
+    parts: bar::Parts,
+    columns: &Columns,
+    step: Step,
+    name: &str,
+    conditions: Option<AnyElement>,
+) -> AnyElement {
     let cell = |width: f32| div().flex_none().w(px(width)).overflow_hidden();
     let mut line = div().flex().flex_row().items_center().overflow_hidden();
     if step.portrait {
@@ -315,7 +323,38 @@ fn table_row(parts: bar::Parts, columns: &Columns, step: Step, name: &str) -> An
             format!("{name} stat {at}"),
         ));
     }
+    // The conditions take the room the columns leave, cut with `…`; hover keeps them whole.
+    if let Some(conditions) = conditions {
+        line = line
+            .child(cell(S_F))
+            .child(div().flex_1().min_w_0().child(conditions));
+    }
     line.into_any_element()
+}
+
+/// A player's conditions on one line, as the run writes each one (`Condition::words`), in the
+/// run's condition colour; none when the player has none. It shortens with `…` to its room.
+fn conditions(glance: &Glance) -> Option<AnyElement> {
+    if glance.conditions.is_empty() {
+        return None;
+    }
+    let words = glance
+        .conditions
+        .iter()
+        .map(splat_campaign::encounter_run::effect::Condition::words)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(
+        kit::target(
+            kit::text::one_line(
+                Type::Small,
+                theme::colors().participant.condition,
+                words.clone(),
+            ),
+            format!("conditions {words}"),
+        )
+        .into_any_element(),
+    )
 }
 
 /// A wrapped item's widest line: portrait and name; HP, temporary HP and its state; its stats.
@@ -356,8 +395,8 @@ fn wrapped_width(item: &Measured, step: Step) -> f32 {
     .fold(0.0, f32::max)
 }
 
-/// An item in three lines.
-fn wrapped(parts: bar::Parts) -> AnyElement {
+/// An item in three lines; the conditions end its second line, in the room HP leaves.
+fn wrapped(parts: bar::Parts, conditions: Option<AnyElement>) -> AnyElement {
     let line = || div().flex().flex_row().items_center();
     let mut first = line();
     if let Some(portrait) = parts.portrait {
@@ -372,6 +411,9 @@ fn wrapped(parts: bar::Parts) -> AnyElement {
     }
     if let Some(state) = parts.state {
         second = second.child(div().ml(S).child(state));
+    }
+    if let Some(conditions) = conditions {
+        second = second.child(div().ml(S).flex_1().min_w_0().child(conditions));
     }
     let third = line().gap(S).children(parts.stats);
     div()
