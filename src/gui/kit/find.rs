@@ -677,7 +677,8 @@ mod tests {
         let text = "The Ash road. ash, ASH; aaa";
         let found = matches(text, 0..text.len(), "ash");
         assert_eq!(words(text, &found), ["Ash", "ash", "ASH"]);
-        assert_eq!(matches(text, 0..text.len(), "aa"), [24..26]);
+        assert_eq!(words(text, &matches(text, 0..text.len(), "aa")), ["aa"]);
+        assert_eq!(matches(text, 0..text.len(), "aa")[0].start, 24);
         assert!(matches(text, 0..text.len(), "").is_empty());
         // Only inside the given part of the text.
         assert_eq!(words(text, &matches(text, 4..12, "ash")), ["Ash"]);
