@@ -991,6 +991,10 @@ impl Draft {
     fn undo_result(&mut self, undo: &DraftUndo) {
         match undo {
             DraftUndo::Replacement { before, .. } => self.setup.roster = before.clone(),
+            DraftUndo::RemovedRow { index, slot, .. } => {
+                let at = (*index).min(self.setup.roster.len());
+                self.setup.roster.insert(at, (**slot).clone());
+            }
             DraftUndo::RemovedGroup {
                 index,
                 group,
@@ -1810,7 +1814,8 @@ fn roster_difficulty(
             .and_then(|reference| catalogue.resolve_ref(reference).ok())
             .and_then(|id| catalogue.entries.get(&id))
             .map(|entry| &entry.entry);
-        if side.trim() == "party" {
+        let role = crate::difficulty::SideRole::of(side);
+        if role == crate::difficulty::SideRole::Party {
             match entry {
                 Some(entry) => {
                     if let Some(level) = crate::difficulty::character_level(entry) {
@@ -1832,7 +1837,7 @@ fn roster_difficulty(
                     );
                 }
             }
-        } else {
+        } else if role == crate::difficulty::SideRole::Foes {
             foes.push(entry.and_then(crate::difficulty::creature_xp));
             foe_names.push(roster_name(slot, entry, known));
         }
@@ -1872,9 +1877,11 @@ fn roster_summary(
             .get("side")
             .and_then(Value::as_str)
             .unwrap_or(&slot.side);
-        if side.trim() == "party" {
+        // As `roster_difficulty` weighs them: a neutral side is in neither.
+        let role = crate::difficulty::SideRole::of(side);
+        if role == crate::difficulty::SideRole::Party {
             party += 1;
-        } else {
+        } else if role == crate::difficulty::SideRole::Foes {
             let entry = slot
                 .creature
                 .as_ref()
@@ -2787,6 +2794,12 @@ impl Snapshot {
 pub enum DraftResult {
     RemovedGroup,
     Replacement,
+    RemovedRow,
+}
+
+impl DraftResult {
+    /// Every kind, in the footer's order.
+    const ALL: [Self; 3] = [Self::RemovedGroup, Self::Replacement, Self::RemovedRow];
 }
 
 /// Whose editor result it is: the campaign, the encounter draft's content (`results_key`), and
@@ -2833,6 +2846,12 @@ enum DraftUndo {
         /// The replaced creature, as the rows named it: its Undo names it.
         replaced: String,
     },
+    /// A roster row the row menu's Remove took out, at its place, with the name it showed.
+    RemovedRow {
+        index: usize,
+        slot: Box<Slot>,
+        name: String,
+    },
 }
 
 impl DraftUndo {
@@ -2840,13 +2859,14 @@ impl DraftUndo {
         match self {
             Self::RemovedGroup { .. } => DraftResult::RemovedGroup,
             Self::Replacement { .. } => DraftResult::Replacement,
+            Self::RemovedRow { .. } => DraftResult::RemovedRow,
         }
     }
     /// Whether it still holds: a replacement ends at an edit of the replaced rows.
     fn holds(&self, draft: &Draft) -> bool {
         match self {
             Self::Replacement { after, .. } => *after == draft.setup.roster,
-            Self::RemovedGroup { .. } => true,
+            Self::RemovedGroup { .. } | Self::RemovedRow { .. } => true,
         }
     }
     /// Its footer line, from its own value. FF7: a group removed with its draft after its file
@@ -2885,6 +2905,10 @@ impl DraftUndo {
                         .pressed_as(FooterPress::UndoEditor),
                 )
                 .into(),
+            // As a removed group member says it: nothing is on disk until Save.
+            Self::RemovedRow { name, .. } => Said::new(crate::sentence!("Removed {}.", name))
+                .undo(UndoStep::of(Verb::Remove, name.clone()).pressed_as(FooterPress::UndoEditor))
+                .into(),
         }
     }
 }
@@ -2906,21 +2930,26 @@ impl design::results::Kept for EditorMark {
 
 /// A kept result with its own Undo, on the Encounters page or in an editor's footer. Each is
 /// owned by the state that holds its data (`discarded`, `discarded_group`, `deleted_run`,
-/// `removed_saved_group`, `removed_encounter`) and ends with it (FI1, FJ4). Its footer order is
-/// issued when its action is done (`stamp_kept`).
+/// `removed`) and ends with it (FI1, FJ4). Its footer order is issued when its action is done
+/// (`stamp_kept`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum KeptResult {
     Discarded,
     GroupDiscarded,
     RunDeleted,
-    GroupRemoved,
-    EncounterRemoved,
+    /// One removed group or encounter: each removal is its own object, with its own Undo, so a
+    /// later removal never ends an earlier one's (AGENTS.md: one Undo per object).
+    Removed(Removal),
     /// `Encounter saved.` or `Group saved.` (`message`), with no Undo.
     Saved,
     /// `Rules and runs draft discarded.` with its Undo (`discarded_options`): only Rules and runs
     /// shows it (`run_settings`).
     OptionsDiscarded,
 }
+
+/// Which removal a `KeptResult::Removed` names: issued once per Remove (`Encounters::removed`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct Removal(u64);
 
 /// Whose kept result it is: the campaign and its kind. One of each kind per campaign, as each
 /// kind's data is held once (`discarded`, `deleted_run`, …). A campaign switch hides it.
@@ -3341,9 +3370,12 @@ pub struct Encounters {
     pub carry: Option<crate::encounter_run::Carry>,
     /// The saved run `Delete` last removed, for one step of undo.
     deleted_run: Option<crate::encounter_run::DeletedRun>,
-    removed_saved_group: Option<groups::RemovedNote>,
-    /// The encounter `Remove` last removed, for `Undo remove encounter`.
-    removed_encounter: Option<groups::RemovedNote>,
+    /// Each group and encounter `Remove` took away this visit, with its own Undo
+    /// (`Undo remove encounter <name>`). An entry leaves when its Undo works, or at a reload,
+    /// as its path may be out of date then. No removal ends another's.
+    removed: std::collections::BTreeMap<Removal, groups::RemovedNote>,
+    /// The id the next removal takes.
+    next_removal: u64,
     /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
     /// footers show them newest first. The store itself lives as long as the page; a result
     /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
@@ -3946,12 +3978,24 @@ impl Encounters {
     pub fn take_refusal(&mut self) -> Option<String> {
         self.error.take()
     }
+    /// Whether the open run is the one saved at `path`.
+    pub(super) fn run_is_at(&self, path: &std::path::Path) -> bool {
+        self.run
+            .as_ref()
+            .and_then(crate::encounter_run::Run::path)
+            .is_some_and(|open| open == path)
+    }
     /// Reopen a saved run, to read it or go on with it.
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
         match crate::encounter_run::fight_summary(path, active.id) {
             Ok(summary) if summary.ended => {
                 self.set_history_read(Some((path.to_path_buf(), summary)));
                 self.history_reveal = true;
+                self.error = None;
+            }
+            // Its own run is the open one: the DM goes back to it.
+            Ok(_) if self.run_is_at(path) => {
+                self.go_to_run = true;
                 self.error = None;
             }
             Ok(_) if self.has_run() => self.error = Some(BLOCKED_BY_RUN.to_owned()),
@@ -4525,8 +4569,7 @@ impl Encounters {
         }
         // Its path can be out of date after this, so undo could put it where nothing lists it.
         self.deleted_run = None;
-        self.removed_saved_group = None;
-        self.removed_encounter = None;
+        self.removed.clear();
         self.active = Some(campaign.clone());
         self.draft = None;
         self.group_draft = None;
@@ -5281,16 +5324,6 @@ impl Encounters {
                 self.group_undo_ready(),
             ),
             (KeptResult::RunDeleted, self.deleted_run.is_some(), page),
-            (
-                KeptResult::GroupRemoved,
-                self.removed_saved_group.is_some(),
-                page,
-            ),
-            (
-                KeptResult::EncounterRemoved,
-                self.removed_encounter.is_some(),
-                page,
-            ),
             (KeptResult::Saved, self.message.is_some(), page),
             // Only Rules and runs shows it (`run_settings`).
             (
@@ -5310,10 +5343,28 @@ impl Encounters {
                 });
             }
         }
+        // A removal's result ends with its data: its Undo worked, or a reload dropped it.
+        let gone: Vec<KeptResult> = self
+            .kept
+            .newest_first(root.as_path())
+            .map(|shown| shown.value().0.kind)
+            .filter(
+                |kind| matches!(kind, KeptResult::Removed(id) if !self.removed.contains_key(id)),
+            )
+            .collect();
+        for kind in gone {
+            self.kept.owner_changed(&KeptOwner {
+                root: root.clone(),
+                kind,
+            });
+        }
         self.kept
             .newest_first(root.as_path())
             .map(|shown| shown.value().0.kind)
-            .filter(|kind| alive.iter().any(|(k, _, here)| k == kind && *here))
+            .filter(|kind| match kind {
+                KeptResult::Removed(_) => page,
+                kind => alive.iter().any(|(k, _, here)| k == kind && *here),
+            })
             .collect()
     }
 
@@ -5355,23 +5406,20 @@ impl Encounters {
                     .into(),
                 }
             }
-            KeptResult::GroupRemoved => Said::new(crate::sentence!(
-                "Removed group {}.",
-                self.removed_saved_group
-                    .as_ref()
-                    .map_or("", |removed| removed.name.as_str())
-            ))
-            .undo(UndoStep::of(Verb::Remove, "group").pressed_as(FooterPress::Undo))
-            .into(),
-            // V6: a finished change has the success tone, as a removed group's result has.
-            KeptResult::EncounterRemoved => Said::new(crate::sentence!(
-                "Removed encounter {}.",
-                self.removed_encounter
-                    .as_ref()
-                    .map_or("", |removed| removed.name.as_str())
-            ))
-            .undo(UndoStep::of(Verb::Remove, "encounter").pressed_as(FooterPress::Undo))
-            .into(),
+            // V6: a finished change has the success tone. Its name tells two removals' Undos
+            // apart.
+            KeptResult::Removed(id) => {
+                let (noun, name) = self.removed.get(&id).map_or(("encounter", ""), |removed| {
+                    (removed.noun(), removed.name.as_str())
+                });
+                Said::new(crate::sentence!("Removed {} {}.", noun, name))
+                    .undo(
+                        UndoStep::of(Verb::Remove, noun)
+                            .tell_apart(name)
+                            .pressed_as(FooterPress::Undo),
+                    )
+                    .into()
+            }
             KeptResult::Saved => Said::new(
                 self.message
                     .as_deref()
@@ -5476,7 +5524,7 @@ impl Encounters {
         };
         // A Save ends the results from before it; a result made after it is new.
         if std::mem::take(&mut draft.results_ended) {
-            for kind in [DraftResult::RemovedGroup, DraftResult::Replacement] {
+            for kind in DraftResult::ALL {
                 self.editor_results.owner_changed(&owner(kind));
             }
         }
@@ -5488,7 +5536,7 @@ impl Encounters {
             });
         }
         // A replacement ends at an edit of its rows (made by the body or by another Undo).
-        for kind in [DraftResult::RemovedGroup, DraftResult::Replacement] {
+        for kind in DraftResult::ALL {
             let owner = owner(kind);
             if self
                 .editor_results
@@ -5508,7 +5556,7 @@ impl Encounters {
         let (Some(root), Some(draft)) = (self.active.as_ref(), self.draft.as_ref()) else {
             return Vec::new();
         };
-        [DraftResult::RemovedGroup, DraftResult::Replacement]
+        DraftResult::ALL
             .into_iter()
             .filter_map(|kind| {
                 self.editor_results
@@ -5830,13 +5878,13 @@ impl Encounters {
                     }
                 }
             }
-            KeptResult::GroupRemoved => {
-                let Some(removed) = &self.removed_saved_group else {
+            KeptResult::Removed(id) => {
+                let Some(removed) = self.removed.get(&id) else {
                     return false;
                 };
                 match removed.restore() {
                     Ok(()) => {
-                        self.removed_saved_group = None;
+                        self.removed.remove(&id);
                         if let Some((active, modules)) = campaign {
                             self.reload_snapshot(active, modules);
                         }
@@ -5844,26 +5892,8 @@ impl Encounters {
                         true
                     }
                     Err(error) => {
-                        self.error = Some(format!("The group did not come back: {error}"));
-                        false
-                    }
-                }
-            }
-            KeptResult::EncounterRemoved => {
-                let Some(removed) = &self.removed_encounter else {
-                    return false;
-                };
-                match removed.restore() {
-                    Ok(()) => {
-                        self.removed_encounter = None;
-                        if let Some((active, modules)) = campaign {
-                            self.reload_snapshot(active, modules);
-                        }
-                        self.saved = true;
-                        true
-                    }
-                    Err(error) => {
-                        self.error = Some(format!("The encounter did not come back: {error}"));
+                        self.error =
+                            Some(format!("The {} did not come back: {error}", removed.noun()));
                         false
                     }
                 }
@@ -5897,6 +5927,25 @@ impl Encounters {
             .ok_or("The note changed on disk. Nothing was removed.")?;
         groups::RemovedNote::remove(active, &shown, kind)
     }
+    /// Remove a group or an encounter the list shows: a new removal with its own Undo. An
+    /// earlier removal keeps its own.
+    fn remove_note(&mut self, active: &Campaign, campaigns: &Campaigns, path: &str, kind: &str) {
+        match self.remove_shown(active, path, kind) {
+            Ok(removed) => {
+                let unsynced = removed.unsynced.clone();
+                let id = Removal(self.next_removal);
+                self.next_removal += 1;
+                self.removed.insert(id, removed);
+                self.stamp_kept(KeptResult::Removed(id));
+                self.reload_snapshot(active, campaigns.modules());
+                self.saved = true;
+                if unsynced.is_some() {
+                    self.error = unsynced;
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
     pub fn list_act(&mut self, action: ListAction, active: &Campaign, campaigns: &Campaigns) {
         self.clear_notice();
         match action {
@@ -5913,36 +5962,10 @@ impl Encounters {
                 Err(e) => self.error = Some(e),
             },
             ListAction::RemoveGroup(path) => {
-                match self.remove_shown(active, &path, "encounter_group") {
-                    Ok(removed) => {
-                        let unsynced = removed.unsynced.clone();
-                        self.removed_saved_group = Some(removed);
-                        self.removed_encounter = None;
-                        self.stamp_kept(KeptResult::GroupRemoved);
-                        self.reload_snapshot(active, campaigns.modules());
-                        self.saved = true;
-                        if unsynced.is_some() {
-                            self.error = unsynced;
-                        }
-                    }
-                    Err(error) => self.error = Some(error),
-                }
+                self.remove_note(active, campaigns, &path, "encounter_group");
             }
             ListAction::RemoveEncounter(path) => {
-                match self.remove_shown(active, &path, "encounter") {
-                    Ok(removed) => {
-                        let unsynced = removed.unsynced.clone();
-                        self.removed_encounter = Some(removed);
-                        self.removed_saved_group = None;
-                        self.stamp_kept(KeptResult::EncounterRemoved);
-                        self.reload_snapshot(active, campaigns.modules());
-                        self.saved = true;
-                        if unsynced.is_some() {
-                            self.error = unsynced;
-                        }
-                    }
-                    Err(error) => self.error = Some(error),
-                }
+                self.remove_note(active, campaigns, &path, "encounter");
             }
             ListAction::Resume(path) => self.open_saved_run(&path, active),
             ListAction::ContinueFight(path) => self.continue_saved_run(&path, active),
@@ -9068,6 +9091,22 @@ mod tests {
             .text()
         };
         assert_eq!(summary(&d), "1 party · Changed");
+        // R19: a side named with `Other…` fights no one: its creature is neither the party's
+        // nor a foe, so no XP of its is weighed or summed.
+        slot_override(&mut d, 0, "{side: bystanders}");
+        let snapshot = Snapshot::load(&campaign, &[]).unwrap();
+        let weighed = roster_difficulty(
+            &d.setup,
+            &snapshot.catalogue,
+            &snapshot.known_creature_names,
+            &crate::difficulty::Scale::default(),
+        );
+        assert_eq!(
+            (weighed.xp, weighed.unknown),
+            (0, 0),
+            "a bystander is not a foe"
+        );
+        assert!(!summary(&d).contains("Rival"), "{}", summary(&d));
         slot_override(&mut d, 0, "{side: ' party '}");
         assert_eq!(summary(&d), "1 party · Changed");
         // iter-26-B FL2: the members in a group's form: each with its count, also one, joined
@@ -9094,7 +9133,8 @@ mod tests {
             .iter()
             .filter(|slot| {
                 let side = slot.overrides.get("side").and_then(Value::as_str);
-                side.unwrap_or(&slot.side).trim() != "party"
+                crate::difficulty::SideRole::of(side.unwrap_or(&slot.side))
+                    == crate::difficulty::SideRole::Foes
             })
             .map(|slot| {
                 let entry = slot

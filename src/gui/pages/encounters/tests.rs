@@ -139,6 +139,12 @@ fn first_target(shell: &mut Shell, prefix: &str) -> String {
         .unwrap_or_else(|| panic!("no target starts with {prefix:?}"))
 }
 
+/// Whether the words `words` are laid out in view, whole.
+fn shown(shell: &mut Shell, words: &str) -> bool {
+    shell.settle();
+    shell.texts().iter().any(|(text, _)| text == words)
+}
+
 /// Choose `Other…` in the side choice whose id starts with `id`, and type `words` one key at a
 /// time (each key draws a frame), then Enter.
 fn other_side(shell: &mut Shell, id: &str, words: &str) {
@@ -257,6 +263,19 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert_eq!(after.len() + 1, saved.len(), "only that encounter goes");
     shell.capture("encounter-build__14-encounter-removed__1200x800");
+    // R5: removing another encounter, an unrelated object, keeps the first one's Undo: each
+    // removal has its own result and its own Undo (a group's removal is the same act).
+    let menu = first_target(&mut shell, "id:menu:Encounters/Shrine of Cinders");
+    shell.click(&menu);
+    shell.click("Remove");
+    let both_gone = shell.read(|root| root.app.encounters.saved_names());
+    assert_eq!(both_gone.len() + 2, saved.len(), "{both_gone:?}");
+    assert!(shown(&mut shell, "Removed encounter Shrine of Cinders."));
+    assert!(
+        shown(&mut shell, "Removed encounter Ashfall Crossing."),
+        "the first removal's result stays beside the second's"
+    );
+    shell.capture("encounter-build__15-two-encounters-removed__1200x800");
     // A turn between the removal and its Undo stays.
     shell.update(|root, _, cx| root.show_page(Page::Run, cx));
     let turn = shell.read(|root| root.app.encounters.run().unwrap().strip().current);
@@ -264,8 +283,21 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let next = shell.read(|root| root.app.encounters.run().unwrap().strip().current);
     assert_ne!(next, turn, "Next turn moves the turn");
     ready(&mut shell);
-    let undo = first_target(&mut shell, "Undo ");
-    shell.click(&undo);
+    shell.click("Undo remove encounter Ashfall Crossing");
+    let back: Vec<String> = saved
+        .iter()
+        .filter(|name| *name != "Shrine of Cinders")
+        .cloned()
+        .collect();
+    assert_eq!(
+        shell.read(|root| root.app.encounters.saved_names()),
+        back,
+        "Ashfall Crossing is back; Shrine of Cinders stays removed"
+    );
+    // The other removal's result stays, with its Undo; the first one's words go with its data.
+    assert!(shown(&mut shell, "Removed encounter Shrine of Cinders."));
+    assert!(!shown(&mut shell, "Removed encounter Ashfall Crossing."));
+    shell.click("Undo remove encounter Shrine of Cinders");
     assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().strip().current),
@@ -360,6 +392,20 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.click(&menu);
     shell.click("Duplicate");
     assert_eq!(roster_len(&mut shell), names.len() + 1);
+    let duplicated = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    let menu = first_target(&mut shell, "id:roster-menu:");
+    shell.click(&menu);
+    shell.click("Remove");
+    assert_eq!(roster_len(&mut shell), names.len());
+    // T5: the removed row has its Undo, as a group member's removal has: the row comes back at
+    // its place.
+    assert!(shown(&mut shell, &format!("Removed {}.", duplicated[0])));
+    shell.click(&format!("Undo remove {}", duplicated[0]));
+    assert_eq!(
+        shell.read(|root| root.app.encounters.roster_names().unwrap_or_default()),
+        duplicated,
+        "Undo puts the row back at its place"
+    );
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
     shell.click("Remove");

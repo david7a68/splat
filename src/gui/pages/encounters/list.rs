@@ -549,13 +549,13 @@ fn ready_row(row: &ReadyRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
     let mut items = vec![
         kit::MenuItem::new("Edit encounter").on_click(act(cx, ListAction::Edit(row.path.clone()))),
     ];
-    if row.removable {
-        items.push(
-            kit::MenuItem::new("Remove")
-                .icon(icons::REMOVE)
-                .on_click(act(cx, ListAction::RemoveEncounter(row.path.clone()))),
-        );
-    }
+    // Where Remove cannot act, it says why in its place (T6).
+    items.push(
+        kit::MenuItem::new("Remove")
+            .icon(icons::REMOVE)
+            .blocked(row.remove_blocked)
+            .on_click(act(cx, ListAction::RemoveEncounter(row.path.clone()))),
+    );
     let mut actions: Vec<AnyElement> = Vec::new();
     if let Some(short) = row.short_reason {
         if row.go_to_run {
@@ -602,9 +602,33 @@ fn ready_row(row: &ReadyRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
         px(0.0),
         columns,
         columns.ready,
-        facts(&row.name, line),
+        ready_facts(row, line, cx),
         actions,
     )
+}
+
+/// A Ready row's facts: its name opens the encounter on one click, as a Library or Party row
+/// opens, in the text colour and underlined while the pointer is on it. Its keyboard path is the
+/// row's `Edit`.
+fn ready_facts(row: &ReadyRow, line: impl IntoElement, cx: &mut Context<SplatRoot>) -> Div {
+    let c = colors();
+    let name = kit::target(
+        div()
+            .id(ElementId::Name(format!("ready-name:{}", row.path).into()))
+            .min_w_0()
+            .min_h(crate::gui::theme::MIN_TARGET)
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .ty(Type::Strong)
+            .text_color(c.text)
+            .hover(|style| style.underline())
+            // The words in a box of their own that may shrink, so a long name ends in `…`.
+            .child(div().min_w_0().truncate().child(row.name.clone()))
+            .on_click(act(cx, ListAction::Edit(row.path.clone()))),
+        format!("Open {}", row.name),
+    );
+    div().flex().flex_col().min_w_0().child(name).child(line)
 }
 
 fn group_row(row: &GroupRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> Div {

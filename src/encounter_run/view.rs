@@ -1113,13 +1113,14 @@ impl Run {
             let (mut party, mut foes) = (Vec::new(), Vec::new());
             let mut characters = false;
             for p in &self.state.participants {
-                if p.side.trim() == "party" {
+                let role = crate::difficulty::SideRole::of(&p.side);
+                if role == crate::difficulty::SideRole::Party {
                     let level = scale.level(&p.definition);
                     characters |= level.is_some();
                     if p.present {
                         party.extend(level.map(|level| (level, p.name.clone())));
                     }
-                } else if p.present {
+                } else if role == crate::difficulty::SideRole::Foes && p.present {
                     foes.push((
                         crate::difficulty::creature_xp(&p.definition),
                         p.name.clone(),
@@ -1147,11 +1148,12 @@ impl Run {
                             .resolve(&base)
                             .map_or(base.name, |resolved| resolved.name);
                         let count = member.count as usize;
-                        if side.trim() == "party" {
+                        let role = crate::difficulty::SideRole::of(side);
+                        if role == crate::difficulty::SideRole::Party {
                             if let Some(level) = scale.level(&member.entry) {
                                 allies.extend(std::iter::repeat_n((level, name), count));
                             }
-                        } else {
+                        } else if role == crate::difficulty::SideRole::Foes {
                             let xp = crate::difficulty::creature_xp(&member.entry);
                             added.extend(std::iter::repeat_n((xp, name), count));
                         }

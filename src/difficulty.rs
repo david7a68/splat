@@ -23,6 +23,32 @@ pub fn character_level(entry: &Entry) -> Option<Option<u64>> {
     Some(sheet.get("level").and_then(Value::as_u64))
 }
 
+/// What a side counts for in a fight's XP and difficulty. Only the party's levels and the
+/// foes' XP count; any other side (one the DM named with `Other…`, such as bystanders) counts
+/// for neither, as a side that fights no one is neutral. A run keeps only each participant's
+/// side name, so the name decides, in prep and in a run alike. Every XP and difficulty sum
+/// reads its side through [`SideRole::of`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideRole {
+    /// `party`: its characters' levels make the budget.
+    Party,
+    /// `enemies`: their XP is the fight's.
+    Foes,
+    /// Any other side: neither.
+    Neutral,
+}
+
+impl SideRole {
+    /// The role of the side named `side`.
+    pub fn of(side: &str) -> Self {
+        match side.trim() {
+            "party" => Self::Party,
+            "enemies" => Self::Foes,
+            _ => Self::Neutral,
+        }
+    }
+}
+
 /// The XP budget per character for each level that the rule's table lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Budgets(BTreeMap<u64, [u64; 3]>);

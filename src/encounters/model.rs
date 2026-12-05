@@ -122,7 +122,9 @@ pub struct ReadyRow {
     /// The short reason Start waits, painted after it; `go_to_run` adds the link to the run.
     pub short_reason: Option<&'static str>,
     pub go_to_run: bool,
-    pub removable: bool,
+    /// Why `Remove` waits: a saved run of it keeps it (`list::has_saved_run`). The menu shows
+    /// `Remove` either way, blocked with this reason.
+    pub remove_blocked: Option<&'static str>,
 }
 
 /// One sub-heading of Groups and its rows.
@@ -570,7 +572,8 @@ fn ready_rows(
                 start_blocked,
                 short_reason,
                 go_to_run: open && short_reason.is_some(),
-                removable: !list::has_saved_run(templates, runs, row),
+                remove_blocked: list::has_saved_run(templates, runs, row)
+                    .then_some(list::KEPT_BY_RUNS),
             }
         })
         .collect()
@@ -791,7 +794,8 @@ pub struct EditorView {
     pub start_hint: &'static str,
     /// `Start another fight` in a menu beside an unfinished run, with its reason.
     pub start_another: Option<Option<String>>,
-    /// An open run holds Start: its reason shows before Save.
+    /// Another encounter's open run holds Start: its reason shows before Start. This
+    /// encounter's own open run does not hold it; Start goes to it (`Go to the run`).
     pub run_open: bool,
     /// The save row: the state's icon, word and colour; Discard (shown, and why it waits).
     pub state: (String, String, crate::design::Color),
@@ -914,12 +918,18 @@ pub enum RosterAct {
 }
 
 impl Draft {
-    /// A roster change from a row's menu (`Encounters::roster`).
-    fn roster_act(&mut self, act: RosterAct) -> bool {
+    /// A roster change from a row's menu (`Encounters::roster`). `name` is the name the row
+    /// shows: a removal keeps it, with the row, for its Undo.
+    fn roster_act(&mut self, act: RosterAct, name: String) -> bool {
         let roster = &mut self.setup.roster;
         match act {
             RosterAct::Remove(i) if i < roster.len() => {
-                roster.remove(i);
+                let slot = roster.remove(i);
+                self.new_results.push(super::DraftUndo::RemovedRow {
+                    index: i,
+                    slot: Box::new(slot),
+                    name,
+                });
                 false
             }
             RosterAct::Duplicate(i) if i < roster.len() => {
@@ -1055,6 +1065,10 @@ impl Encounters {
             .flatten();
         let loading = self.reading.busy();
         let unfinished = self.unfinished_run();
+        // The open run is this encounter's own: Start takes the DM to it, and nothing waits.
+        let own_open = unfinished
+            .as_ref()
+            .is_some_and(|run| self.run_is_at(&run.path));
         let draft = self.draft.as_ref()?;
         let roster_reason = Entry::parse(&draft.path, &draft.source)
             .ok()
@@ -1154,13 +1168,17 @@ impl Encounters {
                 design::save_row::SaveWeight::Primary
             ),
             save_blocked: state.save_blocked().map(str::to_owned),
-            start_word: if unfinished.is_some() {
+            start_word: if own_open {
+                "Go to the run"
+            } else if unfinished.is_some() {
                 "Resume"
             } else {
                 START_FIGHT
             },
-            start_primary: !(has_run || dirty),
-            start_blocked: if unfinished.is_some() {
+            start_primary: own_open || !(has_run || dirty),
+            start_blocked: if own_open {
+                creature_dirty.then(|| BLOCKED_BY_CREATURE.to_owned())
+            } else if unfinished.is_some() {
                 has_run
                     .then_some(BLOCKED_BY_RUN)
                     .or(creature_dirty.then_some(BLOCKED_BY_CREATURE))
@@ -1169,13 +1187,15 @@ impl Encounters {
             } else {
                 start_blocked.clone()
             },
-            start_hint: if unfinished.is_some() {
+            start_hint: if own_open {
+                "Save this encounter and go back to its open run."
+            } else if unfinished.is_some() {
                 "Save this encounter and resume its unfinished run."
             } else {
                 "Save this encounter and start a run."
             },
             start_another: unfinished.as_ref().map(|_| start_blocked),
-            run_open: has_run,
+            run_open: has_run && !own_open,
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
             discard: state
                 .discard_shown()
@@ -1330,8 +1350,16 @@ impl Encounters {
 
     /// A roster change from a row's menu.
     pub fn roster_act(&mut self, act: RosterAct) {
+        // Only a removal names its row.
+        let name = match act {
+            RosterAct::Remove(at) => self
+                .roster_names()
+                .and_then(|names| names.into_iter().nth(at))
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
         if let Some(draft) = self.draft.as_mut() {
-            if draft.roster_act(act) {
+            if draft.roster_act(act, name) {
                 self.focus_search = true;
             }
             draft.keep_sides();

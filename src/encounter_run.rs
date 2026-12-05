@@ -9627,13 +9627,36 @@ mod tests {
             times,
         };
         let before = run.state.log.len();
-        // Roll all is one step.
+        // Roll all is one step. The standing creature's loot is rolled too, by its own Roll.
         run.apply(Command::Loot(vec![
             roll(&loot::place("encounter", 1), 2),
             roll(&loot::place("slot1", 1), 1),
+            roll(&loot::place("slot2", 0), 1),
         ]))
         .unwrap();
-        assert_eq!(run.state.log.len(), before + 3);
+        assert_eq!(run.state.log.len(), before + 4);
+        // R15: a standing creature's rolled loot is a reward the DM made: `Copy loot` and
+        // `Add rewards` both keep it, from one list.
+        let copied = run.loot_markdown(&run.reward_holders());
+        assert!(copied.ends_with("- Ruby"), "{copied}");
+        let rewards = run.rewards();
+        assert_eq!(rewards.loot.last().map(String::as_str), Some("Ruby"));
+        assert_eq!(
+            rewards.loot.len(),
+            copied.lines().filter(|line| line.starts_with("- ")).count(),
+            "Copy loot and Add rewards hold the same lines"
+        );
+        // The ended view's XP line is the note's, with nothing to enter there.
+        assert_eq!(
+            rewards.xp_words(),
+            format!("XP 0. XP not known for {}.", run.state.participants[1].name)
+        );
+        // R19: a side the DM named, as bystanders, counts for no XP: what still stood is the
+        // other foe alone.
+        let mut bystander = run.state.clone();
+        bystander.participants[2].side = "bystanders".into();
+        let known = loot::Rewards::of("Ambush", "", &bystander);
+        assert_eq!(known.standing.len(), 1, "{known:?}");
         assert_eq!(run.state.loot[&loot::place("encounter", 1)].len(), 2);
         // The other line on the same table has no result of its own yet.
         assert!(!run.state.loot.contains_key(&loot::place("encounter", 2)));

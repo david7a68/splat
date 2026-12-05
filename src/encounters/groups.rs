@@ -1433,10 +1433,12 @@ impl Shown {
     }
 }
 
-/// A removed note stays in memory until the DM leaves this campaign or removes another. A saved
-/// group and an encounter are removed alike.
+/// A removed note stays in memory until its Undo or a reload of the campaign. A saved group and
+/// an encounter are removed alike.
 pub(super) struct RemovedNote {
     path: std::path::PathBuf,
+    /// A group (`encounter_group`) or an encounter, for its result's words.
+    group: bool,
     /// The exact bytes removed, for Undo.
     bytes: Vec<u8>,
     pub(super) name: String,
@@ -1469,10 +1471,15 @@ impl RemovedNote {
         };
         Ok(Self {
             path,
+            group: kind == "encounter_group",
             bytes,
             name: shown.name.clone(),
             unsynced,
         })
+    }
+    /// `group` or `encounter`, as the result and its Undo name it.
+    pub(super) fn noun(&self) -> &'static str {
+        if self.group { "group" } else { "encounter" }
     }
     /// Write the note back, only where no file has its path now.
     pub(super) fn restore(&self) -> Result<(), String> {

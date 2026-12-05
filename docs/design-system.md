@@ -2210,11 +2210,14 @@ History are measured once per change of what they show (the run list's read amon
 In progress is measured once per change of the runs, the open run's words, the Timeline's events and the Sessions
 folder's listing (`Story::revision`, which name a paused run's session), or of the font, theme or scale, and once a
 minute for its save times. The menu holds deletion and starting another run. An encounter
-with an unfinished run appears in In progress; when it ends, it returns to Ready. Keep in Ready during a run
-leaves a blocked Start fight and a reason to resume from In progress. In the editor, a muted line below the option
-says what it does. The header counts all Ready rows,
-including these repeatable fights. Ready rows name creatures; an empty roster blocks Start with `Add
-participants first.`. The open-run block appears once under READY TO RUN. A Ready row whose run is open says why
+with an unfinished run appears in In progress; when it ends, it is retired: it leaves Ready, and History keeps it
+with `Start fight` and `Edit` in its run's menu. `Keep in Ready when played` keeps it in Ready during a run, with a
+blocked Start fight and a reason to resume from In progress, and after the run ends; turning it on brings a retired
+encounter back. In the editor, a muted line below the option says what it does. The header counts all Ready rows,
+including these repeatable fights. A Ready row's name opens the encounter on one click, as `Edit` does, in the text
+colour with an underline under the pointer. Its menu always holds `Remove`; while a saved run names the encounter it
+is blocked with `Its saved runs keep it. Delete them first.`. Ready rows name creatures; an empty roster blocks Start
+with `Add participants first.`. The open-run block appears once under READY TO RUN. A Ready row whose run is open says why
 Start is blocked, `This fight is open.`, with the link `Go to the run`; one whose run is unfinished says `This fight is
 unfinished.`. Start's hover keeps the long form. Every blocked reason that is a sentence ends with a full stop. When the header cannot hold every word, as beside Lookup at 960x640, the counts go first. Then Reload from
 disk keeps its icon, with its name, hint and blocked reason on hover. New encounter and New group stay whole.
@@ -2261,10 +2264,12 @@ then the side, then the XP number, through the one difficulty line (`difficulty:
 never adds a line. The answer is worked out when the encounter, the saved sheets or the rules
 change, and when the editor's draft changes; never on a frame with no change.
 
-A Ready row's menu has `Remove` after Edit encounter, only for an encounter with no saved run (unfinished,
-ended, or unreadable but named), so it is never blocked. It removes the encounter's file and says `Removed
-encounter <name>.` with `Undo remove encounter`, as a saved group's `Remove` does; the Undo writes the file
-back only where no file has its path. A plan line that linked it gets no row, and its link in the note has the
+A Ready row's menu has `Remove` after Edit encounter. It acts only for an encounter with no saved run
+(unfinished, ended, or unreadable but named), and is blocked with its reason otherwise. It removes the
+encounter's file and says `Removed encounter <name>.` with `Undo remove encounter <name>`, as a saved group's
+`Remove` does (`Removed group <name>.`, `Undo remove group <name>`); the Undo writes the file back only where no
+file has its path. Each removal is its own result with its own Undo, until that Undo or a reload of the
+campaign: a later removal of another encounter or group never ends it. A plan line that linked it gets no row, and its link in the note has the
 hover `Not found in this campaign`.
 
 History opens read-only final state and log in place, outside the live-run slot. When a run opens there, by `Open`
@@ -2332,7 +2337,11 @@ before the menu's right edge: the menu asks for its width with
 both, so a long note keeps the right margin and wraps before it. A row menu opens below or above its button
 inside the pane that holds the button, never beside it over a splitter or scroll bar; while it is open, the pane
 keeps its button in view, also after the window shrinks. Side
-pickers offer Party, Enemies and Other…; only Other opens a name field and replaces the value. Changed stays
+pickers offer Party, Enemies and Other…; only Other opens a name field and replaces the value. Only Party and
+Enemies count for XP and difficulty: the party's levels make the budget, the enemies' XP is the fight's, and a side
+named with Other… (bystanders, a rival band) counts for neither, in prep, in Arrivals and in a fight's rewards
+(`difficulty::SideRole`, which reads the side's name, as a run keeps only that). A roster row's `Remove` says `Removed <name>.` with
+`Undo remove <name>`, as a group member's does; the row comes back at its place. Changed stays
 at the end of the second line as one collapsed link. Shorten muted detail first; keep `as <base creature>` and
 the full change link, removing source before base creature. Remove a source whole without an ellipsis;
 hover keeps the full detail. The ` · ` before the link has the same blank on each side as the separators between
@@ -2506,7 +2515,10 @@ table. In a run, a standing creature's card has one muted `Loot · …` line, an
 replaces its Roll button: the found thing first, then muted `<key> · <values> on <dice>`. A count of rolls on screen
 uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
 Final state first, so the whole party's HP is in view, then `L`, then `LOOT`, a muted `N to roll`, secondary `Roll all N`
-and quiet `Copy loot` on one line, with the lists below.
+and quiet `Copy loot` on one line, with the lists below. `Copy loot` copies what `Add rewards` writes
+(`rewards::reward_holders`): the encounter's loot, each creature's at 0 HP, and each standing creature's that the
+DM rolled. Under the outcome, the ended view shows the XP line that `Add rewards` writes in the session note,
+from the same rewards (`Rewards::xp_words`): a creature whose XP is not known is named, with no award to enter.
 
 Run settings put Roll NPC initiative help directly below its dropdown, before the tie checkbox: `Run setup
 starts with this choice. You can change it there for one roll. Groups that arrive later use it too.`
@@ -3451,7 +3463,8 @@ worked out when the title or the width changes, not each frame. Else it is the l
 menu. No line is added, and no link or menu line of today moves. It writes one block at the end of
 the `Loot and rewards` section (`sessions::section`; the heading `## Loot and rewards` goes at the end of a note
 that has none): a list line with the fight's
-Timeline reference, then an XP line and the loot lines: the encounter's and each downed creature's, a roll's
+Timeline reference, then an XP line and the loot lines: the encounter's, each downed creature's and each standing
+creature's that the DM rolled, a roll's
 results in its place and a roll not made as `(not rolled)`, as `Copy loot` words them. XP has no switch: the
 newest rewards block that Splat can read, in this note and then in each earlier note, newest first, says whether
 the new one has an XP line; with no block, or a note that cannot be read before one, it has one, and the result
