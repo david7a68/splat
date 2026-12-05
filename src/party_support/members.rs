@@ -269,7 +269,14 @@ impl Form {
                 return Err(format!("Enter {}.", field_words(field)));
             }
         }
-        let [armor_class, max_hp, initiative, perception, insight, investigation] = stats;
+        let [
+            armor_class,
+            max_hp,
+            initiative,
+            perception,
+            insight,
+            investigation,
+        ] = stats;
         Ok(Values {
             name: name.to_owned(),
             level: level.unsigned_abs(),
@@ -701,8 +708,8 @@ mod in_place {
     /// The lines under a key at `col`: deeper ones, and a list at its own column.
     fn below(lines: &[Line], block: Block, at: usize, col: usize) -> Block {
         let mut end = at + 1;
-        for next in at + 1..block.to {
-            let words = lines[next].words;
+        for (next, line) in lines.iter().enumerate().take(block.to).skip(at + 1) {
+            let words = line.words;
             if !content(words) {
                 continue;
             }
@@ -733,8 +740,8 @@ mod in_place {
         }
         let first = dash + 2 + indent(rest);
         let mut end = at + 1;
-        for next in at + 1..block.to {
-            let words = lines[next].words;
+        for (next, line) in lines.iter().enumerate().take(block.to).skip(at + 1) {
+            let words = line.words;
             if content(words) {
                 if indent(words) <= dash {
                     break;
@@ -1042,6 +1049,53 @@ pub struct ByHand {
     pub selected: Option<Uuid>,
     /// The form open on the Party page: a new member's, or the selected member's.
     pub form: Option<Draft>,
+    /// The values each Discard dropped, by whose form they were, with `Undo discard`.
+    dropped: crate::design::Results<FormOf, Dropped>,
+}
+
+/// Whose form a result belongs to: a member's, or the new character's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormOf {
+    Member(Uuid),
+    New,
+}
+
+impl crate::design::results::Owner for FormOf {
+    type Scope = ();
+    fn scope(&self) -> &() {
+        &()
+    }
+}
+
+/// The values Discard dropped from a form: `Undo discard` puts them back into that form. It
+/// ends with the next edit, Save or Discard of the same form, its Undo, a change of the
+/// member's note on disk, and a change of campaign. A Discard of another form leaves it.
+pub struct Dropped {
+    of: FormOf,
+    form: Form,
+    /// The note's bytes when its form was discarded; `None` for the new character.
+    text: Option<String>,
+}
+
+impl crate::design::results::Kept for Dropped {
+    type Owner = FormOf;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        disk_changed: crate::design::results::DiskChanged::Checked,
+        press: crate::design::results::Press::Undo,
+    };
+    fn owner(&self) -> FormOf {
+        self.of
+    }
+}
+
+impl Draft {
+    /// Whose form this is.
+    pub fn of(&self) -> FormOf {
+        self.of
+            .as_ref()
+            .map_or(FormOf::New, |(id, ..)| FormOf::Member(*id))
+    }
 }
 
 /// The form open on the Party page.
@@ -1070,6 +1124,7 @@ impl ByHand {
             self.root = campaign;
             self.selected = None;
             self.form = None;
+            self.dropped = crate::design::Results::new();
             self.reload();
         }
     }
@@ -1082,6 +1137,14 @@ impl ByHand {
             .as_ref()
             .map_or_else(Read::default, |(_, root)| read(root));
         self.read.set(read);
+        // A discarded form's Undo stays only while its note holds what it held then.
+        let members = &self.read.members;
+        self.dropped.disk_changed(|dropped| match dropped.of {
+            FormOf::New => true,
+            FormOf::Member(id) => members
+                .iter()
+                .any(|m| m.id == id && Some(&m.text) == dropped.text.as_ref()),
+        });
         if self
             .selected
             .is_some_and(|id| !self.members().iter().any(|m| m.id == id))
@@ -1166,6 +1229,7 @@ impl ByHand {
             }
             draft.form.set(field, words);
             draft.error = None;
+            self.dropped.owner_changed(&draft.of());
         }
     }
 
@@ -1174,16 +1238,59 @@ impl ByHand {
         if let Some(draft) = &mut self.form {
             draft.form.guest = guest;
             draft.error = None;
+            self.dropped.owner_changed(&draft.of());
         }
     }
 
     /// Put the form back to what the note holds now (read again, so a change from another
-    /// program shows); a new member's form closes.
+    /// program shows); a new member's form goes back to empty. The values it dropped stay for
+    /// `Undo discard` ([`Dropped`]).
     pub fn discard(&mut self) {
+        let Some(draft) = self.form.take() else {
+            return;
+        };
         self.reload();
-        match self.form.as_ref().and_then(|draft| draft.of.clone()) {
-            Some((id, ..)) => self.select(id),
-            None => self.form = None,
+        match &draft.of {
+            Some((id, ..)) => self.select(*id),
+            None => self.add(),
+        }
+        let text = match &draft.of {
+            Some((id, ..)) => self.member(*id).map(|member| member.text.clone()),
+            None => None,
+        };
+        if draft.dirty() && self.form.is_some() {
+            self.dropped.record(Dropped {
+                of: draft.of(),
+                form: draft.form,
+                text,
+            });
+        }
+    }
+
+    /// Close a new character's form that holds nothing typed (`Cancel`).
+    pub fn cancel(&mut self) {
+        if self.form.as_ref().is_some_and(|draft| draft.of.is_none()) && self.may_leave() {
+            self.form = None;
+        }
+    }
+
+    /// The open form's discarded values, with their Undo, while they stand.
+    pub fn discarded(&self) -> Option<crate::design::results::Shown<'_, Dropped>> {
+        self.dropped.get(&self.form.as_ref()?.of())
+    }
+
+    /// `Undo discard` of the line `ticket` names: its values go back into their own form, while
+    /// it is open. Another form's line is never undone here.
+    pub fn undo_discard(&mut self, ticket: crate::design::results::Ticket) {
+        let open = self.form.as_ref().map(Draft::of);
+        let undone = self.dropped.undo_by(ticket, |dropped| {
+            (Some(dropped.of) == open)
+                .then(|| dropped.form.clone())
+                .ok_or(())
+        });
+        if let (Ok((_, form)), Some(draft)) = (undone, &mut self.form) {
+            draft.form = form;
+            draft.error = None;
         }
     }
 
@@ -1199,12 +1306,16 @@ impl ByHand {
         self.reload();
         let disputed = self.form.as_ref().and_then(|draft| {
             let (id, ..) = draft.of.as_ref()?;
-            self.read.faults.iter().any(|f| f.copy_of == Some(*id)).then(|| {
-                format!(
-                    "Two notes hold {}. Keep one and delete the other, then save.",
-                    draft.saved.name
-                )
-            })
+            self.read
+                .faults
+                .iter()
+                .any(|f| f.copy_of == Some(*id))
+                .then(|| {
+                    format!(
+                        "Two notes hold {}. Keep one and delete the other, then save.",
+                        draft.saved.name
+                    )
+                })
         });
         let Some(draft) = &mut self.form else {
             return;
@@ -1232,6 +1343,8 @@ impl ByHand {
         });
         match written {
             Ok(id) => {
+                self.dropped.owner_changed(&draft.of());
+                self.dropped.owner_changed(&FormOf::Member(id));
                 self.reload();
                 self.select(id);
             }
@@ -1398,11 +1511,17 @@ mod tests {
         let read = facts(&Entry::parse("Characters/Ana.md", &after).unwrap()).unwrap();
         assert_eq!((read.investigation, read.insight), (Some(12), None));
         let mut kept = after.lines();
-        for line in rich.lines().filter(|line| !line.contains("passive_insight")) {
+        for line in rich
+            .lines()
+            .filter(|line| !line.contains("passive_insight"))
+        {
             if line.trim_start_matches(['>', ' ']) == "value: 11" {
                 continue;
             }
-            assert!(kept.any(|l| l == line), "{line:?} stays in its place:\n{after}");
+            assert!(
+                kept.any(|l| l == line),
+                "{line:?} stays in its place:\n{after}"
+            );
         }
         // The class and level wait for the note.
         let mut class = saved.clone();
@@ -1412,11 +1531,7 @@ mod tests {
             Err("Ana has two classes. Edit them in the note.".to_owned())
         );
         // With one class, its name and level change in place; its subclass stays.
-        let one = rich.replacen(
-            ">   - name: Wizard\n>     level: 2\n",
-            "",
-            1,
-        );
+        let one = rich.replacen(">   - name: Wizard\n>     level: 2\n", "", 1);
         let entry = Entry::parse("Characters/Ana.md", &one).unwrap();
         assert_eq!(locked(&entry), None);
         let saved = Form::of(&entry);
@@ -1485,7 +1600,10 @@ mod tests {
         // Readable, with hit points the form refuses: the reader keeps to the form's check.
         let (_, huge) = new_note(&form("Dee", "2")).unwrap();
         let huge = huge.replace("value: 21", "value: 1000000000000");
-        assert!(huge.contains("1000000000000"), "the fixture sets the hit points");
+        assert!(
+            huge.contains("1000000000000"),
+            "the fixture sets the hit points"
+        );
         std::fs::write(folder.join("Dee.md"), huge).unwrap();
         std::fs::write(folder.join("Notes.md"), "Not a character.\n").unwrap();
         let read = read(root.path());
@@ -1514,6 +1632,80 @@ mod tests {
             Some("Hit points must be a whole number from 1 to 9,999."),
             "the reader names the value the form would refuse"
         );
+    }
+
+    /// Finding 5 of the review of PR 1110: Discard keeps the dropped values with `Undo
+    /// discard`, one per form, until the next action on that form. A Discard of A leaves B's.
+    #[test]
+    fn discard_keeps_an_undo_for_its_own_form() {
+        let root = tempfile::tempdir().unwrap();
+        let mut party = ByHand::default();
+        party.sync(Some((Uuid::new_v4(), root.path().to_path_buf())));
+        for name in ["Ana", "Bex"] {
+            party.add();
+            for (field, words) in [
+                (Field::Name, name),
+                (Field::Level, "2"),
+                (Field::ArmorClass, "15"),
+                (Field::MaxHp, "18"),
+            ] {
+                party.edit(field, words);
+            }
+            party.save();
+        }
+        let id = |party: &ByHand, name: &str| {
+            party
+                .members()
+                .iter()
+                .find(|m| m.facts.name == name)
+                .unwrap()
+                .id
+        };
+        let (ana, bex) = (id(&party, "Ana"), id(&party, "Bex"));
+        let level = |party: &ByHand| party.form.as_ref().unwrap().form.level.clone();
+        // Discard B's typed level, then A's.
+        party.select(bex);
+        party.edit(Field::Level, "7");
+        party.discard();
+        assert_eq!(level(&party), "2");
+        party.select(ana);
+        party.edit(Field::Level, "5");
+        party.edit(Field::MaxHp, "30");
+        party.discard();
+        assert_eq!(level(&party), "2", "Discard puts the saved values back");
+        let ticket = party
+            .discarded()
+            .expect("A's Undo discard")
+            .ticket_for_caller_test();
+        party.undo_discard(ticket);
+        let form = &party.form.as_ref().unwrap().form;
+        assert_eq!(
+            (form.level.as_str(), form.max_hp.as_str()),
+            ("5", "30"),
+            "Undo puts A's values back"
+        );
+        assert!(party.discarded().is_none(), "the Undo is used");
+        // B's result is still there, in B's form only.
+        party.discard();
+        party.select(bex);
+        let ticket = party
+            .discarded()
+            .expect("A's Discard leaves B's Undo")
+            .ticket_for_caller_test();
+        // An edit of B's form is the next action on it: its Undo ends.
+        party.edit(Field::Name, "Bex");
+        assert!(party.discarded().is_none(), "an edit ends the form's Undo");
+        party.undo_discard(ticket);
+        assert_eq!(level(&party), "2", "a used ticket changes nothing");
+        // The new character's form: Discard empties it and keeps an Undo; Cancel closes it.
+        party.add();
+        party.edit(Field::Name, "Cal");
+        party.discard();
+        let draft = party.form.as_ref().expect("the new form stays open");
+        assert_eq!(draft.form.name, "");
+        let ticket = party.discarded().unwrap().ticket_for_caller_test();
+        party.undo_discard(ticket);
+        assert_eq!(party.form.as_ref().unwrap().form.name, "Cal");
     }
 
     /// A save replaces the note only while it holds the bytes the form was opened from: an
@@ -1586,7 +1778,11 @@ mod tests {
             "a disputed character is not written"
         );
         for path in [&file, &copy] {
-            assert_eq!(std::fs::read_to_string(path).unwrap(), saved, "both files stay");
+            assert_eq!(
+                std::fs::read_to_string(path).unwrap(),
+                saved,
+                "both files stay"
+            );
         }
     }
 }

@@ -275,7 +275,30 @@ fn a_party_made_by_hand() {
                 .any(|(words, _)| words.starts_with("Characters/Broken.md: ")),
             "the page names the file"
         );
+        // The discarded level keeps its Undo, also after another note's change.
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words == "Draft discarded."),
+            "Discard leaves its result"
+        );
         shell.capture(&format!("party__16-wrong-note__{w}x{h}"));
+        shell.click("Undo discard of Ana Brightwater");
+        assert_eq!(
+            shell.read(|root| root
+                .app
+                .party
+                .by_hand
+                .form
+                .as_ref()
+                .unwrap()
+                .form
+                .level
+                .clone()),
+            "4",
+            "Undo discard puts the typed level back"
+        );
     }
 }
 

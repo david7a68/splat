@@ -50,6 +50,10 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         root.app.party.by_hand.discard();
         cx.notify();
     });
+    let cancel = cx.listener(|root: &mut SplatRoot, _, _, cx| {
+        root.app.party.by_hand.cancel();
+        cx.notify();
+    });
     let mut row = div()
         .flex()
         .flex_row()
@@ -66,7 +70,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     if state.discard_shown() {
         row = row.child(kit::Button::quiet("party-hand-discard", "Discard").on_click(discard));
     } else if state.cancel_shown() {
-        row = row.child(kit::Button::quiet("party-hand-cancel", "Cancel").on_click(discard));
+        row = row.child(kit::Button::quiet("party-hand-cancel", "Cancel").on_click(cancel));
     }
     // The reason has a line of its own under the row, which keeps its room in every state, so
     // the first edit moves nothing and the pane's narrow width never squeezes the row.
@@ -153,6 +157,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .child(heading)
         .child(row)
         .child(reason);
+    column = column.children(discarded(root, &draft, cx));
     if let Some(error) = &draft.error {
         column = column.child(kit::Message::new(kit::Tone::Error, error.clone()));
     }
@@ -171,6 +176,43 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             )
             .size_full()
             .into_any_element(),
+    )
+}
+
+/// A press in the form's messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HandAct {
+    UndoDiscard,
+}
+
+/// `Draft discarded.` with `Undo discard`, under the save row, while the open form's discarded
+/// values stand (`ByHand::discarded`).
+fn discarded(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
+    use crate::design::outcome::{KeptOutcome, Messages, Notice, PaneFrame, UndoStep, Verb};
+    let Some(shown) = root.app.party.by_hand.discarded() else {
+        return Vec::new();
+    };
+    let name = match draft.of {
+        Some(_) => draft.saved.name.clone(),
+        None => "new character".to_owned(),
+    };
+    let frame = PaneFrame::new();
+    let mut messages = Messages::new();
+    messages.kept(shown.outcome(&frame, |_| {
+        KeptOutcome::Notice(
+            Notice::new(crate::sentence!("Draft discarded.")),
+            UndoStep::of(Verb::Discard, name).pressed_as(HandAct::UndoDiscard),
+        )
+    }));
+    kit::messages::lines(
+        "party-hand-messages",
+        messages.into_plain(),
+        crate::gui::pages::settings::on_press(cx, |root, press, cx| {
+            if let (HandAct::UndoDiscard, Some(ticket)) = (press.id, press.ticket) {
+                root.app.party.by_hand.undo_discard(ticket);
+                cx.notify();
+            }
+        }),
     )
 }
 
