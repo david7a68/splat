@@ -2828,11 +2828,14 @@ reopening, and a file whose steps could not be read says so. A narrow slot uses
 Nothing to undo with full hover and accessible text. Every Undo of a step (the header's and the ended view's,
 `U`, Ctrl+Z, a footer result's, the encounter tile's) first checks the run's file: only while it holds the
 bytes the run last wrote or read is the run without the step written whole, and only then does the step leave
-the roster. Otherwise Undo changes nothing and the run's footer says so: `Nothing was undone for add Frightened
+the roster. The file gets its own bytes from before the step (`Run::step_files`, shared by the steps that saw
+one file; fields Splat does not read and a sync tool's form stay) while they read as the run without the step;
+after a change with no step of its own, or for a reopened run's steps, the run is written as it stands. Otherwise Undo changes nothing and the run's footer says so: `Nothing was undone for add Frightened
 on Ember Cultist. The run file changed on disk. Choose how to keep this run first.`, beside the changed file's
 own message and its choices. Redo (`Run::redo`, Ctrl+Shift+Z, and a secondary `Redo` with the `REDO` icon after the
 header's Undo, its name `Redo: <step>`, shown only while there is a step to redo) puts back the step Undo took last,
-with the exact state and dice, by the same file check (`Nothing was redone for …`). Undo and Redo are one state
+with the exact state and dice and the file's bytes as they held the step, by the same file check (`Nothing was
+redone for …`). Undo and Redo are one state
 machine (`Redo`, `Run::travelled`): a new step, a roll or any new Log line since, a sheet's change of the steps, and
 the Undo of an ending or of a planned group's add end it. Redo lasts the session and is not saved. Sheet updates
 name whose sheet changed; only sheet reads
@@ -4582,7 +4585,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
   `Add to fight` while a run is open: it adds the group to the run, stays here, and leaves `Added “Wolf
   pack” to the fight.` with `Undo` in the shared footer. The add is written to the run's file before the
   roster shows it: when the file changed on disk, nothing is added, and the footer says why. That Undo first checks the run's file: when it
-  holds the add's own save, the bytes from before the add go back, and only then does the group go out;
+  holds the add's own save, the bytes from before the add go back as for any step, and only then does the
+  group go out;
   when it holds anything else, Undo changes nothing and says why in the footer. A later save of the run
   (a later step, a revised Prep, `Save as a new run`) ends the add's line and its Undo.
 - An encounter action's refusal shows in the shared footer while its tab is active. The next encounter

@@ -575,6 +575,12 @@ pub struct Run {
     /// (`plan_join`), which a later save ends; a step that leaves the stack leaves here
     /// (`end_step_result`).
     plan_steps: BTreeSet<u64>,
+    /// The run file's bytes from before each Undo step, by step: the baseline when the step
+    /// was taken, shared by the steps that saw the same file. Undo puts them back while they
+    /// read as the run without the step (`Run::moved_file`). A step that leaves the stack
+    /// leaves here (`end_step_result`); `bound_files` keeps them within the memory cap. A
+    /// reopened run's steps have none: their bytes before were never read. Never saved.
+    step_files: BTreeMap<u64, FileBytes>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Panel {
@@ -821,6 +827,8 @@ pub struct Undone {
     target: Option<String>,
     from_sheet: bool,
     cast: Option<rolling::Cast>,
+    /// The run file as it held the step, which Redo puts back (`Run::moved_file`).
+    file: Option<FileBytes>,
 }
 
 /// What Redo can put back. It is one state machine with the Undo steps, and one function
@@ -1086,6 +1094,7 @@ impl Run {
             member_totals: BTreeMap::new(),
             arrival_steps: BTreeMap::new(),
             plan_steps: BTreeSet::new(),
+            step_files: BTreeMap::new(),
         })
     }
     /// Opened for this fight and closed again with nothing done.
@@ -1106,7 +1115,7 @@ impl Run {
         }
         let storage = self.storage.as_ref()?;
         let bytes = storage.baseline()?;
-        match write(&storage.path, Some(bytes), None) {
+        match write(&storage.path, Some(&**bytes), None) {
             Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => None,
             outcome => outcome.words(&storage.path),
         }
@@ -1212,6 +1221,14 @@ impl Run {
         }
         self.history.push(before);
         self.record_step();
+        // The file as it stands holds the run from before the step.
+        if let (Some(&step), Some(file)) = (
+            self.history_steps.last(),
+            self.storage.as_ref().and_then(Storage::baseline),
+        ) {
+            self.step_files.insert(step, file.clone());
+            self.bound_files(UNDO_MEMORY_BYTES);
+        }
         self.history_labels.push(label);
         self.history_from_sheet.push(from_sheet);
         self.history_targets.push(target);
@@ -1241,6 +1258,7 @@ impl Run {
     pub fn end_step_result(&mut self, step: u64) {
         self.arrival_steps.remove(&step);
         self.plan_steps.remove(&step);
+        self.step_files.remove(&step);
         self.step_results.owner_changed(&StepOwner {
             run: self.results_scope,
             step,
@@ -1705,8 +1723,8 @@ impl Run {
         }
     }
     /// A planned group joins the fight from the DM screen's encounter tile, by the run's own
-    /// add: one step, saved at once, with the run file's bytes from before it and from its own
-    /// save, which its Undo needs (`undo_plan_join`). Its result is the step's
+    /// add: one step, saved at once, so that its Undo (`undo_plan_join`) finds the run file's
+    /// bytes from before it, as every step's (`step_files`). Its result is the step's
     /// (`plan_join_result`). A refusal is the caller's to say, where the DM pressed
     /// ([`JoinRefused`]): the run keeps nothing of it.
     pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), JoinRefused> {
@@ -1730,15 +1748,15 @@ impl Run {
             self.on_disk_first(
                 act.clone(),
                 (),
-                |run, campaign, ()| file_bytes(run.saved_form(campaign)),
+                |run, campaign, ()| file_bytes(run.saved_form(campaign)).map(Bytes::New),
                 |_, ()| {},
             )
             .map_err(JoinRefused::Typed)?;
         }
-        let file = self
+        let path = self
             .storage
             .as_ref()
-            .and_then(|storage| Some((storage.path.to_path_buf(), storage.baseline()?.clone())));
+            .map(|storage| storage.path.to_path_buf());
         // The add is worked out, written with the run, and only then is it the run's: a file
         // that changed on disk refuses it, and the roster and the tile show no group.
         let staged = self
@@ -1751,25 +1769,25 @@ impl Run {
             })
             .map_err(JoinRefused::Typed)?;
         self.plan_steps.extend(self.history_steps.last());
-        let (Some(&step), Some((path, before))) = (self.history_steps.last(), file) else {
+        let (Some(&step), Some(path)) = (self.history_steps.last(), path) else {
             return Ok(());
         };
         self.plan_join = Some(PlanJoin {
             step,
             name,
             path,
-            before,
             saved,
         });
         Ok(())
     }
     /// The run file's bytes with `staged` as its newest step: the Undo stack as `keep_step`
     /// leaves it (its oldest step gone at the limit), and the staged state.
-    fn with_step(&self, campaign: Uuid, staged: &Staged) -> Result<Vec<u8>, String> {
+    fn with_step(&self, campaign: Uuid, staged: &Staged) -> Result<Bytes, String> {
         let before = self.before_step(staged);
-        self.with_newest(campaign, &staged.next, before, &staged.named.0, false)
+        file_bytes(self.with_newest(campaign, &staged.next, before, &staged.named.0, false))
+            .map(Bytes::New)
     }
-    /// The run file's bytes with `after` as the run and `before` as its newest Undo step, named
+    /// The run's file form with `after` as the run and `before` as its newest Undo step, named
     /// `label`: the Undo stack as `push_step` leaves it (its oldest step gone at the limit). A
     /// staged step's file (`with_step`) and a Redo's.
     fn with_newest(
@@ -1779,7 +1797,7 @@ impl Run {
         before: State,
         label: &str,
         sheet: bool,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<SavedRun, String> {
         let extra = (self.history.len() + 1).saturating_sub(undo::LIMIT);
         let from = |len: usize| extra.min(len);
         let mut history = self.history[from(self.history.len())..].to_vec();
@@ -1789,7 +1807,7 @@ impl Run {
         let mut from_sheet =
             self.history_from_sheet[from(self.history_from_sheet.len())..].to_vec();
         from_sheet.push(sheet);
-        file_bytes(self.saved_form_of(
+        self.saved_form_of(
             campaign,
             after,
             Stack {
@@ -1797,19 +1815,19 @@ impl Run {
                 labels: &labels,
                 from_sheet: &from_sheet,
             },
-        ))
+        )
     }
     /// The run file's baseline moves (`Storage::set_baseline`), with this run's join and
     /// newest step.
-    fn baseline_moved(&mut self, bytes: Option<Vec<u8>>) {
+    fn baseline_moved(&mut self, bytes: Option<Bytes>) {
         let newest = self.history_steps.last().copied();
         if let Some(storage) = self.storage.as_mut() {
             storage.set_baseline(bytes, &mut self.plan_join, newest);
         }
     }
     /// The Undo of a planned group's add, by its result's ticket, while its step is the newest:
-    /// the run's one Undo of a step (`undo_newest`), which checks the run file, puts back the
-    /// file's bytes from before the add and only then takes the group out. The run keeps a
+    /// the run's one move (`travel`), which checks the run file, puts back the file's bytes
+    /// from before the add and only then takes the group out. The run keeps a
     /// refusal for its result footer. An older ticket, or a join that a write of the
     /// file ended, does nothing.
     pub fn undo_plan_join(
@@ -1827,7 +1845,7 @@ impl Run {
         if !newest || !ours {
             return Ok(());
         }
-        let outcome = self.undo_newest();
+        let outcome = self.travel(Travel::Undo);
         self.undo_refused = outcome.as_ref().err().cloned();
         outcome
     }
@@ -2721,63 +2739,11 @@ impl Run {
         }
         self.undo_said();
     }
-    /// `undo_newest`, its refusal kept for the run's footer.
+    /// The run's one Undo of its newest step, its refusal kept for the run's footer.
     fn undo_said(&mut self) {
-        if let Err(refusal) = self.undo_newest() {
+        if let Err(refusal) = self.travel(Travel::Undo) {
             self.undo_refused = Some(refusal);
         }
-    }
-    /// The one Undo of the run's newest step (#1020), whoever asks: the run file first, then
-    /// the roster. The file must still hold the bytes the run last wrote or read; then the run
-    /// as it stands without the step is written whole (a planned group's add puts back the
-    /// file's own bytes from before it), and only then does the step leave the roster. A file
-    /// that changed on disk, a folder that is gone or a write the system refused gives a
-    /// refusal, and nothing changes: the roster, the Undo steps and the file stay as they were.
-    /// A run with no file only takes the step back.
-    fn undo_newest(&mut self) -> Result<(), crate::design::results::Refusal> {
-        use crate::design::results::{FailedAct, Fallback, Name};
-        let Some(label) = self
-            .history_labels
-            .last()
-            .filter(|_| !self.history.is_empty())
-        else {
-            return Ok(());
-        };
-        let act = if label == END_STEP {
-            FailedAct::EndingNotUndone {
-                fight: Name::new(self.name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
-            }
-        } else {
-            FailedAct::NotUndone {
-                act: Name::new(label.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
-            }
-        };
-        self.on_disk_first(
-            act,
-            (),
-            |run, campaign, ()| {
-                let newest = run.history_steps.last().copied();
-                let path = run.storage.as_ref().map(|storage| storage.path.as_path());
-                // A planned group's add puts back the file's own bytes from before it.
-                if let Some(join) = run
-                    .plan_join
-                    .as_ref()
-                    .filter(|join| Some(join.step) == newest && Some(join.path.as_path()) == path)
-                {
-                    return Ok(join.before.clone());
-                }
-                let (after, _) = run.taken_back().expect("the run has a step to take back");
-                let kept = |len: usize| len.saturating_sub(1);
-                let stack = Stack {
-                    history: &run.history[..kept(run.history.len())],
-                    labels: &run.history_labels[..kept(run.history_labels.len())],
-                    from_sheet: &run.history_from_sheet[..kept(run.history_from_sheet.len())],
-                };
-                file_bytes(run.saved_form_of(campaign, &after, stack))
-            },
-            |run, ()| run.travelled(Travel::Undo),
-        )
-        .map(|_| ())
     }
     /// The run's Redo: the header's Redo and Ctrl+Shift+Z. A refusal is said in the run's
     /// footer, as Undo's is (`undo_refused`).
@@ -2787,29 +2753,82 @@ impl Run {
             self.undo_refused = Some(refusal);
         }
     }
-    /// A move through the run's steps, the run file first (`on_disk_first`): Undo takes the
+    /// The one move through the run's steps (#1020, #1089), whoever asks: Undo takes the
     /// newest step back, Redo puts back the step Undo took last, with the exact state and dice
-    /// it left. A file that changed on disk refuses either, and nothing changes.
+    /// it left. The run file first (`on_disk_first`): it must still hold the bytes the run last
+    /// wrote or read; then the file as the move leaves it is written whole (`moved_file`), and
+    /// only then does the step leave or join the roster (`travelled`). A file that changed on
+    /// disk, a folder that is gone or a write the system refused gives a refusal, and nothing
+    /// changes: the roster, the steps and the file stay as they were. A run with no file only
+    /// moves in memory.
     pub fn travel(&mut self, to: Travel) -> Result<(), crate::design::results::Refusal> {
         use crate::design::results::{FailedAct, Fallback, Name};
-        if to == Travel::Undo {
-            return self.undo_newest();
-        }
-        let Some(step) = self.redo_step() else {
-            return Ok(());
+        let name = |words: &str| Name::new(words).unwrap_or(Name::fallback(Fallback::ThisFight));
+        let act = match to {
+            Travel::Undo => match self
+                .history_labels
+                .last()
+                .filter(|_| !self.history.is_empty())
+            {
+                None => return Ok(()),
+                Some(label) if label == END_STEP => FailedAct::EndingNotUndone {
+                    fight: name(self.name.as_str()),
+                },
+                Some(label) => FailedAct::NotUndone {
+                    act: name(label.as_str()),
+                },
+            },
+            Travel::Redo => match self.redo_step() {
+                None => return Ok(()),
+                Some(step) => FailedAct::NotRedone {
+                    act: name(step.label.as_str()),
+                },
+            },
         };
-        let act = FailedAct::NotRedone {
-            act: Name::new(step.label.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
-        };
-        let (before, after) = self.redone(step);
-        let (label, from_sheet) = (step.label.clone(), step.from_sheet);
         self.on_disk_first(
             act,
             (),
-            move |run, campaign, ()| run.with_newest(campaign, &after, before, &label, from_sheet),
-            |run, ()| run.travelled(Travel::Redo),
+            |run, campaign, ()| run.moved_file(campaign, to),
+            |run, ()| run.travelled(to),
         )
         .map(|_| ())
+    }
+    /// The run file as a move leaves it (`travel`): the file's own bytes from then (an Undo's
+    /// from before the step, a Redo's from while the file held it) while they read as the run
+    /// after the move, so words that Splat did not write come back as they were. Bytes of
+    /// a run that changed since in a way the move keeps (a change with no
+    /// step of its own, a sheet's update of the steps), do not; nor does a step with no bytes
+    /// kept (a reopened run's, or one past the memory cap). Then the run is serialized: the
+    /// file holds only what Splat wrote since the bytes were read.
+    fn moved_file(&self, campaign: Uuid, to: Travel) -> Result<Bytes, String> {
+        let (form, kept) = match to {
+            Travel::Undo => {
+                let (after, _) = self.taken_back().ok_or("The run has no step to undo.")?;
+                let kept = |len: usize| len.saturating_sub(1);
+                let stack = Stack {
+                    history: &self.history[..kept(self.history.len())],
+                    labels: &self.history_labels[..kept(self.history_labels.len())],
+                    from_sheet: &self.history_from_sheet[..kept(self.history_from_sheet.len())],
+                };
+                let file = self
+                    .history_steps
+                    .last()
+                    .filter(|_| self.history_steps.len() == self.history.len())
+                    .and_then(|step| self.step_files.get(step));
+                (self.saved_form_of(campaign, &after, stack)?, file)
+            }
+            Travel::Redo => {
+                let step = self.redo_step().ok_or("The run has no step to redo.")?;
+                let (before, after) = self.redone(step);
+                let form =
+                    self.with_newest(campaign, &after, before, &step.label, step.from_sheet)?;
+                (form, step.file.as_ref())
+            }
+        };
+        match kept.filter(|file| self.reads_as(file, &form)) {
+            Some(file) => Ok(Bytes::Kept(file.clone())),
+            None => file_bytes(Ok(form)).map(Bytes::New),
+        }
     }
     /// The run as a Redo of `step` leaves it: the state before (the run now, with the save
     /// the step held) and the state after, with what D&D Beyond last confirmed kept, as Undo
@@ -2863,6 +2882,8 @@ impl Run {
                     target: self.history_targets.last().cloned().flatten(),
                     from_sheet: self.history_from_sheet.last().copied().unwrap_or(false),
                     cast: self.history.last().and_then(|state| state.cast.clone()),
+                    // The file still holds the step: the move writes after this.
+                    file: self.storage.as_ref().and_then(Storage::baseline).cloned(),
                 };
                 self.take_back();
                 if other_file {
@@ -2897,9 +2918,37 @@ impl Run {
                 at: self.travel_mark(),
             };
         }
+        self.bound_files(UNDO_MEMORY_BYTES);
+    }
+    /// The run file bytes kept for Undo and Redo (`step_files`, `Undone::file`) stay within
+    /// `cap`, each copy counted once: the newest steps keep theirs, then the steps Redo holds;
+    /// past the cap the older ones go, and their move writes the run serialized.
+    fn bound_files(&mut self, cap: usize) {
+        let mut seen = Vec::new();
+        let mut total = 0usize;
+        let mut fits = |file: &FileBytes| {
+            if !seen.contains(&file.id()) {
+                seen.push(file.id());
+                total = total.saturating_add(file.len());
+            }
+            total <= cap
+        };
+        let steps: Vec<u64> = self.history_steps.iter().rev().copied().collect();
+        for step in steps {
+            if self.step_files.get(&step).is_some_and(|file| !fits(file)) {
+                self.step_files.remove(&step);
+            }
+        }
+        if let Redo::Ready { steps, .. } = &mut self.redo {
+            for step in steps.iter_mut().rev() {
+                if step.file.as_ref().is_some_and(|file| !fits(file)) {
+                    step.file = None;
+                }
+            }
+        }
     }
     /// A change of the run that must be on disk before it shows (#1020, #1021 review): every
-    /// Undo of a step (`undo_newest`) and the encounter tile's join of a planned group
+    /// Undo or Redo of a step (`travel`) and the encounter tile's join of a planned group
     /// (`join_from_plan`). `bytes` gives the run file as it holds the change (from `staged`,
     /// the change worked out, and the run's campaign); the one run-file write puts them on disk
     /// while the file holds the bytes the run last wrote or read; only then does `publish` make
@@ -2913,9 +2962,9 @@ impl Run {
         &mut self,
         act: crate::design::results::FailedAct,
         staged: S,
-        bytes: impl FnOnce(&Self, Uuid, &S) -> Result<Vec<u8>, String>,
+        bytes: impl FnOnce(&Self, Uuid, &S) -> Result<Bytes, String>,
         publish: impl FnOnce(&mut Self, S),
-    ) -> Result<Option<Vec<u8>>, crate::design::results::Refusal> {
+    ) -> Result<Option<FileBytes>, crate::design::results::Refusal> {
         use crate::design::results::{Cause, File, Folder, Recovery, Refusal, Step};
         let Some(campaign) = self.storage.as_ref().map(|storage| storage.campaign) else {
             publish(self, staged);
@@ -2950,16 +2999,24 @@ impl Run {
             }
         };
         publish(self, staged);
-        self.baseline_moved(Some(bytes.clone()));
+        self.baseline_moved(Some(bytes));
+        let written = self
+            .storage
+            .as_ref()
+            .and_then(Storage::baseline)
+            .cloned()
+            .expect("the write moved the baseline");
         // Saved only when the run in memory is what the file holds now: a change with no step
         // of its own (a sync setting, a carried note, a revised Prep) stays to be saved.
-        self.dirty = !self.is_held_in(&bytes);
+        self.dirty = !self
+            .saved_form(campaign)
+            .is_ok_and(|now| self.reads_as(&written, &now));
         // On disk, but the folder was not confirmed: the run's own line says so, as after a
         // save.
         if unsynced.is_some() {
             self.error = unsynced;
         }
-        Ok(Some(bytes))
+        Ok(Some(written))
     }
     /// The state the run holds once its newest step goes, and the save's cast that step held:
     /// the state from before the step, with what D&D Beyond last confirmed kept, and with no
@@ -2979,7 +3036,7 @@ impl Run {
         Some((previous, cast))
     }
     /// The newest step leaves the run in memory, with no look at the run file. Only the one
-    /// Undo (`undo_newest`) and the merge of typed initiative digits into one step call it.
+    /// Undo (`travelled`) and the merge of typed initiative digits into one step call it.
     fn take_back(&mut self) {
         if let Some((state, cast)) = self.taken_back() {
             self.history.pop();
@@ -4255,14 +4312,14 @@ impl Run {
 }
 type SavedRun = splat_campaign::encounter_run::SavedRun<rolling::Cast>;
 /// The step that joined a planned group from the DM screen, the group's name, and its run
-/// file: its path, the bytes from before the add, and the bytes of the add's own first save.
-/// Only `Run::baseline_moved` changes `saved` or ends the join for a write of the file.
+/// file: its path and the bytes of the add's own first save. Its Undo is any step's
+/// (`Run::moved_file`). Only `Run::baseline_moved` changes `saved` or ends the join for a
+/// write of the file.
 struct PlanJoin {
     step: u64,
     name: String,
     path: PathBuf,
-    before: Vec<u8>,
-    saved: Option<Vec<u8>>,
+    saved: Option<FileBytes>,
 }
 
 /// A step worked out but not yet the run's (`Run::stage_step`): its next state, the save it
@@ -4329,13 +4386,53 @@ enum WriteFault {
 }
 
 pub use storage::Storage;
+use storage::{Bytes, FileBytes};
 
 /// The run's file. Its baseline (the bytes the run last wrote or read) has one setter, so a
 /// planned group's join sees every write of the file.
 mod storage {
     use super::PlanJoin;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use uuid::Uuid;
+
+    /// A run file's bytes, as a read or a write of it left them. Only `Storage` makes one, from
+    /// the bytes it read or wrote, so an Undo or a Redo that writes one (`Run::moved_file`)
+    /// puts back what the file held, never the run serialized again. A clone shares the
+    /// bytes: each step that saw the same file holds the one copy.
+    #[derive(Clone)]
+    pub struct FileBytes(Arc<[u8]>);
+
+    impl FileBytes {
+        /// The one copy that clones share, for counting it once (`Run::bound_files`).
+        pub fn id(&self) -> *const () {
+            Arc::as_ptr(&self.0).cast()
+        }
+    }
+
+    impl std::ops::Deref for FileBytes {
+        type Target = [u8];
+        fn deref(&self) -> &[u8] {
+            &self.0
+        }
+    }
+
+    /// What a write of the run file puts on disk: bytes a read or write left (`Kept`), or new
+    /// bytes of the run serialized (`New`).
+    pub enum Bytes {
+        Kept(FileBytes),
+        New(Vec<u8>),
+    }
+
+    impl std::ops::Deref for Bytes {
+        type Target = [u8];
+        fn deref(&self) -> &[u8] {
+            match self {
+                Self::Kept(kept) => kept,
+                Self::New(bytes) => bytes,
+            }
+        }
+    }
 
     pub struct Storage {
         pub(super) path: PathBuf,
@@ -4346,7 +4443,7 @@ mod storage {
         pub(super) hold: Option<splat_campaign::changes::Live>,
         pub(super) root: PathBuf,
         pub(super) campaign: Uuid,
-        baseline: Option<Vec<u8>>,
+        baseline: Option<FileBytes>,
     }
 
     impl Storage {
@@ -4356,6 +4453,7 @@ mod storage {
             campaign: Uuid,
             baseline: Option<Vec<u8>>,
         ) -> Self {
+            let baseline = baseline.map(|bytes| FileBytes(bytes.into()));
             Self {
                 path,
                 hold: None,
@@ -4366,25 +4464,30 @@ mod storage {
         }
 
         /// The bytes the run last wrote or read.
-        pub(super) fn baseline(&self) -> Option<&Vec<u8>> {
+        pub(super) fn baseline(&self) -> Option<&FileBytes> {
             self.baseline.as_ref()
         }
 
-        /// The one way the baseline moves (each write and read of the file). A planned group's
-        /// `join` stays only while each write is of its file, with the bytes of the add's own
-        /// save, and its step is the `newest`; any other write ends the join and its result line
-        /// (a change of its files). No write can be taken for the add's save.
+        /// The one way the baseline moves (each write and read of the file). New bytes become
+        /// this file's; kept bytes stay the one copy. A planned group's `join` stays only while
+        /// each write is of its file, with the bytes of the add's own save, and its step is the
+        /// `newest`; any other write ends the join and its result line (a change of its files).
+        /// No write can be taken for the add's save.
         pub(super) fn set_baseline(
             &mut self,
-            bytes: Option<Vec<u8>>,
+            bytes: Option<Bytes>,
             join: &mut Option<PlanJoin>,
             newest: Option<u64>,
         ) {
+            let bytes = bytes.map(|bytes| match bytes {
+                Bytes::Kept(kept) => kept,
+                Bytes::New(bytes) => FileBytes(bytes.into()),
+            });
             if join.as_ref().is_some_and(|open| {
                 *self.path != *open.path
                     || newest != Some(open.step)
+                    || open.saved.as_deref() != bytes.as_deref()
                     || open.saved.is_none()
-                    || open.saved != bytes
             }) {
                 *join = None;
             }
@@ -4674,17 +4777,17 @@ impl Run {
             )?),
         })
     }
-    /// Whether the run in memory is what `bytes` (a file of it) hold.
-    fn is_held_in(&self, bytes: &[u8]) -> bool {
-        let Some(campaign) = self.storage.as_ref().map(|storage| storage.campaign) else {
+    /// Whether `file` reads as `form` (a file form of the run): the run that Splat reads from
+    /// its bytes is the one it would write. Field order, spaces, escapes and fields that Splat
+    /// does not read do not count; the bytes stay as they are.
+    fn reads_as(&self, file: &FileBytes, form: &SavedRun) -> bool {
+        let Some(storage) = self.storage.as_ref() else {
             return false;
         };
-        let held = serde_json::from_slice::<serde_json::Value>(bytes).ok();
-        let now = self
-            .saved_form(campaign)
+        let held = SavedRun::reopen(file, Some(storage.campaign))
             .ok()
-            .and_then(|saved| serde_json::to_value(saved).ok());
-        held.is_some() && held == now
+            .and_then(|held| serde_json::to_value(held).ok());
+        held.is_some() && held == serde_json::to_value(form).ok()
     }
     pub fn save(&mut self) -> Result<(), String> {
         if self.storage.is_none() {
@@ -4707,7 +4810,7 @@ impl Run {
             }
             Err(WriteFault::Failed(words) | WriteFault::NotRestored(words)) => return Err(words),
         };
-        self.baseline_moved(Some(bytes));
+        self.baseline_moved(Some(Bytes::New(bytes)));
         self.dirty = false;
         unsynced.map_or(Ok(()), Err)
     }
@@ -4734,7 +4837,7 @@ impl Run {
             WriteFault::Failed(splat_content::file_fault::on_make_folder(parent)(e))
         })?;
         let path = &storage.path;
-        let written = match write(path, storage.baseline().map(Vec::as_slice), Some(bytes)) {
+        let written = match write(path, storage.baseline().map(|bytes| &**bytes), Some(bytes)) {
             Written::Done(()) => Ok(None),
             // On disk: the caller moves the baseline, then shows the folder's fault.
             outcome @ Written::Unsynced(..) => Ok(outcome.words(path)),
@@ -4766,7 +4869,7 @@ impl Run {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(splat_content::file_fault::on_read(&storage.path)(e)),
         };
-        self.baseline_moved(read);
+        self.baseline_moved(read.map(Bytes::New));
         self.disk_conflict = false;
         self.undo_refused = None;
         self.dirty = true;
@@ -4828,7 +4931,7 @@ impl Run {
                 let storage = self.storage.as_mut().expect("storage was set above");
                 storage.path = old_path;
                 storage.hold = old_hold;
-                self.baseline_moved(old_baseline);
+                self.baseline_moved(old_baseline.map(Bytes::Kept));
                 self.id = old_id;
                 self.name = old_name;
                 self.recovery = old_recovery;
@@ -4846,7 +4949,7 @@ impl Run {
         {
             storage.hold = Some(splat_campaign::changes::Live::hold(
                 storage.path.clone(),
-                storage.baseline().map(Vec::as_slice),
+                storage.baseline().map(|bytes| &**bytes),
             ));
         }
     }
@@ -5088,6 +5191,7 @@ impl Run {
             member_totals: BTreeMap::new(),
             arrival_steps: BTreeMap::new(),
             plan_steps: BTreeSet::new(),
+            step_files: BTreeMap::new(),
         };
         Ok((run, saved_undo))
     }
@@ -7569,6 +7673,82 @@ mod tests {
                     .to_owned()
             )
         );
+
+        // #1089: Undo and Redo put back the file's own bytes, words that Splat did not write
+        // too: a field Splat does not read, another field order, no spaces, and an escape that
+        // a sync tool wrote.
+        let dir = tempfile::tempdir().unwrap();
+        let encounter = Uuid::new_v4();
+        let mut fight = super::tests::run();
+        fight.came_from(encounter);
+        begin(&mut fight);
+        fight
+            .configure_storage(campaign, dir.path(), Initiative::default())
+            .unwrap();
+        let path = fight.path().unwrap().to_path_buf();
+        let splat_wrote = fs::read(&path).unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&splat_wrote).unwrap();
+        value["synced_by"] = "a sync tool".into();
+        let name = format!("\"{}\"", fight.name);
+        let first = fight.name.chars().next().unwrap();
+        let escaped = format!("\"\\u{:04x}{}\"", first as u32, &fight.name[1..]);
+        let foreign = serde_json::to_string(&value)
+            .unwrap()
+            .replacen(&name, &escaped, 1)
+            .into_bytes();
+        assert!(String::from_utf8_lossy(&foreign).contains(&escaped));
+        assert!(
+            !splat_wrote.starts_with(&foreign[..20]),
+            "another field order"
+        );
+        fs::write(&path, &foreign).unwrap();
+        let mut fight = Run::open(&path, campaign).unwrap();
+        assert!(!fight.needs_save(), "the run reads as its file");
+        // A: a step, saved.
+        fight.apply(Command::Damage(0, 2)).unwrap();
+        fight.save().unwrap();
+        let after_a = fs::read(&path).unwrap();
+        fight.undo();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            foreign,
+            "Undo puts back the bytes from before the step"
+        );
+        assert!(!fight.needs_save(), "the file holds the run");
+        fight.redo();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            after_a,
+            "Redo puts back the bytes the step wrote"
+        );
+        fight.undo();
+        assert_eq!(fs::read(&path).unwrap(), foreign, "and Undo again");
+        fight.redo();
+        // B: an unrelated change with no step of its own, saved. Undo of A keeps it: the bytes
+        // from before A do not hold it, so the run as it stands is written.
+        assert!(fight.follow_prep(encounter, "The bridge is out."));
+        fight.save().unwrap();
+        fight.undo();
+        assert_ne!(fs::read(&path).unwrap(), foreign);
+        let reopened = Run::open(&path, campaign).unwrap();
+        assert!(
+            reopened.setup_details.contains("The bridge is out."),
+            "B stays"
+        );
+        assert_eq!(state(&reopened), state(&fight), "A went");
+        // The kept bytes stay within the memory cap, each copy counted once: past it the
+        // older steps' bytes go first.
+        fight.apply(Command::Damage(0, 1)).unwrap();
+        fight.save().unwrap();
+        fight.apply(Command::Damage(0, 1)).unwrap();
+        let newest = *fight.history_steps.last().unwrap();
+        assert!(fight.step_files.len() >= 2);
+        fight.bound_files(fs::read(&path).unwrap().len());
+        assert_eq!(
+            fight.step_files.keys().copied().collect::<Vec<_>>(),
+            [newest],
+            "only the newest step keeps its bytes"
+        );
     }
     /// A planned group's Undo puts back the file's own bytes from before the add, and only
     /// then the roster; a file that changed since refuses it and changes nothing; a later
@@ -7591,7 +7771,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let compact = serde_json::to_vec(&value).unwrap();
         fs::write(&path, &compact).unwrap();
-        run.baseline_moved(Some(compact.clone()));
+        run.baseline_moved(Some(Bytes::New(compact.clone())));
         let roster = run.state.participants.len();
         let ticket = |run: &Run| run.newest_step_result().unwrap().ticket_for_caller_test();
 
@@ -7694,23 +7874,27 @@ mod tests {
         assert_eq!(run.state.participants.len(), in_fight);
         assert!(!run.needs_save());
 
-        // (c) A change with no step of its own, not saved yet: Undo puts the file back and
-        // takes the group out, and that change stays, still to be saved.
+        // (c) A change with no step of its own, not saved yet: Undo takes the group out and
+        // that change stays. The file's bytes from before the add do not hold the change, so
+        // the Undo writes the run as it now stands (#1089).
         run.join_from_plan(guard_group("Reserve", 1)).unwrap();
         let joined = ticket(&run);
         assert!(run.follow_prep(encounter, "The ford is low now."));
         run.undo_plan_join(joined).unwrap();
         assert_eq!(run.state.participants.len(), in_fight, "the group went");
+        let undone = fs::read(&new_path).unwrap();
+        assert_ne!(undone, revised, "not the file from before the Prep change");
+        assert!(String::from_utf8_lossy(&undone).contains("The ford is low now."));
         assert_eq!(
-            fs::read(&new_path).unwrap(),
-            revised,
-            "the file from before the add"
+            Run::open(&new_path, campaign)
+                .unwrap()
+                .state
+                .participants
+                .len(),
+            in_fight,
+            "the file holds the run without the group"
         );
-        assert!(run.needs_save(), "the Prep change is not marked saved");
-        run.autosave();
-        assert!(
-            String::from_utf8_lossy(&fs::read(&new_path).unwrap()).contains("The ford is low now.")
-        );
+        assert!(!run.needs_save(), "the file holds the run");
 
         // (d) A later step and a save end the add's ticket, not what the step is: the Undo of
         // the add leaves nothing to redo, not even the step undone before it.
