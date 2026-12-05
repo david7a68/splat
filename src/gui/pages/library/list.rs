@@ -304,7 +304,7 @@ pub(super) fn entries_column(
     if compact && let Some((at, label, selected)) = &list.about {
         column = column.child(about_row(*at, label.clone(), *selected, cx));
     }
-    if let Some((_, entries)) = list.filter_bar {
+    if let Some((facts, entries)) = list.filter_bar {
         let library = &root.app.library;
         column = column.child(
             div().pt(XS).child(
@@ -314,6 +314,7 @@ pub(super) fn entries_column(
                     || library.filter_choices(),
                     cx,
                 )
+                .facts(facts)
                 .entries(entries)
                 .on_change(cx.listener(
                     |root, filter: &splat_content::content::creature_filter::Filter, _, cx| {

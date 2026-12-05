@@ -26,7 +26,7 @@
 use super::{Loaded, Note, Scope, Section};
 use crate::matching::Postings;
 use crate::matching::{Typed, WordIndex, words};
-use splat::content::creature_filter::{Choices, Facets, FactIndex, Filter, Query, choices};
+use splat::content::creature_filter::{Choices, Counts, Facets, FactIndex, Filter, Query};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -36,6 +36,14 @@ thread_local! {
     /// How many notes a search tested, and how many an index build read: a test counts the
     /// work, not the time. [`note`] is the search's one way to read a note.
     pub static NOTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times a note's facts were counted into a scope's filter choices (`count`).
+    pub static FACTS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times a scope's choices were sorted for the menu (`choices`).
+    pub static CHOICES_SORTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Count `count` notes read (tests only).
@@ -81,9 +89,15 @@ struct ScopeNotes {
     counts: Vec<(Section, usize)>,
     /// Under Cannot be read: each kind's count of the scope's notes that cannot be read.
     unreadable: Vec<(Section, usize)>,
-    /// The filter menu's choices among the scope's creatures, worked out when the menu first
-    /// opens on this scope.
-    choices: std::sync::OnceLock<Choices>,
+}
+
+/// One scope's filter choices: each fact's values among its entries, with how many have each.
+/// The counts change with each changed note (`LibraryIndex::count`); the sorted form the menu
+/// reads is made again only after a change, and shared, never copied.
+#[derive(Default)]
+struct ScopeChoices {
+    counts: Counts,
+    sorted: std::sync::OnceLock<Arc<Choices>>,
 }
 
 impl ScopeNotes {
@@ -94,7 +108,6 @@ impl ScopeNotes {
             by_unread_kind: HashMap::new(),
             counts: every_section().map(|section| (section, 0)).collect(),
             unreadable: every_section().map(|section| (section, 0)).collect(),
-            choices: std::sync::OnceLock::new(),
         }
     }
 
@@ -208,6 +221,8 @@ pub struct LibraryIndex {
     abouts: HashMap<Uuid, usize>,
     /// The packages with an entry that is not their manifest.
     filled: HashSet<Uuid>,
+    /// Each scope's filter choices, kept from note to note (`count`).
+    choices: HashMap<Scope, ScopeChoices>,
     /// This index's own revision: what the list kept from it is worked out again for a new one.
     revision: crate::design::memo::Revision,
 }
@@ -309,10 +324,29 @@ impl LibraryIndex {
             sections: HashMap::new(),
             abouts: HashMap::new(),
             filled: HashSet::new(),
+            choices: HashMap::new(),
             revision: crate::design::memo::Revised::new(()).revision(),
         };
+        for (at, facets) in facets.iter().enumerate() {
+            index.count(at, facets.as_ref(), true);
+        }
         index.list();
         index
+    }
+
+    /// Count note `at`'s facts, in its kept place's scopes, in (`add`) or out of the scopes'
+    /// choices. Only the scopes it is in make their sorted choices again.
+    fn count(&mut self, at: usize, facets: Option<&Facets>, add: bool) {
+        let Some(facets) = facets else {
+            return;
+        };
+        for scope in &self.places[at].scopes {
+            #[cfg(any(test, feature = "test-support"))]
+            FACTS_COUNTED.with(|counted| counted.set(counted.get() + 1));
+            let choices = self.choices.entry(*scope).or_default();
+            choices.counts.add(facets, add);
+            choices.sorted = std::sync::OnceLock::new();
+        }
     }
 
     /// Note `at` of `loaded` changed: it was `old` (with its facts then; None: a new note), and
@@ -346,6 +380,7 @@ impl LibraryIndex {
         );
         let key = order_key(note);
         if at < self.places.len() {
+            self.count(at, old.and_then(|(_, facets)| facets), false);
             let row = self.rank[at] as usize;
             self.order.remove(row);
             self.places[at] = Place::of(loaded, note);
@@ -354,12 +389,15 @@ impl LibraryIndex {
             self.places.push(Place::of(loaded, note));
             self.keys.push(key);
         }
+        self.count(at, facets[at].as_ref(), true);
         let row = self.order.partition_point(|&other| {
             (&self.keys[other as usize], other) < (&self.keys[at], number(at))
         });
         self.order.insert(row, number(at));
         for &other in also {
+            self.count(other, facets[other].as_ref(), false);
             self.places[other] = Place::of(loaded, &loaded.notes[other]);
+            self.count(other, facets[other].as_ref(), true);
         }
         self.list();
     }
@@ -378,6 +416,11 @@ impl LibraryIndex {
         also: &[usize],
     ) {
         let facets = loaded.facets();
+        self.count(at, removed_facets, false);
+        if at != last {
+            // The moved note leaves its number's place; it is counted again at its new one.
+            self.count(last, facets[at].as_ref(), false);
+        }
         if at == last {
             read(also.len());
             self.words
@@ -406,13 +449,16 @@ impl LibraryIndex {
         self.keys.swap_remove(at);
         if at != last {
             self.places[at] = Place::of(loaded, &loaded.notes[at]);
+            self.count(at, facets[at].as_ref(), true);
             let row = self.order.partition_point(|&other| {
                 (&self.keys[other as usize], other) < (&self.keys[at], number(at))
             });
             self.order.insert(row, number(at));
         }
         for &other in also {
+            self.count(other, facets[other].as_ref(), false);
             self.places[other] = Place::of(loaded, &loaded.notes[other]);
+            self.count(other, facets[other].as_ref(), true);
         }
         self.list();
     }
@@ -504,22 +550,21 @@ impl LibraryIndex {
     }
 
     /// The filter menu's choices: each fact's values among the entries in `scope` that have
-    /// facts (creatures, spells, items), with how many have each. Worked out the first time a menu asks for them on this scope.
-    pub fn choices(&self, loaded: &Loaded, scope: Scope) -> Choices {
-        self.scope(scope).map_or_else(Choices::default, |notes| {
-            notes
-                .choices
-                .get_or_init(|| {
-                    let facets = loaded.facets();
-                    choices(
-                        notes
-                            .notes
-                            .iter()
-                            .filter_map(|&at| facets[at as usize].as_ref()),
-                    )
-                })
-                .clone()
-        })
+    /// facts (creatures, spells, items), with how many have each. Kept from note to note; the
+    /// sorted form is made once after a change, and shared.
+    pub fn choices(&self, scope: Scope) -> Arc<Choices> {
+        self.choices
+            .get(&scope)
+            .map_or_else(Arc::default, |choices| {
+                choices
+                    .sorted
+                    .get_or_init(|| {
+                        #[cfg(any(test, feature = "test-support"))]
+                        CHOICES_SORTED.with(|sorted| sorted.set(sorted.get() + 1));
+                        Arc::new(choices.counts.choices())
+                    })
+                    .clone()
+            })
     }
 
     /// Package `package`'s About note.
@@ -672,7 +717,7 @@ mod tests {
     use super::*;
     use crate::persistence::{Campaign, Module};
     use splat::content::Entry;
-    use splat::content::creature_filter::Facet;
+    use splat::content::creature_filter::{Facet, choices};
 
     /// The list's search as it was before the index: every note of the catalogue tested with the
     /// one rule. The oracle the index's answer is held to.
@@ -1036,7 +1081,7 @@ mod tests {
                 .zip(loaded.facets())
                 .filter(|(note, _)| in_scope(note))
                 .filter_map(|(_, facets)| facets.as_ref());
-            assert_eq!(index.choices(&loaded, scope), choices(creatures));
+            assert_eq!(*index.choices(scope), choices(creatures));
         }
         for &package in &packages {
             let about = loaded
@@ -1092,11 +1137,7 @@ mod tests {
                 new.unreadable_counts(scope),
                 "{scope:?} unreadable counts"
             );
-            assert_eq!(
-                followed.choices(loaded, scope),
-                new.choices(&fresh, scope),
-                "{scope:?}"
-            );
+            assert_eq!(followed.choices(scope), new.choices(scope), "{scope:?}");
             for section in every_section() {
                 let kinds: &[Option<Section>] = if section == Section::Unreadable {
                     &[None, Some(Section::Spells), Some(Section::Creatures)]
@@ -1430,11 +1471,27 @@ mod tests {
             // new words), and the next search finds it under its new name, reading only it: the
             // index followed the change, and nothing is built again.
             let at = loaded.notes.len() - 1;
+            CHOICES_SORTED.with(|sorted| sorted.set(0));
+            for _ in 0..3 {
+                let _ = loaded.index().choices(Scope::All);
+            }
+            assert_eq!(
+                CHOICES_SORTED.with(|sorted| sorted.replace(0)),
+                1,
+                "the filter menu's choices are made once and shared from frame to frame"
+            );
             NOTES_READ.with(|read| read.set(0));
+            FACTS_COUNTED.with(|counted| counted.set(0));
             crate::matching::DOCUMENTS_TOKENISED.with(|count| count.set(0));
             loaded.edit(at, |note| {
                 note.entry.as_mut().expect("a creature").name = "Zephyr Runner".into();
             });
+            let counted = FACTS_COUNTED.with(|counted| counted.replace(0));
+            assert!(
+                counted <= 8,
+                "one change counts that note's facts out and in, in its scopes: {counted}"
+            );
+            asked.push((counted, 0, 0));
             let found = loaded.index().find(
                 &loaded,
                 (Scope::All, Section::All, None),

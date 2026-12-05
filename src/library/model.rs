@@ -7,7 +7,7 @@ use crate::design::outcome::Fault as _;
 pub use crate::design::outcome::plain::PlainLine as FooterLine;
 pub use crate::matching::CLOSE_NAMES;
 use crate::state_context::StateContext;
-use splat::content::creature_filter::Facet;
+use splat::content::creature_filter::{Facet, Filtered};
 use std::sync::Arc;
 
 // ---------------------------------------------------------------------------------------------
@@ -71,11 +71,25 @@ pub fn row_subtitle(
 pub fn list_empty_words(
     campaigns: &Campaigns,
     scope: Scope,
-    filtered: Option<&str>,
+    (filtered, kinds): (Option<&str>, &[Filtered]),
     searching: bool,
 ) -> (String, bool) {
     let wider = (filtered.is_some() || searching) && scope != Scope::All;
-    let text = if let Some(entries) = filtered
+    let text = if filtered.is_some() && kinds.len() > 1 {
+        // A search applies every kind's chosen facts, and an entry is of one kind: the words
+        // name the kinds, so the DM knows which filter to remove.
+        let names: Vec<&str> = kinds.iter().map(|kind| kind.plural()).collect();
+        let (last, before) = names.split_last().expect("two kinds");
+        format!(
+            "These filters are for {} and {last}, and no entry is {}. Remove a filter.",
+            before.join(", "),
+            if kinds.len() == 2 {
+                "both"
+            } else {
+                "more than one"
+            }
+        )
+    } else if let Some(entries) = filtered
         && wider
     {
         format!(
@@ -580,21 +594,16 @@ impl Library {
         }
     }
 
-    /// The filter menu's choices: each of the list's facts' values among the entries in scope,
-    /// with how many have each. Asked only while the menu is open; the index works them out
-    /// once for each scope (`LibraryIndex::choices`).
-    pub fn filter_choices(&self) -> std::collections::BTreeMap<Facet, Vec<(String, usize)>> {
-        let Some((facts, _)) = self.filter_facts() else {
-            return Default::default();
-        };
-        let mut choices = self
-            .loaded
+    /// The filter menu's choices: each fact's values among the entries in scope, with how many
+    /// have each. Asked only while the menu is open; the index keeps them from change to change
+    /// and shares them (`LibraryIndex::choices`). The menu shows the facts in force
+    /// (`filter_facts`).
+    pub fn filter_choices(&self) -> std::sync::Arc<splat::content::creature_filter::Choices> {
+        self.loaded
             .as_ref()
             .map_or_else(Default::default, |loaded| {
-                loaded.index().choices(loaded, self.scope)
-            });
-        choices.retain(|facet, _| facts.contains(facet));
-        choices
+                loaded.index().choices(self.scope)
+            })
     }
 
     pub fn scope(&self) -> Scope {
@@ -955,7 +964,9 @@ impl Library {
                     .filter_facts()
                     .map(|(_, entries)| entries)
                     .filter(|_| filtering);
-                let (words, wider) = list_empty_words(campaigns, scope, filtered, searching);
+                let kinds = self.filter().kinds();
+                let (words, wider) =
+                    list_empty_words(campaigns, scope, (filtered, &kinds), searching);
                 EmptyList::Words { words, wider }
             }
         });

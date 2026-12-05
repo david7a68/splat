@@ -1569,13 +1569,17 @@ fn creature_filter() {
     assert!(shell.bounds("Filter entries").is_some());
     assert!(shell.bounds("Remove filter Rarity: Legendary").is_some());
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
+    // A spell fact and an item fact chosen together match nothing in a search: the words name
+    // the two kinds. Escape clears the words, and the section's own filter is in force again.
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.starts_with("No entries match these filters")),
-        "the empty list names the filters"
+        shell.texts().iter().any(|(text, _)| text
+            == "These filters are for spells and items, and no entry is both. Remove a filter."),
+        "the empty list names the two kinds"
     );
+    shell.press("escape");
+    assert_eq!(list_heading(&mut shell), (None, 336), "Escape gets out");
+    shell.type_text("immune:fire cr:17+");
+    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
     shell.click("Clear filters");
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
     shell.capture("creature-filter__02-search-terms__1200x800");
@@ -1613,6 +1617,46 @@ fn creature_filter() {
     assert!(
         campaign.bounds("Filter Habitat: Any").is_some(),
         "Habitat is still open where the creatures have it"
+    );
+    campaign.click("Filter creatures");
+
+    // Spell classes are the DM's words, so their number grows with the spells: a long fact
+    // builds only the rows in view, and a frame shares the kept choices.
+    let spells = campaign_folder(&mut campaign).join("Spells");
+    std::fs::create_dir_all(&spells).unwrap();
+    for n in 0..40 {
+        let text = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: spell\nsplat_name: Ward {n:02}\n---\n\
+             # Ward {n:02}\n\n## Spell\n\n| Field | Value |\n| --- | --- |\n| Level | 1 |\n\
+             | School | Abjuration |\n| Classes | Order {n:02} |\n| Casting Time | Action |\n\
+             | Range | Self |\n| Components | V |\n| Duration | Instantaneous |\n\
+             | Ritual | No |\n| Concentration | No |\n",
+            crate::hermetic::new_uuid()
+        );
+        std::fs::write(spells.join(format!("Ward {n:02}.md")), text).unwrap();
+    }
+    reload(&mut campaign);
+    scope(&mut campaign, "Everything");
+    campaign.click("Spells");
+    campaign.click("Filter spells");
+    campaign.click("Class");
+    let built = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("Filter Class: "))
+        .count();
+    assert!(
+        (10..40).contains(&built),
+        "48 classes, and only the rows in view are built: {built}"
+    );
+    campaign.capture("creature-filter__04-long-classes__1200x800");
+    let sorted = || crate::library::index::CHOICES_SORTED.with(std::cell::Cell::get);
+    let before = sorted();
+    campaign.update(|_, _, cx| cx.notify());
+    campaign.settle();
+    assert_eq!(
+        sorted(),
+        before,
+        "an unchanged frame shares the menu's choices"
     );
 }
 

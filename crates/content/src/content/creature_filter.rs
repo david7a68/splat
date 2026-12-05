@@ -534,6 +534,21 @@ pub struct Filter {
 }
 
 impl Filter {
+    /// The kinds of entry whose facts are chosen, in [`Filtered::ALL`]'s order: a challenge
+    /// range is a creature's.
+    pub fn kinds(&self) -> Vec<Filtered> {
+        Filtered::ALL
+            .into_iter()
+            .filter(|kind| {
+                (*kind == Filtered::Creature && self.challenge != (None, None))
+                    || self
+                        .chosen
+                        .iter()
+                        .any(|(facet, values)| !values.is_empty() && facet.filtered() == *kind)
+            })
+            .collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.chosen.values().all(BTreeSet::is_empty)
             && self.challenge.0.is_none()
@@ -613,42 +628,68 @@ pub type Choices = BTreeMap<Facet, Vec<(String, usize)>>;
 /// The values that a set of creatures has, with how many creatures have each.
 /// Challenge values sort by number; others alphabetically.
 pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
-    let mut counts: BTreeMap<Facet, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut counts = Counts::default();
     for facets in creatures {
+        counts.add(facets, true);
+    }
+    counts.choices()
+}
+
+/// Each fact's values with how many entries have each: kept and changed one entry at a time
+/// (`add`), and sorted into the menu's [`Choices`] (`choices`) only when asked.
+#[derive(Clone, Debug, Default)]
+pub struct Counts(BTreeMap<Facet, BTreeMap<String, usize>>);
+
+impl Counts {
+    /// Count an entry's facts in (`add`) or out.
+    pub fn add(&mut self, facets: &Facets, add: bool) {
         for (facet, value) in &facets.values {
-            *counts
-                .entry(*facet)
-                .or_default()
-                .entry(value.clone())
-                .or_default() += 1;
+            let values = self.0.entry(*facet).or_default();
+            if add {
+                *values.entry(value.clone()).or_default() += 1;
+            } else if let Some(count) = values.get_mut(value) {
+                *count -= 1;
+                if *count == 0 {
+                    values.remove(value);
+                }
+            }
+            if values.is_empty() {
+                self.0.remove(facet);
+            }
         }
     }
-    counts
-        .into_iter()
-        .map(|(facet, values)| {
-            let mut values: Vec<_> = values.into_iter().collect();
-            match facet {
-                Facet::Challenge => values.sort_by(|a, b| {
-                    challenge_value(&a.0)
-                        .partial_cmp(&challenge_value(&b.0))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                }),
-                Facet::Size => values.sort_by_key(|(v, _)| SIZES.iter().position(|s| s == v)),
-                // Cantrip first, then by number.
-                Facet::SpellLevel => {
-                    values.sort_by_key(|(v, _)| (v != "Cantrip", v.parse::<u32>().ok()));
+
+    /// The menu's choices: challenge values by number, sizes and rarities in their order,
+    /// spell levels from Cantrip, others alphabetically.
+    pub fn choices(&self) -> Choices {
+        self.0
+            .iter()
+            .map(|(facet, values)| (*facet, values))
+            .map(|(facet, values)| {
+                let mut values: Vec<_> = values.iter().map(|(v, n)| (v.clone(), *n)).collect();
+                match facet {
+                    Facet::Challenge => values.sort_by(|a, b| {
+                        challenge_value(&a.0)
+                            .partial_cmp(&challenge_value(&b.0))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    }),
+                    Facet::Size => values.sort_by_key(|(v, _)| SIZES.iter().position(|s| s == v)),
+                    // Cantrip first, then by number.
+                    Facet::SpellLevel => {
+                        values.sort_by_key(|(v, _)| (v != "Cantrip", v.parse::<u32>().ok()));
+                    }
+                    Facet::Rarity => values.sort_by_key(|(v, _)| {
+                        RARITIES
+                            .iter()
+                            .position(|r| r == v)
+                            .unwrap_or(RARITIES.len())
+                    }),
+                    _ => {}
                 }
-                Facet::Rarity => values.sort_by_key(|(v, _)| {
-                    RARITIES
-                        .iter()
-                        .position(|r| r == v)
-                        .unwrap_or(RARITIES.len())
-                }),
-                _ => {}
-            }
-            (facet, values)
-        })
-        .collect()
+                (facet, values)
+            })
+            .collect()
+    }
 }
 
 /// Search text: plain words and `fact:value` terms, such as `dragon habitat:coastal cr:5-10`.
