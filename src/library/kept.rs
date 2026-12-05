@@ -134,9 +134,9 @@ pub(super) type MadeResult = (
 );
 
 /// A file Delete entry took away: its path, the exact bytes it held, its result's words, the
-/// entry's name and the campaign that owned it (it shows there). Its Undo puts the bytes back
-/// while no file has taken the path. One per path.
-pub(super) type DeletedEntry = (PathBuf, Vec<u8>, Sentence, String, Uuid);
+/// entry's name, the campaign that owned it (it shows there) and its file in the Library (Undo
+/// opens it again). Its Undo puts the bytes back while no file has taken the path. One per path.
+pub(super) type DeletedEntry = (PathBuf, Vec<u8>, Sentence, String, Uuid, FileId);
 
 /// The file a made result is about: its owner in the store.
 fn made_file(made: &MadeResult) -> &std::path::Path {

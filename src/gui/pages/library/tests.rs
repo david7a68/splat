@@ -541,6 +541,21 @@ fn library_scope() {
         "{:?}",
         names_starting("Undo")
     );
+    // The list holds the keyboard after Delete: Up and Down move in it.
+    let list_keys = |shell: &mut Shell| shell.update(|root, window, cx| super::list_keys(root, window, cx));
+    assert!(list_keys(&mut shell), "the list holds the keyboard after Delete");
+    // Undo while the folder refuses writes: the file stays gone, the reason shows, and the
+    // Undo stays for another try.
+    let folder = file.parent().unwrap().to_path_buf();
+    set_mode(&folder, 0o555);
+    shell.click("Undo delete Fireball");
+    loaded(&mut shell);
+    set_mode(&folder, 0o755);
+    assert!(
+        !file.exists() && says(&mut shell, "Permission denied"),
+        "a refused Undo says the system's reason: {:?}",
+        names_starting("Undo")
+    );
     shell.click("Undo delete Fireball");
     loaded(&mut shell);
     assert_eq!(
@@ -548,6 +563,14 @@ fn library_scope() {
         crlf,
         "Undo puts the exact bytes back"
     );
+    // The reader shows the entry Undo put back, and the list still holds the keyboard.
+    assert_eq!(
+        shell.read(|root| root.app.library.open_file()).as_ref(),
+        Some(&file),
+        "Undo opens the entry again"
+    );
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
+    assert!(list_keys(&mut shell), "the list holds the keyboard after Undo");
     splat_campaign::file_batch::outside::write(&file, &bytes).unwrap();
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     scope(&mut shell, "Ashen Marches");

@@ -318,6 +318,8 @@ pub struct Library {
     package_folder_changed: bool,
     source: bool,
     reselect: Option<FileId>,
+    /// The file the next load opens in place of the open one: an entry an Undo put back.
+    open_after_load: Option<FileId>,
     pub copy: Option<crate::content_workspace::CopySource>,
     pub copy_to_package: Option<Uuid>,
     /// An entry to read beside the open draft, in Lookup.
@@ -643,7 +645,7 @@ impl Library {
             .iter()
             .filter(|deleted| Some(deleted.4) == active)
         {
-            let (_, _, words, name, _) = deleted;
+            let (_, _, words, name, ..) = deleted;
             if let Some(line) = self.kept.deleted_line(frame, deleted, || {
                 Said::new(words.clone())
                     .undo(results.draft_lock(
@@ -1591,7 +1593,7 @@ impl Library {
         self.matches = None;
     }
     fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
-        self.reselect = self.open_file_id();
+        self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
         self.load_key = Some(load_key(campaigns));
         let modules = campaigns.modules().to_vec();
         let campaign = campaigns.active_campaign();
@@ -2455,44 +2457,54 @@ impl Library {
             )
         };
         let (campaign_path, campaign_id) = (campaign.path.clone(), campaign.id);
+        let file: FileId = (note.owner.key(), note.path.clone());
         let outcome = remove_seen(&path, &Print::of(note.text.as_bytes()));
         if let Some(error) = outcome.words(&path) {
             self.error = Some(error.into());
         }
         if let Written::Done(bytes) | Written::Unsynced(bytes, _) = outcome {
             self.kept
-                .set_deleted((path, bytes, words, name, campaign_id));
+                .set_deleted((path, bytes, words, name, campaign_id, file));
             self.stale = true;
             self.content_changed = Some(campaign_path);
         }
     }
 
-    /// Undo delete: the file's exact bytes go back to its path, while no file has taken it.
+    /// Undo delete: the file's exact bytes go back to its path, while no file has taken it, and
+    /// the entry opens again. A file at the path ends the Undo, and that file stays. A failure
+    /// that can pass (a folder that refuses writes now) keeps the bytes for another try, and
+    /// shows its own reason: nothing is read again, so no reload clears it.
     fn undo_delete(&mut self, at: usize) {
-        use splat_campaign::file_batch::{Written, write};
-        let Some((path, bytes, ..)) = self.kept.deleted().get(at) else {
+        use splat_campaign::file_batch::{Refusal, Written, write};
+        let Some((path, bytes, _, _, _, file)) = self.kept.deleted().get(at) else {
             return;
         };
-        let outcome = write(path, None, Some(bytes));
-        let words = match &outcome {
-            Written::Refused(_) => Some(format!(
-                "{} is taken by another file now. Nothing was undone.",
-                path.display()
-            )),
-            other => other.words(path),
-        };
-        let folder = path.parent().map(Path::to_path_buf);
-        if matches!(
-            outcome,
-            Written::Done(()) | Written::Unsynced(..) | Written::Refused(_)
-        ) {
-            let _ = self.kept.take_deleted(at);
+        let (path, file) = (path.clone(), file.clone());
+        let outcome = write(&path, None, Some(bytes));
+        let words = outcome.words(&path);
+        match outcome {
+            Written::Done(()) | Written::Unsynced(..) => {
+                let _ = self.kept.take_deleted(at);
+                self.open_after_load = Some(file);
+                self.stale = true;
+                self.content_changed = path.parent().map(Path::to_path_buf);
+            }
+            Written::Refused(Refusal::Exists | Refusal::Changed) => {
+                let _ = self.kept.take_deleted(at);
+                self.error = Some(
+                    format!(
+                        "{} is taken by another file now. Nothing was undone.",
+                        path.display()
+                    )
+                    .into(),
+                );
+                return;
+            }
+            Written::Refused(_) | Written::NotRestored { .. } => {}
         }
         if let Some(words) = words {
             self.error = Some(words.into());
         }
-        self.stale = true;
-        self.content_changed = folder;
     }
 
     /// A copy the copy dialog made: the newest kept result, with Undo (`undo_made`).
