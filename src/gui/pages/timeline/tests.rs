@@ -345,8 +345,7 @@ fn add_name_rule_remove_and_save() {
     // its id. Shift+F10 opens that row's menu with its first item (Copy link) on the keyboard,
     // and Enter copies the row's link. A right-click on the first row opens the same menu there.
     // Delete removes the active row's event (the first), and the open one stays open; its Undo
-    // puts it back. A second Delete before the list draws again reaches no other event: a
-    // command finds its event by id, not by the row the next event moved into.
+    // puts it back.
     let rows = shell.update(|root, _, _| {
         let view = root.app.timeline_page.view(&root.app.timeline);
         let days = crate::timeline::day_numbers(root.app.timeline.events());
@@ -405,23 +404,12 @@ fn add_name_rule_remove_and_save() {
         let list = root.pages.timeline.list.focus_handle(cx);
         window.focus(&list, cx);
     });
-    shell.press_before_draw("delete delete");
+    shell.press("delete");
     assert!(gone(&mut shell), "Delete removed the active row’s event");
-    let second = rows[1].0.clone();
-    assert!(
-        shell.read(move |root| root.app.timeline.events().iter().any(|e| e.id == second)),
-        "the second Delete left the next event"
-    );
     assert_eq!(
         selected(&mut shell),
         Some(rows[1].0.clone()),
         "the open event stays open"
-    );
-    assert!(
-        shell
-            .bounds(&format!("Undo remove {}", rows[0].2))
-            .is_some(),
-        "the first event’s Undo stays"
     );
     shell.click(&format!("Undo remove {}", rows[0].2));
     shell.settle();

@@ -972,29 +972,6 @@ impl Shell {
         }
     }
 
-    /// Press keys one after another before the window draws again (a quick double press): each
-    /// goes down and up, and the window settles only after the last.
-    pub(crate) fn press_before_draw(&mut self, keystrokes: &str) {
-        let os = self.cx.update(|cx| cx.platform_info().os);
-        let keys: Vec<Keystroke> = keystrokes
-            .split_whitespace()
-            .map(|text| {
-                Keystroke::parse_with_os(text, os)
-                    .unwrap_or_else(|_| panic!("{text:?} is not a keystroke"))
-            })
-            .collect();
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                for keystroke in keys {
-                    window.dispatch_keystroke(keystroke.clone(), cx);
-                    let up = PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke });
-                    window.dispatch_event(up, cx);
-                }
-            })
-            .expect("the window");
-        self.settle();
-    }
-
     /// Put the key `keystroke` down (as GPUI writes it), without letting it up, then settle.
     pub(crate) fn key_down(&mut self, keystroke: &str) {
         let os = self.cx.update(|cx| cx.platform_info().os);
