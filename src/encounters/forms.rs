@@ -17,6 +17,12 @@ pub struct CreatureView {
     pub dirty: bool,
     /// A creature the DM makes up: no file yet, and its first Save adds it to the roster.
     pub new: bool,
+    /// A draft of a campaign copy of this package creature: no file yet, and its Save makes
+    /// the copy and puts it in its row.
+    pub copy_of: Option<String>,
+    /// What the name does to links before Save, when another entry has it
+    /// (`copy_dialog::name_taken_warning`).
+    pub name_warning: Option<String>,
     /// The save row's word (`DraftState`): its icon, words and colour.
     pub state: (String, String, crate::design::Color),
     /// Why Save waits (`Nothing to save` while unchanged).
@@ -109,7 +115,19 @@ impl Encounters {
     pub fn creature_view(&mut self) -> Option<CreatureView> {
         let editor = self.creature.as_mut()?;
         let focus = editor.focus.take();
-        let new = editor.origin == design::save_row::DraftOrigin::New;
+        let copy_of = editor.copy.as_ref().map(|copy| copy.from.clone());
+        let new = editor.origin == design::save_row::DraftOrigin::New && copy_of.is_none();
+        // Another entry by this name makes a link by it ask which one it means. The creature's
+        // own saved name is its own.
+        let name_warning = self.snapshot.as_ref().and_then(|snapshot| {
+            let own = (editor.origin == design::save_row::DraftOrigin::Saved)
+                .then(|| editor.saved.name.trim().to_lowercase());
+            splat_content_ui::copy_dialog::name_taken_warning(
+                &editor.fields.name,
+                "creature",
+                |lower| own.as_deref() != Some(lower) && snapshot.entry_names.contains(lower),
+            )
+        });
         let disk = editor.recovery.view(
             &editor.text().unwrap_or_default(),
             ("creature", &editor.fields.name),
@@ -144,6 +162,8 @@ impl Encounters {
             body: editor.fields.body.to_string(),
             dirty,
             new,
+            copy_of,
+            name_warning,
             error: editor.error.clone(),
             focus_hp: focus == Some(CreatureField::Hp),
             focus_name: focus == Some(CreatureField::Name),
@@ -182,7 +202,7 @@ impl Encounters {
         match act {
             CreatureAct::Save => self.save_creature(active, modules),
             CreatureAct::Close => {
-                self.after_panes(Some(CreatureStep::Close), None, active, modules);
+                self.after_panes(Some(CreatureStep::Close));
             }
         }
     }
@@ -190,7 +210,7 @@ impl Encounters {
     /// The DM's choice in the creature's disk conflict (`creature_pane`): `keep` takes the
     /// file's place and text as the baseline, so the next Save overwrites it; else the pane
     /// closes and its changes go.
-    pub fn creature_disk_choice(&mut self, keep: bool, active: &Campaign, modules: &[Module]) {
+    pub fn creature_disk_choice(&mut self, keep: bool) {
         let Some(editor) = self.creature.as_mut() else {
             return;
         };
@@ -201,7 +221,7 @@ impl Encounters {
                 editor.error = None;
             }
         } else {
-            self.after_panes(Some(CreatureStep::Close), None, active, modules);
+            self.after_panes(Some(CreatureStep::Close));
         }
     }
 

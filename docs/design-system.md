@@ -2419,10 +2419,24 @@ that line. Undo puts back only the creature, so later edits stay; a move or a re
 (T8): the creature pane opens in Add participants' place, headed `New creature`, with its name taking the keyboard,
 then Hit points, Armor class, Initiative (its bonus, `+2`) and CR (`2`, `1/4`). Its first Save writes it as this
 campaign's creature in `Creatures/` and adds it where Add puts a creature; its XP counts as any creature's does, from
-its CR. A roster row whose creature has no XP says `XP not known` in the warning tone on its second line, with the
-link `Set CR`: it opens the creature pane at CR (a package creature is copied for this row first, as `Make it yours`
-does, and the link's hover names the file whose CR does not read). The pane's CR is saved with its XP and
-proficiency bonus (`1/2 (XP 100; PB +2)`).
+its CR. That Save leaves `Made creature <name>.` with `Undo make creature <name>`, owned by the creature's id, in the
+editor and in the list (a discarded encounter draft does not hide that the note is there). Its Undo takes the
+creature off the open roster and removes its note, only while the note holds the bytes the Save wrote, its form has
+no changes, and the open encounter's saved roster does not name it; otherwise it says why. A name that another entry
+has gets the warning Copy to campaign gives (`copy_dialog::name_taken_warning`, one rule for both) under the name,
+before Save. Hit points and armour class take the one check the run's Arrivals uses (`ad_hoc::hit_points`,
+`ad_hoc::armor_class`).
+
+A roster row whose creature has no XP says `XP not known` in the warning tone on its second line, with the
+link `Set CR`: it opens the creature pane with its CR taking the keyboard (the link's hover names the file whose CR does
+not read). `Make it yours` and `Set CR` open a package creature the same way: as a draft of a campaign copy, headed
+`Copy of <creature>`, that writes nothing until `Save creature`, which makes the copy and puts it in that row; closing
+it leaves no copy and the row as it was. The focus is part of the open: a refused open (another creature has changes)
+changes no form, no focus and no text. On a creature that has a note, Save checks and writes only the fields the DM
+changed, so a value the reader accepts and the form does not show (`None`) stays. The pane's CR is saved with its XP
+and proficiency bonus (`1/2 (XP 100; PB +2)`), and keeps the challenge words the field does not show
+(`None (see the lair)` set to `2` is `2 (see the lair; XP 450; PB +2)`). `Discard creature changes` keeps the form
+whole, with `Undo discard of <name>`, until another creature form opens.
 
 Roster rows have name and detail, quiet Edit and a row menu. Sides sit on the second line and change in Edit.
 Menus hold ordering, duplication, Make it yours (a package creature) or Edit creature (the campaign's own) and Remove; missing rows keep Edit and Remove there. A menu choice's

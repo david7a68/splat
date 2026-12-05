@@ -307,7 +307,8 @@ fn write_page_note(
     seen: Option<&str>,
     text: &str,
 ) -> Result<Option<String>, String> {
-    write_note_bytes(root, relative, seen, text).map(|(_, wrote)| wrote.unsynced().map(str::to_owned))
+    write_note_bytes(root, relative, seen, text)
+        .map(|(_, wrote)| wrote.unsynced().map(str::to_owned))
 }
 
 fn named_note_path(root: &std::path::Path, folder: &str, name: &str) -> Result<String, String> {
@@ -1614,15 +1615,32 @@ struct CreatureEditor {
     /// The field that takes the keyboard in the next frame (the pane just opened, or a
     /// roster row asked to set its CR); asking ends it.
     focus: Option<forms::CreatureField>,
+    /// A draft of a campaign copy of a package creature (`Make it yours`, `Set CR`): nothing is
+    /// written until its Save, which writes the copy and puts it in its roster row. Closing
+    /// leaves no copy and the row as it was.
+    copy: Option<CreatureCopy>,
+}
+
+/// The copy a creature draft makes at its Save: the reviewed copy (`CopyPlan`), the roster row
+/// it goes to (its place, and the creature the row named), the copy's id and its source's name.
+struct CreatureCopy {
+    plan: crate::content_workspace::CopyPlan,
+    slot: usize,
+    was: EntryRef,
+    id: Uuid,
+    from: String,
 }
 /// Where a creature made up beside the roster is saved, under the campaign's folder.
 const MADE_UP_FOLDER: &str = "Creatures";
 
-/// A whole number for a creature field, or the field's reason.
-fn creature_number(text: &str, word: &str) -> Result<u32, String> {
-    text.trim()
-        .parse::<u32>()
-        .map_err(|_| format!("{word} must be a whole number."))
+/// Hit points as typed, by the one check the run's Arrivals also asks (`ad_hoc::hit_points`).
+fn creature_hp(text: &str) -> Result<i64, String> {
+    crate::encounter_run::ad_hoc::hit_points(text)?.ok_or_else(|| "Enter the hit points.".into())
+}
+
+/// Armor class as typed, by the one check the run's Arrivals also asks (`ad_hoc::armor_class`).
+fn creature_ac(text: &str) -> Result<i64, String> {
+    crate::encounter_run::ad_hoc::armor_class(text)?.ok_or_else(|| "Enter the armor class.".into())
 }
 
 impl CreatureEditor {
@@ -1650,12 +1668,21 @@ impl CreatureEditor {
             same_body: KeptCompare::default(),
             error: None,
             focus: Some(forms::CreatureField::Name),
+            copy: None,
+        }
+    }
+
+    /// The name its discard line says: what the DM typed, or `New creature`.
+    fn shown_name(&self) -> String {
+        match self.fields.name.trim() {
+            "" => "New creature".to_owned(),
+            name => name.to_owned(),
         }
     }
 
     /// The id of a made-up creature not saved yet.
     fn made_up_id(&self) -> Option<Uuid> {
-        if self.origin != design::save_row::DraftOrigin::New {
+        if self.origin != design::save_row::DraftOrigin::New || self.copy.is_some() {
             return None;
         }
         Entry::parse("new.md", &self.baseline)
@@ -1663,9 +1690,26 @@ impl CreatureEditor {
             .map(|entry| entry.id)
     }
 
-    fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
+    /// The campaign's own creature at `path`, with `focus` taking the keyboard.
+    fn open(
+        root: &std::path::Path,
+        path: &str,
+        focus: forms::CreatureField,
+    ) -> Result<Self, String> {
         let text = fs::read_to_string(note_path(root, path)?)
             .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
+        Self::of_text(path, text, focus)
+    }
+
+    /// A draft of the copy `copy` will make, with `focus` taking the keyboard: no file yet.
+    fn copy_of(copy: CreatureCopy, focus: forms::CreatureField) -> Result<Self, String> {
+        let mut editor = Self::of_text(&copy.plan.relative, copy.plan.text.clone(), focus)?;
+        editor.origin = design::save_row::DraftOrigin::New;
+        editor.copy = Some(copy);
+        Ok(editor)
+    }
+
+    fn of_text(path: &str, text: String, focus: forms::CreatureField) -> Result<Self, String> {
         let entry = Entry::parse(path, &text)?;
         let stat = |name: &str| {
             entry
@@ -1703,7 +1747,8 @@ impl CreatureEditor {
             fields,
             same_body: KeptCompare::default(),
             error: None,
-            focus: Some(forms::CreatureField::Hp),
+            focus: Some(focus),
+            copy: None,
         })
     }
     fn dirty(&self) -> bool {
@@ -1723,6 +1768,10 @@ impl CreatureEditor {
             .body
             .same_as(saved.revision(), saved, &self.same_body)
     }
+    /// The note the fields make. A made-up creature's first Save writes it whole, so every field
+    /// is checked; on a note that exists (the campaign's own, or a copy's draft) only the fields
+    /// the DM changed are checked and written, so a value the reader accepts and the form does not
+    /// (`None`) stays as it is.
     fn text(&self) -> Result<String, String> {
         let CreatureFields {
             name,
@@ -1735,103 +1784,133 @@ impl CreatureEditor {
         if name.trim().is_empty() {
             return Err("Enter a name.".into());
         }
-        let new_hp = creature_number(hp, "Hit points")?;
-        let new_armor_class = creature_number(armor_class, "Armor class")?;
-        let new_initiative = match initiative.trim() {
-            "" => 0,
-            typed => typed
-                .strip_prefix('+')
-                .unwrap_or(typed)
-                .parse::<i32>()
-                .ok()
-                .filter(|bonus| (-20..=40).contains(bonus))
-                .ok_or("Initiative must be a whole number from -20 to +40, such as +2.")?,
+        let whole = self.origin == design::save_row::DraftOrigin::New && self.copy.is_none();
+        let changed = |now: &String, was: &String| whole || now != was;
+        let initiative_of = |typed: &str| -> Result<i64, String> {
+            Ok(match typed.trim() {
+                "" => 0,
+                typed => typed
+                    .strip_prefix('+')
+                    .unwrap_or(typed)
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|bonus| (-20..=40).contains(bonus))
+                    .ok_or("Initiative must be a whole number from -20 to +40, such as +2.")?,
+            })
         };
+        let saved = &self.saved;
+        let mut stats = Vec::new();
+        if changed(hp, &saved.hp) {
+            stats.push(("max_hp", creature_hp(hp)?));
+        }
+        if changed(armor_class, &saved.armor_class) {
+            stats.push(("armor_class", creature_ac(armor_class)?));
+        }
+        if changed(initiative, &saved.initiative) {
+            stats.push(("initiative", initiative_of(initiative)?));
+        }
         let new_cr = cr.trim();
-        if !new_cr.is_empty() && content::stat_blocks::challenge_xp(new_cr).is_none() {
+        let cr_changed = changed(cr, &saved.cr);
+        if cr_changed && !new_cr.is_empty() && content::stat_blocks::challenge_xp(new_cr).is_none()
+        {
             return Err("CR must be a challenge rating, such as 2 or 1/4.".into());
         }
-        // Saved as a note keeps it, with its XP and proficiency bonus.
-        let new_cr = content::stat_blocks::complete_challenge(new_cr);
-        let new_cr = new_cr.as_str();
         let path = if self.path.is_empty() {
             "new.md"
         } else {
             &self.path
         };
         let base = Entry::parse(path, &self.baseline)?;
-        if self.origin == design::save_row::DraftOrigin::New {
+        let stat = |value: i64| yaml(&format!("{{value: {value}}}"));
+        if whole {
             // A made-up creature's first Save writes its note whole from what the DM typed.
-            let stat = |value: i64| yaml(&format!("{{value: {value}}}"));
-            let mut stats = Mapping::new();
-            stats.insert("max_hp".into(), stat(i64::from(new_hp)));
-            stats.insert("armor_class".into(), stat(i64::from(new_armor_class)));
-            stats.insert("initiative".into(), stat(i64::from(new_initiative)));
+            let mut stat_fields = Mapping::new();
+            for (key, value) in stats {
+                stat_fields.insert(key.into(), stat(value));
+            }
             let mut creature = Mapping::new();
             if !new_cr.is_empty() {
-                creature.insert("cr_text".into(), new_cr.into());
+                // Saved as a note keeps it, with its XP and proficiency bonus.
+                creature.insert(
+                    "cr_text".into(),
+                    content::stat_blocks::complete_challenge(new_cr).into(),
+                );
             }
             let mut fields = Mapping::new();
             fields.insert("splat_id".into(), base.id.to_string().into());
             fields.insert("splat_kind".into(), "creature".into());
             fields.insert("splat_name".into(), name.trim().into());
             fields.insert("splat_creature".into(), Value::Mapping(creature));
-            fields.insert("splat_stats".into(), Value::Mapping(stats));
+            fields.insert("splat_stats".into(), Value::Mapping(stat_fields));
             return content::formats::write(path, &fields, body.as_str());
         }
-        {
-            let text = if self.body_saved() {
-                self.baseline.clone()
-            } else {
-                with_body(&self.baseline, body)
-            };
-            let entry = Entry::parse(path, &text)?;
-            let mut stats = entry.fields["splat_stats"].clone();
-            for (key, changed, value) in [
-                ("max_hp", *hp != self.saved.hp, i64::from(new_hp)),
-                (
-                    "armor_class",
-                    *armor_class != self.saved.armor_class,
-                    i64::from(new_armor_class),
-                ),
-                (
-                    "initiative",
-                    *initiative != self.saved.initiative,
-                    i64::from(new_initiative),
-                ),
-            ] {
-                if changed {
-                    stats
-                        .as_mapping_mut()
-                        .ok_or("Missing stats")?
-                        .insert(key.into(), yaml(&format!("{{value: {value}}}")));
-                }
+        let text = if self.body_saved() {
+            self.baseline.clone()
+        } else {
+            with_body(&self.baseline, body)
+        };
+        let entry = Entry::parse(path, &text)?;
+        let mut changes = Vec::new();
+        if !stats.is_empty() {
+            let mut stat_fields = entry
+                .fields
+                .get("splat_stats")
+                .cloned()
+                .filter(Value::is_mapping)
+                .unwrap_or_else(|| Value::Mapping(Mapping::new()));
+            let stat_map = stat_fields.as_mapping_mut().ok_or("Missing stats")?;
+            for (key, value) in stats {
+                stat_map.insert(key.into(), stat(value));
             }
-            let mut changes = vec![("splat_stats", Some(stats))];
-            if *name != self.saved.name {
-                changes.push(("splat_name", Some(name.trim().into())));
-            }
-            if *cr != self.saved.cr {
-                let mut creature = entry
-                    .fields
-                    .get("splat_creature")
-                    .cloned()
-                    .filter(Value::is_mapping)
-                    .unwrap_or_else(|| Value::Mapping(Mapping::new()));
-                let creature_fields = creature.as_mapping_mut().ok_or("Missing creature")?;
-                if new_cr.is_empty() {
-                    creature_fields.remove("cr_text");
-                } else {
-                    creature_fields.insert("cr_text".into(), new_cr.into());
-                }
-                changes.push(("splat_creature", Some(creature)));
-            }
-            content::formats::patch_model(&text, &changes)
+            changes.push(("splat_stats", Some(stat_fields)));
         }
+        if *name != saved.name {
+            changes.push(("splat_name", Some(name.trim().into())));
+        }
+        if cr_changed {
+            let mut creature = entry
+                .fields
+                .get("splat_creature")
+                .cloned()
+                .filter(Value::is_mapping)
+                .unwrap_or_else(|| Value::Mapping(Mapping::new()));
+            let creature_fields = creature.as_mapping_mut().ok_or("Missing creature")?;
+            // The words the CR field does not show stay (`with_challenge`).
+            let old = creature_fields
+                .get("cr_text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match content::stat_blocks::with_challenge(old, new_cr) {
+                Some(cr_text) => {
+                    creature_fields.insert("cr_text".into(), cr_text.into());
+                }
+                None => {
+                    creature_fields.remove("cr_text");
+                }
+            }
+            changes.push(("splat_creature", Some(creature)));
+        }
+        if changes.is_empty() {
+            return Ok(text);
+        }
+        content::formats::patch_model(&text, &changes)
     }
     /// Write the creature. `Ok` holds a warning when the system did not confirm the write.
     fn save(&mut self, root: &std::path::Path) -> Result<Option<String>, String> {
         let text = self.text()?;
+        if let Some(copy) = self.copy.as_mut() {
+            // A copy's first Save: the reviewed copy, with the DM's changes, checked again
+            // against its source and its place (`CopyPlan::save`).
+            Entry::parse(&copy.plan.relative, &text)?;
+            copy.plan.text = text.clone();
+            copy.plan.save()?;
+            self.path = copy.plan.relative.clone();
+            self.copy = None;
+            self.origin = design::save_row::DraftOrigin::Saved;
+            self.baseline = text;
+            self.saved = self.fields.clone();
+            return Ok(None);
+        }
         if self.origin == design::save_row::DraftOrigin::New {
             // Its first Save: a free file name from its name, in the made-up folder.
             let path = named_note_path(root, MADE_UP_FOLDER, &self.fields.name)?;
@@ -2632,6 +2711,9 @@ struct Snapshot {
     revision: Uuid,
     catalogue: Catalogue,
     known_creature_names: BTreeMap<String, String>,
+    /// The name of every entry the campaign can use, in lower case: a new entry's name is
+    /// checked against it (`copy_dialog::name_taken_warning`) in O(1).
+    entry_names: std::collections::HashSet<String>,
     creatures: Vec<Creature>,
     templates: Templates,
     issues: Vec<String>,
@@ -2938,11 +3020,17 @@ impl Snapshot {
                 })
                 .collect(),
         );
+        let entry_names = catalogue
+            .entries
+            .values()
+            .map(|indexed| indexed.entry.name.trim().to_lowercase())
+            .collect();
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
             groups,
             plan_groups,
             known_creature_names,
+            entry_names,
             run_creatures,
             scale: Arc::new(scale),
             options: options.clone(),
@@ -3156,6 +3244,13 @@ pub enum KeptResult {
     /// One encounter made by Duplicate, by the new note's id: its Undo removes that note while
     /// it holds the bytes Duplicate wrote (`Encounters::duplicated`).
     Duplicated(Removal),
+    /// One creature the creature form made (`New creature`), by its id: its Undo takes it off
+    /// the open roster and removes its note while it holds the bytes the Save wrote
+    /// (`Encounters::made_creatures`). It shows in the list too, so a discarded encounter
+    /// draft does not hide that the note is there.
+    CreatureMade(Removal),
+    /// `<name> draft discarded.` for the creature form (`discarded_creature`), with its Undo.
+    CreatureDiscarded,
     /// `Encounter saved.` or `Group saved.` (`message`), with no Undo.
     Saved,
     /// `Rules and runs draft discarded.` with its Undo (`discarded_options`): only Rules and runs
@@ -3583,6 +3678,9 @@ pub struct Encounters {
     /// When that discard was made, for the plan's footer order.
     /// A creature made the campaign's own, with its text open beside the roster.
     creature: Option<CreatureEditor>,
+    /// The creature form `Discard creature changes` last closed, whole, for `Undo discard`. The
+    /// form owns it: opening another creature form ends it.
+    discarded_creature: Option<CreatureEditor>,
 
     /// The session the open encounter came from, which its way back returns to. The route ends
     /// when the DM leaves the editor by another way (`end_session_route`).
@@ -3614,13 +3712,16 @@ pub struct Encounters {
     /// or a new read that no longer finds it. Its result is in `removals` with the others of
     /// one note (`end_gone_removals`).
     duplicated: std::collections::BTreeMap<Removal, Duplicated>,
+    /// Each creature the creature form made this visit, by its id, as `duplicated` holds an
+    /// encounter: until its Undo, a reload, or a read that no longer finds it.
+    made_creatures: std::collections::BTreeMap<Removal, Duplicated>,
     /// The removals' results, newest first, apart from `kept`: there can be one per removed
     /// note, so only the list walks them, once per frame, a line each; the editors and the
     /// other kinds' ends never do.
     removals: design::Results<KeptOwner, KeptMark>,
     /// The store's revision, the held data of each other kind and the campaign at the last end
     /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
-    kept_seen: Option<(design::memo::Revision, [bool; 5], std::path::PathBuf)>,
+    kept_seen: Option<(design::memo::Revision, [bool; 6], std::path::PathBuf)>,
     /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
     /// footers show them newest first. The store itself lives as long as the page; a result
     /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
@@ -4934,6 +5035,7 @@ impl Encounters {
         self.deleted_run = None;
         self.removed.clear();
         self.duplicated.clear();
+        self.made_creatures.clear();
         self.end_gone_removals();
         self.active = Some(campaign.clone());
         self.draft = None;
@@ -5168,14 +5270,15 @@ impl Encounters {
             }
         }
     }
-    /// Make the creature on this row the campaign's own: a copy, swapped in, and open beside
-    /// the roster. A creature that is already its own only opens.
-    fn make_it_yours(&mut self, slot: usize, active: &Campaign, modules: &[Module]) {
+    /// Open the creature on this row beside the roster, with `focus` taking the keyboard: the
+    /// campaign's own opens as it is; any other opens as a draft of a campaign copy, which its
+    /// Save writes and puts in this row (nothing is written before). A refused open changes no
+    /// form, no focus and no text: it says why.
+    fn make_it_yours(&mut self, slot: usize, focus: forms::CreatureField, active: &Campaign) {
         if self.creature_dirty() {
             self.error = Some(BLOCKED_BY_CREATURE.to_owned());
             return;
         }
-        self.clear_notice();
         let result = (|| -> Result<CreatureEditor, String> {
             let snapshot = self
                 .snapshot
@@ -5189,7 +5292,7 @@ impl Encounters {
             let id = snapshot.catalogue.resolve_ref(reference)?;
             let indexed = &snapshot.catalogue.entries[&id];
             if indexed.private && indexed.owner == active.id {
-                return CreatureEditor::open(&active.path, &indexed.entry.path);
+                return CreatureEditor::open(&active.path, &indexed.entry.path, focus);
             }
             let text = snapshot
                 .catalogue
@@ -5201,8 +5304,9 @@ impl Encounters {
                 root: None,
                 campaign: None,
             };
+            // The first name that no entry has and whose file is free.
             let base = format!("{} copy", indexed.entry.name);
-            let name = (1..1000)
+            let name = (1usize..)
                 .map(|n| {
                     if n == 1 {
                         base.clone()
@@ -5211,9 +5315,10 @@ impl Encounters {
                     }
                 })
                 .find(|name| {
-                    note_path(&active.path, &format!("{name}.md")).is_ok_and(|p| !p.exists())
+                    !snapshot.entry_names.contains(&name.to_lowercase())
+                        && note_path(&active.path, &format!("{name}.md")).is_ok_and(|p| !p.exists())
                 })
-                .ok_or("Too many copies of this creature.")?;
+                .ok_or("Splat could not name the copy.")?;
             let plan = crate::content_workspace::CopyPlan::prepare(
                 &source,
                 &active.path,
@@ -5222,21 +5327,54 @@ impl Encounters {
                 "",
                 &snapshot.catalogue,
             )?;
-            let copy = plan.save()?;
-            let path = copy.path.clone();
-            let draft = self.draft.as_mut().ok_or("No encounter is open.")?;
-            draft.setup.roster[slot].creature = Some(EntryRef::id(copy.id));
-            CreatureEditor::open(&active.path, &path)
+            let copy_id = Entry::parse(&plan.relative, &plan.text)?.id;
+            CreatureEditor::copy_of(
+                CreatureCopy {
+                    plan,
+                    slot,
+                    was: reference.clone(),
+                    id: copy_id,
+                    from: indexed.entry.name.clone(),
+                },
+                focus,
+            )
         })();
         match result {
             Ok(editor) => {
-                self.creature = Some(editor);
-                self.editor_pane = EditorPane::Add;
-                self.reload_snapshot(active, modules);
-                self.saved = true;
+                self.clear_notice();
+                self.open_creature_form(editor);
                 self.error = None;
             }
             Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// `form` opens beside the roster, in Add participants' place. It is another form, so the
+    /// last one's `Undo discard` ends.
+    fn open_creature_form(&mut self, form: CreatureEditor) {
+        self.creature = Some(form);
+        self.discarded_creature = None;
+        self.editor_pane = EditorPane::Add;
+    }
+
+    /// The row that named `was` (at `slot`, or where it moved) now names the copy `id`.
+    fn put_copy_in_row(&mut self, slot: usize, was: &EntryRef, id: Uuid) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        let roster = &mut draft.setup.roster;
+        let at = if roster
+            .get(slot)
+            .is_some_and(|row| row.creature.as_ref() == Some(was))
+        {
+            Some(slot)
+        } else {
+            roster
+                .iter()
+                .position(|row| row.creature.as_ref() == Some(was))
+        };
+        if let Some(at) = at {
+            roster[at].creature = Some(EntryRef::id(id));
         }
     }
     /// The one way a background read's result becomes the list: only a read `reading` checked
@@ -5345,13 +5483,35 @@ impl Encounters {
             return;
         };
         let made_up = editor.made_up_id();
+        let copy = editor
+            .copy
+            .as_ref()
+            .map(|copy| (copy.slot, copy.was.clone(), copy.id));
         match editor.save(&active.path) {
             Ok(warning) => {
+                let made = Duplicated {
+                    path: editor.path.clone(),
+                    bytes: editor.baseline.clone().into_bytes(),
+                    name: editor.fields.name.trim().to_owned(),
+                    from: String::new(),
+                };
                 self.creature_saved(active, modules);
                 self.error = warning;
-                // A creature made up beside the roster joins it at its first Save.
+                // A creature made up beside the roster joins it at its first Save, with a
+                // result whose Undo takes it back.
                 if let Some(id) = made_up {
                     self.add_to_draft(id);
+                    let id = Removal(id);
+                    self.made_creatures.insert(id, made);
+                    Self::record_kept(
+                        &mut self.removals,
+                        self.active.as_ref(),
+                        KeptResult::CreatureMade(id),
+                    );
+                }
+                // A copy's first Save puts it in its row.
+                if let Some((slot, was, id)) = copy {
+                    self.put_copy_in_row(slot, &was, id);
                 }
             }
             Err(e) => editor.error = Some(e),
@@ -5366,8 +5526,7 @@ impl Encounters {
             return;
         }
         self.clear_notice();
-        self.creature = Some(CreatureEditor::made_up());
-        self.editor_pane = EditorPane::Add;
+        self.open_creature_form(CreatureEditor::made_up());
     }
     /// The open creature was saved: it closes and the campaign's creatures are read again.
     fn creature_saved(&mut self, active: &Campaign, modules: &[Module]) {
@@ -5378,24 +5537,21 @@ impl Encounters {
         self.focus_search = true;
     }
     /// What the roster and the creature beside it asked for, once neither pane is borrowed.
-    fn after_panes(
-        &mut self,
-        step: Option<CreatureStep>,
-        make_yours: Option<usize>,
-        active: &Campaign,
-        modules: &[Module],
-    ) {
+    fn after_panes(&mut self, step: Option<CreatureStep>) {
         match step {
             Some(CreatureStep::Close) => {
                 self.clear_notice();
-                self.creature = None;
+                // A form closed with changes (`Discard creature changes`) is kept whole, for
+                // `Undo discard`: a made-up creature or a copy before its first Save has
+                // nowhere else to come back from.
+                if let Some(form) = self.creature.take().filter(CreatureEditor::dirty) {
+                    self.discarded_creature = Some(form);
+                    self.stamp_kept(KeptResult::CreatureDiscarded);
+                }
                 self.clear_creature_block();
                 self.focus_search = true;
             }
             None => {}
-        }
-        if let Some(slot) = make_yours {
-            self.make_it_yours(slot, active, modules);
         }
     }
     fn start_run(
@@ -5714,6 +5870,11 @@ impl Encounters {
                 self.discarded_group.is_some(),
                 self.group_undo_ready(),
             ),
+            (
+                KeptResult::CreatureDiscarded,
+                self.discarded_creature.is_some(),
+                !page,
+            ),
             (KeptResult::RunDeleted, self.deleted_run.is_some(), page),
             (KeptResult::Saved, self.message.is_some(), page),
             // Only Rules and runs shows it (`run_settings`).
@@ -5821,6 +5982,25 @@ impl Encounters {
                     )
                     .into()
             }
+            KeptResult::CreatureMade(id) => {
+                let name = self
+                    .made_creatures
+                    .get(&id)
+                    .map_or("", |made| made.name.as_str());
+                Said::new(crate::sentence!("Made creature {}.", name))
+                    .undo(
+                        UndoStep::of(Verb::Make, "creature")
+                            .tell_apart(name)
+                            .pressed_as(FooterPress::UndoRemoval),
+                    )
+                    .into()
+            }
+            KeptResult::CreatureDiscarded => discard(
+                self.discarded_creature
+                    .as_ref()
+                    .map_or_else(String::new, CreatureEditor::shown_name),
+                false,
+            ),
             KeptResult::Removed(id) => {
                 let (noun, name) = self.removed.get(&id).map_or(("encounter", ""), |removed| {
                     (removed.noun(), removed.name.as_str())
@@ -5955,6 +6135,10 @@ impl Encounters {
                 .collect();
             self.duplicated.retain(|id, _| found.contains(&id.0));
         }
+        // A made creature whose note a read no longer finds has nothing left for its Undo.
+        let entries = &snapshot.catalogue.entries;
+        self.made_creatures
+            .retain(|id, _| entries.contains_key(&id.0));
         if self.removed.is_empty() {
             self.end_gone_removals();
             return;
@@ -5983,9 +6167,11 @@ impl Encounters {
     fn end_gone_removals(&mut self) {
         let removed = &self.removed;
         let duplicated = &self.duplicated;
+        let made_creatures = &self.made_creatures;
         self.removals.end_unreachable(|mark| match mark.0.kind {
             KeptResult::Removed(id) => removed.contains_key(&id),
             KeptResult::Duplicated(id) => duplicated.contains_key(&id),
+            KeptResult::CreatureMade(id) => made_creatures.contains_key(&id),
             _ => true,
         });
     }
@@ -6076,6 +6262,16 @@ impl Encounters {
             let owner = KeptOwner {
                 root: root.to_owned(),
                 kind: KeptResult::Duplicated(id),
+            };
+            if let Some(shown) = self.removals.get(&owner) {
+                messages.kept(shown.outcome(frame, |_| self.kept_outcome(owner.kind)));
+            }
+        }
+        // Each creature the creature form made this visit, by its id, with its own Undo.
+        for id in self.made_creatures.keys() {
+            let owner = KeptOwner {
+                root: root.to_owned(),
+                kind: KeptResult::CreatureMade(*id),
             };
             if let Some(shown) = self.removals.get(&owner) {
                 messages.kept(shown.outcome(frame, |_| self.kept_outcome(owner.kind)));
@@ -6371,6 +6567,20 @@ impl Encounters {
                 }
             }
             KeptResult::Duplicated(id) => self.undo_duplicate(id, campaign),
+            KeptResult::CreatureMade(id) => self.undo_made_creature(id, campaign),
+            KeptResult::CreatureDiscarded => {
+                if self.creature_dirty() {
+                    self.error = Some(BLOCKED_BY_CREATURE.to_owned());
+                    return false;
+                }
+                let Some(editor) = self.discarded_creature.take() else {
+                    return false;
+                };
+                self.creature = Some(editor);
+                self.editor_pane = EditorPane::Add;
+                self.error = None;
+                true
+            }
             KeptResult::Removed(id) => {
                 let Some(noun) = self.removed.get(&id).map(groups::RemovedNote::noun) else {
                     return false;
@@ -6520,6 +6730,82 @@ impl Encounters {
     /// The Undo of a Duplicate: the new note goes while it holds the bytes Duplicate wrote, and
     /// its editor closes when it is open with no changes. A changed note, or an open editor
     /// with changes, stays, and the result says why.
+    /// `Undo make creature`: the creature leaves the open roster and its note goes, only while
+    /// the note holds the bytes its Save wrote, its form has no changes, and the open
+    /// encounter's saved roster does not name it; otherwise it says why and removes nothing.
+    fn undo_made_creature(
+        &mut self,
+        id: Removal,
+        campaign: Option<(&Campaign, &[Module])>,
+    ) -> bool {
+        let (Some(made), Some((active, modules))) = (self.made_creatures.get(&id), campaign) else {
+            return false;
+        };
+        let name = made.name.clone();
+        let open = self
+            .creature
+            .as_ref()
+            .is_some_and(|editor| editor.path == made.path);
+        if open && self.creature_dirty() {
+            self.error = Some(format!(
+                "{name} has changes that are not saved. Save or discard them first."
+            ));
+            return false;
+        }
+        let named = |roster: &[Slot]| {
+            roster
+                .iter()
+                .any(|slot| slot.creature.as_ref().is_some_and(|c| c.id == Some(id.0)))
+        };
+        if self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| named(&draft.saved_setup.roster))
+        {
+            self.error = Some(format!(
+                "{name} stays. The saved encounter uses it. Remove its row and save first."
+            ));
+            return false;
+        }
+        let path = match note_path(&active.path, &made.path) {
+            Ok(path) => path,
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            }
+        };
+        use splat_campaign::file_batch::{Print, Refusal, Written, remove_seen};
+        let outcome = remove_seen(&path, &Print::of(&made.bytes));
+        match outcome {
+            Written::Done(_) | Written::Unsynced(..) => {
+                self.made_creatures.remove(&id);
+                if open {
+                    self.creature = None;
+                }
+                if let Some(draft) = self.draft.as_mut() {
+                    draft
+                        .setup
+                        .roster
+                        .retain(|slot| slot.creature.as_ref().is_none_or(|c| c.id != Some(id.0)));
+                }
+                self.reload_snapshot(active, modules);
+                self.saved = true;
+                self.error = outcome.words(&path);
+                true
+            }
+            Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                self.error = Some(format!(
+                    "{name} changed since it was made. Nothing was removed."
+                ));
+                false
+            }
+            outcome => {
+                self.error = Some(outcome.words(&path).unwrap_or_default());
+                false
+            }
+        }
+    }
+
     fn undo_duplicate(&mut self, id: Removal, campaign: Option<(&Campaign, &[Module])>) -> bool {
         let Some(made) = self.duplicated.get(&id) else {
             return false;
@@ -8940,7 +9226,8 @@ mod tests {
             .replace("## Actions", "%% My comment %%\n\n## Actions")
             .replace('\n', "\r\n");
         fs::write(dir.path().join("Wolf.md"), &text).unwrap();
-        let mut editor = CreatureEditor::open(dir.path(), "Wolf.md").unwrap();
+        let mut editor =
+            CreatureEditor::open(dir.path(), "Wolf.md", forms::CreatureField::Hp).unwrap();
         editor.fields.hp = "23".into();
         editor.save(dir.path()).unwrap();
         assert_eq!(
@@ -8953,7 +9240,8 @@ mod tests {
     fn integrity_d8_creature_drafts_follow_moves_and_compare_edits() {
         let dir = tempfile::tempdir().unwrap();
         creature(dir.path(), "Monster", false);
-        let mut editor = CreatureEditor::open(dir.path(), "Monster.md").unwrap();
+        let mut editor =
+            CreatureEditor::open(dir.path(), "Monster.md", forms::CreatureField::Hp).unwrap();
         fs::rename(dir.path().join("Monster.md"), dir.path().join("Moved.md")).unwrap();
         editor.fields.hp = "19".into();
         editor.save(dir.path()).unwrap();

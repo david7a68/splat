@@ -810,7 +810,7 @@ fn library_to_encounter_copy() {
         shell
             .texts()
             .iter()
-            .any(|(text, _)| text.starts_with("This copy keeps the name “Aboleth”."))
+            .any(|(text, _)| text.starts_with("Another entry has the name “Aboleth”."))
     };
     assert!(
         !keeps_name(&mut shell),

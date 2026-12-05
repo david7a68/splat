@@ -1594,18 +1594,15 @@ impl Encounters {
     }
 
     /// A row's `Make it yours`: a copy of its creature in this campaign.
-    pub fn make_yours(&mut self, slot: usize, active: &Campaign, modules: &[Module]) {
-        self.make_it_yours(slot, active, modules);
+    pub fn make_yours(&mut self, slot: usize, active: &Campaign) {
+        self.make_it_yours(slot, forms::CreatureField::Hp, active);
     }
 
     /// A row's `Set CR` (its creature has no XP): the creature opens beside the roster, as
-    /// `Make it yours` opens it (a package creature is copied for this row first), with its CR
-    /// taking the keyboard.
-    pub fn set_cr(&mut self, slot: usize, active: &Campaign, modules: &[Module]) {
-        self.make_it_yours(slot, active, modules);
-        if let Some(editor) = self.creature.as_mut() {
-            editor.focus = Some(forms::CreatureField::Cr);
-        }
+    /// `Make it yours` opens it (a package creature opens as a draft of a campaign copy, which its
+    /// Save writes), with its CR taking the keyboard.
+    pub fn set_cr(&mut self, slot: usize, active: &Campaign) {
+        self.make_it_yours(slot, forms::CreatureField::Cr, active);
     }
 
     /// Add participants (`add_pane`), as data. The ranking is kept until its key changes.
@@ -2070,8 +2067,8 @@ fn roster_row(
                 match own {
                     Some(_) => "Its CR is not set. Set CR opens it here, at its CR.".to_owned(),
                     None => format!(
-                        "{} gives no CR that Splat can read. Set CR makes a copy for this \
-                         campaign, in this row, and opens it at its CR.",
+                        "{} gives no CR that Splat can read. Set CR opens a copy for this \
+                         campaign at its CR. Save creature makes the copy and puts it in this row.",
                         resolved
                             .and_then(|id| snapshot.catalogue.entries.get(&id))
                             .map_or("Its file", |indexed| indexed.entry.path.as_str())

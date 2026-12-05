@@ -72,6 +72,18 @@ fn number_in(
         .ok_or_else(|| format!("{what} must be from {} to {}.", range.start(), range.end()))
 }
 
+/// Hit points as typed: a whole number from 1 to `MAX_HP`, or `None` for an empty field. The one
+/// check for them: the run's Arrivals and the encounter's creature form both ask it.
+pub fn hit_points(text: &str) -> Result<Option<i64>, String> {
+    number_in(text, "HP", 1..=MAX_HP)
+}
+
+/// Armor class as typed: a whole number from 0 to `MAX_AC`, or `None` for an empty field. The one
+/// check for it, as `hit_points` is.
+pub fn armor_class(text: &str) -> Result<Option<i64>, String> {
+    number_in(text, "AC", 0..=MAX_AC)
+}
+
 /// An entry for a creature with no note. It holds only what the DM typed.
 fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
     let stat = |value: i64| {
@@ -124,8 +136,8 @@ impl AdHoc {
     /// What this form would add, or why it cannot be added yet.
     pub fn check(&self, known: &[Arc<RunCreature>]) -> Result<Checked, String> {
         let count = number_in(&self.count, "Count", 1..=MAX_COUNT as i64)?.unwrap_or(1) as u64;
-        let hp = number_in(&self.hp, "HP", 1..=MAX_HP)?;
-        let ac = number_in(&self.ac, "AC", 0..=MAX_AC)?;
+        let hp = hit_points(&self.hp)?;
+        let ac = armor_class(&self.ac)?;
         if let Some(creature) = self.creature(known) {
             let base = Base::of(&creature.entry, self.side());
             if hp.is_none() && base.max_hp.is_none() {

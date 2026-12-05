@@ -964,12 +964,9 @@ fn roster_row(
                     .small()
                     .name(format!("Set the CR of {}", row.name))
                     .hint(hint.clone())
-                    .on_click(on_page(
-                        cx,
-                        move |page, _, active, campaigns| {
-                            page.set_cr(index, active, campaigns.modules())
-                        },
-                    )),
+                    .on_click(on_page(cx, move |page, _, active, _| {
+                        page.set_cr(index, active)
+                    })),
                 ),
         );
     }
@@ -1023,8 +1020,8 @@ fn roster_row(
     ];
     if let Some(label) = row.make_yours {
         items.push(
-            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, campaigns| {
-                page.make_yours(index, active, campaigns.modules())
+            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, _| {
+                page.make_yours(index, active)
             })),
         );
     }
