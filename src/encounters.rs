@@ -1692,7 +1692,10 @@ struct Creature {
     source: Option<String>,
     party: bool,
     origin: crate::lookup::Origin,
-    /// A character whose sheet is on D&D Beyond. A sheet cannot be two participants.
+    /// Where a party member comes from (`members::source`); `None` for any other creature.
+    member: Option<splat_party::members::Source>,
+    /// A party member, or a character whose sheet is on D&D Beyond. A character cannot be two
+    /// participants, or an NPC's stat block.
     linked: bool,
     /// The D&D Beyond character a party copy is of.
     character: Option<String>,
@@ -1719,7 +1722,11 @@ pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
     )
 }
 
-fn creature_detail(entry: &Entry, party: bool, changed: Option<&Resolved>) -> String {
+fn creature_detail(
+    entry: &Entry,
+    member: Option<&splat_party::members::Source>,
+    changed: Option<&Resolved>,
+) -> String {
     let stat = |name: &str| {
         entry
             .fields
@@ -1731,8 +1738,15 @@ fn creature_detail(entry: &Entry, party: bool, changed: Option<&Resolved>) -> St
     let cr = crate::library::presentation::challenge_text(entry)
         .and_then(|text| text.split_whitespace().next());
     let mut parts = Vec::new();
-    if party {
-        parts.push("Party copy".to_owned());
+    match member {
+        Some(splat_party::members::Source::Linked { .. }) => parts.push("Party copy".to_owned()),
+        Some(splat_party::members::Source::ByHand { guest: false }) => {
+            parts.push("Party".to_owned());
+        }
+        Some(splat_party::members::Source::ByHand { guest: true }) => {
+            parts.push("Guest".to_owned());
+        }
+        None => {}
     }
     if let Some(cr) = cr {
         parts.push(format!("CR {cr}"));
@@ -1780,7 +1794,7 @@ fn campaign_party(
         .filter(|(_, note)| !note.duplicate && note.path.starts_with(&campaign.path))
         .filter(|(_, note)| {
             fs::read_to_string(&note.path)
-                .is_ok_and(|text| text.contains("splat_character") && text.contains("dndbeyond"))
+                .is_ok_and(|text| splat_party::members::looks_like_member(&text))
         })
         .map(|(id, _)| (*id, None));
     readable.chain(unreadable).collect()
@@ -2547,22 +2561,23 @@ impl Snapshot {
                         || closure.required.contains_key(id))
             })
             .map(|(id, e)| {
-                let party = e.private
-                    && e.entry
-                        .fields
-                        .get("splat_external")
-                        .is_some_and(|external| {
-                            external.get("provider").and_then(Value::as_str) == Some("dndbeyond")
-                                && external.get("campaign_id").and_then(Value::as_str)
-                                    == campaign.dndbeyond_campaign_id.as_deref()
-                        });
+                let member = e
+                    .private
+                    .then(|| {
+                        splat_party::members::source(
+                            &e.entry,
+                            campaign.dndbeyond_campaign_id.as_deref(),
+                        )
+                    })
+                    .flatten();
+                let party = member.is_some();
                 Creature {
                     unavailable: None,
                     id: *id,
                     name: e.entry.name.clone(),
                     lower: e.entry.name.to_lowercase(),
                     facets: Facets::of(&e.entry),
-                    detail: creature_detail(&e.entry, party, None),
+                    detail: creature_detail(&e.entry, member.as_ref(), None),
                     hp_missing: max_hp(&e.entry, None).is_none(),
                     origin: crate::lookup::entry_origin(Some(&e.entry), e.private),
                     source: match (party, e.private) {
@@ -2572,15 +2587,14 @@ impl Snapshot {
                         (false, false) => Some(catalogue.package_name(e.owner)),
                     },
                     party,
-                    linked: e.entry.fields.contains_key("splat_external"),
-                    character: e
-                        .entry
-                        .fields
-                        .get("splat_external")
-                        .and_then(|external| external.get("character_id"))
-                        .and_then(Value::as_str)
-                        .filter(|_| party)
-                        .map(str::to_owned),
+                    linked: party || e.entry.fields.contains_key("splat_external"),
+                    character: match &member {
+                        Some(splat_party::members::Source::Linked { character_id }) => {
+                            Some(character_id.clone())
+                        }
+                        Some(splat_party::members::Source::ByHand { .. }) | None => None,
+                    },
+                    member,
                 }
             })
             .collect();
@@ -2625,6 +2639,7 @@ impl Snapshot {
                     origin: crate::lookup::entry_origin(Some(npc), entry.private),
                     source: None,
                     party: false,
+                    member: None,
                     linked: false,
                     character: None,
                 })
@@ -5002,8 +5017,11 @@ impl Encounters {
                     .insert("splat_run_npc_name".into(), name.into());
             }
             // A synced player's sheet decides these, so the run starts from its copy of the sheet.
-            let synced =
-                fresh.setup.combat_sync && snapshot.creatures.iter().any(|c| c.id == id && c.party);
+            let synced = fresh.setup.combat_sync
+                && snapshot
+                    .creatures
+                    .iter()
+                    .any(|c| c.id == id && c.party && c.character.is_some());
             let starting = if synced {
                 Mapping::new()
             } else {
@@ -7769,6 +7787,92 @@ mod tests {
             (unreadable.xp, unreadable.rating.clone()),
             (250, None),
             "{unreadable:?}"
+        );
+        // Both kinds: a member made by hand joins the linked copies. Three at level 3 give
+        // 450 / 675 / 1200.
+        fs::write(&path, text).unwrap();
+        hand_member(dir.path(), "Mira", "3");
+        let both = Snapshot::load(&campaign, &[]).unwrap();
+        let kinds: Vec<_> = both
+            .creatures
+            .iter()
+            .filter_map(|c| c.member.clone())
+            .collect();
+        assert!(
+            kinds.contains(&splat_party::members::Source::ByHand { guest: false })
+                && kinds
+                    .iter()
+                    .any(|k| matches!(k, splat_party::members::Source::Linked { .. })),
+            "{kinds:?}"
+        );
+        assert_eq!(weigh().rating.unwrap().budgets, [450, 675, 1200]);
+    }
+
+    /// A member made on the Party page, as the page writes it.
+    fn hand_member(root: &std::path::Path, name: &str, level: &str) -> Uuid {
+        let form = splat_party::members::Form {
+            name: name.into(),
+            level: level.into(),
+            class: "Fighter".into(),
+            armor_class: "16".into(),
+            max_hp: "28".into(),
+            initiative: "+2".into(),
+            ..Default::default()
+        };
+        let (path, text) = splat_party::members::new_note(&form).unwrap();
+        fs::create_dir_all(root.join(splat_party::members::FOLDER)).unwrap();
+        fs::write(root.join(&path), &text).unwrap();
+        Entry::parse(&path, &text).unwrap().id
+    }
+
+    /// T7: a campaign with no D&D Beyond link and only members made by hand has a party: they
+    /// weigh the difficulty by their levels, a new fight starts with them, and Begin combat takes
+    /// their HP, AC and initiative bonus. A hand-made note outside the Characters folder is not
+    /// a member, as the Party page does not read it.
+    #[test]
+    fn a_party_made_by_hand_weighs_and_begins_a_fight() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut campaign = campaign(dir.path());
+        campaign.dndbeyond_campaign_id = None;
+        let ana = hand_member(dir.path(), "Ana", "3");
+        let bex = hand_member(dir.path(), "Bex", "3");
+        let stray = dir.path().join("Stray.md");
+        fs::copy(dir.path().join("Characters/Ana.md"), &stray).unwrap();
+        let text = fs::read_to_string(&stray).unwrap();
+        fs::write(
+            &stray,
+            text.replace(&ana.to_string(), &Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let monster = creature(dir.path(), "Monster", false);
+        let snapshot = Snapshot::load(&campaign, &[]).unwrap();
+        let party: Vec<_> = snapshot
+            .creatures
+            .iter()
+            .filter(|c| c.party)
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(party, [ana, bex]);
+        assert_eq!(
+            snapshot.scale.weigh(&[], [Some(250)]).rating.unwrap().budgets,
+            [300, 450, 800]
+        );
+        let mut editor = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: Some(snapshot),
+            ..Default::default()
+        };
+        editor.start_new_draft();
+        let draft = editor.draft.as_mut().unwrap();
+        assert_eq!(draft.setup.roster.len(), 2, "a new fight starts with the party");
+        draft.add(monster, false);
+        draft.name = "Ambush".into();
+        draft.save(&campaign, &[]).unwrap();
+        let run = editor.start_run(&campaign, &[]).unwrap();
+        let ana = &run.state.participants[0];
+        assert_eq!(
+            (ana.name.as_str(), ana.max_hp, ana.hp, ana.armor_class, ana.initiative_bonus),
+            ("Ana", Some(28), Some(28), Some(16), Some(2))
         );
     }
     /// X2, review 290: a typed reason with no name known still says what is not known.

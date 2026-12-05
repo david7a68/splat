@@ -534,6 +534,11 @@ impl ByHand {
         }
     }
 
+    /// The open form has values that are not saved.
+    pub fn dirty(&self) -> bool {
+        self.form.as_ref().is_some_and(Draft::dirty)
+    }
+
     pub fn members(&self) -> &[Member] {
         &self.read.members
     }

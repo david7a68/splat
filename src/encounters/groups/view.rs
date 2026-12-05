@@ -723,7 +723,7 @@ fn member_row(
                 || (creature.detail.clone(), creature.hp_missing),
                 |changed| {
                     (
-                        super::super::creature_detail(entry, creature.party, Some(changed)),
+                        super::super::creature_detail(entry, creature.member.as_ref(), Some(changed)),
                         changed.max_hp.is_none(),
                     )
                 },
