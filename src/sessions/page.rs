@@ -8,6 +8,7 @@ use super::{
     without_empty_sections, without_own_heading,
 };
 use crate::design::Color;
+use crate::design::save_row::SaveWord;
 use crate::state_context::StateContext;
 use crate::{
     credentials::{self, KeySlot},
@@ -3516,15 +3517,19 @@ impl Sessions {
         let c = colors();
         let (icon, word, color) = match state {
             // A saved note is the calm, usual state: muted, never green, in every view.
-            DraftState::Clean | DraftState::Saved => (icons::OK, "Notes saved", c.document.clean),
-            DraftState::Unsaved => (icons::BUSY, "Saving…", c.muted),
-            DraftState::Conflict => (icons::WARN, "Changed on disk", c.document.external),
+            DraftState::Clean | DraftState::Saved => (icons::OK, SaveWord::Saved, c.document.clean),
+            DraftState::Unsaved => return SaveWord::Saving.status(),
+            DraftState::Conflict => return SaveWord::ChangedOnDisk.status(),
             // A moved or gone note keeps the draft safe and offers a choice, so it is a warning
             // here, in the rail and in its banner alike. A failed write stays an error (FM5).
-            DraftState::Missing => (icons::WARN, "Notes not saved", c.document.external),
-            DraftState::Failed(_) => (icons::ERROR, "Notes not saved", c.document.invalid),
+            DraftState::Missing => (icons::WARN, SaveWord::NotSaved, c.document.external),
+            DraftState::Failed(_) => return SaveWord::NotSaved.status(),
         };
-        Status { icon, word, color }
+        Status {
+            icon,
+            word: word.words(),
+            color,
+        }
     }
 
     pub fn attention_status(&self) -> Option<Status<'static>> {
@@ -3538,12 +3543,12 @@ impl Sessions {
     fn draft_status(state: &DraftState) -> Status<'static> {
         let c = colors();
         let (icon, word, color) = match state {
-            DraftState::Clean => (icons::OK, "Saved", c.document.clean),
-            DraftState::Saved => (icons::OK, "Saved", c.document.saved),
-            DraftState::Unsaved => (icons::DRAFT, "Unsaved", c.document.unsaved),
+            DraftState::Clean => (icons::OK, SaveWord::Saved.words(), c.document.clean),
+            DraftState::Saved => (icons::OK, SaveWord::Saved.words(), c.document.saved),
+            DraftState::Unsaved => (icons::DRAFT, SaveWord::Unsaved.words(), c.document.unsaved),
             DraftState::Conflict => (icons::WARN, "Changed on disk", c.document.external),
             DraftState::Missing => (icons::WARN, "File gone", c.document.external),
-            DraftState::Failed(_) => (icons::ERROR, "Not saved", c.document.invalid),
+            DraftState::Failed(_) => (icons::ERROR, SaveWord::NotSaved.words(), c.document.invalid),
         };
         Status { icon, word, color }
     }
@@ -5526,13 +5531,13 @@ mod tests {
         let moved = Sessions::note_save_status(&draft);
         assert_eq!(
             (moved.icon, moved.word, moved.color),
-            (icons::WARN, "Notes not saved", colors().document.external)
+            (icons::WARN, "Not saved", colors().document.external)
         );
         draft.state = DraftState::Failed("This file is read only.".into());
         let failed = Sessions::note_save_status(&draft);
         assert_eq!(
             (failed.icon, failed.word, failed.color),
-            (icons::ERROR, "Notes not saved", colors().document.invalid)
+            (icons::ERROR, "Not saved", colors().document.invalid)
         );
     }
 

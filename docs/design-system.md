@@ -946,6 +946,13 @@ Save waits, Discard and the campaign-switch reason. The caller says what is true
 follows `DraftState::can_save` through the root's save owner (`gui::pages::save_key`). The root's `Save`
 binding is the only `Ctrl+S` binding: `design::results::STAGED` counts it, so a page cannot add its own.
 
+The words of a save state are one set, wherever work saves (a Save, an autosave, a staged change): `Saved`,
+`Saving…` (an autosave that has not written yet), `Unsaved` and `Not saved` (the disk refused the write).
+`SaveWord` owns them (`words`, `status`); a view that shows a save state takes its word there, and its tone may
+be its context's (a saved session note is muted). The design lint refuses those words, and the forms they
+replaced (`Notes saved`), anywhere else (`phrase-owner`). A line on another page that names its work keeps its
+subject (the rail's `Notes not saved`).
+
 A save row keeps its state and quiet `Discard` at the left and `Save` at the right. A draft that Save's own check
 refuses says `Invalid`, changed or not: validity comes before whether the text changed. An encounter draft is
 the exception: it says `Invalid` only while it has changes, because a clean one has nothing for Save to refuse, and
@@ -3332,8 +3339,8 @@ Write) follows the frame's.
 Stored line breaks stay unchanged. Events and recordings follow column width;
 book prose keeps READER_MEASURE. The gallery's Markdown sheet shows both
 views of one note. Autosave runs two seconds after editing; show muted Saving… with the busy icon during
-delay. Disk changes stop saving and open the comparison in Keeping a draft. Missing notes show Notes not saved
-with warning status in header and rail, the tone of their banner: the draft is safe and the DM has a choice.
+delay. Disk changes stop saving and open the comparison in Keeping a draft. Missing notes show Not saved
+with warning status in header (the rail says Notes not saved), the tone of their banner: the draft is safe and the DM has a choice.
 A failed write stays an error. Rail conflicts say Notes changed, with Notes changed on disk on hover
 and for accessibility.
 
@@ -3344,8 +3351,8 @@ tabs, a conflict) or the whole room (Recordings, a group being edited in the nar
 before the title line paints, gives the title line, the tab row and the plan and note columns the same edges, a
 dragged edge included. When that edge leaves less than 640 px, save state and
 Details sit beside Read on the content tab row. Read and Write sit there while notes are visible. An empty
-Read view keeps only its inline Write link; hide tab-row Write until the note has content. Notes saved
-centres on the title action row. A saved note is the calm, usual state: `✓ Notes saved` is muted
+Read view keeps only its inline Write link; hide tab-row Write until the note has content. Saved
+centres on the title action row. A saved note is the calm, usual state: `✓ Saved` is muted
 (`document.clean`) on the session page and in the Notes panel, also just after a write. Last time is one line linking the previous session and recap, with full recap
 on hover. When another note shares that session's title, the link adds its file name
 (`Session 1: The Bridge (Session 1 - The Bridge.md)`), as the list's second line does. The preview is the

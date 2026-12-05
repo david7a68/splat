@@ -294,7 +294,7 @@ fn status(status: &design::Status<'_>) -> kit::Status {
     kit::Status::of(status)
 }
 
-/// The save state beside Keys and at the end of each footer: `Saved`, `Not saved`, the copy's
+/// The save state beside Keys and at the end of each footer (`Saved`, `Unsaved`, `Not saved`), the copy's
 /// label, and the file's path on hover (`save_status`).
 fn save_status(run: &Run) -> impl IntoElement {
     let value = run.save_status_value();

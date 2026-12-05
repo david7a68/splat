@@ -1528,17 +1528,14 @@ fn status_field(
         .max_w(theme::FORM_WIDTH)
         .child(kit::field("Status", None, None, field));
     if unsaved {
-        let c = theme::colors();
         block = block.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(theme::S)
-                .child(kit::status(&kit::Status::new(
-                    icons::DRAFT,
-                    "Unsaved",
-                    c.document.unsaved,
+                .child(kit::status(&kit::Status::of(
+                    &crate::design::save_row::SaveWord::Unsaved.status(),
                 )))
                 .child(
                     kit::Button::secondary(host.id("world-save-status"), "Save status")

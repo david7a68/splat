@@ -852,24 +852,13 @@ impl Run {
     }
 
     pub fn save_status_value(&self) -> Status<'static> {
+        use crate::design::save_row::SaveWord;
         if self.strip().not_saved {
-            Status {
-                icon: icons::ERROR,
-                word: "Not saved",
-                color: colors().document.invalid,
-            }
+            SaveWord::NotSaved.status()
         } else if !self.dirty {
-            Status {
-                icon: icons::OK,
-                word: "Saved",
-                color: colors().document.saved,
-            }
+            SaveWord::Saved.status()
         } else {
-            Status {
-                icon: icons::DRAFT,
-                word: "Not saved",
-                color: colors().document.unsaved,
-            }
+            SaveWord::Unsaved.status()
         }
     }
 
