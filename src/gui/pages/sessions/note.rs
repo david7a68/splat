@@ -718,8 +718,8 @@ fn parts(
                                             EmbedFrom::Session(session) => {
                                                 root.app.sessions.gv_open_session(*session);
                                             }
-                                            EmbedFrom::Note(target) => {
-                                                root.app.sessions.gv_open_link(target);
+                                            EmbedFrom::Note(note) => {
+                                                root.app.sessions.gv_open_entry(*note);
                                             }
                                         }
                                         cx.notify();

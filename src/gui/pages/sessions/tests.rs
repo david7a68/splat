@@ -345,6 +345,14 @@ fn read_draws_obsidian_constructs() {
             ["Ferry Landing", "Ferry Landing"],
             "only the campaign's own note is embedded"
         );
+        assert!(
+            shown_words(&parts).contains(&format!("[Gate](<{}Gate>)", crate::markdown_view::NOTE_LINK))
+                && !parts
+                    .iter()
+                    .any(|part| matches!(part, ReadPart::Gone(words) if words.contains("Gate"))),
+            "a Library entry's embed stays a link: {:?}",
+            shown_words(&parts)
+        );
         let (whole, guards) = (embeds[0].1, embeds[1].1);
         assert!(
             whole.contains("An iron gate on the north road.")
@@ -355,20 +363,46 @@ fn read_draws_obsidian_constructs() {
             guards.contains("Two guards stand watch at night.") && !guards.contains("iron gate"),
             "the heading's words only: {guards:?}"
         );
-        let shown: String = parts
-            .iter()
-            .map(|part| match part {
-                ReadPart::Words(words) | ReadPart::Gone(words) => words.as_str(),
-                ReadPart::Embed { words, .. } => words.as_str(),
-            })
-            .collect();
+        let shown = shown_words(&parts);
         assert!(
             shown.contains("The party paid the toll.")
                 && !shown.contains("ferryman lies")
                 && !shown.contains("must not see"),
             "Read hides comments: {shown:?}"
         );
+        // The embed's `From` link opens the note it showed, by its id, in Lookup.
+        let from = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("id:session-read-") && name.ends_with("-from"))
+            .expect("the embed's From link");
+        shell.click(&from);
+        shell.settle();
+        let opened = shell.read(|root| match root.app.lookup.showing() {
+            crate::lookup::panel_view::Showing::Entry(at) => root
+                .app
+                .lookup
+                .index()
+                .map(|index| index.items[at].entry.path.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            opened.as_deref(),
+            Some("Ferry Landing.md"),
+            "the From link opens the embedded note"
+        );
     }
+}
+
+/// Every word of Read's parts, in order.
+fn shown_words(parts: &[crate::sessions::page::gpui_facade::ReadPart]) -> String {
+    use crate::sessions::page::gpui_facade::ReadPart;
+    parts
+        .iter()
+        .map(|part| match part {
+            ReadPart::Words(words) | ReadPart::Gone(words) => words.as_str(),
+            ReadPart::Embed { words, .. } => words.as_str(),
+        })
+        .collect()
 }
 
 #[test]

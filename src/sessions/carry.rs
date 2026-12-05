@@ -1462,7 +1462,7 @@ impl Sessions {
                                 name: name.to_owned(),
                             }),
                             Some(Some(words)) => Shown::Words {
-                                from: EmbedFrom::Note(name.to_owned()),
+                                from: EmbedFrom::Note(item.entry.id),
                                 label: item.entry.name.clone(),
                                 words: super::words_to_read(&words, book),
                             },
@@ -1955,9 +1955,15 @@ mod tests {
         assert!(!shown.contains("A twin."), "no silent pick: {shown}");
         // An embed between comment lines is hidden with them, and the closing mark ends the
         // comment: the words after it show, and no mark does.
-        assert!(!shown.contains("Secret"), "{shown}");
-        assert!(shown.contains("After the comment."), "{shown}");
-        assert!(!shown.contains("%%"), "{shown}");
+        assert!(
+            !shown.contains("Secret"),
+            "an embed in a comment is hidden: {shown}"
+        );
+        assert!(
+            shown.contains("After the comment."),
+            "the closing mark ends the comment: {shown}"
+        );
+        assert!(!shown.contains("%%"), "no comment mark shows: {shown}");
         // The last note is renamed outside Splat: its embed now names nothing, and says so.
         fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
         page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
@@ -1974,7 +1980,10 @@ mod tests {
         fs::write(root.path().join("Gate.md"), "The gate is bronze.\n").unwrap();
         page.carries.scanned();
         let shown = read(&mut page, &index);
-        assert!(shown.contains("Gate\nThe gate is bronze."), "{shown}");
+        assert!(
+            shown.contains("Gate\nThe gate is bronze."),
+            "the embed reads the file now: {shown}"
+        );
         assert!(!shown.contains("The gate is iron."), "{shown}");
         fs::remove_file(root.path().join("Gate.md")).unwrap();
         page.carries.scanned();
