@@ -193,6 +193,7 @@ pub(crate) fn render(
             .choice(Choice::new(MessageChoice::Choice("Play this one"), ()));
         page = page.child(div().pb(S).children(kit::messages::lines(
             "timeline-dated",
+            &notices_scope(),
             vec![notice.into_plain()],
             cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
                 if pressed.take().is_some() {
@@ -228,9 +229,15 @@ pub(crate) fn render(
             ),
             Some(start),
         );
-        let footer = list_footer(root, None, cx);
+        let scope = list_scope();
+        let footer = list_footer(root, None, &scope, cx);
         return page
-            .child(pane("timeline-empty", body.into_any_element(), footer))
+            .child(pane(
+                "timeline-empty",
+                &scope,
+                body.into_any_element(),
+                footer,
+            ))
             .into_any_element();
     }
     {
@@ -267,24 +274,29 @@ pub(crate) fn render(
                     cx.notify();
                 }));
             let form = detail::render(root, &id, page_width, window, cx);
-            let footer = list_footer(root, Some(&id), cx);
+            // Narrow, the open event's pane holds the list's footer: one scope.
+            let scope = detail_scope();
+            let footer = list_footer(root, Some(&id), &scope, cx);
             return page
                 .child(back)
-                .child(pane("timeline-detail-pane", form, footer))
+                .child(pane("timeline-detail-pane", &scope, form, footer))
                 .into_any_element();
         }
         let list = list::render(root, window, cx);
-        let footer = list_footer(root, None, cx);
+        let scope = list_scope();
+        let footer = list_footer(root, None, &scope, cx);
         return page
-            .child(pane("timeline-list-pane", list, footer))
+            .child(pane("timeline-list-pane", &scope, list, footer))
             .into_any_element();
     }
     let Some(id) = open else {
         let list = list::render(root, window, cx);
-        let footer = list_footer(root, None, cx);
+        let scope = list_scope();
+        let footer = list_footer(root, None, &scope, cx);
         return page
             .child(div().flex_1().min_h_0().max_w(LIST_MEASURE).child(pane(
                 "timeline-list-pane",
+                &scope,
                 list,
                 footer,
             )))
@@ -296,9 +308,12 @@ pub(crate) fn render(
     let content = page_width.min(LIST_MEASURE + detail_width(page_width));
     let width = column.width(content, cx);
     let list = list::render(root, window, cx);
-    let footer = list_footer(root, Some(&id), cx);
+    let scope = list_scope();
+    let footer = list_footer(root, Some(&id), &scope, cx);
     let form = detail::render(root, &id, width - S, window, cx);
-    let detail = div()
+    // The open event is a scope of its own: Ctrl+Z there never presses the list's Undo.
+    let detail = detail_scope()
+        .surface(div())
         .size_full()
         .pl(S)
         .border_l(HAIRLINE_WIDTH)
@@ -313,6 +328,7 @@ pub(crate) fn render(
             .w(content)
             .child(div().flex_1().min_w_0().h_full().pr(S).child(pane(
                 "timeline-list-pane",
+                &scope,
                 list,
                 footer,
             )))
@@ -321,10 +337,30 @@ pub(crate) fn render(
     .into_any_element()
 }
 
-/// A column with its body and its message footer under it.
-fn pane(id: &'static str, body: AnyElement, footer: Vec<AnyElement>) -> impl IntoElement {
-    div()
-        .id(id)
+/// The scope of the page's notices above the panes: they have no Undo, and no surface.
+fn notices_scope() -> kit::UndoScope {
+    kit::UndoScope::new("timeline-notices")
+}
+
+/// The Undo scope of the event list (`kit::undo_key`).
+fn list_scope() -> kit::UndoScope {
+    kit::UndoScope::new("timeline-list")
+}
+
+/// The Undo scope of the open event's column (`kit::undo_key`).
+pub(super) fn detail_scope() -> kit::UndoScope {
+    kit::UndoScope::new("timeline-detail")
+}
+
+/// A column with its body and its message footer under it, the surface of `scope`.
+fn pane(
+    id: &'static str,
+    scope: &kit::UndoScope,
+    body: AnyElement,
+    footer: Vec<AnyElement>,
+) -> impl IntoElement {
+    scope
+        .surface(div().id(id))
         .flex()
         .flex_col()
         .flex_1()
@@ -351,6 +387,7 @@ fn pane(id: &'static str, body: AnyElement, footer: Vec<AnyElement>) -> impl Int
 fn list_footer(
     root: &mut SplatRoot,
     open: Option<&str>,
+    scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let app = &mut root.app;
@@ -369,6 +406,7 @@ fn list_footer(
     let open = open.map(str::to_owned);
     kit::messages::lines(
         "timeline-footer",
+        scope,
         lines,
         cx.listener(
             move |root, pressed: &kit::messages::Pressed<ListAct>, _, cx| {
@@ -429,6 +467,7 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
             .pb(L)
             .children(kit::messages::lines(
                 "timeline-problem",
+                &notices_scope(),
                 vec![message.into_plain()],
                 cx.listener(|root, pressed: &kit::messages::Pressed<Repair>, _, cx| {
                     let Some(press) = pressed.take() else {

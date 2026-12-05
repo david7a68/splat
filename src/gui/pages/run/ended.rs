@@ -185,12 +185,17 @@ fn undo_or_continue(run: &Run, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     if !run.history.is_empty() && run.undo_blocked().is_none() {
         let label = run.undo_label();
         parts.push(
-            super::undo_button(run, "run-undo", label, Density::Glance)
-                .on_click(on_run(cx, |run| {
+            super::undo_button(
+                run,
+                &super::page_scope(),
+                ("run-undo", label),
+                Density::Glance,
+                super::on_run_plain(cx, |run| {
                     run.undo();
                     run.return_focus = run.lookup_open;
-                }))
-                .into_any_element(),
+                }),
+            )
+            .into_any_element(),
         );
     }
     parts
@@ -213,7 +218,7 @@ fn ended_panel(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> i
         );
     }
     column = column
-        .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run)));
+        .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run, cx)));
     div()
         .flex()
         .flex_col()

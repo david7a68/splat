@@ -7,8 +7,8 @@ use super::common::reason;
 use crate::gui::theme::{Density, L, S, Type, XL, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Styled,
+    div, px,
 };
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR, parts};
 use splat_encounters_ui::encounters::model::{ChangeEdit, ChangesOf};
@@ -132,7 +132,9 @@ pub(super) fn list(
     let sources = sources(root);
     let lines = shown_lines(Some(&state), &owner, &stored);
     let stored = Arc::new(stored);
-    let mut list = div().flex().flex_col().gap(XS);
+    // The list is its own Undo scope: Ctrl+Z with the keyboard in it presses its removal's Undo.
+    let scope = kit::UndoScope::new(ElementId::Name(format!("loot:{key}").into()));
+    let mut list = scope.surface(div()).flex().flex_col().gap(XS);
     for at in 0..lines.len() {
         list = list.child(line_row(
             &key,
@@ -150,22 +152,26 @@ pub(super) fn list(
         let (key, owner, stored) = (key.clone(), owner.clone(), stored.clone());
         list = list.child(
             // A removal is a finished change: the success tone, as every finished change has.
-            kit::Message::new(kit::Tone::Success, words).small().action(
-                kit::Button::quiet(
-                    ElementId::Name(format!("loot-undo:{key}").into()),
-                    "Undo remove loot",
-                )
-                .icon(icons::UNDO)
-                .density(Density::Read)
-                .line_start()
-                .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                    change(root, &key, &owner, &stored, |lines, state| {
-                        lines.insert(at.min(lines.len()), line.clone());
-                        state.removed = None;
+            kit::Message::new(kit::Tone::Success, words)
+                .small()
+                .action({
+                    let id = ElementId::Name(format!("loot-undo:{key}").into());
+                    let press = cx.listener(move |root: &mut SplatRoot, _: &(), _, cx| {
+                        change(root, &key, &owner, &stored, |lines, state| {
+                            lines.insert(at.min(lines.len()), line.clone());
+                            state.removed = None;
+                        });
+                        cx.notify();
                     });
-                    cx.notify();
-                })),
-            ),
+                    kit::Undo::new(
+                        &scope,
+                        None,
+                        kit::Button::quiet(id, "Undo remove loot")
+                            .density(Density::Read)
+                            .line_start(),
+                        move |window, cx| press(&(), window, cx),
+                    )
+                }),
         );
     }
     list.child(add_row(
@@ -726,30 +732,17 @@ fn suggestion(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let name = title.clone();
-    let id = ElementId::Name(id.into());
-    let id_name = kit::button::element_name(&id);
-    let row = kit::target(
-        div()
-            .id(id)
-            .flex()
-            .flex_row()
-            .items_baseline()
-            .gap(S)
-            .px(S)
-            .min_h(Density::Read.control())
-            .rounded(crate::gui::theme::RADIUS_CONTROL)
-            .cursor_pointer()
-            .when(chosen, |row| row.bg(c.selected))
-            .hover(|row| row.bg(c.hover))
-            .child(kit::text(Type::Body, c.text, title))
-            .child(kit::text(Type::Small, c.muted, detail))
-            .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                act(root);
-                cx.notify();
-            })),
-        name,
-    );
-    // Its id names it too, so a test finds a row by what it adds.
-    kit::target(row, id_name)
+    // The arrows choose it from the add field, which keeps the keyboard: a listed row, with the
+    // selected look while it is chosen.
+    kit::Row::new(ElementId::Name(id.into()), title.clone())
+        .height(Density::Read.control())
+        .grows()
+        .listed()
+        .selected(chosen)
+        .child(kit::text(Type::Body, c.text, title))
+        .child(kit::text(Type::Small, c.muted, detail))
+        .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+            act(root);
+            cx.notify();
+        }))
 }
