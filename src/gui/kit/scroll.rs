@@ -16,13 +16,22 @@ use gpui::{
 use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 
 /// A column that fills its parent and scrolls its `content` up and down.
+/// Its view, less the bar's lane, is the room of the layers its content opens (`kit::layer`).
 pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
     div()
-        .id(id.into())
+        .relative()
         .size_full()
         .min_h_0()
-        .overflow_y_scrollbar()
-        .child(lane(content))
+        .child(super::layer::room_start(SCROLL_BAR_WIDTH))
+        .child(
+            div()
+                .id(id.into())
+                .size_full()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .child(lane(content)),
+        )
+        .child(super::layer::room_end())
 }
 
 /// A scroll column whose offset the page keeps and moves (`handle.scroll_to_item`,
@@ -44,6 +53,8 @@ pub fn scroll_column_with(
         .relative()
         .size_full()
         .min_h_0()
+        // Its view, less the bar's lane, is the room of the layers its content opens.
+        .child(super::layer::room_start(SCROLL_BAR_WIDTH))
         .child(
             div()
                 .id(id)
@@ -52,6 +63,7 @@ pub fn scroll_column_with(
                 .track_scroll(handle)
                 .child(lane(content)),
         )
+        .child(super::layer::room_end())
         .vertical_scrollbar(handle)
 }
 

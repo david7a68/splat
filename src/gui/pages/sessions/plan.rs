@@ -835,9 +835,16 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
         let inner = &rest[start + 2..start + end];
         let (target, shown) = inner.split_once('|').unwrap_or((inner, inner));
         let target = target.split('#').next().unwrap_or(target).to_owned();
-        let link = kit::Link::new(id(format!("plan-scene-link-{line}-{at}")), shown.to_owned())
-            .wrap()
-            .on_click(on(cx, PlanAct::ReadEncounter(target)));
+        // A scene's link opens as the session note's own links do: by its exact name.
+        let to = kit::markdown::link_index_of(cx)
+            .map(|index| crate::sessions::note_link_destination(&index, &target));
+        let link = kit::Link::object(
+            id(format!("plan-scene-link-{line}-{at}")),
+            shown.to_owned(),
+            to,
+        )
+        .wrap()
+        .on_click(on(cx, PlanAct::ReadEncounter(target)));
         at += 1;
         rest = &rest[start + end + 2..];
         // Words that touch the link (`[[Varra]]:`) follow it with no gap, as the note has them.
@@ -1470,8 +1477,13 @@ fn fight_row(
             div()
                 .flex()
                 .child(
-                    kit::Link::new(id(format!("plan-read-encounter-{path}")), "Read encounter")
-                        .on_click(on(cx, PlanAct::ReadEntry(row_id))),
+                    kit::Link::object(
+                        id(format!("plan-read-encounter-{path}")),
+                        "Read encounter",
+                        kit::markdown::link_index_of(cx)
+                            .and_then(|index| index.destination_of(row_id)),
+                    )
+                    .on_click(on(cx, PlanAct::ReadEntry(row_id))),
                 )
                 .into_any_element(),
             (probes, at),

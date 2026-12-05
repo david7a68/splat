@@ -20,6 +20,12 @@ pub trait Links {
     fn owner(&self, _index: usize) -> Option<String> {
         None
     }
+    /// Whether a link to the entry at `index` has a card: its file is the one the link index
+    /// knows by its id and path (`ContentIndex::entry`). The Library's links say no for a file
+    /// whose id and path another loaded file has: the index cannot tell which of them it holds.
+    fn has_card(&self, _index: usize) -> bool {
+        true
+    }
     /// Where an entry's resolved Spellcasting is kept, with the content's other caches; `None`
     /// to resolve it on each call.
     fn spell_cache(&self) -> Option<&super::spells::SpellCache> {
