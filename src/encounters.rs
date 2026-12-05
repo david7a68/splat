@@ -2937,8 +2937,8 @@ pub enum KeptResult {
     Discarded,
     GroupDiscarded,
     RunDeleted,
-    /// One removed group or encounter: each removal is its own object, with its own Undo, so a
-    /// later removal never ends an earlier one's (AGENTS.md: one Undo per object).
+    /// One removed group or encounter: each removed note is its own object, with its own Undo,
+    /// so a removal of another note never ends this one's (AGENTS.md: one Undo per object).
     Removed(Removal),
     /// `Encounter saved.` or `Group saved.` (`message`), with no Undo.
     Saved,
@@ -2947,9 +2947,11 @@ pub enum KeptResult {
     OptionsDiscarded,
 }
 
-/// Which removal a `KeptResult::Removed` names: issued once per Remove (`Encounters::removed`).
+/// Whose removal a `KeptResult::Removed` is: the removed note's id (`Encounters::removed`). A
+/// new removal of that note replaces its result; its path is held with it, and the result ends
+/// when the id or the path is in the campaign again (`end_reused_removals`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
-pub struct Removal(u64);
+pub struct Removal(Uuid);
 
 /// Whose kept result it is: the campaign and its kind. One of each kind per campaign, as each
 /// kind's data is held once (`discarded`, `deleted_run`, …). A campaign switch hides it.
@@ -3370,12 +3372,12 @@ pub struct Encounters {
     pub carry: Option<crate::encounter_run::Carry>,
     /// The saved run `Delete` last removed, for one step of undo.
     deleted_run: Option<crate::encounter_run::DeletedRun>,
-    /// Each group and encounter `Remove` took away this visit, with its own Undo
-    /// (`Undo remove encounter <name>`). An entry leaves when its Undo works, or at a reload,
-    /// as its path may be out of date then. No removal ends another's.
+    /// Each group and encounter `Remove` took away this visit, by the note's id, with its own
+    /// Undo (`Undo remove encounter <name>`). An entry leaves when its Undo works, at a reload,
+    /// and when its note's id or path is in the campaign again (`end_reused_removals`). Only a
+    /// removal of the same note replaces one. Its result in `kept` ends with it
+    /// (`end_gone_removals`).
     removed: std::collections::BTreeMap<Removal, groups::RemovedNote>,
-    /// The id the next removal takes.
-    next_removal: u64,
     /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
     /// footers show them newest first. The store itself lives as long as the page; a result
     /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
@@ -4568,6 +4570,7 @@ impl Encounters {
         // Its path can be out of date after this, so undo could put it where nothing lists it.
         self.deleted_run = None;
         self.removed.clear();
+        self.end_gone_removals();
         self.active = Some(campaign.clone());
         self.draft = None;
         self.group_draft = None;
@@ -4889,6 +4892,7 @@ impl Encounters {
                 snapshot.basis = Some(basis);
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
+                self.end_reused_removals();
                 // A run saved after the read listed the folder (the read's other folders had no
                 // change): the runs are read again before any frame draws the list.
                 self.follow_run_folder();
@@ -4956,6 +4960,7 @@ impl Encounters {
                 // Every new snapshot, however it was read, says the same about the run folder.
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
+                self.end_reused_removals();
                 self.note_run_facts();
             }
             Err(e) => {
@@ -5341,21 +5346,6 @@ impl Encounters {
                 });
             }
         }
-        // A removal's result ends with its data: its Undo worked, or a reload dropped it.
-        let gone: Vec<KeptResult> = self
-            .kept
-            .newest_first(root.as_path())
-            .map(|shown| shown.value().0.kind)
-            .filter(
-                |kind| matches!(kind, KeptResult::Removed(id) if !self.removed.contains_key(id)),
-            )
-            .collect();
-        for kind in gone {
-            self.kept.owner_changed(&KeptOwner {
-                root: root.clone(),
-                kind,
-            });
-        }
         self.kept
             .newest_first(root.as_path())
             .map(|shown| shown.value().0.kind)
@@ -5499,6 +5489,47 @@ impl Encounters {
             }
         });
         self.kept = kept;
+        // An Undo of a removal reads the campaign again, which can end other removals.
+        self.end_gone_removals();
+    }
+
+    /// End each removal whose note is in the campaign again: a note with its id (a sync put
+    /// it back, or at another path), or a file at its path. Its Undo would put a second note
+    /// with that id, or old words over newer ones. Runs when a read of the notes lands.
+    fn end_reused_removals(&mut self) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        if self.removed.is_empty() {
+            return;
+        }
+        let mut ids = std::collections::HashSet::new();
+        let mut paths = std::collections::HashSet::new();
+        for template in snapshot.templates.iter() {
+            ids.insert(template.id);
+            paths.insert(template.path.as_str());
+        }
+        for group in snapshot.groups.iter() {
+            ids.insert(group.id);
+            paths.insert(group.path.as_str());
+        }
+        self.removed.retain(|_, removed| {
+            !(ids.contains(&removed.id)
+                || paths.contains(removed.shown_path.as_str())
+                || removed.path_taken())
+        });
+        self.end_gone_removals();
+    }
+
+    /// End the result of each removal that `removed` no longer holds, in every campaign's
+    /// scope: its Undo worked, a reload dropped it, or its note is back. Runs where `removed`
+    /// changes, never on a frame.
+    fn end_gone_removals(&mut self) {
+        let removed = &self.removed;
+        self.kept.end_unreachable(|mark| match mark.0.kind {
+            KeptResult::Removed(id) => removed.contains_key(&id),
+            _ => true,
+        });
     }
 
     /// Move the encounter draft's new results into the store, with their data (the order is
@@ -5877,7 +5908,19 @@ impl Encounters {
                 }
             }
             KeptResult::Removed(id) => {
+                let Some(noun) = self.removed.get(&id).map(groups::RemovedNote::noun) else {
+                    return false;
+                };
+                // The note must still be the one removed: read the campaign now, and refuse
+                // when a note with its id or a file at its path is there.
+                if let Some((active, modules)) = campaign {
+                    self.reload_snapshot(active, modules);
+                }
                 let Some(removed) = self.removed.get(&id) else {
+                    self.error = Some(format!(
+                        "The {noun} did not come back: a note with its id or its path is in \
+                         the campaign now."
+                    ));
                     return false;
                 };
                 match removed.restore() {
@@ -5931,8 +5974,8 @@ impl Encounters {
         match self.remove_shown(active, path, kind) {
             Ok(removed) => {
                 let unsynced = removed.unsynced.clone();
-                let id = Removal(self.next_removal);
-                self.next_removal += 1;
+                // The note owns its result: a new removal of it replaces the old one.
+                let id = Removal(removed.id);
                 self.removed.insert(id, removed);
                 self.stamp_kept(KeptResult::Removed(id));
                 self.reload_snapshot(active, campaigns.modules());

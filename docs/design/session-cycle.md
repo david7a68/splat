@@ -1721,8 +1721,8 @@ draws again from the file. It never looks for another line that reads the same (
   or the DM leaves the page. It has no time limit. Today's `Undo add` of an event keeps its 30 seconds
   (`UNDO_ADD_FOR`, `src/sessions/plan.rs:22`, `src/timeline/page.rs:13`).
 - **`Undo remove encounter <name>`:** as a saved group's `Undo remove group <name>`. It writes the file back
-  only when no file has that path. Each removal keeps its own Undo: removing another encounter or group does not
-  end it.
+  only when no file has that path and no note has its id. Each removed note keeps its own Undo: removing another
+  encounter or group does not end it; a read that finds its id or its path again does.
 - **A run step and a ledger entry** stay, also after a restart. `Undo remove` of a tracker's history is one step,
   as the Timeline's removal: the next Remove replaces it, and a restart ends it.
 - **An Undo shows where the DM acted,** also when the act changed a file that is not in view.

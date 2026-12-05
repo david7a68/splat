@@ -2268,8 +2268,10 @@ A Ready row's menu has `Remove` after Edit encounter. It acts only for an encoun
 (unfinished, ended, or unreadable but named), and is blocked with its reason otherwise. It removes the
 encounter's file and says `Removed encounter <name>.` with `Undo remove encounter <name>`, as a saved group's
 `Remove` does (`Removed group <name>.`, `Undo remove group <name>`); the Undo writes the file back only where no
-file has its path. Each removal is its own result with its own Undo, until that Undo or a reload of the
-campaign: a later removal of another encounter or group never ends it. A plan line that linked it gets no row, and its link in the note has the
+file has its path. Each removed note owns its result and its Undo, until that Undo, a reload of the
+campaign, a new removal of that note, or a read that finds its id or its path in the campaign again (a sync
+put it back, or moved it): a removal of another encounter or group never ends it. The Undo reads the
+campaign first and writes nothing when the note's id or path is in use. A plan line that linked it gets no row, and its link in the note has the
 hover `Not found in this campaign`.
 
 History opens read-only final state and log in place, outside the live-run slot. When a run opens there, by `Open`

@@ -304,6 +304,47 @@ fn a_new_encounter_is_built_saved_and_removed() {
         next,
         "Undo remove encounter leaves the turn taken between"
     );
+    // Review of PR 1080: a removal's result belongs to the note, its id and its path. A sync
+    // that puts the note back with other words ends it, so the next removal's Undo puts back
+    // the newer words; a sync of its id to another path ends it too, and no Undo makes a
+    // second note with that id.
+    let ashfall = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        campaign.path.join("Encounters/Ashfall Crossing.md")
+    });
+    let words = std::fs::read_to_string(&ashfall).expect("Ashfall Crossing's file");
+    let synced = format!("{words}Synced words.\n");
+    let remove_ashfall = |shell: &mut Shell| {
+        let menu = first_target(shell, "id:menu:Encounters/Ashfall Crossing");
+        shell.click(&menu);
+        shell.click("Remove");
+        assert!(!ashfall.exists(), "Remove takes the file away");
+    };
+    remove_ashfall(&mut shell);
+    std::fs::write(&ashfall, &synced).unwrap();
+    reload(&mut shell);
+    assert!(
+        !shown(&mut shell, "Removed encounter Ashfall Crossing."),
+        "a note put back at its path ends its removal's result"
+    );
+    remove_ashfall(&mut shell);
+    shell.click("Undo remove encounter Ashfall Crossing");
+    assert_eq!(
+        std::fs::read_to_string(&ashfall).unwrap(),
+        synced,
+        "Undo puts back the words its own removal took"
+    );
+    remove_ashfall(&mut shell);
+    let moved = ashfall.with_file_name("Ashfall Moved.md");
+    std::fs::write(&moved, &synced).unwrap();
+    reload(&mut shell);
+    assert!(
+        !shown(&mut shell, "Removed encounter Ashfall Crossing."),
+        "its id at another path ends its removal's result"
+    );
+    std::fs::rename(&moved, &ashfall).unwrap();
+    reload(&mut shell);
+    assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     // A Ready row's name opens the encounter, as Edit does.
     shell.click("Open Shrine of Cinders");
     assert!(
