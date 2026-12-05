@@ -362,7 +362,10 @@ fn a_new_encounter_is_built_saved_and_removed() {
         !shown(&mut shell, "Close the open run first."),
         "the editor of the open run's encounter offers Go to the run"
     );
-    assert!(shell.bounds("Go to the run").is_some(), "a clean draft goes back");
+    assert!(
+        shell.bounds("Go to the run").is_some(),
+        "a clean draft goes back"
+    );
     // Keep in Ready brings it to Ready during its run. A changed draft is saved on the way,
     // and the word says so.
     shell.click("Keep in Ready when played");

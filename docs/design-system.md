@@ -2521,8 +2521,8 @@ replaces its Roll button: the found thing first, then muted `<key> · <values> o
 uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
 Final state first, so the whole party's HP is in view, then `L`, then `LOOT`, a muted `N to roll`, secondary `Roll all N`
 and quiet `Copy loot` on one line, with the lists below. `Copy loot` copies what `Add rewards` writes
-(`rewards::reward_holders`): the encounter's loot, each creature's at 0 HP, and each standing creature's that the
-DM rolled. Under the outcome, the ended view shows the XP line that `Add rewards` writes in the session note,
+(`rewards::reward_holders`): the encounter's loot, each creature's at 0 HP, and of each standing creature only the
+results of the lines the DM rolled (its items and its rolls not made stay with it). Under the outcome, the ended view shows the XP line that `Add rewards` writes in the session note,
 from the same rewards (`Rewards::xp_words`): a creature whose XP is not known is named, with no award to enter.
 
 Run settings put Roll NPC initiative help directly below its dropdown, before the tie checkbox: `Run setup

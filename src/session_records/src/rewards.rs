@@ -67,8 +67,9 @@ pub fn holders<C>(name: &str, prep: &str, state: &State<C>) -> Vec<Holder> {
 }
 
 /// The loot a fight gives as its reward, for `Copy loot` and `Add rewards` alike: the
-/// encounter's, each creature's at 0 HP, and each standing creature's that the DM rolled. A
-/// rolled roll is a reward the DM chose to make, so it is never left out of the record.
+/// encounter's, each creature's at 0 HP, and each standing creature with a line the DM rolled.
+/// A rolled roll is a reward the DM chose to make, so it is never left out of the record; the
+/// standing creature's other lines stay with it (`note_lines`).
 pub fn reward_holders<C>(holders: Vec<Holder>, state: &State<C>) -> Vec<Holder> {
     let (open, standing): (Vec<Holder>, Vec<Holder>) =
         holders.into_iter().partition(|holder| holder.open);
@@ -79,11 +80,17 @@ pub fn reward_holders<C>(holders: Vec<Holder>, state: &State<C>) -> Vec<Holder> 
 }
 
 /// One holder's loot as lines for a session note: each roll's results, or the roll with
-/// `(not rolled)`, and words as the note has them. The flag marks a roll not made.
+/// `(not rolled)`, and words as the note has them. The flag marks a roll not made. A creature
+/// still standing gives only its rolled lines' results: its items and its rolls not made are
+/// still its own.
 pub fn note_lines<C>(state: &State<C>, holder: &Holder) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (at, line) in holder.lines.iter().enumerate() {
-        match (Loot::parse(line), state.loot.get(&place(&holder.key, at))) {
+        let found = state.loot.get(&place(&holder.key, at));
+        if !holder.open && found.is_none() {
+            continue;
+        }
+        match (Loot::parse(line), found) {
             (Loot::Roll { .. }, Some(found)) => {
                 out.extend(found.iter().map(|one| (one.text.clone(), false)));
             }

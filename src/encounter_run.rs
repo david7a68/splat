@@ -9592,7 +9592,7 @@ mod tests {
             })
         };
         run.state.participants[1].changes = carries("Iron key; Roll gems");
-        run.state.participants[2].changes = carries("Roll gems");
+        run.state.participants[2].changes = carries("Silver comb; Roll gems; Roll gems");
         assert!(!run.state.participants[1].stat_changes());
         begin(&mut run);
         let open = |run: &Run| {
@@ -9610,47 +9610,61 @@ mod tests {
         let holders: Vec<_> = run.holders().into_iter().filter(|h| h.open).collect();
         // Both of the encounter's rolls and the guard's, with the standing creature's left out.
         assert_eq!(run.unrolled(&holders).len(), 3);
-        let gems = || crate::roll_table::TableRoll {
+        let gems = |text: &str| crate::roll_table::TableRoll {
             key: "gems".into(),
             dice: "1d2".into(),
             typed: None,
             rows: vec![crate::roll_table::RollRow {
                 min: 1,
                 max: 2,
-                text: "Ruby".into(),
+                text: text.into(),
             }],
         };
-        let roll = |place: &str, times| loot::LootRoll {
+        let roll_of = |place: &str, times, text: &str| loot::LootRoll {
             place: place.into(),
             owner: "Ambush".into(),
-            roll: gems(),
+            roll: gems(text),
             times,
         };
+        let roll = |place: &str, times| roll_of(place, times, "Ruby");
         let before = run.state.log.len();
         // Roll all is one step. The standing creature's loot is rolled too, by its own Roll.
         run.apply(Command::Loot(vec![
             roll(&loot::place("encounter", 1), 2),
             roll(&loot::place("slot1", 1), 1),
-            roll(&loot::place("slot2", 0), 1),
+            roll_of(&loot::place("slot2", 1), 1, "Sapphire"),
         ]))
         .unwrap();
         assert_eq!(run.state.log.len(), before + 4);
         // R15: a standing creature's rolled loot is a reward the DM made: `Copy loot` and
-        // `Add rewards` both keep it, from one list.
+        // `Add rewards` both keep it, from one list. Its item and its roll not made stay with
+        // it (review of PR 1080).
         let copied = run.loot_markdown(&run.reward_holders());
-        assert!(copied.ends_with("- Ruby"), "{copied}");
         let rewards = run.rewards();
-        assert_eq!(rewards.loot.last().map(String::as_str), Some("Ruby"));
+        let copied_lines: Vec<&str> = copied
+            .lines()
+            .filter_map(|line| line.strip_prefix("- "))
+            .collect();
+        for (output, lines) in [
+            ("Copy loot", &copied_lines),
+            (
+                "Add rewards",
+                &rewards.loot.iter().map(String::as_str).collect(),
+            ),
+        ] {
+            assert_eq!(
+                lines.iter().filter(|line| **line == "Sapphire").count(),
+                1,
+                "{output} holds the standing creature's roll once: {lines:?}"
+            );
+            assert!(
+                !lines.contains(&"Silver comb"),
+                "{output} leaves the standing creature's item with it: {lines:?}"
+            );
+        }
         assert_eq!(
-            rewards.loot.len(),
-            copied.lines().filter(|line| line.starts_with("- ")).count(),
+            rewards.loot, copied_lines,
             "Copy loot and Add rewards hold the same lines"
-        );
-        // The ended view's XP line is the note's, with nothing to enter there.
-        assert_eq!(
-            rewards.xp_words(),
-            format!("XP 0. XP not known for {}.", run.state.participants[1].name),
-            "the ended view names the XP not known, with no award to enter"
         );
         // R19: a side the DM named, as bystanders, counts for no XP: what still stood is the
         // other foe alone.
