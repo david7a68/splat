@@ -345,8 +345,9 @@ fn read_draws_obsidian_constructs() {
             ["Ferry Landing", "Ferry Landing"],
             "only the campaign's own note is embedded"
         );
+        let gate = format!("[Gate](<{}Gate>)", crate::markdown_view::NOTE_LINK);
         assert!(
-            shown_words(&parts).contains(&format!("[Gate](<{}Gate>)", crate::markdown_view::NOTE_LINK))
+            shown_words(&parts).contains(&gate)
                 && !parts
                     .iter()
                     .any(|part| matches!(part, ReadPart::Gone(words) if words.contains("Gate"))),
