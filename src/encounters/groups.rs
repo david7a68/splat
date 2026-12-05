@@ -29,7 +29,8 @@ pub use view::{GroupFields, MemberRow};
 
 const FOLDER: &str = "Encounter Groups";
 const DEFAULT_SIDE: &str = "enemies";
-const ANY_ENCOUNTER: &str = "Any encounter";
+/// Belongs to's words for no encounter: a run of any encounter offers the group.
+pub const ANY_ENCOUNTER: &str = "Any encounter";
 const MISSING_ENCOUNTER: &str = "Deleted encounter";
 /// G122: the one message for a group whose encounter is gone, under Belongs to: the cause and
 /// the repair together. Save's check refuses with the same words, in place, so the footer does

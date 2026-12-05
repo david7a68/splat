@@ -334,9 +334,11 @@ pub struct GroupFields {
     /// The group's own id: its fields' key.
     pub id: Uuid,
     pub side: String,
-    /// Belongs to: `Any encounter`, then each encounter; the chosen one; its help or fault.
-    pub belongs: Vec<(Option<Uuid>, String)>,
-    pub belongs_chosen: Option<usize>,
+    /// Belongs to: the chosen encounter (`None`: any) and its words, looked up by its id; the
+    /// list of encounters is the picker's (`Encounters::belongs_find`), made only while it is
+    /// open.
+    pub belongs: Option<Uuid>,
+    pub belongs_words: String,
     pub belongs_help: Option<&'static str>,
     pub belongs_fault: Option<&'static str>,
     pub count: usize,
@@ -377,6 +379,171 @@ pub struct MemberRow {
     pub edit_name: String,
 }
 
+/// Belongs to's rows for some words (`Encounters::belongs_find`): the campaign's encounters whose
+/// names hold them, by a read of the name index, in the list's order; the open encounter's
+/// draft stands in place of its saved row, last.
+pub struct BelongsMatches {
+    shown: splat_content::matching::Shown,
+    /// The row of `shown` that is the open encounter's saved row.
+    skip: Option<usize>,
+    /// The open encounter, when its draft's name holds the words.
+    own: Option<Uuid>,
+}
+
+/// What Belongs to's rows were found from: the read of the encounters, and the open encounter
+/// with its draft's name. A kept search is good while it is the same.
+#[derive(Clone, PartialEq)]
+pub struct BelongsRevision(Option<design::memo::Revision>, Option<(Uuid, String)>);
+
+/// One row of Belongs to: an encounter's id, its name, and its file while another encounter has
+/// the name.
+pub struct BelongsRow {
+    pub id: Uuid,
+    pub name: String,
+    pub detail: Option<String>,
+}
+
+/// Where in a row of `shown` the place `place` is: `shown` is in the list's order.
+fn row_of(shown: &splat_content::matching::Shown, place: usize) -> Option<usize> {
+    let (mut low, mut high) = (0, shown.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if shown.at(middle).is_some_and(|at| at < place) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    (shown.at(low) == Some(place)).then_some(low)
+}
+
+impl BelongsMatches {
+    pub fn len(&self) -> usize {
+        self.shown.len() - usize::from(self.skip.is_some()) + usize::from(self.own.is_some())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The place in the list of row `row`, or `None` for the open encounter's own row.
+    fn place(&self, row: usize) -> Option<Option<usize>> {
+        let saved = self.shown.len() - usize::from(self.skip.is_some());
+        if row >= saved {
+            return (row == saved && self.own.is_some()).then_some(None);
+        }
+        let row = match self.skip {
+            Some(skip) if row >= skip => row + 1,
+            _ => row,
+        };
+        self.shown.at(row).map(Some)
+    }
+}
+
+impl Encounters {
+    /// The encounter whose editor holds the group at `at`, with its draft's name.
+    fn belongs_open(&self, at: GroupAt) -> Option<(Uuid, &str)> {
+        match at {
+            GroupAt::Open => None,
+            GroupAt::Owned(_) => self
+                .draft
+                .as_ref()
+                .map(|encounter| (encounter.id, encounter.name.as_str())),
+        }
+    }
+
+    /// What Belongs to's rows at `at` are found from (O(1) but the draft's name).
+    pub fn belongs_revision(&self, at: GroupAt) -> BelongsRevision {
+        BelongsRevision(
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.templates.revision()),
+            self.belongs_open(at)
+                .map(|(id, name)| (id, name.to_owned())),
+        )
+    }
+
+    /// The encounters whose names hold `words` (lower case; empty: every one): a read of the
+    /// name index, made once for each change of the words or of `belongs_revision`.
+    pub fn belongs_find(&self, at: GroupAt, words: &str) -> BelongsMatches {
+        let open = self.belongs_open(at);
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return BelongsMatches {
+                shown: splat_session_records::encounters::Templates::default().holding(words),
+                skip: None,
+                own: open
+                    .filter(|(_, name)| name.to_lowercase().contains(words))
+                    .map(|(id, _)| id),
+            };
+        };
+        let shown = snapshot.templates.holding(words);
+        let skip = open
+            .and_then(|(id, _)| snapshot.templates.place_of(id))
+            .and_then(|place| row_of(&shown, place));
+        BelongsMatches {
+            shown,
+            skip,
+            own: open
+                .filter(|(_, name)| name.to_lowercase().contains(words))
+                .map(|(id, _)| id),
+        }
+    }
+
+    /// Rows `range` of `matches`: only the rows the picker draws.
+    pub fn belongs_rows(
+        &self,
+        at: GroupAt,
+        matches: &BelongsMatches,
+        range: std::ops::Range<usize>,
+    ) -> Vec<BelongsRow> {
+        let templates = self.snapshot.as_ref().map(|snapshot| &snapshot.templates);
+        range
+            .filter_map(|row| match matches.place(row)? {
+                Some(place) => {
+                    let templates = templates?;
+                    let template = &templates[place];
+                    Some(BelongsRow {
+                        id: template.id,
+                        name: template.name.clone(),
+                        detail: templates.name_shared(&template.name).then(|| {
+                            std::path::Path::new(&template.path)
+                                .file_name()
+                                .map_or_else(
+                                    || template.path.clone(),
+                                    |name| name.to_string_lossy().into_owned(),
+                                )
+                        }),
+                    })
+                }
+                None => self.belongs_open(at).map(|(id, name)| BelongsRow {
+                    id,
+                    name: name.to_owned(),
+                    detail: None,
+                }),
+            })
+            .collect()
+    }
+
+    /// The row of `matches` that is the encounter `id`: index look-ups, no walk.
+    pub fn belongs_position(
+        &self,
+        at: GroupAt,
+        matches: &BelongsMatches,
+        id: Uuid,
+    ) -> Option<usize> {
+        if matches.own == Some(id) && self.belongs_open(at).is_some_and(|(open, _)| open == id) {
+            return Some(matches.len() - 1);
+        }
+        let place = self.snapshot.as_ref()?.templates.place_of(id)?;
+        let row = row_of(&matches.shown, place)?;
+        match matches.skip {
+            Some(skip) if row == skip => None,
+            Some(skip) if row > skip => Some(row - 1),
+            _ => Some(row),
+        }
+    }
+}
+
 impl Encounters {
     fn group_at(&self, at: GroupAt) -> Option<&GroupDraft> {
         match at {
@@ -401,29 +568,23 @@ impl Encounters {
                 .as_ref()
                 .map(|encounter| (encounter.id, encounter.name.clone())),
         };
-        let mut belongs: Vec<(Option<Uuid>, String)> = vec![(None, ANY_ENCOUNTER.to_owned())];
-        if let Some(snapshot) = snapshot {
-            belongs.extend(
-                snapshot
-                    .encounter_choices()
-                    .filter(|(id, _)| open.as_ref().is_none_or(|(open, _)| open != id))
-                    .map(|(id, name)| (Some(id), name.to_owned())),
-            );
-        }
-        if let Some((id, name)) = &open {
-            belongs.push((Some(*id), name.clone()));
-        }
         let current = draft
             .setup
             .encounter
             .as_ref()
             .and_then(|reference| reference.id);
-        let mut belongs_chosen = belongs.iter().position(|(id, _)| *id == current);
-        let gone = current.is_some() && belongs_chosen.is_none();
-        if gone {
-            belongs.push((current, MISSING_ENCOUNTER.to_owned()));
-            belongs_chosen = Some(belongs.len() - 1);
-        }
+        let found = current.and_then(|id| match &open {
+            Some((open, name)) if *open == id => Some(name.clone()),
+            _ => snapshot
+                .and_then(|snapshot| snapshot.templates.first_with_id(id))
+                .map(|template| template.name.clone()),
+        });
+        let gone = current.is_some() && found.is_none();
+        let belongs_words = match (current, found) {
+            (None, _) => ANY_ENCOUNTER.to_owned(),
+            (Some(_), Some(name)) => name,
+            (Some(_), None) => MISSING_ENCOUNTER.to_owned(),
+        };
         // In an encounter's editor, belonging to it goes without saying.
         let own = current.is_some() && current == open.as_ref().map(|(id, _)| *id);
         let unread =
@@ -461,8 +622,8 @@ impl Encounters {
         Some(GroupFields {
             id: draft.id(),
             side,
-            belongs,
-            belongs_chosen,
+            belongs: current,
+            belongs_words,
             belongs_help: match current {
                 _ if own => None,
                 None => Some("A run of any encounter offers this group."),

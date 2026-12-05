@@ -13,10 +13,10 @@ pub use super::forms::{
     CreatureAct, CreatureField, CreatureView, DuplicateRepair, NarrowPane, UnusedCreature,
 };
 pub use super::groups::view::{
-    ChangeEdit, ChangeHow, ChangeRowView, ChangesForm, ChangesOf, GroupAt, GroupCard, GroupFields,
-    OwnedAct, OwnedGroups, SideView,
+    BelongsMatches, BelongsRevision, BelongsRow, ChangeEdit, ChangeHow, ChangeRowView, ChangesForm,
+    ChangesOf, GroupAt, GroupCard, GroupFields, OwnedAct, OwnedGroups, SideView,
 };
-pub use super::groups::{GroupEdit, GroupView, MemberAct, MemberRow};
+pub use super::groups::{ANY_ENCOUNTER, GroupEdit, GroupView, MemberAct, MemberRow};
 
 /// What the page shows now (`Encounters::show_page`).
 pub enum PageShown {

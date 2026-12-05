@@ -98,16 +98,25 @@ impl Roster {
 }
 
 /// The encounter notes the page lists, in its order (by name, in any case), with where they are
-/// by id and by name, made with the rows (issue #1048). The rows are private: a walk of them goes
+/// by id and by name, and the words of their names, made with the rows (issue #1048). The rows are private: a walk of them goes
 /// through [`Templates::iter`], which counts each row (`walks::rows_walked`), and a run's
 /// encounter is a look-up.
-#[derive(Default)]
 pub struct Templates {
     rows: Vec<Template>,
     /// The first row with each id: two files can hold one id (a sync conflict's copy).
     by_id: std::collections::HashMap<Uuid, usize>,
     /// The row with each name; `None` when two rows have it.
     by_name: std::collections::HashMap<String, Option<usize>>,
+    /// The names' words, so a search reads only the rows its words can be in.
+    names: splat_content::matching::NameList,
+    /// This build of the rows: a kept search of them is good while it is the same.
+    revision: splat_design::ownership::Revision,
+}
+
+impl Default for Templates {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 impl Templates {
@@ -123,11 +132,35 @@ impl Templates {
                 .and_modify(|only: &mut Option<usize>| *only = None)
                 .or_insert(Some(at));
         }
+        let names =
+            splat_content::matching::NameList::new(rows.iter().map(|row| row.name.as_str()));
         Self {
             rows,
             by_id,
             by_name,
+            names,
+            revision: splat_design::ownership::Revised::new(()).revision(),
         }
+    }
+
+    /// This build of the rows: it changes whenever they can.
+    pub fn revision(&self) -> splat_design::ownership::Revision {
+        self.revision
+    }
+
+    /// The rows whose names hold `words` (in lower case), in the page's order: an index read.
+    pub fn holding(&self, words: &str) -> splat_content::matching::Shown {
+        self.names.holding(words)
+    }
+
+    /// The place of the first row with the id `id`.
+    pub fn place_of(&self, id: Uuid) -> Option<usize> {
+        self.by_id.get(&id).copied()
+    }
+
+    /// Whether another row has this row's name.
+    pub fn name_shared(&self, name: &str) -> bool {
+        matches!(self.by_name.get(name), Some(None))
     }
 
     /// Every row, in the page's order: a walk, and each row it passes is counted.

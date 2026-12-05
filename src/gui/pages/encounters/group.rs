@@ -15,8 +15,10 @@ use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::model::{
-    ChangesOf, GroupAt, GroupFields, GroupView, HeadAct, MemberAct, MemberRow, NarrowPane,
+    ANY_ENCOUNTER, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields, GroupView,
+    HeadAct, MemberAct, MemberRow, NarrowPane,
 };
+use uuid::Uuid;
 
 /// The group editor.
 pub(super) fn render(
@@ -300,7 +302,6 @@ pub(super) fn fields(
             },
             cx,
         ));
-    let ids: Vec<_> = view.belongs.iter().map(|(id, _)| *id).collect();
     let belongs = div()
         .flex()
         .flex_row()
@@ -309,26 +310,26 @@ pub(super) fn fields(
         .child(label("Belongs to"))
         .child(
             div().flex_1().child(
-                kit::Dropdown::keyed(
+                kit::Picker::new(
                     ElementId::Name(format!("group-belongs:{key}").into()),
                     "Belongs to",
-                    view.belongs
-                        .iter()
-                        .map(|(id, name)| (format!("{id:?}"), name.clone()))
-                        .collect::<Vec<_>>(),
-                    view.belongs_chosen,
+                    Belongs(at),
+                    cx,
                 )
+                .chosen(view.belongs_words.clone(), view.belongs)
+                .search_name("Find an encounter")
+                .clear(ANY_ENCOUNTER)
                 .density(Density::Read)
-                .on_select(cx.listener(
-                    move |root: &mut SplatRoot, index: &usize, _, cx| {
-                        if let Some(id) = ids.get(*index) {
-                            root.app
-                                .encounters
-                                .edit_group_at(at, |group| group.belongs(*id));
-                        }
-                        cx.notify();
-                    },
-                )),
+                .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
+                    let encounter = match pick {
+                        kit::Pick::Row(id) => Some(id),
+                        kit::Pick::Clear | kit::Pick::Create(_) => None,
+                    };
+                    root.app
+                        .encounters
+                        .edit_group_at(at, |group| group.belongs(encounter));
+                    cx.notify();
+                }),
             ),
         );
     let mut heading = kit::label("Members", view.count);
@@ -386,6 +387,51 @@ pub(super) fn fields(
             }),
         ),
     ))
+}
+
+/// Belongs to's encounters, as the picker asks for them: the campaign's name index, read once
+/// for each change of the words or of the encounters (`Encounters::belongs_find`), and only the
+/// rows in view.
+struct Belongs(GroupAt);
+
+impl kit::PickerSource<SplatRoot> for Belongs {
+    type Key = Uuid;
+    type Matches = BelongsMatches;
+    type Revision = BelongsRevision;
+
+    fn revision(&self, root: &SplatRoot) -> BelongsRevision {
+        root.app.encounters.belongs_revision(self.0)
+    }
+
+    fn find(&self, root: &SplatRoot, words: &str) -> BelongsMatches {
+        root.app.encounters.belongs_find(self.0, words)
+    }
+
+    fn count(&self, matches: &BelongsMatches) -> usize {
+        matches.len()
+    }
+
+    fn rows(
+        &self,
+        root: &SplatRoot,
+        matches: &BelongsMatches,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<Uuid>> {
+        root.app
+            .encounters
+            .belongs_rows(self.0, matches, range)
+            .into_iter()
+            .map(|row| kit::PickerRow {
+                key: row.id,
+                words: row.name.into(),
+                detail: row.detail.map(Into::into),
+            })
+            .collect()
+    }
+
+    fn position(&self, root: &SplatRoot, matches: &BelongsMatches, id: &Uuid) -> Option<usize> {
+        root.app.encounters.belongs_position(self.0, matches, *id)
+    }
 }
 
 fn act(
