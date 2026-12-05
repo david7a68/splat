@@ -1,7 +1,9 @@
 //! Creature facts for finding creatures: habitat, type, size, alignment, challenge,
 //! movement, senses, languages and damage or condition defences. The values come from
 //! the creature's Stat block fields. A filter keeps the creatures that have one of the
-//! chosen values for each fact, and search words can name these facts too.
+//! chosen values for each fact, and search words can name these facts too. A World note has
+//! its type, status and tags ([`Facet::WorldType`], [`Facet::WorldStatus`], [`Facet::WorldTag`]),
+//! which the app reads and gives to [`Facets::from_values`].
 use super::Entry;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,10 +21,15 @@ pub enum Facet {
     Resistances,
     Immunities,
     Vulnerabilities,
+    /// A World note's facts: its type, its status and each of its tags, as the app reads them.
+    /// No search word names them.
+    WorldType,
+    WorldStatus,
+    WorldTag,
 }
 
 impl Facet {
-    pub const ALL: [Facet; 11] = [
+    pub const ALL: [Facet; 14] = [
         Facet::Habitat,
         Facet::Type,
         Facet::Size,
@@ -34,6 +41,9 @@ impl Facet {
         Facet::Resistances,
         Facet::Immunities,
         Facet::Vulnerabilities,
+        Facet::WorldType,
+        Facet::WorldStatus,
+        Facet::WorldTag,
     ];
 
     pub fn label(self) -> &'static str {
@@ -49,6 +59,9 @@ impl Facet {
             Facet::Resistances => "Resistances",
             Facet::Immunities => "Immunities",
             Facet::Vulnerabilities => "Vulnerabilities",
+            Facet::WorldType => "Type",
+            Facet::WorldStatus => "Status",
+            Facet::WorldTag => "Tag",
         }
     }
 
@@ -66,6 +79,7 @@ impl Facet {
             Facet::Resistances => &["resistances", "resistance", "resists", "resist"],
             Facet::Immunities => &["immunities", "immunity", "immune"],
             Facet::Vulnerabilities => &["vulnerabilities", "vulnerability", "vulnerable", "vuln"],
+            Facet::WorldType | Facet::WorldStatus | Facet::WorldTag => &[],
         }
     }
 
@@ -137,6 +151,16 @@ pub struct Facets {
 }
 
 impl Facets {
+    /// Facts the caller read itself, such as a World note's type, status and tags. An empty
+    /// value and a second copy of one are left out.
+    pub fn from_values(values: impl IntoIterator<Item = (Facet, String)>) -> Facets {
+        let mut facets = Facets::default();
+        for (facet, value) in values {
+            facets.add(facet, value);
+        }
+        facets
+    }
+
     /// The facts of a creature entry, or none for any other kind of entry.
     pub fn of(entry: &Entry) -> Option<Facets> {
         if entry.kind != "creature" {
@@ -438,20 +462,23 @@ pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
     }
     counts
         .into_iter()
-        .map(|(facet, values)| {
-            let mut values: Vec<_> = values.into_iter().collect();
-            match facet {
-                Facet::Challenge => values.sort_by(|a, b| {
-                    challenge_value(&a.0)
-                        .partial_cmp(&challenge_value(&b.0))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                }),
-                Facet::Size => values.sort_by_key(|(v, _)| SIZES.iter().position(|s| s == v)),
-                _ => {}
-            }
-            (facet, values)
-        })
+        .map(|(facet, values)| (facet, in_menu_order(facet, values.into_iter().collect())))
         .collect()
+}
+
+/// A fact's values in the menu's order: challenge by number, size from small to large, the
+/// others alphabetically (as they come).
+fn in_menu_order(facet: Facet, mut values: Vec<(String, usize)>) -> Vec<(String, usize)> {
+    match facet {
+        Facet::Challenge => values.sort_by(|a, b| {
+            challenge_value(&a.0)
+                .partial_cmp(&challenge_value(&b.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }),
+        Facet::Size => values.sort_by_key(|(v, _)| SIZES.iter().position(|s| s == v)),
+        _ => {}
+    }
+    values
 }
 
 /// Search text: plain words and `fact:value` terms, such as `dragon habitat:coastal cr:5-10`.
@@ -678,6 +705,23 @@ impl FactIndex {
             self.challenges.insert(at, key);
             self.by_challenge.insert(at, creature);
         }
+    }
+
+    /// Each fact's values with how many have each, read from the postings: the cost is the
+    /// number of different values, never the number of entries. A value no entry has any longer
+    /// is left out. Equal to [`choices`] of the same entries.
+    pub fn choices(&self) -> Choices {
+        self.values
+            .iter()
+            .filter_map(|(facet, posted)| {
+                let values: Vec<(String, usize)> = posted
+                    .iter()
+                    .filter(|posted| !posted.creatures.is_empty())
+                    .map(|posted| (posted.value.clone(), posted.creatures.len()))
+                    .collect();
+                (!values.is_empty()).then(|| (*facet, in_menu_order(*facet, values)))
+            })
+            .collect()
     }
 
     /// The creatures with a challenge in `range`, or None for no range.

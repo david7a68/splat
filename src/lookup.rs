@@ -12,7 +12,7 @@ use crate::{
     persistence::{Campaign, Module},
     world::{self, Go, Nav, Reader, Role, lines::Line},
 };
-use splat::content::{Entry, Reference};
+use splat::content::{Entry, Reference, creature_filter};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, mpsc},
@@ -148,6 +148,8 @@ impl WrittenSearches {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub(crate) static RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The items whose match line was read (`ContentIndex::match_line`), for a cost check.
+    pub static MATCH_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// What the DM wrote that has these words: the title, then the text, as
@@ -396,6 +398,11 @@ pub struct ContentIndex {
     /// The world notes' words, made from the World list itself (`world`: a document is a place
     /// in it), so the World list's search reads only world notes (`world_groups`).
     world_words: matching::WordIndex,
+    /// The World notes' facts (type, status, tags), by their place in `world`, and the index of
+    /// them, made with `world_words`: the World filter's choices and its matches read these,
+    /// not the notes (`world_groups_filtered`, `world_choices`).
+    world_facets: Vec<creature_filter::Facets>,
+    world_facts: creature_filter::FactIndex,
     /// Every item's exact names (`exact_names`), made with the search's index: whether a typed
     /// name is new is one look-up, not a walk of the items.
     exact_names: HashSet<String>,
@@ -630,8 +637,14 @@ fn note_items(
         .unwrap_or(&note.body);
     let body = world::with_named_links(shown, images, session_names);
     let headings = world::headings(&body);
+    let mut entry = world::note_entry(&note.path, &note.name, body);
+    if let Some(tags) = note.tags {
+        let mut fields = serde_yaml_ng::Mapping::new();
+        fields.insert("tags".into(), tags);
+        entry.fields = fields.into();
+    }
     let mut main = item(
-        world::note_entry(&note.path, &note.name, body),
+        entry,
         subtitle.to_owned(),
         note.body.to_lowercase(),
         Source::Note(note.role),
@@ -993,6 +1006,16 @@ impl ContentIndex {
             add(&item.lower);
             add(&item.lower_body);
         });
+        self.world_facets = world
+            .iter()
+            .map(|&at| world::facets(&items[at].entry))
+            .collect();
+        self.world_facts = creature_filter::FactIndex::new(
+            self.world_facets
+                .iter()
+                .enumerate()
+                .map(|(doc, facets)| (doc as u32, facets)),
+        );
         self.exact_names = items
             .iter()
             .flat_map(|item| exact_names(&item.entry.name))
@@ -1936,34 +1959,82 @@ impl ContentIndex {
     /// hold the lower-case `search`. It reads only the world notes the search's words can match
     /// (`world_words`, the World list's own index), and no other item.
     pub fn world_groups(&self, search: &str) -> WorldGroups {
+        self.world_groups_filtered(search, &creature_filter::Filter::default())
+    }
+
+    /// `world_groups` of the notes that `filter` keeps too. It reads only the notes of the
+    /// narrower of the search's words (`world_words`) and the filter's narrowest fact
+    /// (`world_facts`), and no other item.
+    pub fn world_groups_filtered(
+        &self,
+        search: &str,
+        filter: &creature_filter::Filter,
+    ) -> WorldGroups {
         // The notes read, counted as the index gives them, before any other test.
         let read = |count: usize| {
             #[cfg(any(test, feature = "test-support"))]
             RANKED.with(|ranked| ranked.set(ranked.get() + count));
             let _ = count;
         };
-        if search.is_empty() {
+        let narrowest = [
+            self.world_words.phrase_postings(search),
+            self.world_facts.filter_candidates(filter),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(matching::Postings::bound);
+        let Some(postings) = narrowest else {
             read(self.world.len());
-            return self.world_groups_of(search, self.world.iter().copied());
-        }
-        let docs = self.world_words.holding_phrase(search);
+            return self.world_groups_of(search, filter, 0..self.world.len());
+        };
+        let docs = postings.read();
         read(docs.len());
-        self.world_groups_of(search, docs.into_iter().map(|doc| self.world[doc]))
+        self.world_groups_of(search, filter, docs.iter().map(|&doc| doc as usize))
     }
 
-    /// `world_groups` as it read every world note: the oracle the indexed one is held to.
+    /// `world_groups_filtered` as it read every world note: the oracle the indexed one is held
+    /// to.
     #[cfg(test)]
-    fn world_groups_every(&self, search: &str) -> WorldGroups {
-        self.world_groups_of(search, self.world.iter().copied())
+    fn world_groups_every(&self, search: &str, filter: &creature_filter::Filter) -> WorldGroups {
+        self.world_groups_of(search, filter, 0..self.world.len())
     }
 
-    /// `world_groups` of the world notes `world`, in order.
-    fn world_groups_of(&self, search: &str, world: impl Iterator<Item = usize>) -> WorldGroups {
+    /// The words around the first place `terms` are in an item's text (`matching::match_line`):
+    /// its lines, or a package entry's body. It reads this one item; a result list asks only for
+    /// the rows it draws, and keeps the answer.
+    pub fn match_line(&self, position: usize, terms: &[String]) -> Option<String> {
+        #[cfg(any(test, feature = "test-support"))]
+        MATCH_LINES.with(|read| read.set(read.get() + 1));
+        let item = &self.items[position];
+        if item.lines.is_empty() {
+            matching::match_line(item.entry.body.lines(), terms)
+        } else {
+            matching::match_line(item.lines.iter().map(Line::words), terms)
+        }
+    }
+
+    /// The World filter's choices: each fact's values among the World notes, with how many
+    /// have each, read from the facts' index (its cost is the number of values).
+    pub fn world_choices(&self) -> creature_filter::Choices {
+        self.world_facts.choices()
+    }
+
+    /// `world_groups_filtered` of the world notes `docs` (places in `world`), in order.
+    fn world_groups_of(
+        &self,
+        search: &str,
+        filter: &creature_filter::Filter,
+        docs: impl Iterator<Item = usize>,
+    ) -> WorldGroups {
         let mut groups = WorldGroups::new();
         let mut locations = Vec::new();
-        for at in world {
+        for doc in docs {
+            let at = self.world[doc];
             let item = &self.items[at];
             if !item.lower.contains(search) && !item.lower_body.contains(search) {
+                continue;
+            }
+            if !filter.matches(&self.world_facets[doc]) {
                 continue;
             }
             let entry = &item.entry;
@@ -2231,6 +2302,16 @@ enum Shown {
     Card,
 }
 
+/// One of the entries this window opened last (`Lookup::recent`), by its place on Back's trail's
+/// identity: a press opens that entry wherever it now is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recent(Shown);
+
+/// The most recent entries an empty Lookup lists, and how far back on the trail it looks for
+/// them: a frame reads at most this many places, however long the trail grows.
+const RECENT_SHOWN: usize = 5;
+const RECENT_LOOKS: usize = 50;
+
 /// Where a step on the trail lands, found in the current index and notes.
 enum Landing {
     Entry(usize),
@@ -2351,7 +2432,12 @@ pub struct Lookup {
 struct Matches {
     /// The text, trimmed and in lower case.
     query: String,
+    /// Its words, marked in each row (`matching::search_terms`).
+    terms: Vec<String>,
     hits: Vec<Hit>,
+    /// Each drawn row's match line, by its place in `hits`, read the first time the row is
+    /// drawn (`ContentIndex::match_line`): new words make new matches, so it is never stale.
+    lines: std::cell::RefCell<HashMap<usize, Option<String>>>,
     /// No entry and no note has the typed name: `New NPC “…”` and `New location “…”`.
     new_name: bool,
 }
@@ -2840,6 +2926,59 @@ impl Lookup {
         }
     }
 
+    /// Where a place on the trail lands now: an entry by its id, a found note by its place and
+    /// title, the card while its NPC is held. None when it is gone.
+    fn landing_of(&self, place: &Shown) -> Option<Landing> {
+        match place {
+            Shown::Entry(id) => self.index.as_ref()?.position(*id).map(Landing::Entry),
+            Shown::Written(place, title) => self
+                .written
+                .iter()
+                .position(|note| note.place == *place && note.title == *title)
+                .map(Landing::Written),
+            Shown::Card => self.held.is_held().then_some(Landing::Card),
+        }
+    }
+
+    /// The entries and found notes this window opened last, newest first, read from Back's
+    /// trail (the one record of what Lookup showed): each place and each title once, none that
+    /// is on screen or gone,
+    /// at most `RECENT_SHOWN`, with its title. An empty search lists them.
+    pub fn recent(&self) -> Vec<(Recent, String)> {
+        let here = self.shown();
+        let mut found: Vec<(Recent, String)> = Vec::new();
+        for place in self.trail.ahead(Step::Back).take(RECENT_LOOKS) {
+            if found.len() == RECENT_SHOWN {
+                break;
+            }
+            if Some(place) == here.as_ref() || found.iter().any(|(seen, _)| seen.0 == *place) {
+                continue;
+            }
+            let title = match (place, self.landing_of(place)) {
+                (Shown::Entry(_), Some(Landing::Entry(at))) => self
+                    .index
+                    .as_ref()
+                    .map(|index| index.name_of(&index.items[at]).to_owned()),
+                (Shown::Written(_, title), Some(_)) => Some(title.clone()),
+                _ => None,
+            };
+            // Two entries of one name (a copy in two packages) show once, the newer: a row
+            // names what it opens by its title alone.
+            if let Some(title) = title.filter(|title| found.iter().all(|(_, seen)| seen != title)) {
+                found.push((Recent(place.clone()), title));
+            }
+        }
+        found
+    }
+
+    /// A press on a recent entry: it opens, and what was on screen goes on Back's trail.
+    pub fn open_recent(&mut self, recent: &Recent) {
+        if let Some(landing) = self.landing_of(&recent.0) {
+            self.show_now(landing);
+            self.results_open = false;
+        }
+    }
+
     /// With nothing that way, nothing changes, so a stray press keeps a written note open.
     fn step(&mut self, step: Step) {
         // Beside Trackers, Back returns to the entry that Lookup held.
@@ -2854,15 +2993,9 @@ impl Lookup {
         }
         // What is on screen takes the step's place, so the other way returns to it.
         let here = self.shown();
-        let (index, written, held) = (&self.index, &self.written, self.held.is_held());
-        let landed = self.trail.go(step, here, |place| match place {
-            Shown::Entry(id) => index.as_ref()?.position(*id).map(Landing::Entry),
-            Shown::Written(place, title) => written
-                .iter()
-                .position(|note| note.place == *place && note.title == *title)
-                .map(Landing::Written),
-            Shown::Card => held.then_some(Landing::Card),
-        });
+        let mut trail = std::mem::take(&mut self.trail);
+        let landed = trail.go(step, here, |place| self.landing_of(place));
+        self.trail = trail;
         if let Some((_, landing)) = landed {
             self.typed_shown = false;
             self.land(landing);
@@ -4644,7 +4777,7 @@ mod tests {
             let query = query.trim().to_lowercase();
             assert_eq!(
                 index.world_groups(&query),
-                index.world_groups_every(&query),
+                index.world_groups_every(&query, &creature_filter::Filter::default()),
                 "the World list for {query:?}"
             );
         }
@@ -4772,6 +4905,69 @@ mod tests {
                 "{query:?} ranks its matches only: {small}, {w_small}"
             );
         }
+        // The World list's filter reads only the notes of its narrowest fact, and its choices
+        // come from the facts' index: lists of 100 and of 20,000 World notes that differ only in
+        // notes of another type read the same three notes, alone and with a search.
+        let mut reads = Vec::new();
+        for others in [100, 20_000] {
+            let mut items: Vec<Item> = (0..others)
+                .map(|at| typed_item(&format!("Banner {at}"), "Keeps the gate.", "faction"))
+                .collect();
+            items.extend(
+                (0..3).map(|at| typed_item(&format!("Guard {at}"), "Keeps the gate.", "npc")),
+            );
+            let index = index_of(items);
+            let mut filter = creature_filter::Filter::default();
+            filter.toggle(creature_filter::Facet::WorldType, "NPC");
+            let mut row = Vec::new();
+            for search in ["", "gate"] {
+                let (read, found) = ranked(search, &|search| {
+                    index
+                        .world_groups_filtered(search, &filter)
+                        .values()
+                        .map(Vec::len)
+                        .sum()
+                });
+                assert_eq!(found, 3, "{search:?}: the filter keeps the three guards");
+                assert_eq!(
+                    index.world_groups_filtered(search, &filter),
+                    index.world_groups_every(search, &filter),
+                    "{search:?}: the indexed filter finds what reading every note finds"
+                );
+                row.push(read);
+            }
+            assert_eq!(
+                index.world_choices()[&creature_filter::Facet::WorldType],
+                [("Faction".to_owned(), others), ("NPC".to_owned(), 3)],
+                "the choices count each type's notes"
+            );
+            assert_eq!(
+                index.world_choices(),
+                creature_filter::choices(&index.world_facets),
+                "the index's choices are those of every note's facts"
+            );
+            reads.push(row);
+        }
+        assert_eq!(
+            reads[0], reads[1],
+            "notes of another type cost nothing more"
+        );
+        assert!(
+            reads[0].iter().all(|&read| read == 3),
+            "the filter reads its three notes: {reads:?}"
+        );
+    }
+
+    /// A World entry of type `kind` in memory, as the World list reads one.
+    fn typed_item(name: &str, body: &str, kind: &str) -> Item {
+        let mut item = note_item(name, body);
+        item.entry.kind = "world".into();
+        let mut world = serde_yaml_ng::Mapping::new();
+        world.insert("type".into(), kind.into());
+        let mut fields = serde_yaml_ng::Mapping::new();
+        fields.insert("splat_world".into(), world.into());
+        item.entry.fields = fields.into();
+        item
     }
 
     #[test]

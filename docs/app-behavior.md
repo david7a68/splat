@@ -22,6 +22,9 @@ This reference describes how Splat behaves across pages. The
   is outside it, Ctrl+K gives it the keyboard with its search selected; from
   inside it, Ctrl+K closes it. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
+  Each result marks the search's words, and under its name shows the words
+  around them in its text. With no words, Lookup lists the entries you opened
+  last in this window; **Clear** keeps the entry it takes away among them.
   While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
   and Forward buttons over it, go back and forward in Lookup.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, go back and
@@ -65,6 +68,11 @@ This reference describes how Splat behaves across pages. The
   Home, End, Page Up and Page Down, and Escape clears the search's words. Back
   shows the list where you left it. A World note or an encounter of the open
   campaign has **Open in World** or **Open in Encounters**.
+- The World list's groups fold: press a group's heading, or use Left and
+  Right, Enter or Space on it. Each window keeps its folds for each campaign
+  until it closes; a search shows every group open. **Filter notes** keeps
+  the notes of a type, a status or a tag. While a search has words, each row
+  shows the words around its match.
 - A note you just made, with no words yet, raises no suggestion in **Things to
   check**.
 - A value's **Change** in World's or Lookup's reader writes the note at once,
