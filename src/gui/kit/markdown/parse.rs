@@ -2536,7 +2536,10 @@ mod tests {
             "the caret after the mark is after the comment"
         );
         assert_eq!(
-            map.at(ShownByte(seen.words.text.find(COMMENT_MARK).unwrap()), false),
+            map.at(
+                ShownByte(seen.words.text.find(COMMENT_MARK).unwrap()),
+                false
+            ),
             Some(source::SourceByte(commented.find("%%").unwrap())),
             "the mark is at the comment's start"
         );

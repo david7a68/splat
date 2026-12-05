@@ -1219,10 +1219,9 @@ impl design::outcome::Fault for EmbedFault {
                 "This note embeds itself ({}), so the embed shows nothing.",
                 name
             ),
-            Self::Unreadable { name } => crate::sentence!(
-                "{} cannot be read now, so its embed shows nothing.",
-                name
-            ),
+            Self::Unreadable { name } => {
+                crate::sentence!("{} cannot be read now, so its embed shows nothing.", name)
+            }
         }
     }
 }

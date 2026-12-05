@@ -324,7 +324,12 @@ fn read_draws_obsidian_constructs() {
                 sessions.gv_read(index.as_deref(), plan, false, book)
             })
             .flatten()
-            .map(|read| read.before.into_iter().chain(read.after).collect::<Vec<_>>())
+            .map(|read| {
+                read.before
+                    .into_iter()
+                    .chain(read.after)
+                    .collect::<Vec<_>>()
+            })
             .expect("the Read view")
         });
         use crate::sessions::page::gpui_facade::ReadPart;
