@@ -35,7 +35,7 @@ use gpui::{
 };
 use theme::{Type, colors};
 
-pub(crate) use keys::side_key_down;
+pub(crate) use keys::side_listener;
 pub(crate) use strip::render_strip;
 
 impl State {
@@ -127,7 +127,7 @@ pub(crate) fn page_keys(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     area.key_context("RunPage")
-        .on_key_down(cx.listener(keys::key_down))
+        .on_key_down(keys::listener(cx, keys::key_down))
 }
 
 /// The page.

@@ -233,6 +233,19 @@ fn encounter_run_live() {
     assert!(conc(&mut shell), "Shift+C marks concentration");
     shell.type_text("2");
     shell.press("enter");
+    let due = |shell: &mut Shell| {
+        shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected))
+    };
+    assert!(due(&mut shell).is_some(), "the damage made a save due");
+    // While the menu is open, no run key acts behind it: Enter with 6 in Amount deals nothing.
+    let before = participant(&mut shell, "Ember Cultist").hp;
+    shell.type_text("6");
+    shell.press("shift-f10");
+    assert!(shell.bounds("Save made").is_some(), "the row menu is open");
+    shell.press("enter");
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp, before);
+    assert!(due(&mut shell).is_some(), "the save is still due");
+    shell.press("escape ctrl-a backspace");
     shell.press("shift-f10");
     shell.click("Save made");
     assert!(conc(&mut shell), "the save is made, concentration stays");

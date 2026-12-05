@@ -45,7 +45,7 @@ pub(super) fn render(
         .key_context("RunAmount")
         .w(px(if narrow { 76.0 } else { 84.0 }))
         .flex_none()
-        .on_key_down(cx.listener(amount_keys))
+        .on_key_down(super::keys::listener(cx, amount_keys))
         .child(
             kit::TextField::new(
                 ("run-amount", run.id().as_u128() as u64),
@@ -408,8 +408,9 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .flex_row()
         .items_center()
         .min_h(Density::Read.control())
-        .on_key_down(
-            cx.listener(move |root: &mut SplatRoot, event: &KeyDownEvent, _, cx| {
+        .on_key_down(super::keys::listener(
+            cx,
+            move |root: &mut SplatRoot, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key != "escape" {
                     return;
                 }
@@ -423,8 +424,8 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 }
                 cx.stop_propagation();
                 cx.notify();
-            }),
-        )
+            },
+        ))
         .child(
             kit::TextField::new(ElementId::Name(format!("run-effect-{key}").into()), words)
                 .placeholder(hint.clone())

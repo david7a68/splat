@@ -4,7 +4,8 @@
 //! Single letters work wherever no text field has the keyboard, beside Lookup or Notes too, and
 //! in Amount, which takes only an amount's characters. Beside Notes, words typed with nothing
 //! focused, and letters in Amount, are the note's. Enter and Shift+Enter in Amount are the
-//! dock's (`dock::amount_keys`), from the same table. A key the run takes goes no further, so a
+//! dock's (`dock::amount_keys`), from the same table. Every run key listener passes one gate
+//! ([`listener`]): no key while a dialog or a menu is open. A key the run takes goes no further, so a
 //! letter never lands in Amount.
 use crate::encounter_run::dock::Press;
 use crate::encounter_run::{Panel, Phase, Run};
@@ -185,6 +186,21 @@ struct Place {
     beside: bool,
 }
 
+/// The one gate of every run key listener: while a dialog or a kit layer (a row menu, a
+/// drop-down) is open, the run takes no key, in Amount, a run field or the page, so a key
+/// meant for the layer never acts on a row behind it. Every run `on_key_down` is built here.
+pub(crate) fn listener(
+    cx: &mut Context<SplatRoot>,
+    handle: impl Fn(&mut SplatRoot, &KeyDownEvent, &mut Window, &mut Context<SplatRoot>) + 'static,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root: &mut SplatRoot, event: &KeyDownEvent, window, cx| {
+        if root.modal_open(cx) {
+            return;
+        }
+        handle(root, event, window, cx);
+    })
+}
+
 /// The run page's keys.
 pub(super) fn key_down(
     root: &mut SplatRoot,
@@ -197,7 +213,13 @@ pub(super) fn key_down(
 
 /// The run's keys while the keyboard is outside the run's page area (Lookup beside the run, a
 /// panel's control): on the root, so N still moves the turn there.
-pub(crate) fn side_key_down(
+pub(crate) fn side_listener(
+    cx: &mut Context<SplatRoot>,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
+    listener(cx, side_key_down)
+}
+
+fn side_key_down(
     root: &mut SplatRoot,
     event: &KeyDownEvent,
     window: &mut Window,
@@ -221,9 +243,6 @@ fn take_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if root.modal_open(cx) {
-        return;
-    }
     let stack = window.context_stack();
     let in_amount = stack.iter().any(|context| context.contains("RunAmount"));
     let place = Place {
