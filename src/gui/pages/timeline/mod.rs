@@ -212,10 +212,13 @@ pub(crate) fn render(
             app.timeline_page.record_added(id, &app.timeline, ctx);
             cx.notify();
         }));
-        let body = kit::empty_state(
+        let body = super::page_empty(
+            crate::Page::Timeline,
             icons::TIMELINE,
             "Nothing on the timeline yet",
-            "Add the first day above. Each encounter run appears here by itself, in the session it belongs to.",
+            Some(
+                "Start with the first day. Each fight you run appears here by itself, in its session.",
+            ),
             Some(start),
         );
         let footer = list_footer(root, None, cx);
