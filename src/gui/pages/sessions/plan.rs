@@ -924,6 +924,7 @@ fn event_row(
         id: event,
         icon: _,
         label,
+        facts,
         summary,
         warning,
         restores,
@@ -957,33 +958,39 @@ fn event_row(
             .flex_wrap()
             .items_baseline()
             .gap_x(XS);
+        // The facts first (the day, the kind, the length, the place), a warning in its tone.
+        match warning
+            .as_deref()
+            .and_then(|w| facts.find(w).map(|i| (i, w.len())))
+        {
+            Some((start, len)) => {
+                line = line
+                    .child(small(facts[..start].to_owned()))
+                    .child(kit::text(
+                        Type::Small,
+                        c.result.warning,
+                        facts[start..start + len].to_owned(),
+                    ))
+                    .child(small(facts[start + len..].to_owned()));
+            }
+            None if !facts.is_empty() => line = line.child(small(facts.clone())),
+            None => {}
+        }
+        // Then the state: an open run's leads back to it.
+        if !summary.is_empty() && !facts.is_empty() {
+            line = line.child(small("·"));
+        }
         if running {
             line = line.child(
                 kit::Button::quiet(id(format!("plan-back-{event}")), summary.clone())
                     .plain()
                     .on_click(on(cx, PlanAct::BackToRun)),
             );
-        } else {
-            match warning
-                .as_deref()
-                .and_then(|w| summary.find(w).map(|i| (i, w.len())))
-            {
-                Some((start, len)) => {
-                    line = line
-                        .child(small(summary[..start].to_owned()))
-                        .child(kit::text(
-                            Type::Small,
-                            c.result.warning,
-                            summary[start..start + len].to_owned(),
-                        ))
-                        .child(small(summary[start + len..].to_owned()));
-                }
-                None if !summary.is_empty() => line = line.child(small(summary.clone())),
-                None => {}
-            }
+        } else if !summary.is_empty() {
+            line = line.child(small(summary.clone()));
         }
         if let Some(status) = restores {
-            if !summary.is_empty() {
+            if !summary.is_empty() || !facts.is_empty() {
                 line = line.child(small("·"));
             }
             line = line.child(kit::status(&kit::Status::of(&status)));

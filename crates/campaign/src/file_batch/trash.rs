@@ -77,6 +77,7 @@ impl Bin {
 }
 
 /// The place in the Trash that a file's move takes: its record is written, and `file` is free.
+#[derive(Debug)]
 pub(super) struct Slot {
     pub(super) file: PathBuf,
     info: PathBuf,
@@ -89,7 +90,7 @@ impl Slot {
         clippy::disallowed_methods,
         reason = "Splat’s own record in the Trash, written by this move and never by a person"
     )]
-    pub(super) fn forget(self) {
+    pub(super) fn forget(&self) {
         let _ = std::fs::remove_file(&self.info);
     }
 }
