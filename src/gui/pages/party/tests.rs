@@ -417,9 +417,13 @@ fn party_sync_editor() {
         read_sheet(&mut shell);
         assert!(shell.bounds("Combat sync · On").is_some());
         shell.capture(&format!("signed-in__07-party-sync-editable__{size}"));
+        shell.click("Short rest…");
+        assert!(shell.bounds("Take short rest").is_some());
+        shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
         // At 960 × 640 the sheet scrolls: a wheel over a stepper whose well does not have the
         // keyboard scrolls the sheet and leaves the number.
         if h == 640.0 {
+            shell.click("Cancel");
             let temp = values(&mut shell, "hp", "temporaryHitPoints");
             let before = shell.bounds("Temporary HP").expect("the well");
             shell.scroll(
@@ -440,7 +444,7 @@ fn party_sync_editor() {
             // With the keyboard, at its limit, the wheel in that direction is the sheet's again.
             shell.click("Death save failures");
             let saves = |shell: &mut Shell| {
-                shell.read(|root| root.app.party.combat.values().get("deathSaves").cloned())
+                shell.read(|root| root.app.party.combat.values().get("death").cloned())
             };
             let failures = saves(&mut shell);
             let before = shell.bounds("Death save failures").expect("the well");
@@ -459,10 +463,21 @@ fn party_sync_editor() {
                 failures,
                 "at its limit the wheel left it"
             );
+            // A step the wheel takes does not also scroll the sheet.
+            let before = shell.bounds("Death save failures").expect("the well");
+            shell.scroll(
+                before.center(),
+                gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+                gpui::Modifiers::default(),
+            );
+            let after = shell.bounds("Death save failures").expect("the well");
+            assert_eq!(
+                after.top(),
+                before.top(),
+                "a step left the sheet where it was"
+            );
+            assert_ne!(saves(&mut shell), failures, "the wheel up stepped it");
         }
-        shell.click("Short rest…");
-        assert!(shell.bounds("Take short rest").is_some());
-        shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
     }
     // A member made by hand beside the linked ones (each row's HP source, sync per member).
     // At 960 px with Lookup open, a chosen linked sheet takes the list's place, as the form

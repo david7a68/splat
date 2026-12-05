@@ -326,7 +326,9 @@ impl RenderOnce for Stepper {
         let (up, down) = (key_step(1), key_step(-1));
         // The wheel steps it only while the well has the keyboard (the well's focus and blur keep
         // `focused`), up and down, without Ctrl (a zoom), and while a step in its direction can
-        // change the value. Any other scroll goes on to the scroll the stepper stands in.
+        // change the value. Any other scroll goes on to the scroll the stepper stands in. It takes
+        // the wheel before that scroll does (the capture phase, `wheel_layer`): a scroll area and
+        // its bar hear the wheel first in the bubble phase.
         let wheel = window.use_keyed_state(child("wheel"), cx, |_, _| Wheel::default());
         let on_wheel = {
             let (wheel, step_by, disabled) = (wheel.clone(), step_by.clone(), self.disabled);
@@ -361,7 +363,7 @@ impl RenderOnce for Stepper {
         div()
             .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| up(window, cx))
             .capture_action(move |_: &gpui_component::input::MoveDown, window, cx| down(window, cx))
-            .on_scroll(on_wheel)
+            .relative()
             .flex()
             .flex_row()
             .flex_none()
@@ -418,7 +420,29 @@ impl RenderOnce for Stepper {
                     .disabled(self.disabled || value >= high)
                     .on_click(press(1)),
             )
+            .child(wheel_layer(on_wheel))
     }
+}
+
+/// An element over the stepper that hears the wheel over it before any scroll area around it
+/// (the capture phase); `on_wheel` stops the scroll there when it takes it.
+fn wheel_layer(
+    on_wheel: impl Fn(&gpui::ScrollEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
+                    on_wheel(event, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 #[cfg(test)]
