@@ -69,8 +69,7 @@ impl FieldPool {
 
     fn plain(&self, value: Value) -> Cell {
         if matches!(value, Value::Null | Value::Bool(_) | Value::String(_))
-            || value.is_i64()
-            || value.is_u64()
+            || matches!(&value, Value::Number(number) if number.is_i64() || number.is_u64())
         {
             let mut scalars = self.scalars.lock().expect("field values");
             if let Some(shared) = scalars.get(&value) {
@@ -264,6 +263,11 @@ impl Fields {
         let Backing::Parsed(mapping) = &mut self.0 else {
             return;
         };
+        // YAML also permits structured keys. Two such keys can compare equal with different
+        // field order, so keep those notes in their original mapping.
+        if !mapping.keys().all(|key| matches!(key, Value::String(_))) {
+            return;
+        }
         let layout = pool.of(mapping);
         let references = field_references(mapping);
         let rule_implementation = rule_implementation(mapping).map(Into::into);
@@ -450,5 +454,17 @@ mod tests {
         fields.insert("splat_name".into(), "New name".into());
         assert_eq!(serde_json::to_string(&sibling).unwrap(), before);
         assert_eq!(fields.get("splat_name").unwrap(), "New name");
+
+        let pool = FieldPool::default();
+        for source in ["? {a: 1, b: 2}\n: note\n", "? {b: 2, a: 1}\n: note\n"] {
+            let mut fields: Fields = serde_yaml_ng::from_str(source).unwrap();
+            let original = serde_yaml_ng::to_string(&fields).unwrap();
+            fields.pack(&pool, false);
+            assert_eq!(
+                serde_yaml_ng::to_string(&fields).unwrap(),
+                original,
+                "structured keys keep their own order"
+            );
+        }
     }
 }
