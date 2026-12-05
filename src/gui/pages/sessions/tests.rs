@@ -2077,44 +2077,65 @@ fn list_toggle_key_and_button() {
     let _ = copy;
 }
 
-/// The plan's rows change their order by keys, by the row menu and by a drag; each move has
-/// its own Undo. Part of `plan_add_and_undo`.
+/// The plan's rows change their order by keys, by the row menu and by a drag. Each move keeps
+/// the record of its write: its Undo puts back the bytes (or the story order) from before, only
+/// while the file holds what the move wrote. Part of `plan_add_and_undo`.
 fn plan_order(shell: &mut Shell) {
     use crate::sessions::page::RowId;
+    let note_path = |shell: &mut Shell| {
+        shell
+            .read(|root| {
+                root.app
+                    .sessions
+                    .gv_selected_note()
+                    .map(|note| note.path.clone())
+            })
+            .expect("the open note")
+    };
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).expect("the note's file");
+    let first = shell.read(|root| root.app.sessions.gv_selected().expect("the session"));
+    // Two items with one line, each with its own nested line; the Log holds the same line.
+    let plan = "## Plan for tonight\n\n- [ ] Meet the ferryman\n- [ ] Cross the ford\n  - at dawn\n- [[Bridge Ambush]]\n- [ ] Cross the ford\n  - at dusk\n";
+    let words = note_words(shell);
+    set_note(
+        shell,
+        &words.replace("## Plan for tonight\n", plan).replace(
+            "## What happened\n",
+            "## What happened\n\n- [ ] Cross the ford\n",
+        ),
+    );
+    shell.update(|root, _, _| root.app.sessions.flush());
+    wait_for_fights(shell);
+    let path = note_path(shell);
+    let start = read(&path);
+    assert!(start.contains(plan), "the plan as written: {start}");
+    let (meet, dawn, bridge, dusk) = (
+        "- [ ] Meet the ferryman\n",
+        "- [ ] Cross the ford\n  - at dawn\n",
+        "- [[Bridge Ambush]]\n",
+        "- [ ] Cross the ford\n  - at dusk\n",
+    );
+    let order = |items: [&str; 4]| -> String {
+        start.replacen(&format!("{meet}{dawn}{bridge}{dusk}"), &items.concat(), 1)
+    };
+    // A second session, with its own note: its rows are B, in another file.
+    new_session(shell, "The Ford");
+    let second = shell.read(|root| root.app.sessions.gv_selected().expect("the session"));
     let words = note_words(shell);
     set_note(
         shell,
         &words.replace(
             "## Plan for tonight\n",
-            "## Plan for tonight\n\n- [ ] Meet the ferryman\n- [[Bridge Ambush]]\n- [ ] Cross the ford\n",
+            "## Plan for tonight\n\n- [ ] Pay the toll\n- [ ] Wake the miller\n",
         ),
     );
     shell.update(|root, _, _| root.app.sessions.flush());
-    wait_for_fights(shell);
-    let path = shell
-        .read(|root| {
-            root.app
-                .sessions
-                .gv_selected_note()
-                .map(|note| note.path.clone())
-        })
-        .expect("the open note");
-    let read = || std::fs::read_to_string(&path).expect("the note's file");
-    let lines = |order: [&str; 3]| {
-        let [a, b, c] = order;
-        format!("## Plan for tonight\n\n{a}\n{b}\n{c}\n")
-    };
-    let (meet, bridge, cross) = (
-        "- [ ] Meet the ferryman",
-        "- [[Bridge Ambush]]",
-        "- [ ] Cross the ford",
-    );
-    // Two events of tonight, in story order.
+    let second_path = note_path(shell);
+    // Events of the first session around one of the second: A, X, B in story order.
     let (inn, river) = shell.update(|root, _, cx| {
-        let session = root.app.sessions.gv_selected();
         let book = &mut root.app.timeline;
-        let mut add = |title: &str| {
-            let event = book.add(crate::timeline::Kind::ShortRest, session);
+        let mut add = |title: &str, session: uuid::Uuid| {
+            let event = book.add(crate::timeline::Kind::ShortRest, Some(session));
             book.events_mut()
                 .iter_mut()
                 .find(|e| e.id == event)
@@ -2122,25 +2143,136 @@ fn plan_order(shell: &mut Shell) {
                 .title = title.into();
             event
         };
-        let events = (add("Rest at the inn"), add("Rest by the river"));
+        let events = (
+            add("Rest at the inn", first),
+            add("Rest on the road", second),
+            add("Rest by the river", first),
+        );
         book.touch();
         cx.notify();
-        events
+        (events.0, events.2)
     });
-    let story = |shell: &mut Shell| {
-        shell.read(|root| {
-            let at = |id: &str| {
-                root.app
-                    .timeline
-                    .events()
-                    .iter()
-                    .position(|e| e.id == id)
-                    .expect("the event")
-            };
-            at(&inn) < at(&river)
-        })
+    let open = |shell: &mut Shell, session: uuid::Uuid| {
+        shell.click(&format!("id:session-row-{session}"));
+        shell.settle();
     };
-    assert!(story(shell), "the inn comes first");
+    open(shell, first);
+    let focus_row = |shell: &mut Shell, row: RowId| {
+        let handle = shell.read(|root| {
+            root.pages
+                .sessions
+                .plan
+                .row_focus
+                .get(&row)
+                .cloned()
+                .expect("the row's focus")
+        });
+        let focus = handle.clone();
+        shell.update(move |_, window, cx| focus.focus(window, cx));
+        handle
+    };
+    let dusk_row = RowId::Item {
+        line: "- [ ] Cross the ford".into(),
+        nth: 1,
+    };
+
+    // A: Alt+Up on the second of two equal rows moves that one, with its nested line, and only
+    // its bytes: the Log's line of the same words stays. The keyboard stays on it.
+    let handle = focus_row(shell, dusk_row.clone());
+    shell.press("alt-up");
+    let after_a = order([meet, dawn, dusk, bridge]);
+    assert_eq!(read(&path), after_a, "Alt+Up moved the focused row whole");
+    assert!(
+        shell.update(move |_, window, _| handle.is_focused(window)),
+        "the keyboard stays on the moved row"
+    );
+    // B, unrelated, in another file: a row of the second session moves by its menu.
+    open(shell, second);
+    let second_start = read(&second_path);
+    shell.click("More actions for Wake the miller");
+    shell.click("Move up");
+    let after_b = read(&second_path);
+    assert_ne!(after_b, second_start, "Move up moved the miller");
+    // Undo of A puts back A's bytes; B's file keeps B.
+    open(shell, first);
+    shell.click("Undo move Cross the ford");
+    assert_eq!(
+        read(&path),
+        start,
+        "Undo move put back the bytes from before"
+    );
+    assert_eq!(read(&second_path), after_b, "B's move stays");
+
+    // Two moves in one note: the second ends the first's Undo, and its own Undo is exact.
+    let handle = focus_row(shell, dusk_row.clone());
+    shell.press("alt-up");
+    let first_move = read(&path);
+    drop(handle);
+    shell.click("More actions for Meet the ferryman");
+    shell.click("Move down");
+    assert_eq!(read(&path), order([dawn, meet, dusk, bridge]));
+    assert!(
+        shell.bounds("Undo move Cross the ford").is_none(),
+        "a later move of the same note ends the older Undo"
+    );
+    shell.click("Undo move Meet the ferryman");
+    assert_eq!(
+        read(&path),
+        first_move,
+        "the second Undo puts back its own bytes"
+    );
+
+    // A reorder outside Splat that keeps every name: the Undo refuses, keeps the file, and
+    // stays.
+    shell.click("More actions for Meet the ferryman");
+    shell.click("Move down");
+    let moved = read(&path);
+    assert_eq!(moved, order([dawn, meet, dusk, bridge]));
+    let synced = order([dawn, meet, bridge, dusk]);
+    std::fs::write(&path, &synced).expect("the outside edit");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.click("Undo move Meet the ferryman");
+    assert_eq!(read(&path), synced, "the refused Undo wrote nothing");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("was not moved")),
+        "the refused Undo says so: {:?}",
+        shell.texts()
+    );
+    assert!(
+        shell.bounds("Undo move Meet the ferryman").is_some(),
+        "the refused Undo stays"
+    );
+    std::fs::write(&path, &start).expect("the plan as it was");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+
+    // Events A, X, B, with X of the other session: A down goes after B, and its Undo gives
+    // back the whole story order.
+    let story = |shell: &mut Shell| shell.read(|root| root.app.timeline.story_order().to_vec());
+    let before = story(shell);
+    shell.click("More actions for Rest at the inn");
+    shell.click("Move down");
+    let mut expected = before.clone();
+    let at = expected.iter().position(|id| *id == inn).expect("the inn");
+    let inn_id = expected.remove(at);
+    let river_at = expected
+        .iter()
+        .position(|id| *id == river)
+        .expect("the river");
+    expected.insert(river_at + 1, inn_id);
+    assert_eq!(story(shell), expected, "the inn went after the river");
+    shell.click("Undo move Rest at the inn");
+    assert_eq!(story(shell), before, "Undo move gave back the story order");
+
     // Where the DM takes a row with the mouse: its name (or first word), on the line of its menu
     // button.
     let grab = |shell: &mut Shell, name: &str| {
@@ -2159,50 +2291,9 @@ fn plan_order(shell: &mut Shell) {
             .map(|(_, at)| at.center())
             .unwrap_or_else(|| panic!("the name of {name}: {:?}", shell.texts()))
     };
-
-    // A: Alt+Up on a row moves it above the row before it, writes the note at once, and keeps
-    // the keyboard on the moved row.
-    let handle = shell.read(|root| {
-        root.pages
-            .sessions
-            .plan
-            .row_focus
-            .get(&RowId::Line(cross.into()))
-            .cloned()
-            .expect("the row's focus")
-    });
-    let focus = handle.clone();
-    shell.update(move |_, window, cx| focus.focus(window, cx));
-    shell.press("alt-up");
-    assert!(
-        read().contains(&lines([meet, cross, bridge])),
-        "Alt+Up moved the scene above the fight: {}",
-        read()
-    );
-    assert!(
-        shell.update(move |_, window, _| handle.is_focused(window)),
-        "the keyboard stays on the moved row"
-    );
-    // B, unrelated: the second event moves up by its row menu.
-    shell.click("More actions for Rest by the river");
-    shell.click("Move up");
-    assert!(
-        !story(shell),
-        "Move up moved the river's rest above the inn"
-    );
-    // Undo of A puts the scene back below the fight; B's order stays.
-    shell.click("Undo move Cross the ford");
-    assert!(
-        read().contains(&lines([meet, bridge, cross])),
-        "Undo move put the scene back: {}",
-        read()
-    );
-    assert!(!story(shell), "B's move stays");
-
     // A drag held over a row marks where the row will land; Escape ends it, and nothing moves.
-    let before = read();
     let from = grab(shell, "Meet the ferryman");
-    let to = grab(shell, "Cross the ford");
+    let to = grab(shell, "Bridge Ambush");
     shell.hold_and_move(from, to);
     assert!(
         shell.update(|_, _, cx| cx.has_active_drag()),
@@ -2215,54 +2306,30 @@ fn plan_order(shell: &mut Shell) {
         "Escape ends the drag"
     );
     shell.release(to);
-    assert_eq!(read(), before, "a drag ended by Escape moves nothing");
+    assert_eq!(read(&path), start, "a drag ended by Escape moves nothing");
     // A drop moves the row as the keys do, and its Undo puts it back.
     shell.drag(from, to);
-    assert!(
-        read().contains(&lines([bridge, cross, meet])),
-        "the dropped scene is after the row it was dropped on: {}",
-        read()
+    assert_eq!(
+        read(&path),
+        order([dawn, bridge, meet, dusk]),
+        "the dropped scene takes the place of the row it was dropped on"
     );
     shell.click("Undo move Meet the ferryman");
-    assert_eq!(read(), before, "Undo move put the dropped scene back");
-    // An event dropped on a line of the note lands nowhere.
+    assert_eq!(read(&path), start, "Undo move put the dropped scene back");
+    // An event dropped on a plan item lands nowhere.
+    let before = story(shell);
     let from = grab(shell, "Rest at the inn");
-    let to = grab(shell, "Cross the ford");
     shell.drag(from, to);
     assert_eq!(
-        read(),
+        read(&path),
+        start,
+        "an event does not land among the note's items"
+    );
+    assert_eq!(
+        story(shell),
         before,
-        "an event does not land among the note's lines"
+        "the dropped event stayed where it was"
     );
-    assert!(!story(shell), "the dropped event stayed where it was");
-
-    // An Undo whose place changed outside Splat refuses, says why, and stays.
-    shell.click("More actions for Meet the ferryman");
-    shell.click("Move down");
-    assert!(read().contains(&lines([bridge, meet, cross])));
-    let synced = read().replace(&format!("{bridge}\n"), "");
-    std::fs::write(&path, &synced).expect("the outside edit");
-    shell.update(|root, _, cx| {
-        root.app.sessions.check_disk_now();
-        cx.notify();
-    });
-    shell.click("Undo move Meet the ferryman");
-    assert_eq!(read(), synced, "the refused Undo wrote nothing");
-    assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("was not moved")),
-        "the refused Undo says so: {:?}",
-        shell.texts()
-    );
-    // The plan as it was, for the rest of the test.
-    let words = note_words(shell);
-    set_note(
-        shell,
-        &words.replacen(&format!("\n{meet}\n{cross}\n"), "", 1),
-    );
-    shell.update(|root, _, _| root.app.sessions.flush());
 }
 
 /// The plan's Add strip adds an event, and the footer's Undo takes it back; the plan's rows

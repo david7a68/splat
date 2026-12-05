@@ -13,7 +13,7 @@ use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{
     EventRow, FightRow, GroupRow, ManyRow, PlanAct, PlanRow, PlanView, SceneRow, SecondLine,
 };
-use crate::sessions::page::{PlanMove, RowId, RowOrder, Spot};
+use crate::sessions::page::{PlanMove, RowId, RowOrder};
 use crate::timeline::Kind;
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle,
@@ -251,7 +251,7 @@ pub(super) fn render(
     let focus: Vec<Option<gpui::FocusHandle>> = orders
         .iter()
         .map(|order| {
-            let row = order.as_ref()?.row.id();
+            let row = order.as_ref()?.row.clone();
             let handle = kept
                 .remove(&row)
                 .or_else(|| state.row_focus.get(&row).cloned())
@@ -956,7 +956,7 @@ fn row_menu(
         Some(
             kit::MenuItem::new(words)
                 .icon(icon)
-                .key(order_key_words(if plan_move.up {
+                .key(order_key_words(if plan_move.up() {
                     OrderKey::Up
                 } else {
                     OrderKey::Down
@@ -1004,12 +1004,10 @@ fn order_key_words(key: OrderKey) -> String {
         .unwrap_or_default()
 }
 
-/// What a drag of a plan row carries: its order (the row, and its neighbours for its way back)
-/// and its place among the rows, which says whether a drop moves it up or down.
+/// What a drag of a plan row carries: its order (its identity and its place in its part).
 #[derive(Clone)]
 struct RowDrag {
     order: RowOrder,
-    at: usize,
 }
 
 /// A row in the plan's order (`RowOrder`): `Alt+Up` and `Alt+Down` while it holds the keyboard,
@@ -1050,32 +1048,26 @@ fn ordered(
         Some((
             RowDrag {
                 order: order.clone(),
-                at,
             },
             ghost,
         )),
     );
-    let target = order.row.clone();
-    let drop_target = target.clone();
+    let (accepts, mark, drop) = (order.clone(), order.clone(), order.clone());
     kit::drag::target(
         row,
-        move |drag: &RowDrag| drag.order.row.same_kind(&target) && drag.order.row != target,
+        move |drag: &RowDrag| drag.order.lands_on(&accepts),
         move |drag| {
-            if drag.at < at {
+            if drag.order.lands_after(&mark) {
                 kit::drag::Mark::After
             } else {
                 kit::drag::Mark::Before
             }
         },
         cx.listener(move |root: &mut SplatRoot, drag: &RowDrag, _, cx| {
-            let up = drag.at > at;
-            let to = if up {
-                Spot::Before(drop_target.clone())
-            } else {
-                Spot::After(drop_target.clone())
-            };
-            act(root, PlanAct::Move(drag.order.to(to, up)));
-            cx.notify();
+            if let Some(plan_move) = drag.order.onto(&drop) {
+                act(root, PlanAct::Move(plan_move));
+                cx.notify();
+            }
         }),
     )
     .into_any_element()

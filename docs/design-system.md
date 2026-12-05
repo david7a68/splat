@@ -3883,16 +3883,22 @@ whose save failed keeps its Undo.
 A plan row changes its place in the plan (`sessions::plan_order`): Alt+Up and Alt+Down on the row (its menu
 button has the keyboard), `Move up` and `Move down` in its row menu (`icons::UP`, `icons::DOWN`, before the
 last item), or a drag of the row (`kit::drag`), all through one function (`move_plan_row`). An event moves
-among the session's events, in story order (`Book::place_after`); a scene or a planned fight's line moves
-among the plan's lines, through `Draft::apply` with `Apply::Now` on the line its row was read from. A group
-has no line of its own, so it does not move. A row moves only within its own part: a drag shows no mark over
-a row of the other part, and the first and last rows of a part have no `Move up` or `Move down`. Held over a
-row, a drag from above marks that row's bottom edge and a drag from below its top edge; the drop puts the row
-there. The keyboard stays on the moved row. A move says `Moved “<name>” up.` (or `down`) in the plan's
-message footer, with `Undo move <name>`: one per row, for its last move, until that row moves again (it
-shows while its session is open). Undo puts the row back beside the neighbour it left, so a later move of another
-row stays; when that place changed outside Splat, it refuses with `The scene “<words>” was not moved in
-<session>.`, its cause and its next step, and keeps its Undo.
+among the session's events, in story order (`Book::place_after`). A scene or a planned fight's item moves
+among the plan's items, through `Draft::apply` with `Apply::Now`: an item is its whole Markdown list item, its
+line and every indented line under it (`item_span`), and a move puts the items in their new order and changes
+no other byte (blank lines and text between items stay where they are). Two rows with the same words are two
+rows: each is known by its words and how many rows of those words come before it. An item that Splat cannot
+bound (a nested item, or one that the next line may continue) does not move, and nor does a group, which has
+no line of its own. A row moves only within its own part: a drag shows no mark over a row of the other part,
+and the first and last rows of a part have no `Move up` or `Move down`. Held over a row, a drag from above marks
+that row's bottom edge and a drag from below its top edge; the drop puts the row there. The keyboard stays on
+the moved row. A move says `Moved “<name>” up.` (or `down`) in the plan's message footer, with `Undo move
+<name>`. The Undo is the record of the move's write: it puts back the note's bytes from before, only while the
+file holds the bytes the move wrote (for an event, the story order from before, only while the order is the
+one the move left). Else it keeps the file, refuses with `The scene “<words>” was not moved in <session>.`,
+its cause and its next step, and stays. A later move that writes the same file (the note, or the Timeline for
+an event) ends the older moves' Undo for that file, because its bytes are gone; the footer shows only an Undo
+that can work.
 
 Remove from tonight removes one fight or group link (a fight's row removes its own link, at the place the
 row was read from; when that line changed since, nothing is removed and the page says `<name> was not removed:

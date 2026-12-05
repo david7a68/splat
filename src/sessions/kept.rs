@@ -294,18 +294,19 @@ impl Owner for OfPlanRow {
     }
 }
 
-/// `Moved “<row>” up.` and `Undo move`: the row's place before the move, beside the row it was
-/// next to (`back`). The row owns it: a move of another row keeps it, and the row's next move
-/// replaces it. Its Undo moves the row back through the move's own function, so it refuses, with
-/// the reason, when the row or the row beside it is gone or changed.
+/// `Moved “<row>” up.` and `Undo move`: the record of what the move wrote (`plan_order::Wrote`).
+/// The row owns it, by its identity after the move: its next move replaces it. A later move that
+/// writes the same file ends it (`Sessions::move_plan_row`). Its Undo puts back the bytes (or the
+/// story order) from before, only while the file holds what the move wrote; else it refuses with
+/// the reason and stays.
 pub(super) struct MovedRow {
     pub row: OfPlanRow,
     /// The row's words, as the plan names it.
     pub name: String,
     pub up: bool,
-    /// The row as it stands after the move, and where its Undo puts it.
-    pub now: super::plan_order::MoveRow,
-    pub back: super::plan_order::Spot,
+    /// The row's identity before the move, which its Undo gives back.
+    pub before: super::plan_order::RowId,
+    pub wrote: super::plan_order::Wrote,
 }
 
 impl Kept for MovedRow {

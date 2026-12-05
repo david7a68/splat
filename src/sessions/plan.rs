@@ -948,6 +948,8 @@ pub(super) struct PlanProjection {
     /// the one the rule of Continue fight lets go on (`timeline::can_continue`, which
     /// `encounter_run::continue_blocked` words: the fight played last).
     pub(super) continues: Option<usize>,
+    /// The line numbers of the plan items that can move (`plan_order::bounded_items`).
+    pub(super) movable: std::collections::HashSet<usize>,
 }
 
 /// A plan line's linked name, and what it names now: the plan's rows and the DM screen's
@@ -1137,7 +1139,17 @@ impl PlanProjection {
                 .iter()
                 .position(|event| event.is_in(session) && event.run == Some(last))
         });
+        // The plan items that can move: each one Splat can bound in the words (`item_span`).
+        let movable = super::plan_order::bounded_items(
+            body,
+            scenes
+                .iter()
+                .flatten()
+                .map(|&line| model.scene(line).task.at)
+                .chain(planned.iter().filter_map(|planned| planned.at)),
+        );
         Self {
+            movable,
             continues,
             scene_count: scenes.iter().map(Vec::len).sum(),
             events_here: book
