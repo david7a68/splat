@@ -583,10 +583,16 @@ fn library_scope() {
     shell.click("Undo delete Fireball");
     loaded(&mut shell);
     set_mode(&folder, 0o755);
+    // The reason in plain words, from the error's kind: never the system's own.
     assert!(
-        !file.exists() && says(&mut shell, "Permission denied"),
-        "a refused Undo says the system's reason: {:?}",
-        names_starting("Undo")
+        !file.exists() && says(&mut shell, "Splat has no permission to save "),
+        "a refused Undo says the reason: {:?}",
+        shell.texts()
+    );
+    assert!(
+        !says(&mut shell, "os error") && !says(&mut shell, "Permission denied"),
+        "a refused Undo says no system words: {:?}",
+        shell.texts()
     );
     shell.click("Undo delete Fireball");
     loaded(&mut shell);

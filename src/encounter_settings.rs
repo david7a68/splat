@@ -222,7 +222,11 @@ impl Options {
     pub fn runs_left_in(&self, old: &Self, campaign: &Campaign) -> Result<Vec<PathBuf>, String> {
         let from = old.directory(campaign)?;
         let to = self.directory(campaign)?;
-        if from == to || !from.try_exists().map_err(|e| e.to_string())? {
+        if from == to
+            || !from
+                .try_exists()
+                .map_err(splat_content::file_fault::on_read(&from))?
+        {
             return Ok(Vec::new());
         }
         if to.exists() && fs::canonicalize(&from).ok() == fs::canonicalize(&to).ok() {

@@ -947,7 +947,7 @@ fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
     use syn::visit::Visit;
 
     /// Methods of a file, a folder or a child process whose error is a system error.
-    const METHODS: [&str; 20] = [
+    const METHODS: [&str; 21] = [
         "read_dir",
         "metadata",
         "canonicalize",
@@ -968,6 +968,7 @@ fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
         "flush",
         "file_type",
         "tempfile_in",
+        "try_exists",
     ];
     /// Whether the chain under a `map_err` holds a file or process call.
     fn system_call(expr: &syn::Expr) -> bool {
@@ -1636,6 +1637,7 @@ fn the_lint_finds_what_it_should() {
         "fn f() { tempfile::tempdir().map_err(|e| e.to_string())?; }",
         "fn f() { tempfile::NamedTempFile::new_in(d).map_err(|e| e.to_string())?; }",
         "fn f() { options.open(p).map_err(|e| e.to_string())?; }",
+        "fn f() { from.try_exists().map_err(|e| e.to_string())?; }",
         "fn f() { match fs::read(p) { Ok(b) => b, Err(e) => return Err(e.to_string()) }; }",
         "fn f() { match fs::read(p) { Ok(b) => b, Err(error) => return Err(format!(\"{error}\")) }; }",
     ] {
