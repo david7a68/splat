@@ -2199,6 +2199,10 @@ pub struct PlanView {
     pub reveal: Option<String>,
     /// The event row just opened: it comes to the plan's top (`reveal_event`).
     pub reveal_open: Option<String>,
+    /// Each row's place in the plan's order, by the row's place in `rows`: what `Move up`,
+    /// `Move down` (`Alt+Up`, `Alt+Down`) and a drag of it do. `None`: a row that does not move
+    /// (a group, an event while the timeline file waits for its repair).
+    pub orders: Vec<Option<super::RowOrder>>,
 }
 
 pub use super::plan::{AddNames, FightCell, log_notice, log_room};
@@ -2271,6 +2275,9 @@ pub enum PlanAct {
     WholeRun(PathBuf),
     /// `Undo` of the journey's last checks result (`travel.done.undo`).
     TravelUndo(String),
+    /// A row moved: `Move up`, `Move down`, `Alt+Up`, `Alt+Down` or a drop
+    /// (`Sessions::move_plan_row`).
+    Move(super::PlanMove),
 }
 
 impl Sessions {
@@ -2292,6 +2299,11 @@ impl Sessions {
         let mut reveal_open = None;
         let days = &projection.days;
         let mut rows = Vec::new();
+        // Each row's place in the plan's order, beside it: an event by its id, a scene's or a
+        // planned fight's line by its number and words (`plan_order::orders`). The events do not
+        // move while the timeline file waits for its repair.
+        let mut moves: Vec<Option<(super::MoveRow, String)>> = Vec::new();
+        let events_move = book.unreadable.is_none();
         for (at, event) in book.events().iter().enumerate() {
             if !event.is_in(session) {
                 continue;
@@ -2345,6 +2357,9 @@ impl Sessions {
                 rest: (event.kind == crate::timeline::Kind::LongRest).then_some(event.restores),
                 journey: event.run.is_none() && crate::timeline::checks::shown(event),
             });
+            moves.push(
+                events_move.then(|| (super::MoveRow::Event(event.id.clone()), label.clone())),
+            );
             rows.push(PlanRow::Event(EventRow {
                 id: event.id.clone(),
                 icon: crate::timeline::kind_icon(event.kind),
@@ -2366,13 +2381,22 @@ impl Sessions {
                 details,
             }));
         }
-        let scene_rows = |rows: &mut Vec<PlanRow>, place: usize| {
+        let scene_rows = |rows: &mut Vec<PlanRow>,
+                          moves: &mut Vec<Option<(super::MoveRow, String)>>,
+                          place: usize| {
             if folded {
                 return;
             }
             for (index, &line) in projection.scenes[place].iter().enumerate() {
                 let scene = projection.model.scene(line);
                 let entry = scene.entry.as_ref();
+                moves.push(Some((
+                    super::MoveRow::Line {
+                        at: scene.task.at,
+                        line: scene.task.line.clone(),
+                    },
+                    crate::sessions::plain_links(&scene.task.words),
+                )));
                 rows.push(PlanRow::Scene(SceneRow {
                     slot: (place, index),
                     line,
@@ -2390,11 +2414,25 @@ impl Sessions {
         };
         // Each row's day is the projection's (`Planned::day`): a redraw reads no words.
         for (position, planned) in projection.planned.iter().enumerate() {
-            scene_rows(&mut rows, position);
-            rows.extend(self.planned_line(position, planned, plan, session));
+            scene_rows(&mut rows, &mut moves, position);
+            if let Some(row) = self.planned_line(position, planned, plan, session) {
+                moves.push(planned.at.zip(planned.link.as_ref()).map(|(at, link)| {
+                    (
+                        super::MoveRow::Line {
+                            at,
+                            line: link.words.clone(),
+                        },
+                        planned.name.clone(),
+                    )
+                }));
+                rows.push(row);
+            }
         }
-        scene_rows(&mut rows, projection.planned.len());
+        scene_rows(&mut rows, &mut moves, projection.planned.len());
         for (position, planned) in projection.planned_groups.iter().enumerate() {
+            // A group is planned by its link anywhere in the note, not by a line: it has no
+            // place to move to.
+            let before = rows.len();
             rows.extend(match &planned.found {
                 Resolved::One(Target::Group(at)) => Some(PlanRow::Group(self.group_row(
                     position,
@@ -2405,8 +2443,11 @@ impl Sessions {
                 Resolved::Many(_) => Some(PlanRow::Many(many_row(position, planned, plan, true))),
                 Resolved::One(Target::Fight(_)) | Resolved::None => None,
             });
+            moves.extend((before..rows.len()).map(|_| None));
         }
+        debug_assert_eq!(moves.len(), rows.len(), "one order for each row");
         PlanView {
+            orders: super::plan_order::orders(&moves),
             heading: if session == self.current() {
                 "Tonight"
             } else {
@@ -2971,6 +3012,7 @@ impl Sessions {
                     self.delete_plan_run(&saved.clone(), book);
                 }
             }
+            PlanAct::Move(plan_move) => self.move_plan_row(book, plan_move),
             PlanAct::RemoveFight(position, name) => {
                 let projection = self.plan_projection(book, session, plan, index);
                 self.remove_planned_fight((position, name), book, &projection.planned);

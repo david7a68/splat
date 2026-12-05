@@ -278,6 +278,49 @@ impl Kept for DeletedSession {
     }
 }
 
+/// One row of one session's plan: an event, by its id, or a line of the note's plan, by its
+/// words (`plan_order::RowId`). A move changes a line's number, never its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OfPlanRow {
+    pub root: PathBuf,
+    pub session: Uuid,
+    pub row: super::plan_order::RowId,
+}
+
+impl Owner for OfPlanRow {
+    type Scope = Path;
+    fn scope(&self) -> &Path {
+        &self.root
+    }
+}
+
+/// `Moved “<row>” up.` and `Undo move`: the row's place before the move, beside the row it was
+/// next to (`back`). The row owns it: a move of another row keeps it, and the row's next move
+/// replaces it. Its Undo moves the row back through the move's own function, so it refuses, with
+/// the reason, when the row or the row beside it is gone or changed.
+pub(super) struct MovedRow {
+    pub row: OfPlanRow,
+    /// The row's words, as the plan names it.
+    pub name: String,
+    pub up: bool,
+    /// The row as it stands after the move, and where its Undo puts it.
+    pub now: super::plan_order::MoveRow,
+    pub back: super::plan_order::Spot,
+}
+
+impl Kept for MovedRow {
+    type Owner = OfPlanRow;
+    const ENDS: Ends = Ends {
+        owner_changed: OwnerChanged::Ends,
+        // Its Undo checks the note and the timeline at the press, and refuses with the reason.
+        disk_changed: DiskChanged::Stays,
+        press: Press::Undo,
+    };
+    fn owner(&self) -> OfPlanRow {
+        self.row.clone()
+    }
+}
+
 /// `Links now say “<title>”.` and `Undo link update`: the notes a link update wrote. The update's
 /// own state (what each note held) stays with the session page (`updated_links`); this entry is
 /// its result, and ends with it.
