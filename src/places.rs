@@ -62,12 +62,32 @@ impl Item {
     }
 }
 
+impl Item {
+    /// Whether a page that has `self` open holds `target` already, so a step to it opens
+    /// nothing. A page with nothing open holds no item; a page with an item open holds the page
+    /// itself, except on Encounters, where the list is a place apart.
+    fn holds(&self, target: &Self, page: Page) -> bool {
+        match (self, target) {
+            (_, Self::Page) => page != Page::Encounters || *self == Self::Page,
+            (Self::Page, _) => false,
+            _ => self.same(target, page),
+        }
+    }
+}
+
 impl Place {
     /// Whether `other` is the same place: one campaign, one page, one item.
     fn is(&self, other: &Self) -> bool {
         self.campaign == other.campaign
             && self.page == other.page
             && self.item.same(&other.item, self.page)
+    }
+
+    /// Whether a window that shows `self` shows `other` too, so a step to it opens nothing.
+    fn holds(&self, other: &Self) -> bool {
+        self.campaign == other.campaign
+            && self.page == other.page
+            && self.item.holds(&other.item, self.page)
     }
 
     /// Whether this is an entry of the Library, for the reader's Back button.
@@ -115,8 +135,9 @@ impl Places {
             .find(|place| live.has(place) && !self.is_here(place))
     }
 
+    /// Whether the window shows `place` now, so a step passes it: what is shown holds it.
     fn is_here(&self, place: &Place) -> bool {
-        self.here.as_ref().is_some_and(|here| here.is(place))
+        self.here.as_ref().is_some_and(|here| here.holds(place))
     }
 
     /// Back or Forward to `destination`. The places that are gone leave the trail in one pass,
@@ -237,7 +258,7 @@ impl Splat {
     /// why, and keeps the work.
     fn open_place(&mut self, place: &Place) -> bool {
         self.page = place.page;
-        if self.item_on(place.page).same(&place.item, place.page) {
+        if self.item_on(place.page).holds(&place.item, place.page) {
             return true;
         }
         match &place.item {
