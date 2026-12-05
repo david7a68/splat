@@ -168,6 +168,21 @@ fn search_open_and_back() {
         npc,
         "Clear keeps the unsaved NPC"
     );
+    // A new location made while the NPC is held keeps it: only Save, Discard or a new roll
+    // ends it.
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("Qorvax Wharf");
+    shell.click("id:lookup-new-1");
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    assert!(
+        campaign.join("Locations/Qorvax Wharf.md").exists(),
+        "New location made the note"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.lookup.generated_name().map(str::to_owned)),
+        npc,
+        "a new location keeps the unsaved NPC"
+    );
     // A read of the content that fails says so, with Retry, and Retry reads it again.
     shell.update(|root, _, _| root.app.lookup.stop_reading());
     shell.settle();

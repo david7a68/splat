@@ -2323,7 +2323,7 @@ pub struct Lookup {
     pub reader: Reader,
     create_error: Option<String>,
     /// What the generator rolled, until the DM saves it or lets it go.
-    generated: Option<crate::npc_generator::Generated>,
+    held: HeldNpc,
     /// Whether that NPC's card is the view. An entry that opens takes its place, under the
     /// row `<name> ✎ Unsaved NPC · Show`.
     generated_shown: bool,
@@ -2720,14 +2720,14 @@ impl Lookup {
 
     /// The name of the NPC this panel rolled and has not saved.
     pub fn generated_name(&self) -> Option<&str> {
-        self.generated.as_ref().map(|npc| npc.name.as_str())
+        self.held.get().map(|npc| npc.name.as_str())
     }
 
     /// The rail's `Unsaved NPC` for the NPC this panel holds: Lookup opens, leaves Trackers and a
     /// written entry it was reading, and shows the NPC's card, as its own `Show` does. (Package C,
     /// review of PR 323, a named lead exception in D's file; it replaces D's `open_held`.)
     pub fn show_generated(&mut self) {
-        if self.generated.is_none() {
+        if !self.held.is_held() {
             return;
         }
         if !self.drawn() {
@@ -2741,7 +2741,7 @@ impl Lookup {
 
     /// Take back a generated NPC that the World page did not take.
     pub fn keep_generated(&mut self, card: GeneratedCard) {
-        self.generated = Some(card.npc);
+        self.held.hold(card.npc);
         self.show_now(Landing::Card);
         self.generator_problems = card.problems;
         self.generator_sources = card.sources;
@@ -2855,7 +2855,7 @@ impl Lookup {
         }
         // What is on screen takes the step's place, so the other way returns to it.
         let here = self.shown();
-        let (index, written, held) = (&self.index, &self.written, self.generated.is_some());
+        let (index, written, held) = (&self.index, &self.written, self.held.is_held());
         let landed = self.trail.go(step, here, |place| match place {
             Shown::Entry(id) => index.as_ref()?.position(*id).map(Landing::Entry),
             Shown::Written(place, title) => written
@@ -2941,7 +2941,7 @@ impl Lookup {
     /// What the reader shows: the one answer for the body and for the title line's open
     /// button, so the button never acts on an entry that is not on screen (FL4).
     fn on_screen(&self) -> OnScreen {
-        if self.generated.is_some() && self.generated_shown {
+        if self.held.is_held() && self.generated_shown {
             OnScreen::Generated
         } else if let Some(at) = self.reading_written {
             OnScreen::Written(at)
@@ -3050,6 +3050,9 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
     }
 }
 
+#[path = "lookup/held.rs"]
+mod held;
+pub use held::{HeldEnd, HeldNpc};
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
 
@@ -3226,7 +3229,7 @@ mod tests {
             name: "Tally".into(),
             attributes: Default::default(),
         };
-        lookup.generated = Some(tally());
+        lookup.held.hold(tally());
         lookup.show_now(Landing::Card);
         assert_eq!(lookup.on_screen(), OnScreen::Generated);
         lookup.step(Step::Back);
@@ -3245,7 +3248,7 @@ mod tests {
         // and Back returns to its card.
         lookup.open_position(5);
         assert_eq!(lookup.on_screen(), OnScreen::Entry(5));
-        assert!(lookup.generated.is_some());
+        assert!(lookup.held.is_held());
         lookup.step(Step::Back);
         assert_eq!(lookup.on_screen(), OnScreen::Generated);
         lookup.step(Step::Forward);
@@ -3255,10 +3258,10 @@ mod tests {
         assert_eq!(lookup.on_screen(), OnScreen::Entry(5));
         assert_eq!(lookup.trail.peek(Step::Back), Some(&Shown::Card));
         // A card no longer held cannot be shown: Back drops it and stays.
-        lookup.generated = None;
+        lookup.held.end(HeldEnd::Discarded);
         lookup.step(Step::Back);
         assert_eq!(lookup.on_screen(), OnScreen::Entry(5));
-        lookup.generated = Some(tally());
+        lookup.held.hold(tally());
 
         // Lookup closed and opened again reads the notes again, so the found note goes, and
         // the entry, the trail and the held NPC stay.
@@ -3268,7 +3271,7 @@ mod tests {
         assert!(lookup.wants_written());
         lookup.set_written(Vec::new());
         assert_eq!((lookup.current, lookup.reading_written), (Some(5), None));
-        assert!(lookup.trail.peek(Step::Back).is_some() && lookup.generated.is_some());
+        assert!(lookup.trail.peek(Step::Back).is_some() && lookup.held.is_held());
         // Ctrl+T and Ctrl+T again, with Lookup open, give back the found note. The shell passes
         // the notes in when Lookup asks for them, in the same frame.
         lookup.set_written(notes());
@@ -3301,7 +3304,7 @@ mod tests {
         // Review of 1f560778: the typed best match goes through the trail too. Open A, then B,
         // then TYPE words whose best match is a found note: Back returns to B, Forward to the
         // note. The words go into the search field as the panel gives them (`set_query`).
-        lookup.generated = None;
+        lookup.held.end(HeldEnd::Discarded);
         lookup.set_written(vec![Written {
             title: "Qorvax Landing".into(),
             detail: "Session".into(),

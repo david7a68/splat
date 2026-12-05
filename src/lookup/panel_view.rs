@@ -353,7 +353,7 @@ impl Lookup {
             && self.index.is_some()
             && self.query.trim().is_empty()
             && self.current.is_none()
-            && self.generated.is_none()
+            && !self.held.is_held()
     }
 
     /// `New NPC “…”` (`kind` `npc`) or `New location “…”` (`location`).
@@ -368,7 +368,6 @@ impl Lookup {
     fn made(&mut self, made: Result<Uuid, String>) {
         match made {
             Ok(id) => {
-                self.generated = None;
                 self.create_error = None;
                 self.query.clear();
                 self.results_open = false;
@@ -387,7 +386,7 @@ impl Lookup {
         let tables = index.npc_tables();
         match crate::npc_generator::roll(&tables) {
             Ok(npc) => {
-                self.generated = Some(npc);
+                self.held.hold(npc);
                 self.show_now(Landing::Card);
                 self.create_error = None;
             }
@@ -399,19 +398,17 @@ impl Lookup {
 
     /// The DM's own name for the held NPC, before Save.
     pub fn set_generated_name(&mut self, words: &str) {
-        if let Some(npc) = self.generated.as_mut() {
-            words.clone_into(&mut npc.name);
-        }
+        self.held.rename(words);
     }
 
     /// The held NPC.
     pub fn generated(&self) -> Option<&crate::npc_generator::Generated> {
-        self.generated.as_ref()
+        self.held.get()
     }
 
     /// The held NPC's card is the view.
     pub fn generated_on_screen(&self) -> bool {
-        self.generated.is_some() && self.generated_shown
+        self.held.is_held() && self.generated_shown
     }
 
     /// The tables the generator rolled from, and those it could not use.
@@ -421,7 +418,7 @@ impl Lookup {
 
     /// Where a saved NPC goes.
     pub fn generated_path(&self) -> Option<String> {
-        let npc = self.generated.as_ref()?;
+        let npc = self.held.get()?;
         Some(world::new_entry_path(
             self.index.as_deref(),
             &npc.name,
@@ -431,16 +428,19 @@ impl Lookup {
 
     /// `Save` on the card.
     pub fn save_generated(&mut self) {
-        let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.generated.clone()) else {
+        let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get().cloned()) else {
             return;
         };
         let made = world::create_generated(&campaign, &npc);
+        if made.is_ok() {
+            self.held.end(super::HeldEnd::Saved);
+        }
         self.made(made);
     }
 
     /// `Discard` on the card.
     pub fn discard_generated(&mut self) {
-        self.generated = None;
+        self.held.end(super::HeldEnd::Discarded);
         self.create_error = None;
     }
 
@@ -449,12 +449,15 @@ impl Lookup {
         let Some(campaign) = self.campaign.clone() else {
             return;
         };
-        self.open_world_names = self.generated.take().map(|npc| super::GeneratedCard {
-            campaign: campaign.id,
-            npc,
-            problems: std::mem::take(&mut self.generator_problems),
-            sources: std::mem::take(&mut self.generator_sources),
-        });
+        self.open_world_names =
+            self.held
+                .end(super::HeldEnd::ToWorld)
+                .map(|npc| super::GeneratedCard {
+                    campaign: campaign.id,
+                    npc,
+                    problems: std::mem::take(&mut self.generator_problems),
+                    sources: std::mem::take(&mut self.generator_sources),
+                });
         self.create_error = None;
     }
 
