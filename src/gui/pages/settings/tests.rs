@@ -304,8 +304,34 @@ fn remove_asks_first() {
         "the fixture holds the name"
     );
     std::fs::write(&manifest, &renamed).unwrap();
-    // Undo of A: its registration comes back at its place, open again; B stays removed.
-    shell.click(&format!("Undo remove {}", first.name));
+    // Ctrl+Z that comes after a change of page, before a frame shows it: the Undo drawn is of
+    // the page gone, so nothing is undone.
+    // The key comes in the same turn as the change, before any frame draws it.
+    let pressed = shell.update(|root, window, cx| {
+        root.show_page(Page::World, cx);
+        let keystroke = gpui::Keystroke::parse("ctrl-z").expect("a keystroke");
+        let down = gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let view = root.undo_view(cx);
+        let pressed = crate::gui::kit::undo_key::key_down(&down, &root.focus, view, window, cx);
+        crate::gui::kit::undo_key::key_up(&gpui::KeyUpEvent { keystroke }, window, cx);
+        pressed.flatten().is_some()
+    });
+    assert!(!pressed, "no Undo of a page gone");
+    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    // Undo of A by Ctrl+Z, which presses the newest Undo of the campaigns pane (A's, the newer
+    // of the two): its registration comes back at its place, open again; B stays removed. The
+    // key is held down across a frame: it acts once.
+    shell.key_down("ctrl-z");
+    shell.key_down("ctrl-z");
+    shell.key_up("ctrl-z");
+    assert!(
+        shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
+        "B stays removed"
+    );
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
     assert!(
@@ -355,7 +381,17 @@ fn remove_asks_first() {
     shell.click("Remove…");
     shell.click("Remove from Splat");
     std::fs::remove_file(&manifest).unwrap();
-    shell.click(&format!("Undo remove {}", second.name));
+    // Ctrl+Z does what the Undo does: it refuses, and says why.
+    shell.press("ctrl-z");
+    shell.settle();
+    let why = format!("Undo cannot put {} back", second.name);
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with(&why)),
+        "the refusal says why: {:?}",
+        crate::gui::kit::probe::names()
+    );
     assert!(
         shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
         "a removed campaign whose Campaign.md is gone stays removed"

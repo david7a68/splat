@@ -168,9 +168,12 @@ pub(super) fn render(
         }
         _ => reading(),
     };
-    let footer_lines = footer("encounter-editor-footer", lines, cx);
-    div()
-        .relative()
+    // The editor's head, both panes and its footer share one scope: its results are the
+    // whole editor's.
+    let scope = kit::UndoScope::new("encounter-editor");
+    let footer_lines = footer("encounter-editor-footer", &scope, lines, cx);
+    scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()
