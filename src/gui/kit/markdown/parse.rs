@@ -7,6 +7,7 @@ use crate::gui::theme::{L, M, S, Type, XL, XS, colors};
 use crate::markdown_view::{FILE_LINK, LinkTarget};
 use gpui::{Hsla, Pixels};
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Tag, TagEnd};
+use splat_content_ui::note_editor::callout;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -818,6 +819,83 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
     }
 }
 
+/// A callout's title line (`note_editor::callout`), drawn in place of its first line's words:
+/// the title in the strong prose face, after the kind in muted words when the title is its own
+/// (`Warning · Bridge out`), and a folded one's caret before them. The kind maps to the marker's
+/// bytes and the title to its own.
+fn callout_title(
+    words: &mut Words,
+    found: &callout::Callout,
+    start: usize,
+    parsed: &str,
+    (prose, line): (Type, Pixels),
+    blocks: &Blocks,
+    folded: bool,
+) {
+    let c = colors();
+    let quote = &parsed[start..];
+    let at = |range: &Range<usize>| start + range.start..start + range.end;
+    let marker = at(&found.marker);
+    let muted = Look::plain(prose, c.muted);
+    if folded {
+        words.append_event(
+            icons::NEXT,
+            Look {
+                icon: true,
+                ..muted
+            },
+            line,
+            parsed,
+            marker.start..marker.start,
+            blocks.offsets.as_ref(),
+        );
+        words.append_event(
+            " ",
+            muted,
+            line,
+            parsed,
+            marker.start..marker.start,
+            blocks.offsets.as_ref(),
+        );
+    }
+    let strong = Look {
+        strong: true,
+        ..Look::plain(Type::ProseStrong, c.text)
+    };
+    match &found.title {
+        Some(title) => {
+            let kind = found.kind_words(quote);
+            if !kind.eq_ignore_ascii_case(&quote[title.clone()]) {
+                words.append_event(
+                    &format!("{kind} \u{b7} "),
+                    muted,
+                    line,
+                    parsed,
+                    marker,
+                    blocks.offsets.as_ref(),
+                );
+            }
+            let title = at(title);
+            words.append_event(
+                &parsed[title.clone()],
+                strong,
+                line,
+                parsed,
+                title,
+                blocks.offsets.as_ref(),
+            );
+        }
+        None => words.append_event(
+            &found.kind_words(quote),
+            strong,
+            line,
+            parsed,
+            marker,
+            blocks.offsets.as_ref(),
+        ),
+    }
+}
+
 /// `text` without its first byte (`first`) or its last: an ASCII bracket.
 fn without_bracket(text: CowStr<'_>, first: bool) -> CowStr<'_> {
     let part = |words: &str| -> Range<usize> {
@@ -1035,9 +1113,59 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mark_look = Look::plain(prose, c.muted);
     // A managed block's end: the events inside it draw nothing of their own.
     let mut skip_to = 0;
+    // The end of a callout's first line (`callout_title`): its own words are drawn as the
+    // callout's title, so the parse's inline events before it draw nothing, and the line break
+    // after it always breaks the line.
+    let mut callout_line: Option<usize> = None;
     for (event, range) in ReaderEvents::new(markdown, inputs) {
         if range.start < skip_to {
             continue;
+        }
+        if let Some(line_end) = callout_line {
+            let inline = !matches!(
+                event,
+                Event::Start(_) | Event::End(_) | Event::SoftBreak | Event::HardBreak
+            ) || matches!(
+                event,
+                Event::Start(
+                    Tag::Link { .. }
+                        | Tag::Image { .. }
+                        | Tag::Emphasis
+                        | Tag::Strong
+                        | Tag::Strikethrough
+                ) | Event::End(
+                    TagEnd::Link
+                        | TagEnd::Image
+                        | TagEnd::Emphasis
+                        | TagEnd::Strong
+                        | TagEnd::Strikethrough
+                )
+            );
+            if inline && range.start < line_end {
+                if let Some(span) = &mut target.span {
+                    span.end = span.end.max(range.end);
+                }
+                continue;
+            }
+            if matches!(event, Event::SoftBreak | Event::HardBreak) && range.start >= line_end {
+                callout_line = None;
+                words.append_event(
+                    "\n",
+                    Look::plain(prose, text_color),
+                    line,
+                    parsed,
+                    range,
+                    blocks.offsets.as_ref(),
+                );
+                continue;
+            }
+            // The title ends with its paragraph, or at a block after its line (a list).
+            if !inline
+                && (matches!(event, Event::End(TagEnd::Paragraph))
+                    || (matches!(event, Event::Start(_)) && range.start >= line_end))
+            {
+                callout_line = None;
+            }
         }
         if inputs.source.written()
             && quote_depth == 0
@@ -1442,8 +1570,33 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::End(TagEnd::Strikethrough) => struck = false,
             Event::Start(Tag::BlockQuote(_)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                blocks.quote(Block::QuoteStart, range);
+                let found = callout::callout(&parsed[range.clone()]);
+                blocks.quote(Block::QuoteStart, range.clone());
                 quote_depth += 1;
+                if let Some(found) = found {
+                    let folded = found.fold == callout::Fold::Folded && !inputs.source.written();
+                    callout_title(
+                        &mut words,
+                        &found,
+                        range.start,
+                        parsed,
+                        (prose, line),
+                        &blocks,
+                        folded,
+                    );
+                    let line_end = range.start + found.line_end;
+                    if folded {
+                        // A folded callout shows its title only, as Obsidian's Reading view
+                        // draws it closed.
+                        target.span = Some(range.start..line_end);
+                        paragraph(&mut blocks, &mut words, &mut target, size);
+                        blocks.quote(Block::QuoteEnd, range.clone());
+                        quote_depth = quote_depth.saturating_sub(1);
+                        skip_to = range.end;
+                    } else {
+                        callout_line = Some(line_end);
+                    }
+                }
             }
             Event::End(TagEnd::BlockQuote(_)) => {
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
@@ -1962,6 +2115,45 @@ mod tests {
             );
             assert_eq!(leaf.line_count, original.lines().count());
         }
+        // A callout (`note_editor::callout`) draws its title line in place of its marker; a
+        // folded one shows only its title in Read, and all its words in Write.
+        let callouts = "> [!warning] Bridge out\n> The ford is deep.\n\n> [!tip]-\n> Hidden words.\n\n> > [!NOTE]\n> > Inner.\n";
+        let read = tracked(callouts, false);
+        assert_eq!(
+            kinds(&read.blocks),
+            [
+                "quote",
+                "Warning \u{b7} Bridge out\nThe ford is deep.",
+                "end quote",
+                "quote",
+                &format!("{} Tip", icons::NEXT),
+                "end quote",
+                "quote",
+                "quote",
+                "Note\nInner.",
+                "end quote",
+                "end quote",
+            ]
+        );
+        assert_eq!(look_of(&read.blocks, "Bridge out").role, Type::ProseStrong);
+        let title = paragraphs(&read.blocks).next().unwrap();
+        let shown = title.words.text.find("Bridge out").unwrap();
+        assert_eq!(
+            title
+                .words
+                .source
+                .as_ref()
+                .unwrap()
+                .at(ShownByte(shown), false),
+            Some(source::SourceByte(callouts.find("Bridge out").unwrap())),
+            "a callout's title points at its own words",
+        );
+        let written = tracked(callouts, true);
+        assert!(
+            kinds(&written.blocks).contains(&"Tip\nHidden words.".to_owned()),
+            "Write draws a folded callout whole: {:?}",
+            kinds(&written.blocks)
+        );
     }
 
     #[test]
