@@ -51,9 +51,10 @@ An encounter group is a set of creatures you can add together during a fight.
    the row menu, type the amount and press Enter. Healing stops at the
    maximum, and Undo takes it back.
    For a creature, the row menu also chooses how every row of that creature
-   starts: **Roll initiative** or **Initiative score** (10 + its bonus, the
-   same for each row), and **Average HP** or **Rolled HP** (each row rolls its
-   own from the stat block's dice). **Roll NPCs** keeps a score. Each choice is
+   starts, in any group or arrival: **Roll initiative** or **Initiative
+   score** (10 + its bonus), and **Average HP** or **Rolled HP** (each row rolls
+   its own from the stat block's dice). Other creatures in the same group keep
+   their values. **Roll NPCs** keeps a score. Each choice is
    one step with Undo, and the run keeps it.
 4. Select **Begin combat**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants

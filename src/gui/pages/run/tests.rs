@@ -777,7 +777,7 @@ fn encounter_run_setup() {
                 .iter()
                 .position(|p| p.name == npc)
                 .unwrap();
-            crate::encounter_run::start::group_rows(&run.state, at)
+            crate::encounter_run::start::creature_rows(&run.state, at)
                 .into_iter()
                 .map(|i| run.state.participants[i].clone())
                 .collect::<Vec<_>>()

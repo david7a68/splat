@@ -493,7 +493,7 @@ fn row(
             (
                 start::InitiativeBy::Roll,
                 "Roll initiative".to_owned(),
-                start::initiative_refusal(p),
+                start::creature_initiative_refusal(&run.state, index),
             ),
             (
                 start::InitiativeBy::Score,
@@ -501,7 +501,7 @@ fn row(
                     || "Initiative score".to_owned(),
                     |score| format!("Initiative score ({score})"),
                 ),
-                start::initiative_refusal(p),
+                start::creature_initiative_refusal(&run.state, index),
             ),
         ];
         for (at, (by, words, blocked)) in choices.into_iter().enumerate() {
@@ -535,7 +535,7 @@ fn row(
             menu = menu.item(
                 kit::MenuItem::new(words)
                     .checked(p.hp_by == by)
-                    .blocked(start::hp_refusal(p, by))
+                    .blocked(start::creature_hp_refusal(&run.state, index, by))
                     .on_click(on_command(cx, Command::HpBy(index, by))),
             );
         }

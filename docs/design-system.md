@@ -2748,7 +2748,7 @@ in its `Tag` field (in setup and in combat): Enter or `Set tag` sets a short tag
 and empty words take it away. The roster shows the tag after the name (`start::shown_name`, which the plan measures),
 and a setup row's detail line says `Tag: …`. An NPC row's menu then has `Every row of this creature`: `Roll
 initiative` or `Initiative score (11)`, and `Average HP (33)` or `Rolled HP (4d8 + 4)`, each checked when it is the
-row's choice. A choice is one step for every row that rolls as one with it (`start::group_rows`); one check gives a
+row's choice. A choice is one step for every NPC row of that stat block (`start::creature_rows`), each by its own; one check gives a
 blocked choice its reason (no bonus, no HP dice, an encounter that sets the maximum HP). The detail line says
 `Initiative score` or `Rolled HP` when the row is not on the default. Unread-row notices use compact message type and the unused ready-line space
 so the roster keeps its height. Overflow uses the live list's band and counts hidden missing initiatives and ties.

@@ -11816,6 +11816,50 @@ mod tests {
         for p in &run.state.participants[3..] {
             assert_eq!(p.initiative, Some(12), "{}", p.name);
         }
+        // A creature's choice covers the rows of that creature (its stat block), whatever
+        // arrival brought them, each by its own stat block: a Beast's choice reaches the
+        // Beasts of a second arrival, and the Guard that arrived with it keeps its values.
+        let mut run = super::tests::run();
+        let beast = beast();
+        let mixed = || {
+            group_of(
+                "Mixed",
+                "enemies",
+                vec![
+                    (creature(), 1, Overrides::default()),
+                    (beast.clone(), 2, Overrides::default()),
+                ],
+            )
+        };
+        run.apply(Command::AddGroup(mixed(), Some(5))).unwrap();
+        run.apply(Command::AddGroup(mixed(), Some(6))).unwrap();
+        // Rows 3 and 6 are Guards; 4, 5, 7 and 8 are Beasts.
+        for (row, hp) in [(3, 5), (4, 10), (8, 11)] {
+            let max = run.state.participants[row].max_hp;
+            run.apply(Command::Health(row, Some(hp), max)).unwrap();
+        }
+        run.apply(Command::InitiativeBy(4, start::InitiativeBy::Score))
+            .unwrap();
+        run.apply(Command::HpBy(4, start::HpBy::Average)).unwrap();
+        let rows: Vec<_> = run
+            .state
+            .participants
+            .iter()
+            .map(|p| (p.name.clone(), p.initiative, p.hp(), p.max_hp))
+            .collect();
+        for at in [4, 5, 7, 8] {
+            assert_eq!(
+                (rows[at].1, rows[at].2, rows[at].3),
+                (Some(9), Some(40), Some(40)),
+                "{} takes its own score and average, in either arrival",
+                rows[at].0
+            );
+        }
+        assert_eq!(
+            (rows[3].1, rows[3].2, rows[6].1),
+            (Some(5), Some(5), Some(6)),
+            "the Guards keep their values"
+        );
     }
     #[test]
     fn identical_keeps_a_group_as_one_roll_when_npcs_are_rolled_later() {
