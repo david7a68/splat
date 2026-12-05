@@ -338,6 +338,10 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures in a temporary folder"
+    )]
     use super::*;
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
