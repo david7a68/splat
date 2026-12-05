@@ -498,7 +498,11 @@ mod tests {
         assert_eq!(rank("potion of healing", "potion"), Some(Rank::typed(1)));
         assert_eq!(rank("potion of healing", "healing"), Some(Rank::typed(2)));
         // A whole-word copy counts when it starts inside an earlier copy that is not one.
-        assert_eq!(rank("xa-a-a", "a-a"), Some(Rank::typed(2)));
+        assert_eq!(
+            rank("xa-a-a", "a-a"),
+            Some(Rank::typed(2)),
+            "a whole-word copy inside a partial copy"
+        );
         assert_eq!(
             rank("potion of healing", "healing potion"),
             Some(Rank::typed(4))
