@@ -184,14 +184,24 @@ pub struct NewNote<'a> {
     pub template: &'a str,
 }
 
-/// Fill a template's placeholders. An unknown one stays, in case it belongs to Obsidian.
+/// Fill a template's placeholders (`note_template::fill`, with a session's `{{number}}` and
+/// `{{campaign}}`). An unknown one stays, in case it belongs to Obsidian.
 pub fn fill_template(new: &NewNote<'_>) -> String {
-    let filled = new
-        .template
-        .replace("{{number}}", &new.number.to_string())
-        .replace("{{title}}", new.title.trim())
-        .replace("{{date}}", new.date)
-        .replace("{{campaign}}", new.campaign);
+    use splat_content_ui::note_template::{Date, Values, fill};
+    let own = [
+        ("number", new.number.to_string()),
+        ("campaign", new.campaign.to_owned()),
+    ];
+    let stamp = crate::hermetic::local_stamp();
+    let filled = fill(
+        new.template,
+        &Values {
+            date_words: new.date,
+            date: Date::parse(new.date),
+            own: &own,
+            ..Values::now(new.title, &stamp)
+        },
+    );
     // An empty title must not leave `# Session 12: ` behind: a heading (`headings`) whose text
     // ends with a colon loses it, with the blanks after it.
     let mut filled = filled;
@@ -706,8 +716,8 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
         front.insert("session_title".into(), new.title.trim().to_owned().into());
     }
     front.insert("session_date".into(), new.date.to_owned().into());
-    let front = serde_yaml_ng::to_string(&front).map_err(|e| e.to_string())?;
-    let text = format!("---\n{front}---\n{}", fill_template(new));
+    // A template's own properties stay; the session's are set in them.
+    let text = splat_content_ui::note_template::note_from(&fill_template(new), &front, "")?;
     write_new_io(&path, &text).map_err(|error| not_created(&error))?;
     let note = parse_note(&path, &text).ok_or("The new note could not be read back.")?;
     remember_notes(folder, std::slice::from_ref(&note))?;
@@ -855,19 +865,14 @@ pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
 ];
 
 /// The campaign's own templates, by name, then the built-in ones it has not replaced.
+/// The store is `note_template`'s, which World's new notes read too.
 pub fn list_templates(folder: &Path) -> Vec<Template> {
-    let mut own: Vec<Template> = fs::read_dir(folder.join(TEMPLATES))
+    let mut own: Vec<Template> = splat_content_ui::note_template::stored(folder)
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|file| file.path().extension().is_some_and(|e| e == "md"))
-        .filter_map(|file| {
-            let path = file.path();
-            Some(Template {
-                name: path.file_stem()?.to_string_lossy().into_owned(),
-                body: fs::read_to_string(&path).ok()?,
-                path: Some(path),
-            })
+        .map(|stored| Template {
+            name: stored.name,
+            path: Some(stored.path),
+            body: stored.body,
         })
         .collect();
     own.sort_by_key(|template| template.name.to_lowercase());
@@ -3767,6 +3772,45 @@ mod tests {
             remember_notes(dir.path(), &list_notes(dir.path())).unwrap();
             assert_eq!(file(&index), written, "an idle scan replaced the index");
         }
+        // A template with properties of its own keeps them in the one front matter, and a
+        // date in Obsidian's format words is filled (`note_template::fill`).
+        let own = create_note(
+            dir.path(),
+            &new_note(14, "", "---\ntags: [session]\n---\n{{date:dddd D MMM}}\n"),
+        )
+        .unwrap();
+        let text = fs::read_to_string(&own.path).unwrap();
+        assert!(
+            text.starts_with("---\ntags: [session]\nsession_id: ")
+                && text.ends_with("---\nSunday 1 Nov\n")
+                && text.matches("---\n").count() == 2,
+            "{text}"
+        );
+        assert_eq!(own.number, 14);
+        fs::remove_file(&own.path).unwrap();
+        // A typed note copied into the templates (it holds its identity): two sessions made
+        // from it would be two copies of that note. Each is refused, names the template and
+        // its identity, and leaves no file; the catalogue still reads one note with that id.
+        let id = uuid::Uuid::new_v4();
+        let copied = format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\n---\n# Rook\n"
+        );
+        fs::write(dir.path().join("Rook.md"), &copied).unwrap();
+        for number in [15, 16] {
+            let refused = create_note(dir.path(), &new_note(number, "", &copied)).unwrap_err();
+            assert!(
+                refused.contains("is a copy of a note: it has splat_schema, splat_id, splat_kind, splat_name. Nothing was created."),
+                "{refused}"
+            );
+        }
+        assert_eq!(list_notes(dir.path()).len(), 1);
+        let (entries, _) = splat::content::read_directory(dir.path()).unwrap();
+        assert_eq!(
+            entries.iter().filter(|entry| entry.id == id).count(),
+            1,
+            "one note has the identity"
+        );
+        fs::remove_file(dir.path().join("Rook.md")).unwrap();
         // Round 30 B7d (review F2 of PR 416): a failed Create session says plain words, never
         // the system's, and leaves no file.
         FAILING_WRITES.with(|code| code.set(Some(28)));

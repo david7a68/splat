@@ -47,6 +47,9 @@ An encounter group is a set of creatures you can add together during a fight.
    participant needs neither HP nor initiative to begin. Before they arrive,
    set their current and maximum HP in **Correct**; Splat refuses to mark them
    present without it. A missing initiative puts them last until you set it.
+   To heal before the fight, for example after a short rest, use **Heal…** in
+   the row menu, type the amount and press Enter. Healing stops at the
+   maximum, and Undo takes it back.
 4. Select **Begin combat**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.
@@ -69,7 +72,28 @@ Moving the current participant takes effect after **Next turn**.
   D&D Beyond sheet, clears the death saves.
 - Use **Effect** or **Other effect…** to write a reminder such as
   `Bless 10 rounds`. A duration counts down at the end of that participant's
-  turn. `on its turn` repeats a reminder. You choose when to remove the effect.
+  turn. Add `, start of turn` to count at its start, or `, end of Mara’s turn`
+  to count on another participant's turn, such as the caster's; that turn's
+  reminders name it. `Dodge until the start of its next turn` lasts one turn.
+  `Lair action at 20` reminds you when the turn passes initiative 20, once a
+  round. A participant with no initiative counts as last.
+  `on its turn` repeats a reminder. You choose when to remove the effect.
+- A creature's stat block gives its counters when it joins the run: its
+  legendary actions, which come back at the start of its turn; each
+  `(Recharge 5–6)` action, which rolls at the start of its turn when spent and
+  says the result; and each `(2/Day)` action, which only goes down. A counter
+  at 0 stays at 0 until its turn gives the uses back or you select **Refill**
+  in the row's menu (Shift+F10), which also spends, marks and rolls them. You
+  can change each one as any other effect.
+- Damage to a row marked Conc gives its save's DC on the row. Select the DC to
+  roll a creature's save with its Constitution save bonus, or open the row's
+  menu (Shift+F10) to roll it or record it. A spell tile of a spell that needs
+  concentration marks its caster.
+- Rolled damage of a type that the target resists, is immune or vulnerable to
+  shows on its row with the damage after it, such as `Resists fire: 6`. The
+  row's menu puts that number in Amount. A defence with conditions, such as
+  `from magic weapons`, shows its words and both numbers. You decide.
+- **Copy log** in the Log tab copies the whole log, oldest first, as text.
 - Enter a dice expression such as `2d6 + 3` in **Dice**, then select **Roll**.
   The result goes in the log. Undo applies to the preceding change. The roll
   stays in the log.
@@ -115,7 +139,14 @@ total, and after the last one to **Begin combat**.
 Open **Add to fight**. Search for a creature or enter a name and HP for a
 creature that exists only in this run. For a group, choose **Add** or drag it
 onto the initiative list. Enter a total to use it for the whole group. Clear
-the field to roll using the campaign's initiative rule.
+the field to roll using the campaign's initiative rule. A group that cannot
+join now does not drag; its hover says why, and so does Enter in its total.
+
+A party member who is not in the fight shows under **Party not in the
+fight**. Enter their total, or leave it blank to roll their own initiative,
+and choose **Add**:
+they join with the HP they had after the session's last fight or rest. A
+member who is in the fight as absent has **Mark present**.
 
 A tied arrival offers **Move before**. The current turn stays active.
 Undo removes a group as one step.

@@ -419,6 +419,7 @@ pub(crate) fn render_reader(
         .filter(|shared| shared.generation() == index.generation())
         .map(|shared| (shared, at));
     if facts.plain_note {
+        column = column.children(properties(host, item));
         column = column.children(shared.map(|shown| {
             note_text(
                 host,
@@ -1030,8 +1031,8 @@ fn faults(
                 format!("Rename the note to {stem}"),
             )
             .density(theme::Density::Read)
-            .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                page.reader.rename_note(campaign, item, &to_note)
+            .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
+                page.reader.rename_note(campaign, item, index, &to_note)
             })),
         );
         if let Some(to) = file {
@@ -1043,9 +1044,14 @@ fn faults(
                     format!("Rename the file to {name}"),
                 )
                 .density(theme::Density::Read)
-                .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                    page.reader.rename_file(campaign, item, &to)
-                })),
+                .on_click(on_item(
+                    cx,
+                    host,
+                    id,
+                    move |page, item, index, campaign| {
+                        page.reader.rename_file(campaign, item, index, &to)
+                    },
+                )),
             );
         }
         column = column.child(message);
@@ -1931,6 +1937,29 @@ impl RenderOnce for NoteSections {
 }
 
 /// What is here, its members, its history, and the lines other notes hold about it.
+/// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
+/// section, each property a fact line. Its open state is the note's (its id is in the section's).
+fn properties(host: Host, item: &Item) -> Option<AnyElement> {
+    let shown = crate::world::properties::shown(&item.entry.fields);
+    (item.is_world_note() && !shown.is_empty()).then(|| {
+        div()
+            .pb(theme::S)
+            .max_w(theme::READER_MEASURE)
+            .child(
+                kit::QuietSection::new(
+                    host.id(format!("world-properties-{}", item.entry.id)),
+                    "Properties",
+                )
+                .children(
+                    shown
+                        .iter()
+                        .map(|(name, values)| kit::fact::fact_line(name, values)),
+                ),
+            )
+            .into_any_element()
+    })
+}
+
 fn related(
     host: Host,
     item: &Item,

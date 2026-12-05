@@ -275,6 +275,9 @@ fn take_key(
         Took::Menu(key) => {
             kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
         }
+        Took::SetupMenu(key) => {
+            kit::menu::open_popup(super::setup::row_menu_id(&key), window, cx);
+        }
     }
     cx.stop_propagation();
     cx.notify();
@@ -287,6 +290,8 @@ enum Took {
     Yes,
     /// Open the menu of the row with this key.
     Menu(String),
+    /// Open the Setup menu of the row with this key.
+    SetupMenu(String),
 }
 
 /// What the run does with a key of its table.
@@ -332,6 +337,14 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         run.ending = false;
         run.return_focus = run.lookup_open;
         return Took::Yes;
+    }
+    // In setup, the row menu key opens the keyboard's row's Setup menu (`Correct…`, `Heal…`).
+    if setup && action == RunKey::RowMenu {
+        return run
+            .state
+            .participants
+            .get(run.key_row())
+            .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
     }
     if run.state.phase != Phase::Running {
         return Took::No;

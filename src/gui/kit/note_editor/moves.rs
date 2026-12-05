@@ -9,7 +9,7 @@
 //! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
 use super::super::markdown::{DrawnRow, SourceProbe, TaskAct};
-use super::super::markdown_source::{ToggleEmphasis, ToggleStrong};
+use super::super::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
 use crate::gui::theme::{Type, colors};
 use gpui::{
@@ -1903,6 +1903,28 @@ impl NoteState {
                 true
             }
             Key::Swallow => true,
+            Key::Paste { plain } => {
+                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                let reader = crate::gui::kit::markdown::KeyReader::of(cx);
+                let (from, managed) = (self.links.from, self.managed);
+                let link = text.filter(|_| !plain).and_then(|text| {
+                    self.dm(window, cx, |model, _, _| {
+                        model.paste_link(&text, |words, proposal| {
+                            reader.accepts_link(words, proposal, from, managed)
+                        })
+                    })
+                });
+                if let Some(edit) = link {
+                    self.note.edited(edit);
+                    return true;
+                }
+                self.dm(window, cx, |_, _, _| ());
+                if plain {
+                    let input = self.note.input().clone();
+                    super::super::markdown_source::paste_plain(&input, window, cx);
+                }
+                plain
+            }
             Key::Markdown(key) => {
                 // The Reader decides whether the rule's edit is what it declares
                 // (`kit::markdown::keys`).
@@ -2792,6 +2814,11 @@ pub(super) enum Key {
     /// Enter, Ctrl+B or Ctrl+I: the rule's one edit (`NoteModel::markdown_key`); where no rule
     /// applies, Enter is the text area's line break.
     Markdown(MarkdownKey),
+    /// Ctrl+V: a URL over selected words makes them a link (`NoteModel::paste_link`), one Undo
+    /// step; else the text area pastes. Ctrl+Shift+V (`plain`): the text goes in as typed.
+    Paste {
+        plain: bool,
+    },
 }
 
 impl Key {
@@ -2904,7 +2931,8 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
             cx.stop_propagation();
         }
     });
-    let frame = take::<library::Paste>(frame, state, Key::Native);
+    let frame = take::<library::Paste>(frame, state, Key::Paste { plain: false });
+    let frame = take::<PastePlain>(frame, state, Key::Paste { plain: true });
     let frame = take::<library::Indent>(frame, state, Key::Native);
     let frame = take::<library::Outdent>(frame, state, Key::Native);
     let frame = take::<library::Undo>(frame, state, Key::Step(true));
