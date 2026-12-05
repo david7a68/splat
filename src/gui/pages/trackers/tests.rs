@@ -174,7 +174,10 @@ fn no_note_in_play_routes_to_the_rules() {
     crate::gui::pages::encounters::tests::ready(&mut shell);
     // The rail's Trackers shows it, and hides it again, as Ctrl+T does.
     shell.click("id:nav-trackers");
-    assert!(shell.read(|root| root.app.lookup.on_trackers()), "the rail shows Trackers");
+    assert!(
+        shell.read(|root| root.app.lookup.on_trackers()),
+        "the rail shows Trackers"
+    );
     shell.click("id:nav-trackers");
     assert!(!shell.read(|root| root.app.lookup.on_trackers()));
     shell.press("ctrl-t");

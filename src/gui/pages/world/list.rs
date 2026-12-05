@@ -167,26 +167,24 @@ pub(super) fn render(
                 .items_center()
                 .gap(theme::S)
                 .pb(theme::XS)
-                .child(
-                    div().flex_1().min_w_0().child({
-                        let field = kit::TextField::new("world-search", search.clone())
-                            .search()
-                            .placeholder("Find a note")
-                            .name("Search the world")
-                            .on_change(on_words(cx, |root, words| {
-                                root.app.world_page.set_search(words);
-                            }));
-                        // Escape clears the words first; in an empty field it is the window's
-                        // (it closes Lookup).
-                        if search.is_empty() {
-                            field
-                        } else {
-                            field.on_escape(super::on_key(cx, |root, _, _, _, _| {
-                                root.app.world_page.set_search("");
-                            }))
-                        }
-                    }),
-                )
+                .child(div().flex_1().min_w_0().child({
+                    let field = kit::TextField::new("world-search", search.clone())
+                        .search()
+                        .placeholder("Find a note")
+                        .name("Search the world")
+                        .on_change(on_words(cx, |root, words| {
+                            root.app.world_page.set_search(words);
+                        }));
+                    // Escape clears the words first; in an empty field it is the window's
+                    // (it closes Lookup).
+                    if search.is_empty() {
+                        field
+                    } else {
+                        field.on_escape(super::on_key(cx, |root, _, _, _, _| {
+                            root.app.world_page.set_search("");
+                        }))
+                    }
+                }))
                 .when(!search.is_empty(), |line| {
                     line.child(kit::Button::quiet("world-search-clear", "Clear").on_click(
                         cx.listener(|root: &mut SplatRoot, _, _, cx| {

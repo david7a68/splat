@@ -104,7 +104,8 @@ pub enum ImageFound<'a> {
 impl Images {
     /// `path` is the image's place under the campaign's folder, `file` the file itself.
     pub fn add(&mut self, path: &str, file: PathBuf) {
-        self.by_path.insert(path.replace('\\', "/").to_lowercase(), file);
+        self.by_path
+            .insert(path.replace('\\', "/").to_lowercase(), file);
     }
 
     /// The image an embed's target names, as Obsidian finds it: the written path from the
@@ -116,12 +117,20 @@ impl Images {
             return ImageFound::Found(file);
         }
         let tail = format!("/{wanted}");
-        let mut found = self.by_path.iter().filter(|(path, _)| path.ends_with(&tail));
+        let mut found = self
+            .by_path
+            .iter()
+            .filter(|(path, _)| path.ends_with(&tail));
         match (found.next(), found.next()) {
             (Some((_, file)), None) => ImageFound::Found(file),
             (None, _) => ImageFound::Missing,
             (Some(_), Some(_)) => {
-                let name = target.rsplit('/').next().unwrap_or(target).trim().to_owned();
+                let name = target
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(target)
+                    .trim()
+                    .to_owned();
                 ImageFound::Several(name, 2 + found.count())
             }
         }
@@ -496,11 +505,7 @@ pub(crate) fn plain_named_links(text: &str, names: &HashMap<String, String>) -> 
 }
 
 /// `with_links`, where a link to a session note shows the session's name (`link_words`).
-pub fn with_named_links(
-    body: &str,
-    images: &Images,
-    names: &HashMap<String, String>,
-) -> String {
+pub fn with_named_links(body: &str, images: &Images, names: &HashMap<String, String>) -> String {
     with_named_links_recorded(body, images, names, |_| NOTE_LINK).0
 }
 
@@ -4422,10 +4427,22 @@ mod tests {
             ("Maps/Old/keep.png", "/c/Maps/Old/keep.png"),
         ]);
         for (embed, shows) in [
-            ("![[Cellar/map.png]]", "[image](<splat-file:/c/Cellar/map.png>)"),
-            ("![[castle/MAP.png]]", "[image](<splat-file:/c/Castle/map.png>)"),
-            ("![[Old/keep.png]]", "[image](<splat-file:/c/Maps/Old/keep.png>)"),
-            ("![[keep.png]]", "[image](<splat-file:/c/Maps/Old/keep.png>)"),
+            (
+                "![[Cellar/map.png]]",
+                "[image](<splat-file:/c/Cellar/map.png>)",
+            ),
+            (
+                "![[castle/MAP.png]]",
+                "[image](<splat-file:/c/Castle/map.png>)",
+            ),
+            (
+                "![[Old/keep.png]]",
+                "[image](<splat-file:/c/Maps/Old/keep.png>)",
+            ),
+            (
+                "![[keep.png]]",
+                "[image](<splat-file:/c/Maps/Old/keep.png>)",
+            ),
             (
                 "![[map.png]]",
                 "(Two images are named map\\.png. Write the folder in the link.)",
@@ -5607,7 +5624,8 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
         // W3: each kind of value, written in the file by an outside editor after the index read
         // it, then chosen in play: decided from the bytes, nothing is written and no Log line.
-        let guild = create_entry(&campaign, "Tow Guild", &WorldType::from_words("faction")).unwrap();
+        let guild =
+            create_entry(&campaign, "Tow Guild", &WorldType::from_words("faction")).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
         let groups = Value::Sequence(vec![index.link_to(index.position(guild).unwrap()).into()]);

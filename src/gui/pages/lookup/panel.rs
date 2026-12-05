@@ -148,20 +148,19 @@ pub(crate) fn view(
     let lookup = &root.app.lookup;
     // A failed read says why and offers Retry, over the content read before it if there is any.
     if let Some(error) = lookup.error() {
-        column = column.child(
-            Message::new(
-                Tone::Error,
-                format!("Lookup could not read the content: {error}"),
-            )
-            .action(
-                Button::secondary("lookup-retry", "Retry").on_click(cx.listener(
-                    |root, _, _, cx| {
+        column =
+            column.child(
+                Message::new(
+                    Tone::Error,
+                    format!("Lookup could not read the content: {error}"),
+                )
+                .action(Button::secondary("lookup-retry", "Retry").on_click(
+                    cx.listener(|root, _, _, cx| {
                         root.app.lookup.retry_load();
                         cx.notify();
-                    },
+                    }),
                 )),
-            ),
-        );
+            );
     }
     if lookup.index().is_none() {
         if lookup.reading() {
@@ -526,15 +525,13 @@ fn results(
     }
     let listed = rows.len().min(crate::lookup::Lookup::rows_listed());
     if !rows.is_empty() {
-        list = list.child(
-            div()
-                .h(RESULT_ROW * listed as f32)
-                .child(kit::scroll::scroll_column_with(
-                    "lookup_results",
-                    &root.pages.lookup.results_scroll,
-                    column,
-                )),
-        );
+        list = list.child(div().h(RESULT_ROW * listed as f32).child(
+            kit::scroll::scroll_column_with(
+                "lookup_results",
+                &root.pages.lookup.results_scroll,
+                column,
+            ),
+        ));
     }
     if lookup.more_results() {
         list = list.child(
@@ -583,8 +580,8 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             ("New NPC", crate::world::WorldType::NPC),
             ("New location", crate::world::WorldType::LOCATION),
         ]
-            .into_iter()
-            .enumerate()
+        .into_iter()
+        .enumerate()
         {
             actions.push(
                 Button::quiet(("lookup-new", at), format!("{word} “{name}”"))

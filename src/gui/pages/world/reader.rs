@@ -2078,9 +2078,9 @@ fn make_type(
                 host.id("world-make-other"),
                 format!("Make {}", other.as_str()),
             )
-                .density(theme::Density::Read)
-                .line_start()
-                .on_click(make(cx, other.clone())),
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(make(cx, other.clone())),
         );
     }
     section = section.child(

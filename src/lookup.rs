@@ -3948,7 +3948,12 @@ mod tests {
         assert_eq!(index.type_folder("quest"), None);
         world::create_entry(&campaign, "Watch House", &crate::world::WorldType::LOCATION).unwrap();
         assert!(campaign.path.join("Places/Watch House.md").exists());
-        world::create_entry(&campaign, "Find the Key", &crate::world::WorldType::from_words("quest")).unwrap();
+        world::create_entry(
+            &campaign,
+            "Find the Key",
+            &crate::world::WorldType::from_words("quest"),
+        )
+        .unwrap();
         assert!(campaign.path.join("Quests/Find the Key.md").exists());
     }
 

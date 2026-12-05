@@ -88,8 +88,14 @@ fn search_open_and_back() {
     };
     assert!(!in_field(&mut shell));
     shell.press("ctrl-k");
-    assert!(shell.read(|root| root.app.lookup.open), "Ctrl+K keeps Lookup open");
-    assert!(in_field(&mut shell), "Ctrl+K puts the keyboard in the field");
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "Ctrl+K keeps Lookup open"
+    );
+    assert!(
+        in_field(&mut shell),
+        "Ctrl+K puts the keyboard in the field"
+    );
     shell.press("escape");
     assert!(
         !shell.read(|root| root.app.lookup.open),
@@ -121,7 +127,10 @@ fn search_open_and_back() {
     assert_eq!(shell.read(entry_name), goblin, "the match opens again");
     // With the keyboard in the field, Ctrl+K closes Lookup; once more opens it on its words.
     shell.press("ctrl-k");
-    assert!(!shell.read(|root| root.app.lookup.open), "Ctrl+K in the field closes");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K in the field closes"
+    );
     shell.press("ctrl-k");
     assert!(shell.read(|root| root.app.lookup.open));
     // Clear empties the field and the reader; then Generate NPC holds an unsaved NPC.

@@ -1035,7 +1035,11 @@ impl WorldPage {
             npc: npc.clone(),
             problems: self.generator_problems.clone(),
             sources: self.generator_sources.clone(),
-            save_path: crate::world::new_entry_path(Some(index), &npc.name, &crate::world::WorldType::NPC),
+            save_path: crate::world::new_entry_path(
+                Some(index),
+                &npc.name,
+                &crate::world::WorldType::NPC,
+            ),
             kept_in_lookup: self
                 .lookup_npc
                 .as_ref()

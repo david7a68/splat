@@ -10,8 +10,8 @@ use crate::Page;
 use crate::gui::SplatRoot;
 use crate::history::Step;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, MouseButton,
-    NavigationDirection, ParentElement, Styled, Window, actions, div,
+    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
+    MouseButton, NavigationDirection, ParentElement, Styled, Window, actions, div,
 };
 
 actions!(

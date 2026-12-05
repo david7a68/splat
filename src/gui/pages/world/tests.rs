@@ -568,7 +568,10 @@ fn world_edit_round_trip() {
     );
     shell.capture("world-edit-round-trip__03-new-faction-note__1200x800");
     // The new note is empty: `Write` puts the keyboard in its text, and then goes.
-    assert!(shell.bounds("Write").is_some(), "an empty note offers Write");
+    assert!(
+        shell.bounds("Write").is_some(),
+        "an empty note offers Write"
+    );
     shell.click("Write");
     assert!(
         shell.update(|_, window, _| crate::gui::kit::field::typing(window)),
