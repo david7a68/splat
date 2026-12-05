@@ -145,7 +145,7 @@ impl super::LinkSource for TestLinks {
     fn row(&self, at: usize) -> Option<crate::gui::kit::PickerRow<super::NoteKey>> {
         let (id, name, path) = self.notes.get(at)?;
         Some(crate::gui::kit::PickerRow {
-            key: super::NoteKey {
+            key: super::NoteKey::File {
                 id: *id,
                 path: path.clone().into(),
             },
@@ -155,9 +155,16 @@ impl super::LinkSource for TestLinks {
     }
 
     fn place(&self, key: &super::NoteKey) -> Option<usize> {
+        let super::NoteKey::File {
+            id: key,
+            path: file,
+        } = key
+        else {
+            return None;
+        };
         self.notes
             .iter()
-            .position(|(id, _, path)| *id == key.id && *path == *key.path)
+            .position(|(id, _, path)| id == key && path == &**file)
     }
 
     fn link(

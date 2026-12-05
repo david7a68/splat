@@ -1,12 +1,18 @@
-//! The campaign's notes as every note editor's link picker reads them (`kit::LinkSource`). Each
-//! host of `kit::NoteEditor` gives `note_links(root, cx)`: one source, so the session note, World
-//! and Lookup's notes and a DM screen tile find, link and make notes the same way.
+//! The campaign's notes and Timeline events as every note editor's link picker reads them
+//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives `note_links(root, cx)`: one source,
+//! so the session note, World and Lookup's notes and a DM screen tile find, link and make notes
+//! the same way.
 //!
-//! Rows come from the content index's search (`ContentIndex::search_best`: the best few and a
-//! count); a row is a FILE (`kit::NoteKey`); a link is written by `written_link`, which reads it
-//! back as the Reader does and says when only Splat can read it.
+//! Note rows come from the content index's search (`ContentIndex::search_best`: the best few and
+//! a count), which holds the campaign's notes, sessions and every installed package's entries
+//! (the Library's); a note row is a FILE (`kit::NoteKey::File`), and its link is written by
+//! `written_link`, which reads it back as the Reader does and says when only Splat can read it.
+//! Event rows come from the Timeline's name index (`timeline::EventNames`); an event's link is
+//! `[[Timeline#^id|name]]` (`timeline::reference`), read back by the same rule
+//! (`ContentIndex::note_link` gives `Destination::Timeline`).
 use super::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, card::Destination};
+use crate::timeline::EventNames;
 use crate::world::WorldType;
 use gpui::{App, Context, WeakEntity};
 use kit::{Made, NewNote, NoteKey, NoteLink};
@@ -14,18 +20,21 @@ use splat_content_ui::note_editor::LinkContext;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-/// The link source for a note editor drawn in this frame. It keeps the index weakly: an editor
+/// The link source for a note editor drawn in this frame. It keeps the indexes weakly: an editor
 /// kept for a session that is not on screen holds no old index alive; the next frame that draws
-/// it gives the index then.
-pub(crate) fn note_links(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::NoteLinks {
+/// it gives the indexes then. The events' index is made again only when the events changed.
+pub(crate) fn note_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> kit::NoteLinks {
     Rc::new(campaign_links(root, cx))
 }
 
-fn campaign_links(root: &SplatRoot, cx: &Context<SplatRoot>) -> CampaignLinks {
+fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLinks {
     let index = root.app.lookup.index();
+    let events = root.app.timeline.event_names();
     CampaignLinks {
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
+        serial: events.serial(),
+        events: Arc::downgrade(&events),
         root: cx.weak_entity(),
     }
 }
@@ -33,7 +42,78 @@ fn campaign_links(root: &SplatRoot, cx: &Context<SplatRoot>) -> CampaignLinks {
 struct CampaignLinks {
     index: Weak<ContentIndex>,
     generation: u64,
+    events: Weak<EventNames>,
+    serial: u64,
     root: WeakEntity<SplatRoot>,
+}
+
+/// A row's place in what `find` gave: a note's in the content index, or an event's in the
+/// events' index. `encode` and `decode` are the one pair that turns it into the picker's `usize`
+/// and back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Note(usize),
+    Event(usize),
+}
+
+impl Place {
+    fn encode(self) -> usize {
+        match self {
+            Self::Note(at) => at * 2,
+            Self::Event(at) => at * 2 + 1,
+        }
+    }
+
+    fn decode(place: usize) -> Self {
+        if place.is_multiple_of(2) {
+            Self::Note(place / 2)
+        } else {
+            Self::Event(place / 2)
+        }
+    }
+}
+
+/// How many of `best` rows go to events when both kinds found more than fit: up to half, and
+/// every row the notes leave.
+fn event_rows(notes: usize, events: usize, best: usize) -> usize {
+    events.min(best.saturating_sub(notes).max(best / 2))
+}
+
+/// The event `id`'s row: its name, and that it is on the Timeline and on which day.
+fn event_row(events: &EventNames, at: usize) -> Option<kit::PickerRow<NoteKey>> {
+    let event = events.event(at)?;
+    let detail = match event.day {
+        0 => "Timeline".to_owned(),
+        day => format!("Timeline · Day {day}"),
+    };
+    Some(kit::PickerRow {
+        key: NoteKey::Event {
+            id: event.id.clone().into(),
+        },
+        words: event.name.clone().into(),
+        detail: Some(kit::picker::Detail::Words(detail.into())),
+    })
+}
+
+/// The link to the event at `at`, showing `shown` (else its name), as written in `context`, when
+/// the Reader reads it back to that event (`Destination::Timeline`). It is a vault link: Obsidian
+/// follows it to the event's block in `Timeline.md`.
+fn event_link(
+    index: &ContentIndex,
+    events: &EventNames,
+    at: usize,
+    shown: Option<&str>,
+    context: LinkContext,
+) -> Option<NoteLink> {
+    let event = events.event(at)?;
+    let link = match shown {
+        Some(shown) => format!("[[Timeline#^{}|{shown}]]", event.id),
+        None => event.link.clone(),
+    };
+    let (target, words) = parsed(&link)?;
+    let reads_back = shown.is_none_or(|shown| words == shown)
+        && matches!(index.note_link(&target, None), Destination::Timeline(id) if id == event.id);
+    reads_back.then(|| NoteLink::Vault(for_context(&link, context)))
 }
 
 /// The planned note's link: a bare name when the name is the file's and names nothing else, else
@@ -116,7 +196,7 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<kit::PickerRow<NoteKey>> 
         ),
     };
     Some(kit::PickerRow {
-        key: NoteKey {
+        key: NoteKey::File {
             id: item.entry.id,
             path: item.entry.path.clone().into(),
         },
@@ -162,11 +242,6 @@ fn for_context(link: &str, context: LinkContext) -> String {
     }
 }
 
-/// The link to the item at `at`, showing `shown` (else as `ContentIndex::link_to` shows it), as
-/// written in `context`. Read back as the Reader reads it, the link names that item with those
-/// words; when its name or path cannot (two files one name can make sure of, `]]` in a file
-/// name), the link names the item's id. It is a vault link when the item is a file of the
-/// campaign named by its name or path; a book's entry or a link by id only Splat reads.
 /// Whether a link's target leads to the note at `at`, its file and no other, by the rule every
 /// link host follows (`ContentIndex::note_link`, the card's and the press's `Destination`).
 fn leads_to(index: &ContentIndex, target: &str, at: usize) -> bool {
@@ -177,6 +252,11 @@ fn leads_to(index: &ContentIndex, target: &str, at: usize) -> bool {
     )
 }
 
+/// The link to the item at `at`, showing `shown` (else as `ContentIndex::link_to` shows it), as
+/// written in `context`. Read back as the Reader reads it, the link names that item with those
+/// words; when its name or path cannot (two files one name can make sure of, `]]` in a file
+/// name), the link names the item's id. It is a vault link when the item is a file of the
+/// campaign named by its name or path; a book's entry or a link by id only Splat reads.
 fn written_link(
     index: &ContentIndex,
     at: usize,
@@ -215,6 +295,10 @@ impl CampaignLinks {
         self.index.upgrade()
     }
 
+    fn events(&self) -> Option<Arc<EventNames>> {
+        self.events.upgrade()
+    }
+
     fn in_root<T>(
         &self,
         cx: &mut App,
@@ -232,7 +316,7 @@ impl CampaignLinks {
 
 impl kit::LinkSource for CampaignLinks {
     fn revision(&self) -> u64 {
-        self.generation
+        self.generation.rotate_left(32) ^ self.serial
     }
 
     fn loading(&self) -> bool {
@@ -240,22 +324,49 @@ impl kit::LinkSource for CampaignLinks {
     }
 
     fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
-        self.index()
-            .map_or_else(Default::default, |index| index.search_best(words, best))
+        let Some(index) = self.index() else {
+            return Default::default();
+        };
+        let (notes, all_notes) = index.search_best(words, best);
+        let (events, all_events) = self
+            .events()
+            .map_or_else(Default::default, |events| events.find(words, best));
+        let shown_events = event_rows(notes.len(), events.len(), best);
+        let shown_notes = notes.len().min(best - shown_events);
+        let found = (notes.into_iter().take(shown_notes).map(Place::Note))
+            .chain(events.into_iter().take(shown_events).map(Place::Event))
+            .map(Place::encode)
+            .collect();
+        (found, all_notes + all_events)
     }
 
     fn row(&self, at: usize) -> Option<kit::PickerRow<NoteKey>> {
-        note_row(&*self.index()?, at)
+        match Place::decode(at) {
+            Place::Note(at) => note_row(&*self.index()?, at),
+            Place::Event(at) => event_row(&*self.events()?, at),
+        }
     }
 
     fn place(&self, key: &NoteKey) -> Option<usize> {
-        self.index()?.at_file(key.id, &key.path)
+        let place = match key {
+            NoteKey::File { id, path } => Place::Note(self.index()?.at_file(*id, path)?),
+            NoteKey::Event { id } => Place::Event(self.events()?.place(id)?),
+        };
+        Some(place.encode())
     }
 
     fn link(&self, key: &NoteKey, shown: Option<&str>, context: LinkContext) -> Option<NoteLink> {
         let index = self.index()?;
-        let at = index.at_file(key.id, &key.path)?;
-        Some(written_link(&index, at, shown, context))
+        match key {
+            NoteKey::File { id, path } => {
+                let at = index.at_file(*id, path)?;
+                Some(written_link(&index, at, shown, context))
+            }
+            NoteKey::Event { id } => {
+                let events = self.events()?;
+                event_link(&index, &events, events.place(id)?, shown, context)
+            }
+        }
     }
 
     fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {
@@ -317,7 +428,10 @@ impl kit::PickerSource<SplatRoot> for Notes {
     }
 
     fn position(&self, root: &SplatRoot, found: &Vec<usize>, key: &NoteKey) -> Option<usize> {
-        let at = root.app.lookup.index()?.at_file(key.id, &key.path)?;
+        let NoteKey::File { id, path } = key else {
+            return None;
+        };
+        let at = root.app.lookup.index()?.at_file(*id, path)?;
         found.iter().position(|&other| other == at)
     }
 }
@@ -331,7 +445,10 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
             .lookup
             .index()
             .and_then(|index| {
-                let at = index.at_file(key.id, &key.path)?;
+                let NoteKey::File { id, path } = &key else {
+                    return None;
+                };
+                let at = index.at_file(*id, path)?;
                 Some(written_link(&index, at, None, LinkContext::Prose))
             })
             .map(|link| link.text().to_owned())
@@ -460,5 +577,65 @@ mod tests {
             links.loading() && links.index().is_none(),
             "the old index is freed while the source lives"
         );
+        // A Timeline event is a row by its name, after the notes; its link is the Timeline's
+        // own form, which the Reader reads back to that event (`Destination::Timeline`), in
+        // prose and in a table.
+        shell.update(|root, _, _| {
+            let mut storm =
+                crate::timeline::Event::new("t-storm".into(), crate::timeline::Kind::Event, None);
+            storm.title = "Storm over the [ford]|marsh".into();
+            root.app.timeline.events_mut().push(storm);
+        });
+        let links = shell.update(|root, _, cx| campaign_links(root, cx));
+        let (found, all) = links.find("storm", kit::note_editor::BEST);
+        assert!(all >= 1, "the event is found");
+        let row = found
+            .iter()
+            .find_map(|&at| {
+                links.row(at).filter(|row| {
+                    row.key
+                        == NoteKey::Event {
+                            id: "t-storm".into(),
+                        }
+                })
+            })
+            .expect("the event is a row");
+        assert_eq!(&*row.words, "Storm over the [ford]|marsh");
+        assert_eq!(
+            links
+                .place(&row.key)
+                .and_then(|at| links.row(at))
+                .map(|again| again.key),
+            Some(row.key.clone()),
+            "a pick finds the event again"
+        );
+        let index = shell.read(|root| root.app.lookup.index().expect("the index"));
+        for (shown, context) in [
+            (None, LinkContext::Prose),
+            (Some("the storm"), LinkContext::Prose),
+            (Some("the storm"), LinkContext::Table),
+        ] {
+            let Some(NoteLink::Vault(link)) = links.link(&row.key, shown, context) else {
+                panic!("an event's link is a vault link");
+            };
+            let (target, words) = parsed(&link.replace("\\|", "|")).expect("one wiki link");
+            assert!(
+                matches!(index.note_link(&target, None), Destination::Timeline(id) if id == "t-storm"),
+                "{link} reads back to the event"
+            );
+            assert_eq!(words, shown.unwrap_or("Storm over the fordmarsh"), "{link}");
+            assert_eq!(
+                context == LinkContext::Table,
+                link.contains("\\|"),
+                "{link}"
+            );
+        }
+        // The events' index is the book's: a change of the events makes a new one, and the
+        // source holds the old one weakly.
+        shell.update(|root, _, _| {
+            root.app.timeline.events_mut().pop();
+            let _ = root.app.timeline.event_names();
+        });
+        assert!(links.events().is_none(), "the old events' index is freed");
     }
 }

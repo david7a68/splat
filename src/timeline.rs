@@ -469,6 +469,86 @@ pub struct Book {
     /// The events by the run they record, made again only when `revision` moves
     /// (`events_by_run`).
     by_run: crate::design::memo::Memo<crate::design::memo::Revision, EventsByRun>,
+    /// The events by name, for the note editor's link picker, made again only when `revision`
+    /// moves and the picker asks (`event_names`).
+    names: crate::design::memo::Memo<crate::design::memo::Revision, std::sync::Arc<EventNames>>,
+}
+
+/// The events by their names, for the note editor's link picker: one name index made in one walk
+/// of the events, so a search reads the index and never every event. Kept by the book's
+/// revision (`Book::event_names`); a reader holds it weakly, so an old one is freed.
+pub struct EventNames {
+    names: splat_content::matching::NameList,
+    /// Each event's id, name (`Event::label`), day and link (`reference`), in story order.
+    events: Vec<EventName>,
+    by_id: std::collections::HashMap<String, usize>,
+    /// Which making this is: a new one for each change of the events.
+    serial: u64,
+}
+
+/// One event as the link picker shows and links it.
+pub struct EventName {
+    pub id: String,
+    pub name: String,
+    pub day: u32,
+    /// `[[Timeline#^id|name]]`, the one form a link to an event has (`reference`).
+    pub link: String,
+}
+
+impl EventNames {
+    fn new(events: &[Event]) -> Self {
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        crate::walks::walked(events.len());
+        let days = day_numbers(events);
+        let events: Vec<EventName> = events
+            .iter()
+            .zip(days)
+            .map(|(event, day)| EventName {
+                id: event.id.clone(),
+                name: event.label(day),
+                day,
+                link: reference(event, day),
+            })
+            .collect();
+        Self {
+            names: splat_content::matching::NameList::new(events.iter().map(|e| e.name.as_str())),
+            by_id: events
+                .iter()
+                .enumerate()
+                .map(|(at, event)| (event.id.clone(), at))
+                .collect(),
+            events,
+            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+
+    /// Changes whenever the events can have changed.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// The `best` events whose name holds `words`, the latest in story order first, and how
+    /// many hold them: places for `event`. It reads the name index.
+    pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
+        let words = words.trim().to_lowercase();
+        if words.is_empty() {
+            return (Vec::new(), 0);
+        }
+        let shown = self.names.holding(&words);
+        let all = shown.len();
+        let found = (0..all).rev().take(best).filter_map(|row| shown.at(row));
+        (found.collect(), all)
+    }
+
+    /// The event at place `at`.
+    pub fn event(&self, at: usize) -> Option<&EventName> {
+        self.events.get(at)
+    }
+
+    /// The place of the event `id`.
+    pub fn place(&self, id: &str) -> Option<usize> {
+        self.by_id.get(id).copied()
+    }
 }
 
 /// The positions of the events that record each run, in the events' order (issue #1048). Made
@@ -1094,6 +1174,15 @@ impl Book {
             events: &self.events,
             by_run: self.by_run.get(revision).expect("the index was just made"),
         }
+    }
+
+    /// The events by name, for the link picker: made again only when the events changed.
+    pub fn event_names(&mut self) -> std::sync::Arc<EventNames> {
+        let revision = self.revision();
+        let events = &self.events;
+        self.names
+            .get_or(revision, || std::sync::Arc::new(EventNames::new(events)))
+            .clone()
     }
 
     pub fn changes(&self) -> u64 {

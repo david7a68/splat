@@ -11,13 +11,14 @@ use splat_content_ui::note_editor::LinkContext;
 use splat_content_ui::npc_generator::Generated;
 use std::rc::Rc;
 
-/// A note as a row of the picker: its id and its FILE (its path in the campaign or in its
-/// package, with `#heading` for a heading). Two copies of one note (a sync conflict gives two
-/// files one id) are two rows; a pick finds that file again (`LinkSource::place`).
+/// A row of the picker: a note by its id and its FILE (its path in the campaign or in its
+/// package, with `#heading` for a heading), or a Timeline event by its id. Two copies of one note
+/// (a sync conflict gives two files one id) are two rows; a pick finds that file again
+/// (`LinkSource::place`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoteKey {
-    pub id: uuid::Uuid,
-    pub path: SharedString,
+pub enum NoteKey {
+    File { id: uuid::Uuid, path: SharedString },
+    Event { id: SharedString },
 }
 
 /// The link written for a pick: one the vault reads (Obsidian opens it, and the Reader reads it
@@ -53,7 +54,8 @@ pub struct NewNote {
     pub link: String,
 }
 
-/// The campaign's notes as the link picker reads them. Each call reads the campaign as it is now.
+/// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
+/// campaign as it is now.
 pub trait LinkSource: 'static {
     /// Changes whenever the rows can change (a new read of the campaign's notes). O(1).
     fn revision(&self) -> u64;
@@ -61,9 +63,9 @@ pub trait LinkSource: 'static {
     /// The campaign's notes are still being read: no row can show yet.
     fn loading(&self) -> bool;
 
-    /// The `best` notes that `words` find (by name, heading or words in the note), best first,
-    /// and how many it found: places in the source's own index, read only through `row` and
-    /// `place`. It reads an index, never every note.
+    /// The `best` rows that `words` find (a note by name, heading or words in it; an event by
+    /// its name), best first, and how many it found: places in the source's own indexes, read
+    /// only through `row` and `place`. It reads an index, never every note or event.
     fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize);
 
     /// The row at place `at` of `find`'s answer: the note's file, its name, and what tells it
