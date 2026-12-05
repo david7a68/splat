@@ -8,11 +8,8 @@ use crate::design::{
         PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
     },
 };
-use crate::state_context::StateContext;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use uuid::Uuid;
-
-const UNDO_ADD_FOR: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Filter {
@@ -251,7 +248,7 @@ fn matches(filter: Filter, search: &str, session: Option<Uuid>, event: &Event, d
     if !filter.includes(event.kind) {
         return false;
     }
-    if session.is_some() && event.session != session {
+    if session.is_some() && !event.is_in(session) {
         return false;
     }
     let search = search.trim().to_lowercase();
@@ -329,13 +326,10 @@ pub struct TimelinePage {
     /// opened again. Never a filter or a search, which change only the list.
     pub reset_detail: bool,
     pub scroll_to: Option<usize>,
-    /// An event just added with the buttons, with one step of undo.
-    pub added: design::Results<super::TimelineFile, JustAdded>,
-    /// Its footer line, kept as data across frames (ruling L9): made again only when the store,
-    /// the book or the saved-run facts changed.
-    pub added_view: design::results::Retained<super::TimelineFile, ListAct, AddedInputs>,
-    /// The book's revision at the last check that the Add result's event is still there.
-    pub added_seen: Option<design::memo::Revision>,
+    /// The footer line of the book's newest Add result (`Book::results.added`, owned by its
+    /// event), kept as data across frames (ruling L9): made again only when the store, the book
+    /// or the saved-run facts changed.
+    pub added_view: design::results::Retained<super::AddedEvent, ListAct, AddedInputs>,
     /// The list opens where the story is now, at its end.
     pub opened: bool,
     /// One column: the detail hides the list, so the open event's results end its form.
@@ -407,30 +401,6 @@ impl RestRulingAction {
         match self {
             Self::Set(restores) => book.set_restores(id, restores),
         }
-    }
-}
-
-/// The Timeline page's add result: the event the buttons added, until the DM opens another
-/// event, the event is gone from the book, or `UNDO_ADD_FOR` passes on the frame clock, so it
-/// cannot undo the wrong event. The page's owner update (`settle_added`) ends it, before any
-/// footer reads it.
-pub struct JustAdded {
-    file: super::TimelineFile,
-    id: String,
-}
-
-impl design::results::Kept for JustAdded {
-    type Owner = super::TimelineFile;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // The event's removal here ends it; another selection does too (`select`).
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A change of the book (a reload, a file event, an edit) that lost its event ends it.
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
-    const LIFE: Option<Duration> = Some(UNDO_ADD_FOR);
-    fn owner(&self) -> super::TimelineFile {
-        self.file.clone()
     }
 }
 
@@ -531,7 +501,7 @@ pub fn ruling_line<'f, A: 'static>(
 /// Timeline's removal notice: the plan's words, for the removed event's own session, then how
 /// many notes still link to it.
 fn timeline_removal_words(book: &Book, label: &str, mentions: usize) -> String {
-    let session = book.removed_event().and_then(|event| event.session);
+    let session = book.removed_event().and_then(|event| event.own_session());
     let days = day_numbers(book.events());
     let mut words = super::removed_event_words(book, session, &days, label, &[]);
     if mentions > 0 {
@@ -699,36 +669,9 @@ impl TimelinePage {
         }
     }
 
-    /// Open `selected`: another event than the Add result's ends that result at once, so it
-    /// cannot undo the wrong event.
+    /// Open `selected`. An Add result stays: it belongs to its event, not to the selection.
     pub fn select(&mut self, selected: Option<String>) {
         self.selected = selected;
-        self.end_add_of_other_selection();
-    }
-
-    /// An Add result whose event is not the open one can never be undone again: it ends.
-    fn end_add_of_other_selection(&mut self) {
-        let selected = &self.selected;
-        self.added
-            .end_unreachable(|added| selected.as_ref() == Some(&added.id));
-    }
-
-    /// The Add result's owner update, before any footer reads it (ruling L9): its life on the
-    /// frame clock ends it (`Results::expire`, which asks for a repaint at the end); a change of
-    /// the book that lost its event ends it, checked only when the book's revision changed (an
-    /// unreadable book keeps the events it had, so its Add stands until its life ends; a book
-    /// of another file is another owner, so its Add shows no more); another selection ends it.
-    pub fn settle_added(&mut self, ctx: &StateContext, book: &Book) {
-        self.added.expire(ctx);
-        let revision = book.revision();
-        if self.added_seen != Some(revision) {
-            self.added_seen = Some(revision);
-            if !self.added.is_empty() {
-                self.added
-                    .disk_changed(|added| book.events().iter().any(|event| event.id == added.id));
-            }
-        }
-        self.end_add_of_other_selection();
     }
 
     /// The list view for this frame: worked out again only when the book or the filters
@@ -919,17 +862,11 @@ impl TimelinePage {
     }
 
     /// An event the DM just added (with the buttons or `Start with day 1`): it opens, its Title
-    /// takes the keyboard, and its result keeps its Undo for `UNDO_ADD_FOR`.
-    pub fn record_added(&mut self, id: String, book: &Book, ctx: &StateContext) {
+    /// takes the keyboard, and its result keeps its Undo until the next act on it.
+    pub fn record_added(&mut self, id: String, book: &mut Book) {
         self.reveal(&id, book);
         self.focus_title = true;
-        self.added.record_timed(
-            JustAdded {
-                file: book.file(),
-                id,
-            },
-            ctx,
-        );
+        book.record_added(&id);
     }
 
     /// What the DM chose in the list's message footer, done after the footer is drawn: an Undo
@@ -955,7 +892,6 @@ impl TimelinePage {
             ListAct::UndoRuling => {
                 if let Some(ticket) = press.ticket {
                     book.undo_restores(ticket);
-                    self.added.owner_changed(&book.file());
                 }
             }
             ListAct::UndoRemove => {
@@ -965,9 +901,9 @@ impl TimelinePage {
             }
             ListAct::UndoAdd => {
                 if let Some(ticket) = press.ticket
-                    && let Ok((added, ())) = self.added.undo_by(ticket, |_| Ok::<(), ()>(()))
+                    && let Some(id) = book.undo_added(ticket)
+                    && self.selected.as_deref() == Some(id.as_str())
                 {
-                    book.undo_add(&added.id);
                     self.select(None);
                 }
             }
@@ -1025,39 +961,47 @@ impl TimelinePage {
                 }
             }));
         }
-        // The Add result: its owner update (`settle_added`) ended it if it is over, so this
-        // frame finds its kept line, made again only when the store, the book or the saved-run
-        // facts changed, and presents it.
-        let file = book.file();
+        // The newest Add result (the book ends one at the next act on its event, or when the
+        // file changes it): its kept line, made again only when the store, the book or the
+        // saved-run facts changed.
         let inputs = (
             book.revision(),
             self.saved_runs_revision.unwrap_or_else(|| book.revision()),
         );
         let saved_runs = &self.saved_runs;
-        let projection = self
-            .added_view
-            .refresh(&self.added, &file, inputs, |shown| {
-                let id = &shown.value().id;
-                let at = book.events().iter().position(|event| event.id == *id);
-                let label = at.map(|at| book.events()[at].label(day_numbers(book.events())[at]));
-                let restores = at
-                    .map(|at| &book.events()[at])
-                    .filter(|event| event.kind == Kind::LongRest && event.restores)
-                    .map(|event| {
-                        super::fights_that_keep_hp(book.events(), event.session, saved_runs)
-                    });
-                // Timeline lists every session, so its result names only the event.
-                let words = as_sentence(&added_message(
-                    label.as_deref().unwrap_or(""),
-                    None,
-                    restores,
-                ));
-                // The Undo names the added event, as its words do.
-                Said::new(words)
-                    .undo(named_step(Verb::Add, label).pressed_as(ListAct::UndoAdd))
-                    .into()
-            });
-        if let Ok(Some(line)) = self.added.present(frame, projection, &file, inputs) {
+        let added = book.added_shown(|_| true);
+        let projection = added.as_ref().map(|owner| {
+            self.added_view
+                .refresh(&book.results.added, owner, inputs, |shown| {
+                    let id = shown.value().id();
+                    let at = book.events().iter().position(|event| event.id == *id);
+                    let label =
+                        at.map(|at| book.events()[at].label(day_numbers(book.events())[at]));
+                    let restores = at
+                        .map(|at| &book.events()[at])
+                        .filter(|event| event.kind == Kind::LongRest && event.restores)
+                        .map(|event| {
+                            super::fights_that_keep_hp(
+                                book.events(),
+                                event.own_session(),
+                                saved_runs,
+                            )
+                        });
+                    // Timeline lists every session, so its result names only the event.
+                    let words = as_sentence(&added_message(
+                        label.as_deref().unwrap_or(""),
+                        None,
+                        restores,
+                    ));
+                    // The Undo names the added event, as its words do.
+                    Said::new(words)
+                        .undo(named_step(Verb::Add, label).pressed_as(ListAct::UndoAdd))
+                        .into()
+                })
+        });
+        if let Some((owner, projection)) = added.as_ref().zip(projection)
+            && let Ok(Some(line)) = book.results.added.present(frame, projection, owner, inputs)
+        {
             messages.kept(line);
         }
         if book.merged_outside {
@@ -1130,14 +1074,12 @@ impl TimelinePage {
         }
         if let Some(action) = ruling {
             action.apply(book, &id);
-            self.added.owner_changed(&book.file());
         }
         if let Some(after) = placed {
             book.place_after(&id, after.as_deref());
             self.scroll_to = book.events().iter().position(|event| event.id == id);
         }
         if removed {
-            self.added.owner_changed(&book.file());
             let mentions = sessions
                 .iter()
                 .filter(|session| session.mentions.contains(&id))
@@ -1241,7 +1183,7 @@ pub fn event_labels(book: &Book, days: &[u32], sessions: &[SessionLink]) -> Vec<
         .zip(days)
         .map(|(event, day)| {
             let session = event
-                .session
+                .own_session()
                 .and_then(|id| sessions.iter().find(|session| session.id == id));
             let mut label = event.label(*day);
             if event.kind != Kind::Day && *day > 0 {
@@ -1312,6 +1254,22 @@ pub fn header_kind(event: &Event) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_filter_keeps_a_fight_that_went_on_in_it() {
+        let (first, later) = (Some(Uuid::new_v4()), Some(Uuid::new_v4()));
+        let mut book = Book::default();
+        let id = book.add(Kind::Encounter, first);
+        let fight = book.events_mut().iter_mut().find(|e| e.id == id).unwrap();
+        fight.record_play(later, 1);
+        let fight = &book.events()[0];
+        assert!(matches(Filter::All, "", first, fight, 0));
+        assert!(
+            matches(Filter::All, "", later, fight, 0),
+            "a fight that went on in the later session shows in its filter"
+        );
+        assert!(!matches(Filter::All, "", Some(Uuid::new_v4()), fight, 0));
+    }
 
     #[test]
     fn an_untitled_rest_names_its_kind_once_in_the_header() {
@@ -1438,14 +1396,13 @@ mod tests {
         page.footer_act(press, book, notes, None);
     }
 
-    /// Round 30 B7d, ruling L9: the Add result ends in the page's owner update
-    /// (`settle_added`), before the footer presents its kept line: by the frame clock (until it,
-    /// the words and `Undo add` stand; at it, both go); when a reload of the book lost its event
-    /// (A gone, B unchanged; an edit that keeps it is the control); and at once when another event
-    /// is opened. Unchanged settles build the kept line no more.
+    /// The Add result belongs to its event, in the book (`Book::results.added`): no clock, no
+    /// selection and no change of another event ends it. The next act on the event (an edit in
+    /// Splat), a change of the event in the file, or its loss ends it; Undo checks the event in
+    /// the file at the press and refuses, with why, when it changed there. Unchanged frames
+    /// build the kept line no more.
     #[test]
-    fn the_add_result_ends_by_the_frame_clock() {
-        let ctx = StateContext::new();
+    fn the_add_result_stays_until_the_next_act_not_a_clock() {
         let dir = tempfile::tempdir().unwrap();
         let mut book = Book::default();
         book.open(Some(dir.path()));
@@ -1469,8 +1426,7 @@ mod tests {
         let add = |page: &mut TimelinePage, book: &mut Book, at: f64| {
             crate::frame_clock::set(at);
             let id = book.add(Kind::Event, None);
-            page.record_added(id.clone(), book, &ctx);
-            page.settle_added(&ctx, book);
+            page.record_added(id.clone(), book);
             assert_eq!(page.selected.as_deref(), Some(id.as_str()), "it opens");
             id
         };
@@ -1481,9 +1437,9 @@ mod tests {
             "the add says so, with its Undo"
         );
         let start = crate::design::results::projection_work();
-        for at in [129.0, 129.5] {
+        // No timer ends it: an Undo stays until the next act on its object.
+        for at in [129.0, 130.0, 10_000.0] {
             crate::frame_clock::set(at);
-            page.settle_added(&ctx, &book);
             assert_eq!(
                 shows(&mut page, &book, &mut notes),
                 (true, true),
@@ -1494,63 +1450,98 @@ mod tests {
         assert_eq!(
             (quiet.built - start.built, quiet.bytes - start.bytes),
             (0, 0),
-            "settles with no change build the kept line no more"
+            "frames with no change build the kept line no more"
         );
-        crate::frame_clock::set(130.0);
-        page.settle_added(&ctx, &book);
-        assert_eq!(
-            shows(&mut page, &book, &mut notes),
-            (false, false),
-            "30 s later the words and the Undo are gone together"
-        );
-        // F2 of the early review: a reload of the book that lost the added event ends its
-        // result at the next settle; an edit that keeps it does not.
-        let edit_on_disk = |keep: &dyn Fn(&Event) -> bool, title: Option<&str>| {
-            let mut other = Book::default();
-            other.open(Some(dir.path()));
-            other.events_mut().retain(|event| keep(event));
-            if let Some(title) = title {
-                other.events_mut()[0].title = title.into();
-            }
-            other.touch();
-            other.save();
-        };
-        let a2 = add(&mut page, &mut book, 200.0);
-        book.save();
-        edit_on_disk(&|_| true, Some("Toll bridge"));
-        assert!(book.read_if_changed());
-        page.settle_added(&ctx, &book);
+        // Another event opened leaves it: it is A's, not the selection's.
+        page.select(Some(b.clone()));
         assert_eq!(
             shows(&mut page, &book, &mut notes),
             (true, true),
-            "an edit on disk that keeps the added event keeps its result"
+            "another selection keeps A's result"
         );
-        let a2_id = a2.clone();
-        edit_on_disk(&move |event| event.id != a2_id, None);
+        // A change of the file: B's leaves A's result; A's own ends it.
+        let edit_on_disk = |id: &str, notes: &str| {
+            let mut other = Book::default();
+            other.open(Some(dir.path()));
+            other.event_mut(id).expect("the event is in the file").notes = notes.into();
+            other.touch();
+            other.save();
+        };
+        book.save();
+        edit_on_disk(&b, "Paid in silver.");
         assert!(book.read_if_changed());
-        page.settle_added(&ctx, &book);
+        assert_eq!(
+            shows(&mut page, &book, &mut notes),
+            (true, true),
+            "an edit of B in the file keeps A's result"
+        );
+        edit_on_disk(&a, "Written in Obsidian.");
+        assert!(book.read_if_changed());
         assert_eq!(
             shows(&mut page, &book, &mut notes),
             (false, false),
-            "a reload that lost the added event ends its result"
+            "an edit of A in the file ends A's result"
         );
+        // An edit of A in the file that Splat has not read yet: the Undo looks at the file at
+        // the press, refuses with why, and A keeps the new words.
+        let a2 = add(&mut page, &mut book, 200.0);
+        book.save();
+        edit_on_disk(&a2, "Written in Obsidian.");
+        press_undo(
+            &mut page,
+            &mut book,
+            &mut notes,
+            None,
+            "Undo add Major event",
+        );
+        assert!(
+            book.events().iter().any(|event| event.id == a2),
+            "a refused Undo removes nothing"
+        );
+        assert!(
+            footer(&mut page, &book, &mut notes, None)
+                .iter()
+                .any(|line| line.words.contains("That event changed on disk.")),
+            "the refused Undo says why"
+        );
+        assert!(book.read_if_changed());
         assert!(
             book.events()
                 .iter()
-                .any(|event| event.id == b && event.title == "Toll bridge"),
-            "the unrelated event B stays"
+                .any(|event| event.id == a2 && event.notes == "Written in Obsidian."),
+            "A keeps the words written outside"
         );
-        assert_ne!(a, a2);
-        // Another event opened ends it at once.
+        // The next act on A in Splat (its title) ends its result; its removal ends it too.
         let a3 = add(&mut page, &mut book, 300.0);
-        page.select(Some(b.clone()));
-        page.settle_added(&ctx, &book);
+        book.event_mut(&a3).expect("A").title = "Ferry".into();
+        book.touch();
         assert_eq!(
             shows(&mut page, &book, &mut notes),
             (false, false),
-            "another selection ends it"
+            "an edit of A ends its result"
         );
-        assert!(book.events().iter().any(|event| event.id == a3));
+        let a4 = add(&mut page, &mut book, 400.0);
+        book.remove(&a4);
+        assert!(
+            book.results.added.is_empty() || book.added_shown(|event| event.id == a4).is_none(),
+            "a removal of A ends its result"
+        );
+        // An Undo that finds A as the add left it removes A, and only A.
+        let a5 = add(&mut page, &mut book, 500.0);
+        press_undo(
+            &mut page,
+            &mut book,
+            &mut notes,
+            None,
+            "Undo add Major event",
+        );
+        assert!(!book.events().iter().any(|event| event.id == a5));
+        assert!(
+            book.events()
+                .iter()
+                .any(|event| event.id == b && event.notes == "Paid in silver."),
+            "the unrelated event B stays, with its change"
+        );
         // M0548: the reload result's Undo names its file as the app does everywhere, with its
         // extension.
         book.reload_keeping_undo();
@@ -1714,11 +1705,12 @@ mod tests {
             let mut book = Book::default();
             book.add(Kind::Event, None);
             let blank = book.events_mut().remove(0);
-            book.events_mut().extend((0..size).map(|i| Event {
-                id: format!("filler-{i}"),
-                title: format!("Qzv {i}"),
-                notes: "Kjx vvq.".to_owned(),
-                ..blank.clone()
+            book.events_mut().extend((0..size).map(|i| {
+                let mut event = blank.clone();
+                event.id = format!("filler-{i}");
+                event.title = format!("Qzv {i}");
+                event.notes = "Kjx vvq.".to_owned();
+                event
             }));
             for title in ["The smugglers flee", "Mill burns"] {
                 let id = book.add(Kind::Event, None);

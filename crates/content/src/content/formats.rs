@@ -844,7 +844,8 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
         changes.push(("splat_pages", Some(pages.clone())));
     }
     if !fences.is_empty() {
-        let title = if character {
+        // A party member made by hand (its `splat_party` mark) is edited in Splat.
+        let title = if character && !entry.fields.contains_key("splat_party") {
             "Splat data (from D&D Beyond; do not edit)"
         } else {
             "Splat data"
