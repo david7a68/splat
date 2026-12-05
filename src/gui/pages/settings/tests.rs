@@ -505,6 +505,32 @@ fn recording_tab() {
     shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
     shell.click("Second pass: check and summarize");
     shell.type_text(" Short.");
+    // The keyboard is never caught in an editor of several lines: Tab leaves it and types no
+    // indent, and Shift+Tab comes back to it.
+    let typed = prompt(&mut shell, Prompt::Review);
+    let in_editor = |shell: &mut Shell| {
+        shell.settle();
+        let editor = shell
+            .bounds("Second pass: check and summarize")
+            .expect("the editor");
+        crate::gui::kit::probe::focused()
+            .is_some_and(|(bounds, _)| editor.contains(&bounds.center()))
+    };
+    assert!(in_editor(&mut shell), "the editor has the keyboard");
+    shell.press("tab");
+    assert_eq!(
+        prompt(&mut shell, Prompt::Review),
+        typed,
+        "Tab typed nothing"
+    );
+    assert!(!in_editor(&mut shell), "Tab left the editor");
+    shell.press("shift-tab");
+    assert!(in_editor(&mut shell), "Shift+Tab came back to it");
+    assert_eq!(
+        prompt(&mut shell, Prompt::Review),
+        typed,
+        "Shift+Tab typed nothing"
+    );
     let mine = prompt(&mut shell, Prompt::Clean);
     assert!(mine.contains("Keep the bard’s rhymes."), "{mine}");
     shell.click("Reset: First pass: clean and mark");
