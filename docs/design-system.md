@@ -508,8 +508,11 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   running fight's typed number is one command, one Log line and one Undo step (Run's Correct tab).
   Escape, − and + drop the typed words.
 - Up and Down in the well step the value, as + and − do. So does the wheel over the stepper while its
-  well has the keyboard: one step a notch, or a control height of a touchpad's move. Without the
-  keyboard the wheel scrolls the page and never changes a number the pointer only passes over.
+  well has the keyboard: one step a notch, or a control height of a touchpad's move as the touchpad
+  sent it (the page's touchpad speed does not count). Without the keyboard, with Ctrl (a zoom), sideways,
+  or past a limit, the wheel is the page's, so it never changes a number the pointer only passes over.
+  Each step starts from the last value a step sent, so two notches before the next frame are two
+  steps, and a step never passes the largest or smallest number.
 - At a limit, − or + is disabled. When the caller gives the limit's reason, that button says it on hover
   and in its accessible description. An enclosing lock's reason comes first.
 - The D&D Beyond sheet panel uses steppers for every value that Splat can send. In each of its blocks the

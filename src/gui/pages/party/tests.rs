@@ -220,6 +220,28 @@ fn party_sync_editor() {
                 temp,
                 "the wheel left the number"
             );
+            // With the keyboard, at its limit, the wheel in that direction is the sheet's again.
+            shell.click("Death save failures");
+            let saves = |shell: &mut Shell| {
+                shell.read(|root| root.app.party.combat.values().get("deathSaves").cloned())
+            };
+            let failures = saves(&mut shell);
+            let before = shell.bounds("Death save failures").expect("the well");
+            shell.scroll(
+                before.center(),
+                gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
+                gpui::Modifiers::default(),
+            );
+            let after = shell.bounds("Death save failures").expect("the well");
+            assert!(
+                after.top() < before.top(),
+                "at its limit the wheel scrolled the sheet: {before:?} to {after:?}"
+            );
+            assert_eq!(
+                saves(&mut shell),
+                failures,
+                "at its limit the wheel left it"
+            );
         }
         shell.click("Short rest…");
         assert!(shell.bounds("Take short rest").is_some());
@@ -371,11 +393,48 @@ fn party_sync_editor_edits() {
         4,
         "the wheel down stepped it down"
     );
+    // Two notches before the next frame are two steps.
+    let wheel = |delta, modifiers| {
+        gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position: well,
+            delta,
+            modifiers,
+            ..Default::default()
+        })
+    };
+    shell.pointer_batch(vec![
+        wheel(notch(1.0), gpui::Modifiers::default()),
+        wheel(notch(1.0), gpui::Modifiers::default()),
+    ]);
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        6,
+        "two notches in one frame stepped it twice"
+    );
+    // A touchpad's control height is one step, whatever the page's touchpad speed.
+    let height = crate::gui::theme::Density::Read.control();
+    shell.scroll(
+        well,
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), height)),
+        gpui::Modifiers::default(),
+    );
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        7,
+        "a touchpad's control height stepped it once"
+    );
+    // Ctrl+wheel is a zoom, never a step.
+    shell.scroll(well, notch(1.0), gpui::Modifiers::control());
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        7,
+        "Ctrl+wheel left the number"
+    );
     shell.press("tab");
     shell.scroll(well, notch(1.0), gpui::Modifiers::default());
     assert_eq!(
         values(&mut shell, "hp", "temporaryHitPoints"),
-        4,
+        7,
         "without the keyboard the wheel leaves the number"
     );
     shell.click("Has inspiration");

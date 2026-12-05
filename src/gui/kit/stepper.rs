@@ -31,6 +31,8 @@ use std::rc::Rc;
 pub const MIN_WELL: Pixels = px(40.0);
 
 type OnValue = Rc<dyn Fn(&i64, &mut Window, &mut App)>;
+/// Steps by a count (down when negative); whether the value changed.
+type StepBy = Rc<dyn Fn(i64, &mut Window, &mut App) -> bool>;
 
 /// How the well shows its number.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -183,13 +185,29 @@ impl Shown {
     }
 
     /// One step from `value` by `by` (± the step): a change steps over 0.
+    /// It adds with saturation, so a step from near a limit of `i64` stays at that limit.
     fn step(self, value: i64, by: i64) -> i64 {
-        let next = value + by;
+        let next = value.saturating_add(by);
         if self == Self::Change && next == 0 {
-            next + by
+            next.saturating_add(by)
         } else {
             next
         }
+    }
+
+    /// `steps` steps of `step` from `from` (down when negative), each kept to `low..=high`; it
+    /// stops at a limit. The one path of every step: − and +, Up and Down, and the wheel.
+    fn steps(self, from: i64, step: i64, steps: i64, (low, high): (i64, i64)) -> i64 {
+        let by = if steps < 0 { -step } else { step };
+        let mut at = from;
+        for _ in 0..steps.unsigned_abs() {
+            let next = self.step(at, by).clamp(low, high);
+            if next == at {
+                break;
+            }
+            at = next;
+        }
+        at
     }
 }
 
@@ -232,13 +250,38 @@ impl RenderOnce for Stepper {
             .read(cx)
             .clone()
             .unwrap_or_else(|| self.shown.words(value));
-        let send = |to: i64, on_change: Option<OnValue>| {
-            let typed = typed.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        // The value a step starts from: the drawn one, or the last one a step sent since this
+        // frame was drawn, so two steps before the next frame are two (`steps`). Each frame
+        // starts again from the drawn value.
+        let sent = window.use_keyed_state(child("sent"), cx, |_, _| None::<i64>);
+        sent.update(cx, |sent, _| *sent = None);
+        let (shown, step, range) = (self.shown, self.step, (low, high));
+        let from = {
+            let sent = sent.clone();
+            move |cx: &App| sent.read(cx).unwrap_or(value)
+        };
+        // `by` steps (down when negative); whether the value changed.
+        let step_by: StepBy = {
+            let (typed, on_change, from) = (typed.clone(), self.on_change.clone(), from.clone());
+            Rc::new(move |by: i64, window: &mut Window, cx: &mut App| {
+                let start = from(cx);
+                let to = shown.steps(start, step, by, range);
+                if to == start {
+                    return false;
+                }
+                sent.update(cx, |sent, _| *sent = Some(to));
                 typed.update(cx, |typed, _| *typed = None);
                 if let Some(on_change) = &on_change {
                     on_change(&to, window, cx);
                 }
+                window.refresh();
+                true
+            })
+        };
+        let press = |by: i64| {
+            let step_by = step_by.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                step_by(by, window, cx);
             }
         };
         // A whole number typed is the value, kept to the range.
@@ -269,50 +312,49 @@ impl RenderOnce for Stepper {
             })
         };
         let at_once = !self.on_enter_or_leave;
-        let shown = self.shown;
-        let (less, more) = (
-            shown.step(value, -self.step).clamp(low, high),
-            shown.step(value, self.step).clamp(low, high),
-        );
         // Up and Down in the well: a step, as + and − take it. The well's text input binds them to
         // its caret moves, so the stepper takes them before it (the capture phase).
-        let key_step = |to: i64| {
-            let (send, disabled) = (send(to, self.on_change.clone()), self.disabled);
+        let key_step = |by: i64| {
+            let (step_by, disabled) = (step_by.clone(), self.disabled);
             move |window: &mut Window, cx: &mut App| {
                 cx.stop_propagation();
-                if !disabled && to != value {
-                    let key = gpui::ClickEvent::Keyboard(gpui::KeyboardClickEvent {
-                        button: gpui::KeyboardButton::Enter,
-                        bounds: gpui::Bounds::default(),
-                    });
-                    send(&key, window, cx);
-                    window.refresh();
+                if !disabled {
+                    step_by(by, window, cx);
                 }
             }
         };
-        let (up, down) = (key_step(more), key_step(less));
+        let (up, down) = (key_step(1), key_step(-1));
         // The wheel steps it only while the well has the keyboard (the well's focus and blur keep
-        // `focused`); else it goes on to the scroll the stepper stands in.
+        // `focused`), up and down, without Ctrl (a zoom), and while a step in its direction can
+        // change the value. Any other scroll goes on to the scroll the stepper stands in.
         let wheel = window.use_keyed_state(child("wheel"), cx, |_, _| Wheel::default());
         let on_wheel = {
-            let (wheel, typed, on_change) = (wheel.clone(), typed.clone(), self.on_change.clone());
-            let (disabled, step) = (self.disabled, self.step);
+            let (wheel, step_by, disabled) = (wheel.clone(), step_by.clone(), self.disabled);
             move |event: &gpui::ScrollEvent, window: &mut Window, cx: &mut App| {
-                if disabled || !wheel.read(cx).focused {
+                if disabled
+                    || !wheel.read(cx).focused
+                    || event.modifiers.control
+                    || event.modifiers.platform
+                {
+                    return;
+                }
+                // As the device sent it, before the page's touchpad speed.
+                let delta = crate::gui::touchpad::as_sent(event);
+                let up = match delta {
+                    ScrollDelta::Lines(lines) => lines.y,
+                    ScrollDelta::Pixels(moved) => f32::from(moved.y),
+                };
+                let start = from(cx);
+                let room = shown.steps(start, step, if up > 0.0 { 1 } else { -1 }, range);
+                if up == 0.0 || room == start {
+                    wheel.update(cx, |wheel, _| wheel.rest = px(0.0));
                     return;
                 }
                 cx.stop_propagation();
-                let rest = wheel.read(cx).rest;
-                let (steps, rest) = wheel_steps(event.delta, rest);
+                let (steps, rest) = wheel_steps(delta, wheel.read(cx).rest);
                 wheel.update(cx, |wheel, _| wheel.rest = rest);
-                let by = if steps > 0 { step } else { -step };
-                let to = (0..steps.abs()).fold(value, |at, _| shown.step(at, by).clamp(low, high));
-                if to != value {
-                    typed.update(cx, |typed, _| *typed = None);
-                    if let Some(on_change) = &on_change {
-                        on_change(&to, window, cx);
-                    }
-                    window.refresh();
+                if steps != 0 {
+                    step_by(steps, window, cx);
                 }
             }
         };
@@ -333,7 +375,7 @@ impl RenderOnce for Stepper {
                     format!("Decrease {}", self.name),
                 )
                 .disabled(self.disabled || value <= low)
-                .on_click(send(less, self.on_change.clone())),
+                .on_click(press(-1)),
             )
             .child(
                 TextField::new(child("well"), words)
@@ -374,7 +416,7 @@ impl RenderOnce for Stepper {
             .child(
                 IconButton::new(child("more"), icons::ADD, format!("Increase {}", self.name))
                     .disabled(self.disabled || value >= high)
-                    .on_click(send(more, self.on_change)),
+                    .on_click(press(1)),
             )
     }
 }
@@ -402,6 +444,17 @@ mod tests {
         assert_eq!(Shown::Signed.words(0), "+0");
         assert_eq!(Shown::Signed.step(1, -1), 0);
         assert_eq!(Shown::Plain.step(72, 4), 76);
+    }
+
+    /// Steps add with saturation and stop at a limit: two steps from one below the largest
+    /// number give the largest, never a wrapped one.
+    #[test]
+    fn steps_saturate_and_stop_at_a_limit() {
+        let near = i64::MAX - 1;
+        assert_eq!(Shown::Plain.steps(near, 1, 2, (0, i64::MAX)), i64::MAX);
+        assert_eq!(Shown::Plain.steps(2, 1, -5, (0, 10)), 0);
+        assert_eq!(Shown::Change.steps(1, 1, -1, (-5, 5)), -1);
+        assert_eq!(Shown::Plain.steps(3, 4, 2, (0, 100)), 11);
     }
 
     /// A notch is a step whatever lines it reports; a touchpad's move steps once a control
