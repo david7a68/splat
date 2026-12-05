@@ -111,41 +111,82 @@ pub enum RowChoice {
     ConcSave(bool),
 }
 
-/// An attack's damage held back from Amount because the total was short of the AC. It is the
-/// attack roll's, by `dm_steps`: any later act of the DM, another selection or words in Amount
-/// end it (`Run::hit_offer`).
+/// An attack's damage held back from Amount because the total was short of the AC: the
+/// attacked participant's, by its key. It is one state with one function for its moves
+/// (`Run::move_offer`): an attack short of the AC offers it, and every other move ends it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HitOffer {
-    pub row: usize,
+    /// The attacked participant's key.
+    pub key: String,
     pub damage: i64,
-    step: usize,
+}
+
+/// What happens to the hit offer (`Run::move_offer`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OfferMove {
+    /// An attack short of the AC: offer its damage for this participant.
+    Offer(HitOffer),
+    /// The armed action stopped.
+    Disarm,
+    /// A target was added or taken back, a half changed, or another row was selected.
+    Targets,
+    /// The DM edited Amount.
+    AmountEdited,
+    /// A step, a roll or an Undo.
+    Step,
+    /// The offer went into Amount.
+    Taken,
 }
 
 impl Run {
-    /// The damage the dock offers, `If it hits: 10`, while its attack is the DM's newest act,
-    /// its row is selected and Amount is empty.
+    /// The one function that changes the hit offer.
+    pub fn move_offer(&mut self, to: OfferMove) {
+        self.hit_offer = match to {
+            OfferMove::Offer(offer) => Some(offer),
+            OfferMove::Disarm
+            | OfferMove::Targets
+            | OfferMove::AmountEdited
+            | OfferMove::Step
+            | OfferMove::Taken => None,
+        };
+    }
+
+    /// The damage the dock offers, `If it hits: 10`, while the attacked participant is the
+    /// only target and Amount is empty.
     pub fn hit_offer(&self) -> Option<&HitOffer> {
         self.hit_offer.as_ref().filter(|offer| {
-            offer.step == self.dm_steps && offer.row == self.selected && self.amount.is_empty()
+            self.also.is_empty()
+                && self.amount.is_empty()
+                && self
+                    .state
+                    .participants
+                    .get(self.selected)
+                    .is_some_and(|p| p.key == offer.key)
         })
+    }
+
+    /// Amount's words as the DM edited them: the one path for an edit, which ends the offer.
+    pub fn edit_amount(&mut self, words: String) {
+        if self.amount != words {
+            self.amount = words;
+            self.amount_typed = true;
+            self.move_offer(OfferMove::AmountEdited);
+        }
     }
 
     /// Tests only: offer this damage on the selected row, as a short attack would.
     #[cfg(any(test, feature = "test-support"))]
     pub fn offer_for_test(&mut self, damage: i64) {
         self.amount.clear();
-        self.hit_offer = Some(HitOffer {
-            row: self.selected,
-            damage,
-            step: self.dm_steps,
-        });
+        let key = self.state.participants[self.selected].key.clone();
+        self.move_offer(OfferMove::Offer(HitOffer { key, damage }));
     }
 
     /// Put the offered damage in Amount, for Enter or Damage to apply.
     pub fn take_hit_offer(&mut self) {
         if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {
             self.amount = damage.to_string();
-            self.hit_offer = None;
+            self.move_offer(OfferMove::Taken);
             self.focus_amount = true;
         }
     }
@@ -323,6 +364,7 @@ impl Run {
     pub fn disarm(&mut self) {
         self.armed = None;
         self.asking = None;
+        self.move_offer(OfferMove::Disarm);
     }
 
     /// A check, a save, a skill or dice: rolled now, shown on the actor's row.
@@ -532,6 +574,7 @@ impl Run {
             state.random = random.clone();
         }
         self.dm_steps += 1;
+        self.move_offer(OfferMove::Step);
         self.dirty = true;
         self.error = None;
         Ok(made)
@@ -830,6 +873,7 @@ impl Run {
 
     /// Make `row` the dock's only target, keeping the panel on the actor.
     pub fn aim(&mut self, row: usize) {
+        self.move_offer(OfferMove::Targets);
         self.selected = row;
         self.also.clear();
         self.halved.clear();
@@ -907,7 +951,6 @@ impl Run {
                 None => format!("{} to hit", first.total),
             });
         }
-        self.hit_offer = None;
         if let Some(damage) = &outcome.damage {
             words.push(format!("{} damage", damage.total));
             // Still no verdict, but a total below the AC (or a natural 1) leaves Amount empty,
@@ -918,11 +961,11 @@ impl Run {
             });
             if short {
                 self.amount.clear();
-                self.hit_offer = Some(HitOffer {
-                    row,
+                let key = self.state.participants[row].key.clone();
+                self.move_offer(OfferMove::Offer(HitOffer {
+                    key,
                     damage: damage.total.max(0),
-                    step: self.dm_steps,
-                });
+                }));
             } else {
                 self.amount = damage.total.max(0).to_string();
             }
@@ -975,6 +1018,7 @@ impl Run {
         self.halved.remove(&row);
         self.saves.remove(&row);
         self.badges.remove(&row);
+        self.move_offer(OfferMove::Targets);
         self.save_targets_changed();
     }
 
@@ -989,6 +1033,7 @@ impl Run {
         } else {
             self.also.insert(row);
         }
+        self.move_offer(OfferMove::Targets);
         self.save_targets_changed();
     }
 
@@ -1316,6 +1361,7 @@ impl Run {
         };
         self.asking = None;
         self.saves.clear();
+        self.move_offer(OfferMove::Disarm);
         if armed.actor < self.state.participants.len() {
             self.selected = armed.actor;
         }
@@ -1335,6 +1381,7 @@ impl Run {
         self.badges = cast.badges;
         self.reroll = None;
         self.saves = cast.saves;
+        self.move_offer(OfferMove::Targets);
         self.selected = cast.selected;
         self.also = cast.also;
         self.halved = cast.halved;
@@ -3010,6 +3057,44 @@ mod tests {
         let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
         run.apply(Command::Note(other, "Unrelated".into())).unwrap();
         assert_eq!(run.hit_offer(), None);
+        // One attack's damage lands on one participant. Miss, disarm, add another target, take
+        // it back: the offer ended with the disarm and stays ended.
+        let miss = |run: &mut super::Run| {
+            run.roll_link(ask(attack(), actor));
+            run.state.random = Random::controlled([1, 1, 1]);
+            run.target(target, None);
+            assert!(run.hit_offer().is_some());
+        };
+        let hps = |run: &super::Run| {
+            (
+                run.state.participants[target].hp,
+                run.state.participants[other].hp,
+            )
+        };
+        let enter = |run: &mut super::Run| {
+            run.take_hit_offer();
+            run.use_amount(super::super::dock::Press::Enter);
+        };
+        let before = hps(&run);
+        miss(&mut run);
+        run.disarm();
+        assert_eq!(run.hit_offer(), None, "a disarm ends it");
+        run.toggle_target(other);
+        enter(&mut run);
+        assert_eq!(hps(&run), before, "I and Enter after a disarm deal nothing");
+        run.clear_targets();
+        miss(&mut run);
+        run.toggle_target(other);
+        assert_eq!(run.hit_offer(), None, "another target ends it");
+        run.toggle_target(other);
+        assert_eq!(run.hit_offer(), None, "and it does not come back");
+        enter(&mut run);
+        assert_eq!(hps(&run), before);
+        // Typed words, then deleted: the edit ended it.
+        miss(&mut run);
+        run.edit_amount("7".into());
+        run.edit_amount(String::new());
+        assert_eq!(run.hit_offer(), None, "an edit of Amount ends it");
     }
 
     #[test]

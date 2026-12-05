@@ -304,7 +304,8 @@ pub struct Run {
     /// The DM edited Amount since the run last put a save's damage there.
     pub amount_typed: bool,
     /// An attack's damage that Amount did not take because the total was below the target's
-    /// AC (`rolling::HitOffer`): the dock offers it, `If it hits: 10`.
+    /// AC (`rolling::HitOffer`): the dock offers it, `If it hits: 10`. Only
+    /// `Run::move_offer` changes it.
     pub hit_offer: Option<rolling::HitOffer>,
     /// The row the keyboard reached with Ctrl+Up or Ctrl+Down, without selecting it: Space,
     /// H, Enter and the row menu act on it (`Run::key_row`). Any selection ends it.
@@ -1121,6 +1122,7 @@ impl Run {
     pub fn keep_own_step(&mut self, before: State, named: Named, from_sheet: bool) {
         self.keep_step(before, named, from_sheet);
         self.dm_steps += 1;
+        self.move_offer(rolling::OfferMove::Step);
     }
     /// Number the newest step and keep its footer result: the store issues its order now.
     pub fn record_step(&mut self) {
@@ -2618,6 +2620,7 @@ impl Run {
             self.saved_steps = self.saved_steps.min(self.history.len());
             self.notice = None;
             self.dm_steps += 1;
+            self.move_offer(rolling::OfferMove::Step);
             self.history_labels.pop();
             self.history_from_sheet.pop();
             self.history_targets

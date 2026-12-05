@@ -413,6 +413,7 @@ impl Run {
     }
 
     pub fn clear_targets(&mut self) {
+        self.move_offer(super::rolling::OfferMove::Targets);
         self.also.clear();
         self.halved.clear();
         self.keyboard_row = None;
@@ -523,6 +524,7 @@ impl Run {
 
     /// Add or take back one row, for one amount on several targets.
     pub fn toggle_target(&mut self, index: usize) {
+        self.move_offer(super::rolling::OfferMove::Targets);
         if index == self.selected {
             if let Some(next) = self.also.pop_first() {
                 self.selected = next;
@@ -576,6 +578,7 @@ impl Run {
         let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
             return;
         };
+        self.move_offer(super::rolling::OfferMove::Targets);
         if !self.halved.remove(&index) {
             self.halved.insert(index);
         }

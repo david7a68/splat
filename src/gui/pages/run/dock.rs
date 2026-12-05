@@ -58,10 +58,7 @@ pub(super) fn render(
             .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     // The words as typed: `dock::Amount::read` alone judges them.
-                    if run.amount != words {
-                        run.amount = words.to_owned();
-                        run.amount_typed = true;
-                    }
+                    run.edit_amount(words.to_owned());
                 }
                 cx.notify();
             })),

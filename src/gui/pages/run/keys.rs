@@ -193,12 +193,14 @@ pub(crate) fn listener(
     cx: &mut Context<SplatRoot>,
     handle: impl Fn(&mut SplatRoot, &KeyDownEvent, &mut Window, &mut Context<SplatRoot>) + 'static,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |root: &mut SplatRoot, event: &KeyDownEvent, window, cx| {
-        if root.modal_open(cx) {
-            return;
-        }
-        handle(root, event, window, cx);
-    })
+    cx.listener(
+        move |root: &mut SplatRoot, event: &KeyDownEvent, window, cx| {
+            if root.modal_open(cx) {
+                return;
+            }
+            handle(root, event, window, cx);
+        },
+    )
 }
 
 /// The run page's keys.
@@ -378,7 +380,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         }
         RunKey::FocusAmount => run.focus_amount = true,
         RunKey::TypeAmount if !place.in_amount => {
-            run.amount.push_str(key);
+            run.edit_amount(format!("{}{key}", run.amount));
             run.focus_amount = true;
         }
         RunKey::Conditions => run.open_conditions_tab(),

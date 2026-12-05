@@ -2811,8 +2811,10 @@ They are the chance to hit it while an attack is armed, with the way it rolls (`
 result against it, a plain comparison with no hit or miss verdict (`17 vs AC 13 · 10 damage`). A total at or
 above the AC puts the damage in Amount. A total below it, or a natural 1 that is not also a natural 20, leaves Amount
 empty, so the DM's habitual Enter deals nothing: the dock's second line offers `If it hits: 10`, a secondary button
-that I also presses, which puts the damage in Amount. The offer is the attack roll's: the DM's next act, another
-selection or words in Amount end it (`rolling::HitOffer`). They take the longest
+that I also presses, which puts the damage in Amount. The offer is the attacked participant's, one state with one
+move function (`Run::move_offer`): a step, a roll, an Undo, a disarm, any change of target or half, another selection
+and the first edit of Amount end it, and it never comes back. It can be taken only while that participant is the one
+target. They take the longest
 form that fits whole, dropping words before the result first; the result's last two parts (the comparison or save
 outcome, and the damage with its `(half)`) never drop. A roll result is never cut, and it does not change a row's height while it fits: when the
 result does not fit whole after the effects and the save DC, the row without them shows it whole if it can; else

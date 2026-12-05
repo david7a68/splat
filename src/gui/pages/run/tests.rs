@@ -559,7 +559,12 @@ fn encounter_run_setup() {
     let late = players[1].clone();
     let path = shell.update(|root, _, _| {
         let run = root.app.encounters.run_mut().unwrap();
-        let at = run.state.participants.iter().position(|p| p.name == late).unwrap();
+        let at = run
+            .state
+            .participants
+            .iter()
+            .position(|p| p.name == late)
+            .unwrap();
         run.run_command(Command::Health(at, None, None));
         run.run_command(Command::Presence(at, false));
         run.path().unwrap().to_path_buf()
@@ -600,10 +605,16 @@ fn encounter_run_setup() {
     shell.click(&late);
     shell.press("shift-a");
     let arrived = participant(&mut shell, &late);
-    assert_eq!((arrived.hp, arrived.max_hp, arrived.present), (Some(9), Some(20), true));
+    assert_eq!(
+        (arrived.hp, arrived.max_hp, arrived.present),
+        (Some(9), Some(20), true)
+    );
     reopen(&mut shell);
     let arrived = participant(&mut shell, &late);
-    assert_eq!((arrived.hp, arrived.max_hp, arrived.present), (Some(9), Some(20), true));
+    assert_eq!(
+        (arrived.hp, arrived.max_hp, arrived.present),
+        (Some(9), Some(20), true)
+    );
 }
 
 /// End encounter, its outcome, the ended view, its Undo; then Close run.

@@ -837,8 +837,7 @@ fn valid_state<C>(state: &State<C>) -> bool {
                 && p.failures <= 3
                 && (-1..=1).contains(&p.initiative_mode)
         })
-        && (state.phase == Phase::Setup
-            || (state.unfit_for_combat().is_none() && state.round > 0))
+        && (state.phase == Phase::Setup || (state.unfit_for_combat().is_none() && state.round > 0))
 }
 
 /// Where the party stands between fights in one session.
