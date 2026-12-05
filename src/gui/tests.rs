@@ -367,7 +367,9 @@ fn the_kit_parts_work() {
             .any(|(words, seen)| words == "Ctrl+Z" && at.contains(&seen.center()))
     };
     let (ash, rook) = ("Undo remove Ash", "Undo remove Rook");
-    // The keyboard in Rook's pane: Rook's Undo shows the key and takes it.
+    // The keyboard in Rook's pane: Rook's Undo shows the key and takes it. An Undo out of view
+    // takes no key: the panes come into view first.
+    shell.scroll_into_view("Undo remove Rook");
     shell.click("id:g-in-rook");
     undone(&mut shell);
     assert!(
@@ -378,6 +380,7 @@ fn the_kit_parts_work() {
     assert_eq!(undone(&mut shell), "undo-rook", "the pane's own Undo");
     // From there to blank room in Ash's pane: the page has the keyboard, and the press says
     // whose scope it is. Ash's Undo, never Rook's newer one.
+    shell.scroll_into_view("Undo remove Ash");
     let edit = shell.bounds("id:g-in-ash").expect("Ash's button");
     shell.click_at(point(edit.left() + px(4.0), edit.bottom() + px(12.0)));
     assert!(
