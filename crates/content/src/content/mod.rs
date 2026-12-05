@@ -305,10 +305,9 @@ pub fn note_id(text: &str) -> Option<Uuid> {
 #[derive(Debug, Clone)]
 pub struct Failed {
     pub message: String,
-    /// The note as a valid one would read, when only a check after the reading failed: its id,
-    /// name, kind, key and every field, so `required_references` gives what it requires. None
-    /// when its properties do not parse, name no identity, are not of schema 2, or its body (which
-    /// adds fields) does not read: then it may be any note and require anything.
+    /// The note as a valid one would read, when only a check after the reading failed and the
+    /// reading was whole ([`Entry::whole`]): its id, name, kind, key and every field, and each
+    /// thing it requires by id. None otherwise: then it may be any note and require anything.
     pub known: Option<Box<Entry>>,
 }
 
@@ -396,9 +395,23 @@ impl Entry {
             Ok(_) => Ok(entry),
             Err(message) => Err(Failed {
                 message,
-                known: Some(Box::new(entry)),
+                known: entry.whole().then(|| Box::new(entry)),
             }),
         }
+    }
+
+    /// Whether a note's reading kept everything: no field or item was dropped or skipped (any
+    /// flag), it is not the campaign's manifest (whose rule choices are read later), and each
+    /// thing it requires is named by id, which needs no other note to read. Only such a broken
+    /// note's facts are known (#973); when in doubt it may require anything.
+    fn whole(&self) -> bool {
+        self.flags.is_empty()
+            && self.kind != "campaign"
+            && required_references(self).is_ok_and(|references| {
+                references
+                    .iter()
+                    .all(|reference| matches!(reference, Reference::Id(_)))
+            })
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
         field(&self.fields, "splat_reference").and_then(Value::as_mapping)
@@ -1553,8 +1566,9 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .map(|(at, (path, _, _))| (path.clone(), at))
         .collect();
     let catalogue = entries.clone();
-    // A broken note's known facts read its lists exactly as a valid note's do.
-    for entry in entries.iter_mut().chain(&mut known) {
+    // A broken note is known only when it names what it requires by id (`Entry::whole`): it
+    // needs no link resolved, so its reading costs nothing per readable note.
+    for entry in &mut entries {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
         list_formats::resolve(entry, &catalogue, source);
     }
