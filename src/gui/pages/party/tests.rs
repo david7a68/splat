@@ -200,6 +200,27 @@ fn party_sync_editor() {
         read_sheet(&mut shell);
         assert!(shell.bounds("Combat sync · On").is_some());
         shell.capture(&format!("signed-in__07-party-sync-editable__{size}"));
+        // At 960 × 640 the sheet scrolls: a wheel over a stepper whose well does not have the
+        // keyboard scrolls the sheet and leaves the number.
+        if h == 640.0 {
+            let temp = values(&mut shell, "hp", "temporaryHitPoints");
+            let before = shell.bounds("Temporary HP").expect("the well");
+            shell.scroll(
+                before.center(),
+                gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
+                gpui::Modifiers::default(),
+            );
+            let after = shell.bounds("Temporary HP").expect("the well");
+            assert!(
+                after.top() < before.top(),
+                "the wheel scrolled the sheet: {before:?} to {after:?}"
+            );
+            assert_eq!(
+                values(&mut shell, "hp", "temporaryHitPoints"),
+                temp,
+                "the wheel left the number"
+            );
+        }
         shell.click("Short rest…");
         assert!(shell.bounds("Take short rest").is_some());
         shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
