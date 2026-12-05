@@ -100,7 +100,7 @@ pub(super) fn render(
         Panel::Record => body
             .children(changes_block(p))
             .child(record(run, index, window, cx)),
-        Panel::Log => body.child(log(run)),
+        Panel::Log => body.child(log(run, cx)),
         Panel::Encounter => body.child(prep(
             run,
             Some(
@@ -255,6 +255,7 @@ fn arrivals_footer(
 ) -> Vec<AnyElement> {
     kit::messages::lines(
         "run-arrivals-footer",
+        &super::page_scope(),
         lines,
         cx.listener(
             |root: &mut SplatRoot, pressed: &kit::messages::Pressed<view::ArrivalPress>, _, cx| {
@@ -983,7 +984,13 @@ fn conditions(
         );
     }
     let counts = true;
-    let custom = view::other_effects(p, counts);
+    let custom = view::other_effects(p, counts, |key| {
+        run.state
+            .participants
+            .iter()
+            .find(|other| other.key == key)
+            .map(|other| other.name.clone())
+    });
     if !custom.is_empty() {
         column = column.child(kit::heading(
             kit::Heading::Group {
@@ -1173,6 +1180,7 @@ fn record(
             },
         ))
         .when(sheet_decides, |column| column.child(kit::help(MAX_FROM_SHEET)))
+        .when(setup, |column| column.child(heal_row(run, index, cx)))
         .child(kit::help(
             "You resolve conditions, Concentration, death saves and recovery. Zero HP does not remove a turn.",
         ))
@@ -1343,6 +1351,79 @@ fn record(
 /// the shared stepper (`signed` for a modifier) with `Clear`, or `Unknown` and `Enter` while it
 /// has none. A typed number is one step, on Enter or when the well loses the keyboard; − and +
 /// are a step each.
+/// Setup's `Heal` in Correct: an amount, then Enter or `Heal`, for a heal before combat (a
+/// short rest). The step is the run's (`heal_in_setup`), so Undo takes it back.
+fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let c = colors();
+    let p = &run.state.participants[index];
+    let key = p.key.clone();
+    let typed = run.heal_fields.get(&key).cloned().unwrap_or_default();
+    let heal = {
+        let key = key.clone();
+        move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.heal_in_setup(&key);
+            }
+            cx.notify();
+        }
+    };
+    let heal_click = heal.clone();
+    let typing = key.clone();
+    let escaping = key;
+    // The button and Enter act on one check (`setup_heal`).
+    let refused = run.setup_heal(&p.key).err();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(theme::XS)
+        .child(
+            div()
+                .w(px(110.0))
+                .child(kit::text(Type::Small, c.muted, "Heal")),
+        )
+        .child(
+            div().key_context("RunField").w(px(72.0)).child(
+                kit::TextField::new(
+                    ElementId::Name(format!("run-correct-heal-{}", p.key).into()),
+                    typed,
+                )
+                .placeholder("Amount")
+                .name(format!("Heal {} by", p.name))
+                .focus(run.focus_heal)
+                .on_change(
+                    cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.heal_fields.insert(typing.clone(), words.to_owned());
+                        }
+                        cx.notify();
+                    }),
+                )
+                .on_enter(super::plain(cx, move |root, _, cx| heal(root, cx)))
+                .on_escape(super::plain(cx, move |root, _, cx| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        run.heal_fields.remove(&escaping);
+                    }
+                    cx.notify();
+                })),
+            ),
+        )
+        .child(
+            kit::Button::secondary(
+                ElementId::Name(format!("run-correct-heal-button-{}", p.key).into()),
+                "Heal",
+            )
+            .name(format!("Heal {}", p.name))
+            .density(Density::Read)
+            .blocked(refused)
+            .on_click(
+                cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                    heal_click(root, cx)
+                }),
+            ),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn number_row(
     label: &'static str,
@@ -1461,7 +1542,8 @@ fn sync_settings(
 }
 
 /// The Log tab, newest first (`log_lines`).
-pub(super) fn log(run: &Run) -> AnyElement {
+/// The Log, newest first, under `Copy log`, which copies it oldest first (`Run::log_text`).
+pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     if run.state.log.is_empty() {
         return kit::empty_state(
@@ -1472,10 +1554,36 @@ pub(super) fn log(run: &Run) -> AnyElement {
         )
         .into_any_element();
     }
+    let copied = run.log_is_copied();
+    let copy = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(theme::S)
+        .child(
+            kit::Button::quiet("run-log-copy", "Copy log")
+                .icon(icons::COPY)
+                .line_start()
+                .density(Density::Read)
+                .hint("Copy the whole Log as text, oldest first.")
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        // Made at the press: a long Log costs nothing on each frame.
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(run.copy_log()));
+                        }
+                        cx.notify();
+                    }),
+                ),
+        )
+        .when(copied, |line| {
+            line.child(kit::text(Type::Small, c.muted, "Log copied."))
+        });
     div()
         .flex()
         .flex_col()
         .gap(px(2.0))
+        .child(copy)
         .children(
             run.state
                 .log
@@ -1588,7 +1696,8 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
     }
     column = column
         .child(creature_form(run, window, cx))
-        .child(kit::rule());
+        .child(kit::rule())
+        .children(party_to_join(run, cx));
     let Some(groups) = run.groups.clone() else {
         return column
             .child(kit::label("Encounter groups", 0))
@@ -1663,11 +1772,108 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
     column.into_any_element()
 }
 
-/// What a drag of an Arrivals group carries: the group, and its name for the ghost. A group
-/// whose Add waits carries none; its ghost still follows the pointer.
+/// Arrivals' party members who are not present in the fight (`members_to_join`), under their
+/// heading, then a rule: each with an initiative total and Add (Enter in the total adds too), or
+/// `Mark present` for one who is in the run as absent. None while every member is here.
+fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let c = colors();
+    let joins = run.members_to_join();
+    if joins.is_empty() {
+        return None;
+    }
+    let mut column = div().flex().flex_col().gap(theme::XS).child(kit::heading(
+        kit::Heading::Group {
+            title: "Party not in the fight",
+            count: joins.len(),
+        },
+        false,
+    ));
+    for join in joins {
+        let id = join.member.entry.id;
+        let name = join.member.entry.name.clone();
+        let add = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
+            let carry = root.app.encounters.carry.clone();
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.member_joins(id, carry.as_ref());
+            }
+            cx.notify();
+        };
+        let mut line = div().flex().flex_row().items_center().gap(theme::XS).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(kit::text::one_line(Type::Strong, c.text, name.clone()))
+                .child(kit::text(
+                    Type::Small,
+                    c.muted,
+                    if join.absent.is_some() {
+                        "Absent in this fight"
+                    } else {
+                        "Not in this fight"
+                    },
+                )),
+        );
+        line = match join.absent {
+            Some(_) => line.child(
+                kit::Button::secondary(
+                    ElementId::Name(format!("run-member-present-{id}").into()),
+                    "Mark present",
+                )
+                .name(format!("Mark {name} present"))
+                .density(Density::Read)
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx)),
+                ),
+            ),
+            None => {
+                let typed = run.member_totals.get(&id).cloned().unwrap_or_default();
+                let enter = add;
+                line.child(kit::text(Type::Small, c.muted, "Initiative"))
+                    .child(
+                        div().key_context("RunField").w(px(72.0)).flex_none().child(
+                            kit::TextField::new(
+                                ElementId::Name(format!("run-member-total-{id}").into()),
+                                typed,
+                            )
+                            .placeholder("Roll")
+                            .name(format!("Initiative total for {name}"))
+                            .on_change(cx.listener(
+                                move |root: &mut SplatRoot, words: &str, _, cx| {
+                                    if let Some(run) = root.app.encounters.run_mut() {
+                                        run.member_totals.insert(id, words.to_owned());
+                                    }
+                                    cx.notify();
+                                },
+                            ))
+                            .on_enter(super::plain(cx, move |root, _, cx| enter(root, cx))),
+                        ),
+                    )
+                    .child(
+                        kit::Button::secondary(
+                            ElementId::Name(format!("run-member-add-{id}").into()),
+                            "Add",
+                        )
+                        .icon(icons::ADD)
+                        .name(format!("Add {name} to the initiative list"))
+                        .density(Density::Read)
+                        .on_click(cx.listener(
+                            move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx),
+                        )),
+                    )
+            }
+        };
+        column = column.child(line);
+    }
+    Some(column.child(kit::rule()).into_any_element())
+}
+
+/// What a drag of an Arrivals group carries: the group, and its name for the ghost. Only a
+/// group whose Add runs makes one (`group_row`): a group whose Add waits does not drag.
 #[derive(Clone)]
 pub(super) struct GroupDrag {
-    pub(super) id: Option<uuid::Uuid>,
+    pub(super) id: uuid::Uuid,
     name: SharedString,
 }
 
@@ -1691,8 +1897,9 @@ impl gpui::Render for GroupDrag {
 }
 
 /// The initiative list as the place a group from Arrivals is dropped (`group_drop_zone`): while
-/// a group that can join is held over it, it says so with the accent outline; a drop adds the
-/// group as its Add does. A group whose Add came to wait while it was held does not join.
+/// a group is held over it, it says so with the accent outline; a drop adds the group as its Add
+/// does (`add_group_from_panel`). A group whose Add came to wait while it was held does not
+/// join, and the footer says why.
 pub(super) fn group_drop_zone(
     zone: gpui::Div,
     id: &'static str,
@@ -1701,25 +1908,13 @@ pub(super) fn group_drop_zone(
     let c = colors();
     zone.id(id)
         .rounded(theme::RADIUS_CONTROL)
-        .drag_over::<GroupDrag>(move |style, drag, _, _| {
-            if drag.id.is_some() {
-                style.border(theme::FOCUS_WIDTH).border_color(c.accent)
-            } else {
-                style
-            }
+        .drag_over::<GroupDrag>(move |style, _, _, _| {
+            style.border(theme::FOCUS_WIDTH).border_color(c.accent)
         })
         .on_drop(
             cx.listener(|root: &mut SplatRoot, drag: &GroupDrag, _, cx| {
-                if let (Some(id), Some(run)) = (drag.id, root.app.encounters.run_mut()) {
-                    let takes = run
-                        .groups
-                        .iter()
-                        .flat_map(|groups| groups.iter())
-                        .find(|group| group.id == id)
-                        .is_some_and(|group| run.add_waits_words(group).is_none());
-                    if takes {
-                        run.add_group_from_panel(id);
-                    }
+                if let Some(run) = root.app.encounters.run_mut() {
+                    run.add_group_from_panel(drag.id);
                 }
                 cx.notify();
             }),
@@ -1802,10 +1997,14 @@ fn group_row(
     let described = heading_fit.described.clone();
     let hover = heading_fit.hover.clone();
     let changed = view::changed_mark(group).is_some();
-    let movable = blocked.is_none();
     let drag = GroupDrag {
-        id: movable.then_some(id),
+        id,
         name: name.clone().into(),
+    };
+    // A group whose Add waits does not drag and shows no grab: its hover and name say why.
+    let hover = match &blocked {
+        Some(reason) => format!("{hover}\nCannot join now: {reason}"),
+        None => hover,
     };
     let grip = div()
         .id(ElementId::Name(format!("run-arrival-grip-{id}").into()))
@@ -1822,8 +2021,11 @@ fn group_row(
         .flex()
         .items_center()
         .gap(theme::XS)
-        .cursor_grab()
-        .child(kit::icon(icons::DRAG, Type::Strong, c.text))
+        .child(kit::icon(
+            icons::DRAG,
+            Type::Strong,
+            if blocked.is_some() { c.muted } else { c.text },
+        ))
         .child(kit::target(
             div()
                 .min_w_0()
@@ -1833,14 +2035,21 @@ fn group_row(
                 .child(name.clone()),
             format!("Arrivals title of {name}"),
         ))
-        .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-        .with_tooltip_words(hover);
+        .when(blocked.is_none(), |grip| {
+            grip.cursor_grab()
+                .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+        });
+    // The handle's one name: its accessible name in the build, and the name tests find it by.
+    let changed_words = if changed { ". Changed." } else { "" };
+    let grip_name = match &blocked {
+        Some(reason) => format!("{name} cannot join now{changed_words} {reason}"),
+        None => format!("Drag {name} to the initiative list{changed_words}"),
+    };
     let grip = kit::target(
-        grip,
-        format!(
-            "Drag {name} to the initiative list{}",
-            if changed { ". Changed." } else { "" }
-        ),
+        grip.role(gpui::Role::Label)
+            .aria_label(grip_name.clone())
+            .with_tooltip_words(hover),
+        grip_name,
     );
     let mut heading = div().flex().flex_row().items_center().w(block).child(grip);
     let mut below = None;
@@ -1872,15 +2081,13 @@ fn group_row(
         format!("{status} · {members}")
     };
     let add_word = view::arrival_add_word(group);
-    let on_enter = {
-        let blocked = blocked.is_some();
-        super::plain(cx, move |root, _, cx| {
-            if !blocked && let Some(run) = root.app.encounters.run_mut() {
-                run.add_group_from_panel(id);
-            }
-            cx.notify();
-        })
-    };
+    // Enter in the total is the keyboard's Add: it adds, or says why the group waits.
+    let on_enter = super::plain(cx, move |root, _, cx| {
+        if let Some(run) = root.app.encounters.run_mut() {
+            run.add_group_from_panel(id);
+        }
+        cx.notify();
+    });
     let controls = div()
         .flex()
         .flex_row()
@@ -1965,6 +2172,7 @@ fn group_row(
         for (at, line) in faults.into_iter().enumerate() {
             row = row.child(kit::messages::message(
                 ElementId::Name(format!("run-arrival-fault-{id}-{at}").into()),
+                &super::page_scope(),
                 line,
                 on_press.clone(),
                 true,

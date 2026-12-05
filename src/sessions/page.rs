@@ -973,7 +973,7 @@ fn keep_dropped(
 }
 
 fn processing_llm(settings: &ProcessingSettings) -> String {
-    let config = &settings.config;
+    let config = settings.in_use();
     if config.provider == processing::Provider::CodexCli {
         format!("Codex ({})", config.llm_model.trim())
     } else {
@@ -982,7 +982,7 @@ fn processing_llm(settings: &ProcessingSettings) -> String {
 }
 
 fn processing_destination(settings: &ProcessingSettings) -> String {
-    let config = &settings.config;
+    let config = settings.in_use();
     let llm = processing_llm(settings);
     format!(
         "Process sends the audio and the session and campaign names to {} for a transcript. Then the transcript, this session’s name, notes and events go to {llm} twice: once to clean them, and once to check that work against the raw words.",
@@ -3468,7 +3468,7 @@ impl Sessions {
             ctx,
             Request {
                 recording: recording.to_owned(),
-                config: settings.config.clone(),
+                config: settings.in_use().clone(),
                 context,
                 speech_hint: format!(
                     "A Dungeons & Dragons session at the table. {note}, in the campaign {}.",
@@ -4060,13 +4060,11 @@ impl Sessions {
     }
 
     /// A press in the Notes panel's footer (both UIs).
-    fn panel_press(&mut self, act: SessionAct) {
-        match act {
-            SessionAct::UndoDrop => {
-                if let Some(draft) = &mut self.draft {
-                    draft.undo_dropped();
-                }
-            }
+    /// A press in the Notes panel's footer. Its Undo acts by the line's ticket, as the page's
+    /// does: a press of a line whose result was replaced does nothing.
+    fn panel_press(&mut self, press: Press<SessionAct>) {
+        match press.id {
+            SessionAct::UndoDrop => self.draft_press(press, false),
             SessionAct::PlayTonight => self.play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             _ => {}

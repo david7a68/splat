@@ -911,11 +911,12 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// The files changed on disk (a reload, a file event). `holds` says whether a result still
     /// holds; it is asked only for a kind whose `disk_changed` is `Checked`.
-    pub fn disk_changed(&mut self, mut holds: impl FnMut(&T) -> bool) {
+    /// `holds` may change the result too, for what the read saw (a file that leaves its Undo).
+    pub fn disk_changed(&mut self, mut holds: impl FnMut(&mut T) -> bool) {
         let before = self.entries.len();
         match T::ENDS.disk_changed {
             DiskChanged::Ends => self.entries.clear(),
-            DiskChanged::Checked => self.entries.retain(|entry| holds(&entry.value)),
+            DiskChanged::Checked => self.entries.retain_mut(|entry| holds(&mut entry.value)),
             DiskChanged::Stays => {}
         }
         self.changed_if_fewer(before);

@@ -318,6 +318,10 @@ fn add_name_rule_remove_and_save() {
     shell.click("Mark not at full");
     shell.settle();
     assert!(!restores(&mut shell));
+    // Its result is the list's, in the list's footer; the keyboard is in the open event's
+    // column, a scope of its own: Ctrl+Z there presses no Undo of the list (`kit::undo_key`).
+    shell.press("ctrl-z");
+    assert!(!restores(&mut shell), "no Undo of the other pane");
     crate::gui::pages::sessions::tests::capture(
         &mut shell,
         "session-plan__33-timeline-rest-ruling-off__1200x800",
@@ -511,6 +515,12 @@ fn a_journeys_checks() {
     shell.settle();
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     assert!(shell.bounds("Undo roll 1 travel check").is_some());
+    // The block is its Undo's scope: Ctrl+Z with the keyboard on Roll presses it.
+    shell.press("ctrl-z");
+    assert!(event(&mut shell).checks.is_empty(), "Ctrl+Z: Undo roll");
+    shell.click(&format!("id:timeline-checks-{journey}-roll-0"));
+    shell.settle();
+    assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     crate::gui::pages::sessions::tests::capture(
         &mut shell,
         "travel-checks__07-travel-checks-timeline__1200x800",

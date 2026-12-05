@@ -108,6 +108,18 @@ impl<A> PlainLine<A> {
             ticket: ticket.map(crate::design::ResultOrder::numbered),
         }
     }
+
+    /// `for_test`, with an Undo of `label` whose press carries `id`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_undo(words: &str, ticket: u64, label: &str, id: A) -> Self {
+        let mut line = Self::for_test(words, Some(ticket));
+        line.undo = Some(PlainUndo {
+            label: label.to_owned(),
+            locked: None,
+        });
+        line.undo_id = Some(id);
+        line
+    }
 }
 
 impl<A: Clone> PlainLine<A> {

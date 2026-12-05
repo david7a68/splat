@@ -18,7 +18,9 @@ This reference describes how Splat behaves across pages. The
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
   Library**.
-- **Lookup** (Ctrl+K) opens beside any page. It keeps up to five results above
+- **Lookup** (Ctrl+K) opens beside any page. While it is open and the keyboard
+  is outside it, Ctrl+K gives it the keyboard with its search selected; from
+  inside it, Ctrl+K closes it. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
   While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
   and Forward buttons over it, go back and forward in Lookup.
@@ -27,8 +29,15 @@ This reference describes how Splat behaves across pages. The
   note, a session, an encounter or a Library entry. Unsaved work stays.
 - While a fight is open, other pages show the turn, **Next turn**, **Undo**
   and **Back to run**.
-- Drag a pane divider to resize it. With its divider focused, use Left or Right
-  to resize it in 16 px steps or Home to reset it. Splat remembers your widths.
+- Ctrl+Z, with no text field in use, presses the newest **Undo …** of the
+  pane, panel, tile or form you are working in, and that Undo shows
+  **Ctrl+Z**. After a click on empty room, the place you clicked counts. It
+  never presses an Undo of another pane. In a text field Ctrl+Z undoes your
+  typing. An open menu or dialog takes no Undo. During a fight the Run page
+  keeps Ctrl+Z for the run's own Undo.
+- Drag a pane divider to resize it. Double-click it to reset it. With its divider
+  focused, use Left or Right to resize it in 16 px steps or Home to reset it.
+  Splat remembers your widths.
 - At narrow widths, the Session plan and note have separate tabs. The same
   **More** menu holds overflow actions on Session and Timeline. Party tabs and
   Library reader actions also move into **More** when space runs out.
@@ -135,6 +144,23 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
+- **Rename the file** in World, and **Update links** after a rename in the
+  Library, change the links and embeds that named the old name, and keep their
+  words, heading and block. A note that changed on disk since Splat read it
+  keeps its words and is named in the result. Undo puts back each note that
+  still holds what the rename wrote. A note that held other bytes at a reload
+  since leaves the Undo for good, and Undo names it.
+- **Rename the file** first saves typed words and reads the campaign's files
+  again, then follows each link as the reader does. It changes a link that
+  names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)
+  and leads to it, in a note's words and in its properties, in every kind of
+  campaign note and in the note itself, and a relative Markdown link to the
+  file (`[map](Old.md#Door)`). A bare link that also means another note stays
+  as it is; a link by an alias stays. Properties that would not read after the
+  change stay, and so does a property that names the note without a link; a
+  file that cannot be read stays. The result names each of them.
+- **Rename the note to** the file's name does not change links by the old name.
+  When other notes name the note, the result says so.
 - Before a World group change, Splat checks **Part of** on disk. If the field is
   unreadable, it shows the source line. Saving other fields keeps that group
   text intact.

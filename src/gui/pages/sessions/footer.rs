@@ -16,12 +16,14 @@ pub(super) use kit::messages::tone;
 /// another footer's.
 pub(super) fn lines(
     id: &str,
+    scope: &kit::UndoScope,
     lines: Vec<FooterLine>,
     on_press: OnPress,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::messages::lines(
         gpui::ElementId::Name(id.to_owned().into()),
+        scope,
         lines,
         cx.listener(
             move |root,

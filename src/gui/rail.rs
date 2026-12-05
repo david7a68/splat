@@ -111,7 +111,8 @@ pub fn render(
 }
 
 /// The campaign switcher (`Campaigns::selector`): the active campaign's name, a lock while the
-/// campaign cannot change, and `Add campaign` as its last item.
+/// campaign cannot change. Its menu lists the campaigns, one line each, then after a rule
+/// `No campaign` and `Add campaign` (its last item).
 fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
@@ -123,15 +124,16 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         .map(|campaign| (campaign.id, campaign.name.clone()))
         .collect();
     let active = campaigns.active_id();
+    // The DM's campaigns first; `No campaign` and `Add campaign` last, after a rule.
     let mut options: Vec<SharedString> = Vec::new();
     let mut ids = Vec::new();
-    if !all.is_empty() {
-        options.push("No campaign".into());
-        ids.push(None);
-    }
     for (id, name) in &all {
         options.push(name.clone().into());
         ids.push(Some(*id));
+    }
+    if !all.is_empty() {
+        options.push("No campaign".into());
+        ids.push(None);
     }
     let chosen = ids
         .iter()
@@ -145,6 +147,8 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         keys.zip(options),
         chosen,
     )
+    .group_at(all.len())
+    .one_line()
     .placeholder(label)
     .small()
     .blocked(lock)
@@ -472,10 +476,7 @@ fn rail_status(
                     app.page = Page::Sessions;
                     app.sessions.show_group_plan();
                 } else {
-                    app.page = page;
-                    if let Some(tab) = tab {
-                        app.campaign_tab = tab;
-                    }
+                    app.go_to(page, tab);
                 }
             }
             cx.notify();
@@ -483,7 +484,7 @@ fn rail_status(
         .into_any_element()
 }
 
-/// Lookup, Notes, Settings and the account line, at the rail's bottom edge.
+/// Lookup, Trackers, Notes, Settings and the account line, at the rail's bottom edge.
 fn lower_group(
     root: &mut SplatRoot,
     page: Option<Page>,
@@ -506,6 +507,20 @@ fn lower_group(
             )
             .hint("Search everything, beside this page (Ctrl+K)")
             .on_click(cx.listener(|root, _, window, cx| root.lookup_key(window, cx))),
+        )
+        .child(
+            kit::NavToggle::new(
+                "nav-trackers",
+                icons::BELL,
+                "Trackers",
+                // The word fills the rail's natural width: the key is in its hint.
+                "",
+                app.lookup.on_trackers(),
+            )
+            .hint("The house rules’ trackers, beside this page (Ctrl+T)")
+            .on_click(cx.listener(|root, _, window, cx| {
+                root.toggle_trackers(&super::ToggleTrackers, window, cx);
+            })),
         )
         .child(
             kit::NavToggle::new(

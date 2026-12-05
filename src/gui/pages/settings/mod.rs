@@ -75,6 +75,21 @@ pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement)
     )
 }
 
+/// Ctrl+S on Settings (`pages::save_key`): the shown tab's Save, exactly when its button can.
+pub(crate) fn save_key(root: &mut SplatRoot) {
+    match root.app.settings_tab {
+        crate::SettingsTab::Account => {
+            campaign_list::save_details_key(root);
+        }
+        crate::SettingsTab::Recording => {
+            if root.app.processing.settings_state().can_save() {
+                root.app.processing.save_settings();
+            }
+        }
+        crate::SettingsTab::Touchpad => {}
+    }
+}
+
 /// Once, when the root is built.
 pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
 
@@ -142,11 +157,13 @@ pub(crate) fn on_press<A: 'static>(
 /// The lines as footer messages; a press goes to `Campaigns::footer_act`.
 pub(crate) fn footer(
     id: &'static str,
+    scope: &kit::UndoScope,
     lines: Vec<PlainLine<CampaignAct>>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::messages::lines(
         id,
+        scope,
         lines,
         on_press(cx, |root, press, cx| {
             if press.id == CampaignAct::UndoLink {
@@ -181,18 +198,22 @@ pub(crate) fn render_account(
         let account_lines = account_lines(root);
         let list = campaign_list::list(root, session, blocked, window, cx);
         let account = account::wide(root, window, cx);
+        let scope = kit::UndoScope::new("settings-campaigns");
         let mut campaigns = Pane::new("settings-campaigns")
             .flush()
+            .scope(&scope)
             .scroll(&root.pages.settings.scroll)
             .child(list);
-        for line in footer("settings-campaign-footer", campaign_lines, cx) {
+        for line in footer("settings-campaign-footer", &scope, campaign_lines, cx) {
             campaigns = campaigns.footer(line);
         }
+        let scope = kit::UndoScope::new("settings-account");
         let mut account_pane = Pane::new("settings-account")
             .flush()
+            .scope(&scope)
             .child(account)
             .child(version_line());
-        for line in footer("settings-account-footer", account_lines, cx) {
+        for line in footer("settings-account-footer", &scope, account_lines, cx) {
             account_pane = account_pane.footer(line);
         }
         div()
@@ -227,11 +248,13 @@ pub(crate) fn render_account(
                 .child(account::compact(root, false, window, cx));
         }
         column = column.child(version_line());
+        let scope = kit::UndoScope::new("settings-narrow");
         let mut pane = Pane::new("settings-narrow")
             .flush()
+            .scope(&scope)
             .scroll(&root.pages.settings.scroll)
             .child(column.max_w(LIST_MEASURE));
-        for line in footer("settings-footer", lines, cx) {
+        for line in footer("settings-footer", &scope, lines, cx) {
             pane = pane.footer(line);
         }
         pane.into_any_element()

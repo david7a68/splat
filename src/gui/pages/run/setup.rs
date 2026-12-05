@@ -226,20 +226,22 @@ fn header(
             ))
             .child(super::undo_button(
                 run,
-                "run-undo",
-                "Undo".into(),
+                &super::page_scope(),
+                ("run-undo", "Undo".into()),
                 Density::Read,
+                super::on_run_plain(cx, |_| {}),
             ))
     } else {
-        div().child(
-            super::undo_button(run, "run-undo", run.undo_label(), Density::Read).on_click(on_run(
-                cx,
-                |run| {
-                    run.undo();
-                    run.return_focus = run.lookup_open;
-                },
-            )),
-        )
+        div().child(super::undo_button(
+            run,
+            &super::page_scope(),
+            ("run-undo", run.undo_label()),
+            Density::Read,
+            super::on_run_plain(cx, |run| {
+                run.undo();
+                run.return_focus = run.lookup_open;
+            }),
+        ))
     };
     let add = kit::Button::secondary("run-add-to-fight", "Add to fight")
         .icon(icons::ADD)
@@ -328,6 +330,11 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
 /// The room from the initiative field's left: the field (`roster::INITIATIVE_FIELD`), tie,
 /// place, Absent and the menu.
 const SLOTS_RIGHT: f32 = 48.0 + 56.0 + 36.0 + 100.0 + 28.0 + 16.0;
+
+/// The Setup menu of the row with this key: its button and Shift+F10 (`keys`) open it.
+pub(super) fn row_menu_id(key: &str) -> ElementId {
+    ElementId::Name(format!("run-setup-menu-{key}").into())
+}
 
 /// One participant's row in setup; `place` is its place in the order once every present row
 /// has an initiative.
@@ -442,7 +449,7 @@ fn row(
     .on_click(on_command(cx, Command::Presence(index, !present)));
     let expanded = run.setup_expanded == Some(index);
     let menu = kit::MenuButton::new(
-        ElementId::Name(format!("run-setup-menu-{}", p.key).into()),
+        row_menu_id(&p.key),
         kit::Button::quiet(
             ElementId::Name(format!("run-setup-more-{}", p.key).into()),
             "",
@@ -458,6 +465,13 @@ fn row(
             run.close_lookup = true;
         })),
     )
+    // A heal before combat (a short rest): Correct, with the keyboard in its `Heal` field.
+    .item(kit::MenuItem::new("Heal…").on_click(on_run(cx, move |run| {
+        run.selected = index;
+        run.panel = Panel::Record;
+        run.close_lookup = true;
+        run.focus_heal = true;
+    })))
     .item(
         kit::MenuItem::new(if expanded {
             "Hide NPC and roll mode"
@@ -492,7 +506,8 @@ fn row(
         .flex()
         .flex_col()
         .w_full()
-        .when(selected, |block| block.bg(c.selected))
+        .relative()
+        .when(selected, kit::selected_look)
         .child(line)
         .child(detail);
     if expanded {

@@ -192,7 +192,14 @@ fn world_list_and_new_npc() {
         shell.read(|root| root.app.world_page.new_kind()),
         Some("npc")
     );
-    shell.click("Name");
+    // The form opens with the keyboard in Name, and Escape there cancels it.
+    shell.press("escape");
+    assert!(
+        shell.read(|root| root.app.world_page.new_kind().is_none()),
+        "Escape in Name cancels the New form"
+    );
+    shell.click("New ▾");
+    shell.click("NPC…");
     shell.type_text("Watchkeeper");
     assert_eq!(
         shell.read(|root| root.app.world_page.new_fields().0.to_owned()),
@@ -479,6 +486,38 @@ fn world_held_npc_row_discard_and_undo() {
         Some(name),
         "Undo brings the same NPC back"
     );
+    // The DM names the NPC before Save. A name another note has keeps the card, and says what
+    // to change; another name saves.
+    if shell.bounds("Save NPC").is_none() {
+        shell.click("Show");
+    }
+    shell.click("NPC name");
+    shell.press("ctrl-a");
+    shell.type_text("Wren");
+    shell.click("Save NPC");
+    assert_eq!(
+        shell.read(|root| root.app.world_page.held_npc().map(str::to_owned)),
+        Some("Wren".to_owned()),
+        "a name clash keeps the NPC"
+    );
+    assert!(
+        shell.read(|root| root
+            .app
+            .world_page
+            .error_words()
+            .is_some_and(|(words, _)| words.contains("Change the name"))),
+        "the clash says what to change"
+    );
+    assert!(shell.bounds("Save NPC").is_some(), "the card stays");
+    shell.capture("world-held-npc__05-name-clash__1200x800");
+    shell.click("NPC name");
+    shell.press("ctrl-a");
+    shell.type_text("Wren Hallow");
+    shell.click("Save NPC");
+    assert!(
+        root(&mut shell).join("People/Wren Hallow.md").exists(),
+        "Save NPC writes the DM's name"
+    );
 }
 
 /// A round trip: a note re-read after a disk edit, a new faction note, an edit with a typed status
@@ -514,11 +553,11 @@ fn world_edit_round_trip() {
     shell.capture("world-edit-round-trip__02-after-disk-edit__1200x800");
     shell.click("New ▾");
     shell.click("Note…");
-    shell.click("Name");
     shell.type_text("Ashfall Faction");
     shell.click("Type (optional)");
-    shell.type_text("faction");
-    shell.click("Create note");
+    // The DM's words become the stored type in lower case, and Enter in Type creates the note.
+    shell.type_text(" Faction ");
+    shell.press("enter");
     let path = root(&mut shell).join("Factions/Ashfall Faction.md");
     assert!(
         std::fs::read_to_string(&path)
@@ -533,6 +572,18 @@ fn world_edit_round_trip() {
         Some(faction)
     );
     shell.capture("world-edit-round-trip__03-new-faction-note__1200x800");
+    // The new note is empty: `Write` puts the keyboard in its text, and then goes.
+    assert!(
+        shell.bounds("Write").is_some(),
+        "an empty note offers Write"
+    );
+    shell.click("Write");
+    assert!(
+        shell.update(|_, window, _| crate::gui::kit::field::typing(window)),
+        "Write gives the text the keyboard"
+    );
+    assert!(shell.bounds("Write").is_none());
+    shell.press("escape");
     shell.click("Edit Ashfall Faction");
     let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
     let editing = |shell: &mut Shell| {
@@ -1190,10 +1241,34 @@ fn world_note_renamed_takes_the_file_name() {
         root_path.join("NPCs/Rook Vale.md"),
     )
     .unwrap();
+    // A note that links to the renamed file by its new file name, as Obsidian writes a link
+    // after its own rename, and another note's link that names nothing of it.
+    let links = "See [[Rook Vale]], [[NPCs/Rook Vale#Past|the rook]] and ![[rook vale]].\n";
+    std::fs::write(root_path.join("Harbor.md"), format!("# Harbor\n\n{links}")).unwrap();
+    std::fs::write(root_path.join("Quay.md"), "# Quay\n\n[[Rook]] waits.\n").unwrap();
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     assert!(shell.bounds("Rename the file to Rook Ambry.md").is_some());
     shell.capture("world-note-renamed__01-renamed-npc-keeps-old-name-in-world__1200x800");
+    // `Rename the file` takes the links that named the file with it, and its Undo brings both
+    // back. The unrelated note keeps its bytes.
+    let harbor = || std::fs::read_to_string(root_path.join("Harbor.md")).unwrap();
+    shell.click("Rename the file to Rook Ambry.md");
+    assert_eq!(
+        harbor(),
+        "# Harbor\n\nSee [[Rook Ambry]], [[NPCs/Rook Ambry#Past|the rook]] and ![[Rook Ambry]].\n"
+    );
+    assert!(root_path.join("NPCs/Rook Ambry.md").exists());
+    shell.capture("world-note-renamed__02-file-renamed-with-its-links__1200x800");
+    shell.click("Undo rename file");
+    assert_eq!(harbor(), format!("# Harbor\n\n{links}"));
+    assert!(root_path.join("NPCs/Rook Vale.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(root_path.join("Quay.md")).unwrap(),
+        "# Quay\n\n[[Rook]] waits.\n"
+    );
+    reload(&mut shell, Some(rook));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.click("Rename the note to Rook Vale");
     let text = std::fs::read_to_string(root_path.join("NPCs/Rook Vale.md")).unwrap();
     assert!(text.contains("splat_name: Rook Vale"), "{text}");
@@ -1425,6 +1500,17 @@ fn links_to_a_heading(level: &str) {
         ),
     )
     .unwrap();
+    // Plain notes with properties Splat did not write: one it reads, one it cannot.
+    std::fs::write(
+        root(&mut shell).join("Harbor Log.md"),
+        "---\naliases: Lighthouse\ntags: [harbor, night]\n---\n# Harbor Log\n\nShips came in.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root(&mut shell).join("Tide Notes.md"),
+        "---\naliases: Lighthouse\ntags: harbor: north\n---\n# Tide Notes\n\nThe tide turned.\n",
+    )
+    .unwrap();
     reload(&mut shell, Some(warden));
     shell.update(|root, _, _| root.app.world_page.press_note(warden));
     shell.settle();
@@ -1550,7 +1636,41 @@ fn links_to_a_heading(level: &str) {
         "Alt+Left goes back from Timeline to Night Watch"
     );
     assert_eq!(lookup_shows(&mut shell).as_deref(), Some("Night Watch"));
+    if level == "##" {
+        plain_note_properties(&mut shell);
+    }
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
+}
+
+/// A plain note's properties wait closed above its text and open to their values; a note whose
+/// properties do not parse still shows its text, under a warning that names the line.
+fn plain_note_properties(shell: &mut Shell) {
+    let drawn =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    shell.click("World");
+    let harbor = crate::world::note_id("Harbor Log.md");
+    shell.update(|root, _, _| root.app.world_page.press_note(harbor));
+    shell.settle();
+    assert!(drawn(shell, "Ships came in."), "Harbor Log is open");
+    assert!(
+        !drawn(shell, "aliases: Lighthouse"),
+        "the properties start closed"
+    );
+    shell.click("Properties");
+    shell.settle();
+    assert!(
+        drawn(shell, "aliases: Lighthouse") && drawn(shell, "tags: harbor"),
+        "the open properties show each value"
+    );
+    shell.capture("world-entry-links__03-plain-note-properties__1200x800");
+    let tide = crate::world::note_id("Tide Notes.md");
+    shell.update(|root, _, _| root.app.world_page.press_note(tide));
+    shell.settle();
+    assert!(
+        drawn(shell, "The tide turned.") && drawn(shell, "cannot be read (line 3)."),
+        "the note opens under its warning"
+    );
+    shell.capture("world-entry-links__04-plain-note-properties-unread__1200x800");
 }
 
 /// One placement for all of a plain note's sections (issue 1003): World and Lookup draw the
@@ -2634,7 +2754,7 @@ fn world_note_deleted() {
         "the result row names its problems: {names:?}"
     );
     shell.capture("world-note-deleted__05-npc-stat-block-deleted-in-lookup__1200x800");
-    // Clear empties World's search and goes.
+    // Clear empties World's search and goes; so does Escape in the field.
     shell.update(|root, _, _| root.app.lookup.close());
     shell.settle();
     shell.click("Clear");
@@ -2643,6 +2763,14 @@ fn world_note_deleted() {
         ""
     );
     assert!(shell.bounds("Clear").is_none());
+    shell.click("Search the world");
+    shell.type_text("Watch");
+    shell.press("escape");
+    assert_eq!(
+        shell.read(|root| root.app.world_page.search().to_owned()),
+        "",
+        "Escape in the field clears its words"
+    );
     // 9, 10. A text's file that moves, goes, or becomes unreadable under unsaved words: a move
     // keeps the words with the note; a file that went or cannot be read leaves them waiting in
     // the footer, with `Copy draft text` and `Discard draft`, whose Undo gives them back.
