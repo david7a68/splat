@@ -713,10 +713,33 @@ proptest! {
         let base = carried.at;
         carried.own(&changed_words, None);
         let moved_on = carried.versions.revision() != base;
-        let applied = carried.versions.edit(&mut carried.words, base, replace(selection));
+        let applied = carried.versions.edit(&mut carried.words, base, replace(selection.clone()));
         prop_assert_eq!(applied.carried, moved_on);
         prop_assert_eq!(&followed.words, &carried.words);
         prop_assert!(carried.versions.replays(&carried.words));
+        // The find's replace is exact (`Exact::Replace`): it acts on the matches drawn on the
+        // old words, so after a change it makes nothing; on the same words it is made.
+        let mut exact = Doc::new(&source);
+        let base = exact.at;
+        exact.own(&changed_words, None);
+        let before = exact.words.clone();
+        let applied = exact.versions.edit(
+            &mut exact.words,
+            base,
+            Edit::Exact(Exact::Replace {
+                range: selection.clone(),
+                text: text.clone(),
+                before: Selection::of(selection.clone(), false),
+            }),
+        );
+        prop_assert_eq!(applied.made, !moved_on);
+        if moved_on {
+            prop_assert_eq!(&exact.words, &before);
+        } else {
+            let replaced = format!("{}{text}{}", &before[..selection.start], &before[selection.end..]);
+            prop_assert_eq!(&exact.words, &replaced);
+        }
+        prop_assert!(exact.versions.replays(&exact.words));
     }
 }
 
