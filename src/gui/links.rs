@@ -6,8 +6,8 @@
 //! count); a row is a FILE (`kit::NoteKey`); a link is written by `written_link`, which reads it
 //! back as the Reader does and says when only Splat can read it.
 use super::{SplatRoot, kit};
-use crate::lookup::ContentIndex;
-use crate::world::{Go, WorldType};
+use crate::lookup::{ContentIndex, card::Destination};
+use crate::world::WorldType;
 use gpui::{App, Context, WeakEntity};
 use kit::{Made, NewNote, NoteKey, NoteLink};
 use splat_content_ui::note_editor::LinkContext;
@@ -44,7 +44,8 @@ fn planned_link(index: Option<&ContentIndex>, relative: &str, name: &str) -> Str
     let target = relative.strip_suffix(".md").unwrap_or(relative);
     let stem = target.rsplit('/').next().unwrap_or(target);
     let free = index.is_none_or(|index| {
-        !index.has_file_named(stem) && matches!(index.resolve_link(name, None), Go::Missing(_))
+        !index.has_file_named(stem)
+            && matches!(index.note_link(name, None), Destination::Nothing { .. })
     });
     if stem == name && free {
         format!("[[{name}]]")
@@ -166,6 +167,16 @@ fn for_context(link: &str, context: LinkContext) -> String {
 /// words; when its name or path cannot (two files one name can make sure of, `]]` in a file
 /// name), the link names the item's id. It is a vault link when the item is a file of the
 /// campaign named by its name or path; a book's entry or a link by id only Splat reads.
+/// Whether a link's target leads to the note at `at`, its file and no other, by the rule every
+/// link host follows (`ContentIndex::note_link`, the card's and the press's `Destination`).
+fn leads_to(index: &ContentIndex, target: &str, at: usize) -> bool {
+    let entry = &index.items[at].entry;
+    matches!(
+        index.note_link(target, None),
+        Destination::Object { id, path, .. } if id == entry.id && path == entry.path
+    )
+}
+
 fn written_link(
     index: &ContentIndex,
     at: usize,
@@ -186,10 +197,8 @@ fn written_link(
     } else {
         format!("[[{target}|{shown}]]")
     };
-    let reads_back = parsed(&link).is_some_and(|(found, words)| {
-        words == shown
-            && matches!(index.resolve_link(&found, None), Go::Item(found, _) if found == note)
-    });
+    let reads_back =
+        parsed(&link).is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
     let by_id = target.parse::<uuid::Uuid>().is_ok();
     match (reads_back, item.is_campaign_note() && !by_id) {
         (true, true) => NoteLink::Vault(for_context(&link, context)),
@@ -403,7 +412,7 @@ mod tests {
                     NoteLink::Vault(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
-                            matches!(index.resolve_link(&target, None), Go::Item(found, _) if found == index.entry_of(at)),
+                            leads_to(&index, &target, index.entry_of(at)),
                             "{link} reads back to {}",
                             item.entry.path
                         );
@@ -412,7 +421,7 @@ mod tests {
                     NoteLink::SplatOnly(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
-                            matches!(index.resolve_link(&target, None), Go::Item(found, _) if found == index.entry_of(at)),
+                            leads_to(&index, &target, index.entry_of(at)),
                             "{link} reads back to {} in Splat",
                             item.entry.path
                         );

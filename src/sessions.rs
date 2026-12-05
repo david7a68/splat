@@ -2904,6 +2904,20 @@ pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     matching.next().is_none() && text[line..block.range.end] == written.block
 }
 
+/// Where a link in a session's note or plan goes (`[[target]]`): a Timeline reference to its
+/// event, any other to the searched entry whose name is exactly the target
+/// (`ContentIndex::exact_name`). Its press opens that (`page::open_note_link`, `Lookup::open_name`)
+/// and its card shows it.
+pub fn note_link_destination(
+    index: &crate::lookup::ContentIndex,
+    target: &str,
+) -> crate::lookup::card::Destination {
+    match target.strip_prefix("Timeline#^") {
+        Some(id) => crate::lookup::card::Destination::Timeline(id.to_owned()),
+        None => index.exact_name(target),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(

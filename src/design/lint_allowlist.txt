@@ -8,6 +8,9 @@ crates/content/src/content/stat_blocks.rs phrase-owner 2
 src/content_ui/src/roster.rs phrase-owner 2
 src/session_records/src/rewards.rs phrase-owner 2
 src/sessions/plan.rs phrase-owner 1
+# A save state's `Unsaved` on a page that group CMP2 changes now (Campaign's package choices): it moves
+# to `SaveWord::Unsaved` there, and its line goes.
+src/gui/pages/campaigns/packages.rs phrase-owner 1
 # Facts (ruling M5): local copies of `design::fact`, found by their parsed bodies and format
 # strings (`fact-owner`). Party's sheet is a caller of `design::fact` (M-Y0.1) and holds none.
 # The run's `turn_reminders` builds `Reminders for <name>: a · b` (lane R0). World's
@@ -113,6 +116,10 @@ src/fixtures.rs raw-io-error 16
 # not a selection) and the run dock's panel under the selected participant are no list rows.
 src/gui/pages/party/sheet.rs selected-fill 1
 src/gui/pages/run/dock.rs selected-fill 1
+# Underlined words that are no link (`hand-link`): a run row's act (HP, a condition) acts in
+# place; a status word's underline marks its hover words.
+src/gui/kit/status.rs hand-link 1
+src/gui/pages/run/roster.rs hand-link 1
 # Drop-downs whose choices are built from data (`dropdown-from-data`, audit T3): 19 calls in 14
 # files. None lists a kind from the scale table (sessions, encounters, groups, World notes, events,
 # Library notes, tags, folders); each is named here with what its list grows with.

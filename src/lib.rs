@@ -738,10 +738,7 @@ impl Splat {
                 self.page,
             ));
         }
-        for (reader, page) in [
-            (&self.world_page.reader, Page::World),
-            (&self.lookup.reader, self.page),
-        ] {
+        for (reader, page) in self.world_readers() {
             for (_, name) in reader.unsaved_edits() {
                 items.push((
                     format!("Edits to \u{201c}{name}\u{201d} are not saved."),
@@ -841,6 +838,24 @@ impl Splat {
             Some(DraftTab::Settings(tab)) => self.settings_tab = tab,
             None => {}
         }
+    }
+
+    /// The readers that edit World notes, with the page each shows on: the World page's, and
+    /// Lookup's beside any page.
+    fn world_readers(&self) -> [(&crate::world::Reader, Page); 2] {
+        [
+            (&self.world_page.reader, Page::World),
+            (&self.lookup.reader, self.page),
+        ]
+    }
+
+    /// Whether World note `id` has work that is not saved, in either reader: the one answer
+    /// for its list row's mark and the reader's title (`world::Reader::unsaved`); the leave
+    /// question (`unsaved_items`) names the same sources.
+    pub(crate) fn world_note_unsaved(&self, id: uuid::Uuid) -> bool {
+        self.world_readers()
+            .into_iter()
+            .any(|(reader, _)| reader.unsaved(id))
     }
 
     /// What the World page, Lookup and the roll tables in them need from the rest of the app.
@@ -1319,6 +1334,11 @@ impl Splat {
             let from = ctx.take(requests::CLICKED_READER_DOCUMENT).flatten();
             self.notes_give_way();
             self.lookup.open_note_link(&target, from, ctx);
+        }
+        if let Some(to) = markdown_view::take_destination(ctx) {
+            self.notes_give_way();
+            self.lookup.open_destination(&to);
+            ctx.request_repaint();
         }
         if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
