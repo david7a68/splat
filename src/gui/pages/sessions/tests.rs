@@ -5888,8 +5888,8 @@ fn find_in_the_note() {
     );
     // Ctrl+E switches Read and Write at the DM's place. Write to Read: the caret's line comes to
     // Read's top. Read to Write: the caret goes to the line at Read's top.
-    let line_20 = "Lantern line 20 of the night watch.";
-    let at = note_words(&mut shell).find(line_20).expect("line 20");
+    let line_12 = "Lantern line 12 of the night watch.";
+    let at = note_words(&mut shell).find(line_12).expect("line 12");
     let placed = note.clone();
     shell.update(move |_, window, cx| placed.set_caret(at, window, cx));
     shell.settle();
@@ -5903,10 +5903,10 @@ fn find_in_the_note() {
             .find(|(text, _)| text == words)
             .map(|(_, at)| at.top())
     };
-    let shown = top(&mut shell, line_20).expect("line 20 is in Read's view");
+    let shown = top(&mut shell, line_12).expect("line 12 is in Read's view");
     assert!(
         shown > tabs.bottom() && shown < tabs.bottom() + px(64.0),
-        "line 20 is at Read's top: {shown:?} below the tabs at {:?}",
+        "line 12 is at Read's top: {shown:?} below the tabs at {:?}",
         tabs.bottom()
     );
     shell.press("ctrl-e");
@@ -5917,9 +5917,18 @@ fn find_in_the_note() {
         at,
         "Write's caret is on the line at Read's top"
     );
-    assert!(top(&mut shell, line_20).is_some(), "and Write shows it");
+    assert!(
+        painted(&mut shell, "Lantern line 13 of the night watch."),
+        "and Write shows it"
+    );
     // Read: a press in the text, then Ctrl+F with the keyboard on the page. The bar opens with
-    // its words.
+    // its words. The button keeps the place too: Read opens at the caret's line.
+    let ferryman = note_words(&mut shell)
+        .find("The ferryman waits")
+        .expect("the line");
+    let placed = note.clone();
+    shell.update(move |_, window, cx| placed.set_caret(ferryman, window, cx));
+    shell.settle();
     shell.click("Read");
     let line = shell
         .texts()

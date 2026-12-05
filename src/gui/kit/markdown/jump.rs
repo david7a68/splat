@@ -265,7 +265,6 @@ impl Landing {
         // As near the heading as the column can scroll: a heading near the note's end stays
         // below the top.
         let to = (offset.y - (top - column.bounds().top())).clamp(-column.max_offset().y, px(0.));
-        eprintln!("DBG found top {top:?} offset {offset:?} to {to:?} col {:?} state {:?}", column.bounds(), jump.state);
         if Self::step(
             &mut pending,
             Move::Found {
