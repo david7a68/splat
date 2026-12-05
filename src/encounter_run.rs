@@ -6893,7 +6893,11 @@ mod tests {
             if opens {
                 assert_eq!(read, Ok(()), "{saves}");
             } else {
-                assert_eq!(read.err().as_deref(), Some(why), "{concentration} {saves}");
+                assert_eq!(
+                    read.err(),
+                    Some(format!("{file}: {why}")),
+                    "{concentration} {saves}"
+                );
             }
         }
     }
