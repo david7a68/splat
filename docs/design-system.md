@@ -274,7 +274,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes): use it in place of a `Dropdown` for any such list. A trigger like a drop-down's opens a search over a key list. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's; Escape closes and gives the keyboard back to the trigger. `clear` is a first row for no choice; `create` adds `Create “words”` while words are typed. No match says `Nothing matches “words”.`; more matches than fit scroll. When the active object leaves the source, no row is active |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a page draws itself (the note's `/` menu) starts from it |
-| Creature filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open. The caller keeps the filter |
+| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps; `.facts(..)` limits the facts shown. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Layer menu | `LayerMenu::new(id).top(element).item(MenuItem::keyed(id, words).heading_before(words))` | A menu of choices that code opens (a row's right-click or Shift+F10, a question after a roll): draw it while `is_open(&id)`. It has the kit's keys, outside press and Escape. `top` is a line over the choices; `heading_before` starts a section with a muted heading |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
@@ -919,7 +919,15 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   (a `kit::Pane` with `find`, the session note) draws a `FindBar` above its scroll and gives its documents
   the same `FindHandle` (`Markdown::find`, `NoteEditor::find`, `EntryView::find`). The bar is one control
   high: the `Find` field, the count (`3 of 12`, `No matches`) in muted `Small`, then `Previous match`
-  (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. Matches are tinted
+  (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. A find searches the
+  words the document shows (`markdown::found`): each drawn block's words through its source map, so a match
+  may cross a mark that is not drawn, and a link's target or a hidden comment is never found; the note
+  editor's open block shows its source, so there the source is searched. Field rows are searched in the
+  words they show (`markdown::field_row`: `hit points`, `Yes`), and what the layout adds with no source
+  (the blanks after a short link, a link's icon) is left out of the words searched. Each match keeps where it is
+  drawn (`found::Match`: a paragraph's shown words, a table's cell, a block drawn whole) and a source byte
+  for its reveal; the current match is kept by what it is, so matches found again before it (an opened
+  block, an edit) do not move it. Matches are tinted
   behind their words (`found`), the current one stronger (`found_current`), only on the rows built; the
   current one comes into the column's view a third of the way down. Escape closes the bar and gives the
   keyboard back where it was at the last Ctrl+F from outside the bar; the bar keeps its words for the next
@@ -934,9 +942,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 
 The GPUI app does not yet meet these rules:
 
-- Find marks only what the Reader draws: the note editor's open block (its source) and an entry's
-  headings, stat block numbers and tiles show no mark, and a match in hidden source (a link's target)
-  counts with no mark. A DM screen tile has no find bar.
+- Find searches and marks only what the kit Markdown draws: the note editor's open block (its source)
+  counts its matches with no mark, and an entry's stat block, facts and related links, a session embed's
+  `From` label and DM screen tiles are not searched. A DM screen tile has no find bar.
 - Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
   (`Markdown::selection`), and a table's tint takes whole rows, not cells. A sheet's roll
   numbers and attack tiles (Party, the Run's linked sheet) are not Tab stops: no reader column there brings
@@ -1328,7 +1336,7 @@ Only a row too narrow for the short form keeps a slot under it, in both states. 
 a fault owns the pane, or the entry cannot be edited) it stands on the toolbar's own line after the actions when it
 fits whole, else on the line under the toolbar; it is never left out. The waiting actions say the same words on
 hover and as their accessible description. Every toolbar action, Make NPC note and the actions in More included, is a Read control
-(28 px) in one form, its words with no icon (`Copy to…`, `Make NPC note`, `Choose all`; Back keeps its arrow), so the toolbar row has one height and a campaign creature's title sits where a campaign spell's does. Lookup keeps its Back hint; its Back is a Read control (28 px), as its title line's icon buttons are, so the title line has one height with or without Back and the search field below never moves. The Library's Back is the window's Back (Back and Forward): it shows while Back leads to another Library entry. Lookup's Back is Lookup's own. Both use Alt+Left, and Alt+Right for Forward, which has no button; Lookup takes the keys while the keyboard is inside it, and the mouse's Back and Forward buttons act on the side under the pointer.
+(28 px) in one form, its words with no icon (`Copy to…`, `Make NPC note`, `Compare in Lookup`, `Choose all`; Back keeps its arrow), so the toolbar row has one height and a campaign creature's title sits where a campaign spell's does. Lookup keeps its Back hint; its Back is a Read control (28 px), as its title line's icon buttons are, so the title line has one height with or without Back and the search field below never moves. The Library's Back is the window's Back (Back and Forward): it shows while Back leads to another Library entry. Lookup's Back is Lookup's own. Both use Alt+Left, and Alt+Right for Forward, which has no button; Lookup takes the keys while the keyboard is inside it, and the mouse's Back and Forward buttons act on the side under the pointer.
 
 Library omits `Library / <kind>` above the title. Its kind line does not repeat the package name: where two
 packages share a name, it adds only the folder that tells them apart (`Creature · CR 1 · ashen-marches/`). Owner status
@@ -1410,9 +1418,10 @@ found.
 Readers hide reserved Splat data and any heading or rule whose filtered body is empty. Hidden source headings
 and comments take no space. A stat block ends with its own gap: after it, the reader adds no lead gap, so a
 creature with no source text to style (a converted or hand-written one) starts its first heading as far below the
-closing rule as a styled creature does. Collapsed Source and identifiers and Technical details follow the body in its
-scroll area, with one leading `M` gap. What Splat applies stays inside Source and identifiers. Source text and
-structured item fields stay in this end group. Unreadable files omit empty end sections. Related entries, Here
+closing rule as a styled creature does. Collapsed Source text, What Splat applies, and Source and identifiers follow
+the body in its scroll area, with one leading `M` gap. What Splat applies is the one name for what Splat reads from
+an entry: whether it applies it, its gaps, an item's structured fields and the data sections. Source and identifiers
+holds only where the entry comes from. Unreadable files omit empty end sections. Related entries, Here
 and Mentioned in stay above them at reader measure. In narrow creature readers, each vital keeps its label and
 value together when wrapping. Pictures are 64 px thumbnails beside the title and meta line. Use one `L` gap
 after the kind line, also before a warning or error that follows it, and one `M` gap after a spell's fact table. A standalone bold caption above a table is
@@ -1461,8 +1470,12 @@ Library is one catalogue of built-in, package and campaign entries. It opens on 
 use. Scope can show everything, one package or Campaign entries, without changing the active campaign.
 Keep search and selection when scope changes. Editing, save state and `Copy to…` stay in this page;
 package actions are inline. Do not use `module` in the interface. Manage packages uses `Heading` for its
-pane title and `Label` for its sections. A filtered creature list shows `MATCHES` and its count, even
-when search is empty.
+pane title and `Label` for its sections. A filtered creature, spell or item list shows `MATCHES` and its
+count, even when search is empty. Each of those kinds filters by its own facts (`Filtered::facets`); a search
+shows and applies every kind's. Chosen facts of two kinds match nothing in a search, and the empty list names the
+kinds (`These filters are for spells and items, and no entry is both. Remove a filter.`); Escape clears the
+search. The menu's choices are counted with each changed note and shared with the menu (`LibraryIndex::choices`);
+a fact with more than 40 values builds only the rows in view.
 
 The scope control says `Can use` in both layouts, at the top of the category column. Keep those words
 whole at minimum width. Its menu is as wide as the control, so it stays in the column, `S` clear of the splitter;
@@ -1853,7 +1866,7 @@ open Lookup. Short package lists fit their rows. A package row's count has one f
 the entries other choices need (ticked and locked) together, as the page header counts them (`2,070 entries
 chosen`). Every needed entry is ticked, so no count says `still needed`; the list `Needed by your entries` says which
 they are. A box that is not fully ticked never says `All chosen` (`6 of 6 chosen`). An off package with required
-entries shows `3 of 6 chosen`, an indeterminate checkbox and encounters that use its creatures. A package whose manifest
+entries shows `3 of 6 chosen`, an indeterminate checkbox and the campaign notes that use its entries. A package whose manifest
 has a fault leads its count with the fault's icon in its tone (amber warning for a deleted manifest, red error for
 one that cannot be read), as the About row does; the message above names the fault, and the row's accessible name
 says it in words (`Manifest deleted · 5 of 6 chosen`). A package's heading shares the
@@ -1910,12 +1923,17 @@ this folder before Find the folder…; these repairs are bordered secondary. Rem
 choice that loses something: it comes last (ruling R21), exactly `L` after the choice before it when it shares
 their line, or on a line of its own `M` below them when it wraps. Each package fault is one typed message in the page's footer (`FaultMessage`), so the package
 list keeps one place. Show one warning naming the old and new folders, `It was in <folder>/.`, and the
-encounters that use its creatures in its words (`Bridge Ambush and Shrine of Cinders use its creatures.`); each
-encounter is a safe choice of the message, `Open <name>`, which opens it in Lookup. After `Remove from this
+campaign notes that use its entries in its words (`Bridge Ambush and Shrine of Cinders use its entries.`); each
+note is a safe choice of the message, `Open <name>`, which opens it in Lookup (a plain file is named only). A
+note or a plain file uses an entry through a reference field, or a link or an embed that its reader shows (by
+name, path, key or id); one function answers which notes use a package (`PackageSelection::campaign_users`, from
+the campaign folder's index, `Folder::users`) for this message, the package list and the removal's warning. For a
+package Splat cannot find, it answers from what the package held when the page last saw it; when it never saw
+it, the words say Splat cannot tell which notes use it, never that none do. After `Remove from this
 campaign`, the result says what was done first, a success with its Undo (`Ashen Marches removed from this
-campaign.` with `Undo remove Ashen Marches`); the warning about the encounters it leaves without creatures
-follows it (`Bridge Ambush and Shrine of Cinders now have creatures Splat cannot find.`), with one `Open <name>`
-choice per encounter. A recovery's result names the folder (`Ashen Marches found in <folder>/.` with
+campaign.` with `Undo remove Ashen Marches`); the warning about the notes that still use its entries
+follows it (`Bridge Ambush and Shrine of Cinders now use entries Splat cannot find.`), with one `Open <name>`
+choice per note. A recovery's result names the folder (`Ashen Marches found in <folder>/.` with
 `Undo recover <folder>`). The choices start at the warning text, below its words, in this order: the repairs
 (Use this folder, Find the folder…), the `Open <name>` choices, Technical details, then Remove from this campaign.
 A refused folder pick is the answer to the DM's last act, so it comes first in the footer, above the package
@@ -1988,7 +2006,10 @@ the path on this file line only; search results keep paths to distinguish names.
 puts the path right after the name, so the part that differs is cut last. Plain notes use
 one-line rows. A plain note's `Give this note a type` section says what a type gives the DM, and does not repeat the heading:
 `A type adds the fields for that kind of note, such as an NPC's place and stat block. Its text stays the same.` How Splat stores the type waits in Technical details at the end of the section. Help
-under a field or section (`design::help`) wraps at the reader measure. Help
+under a field or section (`design::help`) wraps at the reader measure. A plain note's properties (its front matter,
+which Splat does not write) wait in a closed `Properties` quiet section above its text, one fact line each
+(`kit::fact::fact_line`); its open state is the note's. Properties that do not parse are a warning line that names
+the line, and the note's text still shows. Help
 text states the purpose in the DM's words; file formats and field names go to Technical details. Typed names that match show each filename on the second line. Copied typed notes remain
 visible with duplicate warnings. A duplicate NPC still has its existing name-only roster override; its
 warning does not imply changed stats. Encounter repair opens World for World notes. A note with no
@@ -3361,6 +3382,12 @@ moves the blocks below it.
   Undo step, and Undo gives back the words and the selection from before it. While the input
   method holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition
   goes on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
+  Ctrl+V of one address the Reader follows (`https://` or `http://`, `note_editor::web_link`) over
+  selected words on one line makes them a link, `[words](url)` (`markdown_keys::link_over`; a URL with a
+  bracket goes in `<…>`), one Undo step, the caret after it. The Reader decides
+  (`KeyReader::accepts_link`): every link keeps its destination and it draws one new link, to the URL,
+  over the selected words; else, and in code, a table, HTML or a comment, with no selection, or for any
+  other text, the paste puts the text in. Ctrl+Shift+V puts the clipboard's text in as typed words, a URL too.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - While the left button is held, no block opens or closes: the rows under the pointer stay where they are
   from the press to the release (the hold). The note's frame keeps its words in place when it takes the

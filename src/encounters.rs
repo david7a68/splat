@@ -5981,7 +5981,8 @@ impl Encounters {
     /// It runs when the page hears of a disk change (`refresh_content`, `reload`), never per
     /// frame: each check reads a note.
     fn refresh_separations(&mut self) {
-        self.separations.disk_changed(Separation::holds);
+        self.separations
+            .disk_changed(|separation| separation.holds());
     }
 
     /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's
