@@ -921,6 +921,22 @@ pub fn restore_template(path: &Path, name: &str, body: &str) -> Result<(), Strin
     }
 }
 
+/// Puts a deleted session's files back, each at its own path with the exact words it had (an
+/// Undo). It never replaces a file: when a file stands at one of the paths now, it writes none
+/// and says which.
+pub fn restore_session(files: &[(PathBuf, String)]) -> Result<(), String> {
+    if let Some((path, _)) = files.iter().find(|(path, _)| path.exists()) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!(
+            "Not put back. A file named “{name}” is in its place now. Look at it first."
+        ));
+    }
+    for (path, text) in files {
+        write_new_io(path, text).map_err(|error| not_created(&error))?;
+    }
+    Ok(())
+}
+
 /// A recording's file name as the DM reads it, with the time written as a time.
 pub fn recording_title(path: &Path) -> String {
     let stem = path
@@ -3953,7 +3969,11 @@ mod tests {
                 "every note's words"
             );
             assert_eq!(found(&folder, "2026-11").len(), size, "every date");
-            assert_eq!(folder.search("  -- "), None, "no letters or digits: no search");
+            assert_eq!(
+                folder.search("  -- "),
+                None,
+                "no letters or digits: no search"
+            );
             fs::write(
                 dir.path().join("Session new.md"),
                 note_text(Uuid::new_v4(), size, "Ford"),
@@ -3965,10 +3985,7 @@ mod tests {
             scan(&mut folder);
             assert_eq!(folder.notes().len(), size, "the removed note left");
             assert!(
-                !folder
-                    .search("ford")
-                    .expect("words")
-                    .contains(&ids[3]),
+                !folder.search("ford").expect("words").contains(&ids[3]),
                 "the removed note's words left the search"
             );
             let saved = folder

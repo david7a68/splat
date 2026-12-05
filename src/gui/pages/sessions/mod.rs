@@ -228,7 +228,7 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    let dialog = recordings::delete_dialog(root, cx);
+    let dialog = recordings::delete_dialog(root, cx).or_else(|| form::delete_dialog(root, cx));
     div()
         .flex()
         .flex_col()

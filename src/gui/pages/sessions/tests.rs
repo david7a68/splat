@@ -1956,7 +1956,11 @@ fn list_toggle_key_and_button() {
     let (one, eleven) = (made(&mut shell, 1), made(&mut shell, 11));
     let list = shell.bounds("id:session-list-keys").expect("the list");
     let in_view = (f32::from(list.size.height) / 44.0).ceil() as usize + 1;
-    assert_eq!((one.0, eleven.0), (0, 0), "a quiet frame makes no list model");
+    assert_eq!(
+        (one.0, eleven.0),
+        (0, 0),
+        "a quiet frame makes no list model"
+    );
     let per_frame = (eleven.1 - one.1) / 10;
     assert!(
         per_frame > 0 && per_frame <= in_view && in_view < 30,
@@ -2017,7 +2021,10 @@ fn list_toggle_key_and_button() {
             .any(|(text, _)| text == "No session holds these words."),
         "a search that finds nothing says so"
     );
-    capture(&mut shell, "session-list-toggle__03-nothing-found__1200x800");
+    capture(
+        &mut shell,
+        "session-list-toggle__03-nothing-found__1200x800",
+    );
     let _ = copy;
 }
 
@@ -2364,6 +2371,129 @@ fn plan_scene_add_and_tick() {
         "the refusal says why: {:?}",
         shell.texts()
     );
+}
+
+/// Delete session in Session details: the note goes, with `Undo delete` that puts back its
+/// exact bytes. What points at it (here a Timeline event) stays, and the dialog says so first. A
+/// session with nothing that points at it goes at once. Each Undo is its own session's: B's
+/// delete keeps A's Undo, and A's Undo refuses, with the reason, while another file stands at
+/// its path. Back never opens a deleted session.
+#[test]
+fn session_delete_and_undo() {
+    let mut shell = Shell::new("session-delete", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Ford");
+    shell.click("Long rest");
+    new_session(&mut shell, "Mill");
+    new_session(&mut shell, "Gate");
+    let session = |shell: &mut Shell, title: &str| {
+        shell.read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == title)
+                .map(|note| (note.id, note.path.clone()))
+        })
+    };
+    let (ford, ford_path) = session(&mut shell, "Ford").expect("Ford");
+    let (gate, gate_path) = session(&mut shell, "Gate").expect("Gate");
+    let open = |shell: &mut Shell, id: uuid::Uuid| {
+        shell.update(|root, _, cx| {
+            root.app.sessions.gv_choose(id);
+            cx.notify();
+        });
+    };
+    open(&mut shell, ford);
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let ford_bytes = std::fs::read(&ford_path).expect("Ford's file");
+    // A: Ford has an event, so the dialog asks, and says what stays.
+    shell.click("Details");
+    shell.click("Delete session");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("This stays: 1 Timeline event.")),
+        "the dialog says what stays: {:?}",
+        shell.texts()
+    );
+    capture(&mut shell, "session-delete__01-ask__1200x800");
+    shell.click("Keep the session");
+    assert!(ford_path.exists(), "Keep the session keeps it");
+    shell.click("Delete session");
+    shell.click("id:delete-session-confirm");
+    assert!(!ford_path.exists(), "the note's file went");
+    assert!(
+        session(&mut shell, "Ford").is_none(),
+        "the list has no row for it"
+    );
+    assert_ne!(
+        shell.read(|root| root.app.sessions.selected()),
+        Some(ford),
+        "another session opens"
+    );
+    assert!(
+        shell
+            .read(|root| root.app.timeline.events().iter().any(|e| e.is_in(Some(ford)))),
+        "its event stays"
+    );
+    // The window's trail does not go back to it.
+    shell.press("alt-left");
+    assert_ne!(
+        shell.read(|root| root.app.sessions.selected()),
+        Some(ford),
+        "Back skips the deleted session"
+    );
+    capture(&mut shell, "session-delete__02-deleted__1200x800");
+    // B: Gate has nothing that points at it, so it goes at once; A's Undo stays.
+    open(&mut shell, gate);
+    shell.click("Details");
+    shell.click("Delete session");
+    assert!(!gate_path.exists(), "a session with nothing linked goes at once");
+    // Gate was the session being played: the DM screen plays another now.
+    assert_ne!(
+        shell.update(|root, _, _| root.app.sessions.played_session()),
+        crate::sessions::page::Played::Session(gate),
+        "the DM screen does not play a deleted session"
+    );
+    assert!(
+        shell.bounds("Undo delete Session 1: Ford").is_some(),
+        "B's delete keeps A's Undo"
+    );
+    // A file at A's path holds A's Undo back, with the reason; once it goes, the Undo works.
+    std::fs::write(&ford_path, "Other words.\n").expect("an outside file");
+    shell.click("Undo delete Session 1: Ford");
+    assert_eq!(
+        std::fs::read(&ford_path).expect("the outside file"),
+        b"Other words.\n",
+        "a refused Undo keeps the file that is there"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("is in its place now")),
+        "the refusal says why: {:?}",
+        shell.texts()
+    );
+    std::fs::remove_file(&ford_path).expect("the outside file goes");
+    shell.click("Undo delete Session 1: Ford");
+    assert_eq!(
+        std::fs::read(&ford_path).expect("Ford's file is back"),
+        ford_bytes,
+        "Undo puts back the exact bytes"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.sessions.selected()),
+        Some(ford),
+        "Undo opens the session again"
+    );
+    assert!(
+        shell.bounds("Undo delete Session 3: Gate").is_some(),
+        "A's Undo keeps B's"
+    );
+    assert!(!gate_path.exists(), "B stays deleted");
 }
 
 /// A template deleted from its menu comes back with the footer's Undo.

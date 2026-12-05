@@ -3079,6 +3079,12 @@ chosen, or its file went), and the narrow page keeps its own `All sessions` link
 stays for when it shows again. Nothing is only in the list: another session's recording, processing and
 failures are also in the rail and the bottom banner.
 
+Session details (the `Details` form of a session that exists) ends its action line with a quiet `Delete
+session`, `L` after `Cancel`. It deletes the note's files only; events, runs and recordings keep the session's id.
+With any of them it asks first (`Delete this session?`, the destructive `Delete session` and `Keep the session`),
+naming what stays. The result `Deleted “<session>”.` with `Undo delete` stands in the footer of the session shown
+next, one per deleted session, until a file claims that session again.
+
 The list starts with a search (`Find a session`, with `Clear` beside it while it holds words). It shows the
 sessions whose label, date or note words hold every word typed, each as part of one word; a search with no
 match says `No session holds these words.` It reads the folder's word index, which follows each read of a

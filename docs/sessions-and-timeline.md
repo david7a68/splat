@@ -101,6 +101,13 @@ fights can be taken back in any order. When the last one goes, the note is
 exactly as it was before the first. Any other saved change to the note ends
 these **Undo** actions: your typing, another action, or a change from outside
 Splat. Then **Undo** changes nothing, says why, and goes away.
+**Delete session** in **Details** deletes the session's note, and each other
+file that claims it (a sync's copy). Its Timeline events, its fights' runs and
+its recordings stay, with the session's id, so **Undo delete** links them
+again; when it has any, Splat asks first and says what stays. **Undo delete**
+puts back the exact words, and refuses with the reason when a file stands at
+the note's place.
+
 The built-in **Standard session** template has a `Secrets and clues` section under
 the plan, for what the players may find out tonight. **Carry over** does not
 bring it forward: choose again in each prep which secrets stay.

@@ -145,7 +145,19 @@ pub(super) fn render(
                 .items_center()
                 .gap(S)
                 .child(create)
-                .child(cancel),
+                .child(cancel)
+                // A session that exists can go, with Undo; `L` before it, after the safe choices.
+                .children(form.editing.then(|| {
+                    div().ml(L - S).child(
+                        kit::Button::quiet("session-delete", "Delete session")
+                            .icon(crate::gui::icons::REMOVE)
+                            .on_click(cx.listener(|root, _, _, cx| {
+                                let book = &root.app.timeline;
+                                root.app.sessions.press_delete_session(book);
+                                cx.notify();
+                            })),
+                    )
+                })),
         )
         .children(kept.map(|kept| kept.pt(theme::XS)))
         .children(error.map(|error| div().pt(S).child(error)));
@@ -160,4 +172,46 @@ pub(super) fn render(
             .child(fields),
     )
     .into_any_element()
+}
+
+/// `Delete this session?`, while it waits for the DM's choice: what goes (the note) and what
+/// stays (its events, fights and recordings, which keep the session's id).
+pub(super) fn delete_dialog(
+    root: &mut SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let ask = root.app.sessions.delete_ask()?;
+    let words = format!(
+        "This deletes the note of {}. {} You can undo this.",
+        ask.label,
+        ask.stays()
+    );
+    let entity = cx.entity().downgrade();
+    Some(
+        kit::Dialog::new("delete-session", "Delete this session?")
+            .child(kit::text(Type::Body, colors().text, words))
+            .destructive(
+                kit::Button::destructive("delete-session-confirm", "Delete session").on_click(
+                    cx.listener(|root, _, _, cx| {
+                        root.app.sessions.confirm_delete_session();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .action(
+                kit::Button::secondary("delete-session-keep", "Keep the session").on_click(
+                    cx.listener(|root, _, _, cx| {
+                        root.app.sessions.keep_session();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .on_escape(move |_, cx| {
+                let _ = entity.update(cx, |root, cx| {
+                    root.app.sessions.keep_session();
+                    cx.notify();
+                });
+            })
+            .into_any_element(),
+    )
 }

@@ -2333,7 +2333,10 @@ mod tests {
             fs::write(
                 &from.path,
                 text.replace(&mark, &format!("{mark}\n- [ ] Who burned the ropes?\n"))
-                    .replace(secrets, &format!("{secrets}\n- The ferryman is the thief\n")),
+                    .replace(
+                        secrets,
+                        &format!("{secrets}\n- The ferryman is the thief\n"),
+                    ),
             )
             .unwrap();
             let source = with_plan(&[], |plan| {
