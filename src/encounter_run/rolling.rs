@@ -1616,12 +1616,19 @@ impl Run {
     /// A save's damage is applied, so the save is finished. Its tile disarms, each row shows
     /// its AC again beside its result, and the panel and the dock go back to the caster, as
     /// before the save was armed.
+    ///
+    /// It is `resume_cast`'s inverse, and the one end of a save's step however it was reached
+    /// (the step itself, or its Redo): what the save filled in (its damage in Amount, its
+    /// targets and half marks) is spent with it.
     pub fn end_cast(&mut self) {
         let Some(armed) = self.armed.take() else {
             return;
         };
         self.asking = None;
         self.saves.clear();
+        self.amount.clear();
+        self.amount_typed = false;
+        self.clear_targets();
         self.move_offer(OfferMove::Disarm);
         if armed.actor < self.state.participants.len() {
             self.selected = armed.actor;
@@ -3016,6 +3023,20 @@ mod tests {
                 .any(|(_, action)| *action == ArmedAction::RollDamage)
         );
         assert_eq!(run.panel_row(), actor);
+
+        // Redo: the run is as the step left it, Amount and the targets too, so Enter after it
+        // damages no one. Undo then arms the save again, as the first time.
+        run.redo();
+        assert_eq!(health(&run), applied);
+        assert!(run.armed.is_none());
+        assert_eq!(run.panel_row(), actor);
+        assert_eq!(run.targets(), vec![actor]);
+        assert!(run.amount.is_empty(), "Redo spends the damage in Amount");
+        run.use_amount(super::super::dock::Press::Enter);
+        assert_eq!(health(&run), applied, "Enter after Redo damages no one");
+        run.undo();
+        assert_eq!(health(&run), before);
+        assert_eq!(run.amount, "10");
 
         // Apply again: the same amounts, and the save finishes again.
         enter(&mut run);
