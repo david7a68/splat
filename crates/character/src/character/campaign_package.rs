@@ -102,7 +102,13 @@ struct SharedEntry {
 struct Shared {
     package: EnabledPackage,
     entries: Arc<Vec<SharedEntry>>,
+    /// Every note of the package that has a key, of any kind, by that key: what a key
+    /// requirement of a campaign note can name there.
+    keys: Arc<Keys>,
 }
+
+/// The notes with each key: their ids and their files.
+type Keys = BTreeMap<String, Vec<(Uuid, String)>>;
 
 /// What an import can route to: the campaign, and the packages it enables.
 #[derive(Default)]
@@ -137,8 +143,12 @@ impl Destinations {
             .filter_map(|package| {
                 // A package that cannot be read, or is not the one registered, takes no routes
                 // and no writes. The catalogue reports it.
-                let (manifest, entries) = indexed(&package.path).ok()?;
-                (manifest == Some(package.id)).then_some(Shared { package, entries })
+                let (manifest, entries, keys) = indexed(&package.path).ok()?;
+                (manifest == Some(package.id)).then_some(Shared {
+                    package,
+                    entries,
+                    keys,
+                })
             })
             .collect();
         Self {
@@ -243,17 +253,28 @@ fn selected(package: &EnabledPackage, entry: &SharedEntry) -> bool {
 
 /// Share the match words between overlapping reads. Once they finish, the folder keeps the
 /// parsed notes and releases this extra copy of their text.
-fn indexed(root: &Path) -> Result<(Option<Uuid>, Arc<Vec<SharedEntry>>), String> {
-    type Memo =
-        Mutex<HashMap<PathBuf, ((usize, SystemTime), Option<Uuid>, Weak<Vec<SharedEntry>>)>>;
+type Indexed = (Option<Uuid>, Arc<Vec<SharedEntry>>, Arc<Keys>);
+fn indexed(root: &Path) -> Result<Indexed, String> {
+    type Memo = Mutex<
+        HashMap<
+            PathBuf,
+            (
+                (usize, SystemTime),
+                Option<Uuid>,
+                Weak<Vec<SharedEntry>>,
+                Weak<Keys>,
+            ),
+        >,
+    >;
     static MEMO: OnceLock<Memo> = OnceLock::new();
     let signature = signature(root)?;
     let memo = MEMO.get_or_init(Default::default);
-    if let Some((seen, manifest, indexed)) = memo.lock().map_err(|e| e.to_string())?.get(root)
+    if let Some((seen, manifest, indexed, keys)) = memo.lock().map_err(|e| e.to_string())?.get(root)
         && *seen == signature
         && let Some(entries) = indexed.upgrade()
+        && let Some(keys) = keys.upgrade()
     {
-        return Ok((*manifest, entries));
+        return Ok((*manifest, entries, keys));
     }
     // A package's own folder, not the campaign's notes: `Notes` is not for it.
     let (entries, _) = crate::content::read_directory(root)?;
@@ -262,6 +283,15 @@ fn indexed(root: &Path) -> Result<(Option<Uuid>, Arc<Vec<SharedEntry>>), String>
         [manifest] if !entries.iter().any(|e| e.kind == "campaign") => Some(manifest.id),
         _ => None,
     };
+    let mut keys = Keys::new();
+    for entry in &entries {
+        if let Some(key) = &entry.key {
+            keys.entry(key.clone())
+                .or_default()
+                .push((entry.id, entry.path.clone()));
+        }
+    }
+    let keys = Arc::new(keys);
     let entries: Vec<_> = entries
         .into_iter()
         .filter(|entry| ["item", "spell", "rule", "reference"].contains(&entry.kind.as_str()))
@@ -277,12 +307,17 @@ fn indexed(root: &Path) -> Result<(Option<Uuid>, Arc<Vec<SharedEntry>>), String>
         .collect();
     let entries = Arc::new(entries);
     let mut memo = memo.lock().map_err(|e| e.to_string())?;
-    memo.retain(|_, (_, _, entries)| entries.strong_count() > 0);
+    memo.retain(|_, (_, _, entries, keys)| entries.strong_count() > 0 && keys.strong_count() > 0);
     memo.insert(
         root.to_owned(),
-        (signature, manifest, Arc::downgrade(&entries)),
+        (
+            signature,
+            manifest,
+            Arc::downgrade(&entries),
+            Arc::downgrade(&keys),
+        ),
     );
-    Ok((manifest, entries))
+    Ok((manifest, entries, keys))
 }
 fn signature(root: &Path) -> Result<(usize, SystemTime), String> {
     fn walk(path: &Path, count: &mut usize, newest: &mut SystemTime) -> std::io::Result<()> {
@@ -1154,7 +1189,7 @@ fn check_with(
     if manifest.previous.is_none() {
         return Ok(Vec::new());
     }
-    let notes = Notes::read(campaign)?;
+    let notes = Notes::read(campaign, KeyScope::All(destinations))?;
     // A note whose references cannot be read stops the check, as it always did.
     if let Some(error) = notes.reference_error() {
         return Err(error.to_owned());
@@ -1829,7 +1864,7 @@ fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
     if removed.is_empty() {
         return None;
     }
-    let notes = match Notes::read(campaign) {
+    let notes = match Notes::read(campaign, KeyScope::Campaign) {
         Ok(notes) => notes,
         Err(error) => return Some(Undone::Refused(error)),
     };
@@ -2017,7 +2052,14 @@ fn apply_lines(
     }
     // 7. The removals, after the finishes.
     if !removals.is_empty() {
-        remove(&saving(), campaign, reviewed, &removals, &mut outcomes);
+        remove(
+            &saving(),
+            campaign,
+            destinations,
+            reviewed,
+            &removals,
+            &mut outcomes,
+        );
     }
     lines(outcomes)
 }
@@ -2043,7 +2085,7 @@ fn plan_moves(
     manifest: &Manifest,
     mut moves: Vec<usize>,
 ) -> Result<Planned, String> {
-    let notes = Notes::read(campaign)?;
+    let notes = Notes::read(campaign, KeyScope::All(destinations))?;
     // The fresh check blocks a move while a note cannot be read; this read must agree.
     let complete = notes.complete().map_err(|unreadable| unreadable.words())?;
     let entries = notes.entries();
@@ -2302,7 +2344,7 @@ fn finish(
             shared.extend(live_path(destinations, route));
         }
     }
-    let notes = match Notes::read(campaign) {
+    let notes = match Notes::read(campaign, KeyScope::All(destinations)) {
         Ok(notes) => notes,
         Err(error) => return all(&error),
     };
@@ -2365,7 +2407,7 @@ fn clean_up(
         Ok(manifest) => manifest,
         Err(error) => return all(&error),
     };
-    let notes = match Notes::read(campaign) {
+    let notes = match Notes::read(campaign, KeyScope::All(destinations)) {
         Ok(notes) => notes,
         Err(error) => return all(&error),
     };
@@ -2544,12 +2586,14 @@ fn clean_up(
 fn remove(
     saving: &Saving,
     campaign: &Path,
+    destinations: &Destinations,
     reviewed: &[Proposal],
     rows: &[usize],
     outcomes: &mut [Option<Outcome>],
 ) {
-    let read = Manifest::read(saving, campaign)
-        .and_then(|manifest| Notes::read(campaign).map(|notes| (manifest, notes)));
+    let read = Manifest::read(saving, campaign).and_then(|manifest| {
+        Notes::read(campaign, KeyScope::All(destinations)).map(|notes| (manifest, notes))
+    });
     let (mut manifest, notes) = match read {
         Ok(read) => read,
         Err(error) => {
@@ -2970,19 +3014,83 @@ mod proof {
         WALKED.with(|count| count.set(count.get() + places));
         let _ = places;
     }
+    /// Where a key that a note requires may lead (`Notes::read`).
+    #[derive(Clone, Copy)]
+    pub(super) enum KeyScope<'a> {
+        /// Every question is about the campaign's own notes (an Undo, a manifest conversion): a
+        /// key that no note of the campaign has names something else, which answers nothing.
+        Campaign,
+        /// The campaign's notes, the notes of each enabled package, and the SRD. A key that
+        /// names none of them, or several, is not known, and the read names the note.
+        All(&'a Destinations),
+    }
+    /// What a key leads to (`keyed`).
+    enum Keyed {
+        One(Uuid),
+        /// Several notes, by their files.
+        Several(Vec<String>),
+        /// Nothing in a scope where that answers nothing (`KeyScope::Campaign`).
+        Outside,
+        /// Nothing at all.
+        None,
+    }
+    /// The one rule for a key: the campaign's notes and the enabled packages' notes together,
+    /// then the SRD when neither has it.
+    fn keyed(
+        campaign: &BTreeMap<&str, Vec<(Uuid, String)>>,
+        scope: KeyScope<'_>,
+        key: &str,
+    ) -> Keyed {
+        let mut found: Vec<(Uuid, String)> = campaign.get(key).cloned().unwrap_or_default();
+        let KeyScope::All(destinations) = scope else {
+            return match found.as_slice() {
+                [] => Keyed::Outside,
+                [(id, _)] => Keyed::One(*id),
+                several => Keyed::Several(several.iter().map(|(_, path)| path.clone()).collect()),
+            };
+        };
+        for shared in &destinations.packages {
+            for (id, path) in shared.keys.get(key).into_iter().flatten() {
+                if !found.iter().any(|(seen, _)| seen == id) {
+                    found.push((*id, format!("{path} ({})", shared.package.name)));
+                }
+            }
+        }
+        if found.is_empty() {
+            found.extend(
+                builtin_keys()
+                    .get(key)
+                    .map(|(id, path)| (*id, format!("{path} (SRD)"))),
+            );
+        }
+        match found.as_slice() {
+            [] => Keyed::None,
+            [(id, _)] => Keyed::One(*id),
+            several => Keyed::Several(several.iter().map(|(_, path)| path.clone()).collect()),
+        }
+    }
+    /// The SRD's notes by key, made once.
+    fn builtin_keys() -> &'static BTreeMap<&'static str, (Uuid, &'static str)> {
+        static KEYS: OnceLock<BTreeMap<&'static str, (Uuid, &'static str)>> = OnceLock::new();
+        KEYS.get_or_init(|| {
+            crate::content::builtin::entries()
+                .iter()
+                .filter_map(|entry| Some((entry.key.as_deref()?, (entry.id, entry.path.as_str()))))
+                .collect()
+        })
+    }
     impl Notes {
-        pub(super) fn read(campaign: &Path) -> Result<Self, String> {
+        pub(super) fn read(campaign: &Path, scope: KeyScope<'_>) -> Result<Self, String> {
             let folder = crate::content::read_folder(campaign)?;
             let entries = folder.entries.clone();
             let mut references = None;
-            // A key names the note of the campaign with that key. A key that no note of the
-            // campaign has names an entry of a package, which is not a note here.
-            let mut by_key: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
+            // The campaign's notes with each key, with their files.
+            let mut by_key: BTreeMap<&str, Vec<(Uuid, String)>> = BTreeMap::new();
             for entry in entries.iter().chain(folder.broken()) {
                 if let Some(key) = entry.key.as_deref() {
-                    let ids = by_key.entry(key).or_default();
-                    if !ids.contains(&entry.id) {
-                        ids.push(entry.id);
+                    let found = by_key.entry(key).or_default();
+                    if !found.iter().any(|(id, _)| *id == entry.id) {
+                        found.push((entry.id, entry.path.clone()));
                     }
                 }
             }
@@ -2999,14 +3107,20 @@ mod proof {
                 for reference in found {
                     match reference {
                         Reference::Id(id) => ids.push(id),
-                        Reference::Key(key) => match by_key.get(key.as_str()).map(Vec::as_slice) {
-                            None => {}
-                            Some(&[id]) => ids.push(id),
-                            Some(several) => {
+                        Reference::Key(key) => match keyed(&by_key, scope, &key) {
+                            Keyed::One(id) => ids.push(id),
+                            Keyed::Outside => {}
+                            Keyed::Several(files) => {
                                 references.get_or_insert(format!(
-                                    "{}: the key {key} names {} notes, so Splat cannot tell which one it needs.",
+                                    "{}: the key {key} names {}, so Splat cannot tell which one it needs.",
                                     entry.path,
-                                    several.len()
+                                    files.join(" and ")
+                                ));
+                            }
+                            Keyed::None => {
+                                references.get_or_insert(format!(
+                                    "{}: no note of the campaign or of its packages has the key {key}, so Splat cannot tell what it needs.",
+                                    entry.path
                                 ));
                             }
                         },
@@ -3245,7 +3359,7 @@ mod proof {
     }
     pub(super) const OUTSIDE: &str = "It is outside the campaign package.";
 }
-use proof::{Away, Live, Notes, Outside, PackagePath, Unreadable};
+use proof::{Away, KeyScope, Live, Notes, Outside, PackagePath, Unreadable};
 pub(super) use proof::{Saving, saving};
 #[path = "campaign_package_former.rs"]
 mod former;
@@ -3990,6 +4104,67 @@ mod tests {
             Some(None),
             "{rows:?}"
         );
+        // A key may name a note of an enabled package: a shared route that a campaign note
+        // requires by its key is used, as by its id. Two notes with the key name both files and
+        // stop the check; so does a key that no note has, by the note that requires it.
+        let held = tempfile::tempdir().unwrap();
+        let destinations = enabled(&folder);
+        let mut dropped = with_words();
+        dropped
+            .save_campaign_copy_to(held.path(), &destinations)
+            .unwrap();
+        dropped.inventory.clear();
+        dropped
+            .save_campaign_copy_to(held.path(), &destinations)
+            .unwrap();
+        let dropped = [dropped];
+        let shared_rows = || {
+            check(held.path(), &destinations, &dropped).map(|rows| {
+                rows.into_iter()
+                    .filter_map(|p| match p.op {
+                        Op::Forget {
+                            route: Some(held), ..
+                        } => Some((p.name, held.package)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            shared_rows(),
+            Ok(vec![("Wand".to_owned(), Some(PACKAGE))]),
+            "nothing uses the shared route"
+        );
+        let needs = |key: &str| {
+            let text = valid.replacen("---\n", &format!("---\nsplat_requires:\n- {key}\n"), 1);
+            fs::write(held.path().join("Custom.md"), text).unwrap();
+        };
+        needs("test:items/wand");
+        assert_eq!(
+            shared_rows(),
+            Ok(vec![]),
+            "a key requirement uses the shared note"
+        );
+        let copy = crate::content::formats::fixture(
+            "Copy.md",
+            &format!(
+                "splat_id: {}\nsplat_name: Copy rule\nsplat_kind: rule\nsplat_rule: {{}}\nsplat_key: test:items/wand\n",
+                Uuid::from_u128(91)
+            ),
+            "",
+        )
+        .unwrap();
+        fs::write(held.path().join("Copy.md"), copy).unwrap();
+        assert_eq!(
+            shared_rows(),
+            Err("Custom.md: the key test:items/wand names Copy.md and Items/Rod.md (Test), so Splat cannot tell which one it needs.".to_owned())
+        );
+        fs::remove_file(held.path().join("Copy.md")).unwrap();
+        needs("test:items/gone");
+        assert_eq!(
+            shared_rows(),
+            Err("Custom.md: no note of the campaign or of its packages has the key test:items/gone, so Splat cannot tell what it needs.".to_owned())
+        );
         // #1085: a note that parses with a `splat_requires` Splat cannot read may require
         // anything: the check stops, as for any reference it cannot read, and names the file.
         // One text reads as a list of one.
@@ -4077,7 +4252,14 @@ mod tests {
         )
         .unwrap();
         let mut got = vec![None];
-        remove(&saving(), campaign.path(), &reviewed, &[0], &mut got);
+        remove(
+            &saving(),
+            campaign.path(),
+            &none(),
+            &reviewed,
+            &[0],
+            &mut got,
+        );
         assert!(
             matches!(&got[0], Some(Outcome::NotDone { reason, archived: None, .. }) if reason.contains("Invalid reference UUID")),
             "{got:?}"
@@ -4098,7 +4280,14 @@ mod tests {
         )
         .unwrap();
         let mut got = vec![None];
-        remove(&saving(), campaign.path(), &reviewed, &[0], &mut got);
+        remove(
+            &saving(),
+            campaign.path(),
+            &none(),
+            &reviewed,
+            &[0],
+            &mut got,
+        );
         assert_eq!(got, [Some(Outcome::not_done("Its route changed."))]);
         assert!(note.exists() && !note.with_extension("md.splat-archive").exists());
 
