@@ -893,6 +893,9 @@ pub struct Catalogue {
     files: BTreeMap<Uuid, (PathBuf, String)>,
     namespaces: BTreeSet<String>,
     neighbours: BTreeMap<String, String>,
+    /// The campaign's notes that fail a check, as far as they were read (`Folder::broken`): what
+    /// they require stays chosen, as for a valid note (#973). Never an entry of the catalogue.
+    broken: Vec<Entry>,
 }
 
 #[derive(Clone)]
@@ -1532,6 +1535,7 @@ impl Catalogue {
             let folder = folders[modules.len()].clone()?;
             let (entries, errors) = (folder.entries.clone(), folder.errors.clone());
             result.remember_unreadable(&campaign.path, &errors, &folder);
+            result.broken = folder.broken().cloned().collect();
             result.errors.extend(
                 errors
                     .into_iter()
@@ -1721,6 +1725,23 @@ impl Catalogue {
             }
         }
         let mut queue: VecDeque<_> = result.direct.iter().copied().collect();
+        // A broken note keeps what it requires chosen, by its name and file. Its own faults are
+        // its repair's to say; a note whose requirements cannot be read blocks Save instead.
+        for entry in &self.broken {
+            let Ok(references) = content::required_references(entry) else {
+                continue;
+            };
+            for dep in references.iter().filter_map(|r| self.resolve(r).ok()) {
+                if !result.direct.contains(&dep) {
+                    result
+                        .required
+                        .entry(dep)
+                        .or_default()
+                        .insert(format!("{} ({})", entry.name, entry.path));
+                }
+                queue.push_back(dep);
+            }
+        }
         queue.extend(
             self.entries
                 .iter()

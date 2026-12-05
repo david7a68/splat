@@ -209,7 +209,7 @@ fn an_unclosed_list_names_and_marks_its_opening_line() {
     // Round 23 FA3: the save row asks Save's own question, the one World's repair asks. A
     // draft Save refuses names its cause; one Save writes has none.
     let active = campaign(std::path::Path::new("/nonexistent/splat-campaign"));
-    let refusal = |draft: &str| Repair::new("Notes/Broken.md".into(), draft.into(), &active);
+    let refusal = |draft: &str| Repair::new("Notes/Broken.md".into(), draft.into(), &active, true);
     assert_eq!(
         refusal(text).refusal.as_deref(),
         Some("Line 3 opens a list with [ that never closes.")

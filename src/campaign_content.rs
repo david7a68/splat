@@ -248,11 +248,16 @@ pub struct Repair {
     /// A Save of this draft that failed on the disk: Save's reason. Only this repair owns it. It
     /// ends at this repair's next edit, its successful Save, a reload or another campaign.
     failure: Option<String>,
+    /// Nothing is known of the note as read (`Folder::unknown`, or what it requires does not
+    /// read): it may need any package, so it blocks Save selections until a reload. A note whose
+    /// facts are known keeps what it requires chosen in the closure instead (#973).
+    unknown: bool,
 }
 impl Repair {
-    fn new(path: String, text: String, campaign: &Campaign) -> Self {
+    fn new(path: String, text: String, campaign: &Campaign, unknown: bool) -> Self {
         let mut repair = Self {
             path,
+            unknown,
             baseline: crate::design::memo::Revised::new(text.clone()),
             draft: crate::design::text_draft::TextDraft::new(text),
             same: crate::design::text_draft::KeptCompare::default(),
@@ -2070,7 +2075,7 @@ impl CampaignContent {
     /// is in the save. Only changed choices with no repair standing are saved, as Save's own
     /// lock says; else the key does nothing.
     fn save_choices(&mut self) {
-        let repairs = !self.repairs.is_empty();
+        let repairs = save_blocker(&self.repairs).is_some();
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
         };
@@ -2517,6 +2522,12 @@ fn missing_package(catalogue: &Catalogue, document: &CampaignDocument) -> bool {
     })
 }
 
+/// The repair that blocks Save selections: the first note of which nothing is known. The one
+/// answer for Save's lock and its reason.
+fn save_blocker(repairs: &[Repair]) -> Option<&Repair> {
+    repairs.iter().find(|repair| repair.unknown)
+}
+
 /// Read what the Packages page shows: invalid notes to repair, and the campaign's packages.
 pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
     let repairs: Vec<Repair> = splat::content::read_folder(&campaign.path)
@@ -2530,7 +2541,10 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
                         Some(text) => text.to_owned(),
                         None => fs::read_to_string(path).ok()?,
                     };
-                    Some(Repair::new(e.path.clone(), text, campaign))
+                    let unknown = folder
+                        .known(&e.path)
+                        .is_none_or(|entry| splat::content::required_references(entry).is_err());
+                    Some(Repair::new(e.path.clone(), text, campaign, unknown))
                 })
                 .collect()
         })
