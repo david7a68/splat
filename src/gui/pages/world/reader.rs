@@ -577,6 +577,14 @@ fn text_editor(
         texts.writing(campaign_id, id);
     }
     let focus = host.jump(root).field(Field::Text, cx);
+    // An empty note at rest offers one clear way in: `Write` puts the keyboard in its text.
+    let write = (view.snapshot.words.trim().is_empty() && !handle.focused(window, cx)).then(|| {
+        let handle = handle.clone();
+        kit::Button::quiet(host.id(("world-write", id.as_u128() as u64)), "Write")
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(move |_, window, cx| handle.focus(window, cx))
+    });
     let (failed, missing) = match view.state {
         TextState::Conflict { draft, disk } => {
             return text_conflict(host, item, (draft, disk), cx);
@@ -658,6 +666,7 @@ fn text_editor(
         .gap(theme::S)
         .w_full()
         .children(warning)
+        .children(write)
         .child(
             div()
                 .w_full()
