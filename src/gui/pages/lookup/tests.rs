@@ -282,10 +282,21 @@ fn escape_in_the_field_closes() {
     shell.press("ctrl-a");
     shell.type_text("a");
     shell.click("id:lookup-show-all");
-    let rows = shell.read(|root| root.app.lookup.result_rows().len());
+    let rows = shell.read(|root| root.app.lookup.result_count());
     assert!(rows > 512, "Show all lists many rows: {rows}");
     let measured = |shell: &mut Shell| shell.read(|root| root.pages.lookup.measured);
     let once = measured(&mut shell);
+    // Only the rows in view are made: the last row is not, until the list scrolls to it.
+    assert!(
+        shell.bounds("id:lookup-result-5").is_some(),
+        "a row in view is made"
+    );
+    assert!(
+        shell
+            .bounds(&format!("id:lookup-result-{}", rows - 1))
+            .is_none(),
+        "Show all makes only the rows in view"
+    );
     for _ in 0..3 {
         shell.update(|_, window, _| window.refresh());
         shell.settle();

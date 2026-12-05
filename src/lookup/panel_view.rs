@@ -146,27 +146,37 @@ impl Lookup {
 
     /// The rows the list shows now (five, or every match after `Show all`).
     pub fn result_rows(&self) -> Vec<ResultRow> {
-        let Some(index) = &self.index else {
-            return Vec::new();
-        };
-        let rows = rows_shown(self.hits().len(), self.show_all);
-        self.hits()
-            .iter()
-            .take(rows)
-            .enumerate()
-            .map(|(row, hit)| match *hit {
-                Hit::Entry(position) => ResultRow {
-                    title: index.name_of(&index.items[position]).to_owned(),
-                    detail: index.result_detail(position),
-                    selected: self.reading_written.is_none() && row == self.highlight,
-                },
-                Hit::Written(at) => ResultRow {
-                    title: self.written[at].title.clone(),
-                    detail: self.written[at].detail.clone(),
-                    selected: self.reading_written == Some(at) && row == self.highlight,
-                },
-            })
+        (0..self.result_count())
+            .filter_map(|row| self.result_row(row))
             .collect()
+    }
+
+    /// How many rows the list shows now: the list builds only those in view (`result_row`).
+    pub fn result_count(&self) -> usize {
+        if self.index.is_none() {
+            return 0;
+        }
+        rows_shown(self.hits().len(), self.show_all)
+    }
+
+    /// One row of the list, by its place in it.
+    pub fn result_row(&self, row: usize) -> Option<ResultRow> {
+        let index = self.index.as_ref()?;
+        if row >= self.result_count() {
+            return None;
+        }
+        Some(match *self.hits().get(row)? {
+            Hit::Entry(position) => ResultRow {
+                title: index.name_of(&index.items[position]).to_owned(),
+                detail: index.result_detail(position),
+                selected: self.reading_written.is_none() && row == self.highlight,
+            },
+            Hit::Written(at) => ResultRow {
+                title: self.written[at].title.clone(),
+                detail: self.written[at].detail.clone(),
+                selected: self.reading_written == Some(at) && row == self.highlight,
+            },
+        })
     }
 
     /// The most rows the list shows before it scrolls.

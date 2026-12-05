@@ -35,7 +35,7 @@ pub struct State {
     /// (`search_field`), so Ctrl+K knows whether the keyboard is in it.
     search_keyboard: crate::gui::kit::FocusSlot,
     /// The result list's scroll, which follows the row an arrow key chose.
-    pub(super) results_scroll: gpui::ScrollHandle,
+    pub(super) results_scroll: gpui::UniformListScrollHandle,
     /// A pure memo of the result rows' fitted details (`panel::fitted_detail`): by a row's own
     /// words (its title, which takes its room's first part, and its detail), for the rows' room
     /// in whole pixels. A changed detail is a new key, so no row reads another's words; the
