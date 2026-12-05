@@ -119,7 +119,7 @@ pub enum HpState {
 pub fn hp_state(hp: Option<i64>, max: Option<i64>) -> HpState {
     match (hp, max) {
         (Some(0), _) => HpState::Zero,
-        (Some(hp), Some(max)) if max > 0 && hp * 2 <= max => HpState::Bloodied,
+        (Some(hp), Some(max)) if max > 0 && hp <= max / 2 => HpState::Bloodied,
         (Some(hp), Some(max)) if hp < max => HpState::Damaged,
         (Some(_), Some(_)) => HpState::Healthy,
         _ => HpState::Unknown,
@@ -450,5 +450,13 @@ mod tests {
         assert_eq!(hp_state(Some(6), Some(11)), HpState::Damaged);
         assert_eq!(hp_state(Some(0), Some(10)), HpState::Zero);
         assert_eq!(hp_state(Some(0), None), HpState::Zero);
+        // The whole range of a whole number, with no overflow: half or less is Bloodied.
+        assert_eq!(hp_state(Some(i64::MAX), Some(i64::MAX)), HpState::Healthy);
+        assert_eq!(
+            hp_state(Some(i64::MAX / 2 + 1), Some(i64::MAX)),
+            HpState::Damaged
+        );
+        assert_eq!(hp_state(Some(i64::MAX / 2), Some(i64::MAX)), HpState::Bloodied);
+        assert_eq!(hp_state(Some(i64::MIN), Some(10)), HpState::Bloodied);
     }
 }

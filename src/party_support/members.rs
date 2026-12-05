@@ -42,11 +42,14 @@ pub fn source(entry: &Entry, linked_campaign: Option<&str>) -> Option<Source> {
                 character_id: text("character_id").unwrap_or_default().to_owned(),
             });
     }
-    let party = entry.fields.get("splat_party")?;
-    (entry.fields.contains_key("splat_character") && in_folder(Path::new(&entry.path))).then(|| {
-        Source::ByHand {
-            guest: party.get("guest").and_then(Value::as_bool).unwrap_or(false),
-        }
+    if !entry.fields.contains_key("splat_party") || !in_folder(Path::new(&entry.path)) {
+        return None;
+    }
+    // Only a note whose values pass the form's own check: a value the form refuses is never
+    // read from a note either.
+    let values = Values::of(entry).ok()?;
+    Some(Source::ByHand {
+        guest: values.guest,
     })
 }
 
@@ -81,37 +84,56 @@ pub struct Facts {
     pub investigation: Option<i64>,
 }
 
-/// The facts of a member's note.
-pub fn facts(entry: &Entry) -> Facts {
-    let stat = |key: &str| {
-        entry
-            .fields
-            .get("splat_stats")?
-            .get(key)?
-            .get("value")?
-            .as_i64()
-    };
-    let sheet = entry.fields.get("splat_character");
-    Facts {
-        name: entry.name.clone(),
-        level: sheet.and_then(|sheet| sheet.get("level")?.as_u64()),
-        class: sheet
-            .and_then(|sheet| sheet.get("classes")?.as_sequence())
-            .map(|classes| {
-                classes
-                    .iter()
-                    .filter_map(|class| class.get("name")?.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" / ")
-            })
-            .unwrap_or_default(),
-        armor_class: stat("armor_class"),
-        max_hp: stat("max_hp"),
-        initiative: stat("initiative"),
-        perception: stat("passive_perception"),
-        insight: stat("passive_insight"),
-        investigation: stat("passive_investigation"),
+impl From<&Values> for Facts {
+    fn from(values: &Values) -> Self {
+        Self {
+            name: values.name.clone(),
+            level: Some(values.level),
+            class: values.class.clone(),
+            armor_class: Some(values.armor_class),
+            max_hp: Some(values.max_hp),
+            initiative: values.initiative,
+            perception: values.perception,
+            insight: values.insight,
+            investigation: values.investigation,
+        }
     }
+}
+
+/// A by-hand member's values, checked: only [`Form::check`] makes one, so the form and the
+/// reader of a note ([`Values::of`]) keep to one rule, and each number is in its limits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Values {
+    name: String,
+    level: u64,
+    /// The class's name; empty for none.
+    class: String,
+    armor_class: i64,
+    max_hp: i64,
+    initiative: Option<i64>,
+    perception: Option<i64>,
+    insight: Option<i64>,
+    investigation: Option<i64>,
+    guest: bool,
+}
+
+impl Values {
+    /// The values of a member's note, by the form's own check, or the first that is wrong.
+    pub fn of(entry: &Entry) -> Result<Self, String> {
+        match entry.fields.get("splat_party") {
+            Some(Value::Mapping(party)) => match party.get("guest") {
+                None | Some(Value::Bool(_)) => {}
+                Some(_) => return Err("Guest must be true or false.".into()),
+            },
+            _ => return Err("The party mark must hold guest: true or guest: false.".into()),
+        }
+        Form::of(entry).check()
+    }
+}
+
+/// The facts of a member's note, when its values pass the check.
+pub fn facts(entry: &Entry) -> Option<Facts> {
+    Values::of(entry).ok().map(|values| Facts::from(&values))
 }
 
 /// A by-hand member as the DM types it on the Party page: each value as typed.
@@ -154,23 +176,50 @@ const STATS: [(&str, Field); 6] = [
 ];
 
 impl Form {
-    /// The form of a member's note, as it is saved.
+    /// The form of a member's note, as it is saved: each value as the note writes it, so the
+    /// check names a wrong one (a level `three`, hit points `1e9`).
     pub fn of(entry: &Entry) -> Self {
-        let facts = facts(entry);
-        let number = |n: Option<i64>| n.map_or_else(String::new, |n| n.to_string());
+        let raw = |value: Option<&Value>| match value {
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::String(words)) => words.clone(),
+            Some(Value::Bool(b)) => b.to_string(),
+            _ => String::new(),
+        };
+        let stat = |key: &str| {
+            raw(entry
+                .fields
+                .get("splat_stats")
+                .and_then(|stats| stats.get(key)?.get("value")))
+        };
+        let sheet = entry.fields.get("splat_character");
+        let initiative = stat("initiative");
         Self {
-            name: facts.name,
-            level: facts.level.map_or_else(String::new, |n| n.to_string()),
-            class: facts.class,
-            armor_class: number(facts.armor_class),
-            max_hp: number(facts.max_hp),
-            initiative: facts
-                .initiative
-                .map_or_else(String::new, |n| format!("{n:+}")),
-            perception: number(facts.perception),
-            insight: number(facts.insight),
-            investigation: number(facts.investigation),
-            guest: matches!(source(entry, None), Some(Source::ByHand { guest: true })),
+            name: entry.name.clone(),
+            level: raw(sheet.and_then(|sheet| sheet.get("level"))),
+            class: sheet
+                .and_then(|sheet| sheet.get("classes")?.as_sequence())
+                .map(|classes| {
+                    classes
+                        .iter()
+                        .filter_map(|class| class.get("name")?.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" / ")
+                })
+                .unwrap_or_default(),
+            armor_class: stat("armor_class"),
+            max_hp: stat("max_hp"),
+            // The form shows a sign, as the party bar does.
+            initiative: crate::design::parse_signed(&initiative)
+                .map_or(initiative, |n| format!("{n:+}")),
+            perception: stat("passive_perception"),
+            insight: stat("passive_insight"),
+            investigation: stat("passive_investigation"),
+            guest: entry
+                .fields
+                .get("splat_party")
+                .and_then(|party| party.get("guest"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }
     }
 
@@ -203,63 +252,68 @@ impl Form {
         words.clone_into(value);
     }
 
-    /// The fields this form writes, or why it cannot: the first value that is wrong, in the
-    /// form's order.
-    fn fields(&self) -> Result<Vec<(&'static str, Value)>, String> {
+    /// The form's values, checked, or the first that is wrong, in the form's order. The one
+    /// check of a member's values: the form's Save and the reader of a note both use it.
+    pub fn check(&self) -> Result<Values, String> {
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Enter a name.".into());
         }
-        let level = self
-            .level
-            .trim()
-            .parse::<u64>()
-            .ok()
-            .filter(|level| (1..=20).contains(level))
+        let level = number(Field::Level, &self.level)?
             .ok_or("Level must be a whole number from 1 to 20.")?;
-        let mut stats = Mapping::new();
-        for (key, field) in STATS {
-            let typed = self.value(field).trim();
-            if typed.is_empty() {
-                // Armor class and hit points are what a fight needs; the rest may wait.
-                if matches!(field, Field::ArmorClass | Field::MaxHp) {
-                    return Err(format!("Enter {}.", field_words(field)));
-                }
-                continue;
+        let mut stats = [None; 6];
+        for (at, (_, field)) in STATS.into_iter().enumerate() {
+            stats[at] = number(field, self.value(field))?;
+            // Armor class and hit points are what a fight needs; the rest may wait.
+            if stats[at].is_none() && matches!(field, Field::ArmorClass | Field::MaxHp) {
+                return Err(format!("Enter {}.", field_words(field)));
             }
-            let number = typed
-                .replace('\u{2212}', "-")
-                .trim_start_matches('+')
-                .parse::<i64>()
-                .ok()
-                .filter(|n| field == Field::Initiative || *n > 0)
-                .ok_or_else(|| {
-                    if field == Field::Initiative {
-                        "Initiative must be a whole number, such as +2 or −1.".to_owned()
-                    } else {
-                        format!(
-                            "{} must be a whole number above 0.",
-                            capitalized(field_words(field))
-                        )
-                    }
-                })?;
-            let mut stat = Mapping::new();
-            stat.insert("value".into(), number.into());
-            stats.insert(key.into(), stat.into());
+        }
+        let [armor_class, max_hp, initiative, perception, insight, investigation] = stats;
+        Ok(Values {
+            name: name.to_owned(),
+            level: level.unsigned_abs(),
+            class: self.class.trim().to_owned(),
+            armor_class: armor_class.unwrap_or_default(),
+            max_hp: max_hp.unwrap_or_default(),
+            initiative,
+            perception,
+            insight,
+            investigation,
+            guest: self.guest,
+        })
+    }
+
+    /// The fields this form writes, or why it cannot.
+    fn fields(&self) -> Result<Vec<(&'static str, Value)>, String> {
+        let values = self.check()?;
+        let mut stats = Mapping::new();
+        for (key, value) in [
+            ("armor_class", Some(values.armor_class)),
+            ("max_hp", Some(values.max_hp)),
+            ("initiative", values.initiative),
+            ("passive_perception", values.perception),
+            ("passive_insight", values.insight),
+            ("passive_investigation", values.investigation),
+        ] {
+            if let Some(value) = value {
+                let mut stat = Mapping::new();
+                stat.insert("value".into(), value.into());
+                stats.insert(key.into(), stat.into());
+            }
         }
         let mut classes = Vec::new();
-        let class = self.class.trim();
-        if !class.is_empty() {
+        if !values.class.is_empty() {
             let mut row = Mapping::new();
-            row.insert("name".into(), class.into());
-            row.insert("level".into(), level.into());
+            row.insert("name".into(), values.class.as_str().into());
+            row.insert("level".into(), values.level.into());
             classes.push(Value::Mapping(row));
         }
         let mut party = Mapping::new();
-        party.insert("guest".into(), self.guest.into());
+        party.insert("guest".into(), values.guest.into());
         Ok(vec![
-            ("splat_name", name.into()),
-            ("splat_character", sheet(level, classes)),
+            ("splat_name", values.name.as_str().into()),
+            ("splat_character", sheet(values.level, classes)),
             ("splat_stats", stats.into()),
             ("splat_party", party.into()),
         ])
@@ -267,8 +321,43 @@ impl Form {
 
     /// Why Save waits, or `None` when the form can save.
     pub fn problem(&self) -> Option<String> {
-        self.fields().err()
+        self.check().err()
     }
+}
+
+/// The limits of a member's number: a value outside them is a slip, in the form and in a note
+/// alike, and every reader of the party can count with it (no sum or double overflows).
+fn limits(field: Field) -> std::ops::RangeInclusive<i64> {
+    match field {
+        Field::Level => 1..=20,
+        Field::ArmorClass | Field::Perception | Field::Insight | Field::Investigation => 1..=50,
+        Field::MaxHp => 1..=9_999,
+        Field::Initiative => -20..=20,
+        Field::Name | Field::Class => 0..=0,
+    }
+}
+
+/// The number typed for `field`, `None` when it is empty, or why it is wrong.
+fn number(field: Field, typed: &str) -> Result<Option<i64>, String> {
+    if typed.trim().is_empty() {
+        return Ok(None);
+    }
+    let range = limits(field);
+    crate::design::parse_signed(typed)
+        .filter(|n| range.contains(n))
+        .map(Some)
+        .ok_or_else(|| match field {
+            Field::Level => "Level must be a whole number from 1 to 20.".to_owned(),
+            Field::Initiative => {
+                "Initiative must be a whole number from −20 to +20, such as +2.".to_owned()
+            }
+            _ => format!(
+                "{} must be a whole number from {} to {}.",
+                capitalized(field_words(field)),
+                range.start(),
+                crate::design::grouped_number(range.end().unsigned_abs() as usize),
+            ),
+        })
 }
 
 /// The form's words for a value, in a sentence.
@@ -437,14 +526,21 @@ pub fn read(root: &Path) -> Read {
             continue;
         }
         match Entry::parse(&relative, &text) {
-            Ok(entry) => match source(&entry, None) {
-                Some(Source::ByHand { guest }) => read.members.push(Member {
+            Ok(entry) => match (source(&entry, None), Values::of(&entry)) {
+                (Some(Source::ByHand { guest }), Ok(values)) => read.members.push(Member {
                     id: entry.id,
                     path: relative,
-                    facts: facts(&entry),
+                    facts: Facts::from(&values),
                     text,
                     guest,
                 }),
+                // A value the form would refuse: named, as the form names it.
+                (_, Err(reason)) if entry.fields.contains_key("splat_character") => {
+                    read.faults.push(Fault {
+                        path: relative,
+                        reason,
+                    });
+                }
                 _ => read.faults.push(Fault {
                     path: relative,
                     reason: "This note has a party mark but no character sheet.".into(),
@@ -706,7 +802,7 @@ mod tests {
             source(&entry, Some("123")),
             Some(Source::ByHand { guest: true })
         );
-        let made = facts(&entry);
+        let made = facts(&entry).unwrap();
         assert_eq!(
             (
                 made.level,
@@ -747,8 +843,8 @@ mod tests {
         let after = edited_note(&with_words, &changed).unwrap();
         assert!(after.contains("Keep these words."), "{after}");
         let entry = Entry::parse(&path, &after).unwrap();
-        assert_eq!(facts(&entry).level, Some(4));
-        assert_eq!(facts(&entry).perception, None);
+        assert_eq!(facts(&entry).unwrap().level, Some(4));
+        assert_eq!(facts(&entry).unwrap().perception, None);
         assert_eq!(source(&entry, None), Some(Source::ByHand { guest: false }));
     }
 
@@ -766,7 +862,19 @@ mod tests {
         bad.insight = "x".into();
         assert_eq!(
             bad.problem().as_deref(),
-            Some("Passive Insight must be a whole number above 0.")
+            Some("Passive Insight must be a whole number from 1 to 50.")
+        );
+        let mut huge = form("A", "2");
+        huge.max_hp = "99999999999999999999".into();
+        assert_eq!(
+            huge.problem().as_deref(),
+            Some("Hit points must be a whole number from 1 to 9,999.")
+        );
+        huge.max_hp = "10000".into();
+        assert_eq!(
+            huge.problem().as_deref(),
+            Some("Hit points must be a whole number from 1 to 9,999."),
+            "the top limit"
         );
         assert_eq!(form("A", "2").problem(), None);
     }
@@ -789,6 +897,11 @@ mod tests {
         );
         assert_ne!(broken, good, "the fixture breaks the level");
         std::fs::write(folder.join("Cal.md"), broken).unwrap();
+        // Readable, with hit points the form refuses: the reader keeps to the form's check.
+        let (_, huge) = new_note(&form("Dee", "2")).unwrap();
+        let huge = huge.replace("value: 21", "value: 1000000000000");
+        assert!(huge.contains("1000000000000"), "the fixture sets the hit points");
+        std::fs::write(folder.join("Dee.md"), huge).unwrap();
         std::fs::write(folder.join("Notes.md"), "Not a character.\n").unwrap();
         let read = read(root.path());
         assert_eq!(
@@ -806,8 +919,15 @@ mod tests {
             [
                 "Characters/Bex (conflict).md",
                 "Characters/Bex.md",
-                "Characters/Cal.md"
+                "Characters/Cal.md",
+                "Characters/Dee.md"
             ]
+        );
+        let dee = read.faults.iter().find(|f| f.path == "Characters/Dee.md");
+        assert_eq!(
+            dee.map(|f| f.reason.as_str()),
+            Some("Hit points must be a whole number from 1 to 9,999."),
+            "the reader names the value the form would refuse"
         );
     }
 
