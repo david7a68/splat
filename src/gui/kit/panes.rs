@@ -345,10 +345,7 @@ impl RenderOnce for Columns {
             };
             // Each column is a pane for F6 (`kit::pane_step`); a pane inside it is a pane of its
             // own, taken first.
-            let content =
-                super::pane_step::stop(format!("{}-column-{at}", self.id), div().size_full())
-                    .child(content)
-                    .into_any_element();
+            let content = super::pane_step::column(format!("{}-column-{at}", self.id), content);
             let content = match splitter {
                 Some(splitter) => {
                     let key = splitter.key;
@@ -576,6 +573,7 @@ impl Splitter {
             .h_full()
             .w(HAIRLINE_WIDTH + FOCUS_WIDTH)
             .track_focus(&focus)
+            .child(super::pane_step::not_first(&focus))
             .role(Role::Splitter)
             .aria_label(name.clone())
             .aria_description(KEY_HELP)

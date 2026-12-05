@@ -598,14 +598,16 @@ fn keys_move_between_tiles_and_grids() {
         shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
     };
     // F6 is the app's pane step: the run strip above the grid, each tile in reading order, the
-    // page's band, and round again. Shift+F6 goes back.
+    // page's band, the rail, and round again. Shift+F6 goes back.
     let tile = |name: &str| Some(format!("screen-tile-table-{name}-pane"));
     for (step, (key, want)) in [
         ("f6", Some("run-strip".to_owned())),
         ("f6", tile("party")),
         ("f6", tile("fight")),
         ("f6", Some("screen-page".to_owned())),
+        ("f6", Some("column-navigation".to_owned())),
         ("f6", Some("run-strip".to_owned())),
+        ("shift-f6", Some("column-navigation".to_owned())),
         ("shift-f6", Some("screen-page".to_owned())),
         ("shift-f6", tile("fight")),
     ]
