@@ -3321,7 +3321,8 @@ as fields change (`File: Sessions/…`, one line). Enter in a field creates, Esc
 chosen template from the folder, so one changed or removed outside Splat is never made from an old copy. The
 Template drop-down starts at the template the last session made in this run of the app used, while it is still
 in the folder, else at `Standard session` (the app does not save that choice). A new session is for prep: after
-`Create session`, the plan's Add strip `Fight` has the keyboard (with its focus ring); the Scene field takes
+`Create session`, the session opens on its plan (at a narrow width, the Plan tab), and the plan's Add strip
+`Fight` has the keyboard (with its focus ring); the Scene field takes
 the keyboard when it opens.
 
 Templates is a quiet header action. Its page names Templates and Campaign as owner, starts with the shared

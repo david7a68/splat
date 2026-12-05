@@ -1765,6 +1765,26 @@ fn plan_scene_add_and_tick() {
         crate::gui::kit::probe::names()
     );
     shell.press("escape");
+    // At the narrow size the plan and the note have a tab each: Create opens the plan's, so its
+    // Fight can take the keyboard there too.
+    let mut narrow = Shell::with_size(
+        "session-plan-scene-narrow",
+        Seed::Campaign,
+        size(px(SMALL.0), px(SMALL.1)),
+    );
+    narrow.click("Session");
+    new_session(&mut narrow, TITLE);
+    capture(
+        &mut narrow,
+        "session-plan-scene__00-created-narrow__960x640",
+    );
+    narrow.press("enter");
+    assert!(
+        narrow.bounds("New encounter").is_some(),
+        "at the narrow size too, the keyboard is on the plan's Fight: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    drop(narrow);
     // The Scene field takes the keyboard as it opens.
     shell.click("Add a scene");
     shell.type_text("Meet the ferryman");

@@ -739,9 +739,10 @@ pub struct Sessions {
     )>; 2],
     draft: Option<Draft>,
     form: Option<Form>,
-    /// The template the last session made in this run of the app used. The New session form
-    /// starts at it while the folder still has it. Not saved: a new run starts at the standard one.
-    last_template: Option<String>,
+    /// The template the last session made in this run of the app used, by campaign. The New
+    /// session form starts at its campaign's while the folder still has it. Not saved: a new run
+    /// starts at the standard one.
+    last_template: std::collections::HashMap<Uuid, String>,
     templates: Vec<Template>,
     template: Option<String>,
     template_draft: Option<Draft>,
@@ -3624,7 +3625,12 @@ impl Sessions {
             .templates
             .iter()
             // The one the last new session used, while the folder has it.
-            .find(|template| self.last_template.as_ref() == Some(&template.name))
+            .find(|template| {
+                self.campaign
+                    .as_ref()
+                    .and_then(|campaign| self.last_template.get(&campaign.id))
+                    == Some(&template.name)
+            })
             // Else the standard one, or a customized copy of it. A name that only sorts first,
             // such as a downtime template, is not what a new session wants.
             .or_else(|| {
@@ -3667,10 +3673,15 @@ impl Sessions {
                     self.say_where_the_run_stays(id);
                 }
                 self.write_in_note();
-                // A new session is for prep: the keyboard starts in the plan, at its Add strip.
+                // A new session is for prep: the keyboard starts in the plan, at its Add strip,
+                // and the plan is shown at every width (a narrow page's Note tab hides it).
                 if form.editing.is_none() {
+                    self.tab = Tab::Plan;
                     self.focus_plan = true;
-                    self.last_template = Some(form.template.clone());
+                    if let Some(campaign) = &self.campaign {
+                        self.last_template
+                            .insert(campaign.id, form.template.clone());
+                    }
                 }
                 None
             }
@@ -6524,6 +6535,11 @@ mod tests {
             sessions.gv_take_plan_focus() && !sessions.focus_notes,
             "the plan takes the keyboard"
         );
+        assert_eq!(
+            sessions.gv_tab(),
+            0,
+            "a new session opens on its plan, which a narrow page shows alone"
+        );
         // The next New session starts at the template the last one used.
         sessions.open_form();
         assert_eq!(
@@ -6564,6 +6580,20 @@ mod tests {
                 .iter()
                 .all(|template| template.name != "Mine"),
             "B's form never offers A's template"
+        );
+        // B gets a template of the same name: B's form still starts at the standard one, as no
+        // session of B used it.
+        let b_templates = super::super::open_folder(&b)
+            .unwrap()
+            .join(super::super::TEMPLATES);
+        fs::create_dir_all(&b_templates).unwrap();
+        fs::write(b_templates.join("Mine.md"), "B's own").unwrap();
+        sessions.form = None;
+        sessions.open_form();
+        assert_eq!(
+            sessions.gv_form().map(|form| form.template),
+            Some(super::super::BUILT_IN_TEMPLATES[0].0.to_owned()),
+            "the last template is A's: B starts at the standard one"
         );
         sessions.poll(&ctx, Some(&a), &mut book);
         assert!(sessions.form.is_none(), "back in A, the form is not B's");
