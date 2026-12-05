@@ -8,7 +8,8 @@
 //!   gpui-component's `ResizableState`, kept under the columns' id. A column `saved` under its
 //!   id keeps the DM's width after a restart (`kit::edge::ColumnWidths`, `ui_state`). Each
 //!   splitter is a tab stop too: with the keyboard on it, it shows the focus colour, Left and Right
-//!   move it by `L`, and Home gives the column back its default width.
+//!   move it by `L`, and Home gives the column back its default width; so does a double-click on
+//!   it (`reset_column`).
 //!
 //! Keep targets clear of a splitter: a pane's content has `M` padding at its sides.
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, S, SPLITTER_WIDTH, colors};
@@ -313,7 +314,7 @@ impl RenderOnce for Columns {
             .collect();
         // Where each splitter's band was laid out in this frame, for the press that gives it the
         // keyboard (`press_layer`).
-        let mut presses: Vec<(Band, FocusHandle)> = Vec::new();
+        let mut presses: Vec<(Band, FocusHandle, Reset)> = Vec::new();
         for (at, (column, splitter)) in self.columns.into_iter().zip(splitters).enumerate() {
             // A saved column is a harness target by its key (`column world_list_panel`).
             let content = match column.key {
@@ -326,9 +327,14 @@ impl RenderOnce for Columns {
             };
             let content = match splitter {
                 Some(splitter) => {
+                    let key = splitter.key;
                     let (band, laid, focus) =
                         splitter.render(&self.id, at, (&state, &save), window, cx);
-                    presses.push((laid, focus));
+                    let reset: Reset = {
+                        let state = state.clone();
+                        std::rc::Rc::new(move |window, cx| reset_column(key, &state, window, cx))
+                    };
+                    presses.push((laid, focus, reset));
                     // The band first: its Tab stop comes before the pane's own controls, as the
                     // edge stands left of them.
                     div()
@@ -414,17 +420,40 @@ fn splitter_look(
 /// Where a splitter's band was laid out in this frame.
 type Band = std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>;
 
+/// A splitter's way back to its column's default width (`reset_column`).
+type Reset = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The column's own width, in the columns as a fresh page lays them out: the saved width goes,
+/// and the panels start again from their widths (the others' saved ones stay). A resize to the
+/// default instead would be scaled again when the page's room follows the saved width. Home on
+/// the splitter and a double-click on it both come here.
+fn reset_column(
+    key: Option<&'static str>,
+    state: &Entity<ResizableState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(key) = key {
+        super::edge::set_column_width(key, None, cx);
+    }
+    state.update(cx, |state, cx| {
+        state.clear();
+        cx.notify();
+    });
+    window.refresh();
+}
+
 /// A press on gpui-component's handle (which takes the pointer) gives the splitter's band the
 /// keyboard too, as a press on an edge column's splitter does; the drag goes on. Each band gets a
 /// hitbox over the handle's grab band, laid out after the panels so the handle is under it: a
 /// layer drawn over the columns (a dialog's backdrop, a menu) covers it too, and then the press
-/// is the layer's.
-fn press_layer(presses: Vec<(Band, FocusHandle)>) -> impl IntoElement {
+/// is the layer's. The second press of a double-click gives the column back its default width.
+fn press_layer(presses: Vec<(Band, FocusHandle, Reset)>) -> impl IntoElement {
     canvas(
         move |_, window, _| {
             presses
                 .iter()
-                .filter_map(|(band, focus)| {
+                .filter_map(|(band, focus, reset)| {
                     let band = band.get()?;
                     let grab = gpui::Bounds::new(
                         gpui::point(band.left() - SPLITTER_WIDTH / 2.0, band.top()),
@@ -433,17 +462,26 @@ fn press_layer(presses: Vec<(Band, FocusHandle)>) -> impl IntoElement {
                     Some((
                         window.insert_hitbox(grab, gpui::HitboxBehavior::Normal),
                         focus.clone(),
+                        reset.clone(),
                     ))
                 })
                 .collect::<Vec<_>>()
         },
         |_, hitboxes, window, _| {
-            for (hitbox, focus) in hitboxes {
-                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
+            for (hitbox, focus, reset) in hitboxes {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
-                        // After the whole press: no part behind takes the keyboard back.
-                        let focus = focus.clone();
-                        window.defer(cx, move |window, cx| window.focus(&focus, cx));
+                        // After the whole press: no part behind takes the keyboard back, and the
+                        // handle's own press is done before the widths start again.
+                        let (focus, reset) = (focus.clone(), reset.clone());
+                        let double =
+                            event.button == gpui::MouseButton::Left && event.click_count == 2;
+                        window.defer(cx, move |window, cx| {
+                            window.focus(&focus, cx);
+                            if double {
+                                reset(window, cx);
+                            }
+                        });
                     }
                 });
             }
@@ -534,19 +572,8 @@ impl Splitter {
                     "right" => now + L * self.sign,
                     "left" => now - L * self.sign,
                     "home" => {
-                        // The column's own width, in the columns as a fresh page lays them out:
-                        // the saved width goes, and the panels start again from their widths
-                        // (the others' saved ones stay). A resize to the default instead would
-                        // be scaled again when the page's room follows the saved width.
-                        if let Some(key) = self.key {
-                            super::edge::set_column_width(key, None, cx);
-                        }
-                        state.update(cx, |state, cx| {
-                            state.clear();
-                            cx.notify();
-                        });
+                        reset_column(self.key, &state, window, cx);
                         cx.stop_propagation();
-                        window.refresh();
                         return;
                     }
                     _ => return,
@@ -578,4 +605,5 @@ impl Splitter {
 }
 
 /// A splitter's key help.
-pub const KEY_HELP: &str = "Left and Right move the edge. Home restores the natural width.";
+pub const KEY_HELP: &str =
+    "Left and Right move the edge. Home or a double-click restores the natural width.";

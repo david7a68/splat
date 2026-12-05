@@ -155,8 +155,8 @@ clipped at the side only where a real horizontal scroll bar can reveal it; ordin
 or cut it to an ellipsis.
 
 A column's splitter is `SPLITTER_WIDTH` (10 px) wide and as tall as the column. Tab gives it focus, shown
-by an accent line. Left and Right move its edge by `L`. Home restores its natural width, which follows the
-window again. The chosen width is saved after a drag or key press. Each handle has an accessible name and
+by an accent line. Left and Right move its edge by `L`. Home, or a double-click on it, restores its natural
+width, which follows the window again. The chosen width is saved after a drag or key press. Each handle has an accessible name and
 key help. At the table, the rail uses its natural width; a wider desk width stays saved.
 
 Lookup, Notes, Settings and the account line keep fixed places at the rail's bottom edge. The account line
@@ -665,8 +665,8 @@ package, Register a copy; the Library's New entry):
 
 - The rail, page lists and panels have a splitter on their inner edge: a band `SPLITTER_WIDTH` (10 px)
   wide, as tall as the column. Tab gives it focus, shown by an accent line. Left and Right move its edge by
-  `L`. Home restores its natural width, which follows the window again. The chosen width is saved after a
-  drag or a key and kept across restarts. Each splitter has an accessible name (`Resize Lookup column`)
+  `L`. Home restores its natural width, which follows the window again; a double-click on it does the same,
+  through the same function. The chosen width is saved after a drag or a key and kept across restarts. Each splitter has an accessible name (`Resize Lookup column`)
   and key help. A column keeps the page's room (`page_keeps`, `RUN_LIST_KEEPS`). Content next to it
   reaches the column's edge, with its text measured inside it.
 - Lookup, Notes and the run's panels share one width rule, with separate participant and fight tabs.

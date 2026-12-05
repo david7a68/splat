@@ -10,7 +10,8 @@
 //! (`Columns::saved`).
 //!
 //! The splitter on the column's inner edge drags it; with the keyboard on it, Left and Right move
-//! the edge by `L` and Home gives back the natural width.
+//! the edge by `L` and Home gives back the natural width; so does a double-click on it
+//! (`EdgeColumn::reset`).
 use crate::gui::theme::{FOCUS_WIDTH, L, SPLITTER_WIDTH, colors};
 use gpui::{
     AnyElement, App, CursorStyle, ElementId, FocusHandle, Global, InteractiveElement, IntoElement,
@@ -172,6 +173,13 @@ impl EdgeColumn {
         chosen.clamp(min, max.max(min)).min(room).round()
     }
 
+    /// The natural width again: the DM's width is forgotten. Home on the splitter and a
+    /// double-click on it both come here.
+    fn reset(&self, window: &mut Window, cx: &mut App) {
+        set_column_width(self.key, None, cx);
+        window.refresh();
+    }
+
     /// The column at its width in `room`, holding `content`, with its splitter on the inner edge.
     pub fn render(
         self,
@@ -233,6 +241,7 @@ fn splitter(
     let focused = focus.is_focused(window);
     let key = column.key;
     let keys = column.clone();
+    let press = column.clone();
     let band = div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id),
@@ -255,11 +264,15 @@ fn splitter(
         // A press on the band gives it the keyboard before an element drawn over its outer half
         // takes the press (the shell's page area beside the rail's splitter holds a focus handle
         // and is drawn after the rail). The drag still starts: it does not wait on this.
+        // The second press of a double-click gives back the natural width, as Home does.
         .capture_any_mouse_down({
             let focus = focus.clone();
-            move |_, window, cx| {
+            move |event, window, cx| {
                 window.focus(&focus, cx);
                 window.prevent_default();
+                if event.button == gpui::MouseButton::Left && event.click_count == 2 {
+                    press.reset(window, cx);
+                }
             }
         })
         .role(Role::Splitter)
@@ -275,9 +288,8 @@ fn splitter(
                 ("right", Side::Left) | ("left", Side::Right) => L,
                 ("left", Side::Left) | ("right", Side::Right) => -L,
                 ("home", _) => {
-                    set_column_width(keys.key, None, cx);
+                    keys.reset(window, cx);
                     cx.stop_propagation();
-                    window.refresh();
                     return;
                 }
                 _ => return,
