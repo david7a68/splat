@@ -2619,6 +2619,11 @@ impl Sessions {
             .collect()
     }
 
+    /// The session whose note the page shows, for the window's Back and Forward (`places`).
+    pub fn selected(&self) -> Option<Uuid> {
+        self.selected
+    }
+
     pub fn open(&mut self, session: Uuid) {
         self.view = View::Notes;
         self.form = None;

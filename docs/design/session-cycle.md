@@ -1355,7 +1355,9 @@ Case A, the plan at 330 px
   block), the line says so: `XP 450 for 3 at 0 HP. XP not known for Captain Varra: enter an award here.` The
   count is of the creatures whose XP is summed. It is still an XP line, and the link and the loot are written. An amount that is not known is left out of
   every sum and is never counted as zero. This is the rule (section 7).
-- **Loot,** as lines under it: the encounter's loot and the loot of each creature at 0 HP. A roll that was
+- **Loot,** as lines under it: the encounter's loot, the loot of each creature at 0 HP, and, of each
+  standing creature, the results of the lines the DM rolled (a rolled roll is a reward the DM made; its items and its
+  rolls not made stay with it; `Copy loot` copies the same list). A roll that was
   made has its result. A roll that was not made is written with `(not rolled)`, as `Copy loot` writes it
   today, and the result says how many.
 
@@ -1719,8 +1721,9 @@ draws again from the file. It never looks for another line that reads the same (
 - **A Timeline act of this design** (`Undo checks`, `Undo roll`, `Undo clear`): until that event changes again
   or the DM leaves the page. It has no time limit. Today's `Undo add` of an event keeps its 30 seconds
   (`UNDO_ADD_FOR`, `src/sessions/plan.rs:22`, `src/timeline/page.rs:13`).
-- **`Undo remove encounter`:** as a saved group's `Undo remove group` today. It writes the file back only
-  when no file has that path.
+- **`Undo remove encounter <name>`:** as a saved group's `Undo remove group <name>`. It writes the file back
+  only when no file has that path and no note has its id. Each removed note keeps its own Undo: removing another
+  encounter or group does not end it; a read that finds its id or its path again does.
 - **A run step and a ledger entry** stay, also after a restart. `Undo remove` of a tracker's history is one step,
   as the Timeline's removal: the next Remove replaces it, and a restart ends it.
 - **An Undo shows where the DM acted,** also when the act changed a file that is not in view.

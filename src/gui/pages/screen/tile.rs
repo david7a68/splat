@@ -937,8 +937,14 @@ pub(super) fn render(
         .last()
         .drag()
         .is_some_and(|drag| drag.key() == key);
+    // The whole Lookup tile, title included, is where Lookup takes its keys and the mouse's
+    // side buttons, as the side panel's frame is (`pages::lookup::takes_input`).
+    let lookup = !arranging && matches!(&active, Some((_, Kind::Lookup)));
     let tile_box = div()
         .id(part("box"))
+        .when(lookup, |tile| {
+            crate::gui::pages::lookup::takes_input(tile, cx)
+        })
         .relative()
         .size_full()
         .track_focus(&focus)

@@ -299,12 +299,15 @@ pub struct Work {
     /// The bytes of words that `present` copied into this frame's lines (the legacy footer's
     /// copy, PR 2b's to remove).
     pub handed: usize,
+    /// Store entries visited by a look-up, a walk or an end that an owner asks for (`get`,
+    /// `newest_first`, `owner_changed`, `end_unreachable`): what a caller's frame costs.
+    pub looked: usize,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub(crate) static WORK: std::cell::Cell<Work> = const {
-        std::cell::Cell::new(Work { lookups: 0, built: 0, bytes: 0, visits: 0, handed: 0 })
+        std::cell::Cell::new(Work { lookups: 0, built: 0, bytes: 0, visits: 0, handed: 0, looked: 0 })
     };
 }
 
