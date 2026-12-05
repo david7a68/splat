@@ -160,7 +160,10 @@ width, which follows the window again. The chosen width is saved after a drag or
 key help. At the table, the rail uses its natural width; a wider desk width stays saved.
 
 Lookup, Trackers (a view of Lookup; its word fills the row, so Ctrl+T is in its hint), Notes, Settings and the account line keep fixed places at the rail's
-bottom edge. The account line has a slot of two `Small` lines below Settings; a one-line status leaves the second
+bottom edge. `Keys` (an icon button, F1) sits at the end of the rail's first row, after the app's name, on every
+page, so it adds no height; it opens the Keys panel, a raised layer from the rail's top edge into the page, with
+the shown page's key tables first and the app's (`On every page`) after them, then `Report a problem`. Escape, F1
+or a press outside closes it. The account line has a slot of two `Small` lines below Settings; a one-line status leaves the second
 line empty, so an account status that wraps never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
 sync) fill one slot that grows upward above Lookup, so a status that comes, goes or wraps never moves these
 targets. Tab order still follows reading order. The tracker status (F4) is one of them, and only while a
@@ -266,13 +269,13 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink).entry(name).roller(Option<row>)` | A number that rolls (a sheet's modifier, save, skill). It asks through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
-| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words). With the keyboard on a segment, Left and Right choose the one before or after it and wrap; a field in the page keeps its own Left and Right |
+| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words). With the keyboard on a segment, Left and Right, or Ctrl+Tab and Ctrl+Shift+Tab, choose the one after or before it and wrap (`tabs::KEYS`, listed in the Keys panel); a field in the page keeps its own Left and Right |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws the partly-chosen dash. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().key(words).detail(words).on_click(f))` | A row's `⋯`, `New ▾`. `MenuItem::detail(words)`: one muted `Small` line under its words that says what the choice is (a tile kind's `about`), inside the item's one target, read as part of its name; a blocked reason takes its place. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
-| Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings); a list that grows with the campaign uses `Picker`. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
+| Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings); a list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices are not a fixed set (an array or a constant, or one through a method that keeps its size: `map`, `iter`, `collect`) against its file (`dropdown-from-data`): a new one is a reviewed raise with what its list grows with. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes): use it in place of a `Dropdown` for any such list. A trigger like a drop-down's opens a search over a key list. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's; Escape closes and gives the keyboard back to the trigger. `clear` is a first row for no choice; `create` adds `Create “words”` while words are typed. No match says `Nothing matches “words”.`; more matches than fit scroll. When the active object leaves the source, no row is active |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes): use it in place of a `Dropdown` for any such list. `kit::picker::open(id, window, cx)` opens it from a menu item (an encounter's group's `Move to another encounter…` opens the card's Belongs to); a layer a menu item opens gives the keyboard back to that menu's button and, while its own trigger is out of view, opens from that button. A trigger like a drop-down's opens a search over a key list. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's; Escape closes and gives the keyboard back to the trigger. `clear` is a first row for no choice; `create` adds `Create “words”` while words are typed. No match says `Nothing matches “words”.`; more matches than fit scroll. When the active object leaves the source, no row is active |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a page draws itself (the note's `/` menu) starts from it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps; `.facts(..)` limits the facts shown. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
@@ -290,7 +293,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, cx.processor(\|root, range, window, cx\| Vec<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (World's headings and notes; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state |
 | Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, cx.processor(\|root, range, window, cx\| Vec<Row::listed()>), cx)`, `keys.active(root)`, `keys.act(root, row, window, cx)`; the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | A long list with a search, walked by the keyboard (an Add menu's names, Packages' needed entries). One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. The active row comes into view. Tab leaves the list. Its rows are `Row::listed()`, which take no focus of their own |
-| Key table (`key_table`) | `const KEYS: &[KeyRow<Action>] = &[KeyRow { action, chords: &[Chord::Plain("n")], words }, …]`; `key_table::find(KEYS, key, modifiers, ctrl)` in the page's key listener; `key_table::panel(KEYS)` in its Keys panel | A page's keys as one table: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `Digit`, `CtrlDigit`, or a listed-only `Click`) and its words. The dispatch and the Keys panel read the same rows, so a key cannot exist without its row. The run page is its first user (`run/keys.rs`) |
+| Key table (`key_table`) | `const KEYS: &[KeyRow<Action>] = &[KeyRow { action, chords: &[Chord::Plain("n")], words }, …]`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| vec![(Box::new(…), Some("Context"))], cx)` for GPUI actions; `Section::new(heading, KEYS)` (or `Section::in_mode`) in the page's `key_sections` | Keys as tables: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `CtrlShift`, `Alt`, `Digit`, `CtrlDigit`, `AltDigit`, `Arrows`, `ShiftArrows`, `OneToNine`, or listed-only `Click`) and its words. A key exists only as a row: the dispatch or GPUI's bindings and the Keys panel read the same rows; a part that dispatches its own keys (a DM screen tile) still names their real chords. The design lint refuses a hand-made `KeyBinding::new` outside a part's own context, and `KeyBinding::load` outside `key_table`. `gui::keys` holds the app's table (`APP_KEYS`) and each page's sections; a test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`: rows of two modes, or two places of the keyboard, never are; the app's Escape and Ctrl+Z rows are the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash, and two page rows are) |
 | Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scope(&UndoScope).scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
 | Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
 | Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the note beside the plan (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
@@ -2542,8 +2545,8 @@ for groups of controls and sentence-case field labels over single inputs; tabbed
 search says `Adding to <name>` as read-only text. The frame's Add slot keeps the width of `Adding here` with its
 check in every frame, so every name field ends at one edge and does not move with the Add target. Each encounter group has a frame below the roster with name,
 side, members and notes. The target frame has an accent outline. The Encounters page keeps groups in one
-closed section. Frames use Move to for ownership; full editors use Belongs to, whose open menu is as wide as its control, as
-Library's scope menu is. A group that no fight can offer
+closed section. A frame's `Move to another encounter…` opens its own Belongs to picker, which searches the
+encounters; the full editor uses Belongs to as well, whose open menu is as wide as its control, as Library's scope menu is. A group that no fight can offer
 says so below Belongs to as a warning `small_message`, not as muted field help.
 
 ### Groups and changes
@@ -2602,7 +2605,7 @@ Groups has one level of headings: For any encounter, each encounter, then Encoun
 group has `M` more room above it than below it, so it reads as the start of its groups. Rows keep Edit
 and a Remove menu action with Undo. Planned groups use Remove from tonight and `Undo remove <name>`. Remove isolated
 plan links; retain words inside sentences. Moving an encounter group to any encounter says `<name> moves to
-any encounter when you save.`, with Undo move until save, in the info tone in the editor's footer: nothing is written until Save. Move to lists named encounters only. Make available
+any encounter when you save.`, with Undo move until save, in the info tone in the editor's footer: nothing is written until Save. Move to searches the named encounters. Make available
 to any encounter is the direct way to remove ownership; keep it distinct from Delete group, with Undo before
 saving.
 
@@ -3155,8 +3158,7 @@ words come from one function: Setup, Setup · Paused, Round 2, Round 2 · Paused
 with other unfinished copies names its copy beside Saved and in rail hover.
 
 A disconnected run has Connect to sync on its header only; blocked footer Sync party uses that cause on hover.
-End encounter… shortens to End… before it moves into a menu. Keep End… visible while it fits, including on recovery copies. Hover and accessibility keep End encounter…. Keys keeps its word beside Lookup, Notes and a wide panel. With Keys on, the panel's title is `This fight · Keys`, as the other fight panels name theirs, and the
-list has no label of its own. Saved and Undo
+End encounter… shortens to End… before it moves into a menu. Keep End… visible while it fits, including on recovery copies. Hover and accessibility keep End encounter…. The run's keys are in the Keys panel (F1), not in a fight panel. Saved and Undo
 align with the roster's right edge. The footer uses error status when saving stops. Ended runs put short
 conflict and pending-change counts below blocked Close after sync at the panel's right edge, with an `L` gap
 between character sync blocks. Each block's heading has one form whatever its state: the name in `Heading` and the text
@@ -3216,7 +3218,7 @@ run's Undo steps, so no close words say that Undo ends.
 The app-close and run-close dialogs draw their recovery actions through one shared function: bordered secondary
 buttons on one line, Connect to sync before Review conflict, and the first one's border starts at the dialog text. Stop and
 close is secondary when saved work remains. While the run-close dialog is open, the run's footer line stays behind it
-as it was (Close run, End encounter…, Keys and the save state); the dialog takes the input.
+as it was (Close run, End encounter… and the save state); the dialog takes the input.
 
 Incoming sheet changes remove only that character's Undo steps. Remaining snapshots keep current sheet values.
 Atomic steps involving others end older affected steps when needed to avoid stale values; Log names each
@@ -3903,8 +3905,9 @@ the scroll area. Title and label stay fixed below the header. An S gap and a hai
 top edge of the scrolling fields. Headers end at the fields' right edge. Opening Timeline, changing filters, selecting or adding resets fields to the top. Day
 headers use only the named calendar icon; days show Starts without Ends, and start time is Kind's help line.
 Field labels have `M` before them. Copy link uses a check and Copied for two seconds. Link text stays in a
-quiet section; Place after is the only ordering control. Adds to shares the filter line. Kind, Session, Place
-after and Show one session are `Dropdown`s: the control shows the whole chosen label, cut at its end.
+quiet section; Place after is the only ordering control. Adds to shares the filter line. Kind is a `Dropdown`; Session, Place after, Show one session and Adds to are `Picker`s over the page's
+lists (`TimelinePage::follow_choices`): the control shows the whole chosen label, cut at its end. Place
+after refuses a gone event with its reason under the field, and nothing moves.
 A title that is empty or only says the event's kind (the plan names a new event by its kind) is no title
 (`Event::own_title`): the header, the row and the label say the kind once (`Day 1`, not `Day 1: Day`). The
 file and the event links keep the title exactly (`timeline::Stored`): `## Day 1: Day` stays in `Timeline.md`. Context shows visible
@@ -4111,7 +4114,7 @@ separate tiles.
   from the left: the
   shown grid's name at the left. With several grids the name opens a menu of grid names, with a check on
   the grid shown. Where space allows, the band also shows a 24 px dot for each grid with previews.
-  At the right are `Keys` and `Arrange`. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
+  At the right is `Arrange`. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
   **preview** in a raised layer above it: the grid's name in `Strong` and its outline, one hairline box for
   each tile at its place, 192 px wide. A preview row is at least one `Small` line and its padding high, so
   every box holds its tile's title in `Small` (cut with `…` in a narrow box). The preview draws no tile
@@ -4181,7 +4184,7 @@ a change it did not see.
     and a `⋯` for the shown grid (a 24 px icon button named `More for grid “<name>”`) with `Rename` (a
     small dialog) and `Remove grid`. A new grid is named
     `Grid N`, is empty, and is shown. Two grids may have one name; each tab is its grid's. A blank name is
-    refused, and the dialog stays open with `Give it a name.` At the band's right end are `Keys`, `Add tile`, `Row
+    refused, and the dialog stays open with `Give it a name.` At the band's right end are `Add tile`, `Row
     height` (its name in muted `Small` before the stepper and `px` after it: − and + move by 4, and a typed
     height is taken whole, to the nearest step, on Enter or when the field loses the keyboard) and `Done`.
     The last grid cannot be removed (`A DM screen has at least one grid.`).
@@ -4268,10 +4271,10 @@ a change it did not see.
   Alt+1 to Alt+9 go to tile N. The page's keys work wherever the keyboard is while the page is shown (a rail
   item just pressed, Lookup beside it), but a character typed while a field has the keyboard is the field's
   (`kit::field::typing`). In a tile, Tab reaches each control. The keys below act while their tile has
-  the keyboard. One table holds the page's keys (`keys::KEYS`: what each does, when, its keystroke and its
-  words): the page dispatches each key by its row, and `Keys` in the band (a quiet button, in Play and in
-  Arrange) opens the same rows in a raised layer, by `On the DM screen`, `In a tile` and `In Arrange`. A
-  row a tile dispatches is in the table for the list. Ctrl+1 to Ctrl+9 show grid N here; on the Run page
+  the keyboard. Three `kit::key_table` tables hold the page's keys (`keys::KEYS`, `TILE_KEYS`, `ARRANGE_KEYS`): the
+  page dispatches each key by its row, and the app's Keys panel (F1, `Keys` in the rail) shows the same rows
+  under `On the DM screen`, `In a tile` and `In Arrange`. A row a tile dispatches (`Chord::Part`) is in the
+  table for the list. Ctrl+1 to Ctrl+9 show grid N here; on the Run page
   they arm an action, and a run tile takes no Ctrl+digit, so one press never does both.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
@@ -4747,6 +4750,11 @@ returned nothing` beside Raw transcript. Never both. The row menu's `⋯` follow
 after it, on the title's line, never at the pane's edge; keep `L` between the row's actions and the events heading.
 
 ## Settings
+
+The account column ends with About: `Splat 0.1.0` (the version), then `Keys` (F1, the Keys panel) and
+`Report a problem`, and one help line. `Report a problem` opens the project's page for a new issue in the
+browser (from the package's `repository`) and puts the version and the system on the clipboard for the DM to
+paste; Splat sends nothing itself.
 
 Use CAMPAIGNS and D&D BEYOND ACCOUNT group headings in both layouts. In compact layout with an open run, put
 account before locked campaigns. State the campaign lock reason below CAMPAIGNS. Header context stays empty;

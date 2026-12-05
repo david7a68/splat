@@ -2,6 +2,7 @@
 name = "splat"
 version = "0.1.0"
 edition = "2024"
+repository = "https://github.com/david7a68/splat"
 rust-version = "1.95"
 publish = false
 default-run = "splat"
