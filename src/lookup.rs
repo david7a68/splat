@@ -535,7 +535,7 @@ impl Item {
 
     /// The result detail with a fault mark (`⚠ Place not found`) before the optional summary,
     /// so a cut detail keeps the fault longest.
-    pub(crate) fn result_detail_marked(&self, fault: Option<&str>) -> String {
+    pub fn result_detail_marked(&self, fault: Option<&str>) -> String {
         let source = if self.private {
             Some("Campaign")
         } else if self.builtin {
@@ -1824,7 +1824,7 @@ impl ContentIndex {
 
     /// A campaign file has this name, in any folder. Obsidian then may not know which a
     /// bare link means.
-    pub(crate) fn has_file_named(&self, stem: &str) -> bool {
+    pub fn has_file_named(&self, stem: &str) -> bool {
         self.files.contains_key(&stem.to_lowercase())
     }
 
@@ -2212,6 +2212,17 @@ impl ContentIndex {
         self.by_id.get(&id).copied()
     }
 
+    /// The item of id `id` read from the file `path` (a heading's path, `Note.md#Heading`, for a
+    /// heading): two files can hold one id (a sync conflict's copy), and each is its own item.
+    /// O(the files of that id).
+    pub fn at_file(&self, id: Uuid, path: &str) -> Option<usize> {
+        let exact = |at: &usize| self.items[*at].entry.path == path;
+        self.id_files
+            .get(&id)
+            .and_then(|files| files.iter().copied().find(exact))
+            .or_else(|| self.position(id).filter(exact))
+    }
+
     /// The entry a result at `position` reads: itself, or for a heading's result its note.
     pub fn entry_of(&self, position: usize) -> usize {
         self.target_of(position).0
@@ -2278,6 +2289,30 @@ impl ContentIndex {
         self.ranked(&typed, query, candidates)
     }
 
+    /// The note editor's link picker: `search`'s best `best` results, best first, with session
+    /// notes among them (a link may name a session), and how many it found. Each candidate the
+    /// words can match is ranked once, and only the best are sorted: O(candidates + best ·
+    /// log best), never a sort of every match.
+    pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
+        let typed = Typed::new(query);
+        let mut candidates = self.words.candidates(&typed);
+        if let Some(section) = self.sections.get(query) {
+            candidates.extend_from_slice(section);
+            candidates.sort_unstable();
+            candidates.dedup();
+        }
+        let mut found = self.rank(&typed, query, candidates, |item| {
+            item.searched() || matches!(item.source, Source::Note(Role::Session))
+        });
+        let total = found.len();
+        if found.len() > best {
+            found.select_nth_unstable(best);
+            found.truncate(best);
+        }
+        found.sort_unstable();
+        (found.into_iter().map(|(_, _, at)| at).collect(), total)
+    }
+
     /// `search_typos` as it ranked every item: the oracle the indexed search is held to.
     #[cfg(test)]
     fn search_typos_every(&self, query: &str) -> Vec<(usize, bool)> {
@@ -2291,13 +2326,29 @@ impl ContentIndex {
         query: &str,
         candidates: impl IntoIterator<Item = usize>,
     ) -> Vec<(usize, bool)> {
-        let mut found: Vec<(Rank, Origin, usize)> = candidates
+        let mut found = self.rank(typed, query, candidates, Item::searched);
+        found.sort_unstable();
+        found
+            .into_iter()
+            .map(|(rank, _, index)| (index, rank.typo))
+            .collect()
+    }
+
+    /// The items of `candidates` that `typed` finds, among those `wanted` takes, unsorted.
+    fn rank(
+        &self,
+        typed: &Typed,
+        query: &str,
+        candidates: impl IntoIterator<Item = usize>,
+        wanted: impl Fn(&Item) -> bool,
+    ) -> Vec<(Rank, Origin, usize)> {
+        candidates
             .into_iter()
             .filter_map(|index| {
                 #[cfg(any(test, feature = "test-support"))]
                 RANKED.with(|ranked| ranked.set(ranked.get() + 1));
                 let item = &self.items[index];
-                if !item.searched() {
+                if !wanted(item) {
                     return None;
                 }
                 let name = item.name_rank(typed);
@@ -2306,11 +2357,6 @@ impl ContentIndex {
                 let rank = typed.with_text(name, &item.lower_body, &item.body_words, 7)?;
                 Some((rank, item.origin(), index))
             })
-            .collect();
-        found.sort_unstable();
-        found
-            .into_iter()
-            .map(|(rank, _, index)| (index, rank.typo))
             .collect()
     }
 }
@@ -4893,6 +4939,19 @@ mod tests {
             ] {
                 let (count, results) = ranked(query, &|query| index.search(query).len());
                 assert!(results > 0, "{query:?} finds the notes that have it");
+                // The note editor's link picker: the same matches ranked, all counted, and only
+                // its best kept, in the search's order.
+                let (best_count, all) = ranked(query, &|query| index.search_best(query, 2).1);
+                assert_eq!(
+                    (best_count, all),
+                    (count, results),
+                    "{query:?}: the link picker's search ranks the same matches"
+                );
+                assert_eq!(
+                    index.search_best(query, 2).0,
+                    index.search(query).into_iter().take(2).collect::<Vec<_>>(),
+                    "{query:?}: the link picker keeps the best, in order"
+                );
                 let (listed, groups) = ranked(query, &|query| {
                     index.world_groups(query).values().map(Vec::len).sum()
                 });

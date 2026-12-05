@@ -441,7 +441,7 @@ fn body(
     });
     let scene = view
         .scene_field
-        .map(|words| scene_field(words, view.scene_focus, cx));
+        .map(|words| scene_field(words, view.scene_focus, view.scene_link_error, cx));
     let header = probed(
         div().flex().flex_col().child(heading).child(strip),
         probes,
@@ -1680,7 +1680,12 @@ fn log_keeps_rows(window: &Window, plain: &str, width: Option<Pixels>) -> bool {
 /// The Scene field: `Plan a scene`, with Add and Cancel; and `Link a person or a place`, the
 /// note editor's link picker over the same notes (`links::Notes`): a pick puts the note's link
 /// at the end of the scene's words, so the scene's row links it.
-fn scene_field(words: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn scene_field(
+    words: String,
+    focus: bool,
+    link_error: Option<String>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let entity = cx.entity().downgrade();
     let typed = words.clone();
     let link = kit::Picker::new(
@@ -1693,12 +1698,17 @@ fn scene_field(words: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyEl
     .search_name("Find a note")
     .create("Create")
     .on_pick(move |root, pick, _, cx| {
-        if let Ok(link) = crate::gui::links::picked(root, pick) {
-            let words = match typed.trim_end() {
-                "" => link,
-                typed => format!("{typed} {link}"),
-            };
-            act(root, PlanAct::SceneWords(words));
+        match crate::gui::links::picked(root, pick) {
+            Ok(link) => {
+                let words = match typed.trim_end() {
+                    "" => link,
+                    typed => format!("{typed} {link}"),
+                };
+                act(root, PlanAct::SceneWords(words));
+            }
+            // The typed words stay; the reason shows beside the field.
+            Err(error) if !error.is_empty() => act(root, PlanAct::SceneLinkFailed(error)),
+            Err(_) => {}
         }
         cx.notify();
     });
@@ -1723,6 +1733,7 @@ fn scene_field(words: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         .pt(S)
         .child(field)
         .child(link)
+        .children(link_error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
         .child(
             div()
                 .flex()

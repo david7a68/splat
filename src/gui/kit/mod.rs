@@ -69,7 +69,10 @@ pub use list::{Row, selected_look, selected_mark, two_line_row};
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
-pub use note_editor::{EditAnswer, LinkSource, NoteEditor, NoteHandle, NoteLinks, NoteRead};
+pub use note_editor::{
+    EditAnswer, LinkSource, Made, NewNote, NoteEditor, NoteHandle, NoteKey, NoteLink, NoteLinks,
+    NoteRead,
+};
 pub use outcome::{Message, Tone};
 pub use panes::{Columns, Pane};
 pub use picker::{Pick, Picker, PickerRow, PickerSource};

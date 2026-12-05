@@ -3657,6 +3657,20 @@ fn link_picker_in_the_note() {
         note_words(&mut shell).ends_with(" /gen"),
         "Escape leaves the words"
     );
+    // Shift+Enter never chooses: the line ends and the picker goes.
+    shell.type_text(" /lin");
+    shell.press("shift-enter");
+    assert_eq!(open(&mut shell), None, "Shift+Enter closes it");
+    assert!(
+        note_words(&mut shell).ends_with(" /lin\n"),
+        "Shift+Enter ends the line and chooses nothing: {:?}",
+        note_words(&mut shell)
+    );
+    shell.press("backspace");
+    // The whole command's words, with their space, still list it.
+    shell.type_text(" /generate n");
+    assert!(row("Generate NPC").is_some(), "the whole command lists it");
+    shell.press("escape");
     shell.type_text(" /zz and/");
     assert_eq!(open(&mut shell), None, "no command, and a slash in a word");
     // Generate NPC: Enter saves the NPC to the World and links it; the note goes on after it.
@@ -3677,6 +3691,33 @@ fn link_picker_in_the_note() {
         words.ends_with("]] joined") && words.contains("and/ [["),
         "the NPC's link takes the / place: {words:?}"
     );
+    // Words typed and taken out before a command come back with Ctrl+Z after it: the
+    // command's own step keeps the note's Undo history.
+    shell.type_text(" lost");
+    shell.press("backspace backspace backspace backspace");
+    shell.type_text("/gen");
+    shell.press("enter");
+    assert!(shell.bounds("Save to World").is_some(), "the NPC card");
+    shell.press("escape");
+    assert!(
+        note_words(&mut shell).ends_with("]] joined "),
+        "Escape leaves no command words: {:?}",
+        note_words(&mut shell)
+    );
+    let mut undone = Vec::new();
+    while undone.len() < 8 && !note_words(&mut shell).ends_with("joined lost") {
+        shell.press("ctrl-z");
+        undone.push(note_words(&mut shell));
+    }
+    assert!(
+        note_words(&mut shell).ends_with("joined lost"),
+        "Ctrl+Z after a command brings back the words typed before it: {:?}",
+        undone
+            .iter()
+            .map(|words| &words[words.len().saturating_sub(20)..])
+            .collect::<Vec<_>>()
+    );
+    shell.press("ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y");
     // Create: no note has the words; Enter makes a World note and links it.
     shell.type_text(" [[Ash Tower");
     assert!(row("Create “Ash Tower”").is_some(), "Create is offered");
@@ -3702,6 +3743,33 @@ fn link_picker_in_the_note() {
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.commit("か", window, cx));
     assert_eq!(note_words(&mut shell), "Roll /か🎲 here.");
+    // While an input method composes after `[[`, Ctrl+K and Escape are the composition's: the
+    // composition goes on, and the picker stays.
+    shell.press("backspace backspace");
+    shell.type_text("[[");
+    assert!(open(&mut shell).is_some(), "the picker is open");
+    let note = note_handle(&mut shell);
+    let handle = note.clone();
+    shell.update(move |_, window, cx| handle.compose("か", window, cx));
+    shell.press("ctrl-k");
+    let composing = note.clone();
+    assert!(
+        shell.update(move |_, window, cx| composing.composing(window, cx)),
+        "Ctrl+K left the composition alone"
+    );
+    assert!(open(&mut shell).is_some(), "Ctrl+K left the picker");
+    let held = note.clone();
+    shell.update(move |_, window, cx| {
+        held.compose("かな", window, cx);
+    });
+    shell.press("escape");
+    assert!(
+        open(&mut shell).is_some(),
+        "Escape in a composition left the picker"
+    );
+    shell.update(move |_, window, cx| note.commit("かな", window, cx));
+    shell.press("escape");
+    assert_eq!(open(&mut shell), None, "Escape after it closes the picker");
     // Marked letters, then a press on a task box: the press ends the composition where it is
     // (the box acts at a release in the words it was pressed in, and those changed), and the
     // autosave keeps the letters. A second press ticks the box.
@@ -3746,12 +3814,20 @@ fn link_picker_in_the_note() {
     let file = std::fs::read_to_string(&path).unwrap();
     assert!(file.contains("Beacon /"));
     std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
-    shell.update(|root, window, cx| {
+    let note = note_handle(&mut shell);
+    shell.update(move |root, window, cx| {
         root.app.sessions.check_disk_now();
         root.frame_logic(window, cx);
+        // The press from the frame still on screen, before the next paint.
+        note.link_press_active(window, cx);
         cx.notify();
     });
     shell.settle();
+    shell.press("ctrl-s");
+    assert!(
+        std::fs::read_to_string(&path).unwrap().contains("Beacon Q"),
+        "a press drawn before the reload wrote over the outside words"
+    );
     assert_eq!(note_words(&mut shell), "Beacon Q");
     assert_eq!(open(&mut shell), None, "the outside edit closed the picker");
     shell.press("enter");
@@ -3759,6 +3835,92 @@ fn link_picker_in_the_note() {
     assert!(
         std::fs::read_to_string(path).unwrap().contains("Beacon Q"),
         "nothing the picker held went over the outside words"
+    );
+    // The app's own write of the draft before a paint: a press on a row still on screen changes
+    // no word.
+    shell.click("Session");
+    new_session(&mut shell, "East of the moss gate");
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("Birch [[cinder");
+    assert!(
+        open(&mut shell).is_some_and(|rows| rows > 1),
+        "the picker lists rows"
+    );
+    let note = note_handle(&mut shell);
+    let written = shell.update(move |root, window, cx| {
+        assert!(root.app.sessions.simulate_add_to_note("New reading."));
+        let written = root
+            .app
+            .sessions
+            .gv_note_words(&super::NoteView::Page)
+            .unwrap();
+        note.link_press_active(window, cx);
+        cx.notify();
+        written
+    });
+    shell.settle();
+    assert_eq!(
+        note_words(&mut shell),
+        written,
+        "a press drawn before the app's write changes no word"
+    );
+    // After a step of the run, `/` as the first key at the end of a line of words: the page puts
+    // its blank line before it, the picker opens under the slash, and Ctrl+Z takes back each
+    // step: the link, the words typed, the `[[` the command wrote, then the slash with its break.
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text(" Ferns.");
+    let before = note_words(&mut shell);
+    shell.update(|root, _, cx| {
+        root.app.sessions.after_a_step_back_to_note(false);
+        cx.notify();
+    });
+    shell.type_text("/");
+    assert!(note_words(&mut shell).ends_with("Ferns.\n\n/"));
+    let note = note_handle(&mut shell);
+    let slash = shell
+        .update(move |root, _, cx| {
+            let words = root
+                .app
+                .sessions
+                .gv_note_words(&super::NoteView::Page)
+                .unwrap_or_default();
+            note.bounds_at(words.rfind('/').unwrap(), cx)
+        })
+        .expect("the / was drawn");
+    let layer = shell.bounds("Link picker").expect("the picker is drawn");
+    assert!(
+        layer.top() >= slash.bottom() && (layer.left() - slash.left()).abs() < px(24.0),
+        "a slash as the first key after a step opens the picker under it"
+    );
+    shell.type_text("lin");
+    shell.press("enter");
+    shell.type_text("cinder wolf");
+    shell.press("enter");
+    let linked = note_words(&mut shell);
+    assert!(
+        linked.ends_with("Ferns.\n\n[[Cinder Wolf]]"),
+        "the link goes in after the break: {linked:?}"
+    );
+    let mut undone = Vec::new();
+    while undone.len() < 10 && note_words(&mut shell) != before {
+        shell.press("ctrl-z");
+        undone.push(note_words(&mut shell));
+    }
+    let tails: Vec<&str> = undone
+        .iter()
+        .map(|words| words.strip_prefix(before.as_str()).unwrap_or("?"))
+        .collect();
+    assert!(
+        tails.first() == Some(&"\n\n[[cinder wolf")
+            && tails
+                .iter()
+                .rev()
+                .nth(1)
+                .is_some_and(|tail| tail.starts_with("\n\n/"))
+            && tails.last() == Some(&""),
+        "Ctrl+Z takes back the link, then the `[[`, then the slash with its break: {tails:?}"
     );
 }
 

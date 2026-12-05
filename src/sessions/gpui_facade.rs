@@ -2011,6 +2011,8 @@ pub struct PlanView {
     pub menus: std::sync::Arc<super::plan::AddNames>,
     /// The Scene field is open, with its words.
     pub scene_field: Option<String>,
+    /// Why the Scene field's last link was not made (a `Create` that found the file there).
+    pub scene_link_error: Option<String>,
     /// The Scene field takes the keyboard in this frame.
     pub scene_focus: bool,
     /// The first primary action is free (no run open, no recording step).
@@ -2052,6 +2054,9 @@ pub enum PlanAct {
     /// `Scene`: the Scene field opens.
     OpenScene,
     SceneWords(String),
+    /// The Scene field's link was not made: why, beside the field, until its words change or it
+    /// closes.
+    SceneLinkFailed(String),
     SceneAdd,
     SceneCancel,
     /// A fight or group from the Add menus, by name.
@@ -2242,6 +2247,7 @@ impl Sessions {
                 std::sync::Arc::new(super::plan::AddNames::new(plan))
             })),
             scene_field: self.scenes.field.as_ref().map(|field| field.words.clone()),
+            scene_link_error: self.scenes.link_error.clone(),
             scene_focus: std::mem::take(&mut self.scenes.focus_now),
             primary_free: plan.open_run.is_none() && !self.confirm_record,
             open_run: plan.open_run.is_some(),
@@ -2749,7 +2755,9 @@ impl Sessions {
                 if let Some(field) = &mut self.scenes.field {
                     field.words = words;
                 }
+                self.scenes.link_error = None;
             }
+            PlanAct::SceneLinkFailed(error) => self.scenes.link_error = Some(error),
             PlanAct::SceneAdd => {
                 let typed = self
                     .scenes
@@ -2761,7 +2769,10 @@ impl Sessions {
                     self.scene_act(SceneAct::Add(typed), session);
                 }
             }
-            PlanAct::SceneCancel => self.scenes.field = None,
+            PlanAct::SceneCancel => {
+                self.scenes.field = None;
+                self.scenes.link_error = None;
+            }
             PlanAct::PlanName(name) => self.add_to_plan(&name),
             PlanAct::NewFight => self.wants_new_fight = true,
             PlanAct::NewGroup => {

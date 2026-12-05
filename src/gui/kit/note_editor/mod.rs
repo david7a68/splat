@@ -67,7 +67,7 @@ mod link_source;
 mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
-pub use link_source::{LinkSource, NoteLinks};
+pub use link_source::{BEST, LinkSource, Made, NewNote, NoteKey, NoteLink, NoteLinks};
 use moves::NoteState;
 #[cfg(test)]
 pub(crate) use moves::{FRAMES_ASKED, POINTED, ROWS_ASKED, SET_VALUES};

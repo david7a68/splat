@@ -896,13 +896,14 @@ impl NoteState {
 
     /// The DM's edits go to the draft, oldest first, each at the revision the model's words are
     /// a copy of; the draft answers in the same call, and carries an edit from older words to
-    /// its place now (never dropped). Then the model follows the draft's note (an own write after
-    /// an edit, a carried edit's caret). Only from the window's input or the end of an event: never
-    /// while the caller is calling the editor.
-    pub(super) fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// its place now (never dropped; an `Exact` one, a press on a thing drawn on older words,
+    /// makes no change). Then the model follows the draft's note (an own write after an edit, a
+    /// carried edit's caret). Only from the window's input or the end of an event: never while
+    /// the caller is calling the editor. True when every edit changed the words.
+    pub(super) fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.flush_waits = false;
         if !self.note.has_edits() {
-            return;
+            return true;
         }
         let edits = self.note.take_edits();
         // `[[` or `/` typed opens the link picker (`links`), once the draft took the edit.
@@ -913,19 +914,20 @@ impl NoteState {
         let (Some(cache), Some(on_edit)) = (self.cache, self.on_edit.clone()) else {
             // No draft, or no snapshot yet: nothing owns these words.
             self.cache = None;
-            return;
+            return false;
         };
         // Each edit goes at the revision the draft last gave; none is dropped. After a carried
         // edit (the model's words are of no revision any more), the model follows the draft from
         // the revision that edit was applied on: the words come whole from the snapshot, and the
         // carried write states the caret it left.
-        let (mut base, mut follow_from, mut now) = (cache, None, None);
+        let (mut base, mut follow_from, mut now, mut made) = (cache, None, None, true);
         for edit in edits {
             let Some(answer) = on_edit(edit, base, window, cx) else {
                 self.cache = None;
-                return;
+                return false;
             };
             if let Some(applied) = answer.applied {
+                made &= applied.made;
                 if applied.carried && follow_from.is_none() {
                     follow_from = Some(applied.from);
                 }
@@ -938,6 +940,7 @@ impl NoteState {
             self.follow(&now, window, cx);
         }
         self.links_typed(typed.as_deref(), cx);
+        made
     }
 
     /// The edits go to the draft at the end of this event (a `NoteHandle` call: the caller is
@@ -2914,16 +2917,20 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     // Escape closes the link picker and leaves the words; else the text area's.
     let escapes = state.clone();
     let frame = frame.capture_action(move |_: &library::Escape, window, cx| {
-        if escapes.read(cx).owns_keys(window, cx) && links::escape(&escapes, cx) {
+        if escapes.read(cx).owns_keys(window, cx) && links::escape(&escapes, window, cx) {
             cx.stop_propagation();
         }
     });
     let frame = take::<library::Escape>(frame, state, Key::Native);
-    // Ctrl+K with words selected links them (`links`); else it opens Lookup.
+    // Ctrl+K with words selected links them (`links`); else it opens Lookup. While an input
+    // method composes, the key is the composition's: nothing ends it.
     let selects = state.clone();
     let frame = frame.capture_action(move |_: &crate::gui::ToggleLookup, window, cx| {
-        if selects.read(cx).owns_keys(window, cx)
-            && selects.update(cx, |state, cx| {
+        if !selects.read(cx).owns_keys(window, cx) {
+            return;
+        }
+        if selects.update(cx, |state, cx| state.note.composing(window, cx))
+            || selects.update(cx, |state, cx| {
                 state.dm(window, cx, |_, _, _| ());
                 state.links_selection(cx)
             })
@@ -3075,6 +3082,18 @@ impl NoteHandle {
         }
         let list = state.links_rows()?;
         Some(list.count(cx))
+    }
+
+    /// Enter on the open picker's list as the frame on screen drew it, with no frame of the
+    /// editor first (tests: a press on a row drawn before a change). The pick acts at the end of
+    /// the event.
+    #[cfg(test)]
+    pub(crate) fn link_press_active(&self, window: &mut Window, cx: &mut App) {
+        let Some(list) = self.0.read(cx).links_rows() else {
+            return;
+        };
+        let enter = gpui::Keystroke::parse("enter").expect("a key");
+        list.key(&enter, window, cx);
     }
 
     /// Whether the note is at rest: no caret was placed in it yet.

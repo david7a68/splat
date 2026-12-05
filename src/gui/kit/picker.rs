@@ -908,6 +908,31 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         });
     }
 
+    /// The words the rows hold now.
+    pub fn words(&self, cx: &App) -> String {
+        self.part.state.read(cx).words.clone()
+    }
+
+    /// A search field for the words, for a host whose words are not typed in place (Ctrl+K on
+    /// selected words in a note: the DM may search other words than the link shows). Up, Down,
+    /// Page Up, Page Down and Enter act in the list; `focus`: it takes the keyboard now.
+    pub fn field(&self, search_name: &str, focus: bool, cx: &mut App) -> AnyElement {
+        let words = self.part.state.read(cx).words.clone();
+        let (field_state, field_view) = (self.part.state.clone(), self.part.view.clone());
+        let keys = self.part.clone();
+        TextField::new(child(&self.part.id, "search"), words)
+            .search()
+            .placeholder(format!("{search_name}…"))
+            .name(search_name.to_owned())
+            .focus(focus)
+            .on_change(move |words: &str, _, cx| {
+                field_state.update(cx, |state, _| words.clone_into(&mut state.words));
+                field_view.update(cx, |_, cx| cx.notify());
+            })
+            .list_keys(move |event, window, cx| keys.key(event, true, window, cx))
+            .into_any_element()
+    }
+
     /// A key the host passes (Up, Down, Page Up, Page Down, Enter): true when the list took it.
     /// Enter picks the active row.
     pub fn key(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut App) -> bool {
