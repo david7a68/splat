@@ -1635,6 +1635,17 @@ impl Loaded {
         cache.insert(known, names.clone());
         names
     }
+    /// The note that is the file `path` of `owner`, by the path index: a lookup, not a scan of
+    /// the notes (two owners can each have a note at one path).
+    pub fn file(&self, owner: OwnerKey, path: &str) -> Option<usize> {
+        self.duplicate_index()
+            .paths
+            .get(path)?
+            .iter()
+            .copied()
+            .find(|&at| self.notes[at].owner.key() == owner)
+    }
+
     /// The index of what uses each entry.
     fn users(&self) -> &UsersIndex {
         self.users.get_or_init(|| UsersIndex::new(&self.notes.0))

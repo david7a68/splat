@@ -88,6 +88,7 @@ use splat_sessions_ui::processing;
 #[cfg(test)]
 use splat_sessions_ui::recording;
 use splat_sessions_ui::sessions;
+mod places;
 mod screen;
 mod settings;
 #[cfg(test)]

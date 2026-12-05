@@ -42,7 +42,12 @@ pub const CHOOSE_FIRST: &str =
 /// The blocks of a world entry's text that Splat manages (`NoteEditor::managed`): the Splat data
 /// call-out and a Splat comment, each drawn as one muted line with its name.
 pub fn managed_block(block: &str) -> Option<String> {
-    if block.trim_start().starts_with("> [!note]- Splat data") {
+    let block = block.trim_start();
+    if let Some(found) = crate::note_editor::callout::callout(block)
+        && found.fold == crate::note_editor::callout::Fold::Folded
+        && block[found.kind.clone()].eq_ignore_ascii_case("note")
+        && found.title_words(block).starts_with("Splat data")
+    {
         return Some("Splat data".to_owned());
     }
     let tag = block.trim_start().strip_prefix("<!-- splat:")?;

@@ -1405,6 +1405,8 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
 /// never against a read made at the click.
 pub(super) struct Shown {
     path: String,
+    /// The note's id: a removal's result belongs to the note, its id and its path.
+    id: Uuid,
     kind: &'static str,
     name: String,
     print: splat_campaign::file_batch::Print,
@@ -1420,6 +1422,7 @@ impl Shown {
         {
             return Some(Self {
                 path: path.to_owned(),
+                id: template.id,
                 kind: "encounter",
                 name: template.name.clone(),
                 print: template.seen?,
@@ -1429,6 +1432,7 @@ impl Shown {
         let text = snapshot.catalogue.text_of(group.id)?;
         Some(Self {
             path: path.to_owned(),
+            id: group.id,
             kind: "encounter_group",
             name: group.name.clone(),
             print: splat_campaign::file_batch::Print::of(text.as_bytes()),
@@ -1436,10 +1440,17 @@ impl Shown {
     }
 }
 
-/// A removed note stays in memory until the DM leaves this campaign or removes another. A saved
-/// group and an encounter are removed alike.
+/// A removed note stays in memory until its Undo, a reload of the campaign, or until its id or
+/// its path is in the campaign again (`Encounters::end_reused_removals`). A saved group and an
+/// encounter are removed alike.
 pub(super) struct RemovedNote {
     path: std::path::PathBuf,
+    /// The note's id and its path in the campaign, as the list showed them: what owns the
+    /// result, and what ends it when it is used again.
+    pub(super) id: Uuid,
+    pub(super) shown_path: String,
+    /// A group (`encounter_group`) or an encounter, for its result's words.
+    group: bool,
     /// The exact bytes removed, for Undo.
     bytes: Vec<u8>,
     pub(super) name: String,
@@ -1472,10 +1483,21 @@ impl RemovedNote {
         };
         Ok(Self {
             path,
+            id: shown.id,
+            shown_path: shown.path.clone(),
+            group: kind == "encounter_group",
             bytes,
             name: shown.name.clone(),
             unsynced,
         })
+    }
+    /// `group` or `encounter`, as the result and its Undo name it.
+    pub(super) fn noun(&self) -> &'static str {
+        if self.group { "group" } else { "encounter" }
+    }
+    /// Whether a file has the note's path now.
+    pub(super) fn path_taken(&self) -> bool {
+        self.path.exists()
     }
     /// Write the note back, only where no file has its path now.
     pub(super) fn restore(&self) -> Result<(), String> {
@@ -2289,6 +2311,7 @@ mod tests {
             root: active.path.clone(),
             draft: draft.results_key.id(),
             kind: DraftResult::Replacement,
+            slot: None,
         };
         page.record_editor_results();
         assert!(
