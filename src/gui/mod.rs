@@ -393,7 +393,8 @@ impl SplatRoot {
         let mut view = std::collections::hash_map::DefaultHasher::new();
         std::mem::discriminant(&self.app.page).hash(&mut view);
         std::mem::discriminant(&self.app.settings_tab).hash(&mut view);
-        std::mem::discriminant(&self.app.campaign_tab).hash(&mut view);
+        std::mem::discriminant(&self.app.campaign_tab()).hash(&mut view);
+        self.app.campaigns.active_id().hash(&mut view);
         self.modal_open(cx).hash(&mut view);
         view.finish()
     }
