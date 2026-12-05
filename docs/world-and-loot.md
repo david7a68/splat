@@ -33,8 +33,11 @@ stay out of World. Unreadable notes appear under **Cannot be read**.
 - Select **New NPC** or **New location** in Lookup to use the search name.
   Splat saves the note in `NPCs/` or `Locations/`. To give a plain note a type,
   select **Make world entry**.
-- Select **Generate NPC** to roll a name, look, manner and want. Use **Reroll**
-  to try again. Check the path and select **Save NPC** to write the note.
+- Select **Generate NPC** to roll a name, look, manner and want. Select
+  **Reroll** beside one part to roll only that part, or **Reroll all** to try
+  again. Type your own name in **Name** if you like. Check the path and select
+  **Save NPC** to write the note. If another note has the name, the card stays:
+  change the name and save again.
 - Use **Change** beside **Stat block** to give an NPC combat stats. An NPC
   with a stat block can join the open fight through **Add to fight**. Splat
   uses the NPC's name and leaves the encounter template in place.

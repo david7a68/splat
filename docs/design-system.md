@@ -388,7 +388,7 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   icon in the gutter. In less room it gives up its keyboard hint, then its words (its icon alone,
   centred), then its icon. Nothing it holds paints outside its rect.
 - Actions on one line that may wrap (Lookup's `New NPC “…”` and `New location “…”`, World's `Make NPC`
-  and `Make location`, a generated NPC's `Save NPC`, `Reroll` and `Discard`, the run's armed action's
+  and `Make location`, a generated NPC's `Save NPC`, `Reroll all` and `Discard`, the run's armed action's
   choices) are one `button::line`. Every action that starts a line, the first line or one it
   wrapped to, stands at the text edge (a quiet one with its words there, its padding in the gutter), and
   actions on one line stand at least `S` apart. Where a line wraps is the layout's: no caller marks an
@@ -1945,7 +1945,10 @@ it: Things to check, Open questions, another note, a repair, New, a reveal from 
 view is open, one row above that view names it, `<name> ✎ Unsaved NPC · Show`: the NPC's name at the text edge, then the
 shared draft status (the draft icon and the unsaved colour, as the rail shows it), then `Show`; the name reads as the
 row's sentence, `Unsaved NPC: <name>`. The view stays usable. Show, Generate NPC
-and Lookup's link open its card again; Reroll on the card replaces it. Discard says `<name> draft discarded.` with
+and Lookup's link open its card again; Reroll all on the card replaces it. Each part of the card (the name, in a field
+the DM can change, and each attribute) has its own quiet `Reroll` (`Reroll name`, `Reroll look`, …) at the line's end,
+which rolls that part again from its table and keeps the others (`npc_generator::Move`, the one change of a generated
+NPC). World's card, Lookup's and a session note's `/` menu draw the parts with one function (`panes::npc_parts`). Discard says `<name> draft discarded.` with
 `Undo discard of <name>`, which brings back the same NPC until another view opens. Closing the app or changing the campaign
 asks about the NPC as it does for other drafts. The rail shows `Unsaved NPC` with the draft icon while the NPC is held;
 it is a link that opens the NPC's card on World from any page. An NPC that Lookup holds (generated there, not saved) is

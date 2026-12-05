@@ -510,6 +510,48 @@ fn world_held_npc_row_discard_and_undo() {
     );
     assert!(shell.bounds("Save NPC").is_some(), "the card stays");
     shell.capture("world-held-npc__05-name-clash__1200x800");
+    // Each part has its own Reroll (#1104): it rolls that part again, and the DM's name and the
+    // other parts stay. Tab from the name reaches each Reroll, and Space rolls it.
+    let held = |shell: &mut Shell| {
+        shell
+            .read(|root| {
+                let index = root.app.lookup.index()?;
+                root.app.world_page.card(&index).map(|card| card.npc)
+            })
+            .expect("the held NPC")
+    };
+    let rolled_until = |shell: &mut Shell, at: usize, press: &dyn Fn(&mut Shell)| {
+        let before = held(shell);
+        for _ in 0..16 {
+            press(shell);
+            if held(shell).attributes[at] != before.attributes[at] {
+                break;
+            }
+        }
+        (before, held(shell))
+    };
+    let (before, after) = rolled_until(&mut shell, 1, &|shell| shell.click("Reroll manner"));
+    assert_ne!(after.attributes[1], before.attributes[1], "Reroll manner");
+    assert_eq!(
+        (&after.name, &after.attributes[0], &after.attributes[2]),
+        (&before.name, &before.attributes[0], &before.attributes[2]),
+        "the name and the other parts stay"
+    );
+    shell.capture("world-held-npc__06-part-rerolled__1200x800");
+    shell.click("NPC name");
+    for _ in 0..4 {
+        shell.press("tab");
+    }
+    let (before, after) = rolled_until(&mut shell, 2, &|shell| shell.press("space"));
+    assert_ne!(
+        after.attributes[2], before.attributes[2],
+        "Space on Reroll want"
+    );
+    assert_eq!(
+        (&after.name, &after.attributes[..2]),
+        (&before.name, &before.attributes[..2]),
+        "the keyboard's reroll keeps the other parts"
+    );
     shell.click("NPC name");
     shell.press("ctrl-a");
     shell.type_text("Wren Hallow");

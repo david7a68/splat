@@ -622,23 +622,20 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             },
             false,
         ))
-        .child(kit::field(
-            "Name",
-            None,
-            None,
-            TextField::new("lookup-npc-name", npc.name.clone())
-                .name("NPC name")
-                .on_change(cx.listener(|root, words: &str, _, cx| {
-                    root.app.lookup.set_generated_name(words);
+        .children(crate::gui::pages::world::panes::npc_parts(
+            ("lookup-npc-name", "lookup-npc-reroll"),
+            npc,
+            cx.listener(|root, words: &str, _, cx| {
+                root.app.lookup.set_generated_name(words);
+                cx.notify();
+            }),
+            |part| {
+                Box::new(cx.listener(move |root, _: &gpui::ClickEvent, _, cx| {
+                    root.app.lookup.reroll_generated(part);
                     cx.notify();
-                })),
+                }))
+            },
         ));
-    for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
-        .iter()
-        .zip(&npc.attributes)
-    {
-        column = column.child(kit::text(Type::Body, c.text, format!("{label}: {words}")));
-    }
     if sources.is_empty() && problems.is_empty() {
         column = column.child(
             div()
@@ -725,7 +722,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                     root.app.lookup.save_generated();
                     cx.notify();
                 })),
-            Button::secondary("lookup-reroll", "Reroll")
+            Button::secondary("lookup-reroll", "Reroll all")
                 .icon(icons::DICE)
                 .density(Density::Read)
                 .on_click(cx.listener(|root, _, _, cx| {

@@ -32,7 +32,19 @@ impl HeldNpc {
     /// The DM's own name for it, before Save.
     pub fn rename(&mut self, words: &str) {
         if let Some(npc) = self.0.as_mut() {
-            words.clone_into(&mut npc.name);
+            npc.rename(words);
+        }
+    }
+
+    /// One part rolled again; the others stay. A failed roll keeps the part it had.
+    pub fn reroll(
+        &mut self,
+        part: crate::npc_generator::Part,
+        tables: &crate::npc_generator::Tables,
+    ) -> Result<(), String> {
+        match self.0.as_mut() {
+            Some(npc) => npc.apply_fresh(crate::npc_generator::Move::Reroll(part), tables),
+            None => Ok(()),
         }
     }
 

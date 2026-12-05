@@ -298,28 +298,14 @@ fn card_view(
             },
             true,
         ))
-        .child(kit::field(
-            "Name",
-            None,
-            None,
-            div().max_w(theme::FORM_WIDTH).child(
-                kit::TextField::new("world-npc-name", card.npc.name.clone())
-                    .name("NPC name")
-                    .on_change(on_words(cx, |root, words| {
-                        root.app.world_page.set_generated_name(words)
-                    })),
-            ),
+        .children(npc_parts(
+            ("world-npc-name", "world-npc-reroll"),
+            &card.npc,
+            on_words(cx, |root, words| {
+                root.app.world_page.set_generated_name(words)
+            }),
+            |part| act_on(cx, CardAct::Reroll(part)),
         ));
-    for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
-        .iter()
-        .zip(&card.npc.attributes)
-    {
-        column = column.child(kit::text(
-            theme::Type::Body,
-            c.text,
-            format!("{label}: {words}"),
-        ));
-    }
     if card.sources.is_empty() && card.problems.is_empty() {
         column = column
             .child(kit::help(crate::lookup::OWN_NAMES_HELP))
@@ -394,7 +380,7 @@ fn card_view(
         .child(kit::button::line([
             save.density(theme::Density::Read)
                 .on_click(act_on(cx, CardAct::Save)),
-            kit::Button::secondary("world-card-again", "Reroll")
+            kit::Button::secondary("world-card-again", "Reroll all")
                 .icon(icons::DICE)
                 .density(theme::Density::Read)
                 .on_click(act_on(cx, CardAct::Again)),
@@ -403,6 +389,68 @@ fn card_view(
                 .on_click(act_on(cx, CardAct::Discard)),
         ]))
         .into_any_element()
+}
+
+/// A generated NPC's parts, as each card that holds one draws them (World's, Lookup's, a session
+/// note's `/` menu): its name in a field the DM can change, then each attribute; each part with
+/// its own `Reroll`, which rolls that part again and keeps the others (`npc_generator::Move`).
+/// `ids` are the name field's id and the rerolls' id stem.
+pub(crate) fn npc_parts(
+    (name_id, reroll_id): (&'static str, &'static str),
+    npc: &splat_content_ui::npc_generator::Generated,
+    on_name: impl Fn(&str, &mut Window, &mut gpui::App) + 'static,
+    mut on_reroll: impl FnMut(
+        splat_content_ui::npc_generator::Part,
+    )
+        -> Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>,
+) -> Vec<AnyElement> {
+    use splat_content_ui::npc_generator::Part;
+    let c = theme::colors();
+    let mut reroll = |part: Part, at: usize| {
+        kit::Button::quiet((reroll_id, at), "Reroll")
+            .icon(icons::DICE)
+            .density(theme::Density::Read)
+            .name(format!("Reroll {}", part.label().to_lowercase()))
+            .on_click(on_reroll(part))
+    };
+    let mut rows = vec![
+        kit::field(
+            "Name",
+            None,
+            None,
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme::S)
+                .child(
+                    div().flex_1().min_w_0().max_w(theme::FORM_WIDTH).child(
+                        kit::TextField::new(name_id, npc.name.clone())
+                            .name("NPC name")
+                            .on_change(on_name),
+                    ),
+                )
+                .child(reroll(Part::Name, 0)),
+        )
+        .into_any_element(),
+    ];
+    for (at, part) in Part::ALL.into_iter().enumerate().skip(1) {
+        rows.push(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme::S)
+                .child(div().flex_1().min_w_0().child(kit::text(
+                    theme::Type::Body,
+                    c.text,
+                    format!("{}: {}", part.label(), npc.part(part)),
+                )))
+                .child(reroll(part, at))
+                .into_any_element(),
+        );
+    }
+    rows
 }
 
 /// A card's table file opens as a note link does (`markdown_view::send_note_link`):

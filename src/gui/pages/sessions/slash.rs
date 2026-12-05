@@ -637,9 +637,26 @@ pub(crate) fn render(
             let mut column = div().flex().flex_col().gap(S);
             match npc {
                 Some(npc) => {
-                    column = column
-                        .child(kit::text(Type::Section, c.text, npc.name.clone()))
-                        .child(kit::markdown(id("slash-npc-details"), npc.details()).compact());
+                    column = column.children(crate::gui::pages::world::panes::npc_parts(
+                        ("slash-npc-name", "slash-npc-reroll"),
+                        npc,
+                        cx.listener(|root, words: &str, _, cx| {
+                            if let Some(Open {
+                                stage: Stage::Npc { npc: Some(npc), .. },
+                                ..
+                            }) = owned_mut(root)
+                            {
+                                npc.rename(words);
+                            }
+                            cx.notify();
+                        }),
+                        |part| {
+                            Box::new(cx.listener(move |root, _: &gpui::ClickEvent, _, cx| {
+                                reroll_part(root, part);
+                                cx.notify();
+                            }))
+                        },
+                    ));
                     column = column.child(
                         div()
                             .flex()
@@ -722,6 +739,26 @@ pub(crate) fn render(
         .into_any_element(),
         None => layer.absolute().top(L * 2.0).left(M).into_any_element(),
     })
+}
+
+/// One part of the menu's NPC rolled again; the others stay.
+fn reroll_part(root: &mut SplatRoot, part: splat_content_ui::npc_generator::Part) {
+    let Some(index) = root.app.lookup.index() else {
+        return;
+    };
+    let tables = index.npc_tables();
+    if let Some(Open {
+        stage: Stage::Npc {
+            npc: Some(npc),
+            error,
+        },
+        ..
+    }) = owned_mut(root)
+    {
+        *error = npc
+            .apply_fresh(splat_content_ui::npc_generator::Move::Reroll(part), &tables)
+            .err();
+    }
 }
 
 fn reroll(root: &mut SplatRoot) {

@@ -373,6 +373,20 @@ impl Lookup {
         self.held.rename(words);
     }
 
+    /// One part of the held NPC rolled again from the campaign's tables; the others stay.
+    pub fn reroll_generated(&mut self, part: crate::npc_generator::Part) {
+        let Some(index) = self.index.clone() else {
+            return;
+        };
+        let tables = index.npc_tables();
+        match self.held.reroll(part, &tables) {
+            Ok(()) => self.create_error = None,
+            Err(error) => self.create_error = Some(error),
+        }
+        self.generator_sources = tables.sources;
+        self.generator_problems = tables.problems;
+    }
+
     /// The held NPC.
     pub fn generated(&self) -> Option<&crate::npc_generator::Generated> {
         self.held.get()

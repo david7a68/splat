@@ -3674,8 +3674,19 @@ fn slash_menu_in_the_note() {
         shell.bounds("Save to World").is_some(),
         "the NPC card offers Save to World"
     );
+    // The DM's own name, then one part rolled again: the name stays, and Enter saves it.
+    shell.click("NPC name");
+    shell.press("ctrl-a");
+    shell.type_text("Pell Marrow");
+    shell.click("Reroll look");
+    capture(&mut shell, "session-notes__54-slash-npc-parts__1200x800");
+    shell.click("NPC name");
     shell.press("enter");
     assert_eq!(count(), made + 1, "the NPC is written to the World");
+    assert!(
+        npcs.join("Pell Marrow.md").exists(),
+        "Save writes the DM's name after a reroll"
+    );
     shell.type_text(" joined");
     let words = note_words(&mut shell);
     assert!(

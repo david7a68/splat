@@ -156,6 +156,26 @@ fn search_open_and_back() {
     shell.click("Generate NPC");
     let npc = shell.read(|root| root.app.lookup.generated_name().map(str::to_owned));
     assert!(npc.is_some(), "Generate NPC holds an NPC");
+    // Reroll want rolls the want again; the name and the other parts stay (#1104).
+    let held = |shell: &mut Shell| {
+        shell
+            .read(|root| root.app.lookup.generated().cloned())
+            .expect("the held NPC")
+    };
+    let before = held(&mut shell);
+    for _ in 0..16 {
+        shell.click("Reroll want");
+        if held(&mut shell).attributes[2] != before.attributes[2] {
+            break;
+        }
+    }
+    let after = held(&mut shell);
+    assert_ne!(after.attributes[2], before.attributes[2], "Reroll want");
+    assert_eq!(
+        (&after.name, &after.attributes[..2]),
+        (&before.name, &before.attributes[..2]),
+        "the name and the other parts stay"
+    );
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("goblin");
     assert!(

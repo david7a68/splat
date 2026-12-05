@@ -213,7 +213,62 @@ fn pick(list: &[&str], random: &mut Random) -> Result<String, String> {
     Ok(list[at].to_owned())
 }
 
-fn part(table: Option<&Table>, list: &[&str], random: &mut Random) -> Result<String, String> {
+/// One part of a generated NPC: its name, or one of its attributes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Name,
+    Attribute(Attribute),
+}
+
+/// An attribute of a generated NPC, in the order a note lists them (`ATTRIBUTES`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Attribute {
+    Look,
+    Manner,
+    Want,
+}
+
+impl Attribute {
+    pub const ALL: [Self; 3] = [Self::Look, Self::Manner, Self::Want];
+
+    fn at(self) -> usize {
+        self as usize
+    }
+
+    /// Its label, as the note and the card write it.
+    pub fn label(self) -> &'static str {
+        ATTRIBUTES[self.at()]
+    }
+}
+
+impl Part {
+    /// Every part, in the order a roll makes them.
+    pub const ALL: [Self; 4] = [
+        Self::Name,
+        Self::Attribute(Attribute::Look),
+        Self::Attribute(Attribute::Manner),
+        Self::Attribute(Attribute::Want),
+    ];
+
+    /// Its label on a card (`Name`, `Look`, …).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Attribute(attribute) => attribute.label(),
+        }
+    }
+}
+
+/// One part from its table: the campaign's, or the built-in list. The one roll of a part: a
+/// whole NPC and a part's reroll both use it.
+pub fn roll_part(tables: &Tables, part: Part, random: &mut Random) -> Result<String, String> {
+    let (table, list) = match part {
+        Part::Name => (tables.name.as_ref(), NAMES),
+        Part::Attribute(attribute) => (
+            tables.attributes[attribute.at()].as_ref(),
+            [LOOKS, MANNERS, WANTS][attribute.at()],
+        ),
+    };
     match table {
         Some(table) => table.roll(random),
         None => pick(list, random),
@@ -221,23 +276,70 @@ fn part(table: Option<&Table>, list: &[&str], random: &mut Random) -> Result<Str
 }
 
 pub fn generate(tables: &Tables, random: &mut Random) -> Result<Generated, String> {
-    let [look, manner, want] = &tables.attributes;
-    Ok(Generated {
-        name: part(tables.name.as_ref(), NAMES, random)?,
-        attributes: [
-            part(look.as_ref(), LOOKS, random)?,
-            part(manner.as_ref(), MANNERS, random)?,
-            part(want.as_ref(), WANTS, random)?,
-        ],
-    })
+    let mut npc = Generated {
+        name: String::new(),
+        attributes: Default::default(),
+    };
+    for part in Part::ALL {
+        npc.apply(Move::Reroll(part), tables, random)?;
+    }
+    Ok(npc)
+}
+
+/// A move on a generated NPC before it is saved: one part rolled again, or the DM's own name.
+/// The other parts stay as they are.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Move {
+    Reroll(Part),
+    Rename(String),
+}
+
+impl Generated {
+    /// A part's words.
+    pub fn part(&self, part: Part) -> &str {
+        match part {
+            Part::Name => &self.name,
+            Part::Attribute(attribute) => &self.attributes[attribute.at()],
+        }
+    }
+
+    /// The one function that changes a generated NPC: a move changes its own part and no
+    /// other. A failed roll changes nothing.
+    pub fn apply(&mut self, mv: Move, tables: &Tables, random: &mut Random) -> Result<(), String> {
+        let (part, words) = match mv {
+            Move::Reroll(part) => (part, roll_part(tables, part, random)?),
+            Move::Rename(words) => (Part::Name, words),
+        };
+        match part {
+            Part::Name => self.name = words,
+            Part::Attribute(attribute) => self.attributes[attribute.at()] = words,
+        }
+        Ok(())
+    }
+
+    /// The DM's own name (`Move::Rename`), which rolls nothing.
+    pub fn rename(&mut self, words: &str) {
+        let _ = self.apply(
+            Move::Rename(words.to_owned()),
+            &Tables::default(),
+            &mut Random::controlled([]),
+        );
+    }
+
+    /// `apply` with fresh dice, as a roll with no run open uses.
+    pub fn apply_fresh(&mut self, mv: Move, tables: &Tables) -> Result<(), String> {
+        self.apply(mv, tables, &mut fresh())
+    }
+}
+
+/// Dice of their own for each roll outside a run.
+fn fresh() -> Random {
+    Random::seeded(crate::hermetic::new_uuid().as_u128() as u64)
 }
 
 /// Fresh dice each time, as a roll with no run open uses.
 pub fn roll(tables: &Tables) -> Result<Generated, String> {
-    generate(
-        tables,
-        &mut Random::seeded(crate::hermetic::new_uuid().as_u128() as u64),
-    )
+    generate(tables, &mut fresh())
 }
 
 #[cfg(test)]
@@ -271,6 +373,44 @@ mod tests {
         assert_eq!(picked, NAMES[NAMES.len() - 1]);
         let first = pick(NAMES, &mut Random::controlled([1])).unwrap();
         assert_eq!(first, NAMES[0]);
+    }
+
+    /// A part's reroll changes that part and keeps the others (#1104); a rename changes only
+    /// the name. Fixed dice: the reroll gives other words than the roll did.
+    #[test]
+    fn a_reroll_changes_one_part_and_keeps_the_others() {
+        let tables = Tables::default();
+        let npc = generate(&tables, &mut Random::controlled([1, 1, 1, 1])).unwrap();
+        assert_eq!(
+            (npc.name.as_str(), npc.attributes.clone()),
+            (
+                NAMES[0],
+                [LOOKS[0], MANNERS[0], WANTS[0]].map(str::to_owned)
+            )
+        );
+        for part in Part::ALL {
+            let mut again = npc.clone();
+            again
+                .apply(Move::Reroll(part), &tables, &mut Random::controlled([2]))
+                .unwrap();
+            for other in Part::ALL {
+                if other == part {
+                    assert_ne!(again.part(other), npc.part(other), "{part:?} rolled again");
+                } else {
+                    assert_eq!(again.part(other), npc.part(other), "{other:?} stays");
+                }
+            }
+        }
+        let mut renamed = npc.clone();
+        renamed
+            .apply(
+                Move::Rename("Orla Venn".to_owned()),
+                &tables,
+                &mut Random::controlled([]),
+            )
+            .unwrap();
+        assert_eq!(renamed.name, "Orla Venn");
+        assert_eq!(renamed.attributes, npc.attributes);
     }
 
     #[test]

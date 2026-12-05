@@ -681,6 +681,8 @@ pub enum CardAct {
     CopiedMarker,
     Save,
     Again,
+    /// One part rolled again; the others stay.
+    Reroll(crate::npc_generator::Part),
     Discard,
 }
 
@@ -1055,7 +1057,24 @@ impl WorldPage {
     /// The DM's own name for the held NPC, before Save.
     pub fn set_generated_name(&mut self, words: &str) {
         if let Some(npc) = self.generated.as_mut().filter(|_| self.generated_shown) {
-            words.clone_into(&mut npc.name);
+            npc.rename(words);
+        }
+    }
+
+    /// One part of the held NPC rolled again from the campaign's tables; the other parts stay.
+    /// A failed roll keeps the part it had.
+    fn reroll(&mut self, part: crate::npc_generator::Part, index: &ContentIndex) {
+        let tables = index.npc_tables();
+        let Some(npc) = self.generated.as_mut() else {
+            return;
+        };
+        match npc.apply_fresh(crate::npc_generator::Move::Reroll(part), &tables) {
+            Ok(()) => {
+                self.error = None;
+                self.generator_sources = tables.sources;
+                self.generator_problems = tables.problems;
+            }
+            Err(error) => self.error = Some(error.into()),
         }
     }
 
@@ -1072,6 +1091,7 @@ impl WorldPage {
                 self.made(made);
             }
             CardAct::Again => self.roll(index),
+            CardAct::Reroll(part) => self.reroll(part, index),
             CardAct::Discard => {
                 if let Some(npc) = self.generated.take() {
                     // The copy's result belonged to this card; `Undo discard` does not bring it
