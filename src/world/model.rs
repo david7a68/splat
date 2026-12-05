@@ -134,9 +134,13 @@ pub(crate) enum FieldValue {
 }
 
 impl FieldValue {
-    /// No value, in the shape of field `key`.
-    pub(crate) fn cleared(_key: &str) -> Self {
-        Self::NoNote
+    /// No value, in the shape of field `key`: Part of's is an empty list.
+    pub(crate) fn cleared(key: &str) -> Self {
+        if key == "part_of" {
+            Self::Notes(Vec::new())
+        } else {
+            Self::NoNote
+        }
     }
 
     pub(crate) fn into_value(self) -> Value {

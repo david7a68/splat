@@ -3322,6 +3322,27 @@ fn world_part_of_safety() {
         !made("Ward").exists(),
         "the save's Undo removes the note it made"
     );
+    // Clear value takes every shown group away, in Read and in the form.
+    reload(&mut shell, Some(rook));
+    shell.click("Change Part of");
+    shell.click("Clear value");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        !saved.contains("Old Guard"),
+        "Clear takes Old Guard away: {saved}"
+    );
+    shell.click("Undo change to Part of");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    reload(&mut shell, Some(rook));
+    shell.click("Edit Rook");
+    shell.click("Change Part of");
+    shell.click("Clear value");
+    shell.click("Save changes");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        !saved.contains("Old Guard"),
+        "the form's Clear too: {saved}"
+    );
 }
 
 /// Of two headings with one name, one under the open block, the link reaches the drawn one.
