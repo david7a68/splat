@@ -368,6 +368,36 @@ pub struct TimelinePage {
     /// What the DM typed in a journey's checks, and each journey's last result with its Undo.
     pub checks: checks::State,
     pub checks_done: checks::Results,
+    /// The sessions the session pickers offer, for the listing they were made from
+    /// (`Sessions::notes_revision`): `follow_choices`.
+    pub session_choices: std::sync::Arc<super::choices::ChoiceList<Uuid>>,
+    pub session_choices_of: Option<u64>,
+    /// The events Place after offers, for the book's revision and the sessions' listing.
+    pub event_choices: std::sync::Arc<super::choices::ChoiceList<String>>,
+    pub event_choices_of: Option<(design::memo::Revision, u64)>,
+}
+
+impl TimelinePage {
+    /// Make the pickers' lists again where what they list changed: the sessions when the
+    /// listing moved, the events when the book or the listing moved. Once per change, never
+    /// per frame.
+    pub fn follow_choices<'a>(
+        &mut self,
+        listing: u64,
+        notes: impl FnOnce() -> Vec<(Uuid, &'a std::path::Path, String)>,
+        book: &Book,
+    ) {
+        if self.session_choices_of != Some(listing) {
+            self.session_choices = std::sync::Arc::new(super::choices::sessions(notes()));
+            self.session_choices_of = Some(listing);
+        }
+        let of = (book.revision(), listing);
+        if self.event_choices_of != Some(of) {
+            self.event_choices =
+                std::sync::Arc::new(super::choices::events(book, &self.session_choices));
+            self.event_choices_of = Some(of);
+        }
+    }
 }
 
 /// The Timeline page's Add strip: every kind, fights first.
@@ -1174,27 +1204,6 @@ pub fn saving_now(book: &Book, id: &str) -> usize {
     } else {
         0
     }
-}
-
-/// Each event's name in `Place after`: its label, its day and its session's number.
-pub fn event_labels(book: &Book, days: &[u32], sessions: &[SessionLink]) -> Vec<String> {
-    book.events()
-        .iter()
-        .zip(days)
-        .map(|(event, day)| {
-            let session = event
-                .own_session()
-                .and_then(|id| sessions.iter().find(|session| session.id == id));
-            let mut label = event.label(*day);
-            if event.kind != Kind::Day && *day > 0 {
-                label.push_str(&format!(" · Day {day}"));
-            }
-            if let Some(session) = session {
-                label.push_str(&format!(" · {}", short_session(&session.label)));
-            }
-            label
-        })
-        .collect()
 }
 
 /// What the typed place of an event could be (`TimelinePage::place_help_of`).

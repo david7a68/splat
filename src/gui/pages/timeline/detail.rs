@@ -6,9 +6,7 @@
 use super::checks;
 use crate::gui::theme::{Density, L, M, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{
-    DetailActs, PlaceHelp, event_labels, saving_blocked, saving_now, saving_states,
-};
+use crate::timeline::page::{DetailActs, PlaceHelp, saving_blocked, saving_now, saving_states};
 use crate::timeline::{EventDisplay as _, Kind, clock, clock_words, day_numbers, reference};
 use gpui::{
     AnyElement, ClipboardItem, Context, ElementId, IntoElement, ParentElement, SharedString,
@@ -296,7 +294,6 @@ fn form(
     let day_start = starts
         .filter(|_| event.kind == Kind::Day)
         .map(|start| SharedString::from(format!("Starts: {}", clock_words(start))));
-    let kinds = Kind::ALL;
     let owner = id.to_owned();
     form = form.child(kit::field(
         "Kind",
@@ -305,8 +302,8 @@ fn form(
         kit::Dropdown::new(
             part(id, "kind"),
             "Kind of event",
-            kinds.iter().map(|kind| kind.word()),
-            kinds.iter().position(|kind| *kind == event.kind),
+            Kind::ALL.iter().map(|kind| kind.word()),
+            Kind::ALL.iter().position(|kind| *kind == event.kind),
         )
         .on_select(cx.listener(move |root, at: &usize, _, cx| {
             if let Some(kind) = Kind::ALL.get(*at).copied() {
@@ -480,36 +477,40 @@ fn form(
     }
     form = form.child(help);
     // Session, and a way to its page while its note is there.
-    let mut options = vec!["No session".to_owned()];
-    options.extend(sessions.iter().map(|session| session.label.clone()));
-    let ids: Vec<uuid::Uuid> = sessions.iter().map(|session| session.id).collect();
-    let chosen = event
-        .own_session()
-        .and_then(|session| ids.iter().position(|known| *known == session))
-        .map(|at| at + 1)
-        .or(event.own_session().is_none().then_some(0));
+    let own = event.own_session();
+    let own_words = own.map(|session| super::pickers::session_words(root, session));
+    let mut session = kit::Picker::new(
+        part(id, "session"),
+        "Session of this event",
+        super::pickers::Sessions,
+        cx,
+    )
+    .search_name("Find a session")
+    .clear("No session")
+    .placeholder("Not in the session list");
+    session = match (own, own_words.clone()) {
+        (None, _) => session.chosen("No session", None),
+        (Some(own), Some(Some(words))) => session.chosen(words, Some(own)),
+        (Some(_), _) => session,
+    };
     let owner = id.to_owned();
-    let choice_ids = ids.clone();
     form = form.child(
         kit::field(
             "Session",
             None,
             None,
-            kit::Dropdown::keyed(
-                part(id, "session"),
-                "Session of this event",
-                super::session_keys(&ids).zip(options),
-                chosen,
-            )
-            .on_select(cx.listener(move |root, at: &usize, _, cx| {
-                let session = at.checked_sub(1).and_then(|at| choice_ids.get(at).copied());
+            session.on_pick(move |root, pick, _, cx| {
+                let session = match pick {
+                    kit::Pick::Row(session) => Some(session),
+                    kit::Pick::Clear | kit::Pick::Create(_) => None,
+                };
                 edit(root, &owner, |event| event.set_own_session(session));
                 cx.notify();
-            })),
+            }),
         )
         .pb(XS),
     );
-    if let Some(session) = event.own_session().filter(|session| ids.contains(session)) {
+    if let Some(session) = own.filter(|_| matches!(own_words, Some(Some(_)))) {
         form = form.child(
             kit::Link::new(part(id, "open-session"), "Open this session").on_click(cx.listener(
                 move |root, _, _, cx| {
@@ -592,46 +593,44 @@ fn form(
             .child(kit::gap(M))
             .child(kit::field("Mentioned in", None, None, links));
     }
-    // Place after: the event before this one, in a menu of every other event.
-    let labels = event_labels(book, &day_numbers(book.events()), &sessions);
-    let event_ids: Vec<String> = book.events().iter().map(|event| event.id.clone()).collect();
-    let others: Vec<usize> = (0..book.events().len()).filter(|at| *at != index).collect();
-    let mut options = vec!["Start of the timeline".to_owned()];
-    options.extend(others.iter().map(|at| labels[*at].clone()));
-    let chosen = match index.checked_sub(1) {
-        None => 0,
-        Some(before) => others
-            .iter()
-            .position(|at| *at == before)
-            .map_or(0, |at| at + 1),
+    // Place after: the event before this one, in a picker of every other event.
+    let before = index
+        .checked_sub(1)
+        .map(|before| book.events()[before].id.clone());
+    let mut place = kit::Picker::new(
+        part(id, "place-after"),
+        "Place this event after",
+        super::pickers::PlaceAfter(id.to_owned()),
+        cx,
+    )
+    .search_name("Find an event")
+    .clear("Start of the timeline");
+    place = match before.clone() {
+        None => place.chosen("Start of the timeline", None),
+        Some(before) => {
+            let words = super::pickers::event_words(root, &before).unwrap_or_default();
+            place.chosen(words, Some(before))
+        }
     };
     let owner = id.to_owned();
     form = form.child(kit::gap(M)).child(kit::field(
         "Place after",
         None,
         None,
-        kit::Dropdown::keyed(
-            part(id, "place-after"),
-            "Place this event after",
-            std::iter::once("start".to_owned())
-                .chain(others.iter().map(|at| event_ids[*at].clone()))
-                .zip(options),
-            Some(chosen),
-        )
-        .on_select(cx.listener(move |root, at: &usize, _, cx| {
-            if *at == chosen {
+        place.on_pick(move |root, pick, _, cx| {
+            let after = match pick {
+                kit::Pick::Row(after) => Some(after),
+                kit::Pick::Clear | kit::Pick::Create(_) => None,
+            };
+            if after == before {
                 return;
             }
-            let after = at
-                .checked_sub(1)
-                .and_then(|at| others.get(at))
-                .map(|at| event_ids[*at].clone());
             let acts = DetailActs {
                 placed: Some(after),
                 ..DetailActs::default()
             };
             apply(root, &owner, acts, cx);
-        })),
+        }),
     ));
     form.into_any_element()
 }

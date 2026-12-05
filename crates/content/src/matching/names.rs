@@ -101,6 +101,18 @@ impl Shown {
             Some(kept) => kept.get(row).map(|&at| at as usize),
         }
     }
+
+    /// The row of the name at `place` in the list, if the search kept it: a binary search, as
+    /// the kept places are in the list's order.
+    pub fn row_of(&self, place: usize) -> Option<usize> {
+        match &self.kept {
+            None => (place < self.every).then_some(place),
+            Some(kept) => {
+                let place = u32::try_from(place).ok()?;
+                kept.binary_search(&place).ok()
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -132,5 +144,15 @@ mod tests {
             assert_eq!(shown(words), every, "{words:?}");
         }
         assert_eq!(list.holding("").at(5), None);
+        // A kept name's row is found from its place; a name the search left out has none.
+        let mill = list.holding("mill");
+        assert_eq!(
+            (mill.row_of(0), mill.row_of(1), mill.row_of(2)),
+            (Some(0), Some(1), None)
+        );
+        assert_eq!(
+            (list.holding("").row_of(4), list.holding("").row_of(5)),
+            (Some(4), None)
+        );
     }
 }

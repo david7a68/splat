@@ -66,6 +66,38 @@ fn session_notes_timeline_steps() {
     shell.type_text("Harvest Eve");
     shell.click("Place this event after");
     shell.click("Start of the timeline");
+    // Session of this event and Show one session are pickers over the sessions: Enter picks the
+    // session by its id, and the first row is for none.
+    let session = shell.read(|root| root.app.sessions.current());
+    assert!(session.is_some(), "Ash on the Road is the session");
+    let harvest = |shell: &mut Shell| {
+        events(shell)
+            .into_iter()
+            .find(|event| event.title == "Harvest Eve")
+            .and_then(|event| event.own_session())
+    };
+    shell.click("Session of this event");
+    shell.click("No session");
+    assert_eq!(harvest(&mut shell), None, "No session takes it out");
+    shell.click("Session of this event");
+    shell.type_text("ash");
+    shell.press("enter");
+    assert_eq!(
+        harvest(&mut shell),
+        session,
+        "Enter picks the session by its id"
+    );
+    shell.click("Show one session");
+    shell.type_text("ash");
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| root.app.timeline_page.session),
+        session,
+        "the list shows that session"
+    );
+    shell.click("Show one session");
+    shell.click("All sessions");
+    assert_eq!(shell.read(|root| root.app.timeline_page.session), None);
     let rest = events(&mut shell)
         .into_iter()
         .find(|event| event.kind == Kind::LongRest)
@@ -788,6 +820,97 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         shell.bounds("Kind of event"),
         Some(kind),
         "m-p0-search-keeps-form: the form keeps its place"
+    );
+    // Place after is a picker over the other events. Two events of one name are two rows, told
+    // apart by their places in story order; Down, then Enter, picks the second by its id.
+    shell.update(|root, _, cx| {
+        for at in [3, 40] {
+            root.app.timeline.event_mut(&ids[at]).unwrap().title = "Watch change".to_owned();
+        }
+        cx.notify();
+    });
+    let search = "Find an event";
+    shell.click("Place this event after");
+    assert!(
+        shell.bounds(search).is_some(),
+        "Place after opens its search"
+    );
+    shell.type_text("watch");
+    assert!(
+        shell.bounds("Watch change · Event 4").is_some()
+            && shell.bounds("Watch change · Event 41").is_some(),
+        "two events of one name are two rows, told apart by their places"
+    );
+    shell.press("down");
+    shell.press("enter");
+    let order: Vec<String> = events(&mut shell)
+        .into_iter()
+        .map(|event| event.id)
+        .collect();
+    let at = |id: &String| order.iter().position(|known| known == id);
+    assert_eq!(
+        at(&ids[57]),
+        at(&ids[40]).map(|at| at + 1),
+        "Stop 57 now comes after the second Watch change"
+    );
+    // Escape gives the keyboard back to the trigger: Enter opens it again.
+    shell.click("Place this event after");
+    shell.press("escape");
+    assert!(shell.bounds(search).is_none(), "Escape closed it");
+    shell.press("enter");
+    assert!(
+        shell.bounds(search).is_some(),
+        "Enter on its trigger opened it"
+    );
+    shell.press("escape");
+    // The cost of an open, a redraw and an arrow does not grow with the events: 5,000, then
+    // 10,000, counted from before the open. The list is made once for each change of the book.
+    use crate::timeline::choices::{ROWS_GIVEN, SEARCHES};
+    let count = || {
+        (
+            ROWS_GIVEN.with(std::cell::Cell::get),
+            SEARCHES.with(std::cell::Cell::get),
+        )
+    };
+    let mut costs = Vec::new();
+    for size in [5_000, 10_000] {
+        shell.update(move |root, _, cx| {
+            let book = &mut root.app.timeline;
+            while book.events().len() < size {
+                book.add(Kind::Event, None);
+            }
+            cx.notify();
+        });
+        shell.settle();
+        let mut steps = vec![count()];
+        shell.click("Place this event after");
+        steps.push(count());
+        shell.update(|_, _, cx| cx.notify());
+        steps.push(count());
+        shell.press("down");
+        steps.push(count());
+        shell.press("escape");
+        let step: Vec<(usize, usize)> = steps
+            .windows(2)
+            .map(|pair| (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
+            .collect();
+        costs.push(step);
+    }
+    assert_eq!(
+        costs[0], costs[1],
+        "an open, a redraw and a key cost as much at 10,000 events as at 5,000: {costs:?}"
+    );
+    let [_, (redraw_rows, redraw_finds), (_, key_finds)] = costs[0][..] else {
+        panic!("three steps: {costs:?}");
+    };
+    assert_eq!(
+        (redraw_finds, key_finds),
+        (0, 0),
+        "a redraw and an arrow search nothing: {costs:?}"
+    );
+    assert!(
+        redraw_rows > 0 && redraw_rows <= 6 * (crate::gui::kit::picker::PAGE + 1),
+        "a redraw asks only for the rows in view: {costs:?}"
     );
 }
 

@@ -2608,6 +2608,15 @@ impl Sessions {
         }
     }
 
+    /// Each listed note's id, file and label, in the list's order: what the Timeline's session
+    /// pickers offer (`timeline::choices::sessions`), read once for each `notes_revision`.
+    pub fn note_choices(&self) -> Vec<(Uuid, &std::path::Path, String)> {
+        self.notes
+            .iter()
+            .map(|note| (note.id, note.path.as_path(), note.label()))
+            .collect()
+    }
+
     pub fn links(&self) -> Vec<SessionLink> {
         self.notes
             .iter()
