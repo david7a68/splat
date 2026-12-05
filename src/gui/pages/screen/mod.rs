@@ -706,19 +706,19 @@ fn not_played(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             None,
             Vec::new(),
         ))
-        .child(kit::empty_state(
+        .child(crate::gui::pages::page_empty(
+            crate::Page::Screen,
             icons::SCREEN,
             "No session is being played",
-            NOT_PLAYED_RULE,
+            Some(NOT_PLAYED_RULE),
             Some(steps),
         ))
         .into_any_element()
 }
 
-/// When the DM screen shows a session, in the empty state's words.
-pub(crate) const NOT_PLAYED_RULE: &str = "The DM screen shows the party, the fight and your notes \
-    for the session you play. A session plays while a fight is open, a recording is live, or its \
-    note is dated today or later.";
+/// When the DM screen shows a session, after the page's purpose (`Page::purpose`).
+pub(crate) const NOT_PLAYED_RULE: &str = "It shows the session you play. A session plays \
+    while a fight is open, a recording is live, or its note is dated today or later.";
 
 /// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
 /// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
