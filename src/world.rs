@@ -80,8 +80,61 @@ pub struct PlainNote {
 #[derive(Default)]
 pub struct Scan {
     pub notes: Vec<PlainNote>,
-    /// By lower-case file name, as Obsidian finds an embedded image.
-    pub images: HashMap<String, PathBuf>,
+    /// The campaign's images, found by an embed's path as Obsidian finds them (`Images::find`).
+    pub images: Images,
+}
+
+/// The images under a campaign, by their path in it, in lower case.
+#[derive(Default)]
+pub struct Images {
+    /// Lower-case path from the campaign's folder (`Maps/Cellar/map.png`), to the file.
+    by_path: std::collections::BTreeMap<String, PathBuf>,
+}
+
+/// What an embed such as `![[Cellar/map.png]]` shows.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImageFound<'a> {
+    Found(&'a Path),
+    /// More than one image matches the embed: the file name and how many have it. Splat shows
+    /// none of them, as no one image is the one the DM meant.
+    Several(String, usize),
+    Missing,
+}
+
+impl Images {
+    /// `path` is the image's place under the campaign's folder, `file` the file itself.
+    pub fn add(&mut self, path: &str, file: PathBuf) {
+        self.by_path.insert(path.replace('\\', "/").to_lowercase(), file);
+    }
+
+    /// The image an embed's target names, as Obsidian finds it: the written path from the
+    /// campaign's folder first, then the one image whose path ends with the written path. Two
+    /// or more such images are a named state, never a silent pick.
+    pub fn find(&self, target: &str) -> ImageFound<'_> {
+        let wanted = target.trim().trim_start_matches('/').to_lowercase();
+        if let Some(file) = self.by_path.get(&wanted) {
+            return ImageFound::Found(file);
+        }
+        let tail = format!("/{wanted}");
+        let mut found = self.by_path.iter().filter(|(path, _)| path.ends_with(&tail));
+        match (found.next(), found.next()) {
+            (Some((_, file)), None) => ImageFound::Found(file),
+            (None, _) => ImageFound::Missing,
+            (Some(_), Some(_)) => {
+                let name = target.rsplit('/').next().unwrap_or(target).trim().to_owned();
+                ImageFound::Several(name, 2 + found.count())
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn from_paths(paths: &[(&str, &str)]) -> Self {
+        let mut images = Self::default();
+        for (path, file) in paths {
+            images.add(path, PathBuf::from(file));
+        }
+        images
+    }
 }
 
 fn walk(current: &Path, files: &mut Vec<PathBuf>) {
@@ -165,7 +218,13 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             .map(|n| n.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         if FORMATS.contains(&extension.as_str()) {
-            scan.images.entry(file_name).or_insert(path);
+            let place = path
+                .strip_prefix(root)
+                .or_else(|_| path.strip_prefix(sessions_folder))
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            scan.images.add(&place, path.clone());
             continue;
         }
         if extension != "md"
@@ -398,7 +457,7 @@ pub fn rename_note_links(text: &str, old: &str, new: &str) -> (String, usize) {
 }
 
 /// Obsidian's links, written as links the Markdown reader understands.
-pub fn with_links(body: &str, images: &HashMap<String, PathBuf>) -> String {
+pub fn with_links(body: &str, images: &Images) -> String {
     with_named_links(body, images, &HashMap::new())
 }
 
@@ -439,7 +498,7 @@ pub(crate) fn plain_named_links(text: &str, names: &HashMap<String, String>) -> 
 /// `with_links`, where a link to a session note shows the session's name (`link_words`).
 pub fn with_named_links(
     body: &str,
-    images: &HashMap<String, PathBuf>,
+    images: &Images,
     names: &HashMap<String, String>,
 ) -> String {
     with_named_links_recorded(body, images, names, |_| NOTE_LINK).0
@@ -538,7 +597,7 @@ pub(crate) fn assert_records_line_up(
 /// is, so the two texts' bytes line up through the replacements alone.
 pub fn with_named_links_recorded(
     body: &str,
-    images: &HashMap<String, PathBuf>,
+    images: &Images,
     names: &HashMap<String, String>,
     prefix: impl Fn(&str) -> &'static str,
 ) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
@@ -558,23 +617,34 @@ pub fn with_named_links_recorded(
             .iter()
             .any(|extension| file.ends_with(&format!(".{extension}")));
         if embed && image {
-            match images.get(&file) {
-                Some(path) => {
+            // Plain words: a target's own Markdown makes no link or figure in the message, so
+            // the one rewrite stays one control at most.
+            let plain = |words: &str| -> String {
+                words
+                    .chars()
+                    .flat_map(|c| {
+                        c.is_ascii_punctuation()
+                            .then_some('\\')
+                            .into_iter()
+                            .chain([c])
+                    })
+                    .collect()
+            };
+            match images.find(&target) {
+                ImageFound::Found(path) => {
                     output.push_str(&format!("[image](<{FILE_LINK}{}>)", path.display()));
                 }
-                // Plain words: a target's own Markdown makes no link or figure in the
-                // message, so the one rewrite stays one control at most.
-                None => {
-                    let target: String = target
-                        .chars()
-                        .flat_map(|c| {
-                            c.is_ascii_punctuation()
-                                .then_some('\\')
-                                .into_iter()
-                                .chain([c])
-                        })
-                        .collect();
-                    output.push_str(&format!("(Image not found: {target})"));
+                ImageFound::Several(name, count) => output.push_str(&format!(
+                    "({} images are named {}. Write the folder in the link.)",
+                    match count {
+                        2 => "Two".to_owned(),
+                        3 => "Three".to_owned(),
+                        many => many.to_string(),
+                    },
+                    plain(&name)
+                )),
+                ImageFound::Missing => {
+                    output.push_str(&format!("(Image not found: {})", plain(&target)));
                 }
             }
             replaced.push((source, output.len() - made));
@@ -4292,7 +4362,7 @@ mod tests {
             ]
         );
         assert_eq!(scan.notes[2].body, "best\n");
-        assert!(scan.images.contains_key("map.png"));
+        assert!(matches!(scan.images.find("map.png"), ImageFound::Found(_)));
     }
 
     #[test]
@@ -4325,7 +4395,7 @@ mod tests {
 
     #[test]
     fn links_become_reader_links_outside_code() {
-        let images = HashMap::from([("map.png".to_owned(), PathBuf::from("/c/Map.png"))]);
+        let images = Images::from_paths(&[("Map.png", "/c/Map.png")]);
         let body = "See [[Verori]], [[Gate Mechanics#Reliability]] and [[Kaun|the East]].\n\
                     ![[Map.png]]\n![[Gone.png]]\n`[[code]]`\n```\n[[fence]]\n```\n";
         let text = with_links(body, &images);
@@ -4342,6 +4412,27 @@ mod tests {
         assert!(text.contains("[the East](<splat-note:Kaun>)"));
         assert!(text.contains("[image](<splat-file:/c/Map.png>)"));
         assert!(text.contains("(Image not found: Gone\\.png)"));
+        // An embed's path finds its image as Obsidian does: the written path, then the one
+        // image whose path ends with it. Two images with the name are a named state.
+        let maps = Images::from_paths(&[
+            ("Cellar/map.png", "/c/Cellar/map.png"),
+            ("Castle/map.png", "/c/Castle/map.png"),
+            ("Maps/Old/keep.png", "/c/Maps/Old/keep.png"),
+        ]);
+        for (embed, shows) in [
+            ("![[Cellar/map.png]]", "[image](<splat-file:/c/Cellar/map.png>)"),
+            ("![[castle/MAP.png]]", "[image](<splat-file:/c/Castle/map.png>)"),
+            ("![[Old/keep.png]]", "[image](<splat-file:/c/Maps/Old/keep.png>)"),
+            ("![[keep.png]]", "[image](<splat-file:/c/Maps/Old/keep.png>)"),
+            (
+                "![[map.png]]",
+                "(Two images are named map\\.png. Write the folder in the link.)",
+            ),
+            ("![[Attic/map.png]]", "(Image not found: Attic\\/map\\.png)"),
+        ] {
+            let text = with_links(&format!("{embed}\n"), &maps);
+            assert!(text.contains(shows), "{embed} shows {shows}: {text}");
+        }
         assert!(text.contains("`[[code]]`"));
         assert!(text.contains("\n[[fence]]\n"));
         // Issue 994: the rewrite writes only the links the parse finds, so it changes no block.

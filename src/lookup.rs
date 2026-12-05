@@ -571,7 +571,7 @@ fn session_names<'a>(
 fn note_items(
     note: world::PlainNote,
     owner: &str,
-    images: &HashMap<String, std::path::PathBuf>,
+    images: &world::Images,
     session_names: &HashMap<String, String>,
 ) -> Vec<Item> {
     let subtitle = match note.role {
