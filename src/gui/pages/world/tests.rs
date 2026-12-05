@@ -1229,7 +1229,7 @@ fn world_broken_note_repair() {
 }
 
 /// A value's picker is a search (`kit::Picker`): Change opens it with the keyboard in its
-/// search; `Clear value` is its first row and `Create location “words”` its last; two notes of
+/// search; `Clear value` is its first row and `Create location “words”` its second; two notes of
 /// one name are two rows, told apart by their folders, and Down, Enter picks the second by its
 /// id. Escape closes the picker, and the page keeps the note.
 #[test]
@@ -1277,7 +1277,7 @@ fn world_escape_closes_a_picker() {
         rows.iter().all(|(at, _)| at.is_some())
             && shell.bounds("Clear value").is_some()
             && shell.bounds("Create location “gate house”").is_some(),
-        "two places of one name are two rows, after Clear value, before Create: {rows:?}"
+        "two places of one name are two rows, after Clear value and Create: {rows:?}"
     );
     shell.capture("world-escape__01-picker-open__1200x800");
     let second = rows
