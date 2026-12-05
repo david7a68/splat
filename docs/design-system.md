@@ -3542,7 +3542,10 @@ tabs, a conflict) or the whole room (Recordings, a group being edited in the nar
 before the title line paints, gives the title line, the tab row and the plan and note columns the same edges, a
 dragged edge included. When that edge leaves less than 640 px, save state and
 Details sit beside Read on the content tab row. Read and Write sit there while notes are visible. An empty
-Read view keeps only its inline Write link; hide tab-row Write until the note has content. Saved
+Read view keeps only its inline Write link; hide tab-row Write until the note has content. Ctrl+E is that
+button's key (a row of the Session page's key table), and both keep the place: Read's jump puts Read's line of the
+caret's line at Read's top (`PaneJump::ask_line`), and Write's caret goes to the note's line at Read's top
+(`ReadView::note_byte`, from each Read part's `SourceProbe`). Saved
 centres on the title action row. A saved note is the calm, usual state: `✓ Saved` is muted
 (`document.clean`) on the session page and in the Notes panel, also just after a write. Before the note's
 state, in Write, the `Outline` icon button (`icons::OUTLINE`) opens a menu: its heading is the note's word

@@ -1,4 +1,5 @@
-//! A typed jump to a heading (a followed link's `#heading`), owned by the pane that made the
+//! A typed jump to a heading (a followed link's `#heading`), or to a line of the words (the
+//! place the DM left in another view of the note, `Want::Line`), owned by the pane that made the
 //! navigation.
 //!
 //! A pane (World's reader, Lookup's, the Library's) keeps one [`PaneJump`]. Its navigation asks
@@ -137,11 +138,22 @@ impl State {
     }
 }
 
-/// The jump: the note and heading it is for, the column it scrolls, and its state.
+/// What a jump wants at the column's top.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Want {
+    /// The first drawn heading with these words (`HeadingKey`).
+    Heading(HeadingKey),
+    /// The line of the words at this source byte.
+    Line(usize),
+}
+
+/// The jump: the note and place it is for, the column it scrolls, and its state.
 struct Jump {
-    document: uuid::Uuid,
-    heading: String,
-    key: HeadingKey,
+    /// `None`: the document that has no note id (a session note's Read part).
+    document: Option<uuid::Uuid>,
+    /// The heading's words as asked, for `PaneJump::pending`; none for a line.
+    heading: Option<String>,
+    want: Want,
     column: ScrollHandle,
     state: State,
 }
@@ -182,17 +194,16 @@ struct Pending {
 pub struct Landing(Rc<RefCell<Pending>>);
 
 impl Landing {
-    /// The heading wanted in document `document`, when the jump is for it and not over.
-    pub(crate) fn wanted(&self, document: Option<uuid::Uuid>) -> Option<HeadingKey> {
+    /// The place wanted in document `document`, when the jump is for it and not over.
+    pub(crate) fn wanted(&self, document: Option<uuid::Uuid>) -> Option<Want> {
         let pending = self.0.borrow();
         let jump = pending.jump.as_ref()?;
-        (Some(jump.document) == document && !jump.state.over()).then(|| jump.key.clone())
+        (jump.document == document && !jump.state.over()).then(|| jump.want.clone())
     }
 
     /// Whether the jump is for heading `heading` (its words as drawn) of `document`.
     pub(crate) fn wants(&self, document: Option<uuid::Uuid>, heading: &str) -> bool {
-        self.wanted(document)
-            .is_some_and(|key| key == HeadingKey::of(heading))
+        self.wanted(document) == Some(Want::Heading(HeadingKey::of(heading)))
     }
 
     /// No reader painted so far in this frame had a size it did not know.
@@ -215,7 +226,7 @@ impl Landing {
         let Some(jump) = pending.jump.as_ref() else {
             return;
         };
-        if Some(jump.document) != document || jump.state.over() {
+        if jump.document != document || jump.state.over() {
             return;
         }
         let offset = jump.column.offset().y;
@@ -227,12 +238,12 @@ impl Landing {
         self.schedule(window, cx);
     }
 
-    /// A reader drew the wanted heading at window y `top`, with every size above it known or not
+    /// A reader drew the wanted place at window y `top`, with every size above it known or not
     /// (`settled_above`): the jump lands (the column scrolls it to its top) unless it is there.
     pub(crate) fn found(
         &self,
         document: Option<uuid::Uuid>,
-        heading: &HeadingKey,
+        want: &Want,
         top: Pixels,
         settled_above: bool,
         window: &mut Window,
@@ -242,7 +253,7 @@ impl Landing {
         let Some(jump) = pending.jump.as_ref() else {
             return;
         };
-        if Some(jump.document) != document || &jump.key != heading || jump.state.over() {
+        if jump.document != document || &jump.want != want || jump.state.over() {
             return;
         }
         pending.frame.found = true;
@@ -254,6 +265,7 @@ impl Landing {
         // As near the heading as the column can scroll: a heading near the note's end stays
         // below the top.
         let to = (offset.y - (top - column.bounds().top())).clamp(-column.max_offset().y, px(0.));
+        eprintln!("DBG found top {top:?} offset {offset:?} to {to:?} col {:?} state {:?}", column.bounds(), jump.state);
         if Self::step(
             &mut pending,
             Move::Found {
@@ -322,13 +334,34 @@ impl<S: PartialEq> PaneJump<S> {
     ) {
         let mut pending = self.landing.0.borrow_mut();
         pending.jump = heading.map(|heading| Jump {
-            document,
-            key: HeadingKey::of(&heading),
-            heading,
+            document: Some(document),
+            want: Want::Heading(HeadingKey::of(&heading)),
+            heading: Some(heading),
             column: column.clone(),
             state: State::Asked,
         });
         self.shown = pending.jump.is_some().then_some(shown);
+    }
+
+    /// The pane's navigation: show the line at source byte `at` of the words of `document` at
+    /// the top of its column `column`. The pane gives its `landing` only to the reader of those
+    /// words. It takes the place of any jump.
+    pub fn ask_line(
+        &mut self,
+        shown: S,
+        document: Option<uuid::Uuid>,
+        at: usize,
+        column: &ScrollHandle,
+    ) {
+        let mut pending = self.landing.0.borrow_mut();
+        pending.jump = Some(Jump {
+            document,
+            want: Want::Line(at),
+            heading: None,
+            column: column.clone(),
+            state: State::Asked,
+        });
+        self.shown = Some(shown);
     }
 
     /// Once a frame, before anything draws: what the pane shows a reader of (`None`: nothing).
@@ -351,7 +384,7 @@ impl<S: PartialEq> PaneJump<S> {
     pub fn pending(&self) -> Option<(uuid::Uuid, String)> {
         let pending = self.landing.0.borrow();
         let jump = pending.jump.as_ref().filter(|jump| !jump.state.over())?;
-        Some((jump.document, jump.heading.clone()))
+        Some((jump.document?, jump.heading.clone()?))
     }
 
     /// Tests: the jump's state, over or not, until the pane drops it.

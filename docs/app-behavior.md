@@ -72,6 +72,10 @@ This reference describes how Splat behaves across pages. The
   Enter there replaces the current match, Ctrl+Alt+Enter (or `Replace all`)
   every match. Each replace is one Ctrl+Z in the note. A match that crosses
   formatting (`**bold** word`) is not replaced, and the bar says so.
+- Ctrl+E on the Session page switches the note between Read and Write, as the
+  tab row's `Read` and `Write` button does. The other view opens at the same
+  place: Read puts the line the caret was on at its top; Write puts the caret
+  on the line at Read's top and shows it.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a

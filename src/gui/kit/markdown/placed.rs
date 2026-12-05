@@ -622,7 +622,9 @@ pub(super) struct HoleRow {
 pub(super) struct Jump {
     pub row: usize,
     pub below: Pixels,
-    pub key: splat_content_ui::note_draft::headings::HeadingKey,
+    /// A line's source byte (`Want::Line`): its top is the drawn words' line, once built.
+    pub line: Option<usize>,
+    pub want: super::jump::Want,
     /// The note the document is (`Markdown::document`): a jump is landed only by its note.
     pub document: Option<uuid::Uuid>,
     pub landing: super::Landing,
@@ -881,10 +883,23 @@ impl Element for PlacedRows {
         }
         if complete && let Some(jump) = &self.jump {
             // Landed only from complete heights: until then it stays asked.
-            let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
-            let settled = settled_above && self.heights.borrow().settled_above(Some(jump.row));
+            let row_top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
+            // A line's top from the last layout's words (its place in the document, as the
+            // column may have scrolled since), else its row's from the heights: then the jump
+            // waits for the row to be built, and lands on the line in the next frame.
+            let line = jump.line.map(|at| {
+                let presses = self.presses.as_ref()?;
+                let (document_top, _) = presses.document_extent()?;
+                let point = presses.point_at_source(super::source::SourceByte(at))?;
+                Some(bounds.top() + (point.y - document_top))
+            });
+            let top = line.flatten().unwrap_or(row_top);
+            eprintln!("DBG jump row {} line {line:?} row_top {row_top:?}", jump.row);
+            let settled = settled_above
+                && self.heights.borrow().settled_above(Some(jump.row))
+                && line.is_none_or(|line| line.is_some());
             jump.landing
-                .found(jump.document, &jump.key, top, settled, window, cx);
+                .found(jump.document, &jump.want, top, settled, window, cx);
         }
         let mut stops = self.tab_rows.reach(
             self.first..self.end,

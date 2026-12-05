@@ -532,7 +532,8 @@ impl Markdown {
     }
 
     /// Fill `probe` at each layout, so the source byte at a point can be asked outside a mouse
-    /// event (a note's vertical move). Needs `on_press_source`.
+    /// event (a note's vertical move, the line at Read's top). The document tracks its source
+    /// bytes and the geometry of the rows it builds.
     pub fn source_probe(mut self, probe: &SourceProbe) -> Self {
         self.probe = Some(probe.clone());
         self
@@ -951,6 +952,8 @@ impl RenderOnce for Markdown {
             || self.on_task_press.is_some()
             || self.hole.is_some()
             || self.written
+            // A probe answers source bytes at points (`source_probe`).
+            || self.probe.is_some()
             // The start and the end are found by source ranges.
             || self.start > 0
             || self.end.is_some();
@@ -1102,8 +1105,11 @@ impl RenderOnce for Markdown {
             }
         };
         // The drawn rows' geometry: for presses, and for a selection or matches to show on them.
-        let presses = (on_press_source.is_some() || !self.selection.is_empty() || marks.is_some())
-            .then(|| Rc::new(source::Presses::default()));
+        let presses = (on_press_source.is_some()
+            || !self.selection.is_empty()
+            || marks.is_some()
+            || self.probe.is_some())
+        .then(|| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
             *probe.1.borrow_mut() = Some(kept.downgrade());
@@ -1243,10 +1249,33 @@ impl RenderOnce for Markdown {
         // A typed jump to one of the drawn headings: its row's top comes from the heights, and
         // it is taken once they are complete (`placed::Jump`).
         let jump = self.landing.as_ref().and_then(|landing| {
-            let key = landing.wanted(self.document)?;
+            let want = landing.wanted(self.document)?;
+            let key = match &want {
+                jump::Want::Heading(key) => key,
+                // The row whose source holds the byte; the line's own top comes from the drawn
+                // words once the row is built (`placed::Jump::line`).
+                jump::Want::Line(at) => {
+                    let row = rows
+                        .partition_point(|row| {
+                            row.source
+                                .as_ref()
+                                .is_some_and(|source| source.start <= *at)
+                        })
+                        .saturating_sub(1)
+                        .clamp(first, end.max(first + 1) - 1);
+                    return (first < end).then(|| placed::Jump {
+                        row,
+                        below: px(0.0),
+                        line: Some(*at),
+                        want: want.clone(),
+                        document: self.document,
+                        landing: landing.clone(),
+                    });
+                }
+            };
             // The first of the headings with its name that this document draws: from the
             // start on, and not under the hole.
-            let (row, below) = *kept.read(cx).headings.get(&key)?.iter().find(|(row, _)| {
+            let (row, below) = *kept.read(cx).headings.get(key)?.iter().find(|(row, _)| {
                 #[cfg(test)]
                 HEADING_VISITS.with(|n| n.set(n.get() + 1));
                 *row >= first
@@ -1258,7 +1287,8 @@ impl RenderOnce for Markdown {
             Some(placed::Jump {
                 row,
                 below,
-                key,
+                line: None,
+                want: want.clone(),
                 document: self.document,
                 landing: landing.clone(),
             })
@@ -1488,11 +1518,13 @@ pub fn jump_here(
     document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
-    let key = splat_content_ui::note_draft::headings::HeadingKey::of(&heading);
+    let want = jump::Want::Heading(splat_content_ui::note_draft::headings::HeadingKey::of(
+        &heading,
+    ));
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let settled = landing.settled_so_far();
-            landing.found(document, &key, bounds.top(), settled, window, cx);
+            landing.found(document, &want, bounds.top(), settled, window, cx);
         },
         |_, _, _, _| {},
     )

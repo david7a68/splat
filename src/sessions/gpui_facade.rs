@@ -406,6 +406,19 @@ impl Sessions {
         self.reading_note
     }
 
+    /// Write, with the caret at byte `at` of the whole note, shown once by the page's editor
+    /// (`gv_take_caret_to_show`): the place the DM read last.
+    pub fn gv_show_in_write(&mut self, at: usize) {
+        let Some(session) = self.selected else {
+            return;
+        };
+        self.caret_to_show = self
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.body.place_now(at..at))
+            .map(|place| (session, place));
+    }
+
     pub fn gv_toggle_reading(&mut self) {
         self.reading_note = !self.reading_note;
         // Read or Write is the DM's choice of where to be: a rewards jump gives way.

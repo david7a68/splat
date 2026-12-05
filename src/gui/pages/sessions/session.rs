@@ -177,10 +177,11 @@ pub(super) fn render(
             .icon(icon)
             .density(Density::Read)
             .on_click(cx.listener(|root, _, _, cx| {
-                root.app.sessions.gv_toggle_reading();
+                super::note::toggle_reading(root, cx);
                 cx.notify();
             }))
     });
+    root.pages.sessions.note.read_toggle = offers_read.then_some(beside);
     let narrow_details = title_on_own_line.then(|| details(root, cx));
     let tab_row = (!conflict).then(|| {
         div()

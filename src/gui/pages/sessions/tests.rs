@@ -5835,7 +5835,10 @@ fn find_in_the_note() {
     shell.press("escape");
     assert!(shell.bounds("Find").is_none(), "Escape closes the bar");
     assert!(
-        shell.update(move |_, window, cx| note.focused(window, cx)),
+        {
+            let note = note.clone();
+            shell.update(move |_, window, cx| note.focused(window, cx))
+        },
         "the keyboard is back in the note"
     );
     assert!(
@@ -5883,6 +5886,38 @@ fn find_in_the_note() {
         original,
         "and one more the first replace"
     );
+    // Ctrl+E switches Read and Write at the DM's place. Write to Read: the caret's line comes to
+    // Read's top. Read to Write: the caret goes to the line at Read's top.
+    let line_20 = "Lantern line 20 of the night watch.";
+    let at = note_words(&mut shell).find(line_20).expect("line 20");
+    let placed = note.clone();
+    shell.update(move |_, window, cx| placed.set_caret(at, window, cx));
+    shell.settle();
+    shell.press("ctrl-e");
+    shell.settle();
+    let tabs = shell.bounds("Write").expect("Read offers Write");
+    let top = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == words)
+            .map(|(_, at)| at.top())
+    };
+    let shown = top(&mut shell, line_20).expect("line 20 is in Read's view");
+    assert!(
+        shown > tabs.bottom() && shown < tabs.bottom() + px(64.0),
+        "line 20 is at Read's top: {shown:?} below the tabs at {:?}",
+        tabs.bottom()
+    );
+    shell.press("ctrl-e");
+    shell.settle();
+    let back = note.clone();
+    assert_eq!(
+        shell.update(move |_, _, cx| back.read(cx).caret()),
+        at,
+        "Write's caret is on the line at Read's top"
+    );
+    assert!(top(&mut shell, line_20).is_some(), "and Write shows it");
     // Read: a press in the text, then Ctrl+F with the keyboard on the page. The bar opens with
     // its words.
     shell.click("Read");
