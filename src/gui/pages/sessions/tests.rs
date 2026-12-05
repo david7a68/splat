@@ -954,7 +954,10 @@ fn session_carry_over_offered() {
     shell.press("alt-right");
     assert_eq!(open(&mut shell), crossing, "Alt+Right opens The Crossing");
     let words = note_words(&mut shell);
-    set_note(&mut shell, &format!("{words}\nWords during the conflict.\n"));
+    set_note(
+        &mut shell,
+        &format!("{words}\nWords during the conflict.\n"),
+    );
     shell.update(|root, _, cx| {
         root.app.sessions.simulate_disk_change();
         root.app.sessions.flush();
@@ -977,7 +980,10 @@ fn session_carry_over_offered() {
         "the refused Back left nothing ahead to go Forward to"
     );
     assert!(
-        shell.read(|root| root.places.peek(crate::history::Step::Back).is_some()),
+        shell.read(|root| root
+            .places
+            .destination(crate::history::Step::Back, &root.app)
+            .is_some()),
         "The Road to the Burning Shrine is still Back's place"
     );
 }

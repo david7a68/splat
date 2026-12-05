@@ -2572,12 +2572,6 @@ impl Sessions {
         self.selected
     }
 
-    /// Whether the campaign still has the session `id`. Before the notes are read nothing is
-    /// known to be gone.
-    pub fn has_session(&self, id: Uuid) -> bool {
-        self.notes.is_empty() || self.notes.iter().any(|note| note.id == id)
-    }
-
     pub fn open(&mut self, session: Uuid) {
         self.view = View::Notes;
         self.form = None;

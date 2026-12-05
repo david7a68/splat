@@ -468,6 +468,11 @@ fn world_held_npc_row_discard_and_undo() {
     let undo = undo_words(crate::design::outcome::Verb::Discard, &name);
     assert!(shell.bounds(&undo).is_some(), "Discard has {undo:?}");
     shell.capture("world-held-npc__04-held-npc-discarded__1200x800");
+    // Back to the note that is still open only shows the page: the Undo stays.
+    shell.click("Timeline");
+    shell.press("alt-left");
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::World);
+    assert!(shell.bounds(&undo).is_some(), "Back keeps {undo:?}");
     shell.click(&undo);
     assert_eq!(
         shell.read(|root| root.app.world_page.held_npc().map(str::to_owned)),

@@ -414,12 +414,24 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     let second = open(&mut shell).expect("the second encounter");
     assert_ne!(first, second);
     shell.press("alt-left");
-    assert_eq!(open(&mut shell), None, "Alt+Left closes the editor to the list");
+    assert_eq!(
+        open(&mut shell),
+        None,
+        "Alt+Left closes the editor to the list"
+    );
     shell.press("alt-left");
-    assert_eq!(open(&mut shell), Some(first), "Alt+Left opens the first encounter");
+    assert_eq!(
+        open(&mut shell),
+        Some(first),
+        "Alt+Left opens the first encounter"
+    );
     shell.press("alt-right");
     shell.press("alt-right");
-    assert_eq!(open(&mut shell), Some(second), "Alt+Right returns to the second");
+    assert_eq!(
+        open(&mut shell),
+        Some(second),
+        "Alt+Right returns to the second"
+    );
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
     shell.click("Move down");

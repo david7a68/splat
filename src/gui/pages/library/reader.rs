@@ -390,7 +390,7 @@ fn entry(
         .child(toolbar(
             &view,
             root.places
-                .peek(crate::history::Step::Back)
+                .destination(crate::history::Step::Back, &root.app)
                 .is_some_and(crate::places::Place::in_library),
             cx,
         ))

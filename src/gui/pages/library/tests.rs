@@ -665,6 +665,60 @@ fn library_keys() {
     assert_eq!(open(&mut shell), Some(second.clone()), "Alt+Left goes Back");
     shell.press("alt-right");
     assert_eq!(open(&mut shell), Some(first), "Alt+Right goes Forward");
+    // Back, then another entry: what was ahead is gone, so Forward does nothing.
+    shell.press("alt-left");
+    assert_eq!(open(&mut shell), Some(second.clone()));
+    let third = name(&mut shell, 2);
+    shell.update(|root, _, cx| {
+        let row = root.app.library.entry_row(2, None).expect("a third row");
+        root.app.library.press_entry(row.note);
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(
+        open(&mut shell),
+        Some(third.clone()),
+        "the third entry opens"
+    );
+    shell.press("alt-right");
+    assert_eq!(
+        open(&mut shell),
+        Some(third.clone()),
+        "another entry ends what Forward had"
+    );
+    shell.press("alt-left");
+    assert_eq!(
+        open(&mut shell),
+        Some(second),
+        "Back returns to the entry it left"
+    );
+    // A reload passes through a list with nothing read: no place, so Forward still has the third.
+    reload(&mut shell);
+    shell.press("alt-right");
+    assert_eq!(
+        open(&mut shell),
+        Some(third.clone()),
+        "a reload is no visit"
+    );
+    // A draft on the open entry: Back from another page to it only shows it, and keeps the draft.
+    shell.click("Edit Markdown");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.type_text(DRAFT_WORDS);
+    shell.click("Timeline");
+    shell.press("alt-left");
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Library);
+    assert_eq!(open(&mut shell), Some(third));
+    assert!(
+        shell.read(|root| root.app.library.dirty()),
+        "the draft stays"
+    );
+    shell.press("alt-right");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        crate::Page::Timeline,
+        "Back to the open entry was a step, not a refusal"
+    );
 }
 
 /// The list heading's count groups its thousands (`design::count`): a search that matches over a thousand entries says `SEARCH RESULTS 1,234`.

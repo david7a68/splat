@@ -50,8 +50,7 @@ pub(crate) fn step(root: &mut SplatRoot, step: Step, cx: &mut Context<SplatRoot>
     }
 }
 
-/// Once a frame, after the frame logic moved: the place the window shows now.
+/// After the root drew the page: the place the window shows now.
 pub(crate) fn observe(root: &mut SplatRoot) {
-    let now = root.app.place();
-    root.places.observe(now);
+    root.places.observe(&root.app);
 }

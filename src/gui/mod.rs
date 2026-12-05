@@ -390,7 +390,6 @@ impl SplatRoot {
             }
         }
         self.remember(cx);
-        places::observe(self);
     }
 
     /// Close the window, or, while an Apply writes, as soon as its result is in.
@@ -968,6 +967,8 @@ impl Render for SplatRoot {
             // The session banner sits at the bottom, so it never moves `Next turn` under a
             // pointer parked on it (`Sessions::banner`).
             .children(banner);
+        // After the page drew: its list answered its search, so the place is what was shown.
+        places::observe(self);
         let dialogs = [
             self.app
                 .copy_dialog

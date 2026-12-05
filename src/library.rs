@@ -357,7 +357,7 @@ fn moved_note(root: &Path, id: Uuid, old: &str) -> Result<Option<(String, String
 }
 /// An entry the window's Back or Forward returns to (its owner and path), with the list as it
 /// was there (scope, section, search). Two places are one place when they name one file.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     owner: OwnerKey,
     path: String,
@@ -366,8 +366,8 @@ pub struct Place {
     search: String,
 }
 impl Place {
-    fn find(&self, notes: &[Note]) -> Option<usize> {
-        file_at(notes, (self.owner, &self.path))
+    fn find(&self, loaded: &Loaded) -> Option<usize> {
+        loaded.file(self.owner, &self.path)
     }
 
     /// Whether `other` names the same file, whatever the list showed there.
@@ -2015,18 +2015,34 @@ impl Library {
     pub fn has_place(&self, place: &Place) -> bool {
         self.loaded
             .as_ref()
-            .is_none_or(|loaded| place.find(&loaded.notes).is_some())
+            .is_none_or(|loaded| place.find(loaded).is_some())
+    }
+
+    /// Whether the page is settled: the notes are loaded and no load runs. A reload clears the
+    /// open entry for a time; that time is no place. The window reads the place after the page
+    /// drew (`gui::places::observe`), so the list has answered its search by then.
+    pub fn settled(&self) -> bool {
+        self.loaded.is_some() && self.pending.is_none()
+    }
+
+    /// Whether the page shows `place` now, entry and list alike, compared without a copy.
+    pub fn shows(&self, place: &Place) -> bool {
+        self.settled()
+            && self.scope == place.scope
+            && self.section == place.section
+            && self.search == place.search
+            && self.loaded.as_ref().is_some_and(|loaded| {
+                self.selected()
+                    .and_then(|at| loaded.notes.get(at))
+                    .is_some_and(|note| note.owner.key() == place.owner && note.path == place.path)
+            })
     }
 
     /// The window's Back or Forward to `target`: its entry opens with the list as it was there.
     /// While a draft is open the draft stays, and the entry opens beside it in Lookup (`peek`), as
     /// a link does. True when the entry opened here.
     pub fn open_place(&mut self, target: &Place) -> bool {
-        let Some(index) = self
-            .loaded
-            .as_ref()
-            .and_then(|loaded| target.find(&loaded.notes))
-        else {
+        let Some(index) = self.loaded.as_ref().and_then(|loaded| target.find(loaded)) else {
             return false;
         };
         if self.dirty() {

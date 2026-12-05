@@ -4327,12 +4327,17 @@ impl Encounters {
             .map(|draft| draft.id)
     }
 
-    /// Whether the campaign still has the encounter `id`. While the campaign is read nothing is
-    /// known to be gone.
+    /// Whether the campaign still has the encounter `id`, by the templates' id index. While
+    /// the campaign is read nothing is known to be gone.
     pub fn has_encounter(&self, id: Uuid) -> bool {
         self.snapshot
             .as_ref()
-            .is_none_or(|snapshot| snapshot.templates.iter().any(|template| template.id == id))
+            .is_none_or(|snapshot| snapshot.templates.first_with_id(id).is_some())
+    }
+
+    /// Whether the campaign's encounters are read: the page is settled.
+    pub fn is_read(&self) -> bool {
+        self.snapshot.is_some()
     }
 
     /// The window's Back or Forward to this page: the encounter `id` opens in the editor, or,
