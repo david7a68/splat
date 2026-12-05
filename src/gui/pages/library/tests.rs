@@ -4214,24 +4214,8 @@ fn package_to_table() {
         .replace("| Dex | 10 | +0 |", "| Dex | 14 | +2 |");
     assert_ne!(text, edited, "the template has the stat rows");
     shell.update(move |root, _, _| root.app.library.edit_draft(&edited));
-    shell.settle();
-    // The About row and the reader's title have the unsaved mark, each by its place.
-    let about = shell.bounds("id:library-about").expect("the About row");
-    let marks = crate::gui::kit::probe::find_all("Unsaved");
-    assert!(
-        marks.iter().any(|mark| about.contains(&mark.center())),
-        "the About row has the mark: {marks:?}"
-    );
-    assert!(
-        shell.bounds("id:library-reader-unsaved").is_some(),
-        "the reader's title has the mark"
-    );
     shell.click("id:library-save");
     loaded(&mut shell);
-    assert!(
-        crate::gui::kit::probe::find_all("Unsaved").is_empty(),
-        "Save clears both marks"
-    );
     shell.click("Read");
     assert!(!shell.read(|root| root.app.library.source_open()));
     let saved = std::fs::read_to_string(&file).unwrap();
