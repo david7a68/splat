@@ -262,19 +262,19 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Field block | `field(caption, Option<help>, Option<error>, control) -> Div`, `help(words) -> Div` | Caption, control, help, error, then `L`. See [Fields and help](#fields-and-help) |
 | Value block (`value_block`) | `ValueBlock::new(HeadingRow::new(title).note(HeadingNote::..).action(Button), first).field(..).save_row(..).messages(Vec<Message>)` or `.end()` | One settings value: heading row, field, save row, its messages. Its stages are typed: a field comes before its save row |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, link)` | `Label: a · b` on its own line (no line ends at a dot). A stat tile whose value rolls. A label that holds its own number says `Str: 8` |
-| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink).entry(name).roller(Option<row>)` | A number that rolls (a sheet's modifier, save, skill). It asks through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
-| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words) |
+| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words). With the keyboard on a segment, Left and Right choose the one before or after it and wrap; a field in the page keeps its own Left and Right |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws the partly-chosen dash. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().on_click(f))` | A row's `⋯`, `New ▾`. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().key(words).detail(words).on_click(f))` | A row's `⋯`, `New ▾`. `MenuItem::detail(words)`: one muted `Small` line under its words that says what the choice is (a tile kind's `about`), inside the item's one target, read as part of its name; a blocked reason takes its place. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a page draws itself (the note's `/` menu) starts from it |
 | Creature filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open. The caller keeps the filter |
-| Menu layer | `menu::layer_for(&id, content)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
+| Menu layer | `menu::layer_for(&id, content, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
@@ -301,6 +301,26 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 Menus, drop-downs and popovers keep which one is open in a GPUI global (`kit::menu`), so there is no
 open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, cx)` and
 `close_open_popup` exist for keys.
+
+- A press outside an open layer closes it and does nothing else: it presses no control under it,
+  opens no other menu and gives no splitter the keyboard. There is one path for it: each open layer
+  marks the place it covers (`menu::dismiss_outside`, the kit's layers and the note's `/` menu), and the
+  root takes the press before any control hears it (`menu::press_outside`). A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back
+  to what had it when the layer opened; a close by the pointer leaves it where the pointer put it.
+- A menu's keys (`MenuButton`, `Dropdown`, `StatusMenu`): as it opens, its chosen item, else its first
+  enabled one, has the keyboard. Down and Up move over the enabled items and wrap at the ends; Home and
+  End go to the first and the last; a typed letter or digit goes to the next enabled item whose words
+  start with it. Enter or Space acts and closes the menu. These keys come before a page's own keys
+  (the Library's Up, Down and Space). A blocked item takes no keyboard. The row with the keyboard comes
+  into view as the menu opens and after each key.
+- A menu knows each choice by its identity, never by its place. A choice of the app's own words is
+  its words (`MenuItem::new`, `Dropdown::new`); a choice of the DM's data is its object's id
+  (`MenuItem::keyed(id, words)`, `Dropdown::keyed(id, name, [(value, words)], chosen)`), so two
+  encounters of one name stay two choices. Two choices of one menu with one identity stop a debug
+  build. When the choice with the keyboard leaves the list (a sync removed it), the menu closes before
+  a key can act on the choice in its place.
+- A menu item may show the key that does the same outside the menu (`MenuItem::key`, `F2`): faint
+  `Small` at the row's end, as a button's key.
 
 - A layer opens under its trigger, or above it when it does not fit below and there is more room above.
   It stays inside the pane body (above the footer, clear of the scroll bar's lane) or the side column that
@@ -348,7 +368,7 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   `Read` height and wrap their words inside the list. Groups of choices have a rule between them
   (`All`, then `D&D 2024` and the packages). One command may follow the choices below a rule
   (`Add campaign`).
-- With the keyboard: Enter or Space opens the list on the chosen row; the arrow keys and Tab move, and
+- With the keyboard: Enter or Space opens the list on the chosen row; the menu's keys above move, and
   the focused row is always in view; Enter or Space chooses; Escape closes. Focus then goes back to the
   control. A blocked drop-down closes its list, takes no choice or command, shows a lock and says why on
   hover and in its accessible description.
@@ -825,7 +845,7 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   goes with it. The fit is chosen again only when the data or the metrics change.
 - The run strip on other pages (M0274, M0275) fits by the same rules: its title (`Round 3`, or the run's
   state and name), `<name>’s turn` in the turn colour and `Next: <name>` in the next colour, then its end
-  (Next turn, Back to run and the statuses), right to left. `Next: …` goes first; then the turn's name
+  (Next turn, Undo, Back to run and the statuses), right to left. `Next: …` goes first; then the turn's name
   gives up whole words, then letters, never all of them (at least its first letter and copy mark); the end
   never shortens. A shortened piece keeps its whole words as its name and hover.
 - The Add strip has `Add` in its own `Label` column and one line of quiet icon-and-word buttons. It shows
@@ -843,10 +863,28 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   A click on the image closes it. A known size (from the file's header) sizes the modal before the image
   loads, fitted to the window and never grown.
 
+- Find (`kit::find`, Ctrl+F): one action, bound once and taken by where the keyboard is. A host of a text
+  (a `kit::Pane` with `find`, the session note) draws a `FindBar` above its scroll and gives its documents
+  the same `FindHandle` (`Markdown::find`, `NoteEditor::find`, `EntryView::find`). The bar is one control
+  high: the `Find` field, the count (`3 of 12`, `No matches`) in muted `Small`, then `Previous match`
+  (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. Matches are tinted
+  behind their words (`found`), the current one stronger (`found_current`), only on the rows built; the
+  current one comes into the column's view a third of the way down. Escape closes the bar and gives the
+  keyboard back where it was at the last Ctrl+F from outside the bar; the bar keeps its words for the next
+  open. With the keyboard on no text,
+  Ctrl+F opens the bar of the text the DM last pressed in (while no control holds the keyboard); else a kit
+  search field (`TextField::search`) in the keyboard's part of the window (the page, or the side panel)
+  takes the keyboard with its words selected; else the first text's bar opens. While a raised layer is drawn
+  (a `Dialog`, a `kit::layer` menu, the full-size figure, the slash menu), Ctrl+F chooses only from the
+  targets in the top layer and does nothing under it: a new raised layer starts with `find::layer_start`.
+
 ### Known gaps
 
 The GPUI app does not yet meet these rules:
 
+- Find marks only what the Reader draws: the note editor's open block (its source) and an entry's
+  headings, stat block numbers and tiles show no mark, and a match in hidden source (a link's target)
+  counts with no mark. A DM screen tile has no find bar.
 - Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
   (`Markdown::selection`), and a table's tint takes whole rows, not cells. A sheet's roll
   numbers and attack tiles (Party, the Run's linked sheet) are not Tab stops: no reader column there brings
@@ -2718,7 +2756,12 @@ and Review stay. The dock's selected name follows the dock's rule.
 
 Overflow clips above a separate page-filled band and hairline. Count rows above and below, including rows cut
 by the edge, and their Conflict, 0 HP and Bloodied states. Each turn scrolls current and next rows into view.
-Other pages keep the strip's turn, conflict, secondary Back to run and primary Next turn. The strip's conflict
+Other pages keep the strip's turn, conflict, secondary Back to run, `Undo` and primary Next turn. The strip's
+`Undo` is the run's one Undo of its newest step (`Run::undo`, as the header's), so a Next turn pressed on the
+strip has the same Undo as on the Run page. It shows only while that newest step is a Next turn
+(`Run::newest_is_next_turn`): the strip takes back only what it does, and another step is undone on the Run
+page. A refusal shows before it in words, `Not undone:` and the run's reason, cut with `…` and whole in hover.
+The strip's conflict
 follows the header's rule: one link, `Sync conflict: <name>` when it fits, else `Conflict: <name>`, which opens
 the conflict in the run.
 
@@ -3828,8 +3871,15 @@ readable, and offer Add for transcript markers rather than placing them automati
 ## The DM screen
 
 The DM screen is the page the DM keeps open at the table. It shows **tiles** on a **grid**, and each tile
-shows part of the session being played or of the campaign. It is for play only: with no session being
-played, the page is the empty state `No session is being played` with one action, `Go to Sessions`. Its rail
+shows part of the session being played or of the campaign. Its tiles act only in play: with no session being
+played, the page is the empty state `No session is being played`. Its words say when a session plays (a fight
+is open, a recording is live, or its note is dated today or later), and its next steps follow as controls:
+`Resume fight` (primary) while a fight is paused, `New session` (on Sessions, primary when no fight is
+paused), and `Arrange`. Arrange needs no session: it shows the grid with its tiles' stand-ins. `Arrange`
+waits, with its reason under the controls in muted `Small`, while the room is stacked (the band's words) or
+`DM screen.json` cannot be read (`Fix DM screen.json to arrange tiles.`); then the file's fault follows, the
+same message as the page's fault view. A press on `New session` goes to the new-session form; one that is
+open already is shown as it is. Its rail
 item `DM screen` is the rail's first item, above the Run slot. No page change happens on its own: a session
 that starts does not open the DM screen.
 
@@ -3842,7 +3892,7 @@ separate tiles.
 - A grid has 12 columns that share the page's room, with `L` between tiles, from the page's text edge to `L`
   before its scroll bar's lane, so the last column is as clear of the lane as of another column. Its
   rows are one height, the **row height**: 72 px by default, 48 to 120 px in steps of 4, set in Arrange mode
-  with a `stepper` named `Row height`. A tile's place is whole cells: a column, a row, a span of columns and
+  with a `stepper` named `Row height`, with its unit `px` after it. A tile's place is whole cells: a column, a row, a span of columns and
   a span of rows (`screen::Place`). No two tiles of a grid share a cell.
 - A tile is as tall as its rows and the gaps between them, and it never grows with its content: beyond its
   room its body scrolls inside it. So a change in one tile never moves another tile.
@@ -3861,7 +3911,7 @@ separate tiles.
   from the left: the
   shown grid's name at the left. With several grids the name opens a menu of grid names, with a check on
   the grid shown. Where space allows, the band also shows a 24 px dot for each grid with previews.
-  At the right is `Arrange`. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
+  At the right are `Keys` and `Arrange`. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
   **preview** in a raised layer above it: the grid's name in `Strong` and its outline, one hairline box for
   each tile at its place, 192 px wide. A preview row is at least one `Small` line and its padding high, so
   every box holds its tile's title in `Small` (cut with `…` in a narrow box). The preview draws no tile
@@ -3887,7 +3937,7 @@ a change it did not see.
   made its handler (a view the tile hosts, such as Lookup's Trackers, too). A field's typed words and its
   blur do not pass a gate: a kind's handler comes from the tile contract (`tile::on`), which checks the
   same rule. A tile's amount field ends when its tile is hidden (another grid, Arrange, another page).
-- **Arrange.** `Arrange` in the band turns it on, and `Done` (primary, Enter, Escape) ends it; Enter is
+- **Arrange.** `Arrange` in the band (or in the empty state, with no session played) turns it on, and `Done` (primary, Enter, Escape) ends it; Enter is
   `Done` while the keyboard is on a tile itself or on no control (a focused `Remove` or the row height's
   field takes its own Enter). No tile acts. In Arrange a tile shows a stand-in in place of its content: its
   title line, and under it, when its settings say more than its title, one muted `Small` line of them (a
@@ -3899,7 +3949,7 @@ a change it did not see.
   gap and a row gap (at the gap's centre), none under a tile, for the rows in use and two more or for the
   rows that fill the room, whichever is more; only the rows in view are painted.
   A small form opened in Arrange (a tile's settings, `Rename`) is Arrange's: when Arrange ends (`Done`, a
-  room that turns stacked, the session no longer played), it closes and its words go, with no write.
+  room that turns stacked), it closes and its words go, with no write.
   While `DM screen.json` cannot be read, Arrange waits (`Mode::Waiting`): the page shows the file's fault,
   and the form open is kept with its words, not drawn, and nothing writes it; when the file reads again
   on the same grid, Arrange comes back with the form as it was (its refusal that the file could not be
@@ -3913,24 +3963,27 @@ a change it did not see.
     plain warning-colour `Small` (`Taken` when more than one tile is in the way). The tile being dragged is
     faded until the drag ends. A release
     over taken cells puts the tile back. Escape drops a drag with no write; so does a change of the grid
-    shown, a change of the tile from outside, a room that turns stacked, a file that cannot be read, and
-    the session no longer played.
+    shown, a change of the tile from outside, a room that turns stacked, and a file that cannot be read.
+    Arrange shows the grid whether a session is played or not (`Mode::holds_grid`), so a session that
+    stops does not end it.
   - **Resize.** A 24 px handle at the tile's bottom right corner changes its spans; its grip is drawn
     12 px, muted, and in the text colour on hover. It stops at the tile kind's least span, at column 12, and
     at another tile: the outline (with the title, as for a move) shows the span the tile reaches, the tile is
     faded, and a release writes that span.
   - **Keys.** With a tile focused, the arrows move it by one cell, Shift with an arrow changes its span, and
     Delete removes it. A move or a span that is not free does nothing.
-  - **Add.** `Add tile` in the band is a menu of the tile kinds, at least as wide as its button. The new tile takes the first free place of
+  - **Add.** `Add tile` in the band is a menu of the tile kinds, at least as wide as its button. Each kind
+    has one muted line under its name that says what it shows, from the kind's own row (`Spec::about`), so
+    a kind cannot exist without it; `Add tab` shows the same lines. The new tile takes the first free place of
     its default span in reading order and comes into view. For a Section tile the heading picker opens
     first. Choosing a heading adds the tile. Cancel and Escape leave the grid as it was.
   - **Grids.** In Arrange mode the band shows the grids' names as tabs in place of the dots, then `Add grid`,
     and a `⋯` for the shown grid (a 24 px icon button named `More for grid “<name>”`) with `Rename` (a
     small dialog) and `Remove grid`. A new grid is named
     `Grid N`, is empty, and is shown. Two grids may have one name; each tab is its grid's. A blank name is
-    refused, and the dialog stays open with `Give it a name.` At the band's right end are `Add tile`, `Row
-    height` (its name in muted `Small` before the stepper: − and + move by 4, and a typed height is taken
-    whole, to the nearest step, on Enter or when the field loses the keyboard) and `Done`.
+    refused, and the dialog stays open with `Give it a name.` At the band's right end are `Keys`, `Add tile`, `Row
+    height` (its name in muted `Small` before the stepper and `px` after it: − and + move by 4, and a typed
+    height is taken whole, to the nearest step, on Enter or when the field loses the keyboard) and `Done`.
     The last grid cannot be removed (`A DM screen has at least one grid.`).
 - **Undo.** Each arrange act (a move, a resize, an add, a remove, a change of settings, a grid added, renamed
   or removed) leaves a result line with `Undo` in the shared footer above the grid band. Its owner is
@@ -4015,7 +4068,11 @@ a change it did not see.
   Alt+1 to Alt+9 go to tile N. The page's keys work wherever the keyboard is while the page is shown (a rail
   item just pressed, Lookup beside it), but a character typed while a field has the keyboard is the field's
   (`kit::field::typing`). In a tile, Tab reaches each control. The keys below act while their tile has
-  the keyboard; no key hint is drawn.
+  the keyboard. One table holds the page's keys (`keys::KEYS`: what each does, when, its keystroke and its
+  words): the page dispatches each key by its row, and `Keys` in the band (a quiet button, in Play and in
+  Arrange) opens the same rows in a raised layer, by `On the DM screen`, `In a tile` and `In Arrange`. A
+  row a tile dispatches is in the table for the list. Ctrl+1 to Ctrl+9 show grid N here; on the Run page
+  they arm an action, and a run tile takes no Ctrl+digit, so one press never does both.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
 - **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper. A kind declares its
@@ -4222,7 +4279,9 @@ Each kind has a least span, below which a resize stops, and a default span for a
 
 - One item for each player with the party bar's parts and its order of what gives way ([Party
   bar](#party-bar)): a 24 px portrait, the first name, the HP readout over its bar, temporary HP, the HP
-  state's icon and word, then `AC`, `Per`, `Ins`, `DC`.
+  state's icon and word, then `AC`, `Per`, `Ins`, `DC`, then the player's conditions in the run's words
+  and condition colour (`Bless 9 · Prone`), in the room left and cut with `…` (whole in hover). In a
+  wrapped item they end the HP line.
 - In a tile at least as wide as it is tall, the items are rows of one `Scan` height, each on one line, and
   the rows are a table: each part starts at one x in every row (the name, the HP readout, a slot for
   temporary HP and the HP state, then `AC`, `Per`, `Ins`, `DC`), so the DM reads a stat down its column. A
@@ -4263,7 +4322,9 @@ Each kind has a least span, below which a resize stops, and a default span for a
   encounter's name opens it in Lookup, on the row of the fight that may still go on too while the campaign
   has its encounter; a group's name shows the Sessions page with that group's editor
   open, as the plan's own link does.
-- The chosen row's action is in the text colour; other rows' actions are muted. When the tile is narrow,
+- The chosen row's action is in the text colour; other rows' actions are muted. A fight that may still go
+  on offers its result first: its line (`Party won · Round 3`) is in the text colour, and `Continue fight`
+  shows its icon only (its words in hover and its name) until its row has the keyboard. When the tile is narrow,
   an action gives way first: its icon only, with its words in hover and in its accessible name. A name
   that does not fit is cut with `…` and keeps a least width.
 - Up and Down move between rows, and Enter is the row's action. The name is a link to the encounter or

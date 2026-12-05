@@ -228,6 +228,7 @@ pub(super) fn add_menu(
         let key = key.clone();
         menu = menu.item(
             kit::MenuItem::new(kind.spec().title)
+                .detail(kind.spec().about)
                 .blocked(blocked)
                 .on_click(cx.listener(move |root, _, window, cx| {
                     if tile::plays_on(root, window, cx, key.grid()) {
@@ -249,8 +250,9 @@ pub(super) fn add_menu(
     }
     let key = key.clone();
     menu.item(
-        kit::MenuItem::new("Entry")
-            .blocked(too_small(data, crate::screen::ENTRY_LEAST))
+        kit::MenuItem::new(crate::screen::ENTRY.title)
+            .detail(crate::screen::ENTRY.about)
+            .blocked(too_small(data, crate::screen::ENTRY.least))
             .on_click(cx.listener(move |root, _, window, cx| {
                 if tile::plays_on(root, window, cx, key.grid()) {
                     entries::open_search(root, &key, cx);

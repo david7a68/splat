@@ -3614,9 +3614,15 @@ impl Sessions {
         }
     }
 
+    /// The new-session form, for every way in (the page's `New session`, the Notes panel's,
+    /// the DM screen's). A form open already is the DM's work: it is shown as it is, never
+    /// replaced by a blank one.
     fn open_form(&mut self) {
         self.list_only = false;
         self.focus_form_title = true;
+        if self.form.is_some() {
+            return;
+        }
         // A template edited a moment ago is the one a new session starts from.
         self.flush();
         self.refresh();

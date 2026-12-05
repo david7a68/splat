@@ -309,12 +309,12 @@ pub(super) fn fields(
         .child(label("Belongs to"))
         .child(
             div().flex_1().child(
-                kit::Dropdown::new(
+                kit::Dropdown::keyed(
                     ElementId::Name(format!("group-belongs:{key}").into()),
                     "Belongs to",
                     view.belongs
                         .iter()
-                        .map(|(_, name)| name.clone())
+                        .map(|(id, name)| (format!("{id:?}"), name.clone()))
                         .collect::<Vec<_>>(),
                     view.belongs_chosen,
                 )

@@ -8,7 +8,7 @@
 //! range stays as typed, and never jumps back to the old number between keys. Each whole number
 //! typed is the value at once, or with `.on_enter_or_leave()` only on Enter or when the well loses
 //! the keyboard (one command for a running fight). Escape, − and + drop the typed words; so does
-//! leaving the well.
+//! leaving the well. Up and Down in the well do what + and − do, and nothing at a limit.
 //!
 //! ```ignore
 //! kit::Stepper::new(("hp", id), "Current HP", hp, 0..=max)
@@ -19,8 +19,8 @@ use super::{IconButton, TextField};
 use crate::gui::icons;
 use crate::gui::theme::{Density, Type, XS};
 use gpui::{
-    App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
-    div, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, Styled, Window, div, px,
 };
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -245,7 +245,30 @@ impl RenderOnce for Stepper {
         };
         let at_once = !self.on_enter_or_leave;
         let shown = self.shown;
+        let (less, more) = (
+            shown.step(value, -self.step).clamp(low, high),
+            shown.step(value, self.step).clamp(low, high),
+        );
+        // Up and Down in the well: a step, as + and − take it. The well's text input binds them to
+        // its caret moves, so the stepper takes them before it (the capture phase).
+        let key_step = |to: i64| {
+            let (send, disabled) = (send(to, self.on_change.clone()), self.disabled);
+            move |window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                if !disabled && to != value {
+                    let key = gpui::ClickEvent::Keyboard(gpui::KeyboardClickEvent {
+                        button: gpui::KeyboardButton::Enter,
+                        bounds: gpui::Bounds::default(),
+                    });
+                    send(&key, window, cx);
+                    window.refresh();
+                }
+            }
+        };
+        let (up, down) = (key_step(more), key_step(less));
         div()
+            .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| up(window, cx))
+            .capture_action(move |_: &gpui_component::input::MoveDown, window, cx| down(window, cx))
             .flex()
             .flex_row()
             .flex_none()
@@ -259,10 +282,7 @@ impl RenderOnce for Stepper {
                     format!("Decrease {}", self.name),
                 )
                 .disabled(self.disabled || value <= low)
-                .on_click(send(
-                    shown.step(value, -self.step).clamp(low, high),
-                    self.on_change.clone(),
-                )),
+                .on_click(send(less, self.on_change.clone())),
             )
             .child(
                 TextField::new(child("well"), words)
@@ -294,10 +314,7 @@ impl RenderOnce for Stepper {
             .child(
                 IconButton::new(child("more"), icons::ADD, format!("Increase {}", self.name))
                     .disabled(self.disabled || value >= high)
-                    .on_click(send(
-                        shown.step(value, self.step).clamp(low, high),
-                        self.on_change,
-                    )),
+                    .on_click(send(more, self.on_change)),
             )
     }
 }

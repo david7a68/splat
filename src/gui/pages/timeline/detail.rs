@@ -495,10 +495,10 @@ fn form(
             "Session",
             None,
             None,
-            kit::Dropdown::new(
+            kit::Dropdown::keyed(
                 part(id, "session"),
                 "Session of this event",
-                options,
+                super::session_keys(&ids).zip(options),
                 chosen,
             )
             .on_select(cx.listener(move |root, at: &usize, _, cx| {
@@ -610,10 +610,12 @@ fn form(
         "Place after",
         None,
         None,
-        kit::Dropdown::new(
+        kit::Dropdown::keyed(
             part(id, "place-after"),
             "Place this event after",
-            options,
+            std::iter::once("start".to_owned())
+                .chain(others.iter().map(|at| event_ids[*at].clone()))
+                .zip(options),
             Some(chosen),
         )
         .on_select(cx.listener(move |root, at: &usize, _, cx| {

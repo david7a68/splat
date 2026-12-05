@@ -163,6 +163,8 @@ pub struct NoteEditor {
     heading_rules: bool,
     /// The pane's side of its typed jump to a heading (`lands`).
     landing: Option<super::markdown::Landing>,
+    /// The find whose matches the drawn blocks mark (`find`).
+    find: Option<super::find::FindHandle>,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -196,6 +198,7 @@ impl NoteEditor {
             typed_here: false,
             heading_rules: true,
             landing: None,
+            find: None,
         }
     }
 
@@ -303,6 +306,14 @@ impl NoteEditor {
     /// across it (a DM screen tile: `Markdown::unruled_headings`).
     pub fn unruled_headings(mut self) -> Self {
         self.heading_rules = false;
+        self
+    }
+
+    /// The host's find (`kit::find`): the drawn blocks mark its matches while its bar is open,
+    /// and its current match comes into the note's view. The open block shows its source as
+    /// typed, unmarked.
+    pub fn find(mut self, find: &super::find::FindHandle) -> Self {
+        self.find = Some(find.clone());
         self
     }
 
@@ -440,7 +451,13 @@ impl RenderOnce for NoteEditor {
                     self.managed,
                     self.heading_rules,
                 ),
-                (&state, &probe, &scroll, self.landing.as_ref()),
+                (
+                    &state,
+                    &probe,
+                    &scroll,
+                    self.landing.as_ref(),
+                    self.find.as_ref(),
+                ),
             )
         };
         // In the caller's page (`scroll_in`) the note is part of the page: no box, no fill, its
@@ -638,11 +655,12 @@ fn document(
         Option<splat_content_ui::note_editor::Managed>,
         bool,
     ),
-    (state, probe, scroll, landing): (
+    (state, probe, scroll, landing, find): (
         &Entity<NoteState>,
         &SourceProbe,
         &ScrollHandle,
         Option<&super::markdown::Landing>,
+        Option<&super::find::FindHandle>,
     ),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
@@ -657,6 +675,7 @@ fn document(
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .when_some(landing, |reader, landing| reader.lands(landing))
+        .when_some(find, |reader, find| reader.find(find))
         .source_probe(probe)
         // The Reader says only what the press is on; the byte comes from the editor's one
         // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.

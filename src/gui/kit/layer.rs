@@ -289,6 +289,8 @@ impl Element for Placed {
         if self.shown
             && let Some(child) = self.child.as_mut()
         {
+            // Ctrl+F finds only in the open layer (`kit::find`).
+            super::find::layer_painted(window, cx);
             child.paint(window, cx);
         }
     }

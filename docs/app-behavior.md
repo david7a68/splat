@@ -9,7 +9,7 @@ This reference describes how Splat behaves across pages. The
 - The campaign switcher stays above the sidebar pages. **DM screen** comes
   first: while a session is played it shows the party and the open fight as
   tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
-  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid.
+  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** in its band lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
@@ -19,8 +19,8 @@ This reference describes how Splat behaves across pages. The
   the reader and marks the open one. **Show all** opens the full list in place.
   Use Alt+Left and Alt+Right, or the mouse Back and Forward buttons, in Lookup
   and Library.
-- While a fight is open, other pages show the turn, **Next turn** and
-  **Back to run**.
+- While a fight is open, other pages show the turn, **Next turn**, **Undo**
+  and **Back to run**.
 - Drag a pane divider to resize it. With its divider focused, use Left or Right
   to resize it in 16 px steps or Home to reset it. Splat remembers your widths.
 - At narrow widths, the Session plan and note have separate tabs. The same
@@ -35,6 +35,14 @@ This reference describes how Splat behaves across pages. The
 - The session note's Write draws the note as Read does, line for line, and
   shows the block with the caret as Markdown in its place. The keys and the
   mouse move through the whole note; Undo covers the whole note.
+- Ctrl+F finds where the keyboard is. In a note (Write or Read) or a Library or
+  Lookup entry, a find bar opens above the text: it marks every match, ignoring
+  case, and says `3 of 12`. Enter and Shift+Enter go to the next and previous
+  match and bring it into view; Escape closes the bar and gives the keyboard
+  back. After a press in a note or an entry, Ctrl+F finds in it. Elsewhere,
+  Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
+  Lookup has the keyboard), its words selected. While a dialog or a menu is
+  open, Ctrl+F finds only in it, and does nothing to the page under it.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a
@@ -78,6 +86,15 @@ This reference describes how Splat behaves across pages. The
   remaining parts. Replacing a processed result requires confirmation.
 - The sidebar keeps **Processed** and any warning until a later job replaces the
   result. Opening the session clears the unread notice.
+- **Delete…** asks first. It moves the recording and the files made from it to
+  the system Trash, and the result names each file that moved, stayed or was
+  gone. Splat has no Undo for it: put the files back from the Trash. When the
+  disk has no Trash, the dialog says that the delete is for good and cannot be
+  undone, and its button is **Delete for good**. A delete that the system
+  refuses stops at that file, and the result says which files moved.
+- **Process again…** moves a review or warning that the new result does not have
+  to the Trash, and its message says so (or that it is deleted for good where the
+  disk has no Trash).
 - The run notice leaves room for Undo. The short label keeps the action, amount
   and copy number. Hover for the full text. Sync conflicts appear before
   recording silence, which appears before connection notices.
