@@ -11,6 +11,8 @@ struct RollState {
     key: String,
     result: Option<String>,
     value: Option<i64>,
+    /// The row the result matched, as the table is written (0 is the header).
+    row: Option<usize>,
 }
 
 /// The words a reader shows.
@@ -90,7 +92,10 @@ const REQUEST: Slot<TableRoll> = Slot::new("roll_table_request");
 
 /// The table that asked for the pending roll, and its marker key, so its result goes back to
 /// that reader only.
-const REQUESTER: Slot<(TableKey, String)> = Slot::new("roll_table_requester");
+/// The table that asked for the roll, its key, and its rows' results with their rows as written
+/// (`Rolls::rows`), which find the row the result matched.
+const REQUESTER: Slot<(TableKey, String, Vec<(i64, i64, usize)>)> =
+    Slot::new("roll_table_requester");
 
 pub fn take_roll(ctx: &StateContext) -> Option<TableRoll> {
     ctx.take(REQUEST)
@@ -98,7 +103,7 @@ pub fn take_roll(ctx: &StateContext) -> Option<TableRoll> {
 
 /// Show a roll's result under its table, in the reader that asked for it.
 pub fn settle_roll(ctx: &StateContext, result: String) {
-    let Some((table, key)) = ctx.take(REQUESTER) else {
+    let Some((table, key, ranges)) = ctx.take(REQUESTER) else {
         return;
     };
     let mut state = state_or_new(ctx, table, &key);
@@ -106,6 +111,12 @@ pub fn settle_roll(ctx: &StateContext, result: String) {
         .split_whitespace()
         .nth(1)
         .and_then(|word| word.parse().ok());
+    state.row = state.value.and_then(|value| {
+        ranges
+            .iter()
+            .find(|(min, max, _)| (*min..=*max).contains(&value))
+            .map(|(_, _, row)| *row)
+    });
     state.result = Some(result);
     ctx.set(roll_state(table), state);
 }
@@ -128,11 +139,11 @@ pub fn carry_in(ctx: &StateContext, moves: impl IntoIterator<Item = (TableKey, O
             ctx.put(roll_state(to), state);
             ctx.put(typed_slot(to), typed);
         }
-        if let Some((asked, key)) = &requester
+        if let Some((asked, key, ranges)) = &requester
             && *asked == from
         {
             match to {
-                Some(to) => ctx.set(REQUESTER, (to, key.clone())),
+                Some(to) => ctx.set(REQUESTER, (to, key.clone(), ranges.clone())),
                 None => {
                     ctx.take(REQUESTER);
                     ctx.take(REQUEST);
@@ -142,21 +153,10 @@ pub fn carry_in(ctx: &StateContext, moves: impl IntoIterator<Item = (TableKey, O
     }
 }
 
-/// The rolled row of a table in one reader (its header is row 0), for any view: the state is
-/// kept in `ctx` under the reader's key.
-pub fn matched_in(
-    ctx: &StateContext,
-    reader: TableKey,
-    marker: &Result<Marker, String>,
-    table: &[Vec<String>],
-) -> Option<usize> {
-    let Marker { key, dice, .. } = marker.as_ref().ok()?;
-    let value = state_of(ctx, reader, key)?.value?;
-    table_rows(dice, table)
-        .ok()?
-        .iter()
-        .position(|row| (row.min..=row.max).contains(&value))
-        .map(|row| row + 1)
+/// The row of the table, as written, that its last result in one reader matched (0 is the
+/// header): kept with the result (`settle_roll`), so no draw works it out again.
+pub fn matched_in(ctx: &StateContext, reader: TableKey, key: &str) -> Option<usize> {
+    state_of(ctx, reader, key)?.row
 }
 
 /// The last result line of a table in one reader.
@@ -164,27 +164,28 @@ pub fn result_in(ctx: &StateContext, reader: TableKey, key: &str) -> Option<Stri
     state_of(ctx, reader, key)?.result
 }
 
-/// Ask for a roll of a marked table in one reader: `typed` is a roll the DM
-/// typed, `None` to roll the dice. Its result comes back to this reader (`settle_roll`). The
-/// error is the warning a bad table shows under itself.
+/// Ask for a roll of a marked table in one reader: `typed` is a roll the DM typed, `None` to
+/// roll the dice. Its result comes back to this reader (`settle_roll`). `rows` are the table's
+/// checked rows with their rows as written (`table_rows_at`), made once when it was read.
 pub fn ask_in(
     ctx: &StateContext,
     reader: TableKey,
-    marker: &Result<Marker, String>,
-    table: &[Vec<String>],
+    marker: &Marker,
+    rows: &[(usize, RollRow)],
     typed: Option<i64>,
-) -> Result<(), String> {
-    let marker = marker.as_ref().map_err(String::clone)?;
-    let rows = table_rows(&marker.dice, table)?;
+) {
     let roll = TableRoll {
         key: marker.key.clone(),
         dice: marker.dice.clone(),
         typed,
-        rows,
+        rows: rows.iter().map(|(_, row)| row.clone()).collect(),
     };
+    let ranges = rows
+        .iter()
+        .map(|(at, row)| (row.min, row.max, *at))
+        .collect();
     ctx.set(REQUEST, roll);
-    ctx.set(REQUESTER, (reader, marker.key.clone()));
-    Ok(())
+    ctx.set(REQUESTER, (reader, marker.key.clone(), ranges));
 }
 
 /// A typed roll that is not a whole number, in one reader: its result line says so.
@@ -403,7 +404,9 @@ mod tests {
             reader.table(40, 1),
         );
         // A roll asked for, then the words move the table: the result lands at its new place.
-        ask_in(&ctx, at, &marker, &table, Some(2)).unwrap();
+        let rows = table_rows_at("1d2", &table).unwrap();
+        let marker = marker.unwrap();
+        ask_in(&ctx, at, &marker, &rows, Some(2));
         carry_in(&ctx, [(at, Some(moved))]);
         let roll = take_roll(&ctx).expect("the pending roll stays");
         settle_roll(&ctx, roll_alone(&roll).unwrap());
@@ -435,7 +438,7 @@ mod tests {
             "a replaced table finds none of the old one's state"
         );
         // A rewritten table: its result and its pending roll go.
-        ask_in(&ctx, other, &marker, &table, Some(1)).unwrap();
+        ask_in(&ctx, other, &marker, &rows, Some(1));
         carry_in(&ctx, [(other, None)]);
         assert_eq!(result_in(&ctx, other, "toll"), None);
         assert!(
@@ -573,12 +576,14 @@ mod tests {
         let reader = Key::new("reader");
         let first = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(1))).table(0, 1);
         let second = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(2))).table(0, 1);
-        ask_in(&ctx, first, &marker, &table, Some(2)).unwrap();
+        let marker = marker.unwrap();
+        let rows = table_rows_at(&marker.dice, &table).unwrap();
+        ask_in(&ctx, first, &marker, &rows, Some(2));
         take_roll(&ctx).expect("the roll");
         settle_roll(&ctx, "1d2 2 A net".to_owned());
         assert_eq!(
             (
-                matched_in(&ctx, first, &marker, &table),
+                matched_in(&ctx, first, "gifts"),
                 result_in(&ctx, first, "gifts")
             ),
             (Some(2), Some("1d2 2 A net".to_owned())),
@@ -586,11 +591,23 @@ mod tests {
         );
         assert_eq!(
             (
-                matched_in(&ctx, second, &marker, &table),
+                matched_in(&ctx, second, "gifts"),
                 result_in(&ctx, second, "gifts")
             ),
             (None, None),
             "the other note's table has no result"
+        );
+        // A table written with its later results first: the result's row is the row as
+        // written, not its place by result.
+        let swapped = vec![table[0].clone(), table[2].clone(), table[1].clone()];
+        let rows = table_rows_at(&marker.dice, &swapped).unwrap();
+        ask_in(&ctx, second, &marker, &rows, Some(2));
+        take_roll(&ctx).expect("the roll");
+        settle_roll(&ctx, "1d2 2 A net".to_owned());
+        assert_eq!(
+            matched_in(&ctx, second, "gifts"),
+            Some(1),
+            "the matched row is the one written for 2"
         );
     }
 

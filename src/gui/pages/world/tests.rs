@@ -2156,6 +2156,18 @@ fn world_table_rolls_with_no_marker() {
         "a table with no marker rolls"
     );
     shell.capture("world-roll-table__01-rolled-with-no-marker__960x1080");
+    // Frames where the table did not change make no roll rows: they were made when the table
+    // was read (`parse::Rolls::of`).
+    let made = || crate::gui::kit::markdown::ROLLS_MADE.with(std::cell::Cell::get);
+    shell.settle();
+    let before = made();
+    shell.settle();
+    shell.settle();
+    assert_eq!(
+        made(),
+        before,
+        "an unchanged table makes no roll rows on a redraw"
+    );
     // Copy gives the result's words; Add to Log opens the note's Log line with them.
     shell.click("Copy the roll on Gift");
     let copied = shell

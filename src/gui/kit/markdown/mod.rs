@@ -24,6 +24,8 @@ mod jump;
 mod keys;
 pub(crate) use keys::KeyReader;
 mod parse;
+#[cfg(test)]
+pub(crate) use parse::ROLLS_MADE;
 mod placed;
 mod rows;
 #[cfg(test)]
@@ -2659,19 +2661,14 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        // The row the last result matched, kept with it (`roll_table::settle_roll`).
         let matched = table
-            .rolls
-            .as_ref()
+            .roll()
+            .and_then(Result::ok)
             .zip(table.control)
-            .and_then(|(marker, control)| {
-                self.ctx.as_ref().and_then(|ctx| {
-                    crate::roll_table::matched_in(
-                        ctx,
-                        self.roll_reader(control),
-                        marker,
-                        &table.rows,
-                    )
-                })
+            .zip(self.ctx.as_ref())
+            .and_then(|((rolls, control), ctx)| {
+                crate::roll_table::matched_in(ctx, self.roll_reader(control), &rolls.marker.key)
             });
         let recorder = self.recorder(at);
         let mut block = div().flex().flex_col().w_full().child(super::target(
@@ -2687,17 +2684,17 @@ impl Draw {
         // A marked table has its Roll unless the preparation refused its control
         // (`parse::Controls::at`).
         match (table.roll(), table.control) {
-            (Some(Ok(marker)), Some(control)) => {
+            (Some(Ok(rolls)), Some(control)) => {
                 block = block.child(self.roll_control(
                     at,
                     table,
-                    (marker, control),
+                    (rolls, control),
                     matched.is_some(),
                     window,
                     cx,
                 ));
             }
-            (Some(Err(error)), _) => block = block.child(warning(&error)),
+            (Some(Err(error)), _) => block = block.child(warning(error)),
             _ => {}
         }
         block.child(super::gap(S)).into_any_element()
@@ -2716,20 +2713,21 @@ impl Draw {
         &self,
         at: usize,
         table: &parse::Table,
-        (marker, control): (&crate::roll_table::Marker, Control),
+        (rolls, control): (&parse::Rolls, Control),
         rolled: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let reader = self.roll_reader(control);
         let id = self.id_of(control);
+        let marker = &rolls.marker;
+        // The handler shares the rows made when the table was read: a draw copies no cell.
         let ask = {
             let ctx = self.ctx.clone();
-            let marker = Ok(marker.clone());
-            let rows = table.rows.clone();
+            let rolls = rolls.clone();
             move |typed: Option<i64>, window: &mut Window| {
                 if let Some(ctx) = &ctx {
-                    let _ = crate::roll_table::ask_in(ctx, reader, &marker, &rows, typed);
+                    crate::roll_table::ask_in(ctx, reader, &rolls.marker, &rolls.rows, typed);
                     window.refresh();
                 }
             }

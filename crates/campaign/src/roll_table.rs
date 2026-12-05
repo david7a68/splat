@@ -480,24 +480,36 @@ fn parse_range(cell: &str) -> Option<(i64, i64)> {
 
 /// The rows of a marked table, checked against what its dice can roll.
 pub fn table_rows(dice: &str, rows: &[Vec<String>]) -> Result<Vec<RollRow>, String> {
+    Ok(table_rows_at(dice, rows)?
+        .into_iter()
+        .map(|(_, row)| row)
+        .collect())
+}
+
+/// `table_rows`, each with its row in the table as written (0 is the header), in the order of
+/// their results.
+pub fn table_rows_at(dice: &str, rows: &[Vec<String>]) -> Result<Vec<(usize, RollRow)>, String> {
     let (low, high) = Dice::parse(dice)?.range();
     let mut parsed = Vec::new();
-    for row in rows.iter().skip(1) {
+    for (at, row) in rows.iter().enumerate().skip(1) {
         let first = row.first().map_or("", String::as_str);
         let Some((min, max)) = parse_range(first) else {
             return Err(format!(
                 "The first column must be a number or a range such as 2-5, not “{first}”."
             ));
         };
-        parsed.push(RollRow {
-            min,
-            max,
-            text: row[1..].join(" · "),
-        });
+        parsed.push((
+            at,
+            RollRow {
+                min,
+                max,
+                text: row[1..].join(" · "),
+            },
+        ));
     }
-    parsed.sort_by_key(|row| row.min);
+    parsed.sort_by_key(|(_, row)| row.min);
     let mut next = low;
-    for row in &parsed {
+    for (_, row) in &parsed {
         if row.min < next {
             return Err(format!(
                 "{dice} has an overlap at {}. Use each result once.",

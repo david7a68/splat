@@ -265,7 +265,9 @@ pub(crate) struct Table {
     pub columns: Vec<usize>,
     /// An inventory table, shown by its item, quantity, equipment and attunement.
     pub compact: bool,
-    pub rolls: Option<Result<crate::roll_table::Marker, String>>,
+    /// How it rolls, made once when it is read (`Rolls::of`): its marker and checked rows, or
+    /// the warning drawn in their place.
+    pub rolls: Option<Result<Rolls, String>>,
     /// Its marker is read from its rows (`roll_table::implied_marker`), not written above it:
     /// it rolls in the reader, and `Add to roll tables` can write its marker.
     pub implied: bool,
@@ -273,16 +275,41 @@ pub(crate) struct Table {
     pub control: Option<Control>,
 }
 
+/// A marked table as it rolls: its marker, and its rows checked against its dice, each with its
+/// row as written (`roll_table::table_rows_at`). Made once when the table is read, and shared
+/// with the Roll's handler, so a draw builds nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Rolls {
+    pub marker: crate::roll_table::Marker,
+    pub rows: std::rc::Rc<[(usize, crate::roll_table::RollRow)]>,
+}
+
+impl Rolls {
+    /// The one place a table's roll rows are made.
+    fn of(
+        marker: Result<crate::roll_table::Marker, String>,
+        rows: &[Vec<String>],
+    ) -> Result<Self, String> {
+        #[cfg(test)]
+        ROLLS_MADE.with(|made| made.set(made.get() + 1));
+        let marker = marker?;
+        let rows = crate::roll_table::table_rows_at(&marker.dice, rows)?.into();
+        Ok(Self { marker, rows })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread made a table's roll rows (`Rolls::of`).
+    pub(crate) static ROLLS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Table {
-    /// What a marked table offers under it: its marker when the marker reads and the rows cover
-    /// its dice (the Roll button and a typed roll), else the warning drawn in their place. The
-    /// one decision between controls and a warning (`Draw::roll_control`, `rows::Stops`).
-    pub(crate) fn roll(&self) -> Option<Result<&crate::roll_table::Marker, String>> {
-        let marker = match self.rolls.as_ref()? {
-            Ok(marker) => marker,
-            Err(error) => return Some(Err(error.clone())),
-        };
-        Some(crate::roll_table::table_rows(&marker.dice, &self.rows).map(|_| marker))
+    /// What a marked table offers under it: how it rolls when the marker reads and the rows
+    /// cover its dice (the Roll button and a typed roll), else the warning drawn in their place.
+    /// The one decision between controls and a warning (`Draw::roll_control`, `rows::Stops`).
+    pub(crate) fn roll(&self) -> Option<Result<&Rolls, &str>> {
+        Some(self.rolls.as_ref()?.as_ref().map_err(String::as_str))
     }
 
     /// A cell's words as the table shows them.
@@ -1641,13 +1668,14 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         .is_some()
                         .then(|| blocks.control(range.clone()))
                         .flatten();
+                    let rolls = rolls.take().map(|marker| Rolls::of(marker, &rows));
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {
                             rows,
                             columns,
                             compact,
                             control,
-                            rolls: rolls.take(),
+                            rolls,
                             implied,
                         })),
                         Some(range),
