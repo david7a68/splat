@@ -409,19 +409,35 @@ pub enum EditorFocus {
     Select(std::ops::Range<usize>),
 }
 
-/// Where an entry's own words start in its Markdown: past the properties (the front matter
-/// between `---` lines), the blank lines after them and the title heading, so Edit Markdown
-/// opens on the words the DM writes, not on `splat_id`. 0 when the text has no properties.
+/// Where an entry's own words start in its Markdown: past a byte-order mark, the properties (the
+/// front matter between `---` lines), the blank lines after them and the title heading, so Edit
+/// Markdown opens on the words the DM writes, not on `splat_id`. Lines end in `\n` or `\r\n`; a
+/// closing `---` may end the file. 0 when the text has no properties.
 pub fn body_start(text: &str) -> usize {
-    let Some(rest) = text.strip_prefix("---\n") else {
-        return 0;
+    let bom = if text.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
     };
-    let Some(end) = rest.find("\n---\n") else {
-        return 0;
-    };
-    let mut at = "---\n".len() + end + "\n---\n".len();
+    let is_rule = |line: &str| line.trim_end_matches(['\r', '\n']) == "---";
+    let mut lines = text[bom..].split_inclusive('\n');
+    let mut at = bom;
+    match lines.next() {
+        Some(line) if is_rule(line) => at += line.len(),
+        _ => return 0,
+    }
+    // The properties, through their closing rule.
+    loop {
+        let Some(line) = lines.next() else {
+            return 0;
+        };
+        at += line.len();
+        if is_rule(line) {
+            break;
+        }
+    }
     let mut skipped_title = false;
-    for line in text[at..].split_inclusive('\n') {
+    for line in lines {
         let blank = line.trim().is_empty();
         let title = !skipped_title && line.starts_with("# ");
         if !blank && !title {

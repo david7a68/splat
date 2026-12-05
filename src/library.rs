@@ -2605,7 +2605,17 @@ mod tests {
                 text[model::body_start(&text)..].starts_with("Describe "),
                 "the caret starts at the entry's words: {text}"
             );
+            // The same with `\r\n` endings, a byte-order mark, and both.
+            let crlf = text.replace('\n', "\r\n");
+            for other in [crlf.clone(), format!("\u{feff}{text}"), format!("\u{feff}{crlf}")] {
+                assert!(
+                    other[model::body_start(&other)..].starts_with("Describe "),
+                    "the caret starts at the entry's words: {other:?}"
+                );
+            }
         }
+        // A closing rule that ends the file: the words start at its end.
+        assert_eq!(model::body_start("---\nsplat_id: x\n---"), 19);
         let base = Entry::parse("Rule.md", &note_text("Rule", "rule", None)).unwrap();
         let mut loaded = Loaded::default();
         // Same ID, same key, both, no key, and unreadable notes all occur in a
