@@ -8,6 +8,7 @@ use crate::{
     lookup::{ContentIndex, WorldGroups},
     persistence::Campaign,
 };
+use splat::content::creature_filter::Filter;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -214,9 +215,28 @@ pub struct WorldPage {
     tick_error: Option<String>,
     /// The card's `Copy the marker` result (`MarkerCopied`).
     marker_copied: design::Results<MarkerSlot, MarkerCopied>,
-    /// The list's groups for one load of the index and one set of search words. A search reads
-    /// the text of every note, so a frame with neither changed reads none (`groups`).
+    /// The list's groups for one load of the index, one set of search words and one filter. A
+    /// frame with none of them changed reads no note (`groups`).
     groups: Option<GroupsKept>,
+    /// How this window shows each campaign's list: its folded groups and its filter, by the
+    /// campaign's id. Not saved: a new window starts with every group open and no filter.
+    lists: std::collections::HashMap<Uuid, ListView>,
+    /// A note opened by any way into the list (a press, Open in World, New, a link, Back): the
+    /// list shows its row at its next draw (`take_reveal`).
+    reveal: Option<Uuid>,
+}
+
+/// How the window shows one campaign's World list.
+#[derive(Clone, Default)]
+struct ListView {
+    /// The groups the DM folded, by their key in `WorldGroups`.
+    folded: std::collections::BTreeSet<(u8, String)>,
+    /// Counts the changes of `folded`, so a list's rows know a fold without a copy of it.
+    folds: u64,
+    filter: Filter,
+    /// The note the filter last let in to show it (`take_reveal`), named under the bar until
+    /// the DM changes the filter.
+    widened: Option<String>,
 }
 
 #[cfg(test)]
@@ -229,6 +249,7 @@ thread_local! {
 struct GroupsKept {
     generation: u64,
     search: String,
+    filter: Filter,
     groups: Arc<WorldGroups>,
 }
 
@@ -336,6 +357,7 @@ impl WorldPage {
     /// Opens a note in the reader. A held NPC goes to its row above the reader.
     fn open_note(&mut self, id: Uuid) {
         self.selected = Some(id);
+        self.reveal = Some(id);
         self.view = View::Reader;
         self.keep_repair();
         self.leave_card();
@@ -647,6 +669,9 @@ pub struct ListRow {
     pub name: String,
     /// The second line (a fault, a date and status, a file), or empty for a one-line row.
     pub detail: String,
+    /// The part of `detail` that stays beside a search's match line: the fault, or the file
+    /// that tells two notes of one name apart. Empty for none.
+    pub kept: String,
     /// The short form of a fault's words, when the whole does not fit.
     pub narrow: Option<String>,
     /// Its depth under its group: one `S` step each.
@@ -657,8 +682,13 @@ pub struct ListRow {
 
 /// One group of the list: its kind (3 is a folder), its title and its rows.
 pub struct ListGroup {
+    /// The group's identity, for its fold (`WorldPage::set_folded`).
+    pub key: (u8, String),
     pub folder: bool,
     pub title: String,
+    /// How many notes it holds, also while it is folded.
+    pub count: usize,
+    /// Its rows: none while it is folded.
     pub rows: Vec<ListRow>,
 }
 
@@ -767,17 +797,23 @@ impl WorldPage {
     pub fn groups(&mut self, index: &ContentIndex) -> Arc<WorldGroups> {
         let search = self.search.trim().to_lowercase();
         let generation = index.generation();
+        let filter = self.filter();
         match &self.groups {
-            Some(kept) if kept.generation == generation && kept.search == search => {
+            Some(kept)
+                if kept.generation == generation
+                    && kept.search == search
+                    && kept.filter == filter =>
+            {
                 kept.groups.clone()
             }
             _ => {
                 #[cfg(test)]
                 GROUP_SEARCHES.with(|count| count.set(count.get() + 1));
-                let groups = Arc::new(index.world_groups(&search));
+                let groups = Arc::new(index.world_groups_filtered(&search, &filter));
                 self.groups = Some(GroupsKept {
                     generation,
                     search,
+                    filter,
                     groups: groups.clone(),
                 });
                 groups
@@ -785,11 +821,108 @@ impl WorldPage {
         }
     }
 
+    /// The open campaign's list view in this window.
+    fn list_view(&self) -> Option<&ListView> {
+        self.lists.get(&self.campaign?)
+    }
+
+    fn list_view_mut(&mut self) -> Option<&mut ListView> {
+        Some(self.lists.entry(self.campaign?).or_default())
+    }
+
+    /// The list's filter in the open campaign.
+    pub fn filter(&self) -> Filter {
+        self.list_view()
+            .map(|view| view.filter.clone())
+            .unwrap_or_default()
+    }
+
+    /// The DM changed the list's filter.
+    pub fn set_filter(&mut self, filter: Filter) {
+        if let Some(view) = self.list_view_mut() {
+            view.filter = filter;
+            view.widened = None;
+        }
+    }
+
+    /// The note the filter last let in to show it, for a word under the bar.
+    pub fn widened(&self) -> Option<&str> {
+        self.list_view()?.widened.as_deref()
+    }
+
+    /// The one way a note's row comes into the list after any way in opened it: when the filter
+    /// hides the note, each fact it fails takes the note's own values too (or goes, for a fact
+    /// the note lacks), and the page says so; its group opens. The list then brings the row
+    /// into view. None when no note waits, or it is gone.
+    pub fn take_reveal(&mut self, index: &ContentIndex) -> Option<Uuid> {
+        let id = self.reveal.take()?;
+        let position = index.position(id)?;
+        let filter = self.filter();
+        if let Some(facets) = index.world_facets_of(position)
+            && !filter.matches(facets)
+        {
+            let name = index.items[position].entry.name.clone();
+            let widened = filter.widened_to(facets);
+            if let Some(view) = self.list_view_mut() {
+                view.filter = widened;
+                view.widened = Some(name);
+            }
+        }
+        let key = index.world_group_key(position);
+        if self.folded(&key) {
+            self.set_folded(&key, true);
+        }
+        Some(id)
+    }
+
+    /// Whether the group `key` is folded. While a search has words every group shows its
+    /// matches, and no group folds.
+    pub fn folded(&self, key: &(u8, String)) -> bool {
+        self.search.trim().is_empty()
+            && self
+                .list_view()
+                .is_some_and(|view| view.folded.contains(key))
+    }
+
+    /// The group `key` folds (`open` false) or opens. A search shows every group open, so it
+    /// does nothing then.
+    pub fn set_folded(&mut self, key: &(u8, String), open: bool) {
+        if !self.search.trim().is_empty() {
+            return;
+        }
+        if let Some(view) = self.list_view_mut() {
+            let changed = if open {
+                view.folded.remove(key)
+            } else {
+                view.folded.insert(key.clone())
+            };
+            view.folds += u64::from(changed);
+        }
+    }
+
+    /// A count of the open campaign's fold changes: a list whose rows were made at another count
+    /// folds or opens the changed groups only (`group_rows`).
+    pub fn fold_count(&self) -> u64 {
+        self.list_view().map_or(0, |view| view.folds)
+    }
+
+    /// The rows of the group `key` for the search and filter, as `list_groups` makes them.
+    pub fn group_rows(&mut self, index: &ContentIndex, key: &(u8, String)) -> Vec<ListRow> {
+        let groups = self.groups(index);
+        groups
+            .get(key)
+            .into_iter()
+            .flatten()
+            .map(|&(position, depth)| list_row(index, position, depth))
+            .collect()
+    }
+
     /// The page has nothing at all: no note, no search, no form, no NPC and no error.
     pub fn is_empty(&mut self, index: &ContentIndex) -> bool {
         index.broken_world.is_empty()
             && self.groups(index).is_empty()
             && self.search.trim().is_empty()
+            && self.filter().is_empty()
             && self.new_kind.is_none()
             && self.generated.is_none()
             && self.error.is_none()
@@ -800,13 +933,18 @@ impl WorldPage {
         let groups = self.groups(index);
         groups
             .iter()
-            .map(|((kind, title), rows)| ListGroup {
-                folder: *kind == 3,
-                title: title.clone(),
-                rows: rows
-                    .iter()
-                    .map(|&(position, depth)| list_row(index, position, depth))
-                    .collect(),
+            .map(|(key, rows)| ListGroup {
+                key: key.clone(),
+                folder: key.0 == 3,
+                title: key.1.clone(),
+                count: rows.len(),
+                rows: if self.folded(key) {
+                    Vec::new()
+                } else {
+                    rows.iter()
+                        .map(|&(position, depth)| list_row(index, position, depth))
+                        .collect()
+                },
             })
             .collect()
     }
@@ -1011,6 +1149,7 @@ impl WorldPage {
         match made {
             Ok(id) => {
                 self.selected = Some(id);
+                self.reveal = Some(id);
                 self.view = View::Reader;
                 self.new_kind = None;
                 // A New form's save leaves a held NPC in its row.
@@ -1319,12 +1458,14 @@ impl WorldPage {
         match nav {
             Nav::Item(position) => {
                 self.selected = Some(index.items[position].entry.id);
+                self.reveal = self.selected;
                 self.view = View::Reader;
             }
             Nav::Missing(words) => self.ask_lookup = Some(words),
             Nav::Reload(id) => {
                 self.reload = true;
                 self.selected = Some(id);
+                self.reveal = Some(id);
             }
         }
     }
@@ -1360,8 +1501,15 @@ fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow {
     let narrow = fault
         .and_then(crate::world::NoteFault::narrow_words)
         .map(|words| format!("{} {words}", icons::WARN));
-    let detail = if let Some(fault) = fault {
+    let kept = if let Some(fault) = fault {
         format!("{} {}", icons::WARN, fault.words())
+    } else if entry.kind == "world" && index.shares_name(position) {
+        file()
+    } else {
+        String::new()
+    };
+    let detail = if fault.is_some() {
+        kept.clone()
     } else if entry.kind == "world" {
         if index.shares_name(position) {
             match crate::world::status(entry) {
@@ -1387,6 +1535,7 @@ fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow {
         id: entry.id,
         name,
         detail,
+        kept,
         narrow,
         depth,
         path: entry.path.clone(),

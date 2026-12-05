@@ -390,7 +390,9 @@ fn initial(words: &str) -> Option<char> {
 
 /// The raised surface of a layer over the page (a menu, a popover, the note's `/` menu): the
 /// raised colour, the rule's hairline, the layer's corners and its shadow. Every layer over the
-/// page starts from it, so none can draw another.
+/// page starts from it, so none can draw another, and each one marks its window as holding a
+/// raised layer (`layer::raised_drawn`: F6 waits under it). The design lint keeps the layer's
+/// shadow here.
 pub fn raised() -> Div {
     let c = colors();
     div()
@@ -399,6 +401,7 @@ pub fn raised() -> Div {
         .border_color(c.rule)
         .rounded(RADIUS_LAYER)
         .shadow_lg()
+        .child(super::layer::raised_mark())
 }
 
 /// The raised layer's frame around `content`: at most as wide and tall as its room allows, and

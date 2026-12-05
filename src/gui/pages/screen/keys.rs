@@ -1,7 +1,8 @@
 //! The DM screen's keys, from its tables ([`KEYS`], [`TILE_KEYS`], [`ARRANGE_KEYS`]): the page
 //! dispatches each key by its row, and the app's Keys panel (`gui::keys`) shows the same rows
-//! ([`sections`]), so a key cannot work unseen or be shown and not work. F6 and Shift+F6 move the keyboard to the next and the previous tile in
-//! reading order, and wrap; Alt+1 to Alt+9 go to tile N. Ctrl+PageDown and Ctrl+PageUp show the
+//! ([`sections`]), so a key cannot work unseen or be shown and not work. F6 and Shift+F6
+//! are the app's (`kit::pane_step`): each tile is a pane, in reading order, and the page's band
+//! after them. Alt+1 to Alt+9 go to tile N. Ctrl+PageDown and Ctrl+PageUp show the
 //! next and the previous grid and stop at the ends; Ctrl+1 to Ctrl+9 show grid N. Up and Down
 //! move between a tile's rows (`tile::step_rows`); any other key goes to the tile that holds the
 //! keyboard (`tiles::key`), but a character typed while a field has the keyboard is the field's.
@@ -20,8 +21,6 @@ use gpui::{Context, KeyDownEvent, Window};
 /// What a key of the DM screen does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
-    NextTile,
-    PreviousTile,
     /// Tile N, by the key's digit.
     Tile,
     NextGrid,
@@ -44,8 +43,6 @@ const fn row(action: Act, chords: &'static [Chord], words: &'static str) -> KeyR
 
 /// The DM screen's keys in Play and in Arrange, in the order the page tries them.
 pub(crate) const KEYS: &[KeyRow<Act>] = &[
-    row(Act::NextTile, &[Chord::Plain("f6")], "Next tile"),
-    row(Act::PreviousTile, &[Chord::Shift("f6")], "Previous tile"),
     row(Act::Tile, &[Chord::AltDigit], "Go to tile N"),
     row(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
     row(Act::PreviousGrid, &[Chord::Ctrl("pageup")], "Previous grid"),
@@ -151,8 +148,6 @@ pub(crate) fn key_down(
     // A character typed in a field is the field's (`kit::field::typing`), wherever it is.
     let field_types = || typed(key) && !m.control && !m.alt && kit::field::typing(window);
     let took = match act_for(key, m, arranging) {
-        Some(Act::NextTile) => step_tile(root, &shown, 1, window, cx),
-        Some(Act::PreviousTile) => step_tile(root, &shown, -1, window, cx),
         Some(Act::Tile) => focus_tile(root, &shown, number.unwrap_or(1) - 1, window, cx),
         Some(Act::NextGrid) => show_grid(root, &shown, shown.at + 1),
         Some(Act::PreviousGrid) => match shown.at.checked_sub(1) {
@@ -209,28 +204,6 @@ fn holding(
 
 fn order(shown: &ShownGrid) -> Vec<TileKey> {
     shown.tiles().into_iter().map(|(key, _)| key).collect()
-}
-
-/// F6 (`step` 1) and Shift+F6 (`step` -1): the next or previous tile, wrapping; from no tile,
-/// the first or the last.
-fn step_tile(
-    root: &mut SplatRoot,
-    shown: &ShownGrid,
-    step: isize,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    let order = order(shown);
-    if order.is_empty() {
-        return true;
-    }
-    let count = order.len() as isize;
-    let next = match holding(root, &order, window, cx) {
-        Some(at) => (at as isize + step).rem_euclid(count),
-        None if step > 0 => 0,
-        None => count - 1,
-    };
-    focus_tile(root, shown, next as usize, window, cx)
 }
 
 /// Give tile `at` (in reading order) the keyboard; a number past the last tile does nothing.
