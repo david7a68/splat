@@ -358,7 +358,8 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                         .h(px(NOTE_HEIGHT.with(Cell::get)))
                         .child(
                             {
-                                let links: super::NoteLinks = LINKS.with(|links| links.borrow().clone());
+                                let links: super::NoteLinks =
+                                    LINKS.with(|links| links.borrow().clone());
                                 let editor = NoteEditor::new("note-editor", snapshot, links);
                                 match MANAGED.with(Cell::get) {
                                     Some(managed) => editor.managed(managed),
@@ -10696,10 +10697,18 @@ fn the_link_picker() {
     assert_eq!(words(&pair), "Met [[Places/Bran|Bran]]");
     assert_eq!(rows(&mut shell, &pair), None, "the pick closed the picker");
     shell.type_text(" today");
-    assert_eq!(words(&pair), "Met [[Places/Bran|Bran]] today", "the note goes on");
+    assert_eq!(
+        words(&pair),
+        "Met [[Places/Bran|Bran]] today",
+        "the note goes on"
+    );
     shell.press("ctrl-z");
     shell.press("ctrl-z");
-    assert_eq!(words(&pair), "Met [[bra", "one Ctrl+Z took the link back whole");
+    assert_eq!(
+        words(&pair),
+        "Met [[bra",
+        "one Ctrl+Z took the link back whole"
+    );
     // Escape leaves the words as typed; so does a new line.
     pair.reset(&mut shell, Which::Note, "Met ", 4..4, false);
     shell.type_text("[[ci");
@@ -10717,7 +10726,11 @@ fn the_link_picker() {
     // `/` where a word starts lists the commands; `Link a note` turns it into `[[`.
     pair.reset(&mut shell, Which::Note, "Met ", 4..4, false);
     shell.type_text("and/");
-    assert_eq!(rows(&mut shell, &pair), None, "a slash in a word is a slash");
+    assert_eq!(
+        rows(&mut shell, &pair),
+        None,
+        "a slash in a word is a slash"
+    );
     shell.type_text(" /");
     assert_eq!(rows(&mut shell, &pair), Some(2), "both commands");
     shell.type_text("lin");
@@ -10726,7 +10739,10 @@ fn the_link_picker() {
     assert_eq!(words(&pair), "Met and/ [[");
     shell.type_text("wolf");
     shell.press("enter");
-    assert_eq!(words(&pair), "Met and/ [[Creatures/Cinder Wolf|Cinder Wolf]]");
+    assert_eq!(
+        words(&pair),
+        "Met and/ [[Creatures/Cinder Wolf|Cinder Wolf]]"
+    );
     // Ctrl+K on selected words: the link shows them.
     pair.reset(&mut shell, Which::Note, "We saw the wolf.", 11..15, false);
     shell.press("ctrl-k");

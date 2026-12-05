@@ -3645,7 +3645,10 @@ fn link_picker_in_the_note() {
     assert!(row("Generate NPC").is_some() && row("Link a note").is_some());
     shell.press("enter");
     assert_eq!(open(&mut shell), None, "Enter after a bare / closes it");
-    assert!(note_words(&mut shell).ends_with(" /\n"), "and ends the line");
+    assert!(
+        note_words(&mut shell).ends_with(" /\n"),
+        "and ends the line"
+    );
     shell.press("backspace backspace");
     shell.type_text(" /gen");
     assert!(row("Link a note").is_none(), "the letters narrow the list");

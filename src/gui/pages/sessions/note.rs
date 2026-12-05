@@ -311,9 +311,10 @@ pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     // Words typed while no control has the keyboard go to the Notes panel's note (`keys`),
     // before any key binding.
     let this = cx.entity().downgrade();
-    root.pages.sessions.note.typed_keys = Some(cx.intercept_keystrokes(move |event, window, cx| {
-        let _ = this.update(cx, |root, cx| keys(root, &event.keystroke, window, cx));
-    }));
+    root.pages.sessions.note.typed_keys =
+        Some(cx.intercept_keystrokes(move |event, window, cx| {
+            let _ = this.update(cx, |root, cx| keys(root, &event.keystroke, window, cx));
+        }));
     super::form::init(cx);
 }
 

@@ -861,7 +861,10 @@ fn world_text_is_written_where_it_is_read() {
         let crate::world::Go::Item(at, _) = index.resolve_link("Wren", Some(iselle)) else {
             panic!("the link reads back to no note");
         };
-        assert_eq!(index.items[at].entry.id, wren, "the link reads back to Wren");
+        assert_eq!(
+            index.items[at].entry.id, wren,
+            "the link reads back to Wren"
+        );
     });
     shell.press("ctrl-z");
     shell.press("ctrl-s");

@@ -14,7 +14,6 @@
 //! waker and runs the frame logic only when background work asked for a frame.
 
 mod close;
-mod links;
 #[cfg(test)]
 mod gallery;
 #[cfg(test)]
@@ -30,6 +29,7 @@ pub mod icons;
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod kit;
+mod links;
 pub mod pages;
 mod places;
 mod rail;

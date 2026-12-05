@@ -139,11 +139,11 @@ impl kit::LinkSource for CampaignLinks {
         self.make_in(cx, |root| {
             make(root, |campaign, index| {
                 crate::world::create_generated(campaign, npc)?;
-            Ok(crate::world::new_entry_link(
-                index,
-                &npc.name,
-                &WorldType::NPC,
-            ))
+                Ok(crate::world::new_entry_link(
+                    index,
+                    &npc.name,
+                    &WorldType::NPC,
+                ))
             })
         })
     }
@@ -159,7 +159,10 @@ impl kit::PickerSource<SplatRoot> for Notes {
     type Revision = u64;
 
     fn revision(&self, root: &SplatRoot) -> u64 {
-        root.app.lookup.index().map_or(0, |index| index.generation())
+        root.app
+            .lookup
+            .index()
+            .map_or(0, |index| index.generation())
     }
 
     fn find(&self, root: &SplatRoot, words: &str) -> Vec<usize> {
@@ -232,7 +235,10 @@ fn with_words(link: &str, shown: &str) -> String {
 mod tests {
     #[test]
     fn a_link_shows_the_selected_words_and_keeps_its_target() {
-        assert_eq!(super::with_words("[[Bran]]", "the smith"), "[[Bran|the smith]]");
+        assert_eq!(
+            super::with_words("[[Bran]]", "the smith"),
+            "[[Bran|the smith]]"
+        );
         assert_eq!(
             super::with_words("[[NPCs/Bran|Bran]]", "Bran"),
             "[[NPCs/Bran|Bran]]"

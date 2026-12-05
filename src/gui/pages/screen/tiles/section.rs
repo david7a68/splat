@@ -1066,52 +1066,52 @@ fn editing(
         snapshot,
         crate::gui::links::note_links(root, cx),
     )
-        .handle(&handle)
-        .name(heading.clone())
-        .scroll_in(&scroll)
-        .marked_by_caller()
-        .unruled_headings()
-        .on_note_link(super::super::tile::on(
-            root,
-            &room.key,
-            cx,
-            move |root: &mut SplatRoot, note: &str, _, cx| {
-                let from = match draft {
-                    NoteDraft::World { id, .. } => Some(id),
-                    NoteDraft::Session(_) => None,
-                };
-                root.app.lookup.open_note_link(note, from, &root.ctx);
-                cx.notify();
-            },
-        ))
-        .on_edit(move |edit, base, window, cx| {
-            on_edit
-                .update(cx, |root, cx| {
-                    let live = super::super::tile::plays_on(root, window, cx, edits.grid())
-                        && presentation.is_current(root);
-                    let composed_here = root
-                        .pages
-                        .screen
-                        .composing
-                        .as_ref()
-                        .is_some_and(|held| held.key == edits && held.draft == draft);
-                    (live || composed_here)
-                        .then(|| draft.edited(root, &edits, base, edit, cx))
-                        .flatten()
-                })
-                .ok()
-                .flatten()
-        })
-        .on_step(move |back, window, cx| {
-            on_step
-                .update(cx, |root, cx| {
-                    let live = super::super::tile::plays_on(root, window, cx, steps.key().grid())
-                        && steps.is_current(root);
-                    live.then(|| draft.stepped(root, back, cx)).flatten()
-                })
-                .ok()
-                .flatten()
-        });
+    .handle(&handle)
+    .name(heading.clone())
+    .scroll_in(&scroll)
+    .marked_by_caller()
+    .unruled_headings()
+    .on_note_link(super::super::tile::on(
+        root,
+        &room.key,
+        cx,
+        move |root: &mut SplatRoot, note: &str, _, cx| {
+            let from = match draft {
+                NoteDraft::World { id, .. } => Some(id),
+                NoteDraft::Session(_) => None,
+            };
+            root.app.lookup.open_note_link(note, from, &root.ctx);
+            cx.notify();
+        },
+    ))
+    .on_edit(move |edit, base, window, cx| {
+        on_edit
+            .update(cx, |root, cx| {
+                let live = super::super::tile::plays_on(root, window, cx, edits.grid())
+                    && presentation.is_current(root);
+                let composed_here = root
+                    .pages
+                    .screen
+                    .composing
+                    .as_ref()
+                    .is_some_and(|held| held.key == edits && held.draft == draft);
+                (live || composed_here)
+                    .then(|| draft.edited(root, &edits, base, edit, cx))
+                    .flatten()
+            })
+            .ok()
+            .flatten()
+    })
+    .on_step(move |back, window, cx| {
+        on_step
+            .update(cx, |root, cx| {
+                let live = super::super::tile::plays_on(root, window, cx, steps.key().grid())
+                    && steps.is_current(root);
+                live.then(|| draft.stepped(root, back, cx)).flatten()
+            })
+            .ok()
+            .flatten()
+    });
     // This session's note: its rolls are the session's, so the next session's note starts with
     // none (its links resolve from no note).
     if let NoteDraft::Session(session) = draft {
@@ -1126,12 +1126,7 @@ fn editing(
     View {
         actions,
         warning: None,
-        body: Body::Content(
-            div()
-                .relative()
-                .child(editor)
-                .into_any_element(),
-        ),
+        body: Body::Content(div().relative().child(editor).into_any_element()),
     }
 }
 

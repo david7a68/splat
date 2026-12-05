@@ -262,12 +262,13 @@ impl NoteState {
     /// The DM typed `typed` (the last edit the draft took): `[[`, or `/` where a word starts,
     /// opens the picker there.
     pub(super) fn links_typed(&mut self, typed: Option<&str>, cx: &mut Context<Self>) {
-        if self.links_state.open.is_some() || typed.is_none_or(|typed| typed.chars().count() != 1)
-        {
+        if self.links_state.open.is_some() || typed.is_none_or(|typed| typed.chars().count() != 1) {
             return;
         }
         let model = self.note.read();
-        let Some(selection) = model.selection().filter(|selection| selection.range().is_empty())
+        let Some(selection) = model
+            .selection()
+            .filter(|selection| selection.range().is_empty())
         else {
             return;
         };
@@ -501,7 +502,12 @@ impl NoteState {
 
     /// `text` in place of the picker's range, as one step of its own; the picker stays open,
     /// kept at the same start. False when the range no longer holds: the picker closes.
-    fn links_write_keep(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn links_write_keep(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // A composition ends, and the model takes the text area, before the range is read.
         self.dm(window, cx, |_, _, _| ());
         let Some(range) = self.links_range() else {
@@ -607,12 +613,12 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
     if state.update(cx, |state, cx| state.note.composing(window, cx)) {
         return false;
     }
-    let open = state.read(cx).links_state.open.as_ref().map(|open| {
-        (
-            open.list.clone(),
-            matches!(open.stage, Stage::Npc(Ok(_))),
-        )
-    });
+    let open = state
+        .read(cx)
+        .links_state
+        .open
+        .as_ref()
+        .map(|open| (open.list.clone(), matches!(open.stage, Stage::Npc(Ok(_)))));
     match open {
         Some((Some(list), _)) => {
             let Ok(stroke) = gpui::Keystroke::parse(stroke) else {
@@ -681,76 +687,75 @@ pub(super) fn layer(
     let mut column = div().flex().flex_col().gap(XS);
     match (list.and_then(|list| list.list(cx)), npc) {
         (Some(rows), _) => column = column.child(rows),
-        (None, Some(npc)) => {
-            match npc {
-                Ok(npc) => {
-                    let (saves, again, discards) = (state.clone(), state.clone(), state.clone());
-                    column = column
-                        .child(crate::gui::kit::text(Type::Section, c.text, npc.name.clone()))
-                        .child(
-                            crate::gui::kit::markdown(child("npc-details"), npc.details())
-                                .compact(),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap(S)
-                                .child(
-                                    crate::gui::kit::Button::primary(
-                                        child("npc-save"),
-                                        "Save to World",
-                                    )
+        (None, Some(npc)) => match npc {
+            Ok(npc) => {
+                let (saves, again, discards) = (state.clone(), state.clone(), state.clone());
+                column = column
+                    .child(crate::gui::kit::text(
+                        Type::Section,
+                        c.text,
+                        npc.name.clone(),
+                    ))
+                    .child(crate::gui::kit::markdown(child("npc-details"), npc.details()).compact())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(S)
+                            .child(
+                                crate::gui::kit::Button::primary(
+                                    child("npc-save"),
+                                    "Save to World",
+                                )
+                                .density(theme::Density::Read)
+                                .on_click(move |_, window, cx| {
+                                    saves.update(cx, |state, cx| {
+                                        state.links_save_npc(window, cx);
+                                    });
+                                }),
+                            )
+                            .child(
+                                crate::gui::kit::Button::secondary(
+                                    child("npc-again"),
+                                    "Roll again",
+                                )
+                                .density(theme::Density::Read)
+                                .on_click(move |_, _, cx| {
+                                    again.update(cx, |state, cx| state.links_reroll(cx));
+                                }),
+                            )
+                            .child(
+                                crate::gui::kit::Button::quiet(child("npc-discard"), "Discard")
                                     .density(theme::Density::Read)
                                     .on_click(move |_, window, cx| {
-                                        saves.update(cx, |state, cx| {
-                                            state.links_save_npc(window, cx);
+                                        discards.update(cx, |state, cx| {
+                                            state.links_close(cx);
+                                            state.keyboard_to_note(window, cx);
                                         });
                                     }),
-                                )
-                                .child(
-                                    crate::gui::kit::Button::secondary(
-                                        child("npc-again"),
-                                        "Roll again",
-                                    )
-                                    .density(theme::Density::Read)
-                                    .on_click(move |_, _, cx| {
-                                        again.update(cx, |state, cx| state.links_reroll(cx));
-                                    }),
-                                )
-                                .child(
-                                    crate::gui::kit::Button::quiet(child("npc-discard"), "Discard")
-                                        .density(theme::Density::Read)
-                                        .on_click(move |_, window, cx| {
-                                            discards.update(cx, |state, cx| {
-                                                state.links_close(cx);
-                                                state.keyboard_to_note(window, cx);
-                                            });
-                                        }),
-                                ),
-                        );
-                }
-                Err(problem) => {
-                    column = column.child(crate::gui::kit::Message::new(
-                        crate::gui::kit::Tone::Error,
-                        problem,
-                    ));
-                }
+                            ),
+                    );
             }
-        }
+            Err(problem) => {
+                column = column.child(crate::gui::kit::Message::new(
+                    crate::gui::kit::Tone::Error,
+                    problem,
+                ));
+            }
+        },
         (None, None) => {
             let words = if reading {
                 Some("Reading the campaign’s notes…")
             } else {
                 empty
             };
-            column = column.children(
-                words.map(|words| crate::gui::kit::text(Type::Small, c.muted, words)),
-            );
+            column = column
+                .children(words.map(|words| crate::gui::kit::text(Type::Small, c.muted, words)));
         }
     }
     if let Some(error) = error {
-        column = column.child(crate::gui::kit::Message::new(crate::gui::kit::Tone::Error, error).small());
+        column = column
+            .child(crate::gui::kit::Message::new(crate::gui::kit::Tone::Error, error).small());
     }
     let closes = state.clone();
     let layer = crate::gui::kit::raised()
@@ -779,7 +784,11 @@ pub(super) fn layer(
         )
         .with_priority(1)
         .into_any_element(),
-        None => layer.absolute().top(Type::Prose.line()).left(px(0.0)).into_any_element(),
+        None => layer
+            .absolute()
+            .top(Type::Prose.line())
+            .left(px(0.0))
+            .into_any_element(),
     })
 }
 

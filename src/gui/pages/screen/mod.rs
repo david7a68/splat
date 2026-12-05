@@ -26,9 +26,9 @@ mod settings;
 mod tabs;
 mod tile;
 mod tiles;
+pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 #[cfg(test)]
 pub(crate) use tiles::session_editor;
-pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 
 #[cfg(test)]
 mod tests;

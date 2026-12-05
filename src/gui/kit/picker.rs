@@ -29,8 +29,8 @@ use super::{Row, TextField, target};
 use crate::gui::icons;
 use crate::gui::theme::{Density, ICON_SLOT, S, Type, XS, colors};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
 };
 use std::ops::Range;
 use std::rc::Rc;
