@@ -218,6 +218,15 @@ fn world_list_and_new_npc() {
         (create.top(), create.bottom()),
         "the Name field {name:?} and Create NPC {create:?} share a top and a bottom"
     );
+    let suggestions = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .world_page
+                .checks()
+                .map(crate::world::checks::Checks::problems)
+        })
+    };
+    let before = suggestions(&mut shell);
     shell.click("Create NPC");
     let file = root(&mut shell).join("NPCs/Watchkeeper.md");
     assert!(file.exists(), "Create NPC writes {file:?}");
@@ -225,6 +234,12 @@ fn world_list_and_new_npc() {
     assert!(shell.read(|root| root.app.world_page.new_kind().is_none()));
     assert!(shell.read(|root| root.app.world_page.selected().is_some()));
     shell.capture("world__04-world-new-note-created__1200x800");
+    // A note just made, with nothing written in it, waits to be written: no suggestion.
+    assert_eq!(
+        suggestions(&mut shell),
+        before,
+        "a new note raises no suggestion"
+    );
 }
 
 /// An NPC's place and stat block, a change with its Undo (scenario `world-places`).

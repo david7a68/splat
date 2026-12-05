@@ -2194,7 +2194,9 @@ Nothing was written.` Its result, `“<words>” ticked in <note>.` with `Undo t
 the note and the line, newest first. An open edit form of the note blocks it (`Save or discard your edit of <note>
 first.`). A question in a note without properties, which Splat does not write, keeps the box's room and has no box.
 `Things to check` lists advice (no summary, nothing points here, pages to write), not faults: its row counts
-suggestions (`3 suggestions`), and `needs fixing` stays for faults only.
+suggestions (`3 suggestions`), and `needs fixing` stays for faults only. An entry with nothing written yet (a title
+and no words, as New makes it) waits to be written (`checks::Page::Unwritten`): no check of an entry's text or ties
+reads it, so a new note raises no suggestion.
 
 Broken notes stay under Cannot be read. A note that cannot be read is an error in its row, the header count (and
 Lookup's) and its pane: each row's second line is the error icon in the error colour, then the cause in muted words; a
