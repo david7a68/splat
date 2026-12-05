@@ -7,9 +7,10 @@
    package, or **Campaign entries**.
 3. Search by name, path or section. Clear the search to return to the selected section.
 
-The built-in D&D 2024 SRD is read-only. Open **Source and identifiers** for
-source details and **What Splat applies**. Open **Edit Markdown** to edit local
-entries. [Built-in SRD source package](srd-import.md)
+The built-in D&D 2024 SRD is read-only. At the end of an entry, open **What
+Splat applies** to see whether Splat applies the entry and the data it reads,
+and **Source and identifiers** for where it comes from. Open **Edit Markdown**
+to edit local entries. [Built-in SRD source package](srd-import.md)
 
 Readers accept links such as `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]`.
 If several entries have the same name, choose one. Use Alt+Left and Alt+Right

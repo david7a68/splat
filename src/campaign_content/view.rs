@@ -64,7 +64,7 @@ pub struct PackageRow {
     pub detail: String,
     /// The fault mark's icon and words, when its manifest has a fault.
     pub mark: Option<(&'static str, &'static str)>,
-    /// `Ember Cultist use its creatures.`
+    /// `Ember Cultist uses its entries.` (`users_words`)
     pub note: Option<String>,
 }
 
@@ -144,7 +144,10 @@ fn review_words(proposal: &splat::character::campaign_package::Proposal) -> Stri
             super::and_list(waiting.iter().map(String::as_str))
         ),
     };
-    format!("{} ({}): {change}", proposal.name, proposal.kind)
+    // The DM's word for the kind (the one table, `dm_words`), in the sentence's case:
+    // `Hearth Rules (rule group)`, never the file's `rule_group`.
+    let kind = splat::content::dm_words::kind_word(&proposal.kind).to_lowercase();
+    format!("{} ({kind}): {change}", proposal.name)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -220,6 +223,7 @@ impl CampaignContent {
             self.reload(ctx, campaigns, active.clone());
         }
         self.take_load(campaigns, &active);
+        self.uses.follow(ctx, &active);
         if self.dirty() {
             self.end_plain(PageResult::Saved);
         }
@@ -392,7 +396,7 @@ impl CampaignContent {
             .collect();
         let shown = self.repairs.is_empty()
             && !missing_package(catalogue, document)
-            && removal_of(&self.results, active.id).is_none_or(|removed| removed.users.is_empty());
+            && removal_of(&self.results, active.id).is_none_or(|removed| removed.users.none());
         let heading = if affected.is_empty() {
             crate::content_actions::content_issue_count(errors.len() + flags.len())
         } else {
@@ -486,28 +490,14 @@ impl CampaignContent {
                 });
                 let note = (count == 0 && required > 0)
                     .then(|| {
-                        counts?
-                            .users
-                            .get_or_init(|| {
-                                let selection = PackageSelection {
-                                    name: Some(module.name.clone()),
-                                    package: EntryRef::id(module.id),
-                                    selection: Selection::All,
-                                };
-                                let mut users = selection.campaign_users(catalogue);
-                                users.sort_by(|a, b| a.1.cmp(&b.1));
-                                let names: Vec<&str> =
-                                    users.iter().map(|(_, name)| name.as_str()).collect();
-                                match names.as_slice() {
-                                    [] => None,
-                                    [name] => Some(format!("{name} use its creatures.")),
-                                    [rest @ .., last] => Some(format!(
-                                        "{} and {last} use its creatures.",
-                                        rest.join(", ")
-                                    )),
-                                }
-                            })
-                            .clone()
+                        counts?;
+                        let selection = PackageSelection {
+                            name: Some(module.name.clone()),
+                            package: EntryRef::id(module.id),
+                            selection: Selection::All,
+                        };
+                        let users = self.uses.of(&selection, catalogue);
+                        super::users_words(&users, false).map(|words| words.as_str().to_owned())
                     })
                     .flatten();
                 PackageRow {
