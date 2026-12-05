@@ -1,6 +1,6 @@
 //! The run's own panel beside the roster: the selected participant's name or `This fight · …`, the tabs, the death
 //! saves and a sync conflict, then the tab's body: the stat block or sheet with its action
-//! tiles, Conditions, Correct, Log, Prep, Keys, or Arrivals.
+//! tiles, Conditions, Correct, Log, Prep, or Arrivals.
 use super::{on_command, on_run};
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::{Command, MAX_FROM_SHEET, Panel, Participant, Phase, Run, view};
@@ -24,10 +24,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let fight = matches!(
-        run.panel,
-        Panel::Log | Panel::Encounter | Panel::Groups | Panel::Keys
-    );
+    let fight = matches!(run.panel, Panel::Log | Panel::Encounter | Panel::Groups);
     let index = if run.panel == Panel::Reference {
         run.panel_row()
     } else {
@@ -111,7 +108,6 @@ pub(super) fn render(
             ),
             cx,
         )),
-        Panel::Keys => body.child(keys(run)),
         Panel::Groups => body.child(arrivals(run, inner, window, cx)),
     };
     let footer = if run.panel == Panel::Groups {
@@ -158,7 +154,6 @@ pub(super) fn fight_title(panel: Panel) -> &'static str {
         Panel::Log => "This fight · Log",
         Panel::Encounter => "This fight · Prep",
         Panel::Groups => "This fight · Arrivals",
-        Panel::Keys => "This fight · Keys",
         _ => "This fight",
     }
 }
@@ -1739,27 +1734,6 @@ pub(super) fn prep(
         );
     }
     column.into_any_element()
-}
-
-/// The Keys tab: the run's keys, from the table the dispatch reads (`keys::KEYS`).
-fn keys(run: &Run) -> AnyElement {
-    let c = colors();
-    div()
-        .flex()
-        .flex_col()
-        .pt(theme::XS)
-        .child(kit::key_table::panel(super::keys::KEYS))
-        .child(kit::gap(theme::XS))
-        .child(kit::text(
-            Type::Small,
-            c.muted,
-            if run.notes_open {
-                "Letters work while no field has the keyboard. With nothing focused, typed words go to Notes."
-            } else {
-                "Letters work while no field but the amount has the keyboard, beside Lookup too."
-            },
-        ))
-        .into_any_element()
 }
 
 /// Arrivals (`groups_tab`): a creature to find or make up, then the campaign's encounter groups

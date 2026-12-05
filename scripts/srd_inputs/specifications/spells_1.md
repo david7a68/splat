@@ -6191,7 +6191,7 @@ definitions:
     - dnd2024:spell_telekinesis
     citations:
     - SRD 5.2.1 pp. 167, 168; builtin/srd-5.2.1/spell/telekinesis.md
-    - SRD 5.2.1 p. 168; builtin/srd-5.2.1/source.pdf; builtin/srd-5.2.1/source.txt lines 10694–10703
+    - SRD 5.2.1 p. 168; builtin/srd-5.2.1.pdf; builtin/srd-5.2.1/source.txt lines 10694–10703
   dnd2024:spells/thaumaturgy:
     source_sha256: bc97932022833a617febb52d307135f06fb8235c34d08705a1cc689bf0541b1a
     disposition: specified

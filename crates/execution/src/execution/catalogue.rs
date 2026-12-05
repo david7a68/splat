@@ -3,7 +3,6 @@ use crate::content::definitions::{Status, conversion, entries, read_registry};
 use crate::content::{Diagnostic, Report, adapters, builtin, validate};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use splat_assets::{CONTRACTS, COVERAGE};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize)]
@@ -47,7 +46,7 @@ pub fn verify() -> CatalogueReport {
         let definitions = entries()?;
         report.definitions = definitions.len();
         let manifest: serde_json::Value =
-            serde_json::from_str(COVERAGE).map_err(|e| e.to_string())?;
+            serde_json::from_str(&splat_assets::coverage()).map_err(|e| e.to_string())?;
         report.adjudications = manifest["adjudications"]
             .as_array()
             .ok_or("Missing source adjudication inventory")?
@@ -58,7 +57,7 @@ pub fn verify() -> CatalogueReport {
         if records.len() != definitions.len() {
             return Err("Definition inventory count mismatch".into());
         }
-        let registry = read_registry(CONTRACTS).map_err(|e| e.to_string())?;
+        let registry = read_registry(&splat_assets::contracts()).map_err(|e| e.to_string())?;
         if registry.format != 2 {
             return Err("Unsupported contract registry".into());
         }
@@ -104,16 +103,12 @@ pub fn verify() -> CatalogueReport {
                 return Err(format!("Definition file fingerprint mismatch: {key}"));
             }
             let meta = conversion(entry)?.ok_or("Missing conversion metadata")?;
-            let source_path = meta
-                .source_path
-                .strip_prefix("builtin/srd-5.2.1/")
-                .ok_or("Definition provenance must name the bundled SRD")?;
-            let source_bytes =
-                builtin::source_file(source_path).ok_or("Definition source file missing")?;
-            let source_hash = source_hashes
-                .entry(source_path.to_owned())
-                .or_insert_with(|| format!("{:x}", Sha256::digest(source_bytes)));
-            if *source_hash != meta.source_sha256 {
+            if !source_hashes.contains_key(&meta.source_path) {
+                let hash = builtin::source_hash(&meta.source_path)
+                    .ok_or("Definition provenance must name the bundled SRD")?;
+                source_hashes.insert(meta.source_path.clone(), hash);
+            }
+            if source_hashes[&meta.source_path] != meta.source_sha256 {
                 return Err(format!("Source fingerprint mismatch: {key}"));
             }
             if let Some(profile) = profiles.iter().find(|p| p.key == entry.key)

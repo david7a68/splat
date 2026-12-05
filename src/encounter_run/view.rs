@@ -1008,24 +1008,13 @@ impl Run {
     }
 
     pub fn save_status_value(&self) -> Status<'static> {
+        use crate::design::save_row::SaveWord;
         if self.strip().not_saved {
-            Status {
-                icon: icons::ERROR,
-                word: "Not saved",
-                color: colors().document.invalid,
-            }
+            SaveWord::NotSaved.status()
         } else if !self.dirty {
-            Status {
-                icon: icons::OK,
-                word: "Saved",
-                color: colors().document.saved,
-            }
+            SaveWord::Saved.status()
         } else {
-            Status {
-                icon: icons::DRAFT,
-                word: "Not saved",
-                color: colors().document.unsaved,
-            }
+            SaveWord::Unsaved.status()
         }
     }
 
@@ -2783,11 +2772,11 @@ mod tests {
         assert!(snapshot_notice(&snapshot, Some(&changed), false).is_some());
 
         let mut changed = current.clone();
-        changed.body.push_str("\n\nA new attack.\n");
+        changed.body = format!("{}\n\nA new attack.\n", changed.body).into();
         assert!(snapshot_notice(&snapshot, Some(&changed), false).is_some());
 
         let mut whitespace = current.clone();
-        whitespace.body.push_str("\n\n");
+        whitespace.body = format!("{}\n\n", whitespace.body).into();
         assert!(snapshot_notice(&snapshot, Some(&whitespace), false).is_none());
     }
 
@@ -2881,7 +2870,7 @@ mod tests {
         let text = crate::library::note_text("Cinder Wolf", "creature", None);
         let snapshot = Entry::parse("Cinder Wolf.md", &text).unwrap();
         let mut current = snapshot.clone();
-        current.body.push_str("The pack howls.");
+        current.body = format!("{}The pack howls.", current.body).into();
         assert_eq!(
             snapshot_notice(&snapshot, Some(&current), false)
                 .as_ref()
@@ -2925,7 +2914,7 @@ mod tests {
         let snapshot = Entry::parse("Wolf.md", &text).unwrap();
         assert!(snapshot_notice(&snapshot, Some(&snapshot), false).is_none());
         let mut current = snapshot.clone();
-        current.body.push_str("A new attack.");
+        current.body = format!("{}A new attack.", current.body).into();
         assert!(
             snapshot_notice(&snapshot, Some(&current), false)
                 .unwrap()

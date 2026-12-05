@@ -7,3 +7,7 @@ publish = false
 
 [dependencies]
 include_dir = "0.7"
+flate2 = "1"
+
+[build-dependencies]
+flate2 = "1"
