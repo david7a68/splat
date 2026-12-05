@@ -10,7 +10,8 @@
 //! (`Columns::saved`).
 //!
 //! The splitter on the column's inner edge drags it; with the keyboard on it, Left and Right move
-//! the edge by `L` and Home gives back the natural width.
+//! the edge by `L` and Home gives back the natural width; so does a double-click on it
+//! (`EdgeColumn::reset`).
 use crate::gui::theme::{FOCUS_WIDTH, L, SPLITTER_WIDTH, colors};
 use gpui::{
     AnyElement, App, CursorStyle, ElementId, FocusHandle, Global, InteractiveElement, IntoElement,
@@ -172,6 +173,13 @@ impl EdgeColumn {
         chosen.clamp(min, max.max(min)).min(room).round()
     }
 
+    /// The natural width again: the DM's width is forgotten. Home on the splitter and a
+    /// double-click on it both come here.
+    fn reset(&self, window: &mut Window, cx: &mut App) {
+        set_column_width(self.key, None, cx);
+        window.refresh();
+    }
+
     /// The column at its width in `room`, holding `content`, with its splitter on the inner edge.
     pub fn render(
         self,
@@ -233,6 +241,8 @@ fn splitter(
     let focused = focus.is_focused(window);
     let key = column.key;
     let keys = column.clone();
+    let press = column.clone();
+    let band_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "splitter".into());
     let band = div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id),
@@ -262,6 +272,17 @@ fn splitter(
                 window.prevent_default();
             }
         })
+        // A double-click on it gives back the natural width, as Home does.
+        .child(
+            double_press_layer(
+                band_id,
+                std::rc::Rc::new(move |window: &mut Window, cx: &mut App| press.reset(window, cx)),
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)
@@ -275,9 +296,8 @@ fn splitter(
                 ("right", Side::Left) | ("left", Side::Right) => L,
                 ("left", Side::Left) | ("right", Side::Right) => -L,
                 ("home", _) => {
-                    set_column_width(keys.key, None, cx);
+                    keys.reset(window, cx);
                     cx.stop_propagation();
-                    window.refresh();
                     return;
                 }
                 _ => return,
@@ -297,4 +317,62 @@ fn splitter(
                 .hover(|line| line.bg(c.rule)),
         );
     super::target(band, format!("Resize {} column", column.name))
+}
+
+/// The splitter that took the last left press, by its id: a double-click counts only when both
+/// of its presses were on one splitter.
+#[derive(Default)]
+struct PressedSplitter(Option<ElementId>);
+
+impl Global for PressedSplitter {}
+
+/// One left or other press seen by splitter `id` (`over`: the press is on it). Whether it is the
+/// second press of a double-click whose first press was on this splitter too. A press anywhere
+/// else forgets this splitter, so a press beside it and a quick press on it are no double-click.
+fn second_press(id: &ElementId, over: bool, event: &gpui::MouseDownEvent, cx: &mut App) -> bool {
+    let last = &mut cx.default_global::<PressedSplitter>().0;
+    if !over {
+        if last.as_ref() == Some(id) {
+            *last = None;
+        }
+        return false;
+    }
+    if event.button != gpui::MouseButton::Left {
+        *last = None;
+        return false;
+    }
+    let double = event.click_count == 2 && last.as_ref() == Some(id);
+    *last = Some(id.clone());
+    double
+}
+
+/// A splitter's way back to its natural width (`EdgeColumn::reset`, `panes::reset_column`).
+pub(super) type Reset = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Watch the window's presses for splitter `id` laid out at `hitbox`: the second press of a
+/// double-click on it calls `reset`, after the whole press (a drag's handle has its press
+/// first). Every splitter kind resets through this, so none counts a click on another place.
+pub(super) fn watch_double_press(
+    id: ElementId,
+    hitbox: gpui::Hitbox,
+    reset: Reset,
+    window: &mut Window,
+) {
+    window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+        if phase != gpui::DispatchPhase::Capture {
+            return;
+        }
+        if second_press(&id, hitbox.is_hovered(window), event, cx) {
+            let reset = reset.clone();
+            window.defer(cx, move |window, cx| reset(window, cx));
+        }
+    });
+}
+
+/// An element over a splitter's band that watches presses for it (`watch_double_press`).
+fn double_press_layer(id: ElementId, reset: Reset) -> gpui::Canvas<gpui::Hitbox> {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, _| watch_double_press(id, hitbox, reset, window),
+    )
 }

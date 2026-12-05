@@ -3,12 +3,11 @@
 //! rules in play, then the save row; the tab's footer holds the discard's Undo, the unread rule
 //! choices, the runs a folder change leaves with their two choices, and the errors.
 use crate::gui::SplatRoot;
-use crate::gui::kit::{self, Button, Checkbox, Dropdown, Pane, TextField};
+use crate::gui::kit::{self, Checkbox, Dropdown, Pane, TextField};
 use crate::gui::pages::settings;
 use crate::gui::theme::{FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*,
 };
 
 /// `Roll NPC initiative`'s help (`INITIATIVE_HELP`).
@@ -136,46 +135,26 @@ pub(super) fn render(
         ));
     }
     if let Some(row) = row {
-        let primary = row.state.save_weight() == crate::design::save_row::SaveWeight::Primary;
-        let reason = row.state.save_blocked().map(str::to_owned);
         let save_active = active.clone();
-        let save = if primary {
-            Button::primary("run-settings-save", "Save run settings")
-        } else {
-            Button::secondary("run-settings-save", "Save run settings")
-        }
-        .key("Ctrl+S")
-        .blocked(reason.clone())
-        .on_click(cx.listener(move |root, _, _, cx| {
-            let SplatRoot { app, ctx, .. } = root;
-            app.encounters
-                .save_run_settings(ctx, &save_active, &app.campaigns);
-            cx.notify();
-        }));
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(S)
-                .py(XS)
-                .child(kit::status(&kit::Status::of(&row.state.status())))
-                .when(row.changed && closed.is_none(), |line| {
-                    line.child(Button::quiet("run-settings-discard", "Discard").on_click(
-                        cx.listener(|root, _, _, cx| {
-                            root.app.encounters.discard_run_settings();
-                            cx.notify();
-                        }),
-                    ))
-                })
-                .child(div().flex_1())
-                .child(save),
+            kit::SaveRow::new(
+                crate::SettingsForm::RunSettings,
+                "Save run settings",
+                &row.state,
+            )
+            .key(true)
+            .discard_locked(closed.is_some())
+            .on_save(cx.listener(move |root, _, _, cx| {
+                let SplatRoot { app, ctx, .. } = root;
+                app.encounters
+                    .save_run_settings(ctx, &save_active, &app.campaigns);
+                cx.notify();
+            }))
+            .on_discard(cx.listener(|root, _, _, cx| {
+                root.app.encounters.discard_run_settings();
+                cx.notify();
+            })),
         );
-        if row.changed {
-            column = column.children(super::super::settings::campaign_list::blocked_reason(
-                reason.as_deref(),
-            ));
-        }
     }
     let press_active = active.clone();
     let footer = kit::messages::lines(

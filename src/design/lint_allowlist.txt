@@ -110,3 +110,7 @@ src/gui/pages/world/reader.rs page-focus 3
 # test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
 src/commands.rs raw-io-error 1
 src/fixtures.rs raw-io-error 16
+# A selected fill by hand (`selected-fill`): Party's open sheet entry (its state is the chevron,
+# not a selection) and the run dock's panel under the selected participant are no list rows.
+src/gui/pages/party/sheet.rs selected-fill 1
+src/gui/pages/run/dock.rs selected-fill 1

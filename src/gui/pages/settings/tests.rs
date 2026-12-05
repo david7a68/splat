@@ -133,6 +133,21 @@ fn edit_details_discard_and_undo() {
     shell.click(&format!("id:campaign_name-{}", first.id));
     shell.type_text(" Draft");
     assert!(!shell.read(|root| root.app.campaigns.form_unchanged()));
+    // The details form is a registered form: the rail names its draft, and closing asks first.
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Campaign details draft")
+    );
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Campaign details have unsaved changes.")
+    );
+    shell.click("Keep editing");
     shell.click("Discard");
     assert_eq!(
         shell.read(|root| root.app.campaigns.form_words().0.to_owned()),
@@ -447,6 +462,35 @@ fn recording_tab() {
             .bounds("Undo change to second pass instructions")
             .is_none()
     );
+    // One rule for the tab: every change above waits for Save settings. Nothing is in use yet,
+    // the rail names the draft, and Ctrl+S saves it.
+    let in_use =
+        |shell: &mut Shell| shell.read(|root| root.app.processing.in_use().clean_prompt.clone());
+    let rail = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Recording settings draft")
+    };
+    assert_eq!(
+        in_use(&mut shell),
+        defaults.0,
+        "an edit is not in use before Save"
+    );
+    assert!(rail(&mut shell), "the rail names the draft");
+    shell.capture("settings-recording__04-unsaved__1200x1600");
+    // Closing asks first, and Keep editing comes back to this tab, from another one.
+    shell.click("Touchpad");
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    shell.click("Keep editing");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
+        "Keep editing opens the tab that holds the draft"
+    );
+    shell.click("Second pass: check and summarize");
+    shell.press("ctrl-s");
+    assert_eq!(in_use(&mut shell), mine, "Ctrl+S saved the form");
+    assert!(!rail(&mut shell), "no draft is left");
     // `Choose input` on a session's recording opens this tab with the keyboard on the input
     // drop-down: a key opens its list.
     shell.click("Account and campaigns");
@@ -462,6 +506,25 @@ fn recording_tab() {
         shell.bounds("Table microphone").is_some(),
         "the input drop-down has the keyboard: {:?}",
         crate::gui::kit::probe::names()
+    );
+    // The drop-down shows the form's choice, also before Save; the input in use changes on
+    // Save only.
+    shell.click("Table microphone");
+    let input = |shell: &mut Shell| shell.read(|root| root.app.processing.in_use().input.clone());
+    let shown = |shell: &mut Shell| {
+        shell.click("Recording input");
+        let shown = shell.bounds("Table microphone (checked)").is_some();
+        shell.press("escape");
+        shown
+    };
+    assert!(shown(&mut shell), "the drop-down shows the chosen input");
+    assert_eq!(input(&mut shell), None, "not in use before Save");
+    shell.press("ctrl-s");
+    assert!(shown(&mut shell), "and after Save");
+    assert_eq!(
+        input(&mut shell).as_deref(),
+        Some("table.mic"),
+        "in use after Save"
     );
 }
 
@@ -579,10 +642,8 @@ fn signed_in_remote_list_and_link() {
             .and_then(|campaign| campaign.dndbeyond_campaign_id)),
         Some(salt)
     );
-    assert!(
-        shell.read(|root| root.app.page == Page::Campaign
-            && root.app.campaign_tab == crate::CampaignTab::Link)
-    );
+    assert!(shell.read(|root| root.app.page == Page::Campaign
+        && root.app.campaign_tab() == crate::CampaignTab::Link));
     // The link's result there has Undo: the campaign has no link again.
     assert!(shell.bounds("Campaign link saved.").is_some());
     shell.click("Undo link campaign");
@@ -639,7 +700,10 @@ fn signed_in_remote_list_and_link() {
 fn connect_from_the_add_form_comes_into_view() {
     let height = px(480.0);
     let mut shell = Shell::with_size("settings", Seed::Campaign, size(px(960.0), height));
-    shell.click("Settings");
+    // The window is shorter than the smallest Splat is built for (960 x 1080), so the rail's
+    // lower targets do not fit in it: the page opens as a link opens it.
+    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    shell.settle();
     if shell.bounds("connect your account").is_none() {
         shell.click("Add campaign");
     }
