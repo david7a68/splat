@@ -847,10 +847,15 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         .into_iter()
         .map(|event| event.id)
         .collect();
-    let at = |id: &String| order.iter().position(|known| known == id);
+    let at = |id: &String| {
+        order
+            .iter()
+            .position(|known| known == id)
+            .unwrap_or_else(|| panic!("{id} is in the timeline"))
+    };
     assert_eq!(
         at(&ids[57]),
-        at(&ids[40]).map(|at| at + 1),
+        at(&ids[40]) + 1,
         "Stop 57 now comes after the second Watch change"
     );
     // Escape gives the keyboard back to the trigger: Enter opens it again.
@@ -863,54 +868,90 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         "Enter on its trigger opened it"
     );
     shell.press("escape");
-    // The cost of an open, a redraw and an arrow does not grow with the events: 5,000, then
-    // 10,000, counted from before the open. The list is made once for each change of the book.
-    use crate::timeline::choices::{ROWS_GIVEN, SEARCHES};
+    // The cost of a letter typed in the open event's notes, an open, a redraw, an arrow and a
+    // search of a common letter does not grow with the events: 5,000, then 10,000. The list is
+    // made once for each change of the book's events, and an edit of the open event's form
+    // makes its one entry again; a search of one run reads the index and tests no name.
+    use crate::timeline::choices::{LABELS_MADE, ROWS_GIVEN, SEARCHES};
+    use splat_content::matching::NAMES_TESTED;
     let count = || {
         (
+            LABELS_MADE.with(std::cell::Cell::get),
+            NAMES_TESTED.with(std::cell::Cell::get),
             ROWS_GIVEN.with(std::cell::Cell::get),
             SEARCHES.with(std::cell::Cell::get),
         )
     };
     let mut costs = Vec::new();
     for size in [5_000, 10_000] {
+        // One batch of events, then one touch: `add` touches for each event.
         shell.update(move |root, _, cx| {
             let book = &mut root.app.timeline;
-            while book.events().len() < size {
-                book.add(Kind::Event, None);
-            }
+            let from = book.events().len();
+            book.events_mut().extend(
+                (from..size).map(|at| {
+                    crate::timeline::Event::new(format!("t-scale{at}"), Kind::Event, None)
+                }),
+            );
+            book.touch();
             cx.notify();
         });
         shell.settle();
+        shell.click("Notes on this event");
         let mut steps = vec![count()];
+        shell.type_text("s");
+        steps.push(count());
         shell.click("Place this event after");
         steps.push(count());
         shell.update(|_, _, cx| cx.notify());
         steps.push(count());
         shell.press("down");
         steps.push(count());
+        shell.type_text("s");
+        steps.push(count());
         shell.press("escape");
-        let step: Vec<(usize, usize)> = steps
+        let step: Vec<[usize; 4]> = steps
             .windows(2)
-            .map(|pair| (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
+            .map(|pair| {
+                [
+                    pair[1].0 - pair[0].0,
+                    pair[1].1 - pair[0].1,
+                    pair[1].2 - pair[0].2,
+                    pair[1].3 - pair[0].3,
+                ]
+            })
             .collect();
         costs.push(step);
     }
     assert_eq!(
         costs[0], costs[1],
-        "an open, a redraw and a key cost as much at 10,000 events as at 5,000: {costs:?}"
+        "a typed letter, an open, a redraw, a key and a search cost as much at 10,000 events as \
+         at 5,000 ([labels made, names tested, rows given, searches]): {costs:?}"
     );
-    let [_, (redraw_rows, redraw_finds), (_, key_finds)] = costs[0][..] else {
-        panic!("three steps: {costs:?}");
+    let [typed, opened, redraw, key, search] = costs[0][..] else {
+        panic!("five steps: {costs:?}");
     };
     assert_eq!(
-        (redraw_finds, key_finds),
-        (0, 0),
-        "a redraw and an arrow search nothing: {costs:?}"
+        typed,
+        [1, 0, 0, 0],
+        "a letter in the notes makes the event's one label: {costs:?}"
+    );
+    assert_eq!(
+        [
+            opened[0], opened[1], redraw[0], redraw[1], redraw[3], key[0], key[1], key[3]
+        ],
+        [0; 8],
+        "an open, a redraw and an arrow make no label, test no name, and a redraw and an arrow \
+         search nothing: {costs:?}"
     );
     assert!(
-        redraw_rows > 0 && redraw_rows <= 6 * (crate::gui::kit::picker::PAGE + 1),
+        redraw[2] > 0 && redraw[2] <= 6 * (crate::gui::kit::picker::PAGE + 1),
         "a redraw asks only for the rows in view: {costs:?}"
+    );
+    assert_eq!(
+        [search[0], search[1], search[3]],
+        [0, 0, 1],
+        "a search of a common letter reads the index and tests no name: {costs:?}"
     );
     // Each picker open, at the smallest window: its layer stays clear of the window's edge.
     let (mut shell, ids) = long_timeline("timeline-pickers", size(px(960.0), px(1080.0)));

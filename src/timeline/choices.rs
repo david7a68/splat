@@ -1,8 +1,9 @@
 //! What the Timeline's pickers offer: the sessions (Session of this event, Show one session,
 //! Session for new events) and the events (Place after). Each is a [`ChoiceList`], made once
 //! for each change of what it lists (`TimelinePage::follow_choices`), never at a frame or a
-//! key: a search reads the list's name index, and a picker asks for the rows in view only.
-use super::{Book, Kind, day_numbers};
+//! key; an edit of one event's form changes only that event's entry (`set_words`). A search
+//! reads the list's name index, and a picker asks for the rows in view only.
+use super::{Book, Event, Kind, day_numbers};
 use splat_content::matching::{NameList, Shown};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -11,10 +12,11 @@ use uuid::Uuid;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many rows the lists gave a picker, and how many searches they ran: a test counts
-    /// the work, not the time.
+    /// How many rows the lists gave a picker, how many searches they ran and how many event
+    /// labels they made: a test counts the work, not the time.
     pub static ROWS_GIVEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static LABELS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// One choice: its key, its words, and what tells it from another of its words.
@@ -37,16 +39,26 @@ pub enum ChoiceDetail {
 
 /// A list a picker offers, in its order, with its name index. See the module's words.
 pub struct ChoiceList<K> {
-    rows: Vec<ChoiceRow<K>>,
+    entries: Vec<Entry<K>>,
     by_key: HashMap<K, usize>,
+    /// How many entries have each name, in lower case: a name two have shows its detail.
+    count: HashMap<String, usize>,
     names: NameList,
+}
+
+/// One entry of a list: its key, its words and its file, if it has one.
+struct Entry<K> {
+    key: K,
+    words: String,
+    file: Option<String>,
 }
 
 impl<K> Default for ChoiceList<K> {
     fn default() -> Self {
         Self {
-            rows: Vec::new(),
+            entries: Vec::new(),
             by_key: HashMap::new(),
+            count: HashMap::new(),
             names: NameList::default(),
         }
     }
@@ -94,47 +106,83 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     /// The list of `rows` (key, words, file), in their order. A file is shown only for rows
     /// whose words another row has; with no file, a row's place tells them apart.
     fn new(rows: impl IntoIterator<Item = (K, String, Option<String>)>) -> Self {
-        let rows: Vec<(K, String, Option<String>)> = rows.into_iter().collect();
-        let mut count: HashMap<String, usize> = HashMap::new();
-        for (_, words, _) in &rows {
-            *count.entry(words.to_lowercase()).or_default() += 1;
-        }
-        let names = NameList::new(rows.iter().map(|(_, words, _)| words.as_str()));
-        let rows: Vec<ChoiceRow<K>> = rows
+        let entries: Vec<Entry<K>> = rows
             .into_iter()
-            .enumerate()
-            .map(|(place, (key, words, file))| {
-                let shared = count.get(&words.to_lowercase()).is_some_and(|n| *n > 1);
-                let detail = shared.then(|| match file {
-                    Some(file) => ChoiceDetail::File(file),
-                    None => ChoiceDetail::Place(place + 1),
-                });
-                ChoiceRow { key, words, detail }
-            })
+            .map(|(key, words, file)| Entry { key, words, file })
             .collect();
-        let by_key = rows
+        let mut count: HashMap<String, usize> = HashMap::new();
+        for entry in &entries {
+            *count.entry(entry.words.to_lowercase()).or_default() += 1;
+        }
+        let names = NameList::new(entries.iter().map(|entry| entry.words.as_str()));
+        let by_key = entries
             .iter()
             .enumerate()
-            .map(|(place, row)| (row.key.clone(), place))
+            .map(|(place, entry)| (entry.key.clone(), place))
             .collect();
         Self {
-            rows,
+            entries,
             by_key,
+            count,
             names,
         }
     }
 
     pub fn len(&self) -> usize {
-        self.rows.len()
+        self.entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.entries.is_empty()
+    }
+
+    /// The place of `key` in the list, by a look-up.
+    pub fn place(&self, key: &K) -> Option<usize> {
+        self.by_key.get(key).copied()
+    }
+
+    /// The row at `place`, with its detail while another row has its words.
+    fn row(&self, place: usize) -> ChoiceRow<K> {
+        let entry = &self.entries[place];
+        let shared = self
+            .count
+            .get(&entry.words.to_lowercase())
+            .is_some_and(|n| *n > 1);
+        ChoiceRow {
+            key: entry.key.clone(),
+            words: entry.words.clone(),
+            detail: shared.then(|| match &entry.file {
+                Some(file) => ChoiceDetail::File(file.clone()),
+                None => ChoiceDetail::Place(place + 1),
+            }),
+        }
     }
 
     /// The row of `key`, by a look-up.
-    pub fn get(&self, key: &K) -> Option<&ChoiceRow<K>> {
-        self.by_key.get(key).map(|&place| &self.rows[place])
+    pub fn get(&self, key: &K) -> Option<ChoiceRow<K>> {
+        self.place(key).map(|place| self.row(place))
+    }
+
+    /// The words of `key` are now `words`: its entry, its name in the index and the counts of
+    /// its old and new words change, and nothing else (`NameList::rename`).
+    pub fn set_words(&mut self, key: &K, words: String) {
+        let Some(place) = self.place(key) else {
+            return;
+        };
+        let entry = &mut self.entries[place];
+        if entry.words == words {
+            return;
+        }
+        let old = entry.words.to_lowercase();
+        if let Some(n) = self.count.get_mut(&old) {
+            *n -= 1;
+            if *n == 0 {
+                self.count.remove(&old);
+            }
+        }
+        *self.count.entry(words.to_lowercase()).or_default() += 1;
+        self.names.rename(place, &words);
+        entry.words = words;
     }
 
     /// The rows whose words hold `words` (trimmed and in lower case), in the list's order,
@@ -153,7 +201,7 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     pub fn rows(&self, found: &Found, range: std::ops::Range<usize>) -> Vec<ChoiceRow<K>> {
         let rows: Vec<ChoiceRow<K>> = range
             .filter_map(|row| found.place(row))
-            .map(|place| self.rows[place].clone())
+            .map(|place| self.row(place))
             .collect();
         #[cfg(any(test, feature = "test-support"))]
         ROWS_GIVEN.with(|count| count.set(count.get() + rows.len()));
@@ -180,23 +228,34 @@ pub fn sessions<'a>(notes: impl IntoIterator<Item = (Uuid, &'a Path, String)>) -
     }))
 }
 
-/// The events, for Place after: each event's label, its day and its session's short label,
-/// in story order. One pass over the events, with the sessions looked up by id.
-pub fn events(book: &Book, sessions: &ChoiceList<Uuid>) -> ChoiceList<String> {
+/// The events, for Place after: each event's label (`event_label`), in story order, and each
+/// one's day. One pass over the events, with the sessions looked up by id.
+pub fn events(book: &Book, sessions: &ChoiceList<Uuid>) -> (ChoiceList<String>, Vec<u32>) {
     let days = day_numbers(book.events());
-    ChoiceList::new(book.events().iter().zip(days).map(|(event, day)| {
-        let mut label = event.label(day);
-        if event.kind != Kind::Day && day > 0 {
-            label.push_str(&format!(" · Day {day}"));
-        }
-        if let Some(session) = event.own_session().and_then(|id| sessions.get(&id)) {
-            label.push_str(&format!(
-                " · {}",
-                super::page::short_session(&session.words)
-            ));
-        }
-        (event.id.clone(), label, None)
-    }))
+    let list = ChoiceList::new(
+        book.events()
+            .iter()
+            .zip(&days)
+            .map(|(event, &day)| (event.id.clone(), event_label(event, day, sessions), None)),
+    );
+    (list, days)
+}
+
+/// Event `event`'s words in Place after: its label, its day and its session's short label.
+pub fn event_label(event: &Event, day: u32, sessions: &ChoiceList<Uuid>) -> String {
+    #[cfg(any(test, feature = "test-support"))]
+    LABELS_MADE.with(|count| count.set(count.get() + 1));
+    let mut label = event.label(day);
+    if event.kind != Kind::Day && day > 0 {
+        label.push_str(&format!(" · Day {day}"));
+    }
+    if let Some(session) = event.own_session().and_then(|id| sessions.get(&id)) {
+        label.push_str(&format!(
+            " · {}",
+            super::page::short_session(&session.words)
+        ));
+    }
+    label
 }
 
 #[cfg(test)]
@@ -245,6 +304,24 @@ mod tests {
             None,
             "a name of its own says nothing more"
         );
+        // A changed entry is found by its new words, and the counts follow: a name two shared
+        // and one left says nothing more.
+        let mut changed = ChoiceList::new([
+            ("a", "Long rest".to_owned(), None),
+            ("b", "Bridge fight".to_owned(), None),
+            ("c", "Long Rest".to_owned(), None),
+        ]);
+        changed.set_words(&"c", "Camp".to_owned());
+        let found = changed.find("camp", None);
+        assert_eq!(changed.rows(&found, 0..found.len()).len(), 1);
+        assert_eq!(changed.position(&found, &"c"), Some(0));
+        assert_eq!(changed.find("rest", None).len(), 1);
+        assert_eq!(changed.get(&"a").unwrap().detail, None);
+        changed.set_words(&"b", "LONG REST".to_owned());
+        assert_eq!(
+            changed.get(&"b").unwrap().detail,
+            Some(ChoiceDetail::Place(2))
+        );
         // The left-out row is neither drawn nor found; the rows after it move up one.
         let found = list.find("", Some(&"b"));
         assert_eq!(found.len(), 4);
@@ -258,8 +335,16 @@ mod tests {
         // session folder, not one file name twice.
         let (north, south) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let sessions = sessions([
-            (north, Path::new("North/Arrival.md"), "Session 3 · Arrival".to_owned()),
-            (south, Path::new("South/Arrival.md"), "Session 3 · Arrival".to_owned()),
+            (
+                north,
+                Path::new("North/Arrival.md"),
+                "Session 3 · Arrival".to_owned(),
+            ),
+            (
+                south,
+                Path::new("South/Arrival.md"),
+                "Session 3 · Arrival".to_owned(),
+            ),
         ]);
         assert_eq!(
             [north, south].map(|id| sessions.get(&id).and_then(|row| row.detail.clone())),

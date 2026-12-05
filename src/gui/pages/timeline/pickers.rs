@@ -61,7 +61,7 @@ impl kit::PickerSource<SplatRoot> for Sessions {
 /// The words of session `id` in the list, if it is there.
 pub(super) fn session_words(root: &SplatRoot, id: Uuid) -> Option<String> {
     let list = &root.app.timeline_page.session_choices;
-    list.get(&id).map(|row| row.words.clone())
+    list.get(&id).map(|row| row.words)
 }
 
 /// Every event but the open one (its own id), for its Place after.
@@ -106,5 +106,5 @@ impl kit::PickerSource<SplatRoot> for PlaceAfter {
 /// The words of event `id` in Place after's list, if it is there.
 pub(super) fn event_words(root: &SplatRoot, id: &str) -> Option<String> {
     let list = &root.app.timeline_page.event_choices;
-    list.get(&id.to_owned()).map(|row| row.words.clone())
+    list.get(&id.to_owned()).map(|row| row.words)
 }

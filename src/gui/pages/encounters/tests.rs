@@ -1579,7 +1579,10 @@ fn an_encounters_own_groups() {
     let (button, view) = crate::gui::kit::probe::find_in_view(&more).expect("the ⋯ button");
     shell.scroll(
         button.center(),
-        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), view.bottom() - button.bottom() - px(8.0))),
+        gpui::ScrollDelta::Pixels(gpui::point(
+            px(0.0),
+            view.bottom() - button.bottom() - px(8.0),
+        )),
         gpui::Modifiers::default(),
     );
     let (button, view) = {
@@ -1604,6 +1607,7 @@ fn an_encounters_own_groups() {
         found.is_some_and(|(at, seen)| seen.contains(&at.center())),
         "Move to opens the picker in view while Belongs to is scrolled away: {found:?}"
     );
+    shell.capture("encounter-owned-groups__10-move-to-from-the-menu-button__960x1080");
     shell.press("escape");
     assert!(shell.bounds(search).is_none(), "Escape closed it");
 }

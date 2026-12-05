@@ -7,7 +7,7 @@ use super::checks;
 use crate::gui::theme::{Density, L, M, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{DetailActs, PlaceHelp, saving_blocked, saving_now, saving_states};
-use crate::timeline::{EventDisplay as _, Kind, clock, clock_words, day_numbers, reference};
+use crate::timeline::{EventDisplay as _, Kind, Place, clock, clock_words, day_numbers, reference};
 use gpui::{
     AnyElement, ClipboardItem, Context, ElementId, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::*, px,
@@ -32,12 +32,19 @@ pub(crate) fn apply(root: &mut SplatRoot, id: &str, acts: DetailActs, cx: &mut C
 }
 
 /// Change the open event `id` with `edit`, as a field's edit: the book saves after its pause.
+/// Place after's list makes only this event's entry again (`follow_event_edit`).
 fn edit(root: &mut SplatRoot, id: &str, edit: impl FnOnce(&mut crate::timeline::Event)) {
     let book = &mut root.app.timeline;
-    if let Some(event) = book.event_mut(id) {
-        edit(event);
-        book.touch();
-    }
+    let before = book.revision();
+    let Some(event) = book.event_mut(id) else {
+        return;
+    };
+    let kind = event.kind;
+    edit(event);
+    book.touch();
+    root.app
+        .timeline_page
+        .follow_event_edit(before, kind, &root.app.timeline, id);
 }
 
 /// The form of the open event `id`.
@@ -613,20 +620,27 @@ fn form(
         }
     };
     let owner = id.to_owned();
+    let refused = root
+        .app
+        .timeline_page
+        .place_refused(id)
+        .map(SharedString::from);
+    let before = before.map_or(Place::Start, Place::After);
     form = form.child(kit::gap(M)).child(kit::field(
         "Place after",
         None,
-        None,
+        refused,
         place.on_pick(move |root, pick, _, cx| {
-            let after = match pick {
-                kit::Pick::Row(after) => Some(after),
-                kit::Pick::Clear | kit::Pick::Create(_) => None,
+            let place = match pick {
+                kit::Pick::Row(after) => Place::After(after),
+                kit::Pick::Clear => Place::Start,
+                kit::Pick::Create(_) => return,
             };
-            if after == before {
+            if place == before {
                 return;
             }
             let acts = DetailActs {
-                placed: Some(after),
+                placed: Some(place),
                 ..DetailActs::default()
             };
             apply(root, &owner, acts, cx);

@@ -328,7 +328,15 @@ fn arrow_labels(text: &str, last_line: usize) -> usize {
 fn fixed_choices(choices: &syn::Expr) -> bool {
     /// The methods that give as many items as they take.
     const SIZE_KEEPING: [&str; 10] = [
-        "map", "iter", "into_iter", "cloned", "copied", "collect", "to_vec", "to_owned", "clone",
+        "map",
+        "iter",
+        "into_iter",
+        "cloned",
+        "copied",
+        "collect",
+        "to_vec",
+        "to_owned",
+        "clone",
         "into",
     ];
     match choices {
@@ -341,7 +349,8 @@ fn fixed_choices(choices: &syn::Expr) -> bool {
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         }),
         syn::Expr::MethodCall(call) => {
-            SIZE_KEEPING.contains(&call.method.to_string().as_str()) && fixed_choices(&call.receiver)
+            SIZE_KEEPING.contains(&call.method.to_string().as_str())
+                && fixed_choices(&call.receiver)
         }
         syn::Expr::Reference(inner) => fixed_choices(&inner.expr),
         syn::Expr::Paren(inner) => fixed_choices(&inner.expr),
