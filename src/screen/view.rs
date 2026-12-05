@@ -114,7 +114,7 @@ impl ScreenKey {
 
 /// What the page shows.
 pub enum View {
-    /// No session is being played: the empty state.
+    /// No session is being played, and the page does not arrange: the empty state.
     NotPlayed,
     /// `DM screen.json` cannot be read: its fault.
     Fault(Unreadable),
@@ -182,12 +182,13 @@ impl ShownGrid {
 }
 
 impl DmScreen {
-    /// What the page shows now, for `campaign`: the empty state while no session is `played`,
-    /// the file's fault, or the grid kept as shown (`Kept::shown`).
-    pub fn view(&self, campaign: Option<Uuid>, played: bool, kept: &Kept) -> Option<View> {
+    /// What the page shows now, for `campaign`: the empty state while no session is played and
+    /// the page does not arrange (`grid` false), the file's fault, or the grid kept as shown
+    /// (`Kept::shown`).
+    pub fn view(&self, campaign: Option<Uuid>, grid: bool, kept: &Kept) -> Option<View> {
         let campaign = campaign?;
         let file = self.path()?;
-        if !played {
+        if !grid {
             return Some(View::NotPlayed);
         }
         let screen = match self.screen() {

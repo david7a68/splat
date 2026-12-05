@@ -51,6 +51,8 @@ pub struct State {
     /// it ends as `kit::markdown::jump` says, or when the reader no longer shows that file
     /// (`pages::end_heading_asks`).
     pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
+    /// The reader's find in the entry it shows, in Read (`kit::find`).
+    pub(crate) find: kit::FindHandle,
     /// The row of the entry list that Up and Down gave the keyboard to (the keyboard moves row
     /// to row and the row shows whole), and its focus.
     pub(super) row: Option<usize>,

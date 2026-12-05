@@ -34,7 +34,7 @@ pub use hold::{
     TabSelection,
 };
 pub use kind::{
-    CannotShow, ENTRY_LEAST, Kind, Nine, QUICK_FULL, QuickActions, Section, Target, Title,
+    CannotShow, ENTRY, ENTRY_LEAST, Kind, Nine, QUICK_FULL, QuickActions, Section, Target, Title,
 };
 pub use mode::{Gauge, Ground, Mode, Move, PageMode, ScreenForm};
 pub use pins::{Found, Pin, PinRef, resolve, resolve_at};

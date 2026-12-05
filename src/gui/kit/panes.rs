@@ -31,6 +31,8 @@ pub struct Pane {
     padded: bool,
     handle: Option<ScrollHandle>,
     ruled: bool,
+    /// The find in the pane's text: its bar above the scroll (`find`).
+    find: Option<(super::FindHandle, SharedString)>,
 }
 
 impl Pane {
@@ -44,6 +46,7 @@ impl Pane {
             padded: true,
             handle: None,
             ruled: false,
+            find: None,
         }
     }
 
@@ -65,6 +68,14 @@ impl Pane {
     /// What stays above the scroll (a title line, a search field).
     pub fn header(mut self, header: impl IntoElement) -> Self {
         self.header = Some(header.into_any_element());
+        self
+    }
+
+    /// The pane's text has a find (`kit::find`): Ctrl+F with the keyboard in the pane, or on a
+    /// part of the window with no search field, opens its bar above the scroll, with
+    /// `placeholder` as its faint words. The text's documents take the same handle.
+    pub fn find(mut self, find: &super::FindHandle, placeholder: impl Into<SharedString>) -> Self {
+        self.find = Some((find.clone(), placeholder.into()));
         self
     }
 
@@ -122,13 +133,28 @@ impl RenderOnce for Pane {
         } else {
             body.size_full().into_any_element()
         };
+        let find = self.find.map(|(find, placeholder)| {
+            let id = ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                SharedString::new_static("find"),
+            );
+            let bar = super::FindBar::new(id, &find).placeholder(placeholder);
+            (find, bar)
+        });
+        let (find, bar) = find.unzip();
         div()
             .flex()
             .flex_col()
             .size_full()
             .min_h_0()
             .when(self.padded, |pane| pane.px(M))
+            .when_some(find, |pane, find| {
+                pane.relative()
+                    .on_action(find.on_find())
+                    .child(find.region())
+            })
             .when_some(self.header, |pane, header| pane.child(header))
+            .children(bar)
             .child(
                 div()
                     .relative()

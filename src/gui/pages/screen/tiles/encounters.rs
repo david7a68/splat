@@ -302,8 +302,10 @@ struct Line {
 fn line(row: &ComingRow) -> Line {
     let c = colors();
     match row {
+        // A fight that ended offers its result first: its line in the text colour, and its
+        // `Continue fight` as an icon until the row has the keyboard (`row`).
         ComingRow::Continue(row) => Line {
-            second: small(row.second.clone()),
+            second: kit::text::one_line(Type::Small, c.text, row.second.clone()).into_any_element(),
             act: Act::Plan("Continue fight", PlanAct::ContinueFight(row.run.clone())),
             link: row.encounter.map(Act::Read),
             hover: None,
@@ -411,6 +413,7 @@ fn row(
         hover,
     } = line(&item.row);
     let name = item.row.name().to_owned();
+    let result_first = matches!(item.row, ComingRow::Continue(_));
     let held = act.held(blocked);
     let word = act.word();
     // The name: cut with `…`, never under its least width; a link while it names one thing
@@ -450,9 +453,10 @@ fn row(
             .items_center()
             .gap(XS)
             .children(icon.map(|icon| kit::icon(icon, Type::Small, act_color)))
-            .when(!narrow || icon.is_none(), |part| {
-                part.child(kit::text::one_line(Type::Small, act_color, word))
-            })
+            .when(
+                (!narrow && (!result_first || chosen)) || icon.is_none(),
+                |part| part.child(kit::text::one_line(Type::Small, act_color, word)),
+            )
     });
     let first = div()
         .flex()
