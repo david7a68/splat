@@ -379,6 +379,29 @@ fn encounter_run_live() {
         "the toggle adds Frightened"
     );
     shell.capture("encounter-run__07-condition-added__1200x800");
+    // F6 on the live run: from a roster control to the Conditions panel beside it, and back to
+    // that same control.
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    shell.click("Ember Cultist");
+    let (roster, control) = (pane(&mut shell), focused(&mut shell));
+    assert!(
+        roster.is_some() && control.is_some(),
+        "a roster control has the keyboard: {roster:?}"
+    );
+    shell.press("f6");
+    assert_eq!(
+        pane(&mut shell).as_deref(),
+        Some("column-run_panel"),
+        "F6 goes from the roster to the Conditions panel"
+    );
+    shell.press("shift-f6");
+    assert!(
+        pane(&mut shell) == roster && focused(&mut shell) == control,
+        "Shift+F6 goes back to the roster control it left"
+    );
     let frightened = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
             .conditions

@@ -584,8 +584,8 @@ fn party_states(shell: &mut Shell) -> Vec<String> {
     })
 }
 
-/// The contract's keys: F6 and Shift+F6 go round the tiles in reading order, Alt+N goes to tile
-/// N, Ctrl+PageDown and Ctrl+PageUp show the next and previous grid and stop at the ends, Ctrl+N
+/// The contract's keys: F6 and Shift+F6 go round the panes (the run strip, the tiles in reading
+/// order, the page's band), Alt+N goes to tile N, Ctrl+PageDown and Ctrl+PageUp show the next and previous grid and stop at the ends, Ctrl+N
 /// shows grid N; in the party tile Up, Down and Enter choose a player and open the sheet; in the
 /// fight's tile Enter shows the Run page. The grid shown is kept for the campaign.
 #[test]
@@ -594,30 +594,39 @@ fn keys_move_between_tiles_and_grids() {
     playing(&mut shell);
     write_screen(&mut shell, TWO_GRIDS);
     assert_eq!(focused_tile(&mut shell), None);
-    shell.press("f6");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("party"),
-        "F6 goes to the first tile"
-    );
-    shell.capture("screen-keys__01-party-focused__1920x1080");
-    shell.press("f6");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("fight"),
-        "F6 goes to the next tile"
-    );
-    shell.press("f6");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("party"),
-        "F6 wraps"
-    );
-    shell.press("shift-f6");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("fight"),
-        "back, wrapping"
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    // F6 is the app's pane step: the run strip above the grid, each tile in reading order, the
+    // page's band, the rail, and round again. Shift+F6 goes back.
+    let tile = |name: &str| Some(format!("screen-tile-table-{name}-pane"));
+    for (step, (key, want)) in [
+        ("f6", Some("run-strip".to_owned())),
+        ("f6", tile("party")),
+        ("f6", tile("fight")),
+        ("f6", Some("screen-page".to_owned())),
+        ("f6", Some("column-navigation".to_owned())),
+        ("f6", Some("run-strip".to_owned())),
+        ("shift-f6", Some("column-navigation".to_owned())),
+        ("shift-f6", Some("screen-page".to_owned())),
+        ("shift-f6", tile("fight")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        shell.press(key);
+        assert_eq!(pane(&mut shell), want, "step {step}: {key}");
+    }
+    assert!(
+        shell.update(|root, window, _| {
+            root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
+                loaded
+                    .tiles
+                    .iter()
+                    .any(|(key, state)| key.tile().0 == "fight" && state.focus.is_focused(window))
+            })
+        }),
+        "F6 gives the tile's box itself the keyboard"
     );
     shell.press("alt-1");
     assert_eq!(
@@ -625,6 +634,7 @@ fn keys_move_between_tiles_and_grids() {
         Some("party"),
         "Alt+1 goes to tile 1"
     );
+    shell.capture("screen-keys__01-party-focused__1920x1080");
     shell.press("alt-2");
     assert_eq!(
         focused_tile(&mut shell).as_deref(),
@@ -3120,6 +3130,25 @@ fn entry_tile_search() {
         focused_tile(&mut shell).as_deref(),
         Some("pins"),
         "choosing Entry gives its tile the keyboard"
+    );
+    // With its results showing (a raised layer), F6 and Shift+F6 leave the keyboard in the
+    // search, so its Escape still closes it.
+    shell.type_text("gob");
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let in_search = focused(&mut shell);
+    assert!(
+        in_search.is_some() && painted(&mut shell).contains("Goblin"),
+        "the search has the keyboard and its results show"
+    );
+    shell.press("f6");
+    assert!(
+        focused(&mut shell) == in_search,
+        "F6 leaves the keyboard in the search"
+    );
+    shell.press("shift-f6");
+    assert!(
+        focused(&mut shell) == in_search,
+        "Shift+F6 leaves the keyboard in the search"
     );
     shell.press("escape");
     assert!(

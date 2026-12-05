@@ -492,6 +492,8 @@ impl SplatRoot {
             // The Apply's result is in: the close the DM asked for goes on, through the guard
             // (a draft still opens the prompt; after Discard and close, nothing does).
             if app.discard_on_close || self.should_close(window, cx) {
+                kit::pane_step::forget(window, cx);
+                kit::layer::forget(window, cx);
                 window.remove_window();
                 return;
             }
@@ -545,6 +547,8 @@ impl SplatRoot {
             self.ctx.request_repaint();
             cx.notify();
         } else {
+            kit::pane_step::forget(window, cx);
+            kit::layer::forget(window, cx);
             window.remove_window();
         }
     }
@@ -1193,6 +1197,8 @@ impl Render for SplatRoot {
             .on_action(cx.listener(keys::quit))
             .on_action(cx.listener(keys::open_settings))
             .on_action(cx.listener(keys::full_screen))
+            .on_action(cx.listener(keys::next_pane))
+            .on_action(cx.listener(keys::previous_pane))
             .on_action(cx.listener(places::back))
             .on_action(cx.listener(places::forward))
             // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).
