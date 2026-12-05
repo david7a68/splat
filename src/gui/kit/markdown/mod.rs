@@ -1343,8 +1343,6 @@ pub(crate) fn written_starts(
     (blocks, rows)
 }
 
-/// `inner` in `quotes` block quotes: a bar at the left of each, as tall as `inner`. The bars of
-/// rows one under the other join, so a quote drawn row by row has one bar.
 /// Where a list item's mark is drawn (`Draw::marked`).
 #[derive(Clone, Copy)]
 enum Marked {
@@ -1355,6 +1353,8 @@ enum Marked {
     Open,
 }
 
+/// `inner` in `quotes` block quotes: a bar at the left of each, as tall as `inner`. The bars of
+/// rows one under the other join, so a quote drawn row by row has one bar.
 fn quoted(inner: AnyElement, quotes: usize) -> AnyElement {
     (0..quotes).fold(inner, |inner, _| {
         div()

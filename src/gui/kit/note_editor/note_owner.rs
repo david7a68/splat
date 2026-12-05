@@ -590,9 +590,16 @@ impl Note {
         self.restyle(text, cx);
     }
 
-    /// The decorations and section rules of `text`, set on the text area.
+    /// The decorations and section rules of `text`, set on the text area: read in its place,
+    /// after the start of its first line that the seat does not hold (an open list item's mark).
     fn restyle(&mut self, text: SharedString, cx: &mut Context<NoteState>) {
-        let style = crate::gui::kit::markdown_source::style(&text);
+        let source = self.model.source();
+        let lead = self.model.seat().map_or("", |seat| {
+            let start = seat.start().get();
+            let line = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
+            &source[line..start]
+        });
+        let style = crate::gui::kit::markdown_source::style_after(lead, &text);
         self.styled = text;
         self.rules = Rc::new(style.rules);
         self.input

@@ -3065,10 +3065,10 @@ moves the blocks below it.
   one, its source start. A list item's mark is a stop at its left edge, its line's start, when the item
   has no words after it; else the item's first stop is its words' start, so a step onto it keeps the
   mark drawn. V4: the caret is then drawn on that row. A row is named by its block's source start and
-  its line in the block, not by its y, since opening a block can move rows. In the open block a row that goes on after a soft wrap ends before its last letter, since a caret
-  at the wrap itself is drawn at the next row's start. V5: the next letter goes where the caret is drawn.
-  V6: Down then Up (and
-  Up then Down) with no clamp between returns to the same byte when the run started on a stop of its
+  its line in the block, not by its y, since opening a block can move rows. In the open block a row that
+  goes on after a soft wrap ends before its last letter, since a caret at the wrap itself is drawn at the
+  next row's start. V5: the next letter goes where the caret is drawn. V6: Down then Up (and Up then Down)
+  with no clamp between returns to the same byte when the run started on a stop of its
   drawn row; otherwise it returns to the stop of that row nearest the run's x (a byte inside an open
   block's hidden marks, such as a list item's `- [ ] ` or a heading's `# `, is no stop once that block
   is drawn again). V6 wins over V3 when a block that opened or closed between the two keys drew that

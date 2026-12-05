@@ -683,6 +683,20 @@ fn the_block_with_the_caret_shows_its_source() {
             start += 1;
         }
     }
+    // An open item's words are styled in their place, after the mark the seat does not hold:
+    // from an item's words into an empty item, the seat's text alone (`Raven\n- `) would read
+    // as a heading over a rule.
+    let items = "- Raven\n- ";
+    pair.reset(&mut shell, Which::Note, items, 4..items.len(), false);
+    let note = pair.note.clone();
+    let (text, rules) = shell.update(move |_, _, cx| {
+        (
+            note.model(cx, |model| model.view().unwrap().text.to_owned()),
+            note.rules(cx),
+        )
+    });
+    assert_eq!(text, "Raven\n- ", "the seat starts at the item's words");
+    assert!(rules.is_empty(), "no section rule in a list: {rules:?}");
 }
 
 /// At rest: the frame's focus (Tab) opens the note at byte 0 and gives the text area the
@@ -8164,10 +8178,15 @@ fn opening_a_block_moves_nothing_else() {
     let end = NOTE.find("Short line.").expect("its second line") + "Short line.".len();
     let item = "An item that keeps going so that it wraps over several rows: the ferry, the \
                 mill, the old watchtower, the three standing stones and the inn by the ford.";
+    // An item in a quote is italic: open at its words, it keeps its face, so it wraps where
+    // it is drawn.
+    let quoted = "Quoted words that keep going so that they wrap over rows: the ferry, the mill, \
+                  the old watchtower, the three standing stones and the inn by the ford.";
     let words = format!(
-        "# Wrap\n\n{}\n\n- Ford\n  - [ ] {item}\n\nAfter.\n",
+        "# Wrap\n\n{}\n\n- Ford\n  - [ ] {item}\n\n> - {quoted}\n\nAfter.\n",
         &NOTE[start..end]
     );
+    let quoted_at = words.find(quoted).expect("the quoted item");
     let segment = "# Wrap\n\n".len()..words.find("\n\n- Ford").expect("the end");
     let item_at = words.find(item).expect("the item");
     let pair = show(&mut shell, &words);
@@ -8199,6 +8218,10 @@ fn opening_a_block_moves_nothing_else() {
             (open, drawn) => differ.push(format!(
                 "at {width} px, the open item's words start at {open:?}, drawn at {drawn:?}"
             )),
+        }
+        let quoted_words = quoted_at..quoted_at + quoted.len();
+        if let Err(error) = wrap_breaks(&mut shell, &pair.note, &words, quoted_words, "Quoted") {
+            differ.push(format!("at {width} px, the quoted item: {error}"));
         }
     }
     NOTE_WIDTH.with(|kept| kept.set(520.0));
