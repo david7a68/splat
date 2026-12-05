@@ -1035,14 +1035,14 @@ pub(super) fn edit_form(
         DraftValue::NotSet => kit::text(theme::Type::Small, c.muted, "not set"),
         DraftValue::NotRead => kit::text(theme::Type::Small, c.result.warning, "not read"),
     };
-    let change =
-        |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
-            kit::Button::quiet(
-                host.id(gpui::ElementId::Name(
-                    format!("world-draft-change-{key}").into(),
-                )),
-                "Change",
-            )
+    let change = |window: &mut gpui::Window,
+                  cx: &mut Context<SplatRoot>,
+                  key: &'static str,
+                  label: &str,
+                  blocked: Option<String>| {
+        let id = super::reader::change_id(host, key, true);
+        kit::Button::quiet(id.clone(), "Change")
+            .track(&super::reader::change_focus(id, window, cx))
             .density(theme::Density::Read)
             .name(format!("Change {label}"))
             .blocked(blocked)
@@ -1050,7 +1050,7 @@ pub(super) fn edit_form(
                 host.reader(root).press_draft_change(key);
                 cx.notify();
             }))
-        };
+    };
     let picker_key = host.reader(root).picker_view().map(|view| view.key);
     let status_focus = host.jump(root).field(super::reader::Field::Status, cx);
     let mut rows: Vec<(&'static str, &'static str, &DraftValue, Option<String>)> = Vec::new();
@@ -1075,7 +1075,7 @@ pub(super) fn edit_form(
                 .items_center()
                 .gap(theme::L)
                 .child(value(shown))
-                .child(change(cx, key, label, blocked)),
+                .child(change(window, cx, key, label, blocked)),
         ));
         if key == "part_of"
             && let Some((reason, whole)) = &view.groups_error

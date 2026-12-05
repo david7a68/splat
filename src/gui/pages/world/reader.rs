@@ -1207,16 +1207,15 @@ fn values(
                 }))
                 .into_any_element(),
         };
-        let change = kit::Button::quiet(
-            host.id(gpui::ElementId::Name(format!("world-change-{key}").into())),
-            "Change",
-        )
-        .name(format!("Change {}", row.label))
-        .blocked(row.blocked)
-        .on_click(on_item(cx, host, id, move |page, item, _, _| {
-            page.reader.press_change(key, item);
-            None
-        }));
+        let change_id = change_id(host, key, false);
+        let change = kit::Button::quiet(change_id.clone(), "Change")
+            .track(&change_focus(change_id, window, cx))
+            .name(format!("Change {}", row.label))
+            .blocked(row.blocked)
+            .on_click(on_item(cx, host, id, move |page, item, _, _| {
+                page.reader.press_change(key, item);
+                None
+            }));
         column = column.child(value_row(
             row.label,
             value,
@@ -1389,8 +1388,14 @@ pub(super) fn picker(
         reader.picker_focused();
         kit::picker::open(picker_id.clone(), window, cx);
     } else if key != "part_of" && !kit::menu::is_open(&picker_id, cx) {
-        // Its search closed with no choice (Escape, a press outside): so does the picker.
+        // Its search closed with no choice (Escape, a press outside): so does the picker. Its
+        // trigger goes with it, so a close by a key gives the keyboard to the row's Change,
+        // which opened it; a press outside leaves the keyboard where the press put it.
         reader.escape();
+        if window.last_input_was_keyboard() {
+            let change = change_focus(change_id(host, key, in_form), window, cx);
+            window.focus(&change, cx);
+        }
         window.refresh();
         return div().into_any_element();
     }
@@ -1512,6 +1517,31 @@ pub(super) fn picker(
 /// A World value picker's list (`ContentIndex::world_choices`), less the notes it leaves out:
 /// the note itself, and for Part of the groups it is already part of. It reads the index the
 /// page reads, made once for each read of the notes; its revision is that index's.
+/// The id of value `key`'s Change: the reader's row, or the edit form's (`in_form`).
+pub(super) fn change_id(host: Host, key: &str, in_form: bool) -> gpui::ElementId {
+    let form = if in_form { "draft-" } else { "" };
+    host.id(gpui::ElementId::Name(
+        format!("world-{form}change-{key}").into(),
+    ))
+}
+
+/// The keyboard focus of the Change with `id`, kept under that id, so a picker that closes with
+/// its panel can give the keyboard back to it.
+pub(super) fn change_focus(
+    id: gpui::ElementId,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> gpui::FocusHandle {
+    window
+        .use_keyed_state(
+            gpui::ElementId::NamedChild(std::sync::Arc::new(id), "focus".into()),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone()
+}
+
 struct ValueChoices {
     key: &'static str,
     leave_out: Vec<Uuid>,

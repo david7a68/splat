@@ -1231,7 +1231,8 @@ fn world_broken_note_repair() {
 /// A value's picker is a search (`kit::Picker`): Change opens it with the keyboard in its
 /// search; `Clear value` is its first row and `Create location “words”` its second; two notes of
 /// one name are two rows, told apart by their folders, and Down, Enter picks the second by its
-/// id. Escape closes the picker, and the page keeps the note.
+/// id. Escape closes the picker, gives the keyboard to the row's Change, and the page keeps
+/// the note.
 #[test]
 fn world_escape_closes_a_picker() {
     let mut shell = world("world-escape", default_size());
@@ -1310,6 +1311,13 @@ fn world_escape_closes_a_picker() {
         shell.read(|root| root.app.world_page.selected()),
         Some(rook)
     );
+    // The keyboard is on the row's Change, which opened it: Enter opens it again.
+    shell.press("enter");
+    assert!(
+        shell.bounds("Find a stat block").is_some(),
+        "Escape gave the keyboard to Change Stat block"
+    );
+    shell.press("escape");
     // The picker at the smallest window: its layer stays clear of the window's edge.
     let mut shell = world("world-escape", size(px(960.0), px(1080.0)));
     entry(
