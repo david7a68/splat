@@ -270,7 +270,9 @@ impl CampaignContent {
     pub fn create_folder(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
         match std::fs::create_dir_all(&active.path) {
             Ok(()) => self.reload(ctx, campaigns, active.clone()),
-            Err(e) => self.fail_or_content(e.to_string()),
+            Err(e) => {
+                self.fail_or_content(splat_content::file_fault::on_make_folder(&active.path)(e))
+            }
         }
     }
 

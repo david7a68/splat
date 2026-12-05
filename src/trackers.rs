@@ -44,7 +44,7 @@ pub struct Clock<'a> {
 pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource) -> Rules {
     let read = || -> Result<Vec<Uuid>, String> {
         let text = std::fs::read_to_string(campaign.path.join(manifest))
-            .map_err(|error| format!("{error}."))?;
+            .map_err(|error| splat_content::file_fault::cause(&error))?;
         let entry = Note::parse(manifest, &text)?;
         if entry.kind != "campaign" || entry.id != campaign.id {
             return Err("it is not this campaign’s manifest.".into());
@@ -106,7 +106,10 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
             Err(error) => {
                 return Rules::cannot_read(
                     RulesFile::HouseRuleNote,
-                    format!("{path} cannot be read: {error}."),
+                    format!(
+                        "{path} cannot be read: {}",
+                        splat_content::file_fault::cause(&error)
+                    ),
                 );
             }
         }

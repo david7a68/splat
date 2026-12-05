@@ -797,7 +797,7 @@ impl PlayedPlan {
             Err(error) => {
                 return PlayedRead::Unreadable(PlayedFault::File {
                     file: shown(path),
-                    reason: error.to_string(),
+                    reason: splat_content::file_fault::cause(&error),
                 });
             }
         };
