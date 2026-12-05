@@ -1731,6 +1731,10 @@ fn headings_the_reader_draws_anywhere() {
             "## The **old** mill\n\nThe wheel.",
             "The old mill",
         ),
+        // A block id is a landing too (`[[Block Note#^ford-1]]`).
+        ("Block Note", "The ford is deep. ^ford-1", "^ford-1"),
+        // A relative Markdown link to a note and its heading opens it there.
+        ("Path Note", "## Over the hill\n\nThe road.", "Over the hill"),
     ];
     let mut links = String::from("\n# Linker\n\n");
     for (name, heading, words) in cases {
@@ -1739,7 +1743,11 @@ fn headings_the_reader_draws_anywhere() {
             format!("# {name}\n\n{filler}{heading}\n\n{filler}"),
         )
         .unwrap();
-        links.push_str(&format!("[[{name}#{words}|To {name}]]\n\n"));
+        if name == "Path Note" {
+            links.push_str(&format!("[To {name}](<./{name}.md#{words}>)\n\n"));
+        } else {
+            links.push_str(&format!("[[{name}#{words}|To {name}]]\n\n"));
+        }
     }
     let linker = splat::character::stable_id("NPCs/Linker.md");
     let file = root(&mut shell).join("NPCs/Linker.md");
@@ -1773,6 +1781,10 @@ fn headings_the_reader_draws_anywhere() {
             world < px(-200.0),
             "World opens {name} at {words}: {world:?}"
         );
+        if words.starts_with('^') {
+            // A search finds words, not a block's id.
+            continue;
+        }
         shell.click("Timeline");
         shell.update(|root, _, _| {
             root.app.lookup.clear_search();
