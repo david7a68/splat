@@ -362,19 +362,19 @@ pub fn note_id(path: &str) -> Uuid {
 }
 
 pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
-    Entry {
+    Entry::from(splat::content::EntryData {
         path: path.to_owned(),
         id: note_id(path),
         key: None,
         name: name.to_owned(),
         kind: NOTE_KIND.to_owned(),
         fields: Mapping::new().into(),
-        body,
+        body: body.into(),
         body_line: 1,
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
-    }
+    })
 }
 
 fn outside_code(body: &str, mut plain: impl FnMut(&str, &mut String)) -> String {
@@ -2715,6 +2715,12 @@ impl Default for Held {
     }
 }
 
+/// A note's Status words that the DM left unsaved, with the note's name for the leave question.
+struct StatusDraft {
+    words: String,
+    name: String,
+}
+
 #[derive(Default)]
 pub struct Reader {
     /// What the reader holds for the DM across every reset (`Held`).
@@ -2725,7 +2731,12 @@ pub struct Reader {
     /// `Change` on Status was pressed: the field takes the keyboard, its words selected, once
     /// the frame of the press is over.
     status_select: bool,
-    status_drafts: HashMap<Uuid, String>,
+    /// The open note's status as its Status words began, and its name: the field is unsaved
+    /// while its words differ (`status_unsaved_now`).
+    status_start: String,
+    showing_name: String,
+    /// The Status words of notes the DM left while they differed from the note's, by note.
+    status_drafts: HashMap<Uuid, StatusDraft>,
     /// Edit forms by entry. A form with changes stays while the DM reads other entries.
     edits: HashMap<Uuid, edit::EditDraft>,
     /// A field of the reader that owns Escape (the Log field, the form's Status or Text) had
@@ -3317,17 +3328,27 @@ impl Reader {
         if self.showing != Some(item.entry.id) {
             self.end(Slot::Change);
             self.kept = None;
-            if let Some(previous) = self.showing {
-                self.status_drafts.insert(previous, self.status.clone());
+            if let Some(previous) = self.showing
+                && self.status_unsaved_now()
+            {
+                self.status_drafts.insert(
+                    previous,
+                    StatusDraft {
+                        words: self.status.clone(),
+                        name: std::mem::take(&mut self.showing_name),
+                    },
+                );
             }
             self.showing = Some(item.entry.id);
+            self.showing_name = item.entry.name.clone();
+            status(&item.entry).clone_into(&mut self.status_start);
             self.group_fault = None;
             self.group_error = false;
             self.group_error_unread_file = false;
             self.status = self
                 .status_drafts
                 .remove(&item.entry.id)
-                .unwrap_or_else(|| status(&item.entry).to_owned());
+                .map_or_else(|| status(&item.entry).to_owned(), |draft| draft.words);
             self.status_editing = self.status != status(&item.entry);
             self.status_select = false;
             // Only a form with changes is worth keeping. It opens again where it was left.

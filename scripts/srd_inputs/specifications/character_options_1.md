@@ -161,7 +161,7 @@ definitions:
     requires:
     - dnd2024:classes_barbarian
     citations:
-    - SRD 5.2.1 pp. 28; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/classes/barbarian.md
+    - SRD 5.2.1 pp. 28; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/classes/barbarian.md
   dnd2024:class_features/barbarian_level_1_unarmored_defense:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -193,7 +193,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_1_unarmored_defense
     citations:
-    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_1_unarmored_defense.md
+    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_1_unarmored_defense.md
   dnd2024:class_features/barbarian_level_2_danger_sense:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -220,7 +220,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_2_danger_sense
     citations:
-    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_2_danger_sense.md
+    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_2_danger_sense.md
   dnd2024:class_features/barbarian_level_3_barbarian_subclass:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -257,7 +257,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_3_barbarian_subclass
     citations:
-    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_3_barbarian_subclass.md
+    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_3_barbarian_subclass.md
   dnd2024:class_features/barbarian_level_4_ability_score_improvement:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -296,7 +296,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_4_ability_score_improvement
     citations:
-    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_4_ability_score_improvement.md
+    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_4_ability_score_improvement.md
   dnd2024:class_features/barbarian_level_5_fast_movement:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -321,7 +321,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_5_fast_movement
     citations:
-    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_5_fast_movement.md
+    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_5_fast_movement.md
   dnd2024:class_features/barbarian_level_7_instinctive_pounce:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -357,7 +357,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_7_instinctive_pounce
     citations:
-    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_7_instinctive_pounce.md
+    - SRD 5.2.1 pp. 29; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_7_instinctive_pounce.md
   dnd2024:class_features/barbarian_level_11_relentless_rage:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -418,7 +418,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_11_relentless_rage
     citations:
-    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_11_relentless_rage.md
+    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_11_relentless_rage.md
   dnd2024:class_features/barbarian_level_15_persistent_rage:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -463,7 +463,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_15_persistent_rage
     citations:
-    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_15_persistent_rage.md
+    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_15_persistent_rage.md
   dnd2024:class_features/barbarian_level_18_indomitable_might:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -493,7 +493,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_18_indomitable_might
     citations:
-    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_18_indomitable_might.md
+    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_18_indomitable_might.md
   dnd2024:class_features/barbarian_level_20_primal_champion:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -523,7 +523,7 @@ definitions:
     requires:
     - dnd2024:class_features_barbarian_level_20_primal_champion
     citations:
-    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_20_primal_champion.md
+    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/barbarian_level_20_primal_champion.md
   dnd2024:class_features/path_of_the_berserker_level_3_frenzy:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -567,7 +567,7 @@ definitions:
     requires:
     - dnd2024:class_features_path_of_the_berserker_level_3_frenzy
     citations:
-    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/path_of_the_berserker_level_3_frenzy.md
+    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/path_of_the_berserker_level_3_frenzy.md
   dnd2024:class_features/path_of_the_berserker_level_10_retaliation:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -608,7 +608,7 @@ definitions:
     requires:
     - dnd2024:class_features_path_of_the_berserker_level_10_retaliation
     citations:
-    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/path_of_the_berserker_level_10_retaliation.md
+    - SRD 5.2.1 pp. 30; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/path_of_the_berserker_level_10_retaliation.md
   dnd2024:classes/bard:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -731,7 +731,7 @@ definitions:
     requires:
     - dnd2024:classes_bard
     citations:
-    - SRD 5.2.1 pp. 31; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/classes/bard.md
+    - SRD 5.2.1 pp. 31; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/classes/bard.md
   dnd2024:class_features/bard_level_1_spellcasting:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -812,7 +812,7 @@ definitions:
     requires:
     - dnd2024:class_features_bard_level_1_spellcasting
     citations:
-    - SRD 5.2.1 pp. 32; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/bard_level_1_spellcasting.md
+    - SRD 5.2.1 pp. 32; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/bard_level_1_spellcasting.md
   dnd2024:class_features/bard_level_2_jack_of_all_trades:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -847,7 +847,7 @@ definitions:
     requires:
     - dnd2024:class_features_bard_level_2_jack_of_all_trades
     citations:
-    - SRD 5.2.1 pp. 32; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/bard_level_2_jack_of_all_trades.md
+    - SRD 5.2.1 pp. 32; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/bard_level_2_jack_of_all_trades.md
   dnd2024:class_features/bard_level_4_ability_score_improvement:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -886,7 +886,7 @@ definitions:
     requires:
     - dnd2024:class_features_bard_level_4_ability_score_improvement
     citations:
-    - SRD 5.2.1 pp. 32; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/bard_level_4_ability_score_improvement.md
+    - SRD 5.2.1 pp. 32; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/bard_level_4_ability_score_improvement.md
   dnd2024:class_features/bard_level_7_countercharm:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -925,7 +925,7 @@ definitions:
     requires:
     - dnd2024:class_features_bard_level_7_countercharm
     citations:
-    - SRD 5.2.1 pp. 33; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/bard_level_7_countercharm.md
+    - SRD 5.2.1 pp. 33; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/bard_level_7_countercharm.md
   dnd2024:class_features/bard_level_18_superior_inspiration:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -950,7 +950,7 @@ definitions:
     requires:
     - dnd2024:class_features_bard_level_18_superior_inspiration
     citations:
-    - SRD 5.2.1 pp. 33; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/bard_level_18_superior_inspiration.md
+    - SRD 5.2.1 pp. 33; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/bard_level_18_superior_inspiration.md
   dnd2024:class_features/bard_level_20_words_of_creation:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -981,7 +981,7 @@ definitions:
     requires:
     - dnd2024:class_features_bard_level_20_words_of_creation
     citations:
-    - SRD 5.2.1 pp. 33; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/bard_level_20_words_of_creation.md
+    - SRD 5.2.1 pp. 33; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/bard_level_20_words_of_creation.md
   dnd2024:class_features/college_of_lore_level_3_bonus_proficiencies:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1012,7 +1012,7 @@ definitions:
     requires:
     - dnd2024:class_features_college_of_lore_level_3_bonus_proficiencies
     citations:
-    - SRD 5.2.1 pp. 35; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/college_of_lore_level_3_bonus_proficiencies.md
+    - SRD 5.2.1 pp. 35; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/college_of_lore_level_3_bonus_proficiencies.md
   dnd2024:class_features/college_of_lore_level_6_magical_discoveries:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1058,7 +1058,7 @@ definitions:
     requires:
     - dnd2024:class_features_college_of_lore_level_6_magical_discoveries
     citations:
-    - SRD 5.2.1 pp. 35; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/college_of_lore_level_6_magical_discoveries.md
+    - SRD 5.2.1 pp. 35; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/college_of_lore_level_6_magical_discoveries.md
   dnd2024:classes/cleric:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1184,7 +1184,7 @@ definitions:
     requires:
     - dnd2024:classes_cleric
     citations:
-    - SRD 5.2.1 pp. 36; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/classes/cleric.md
+    - SRD 5.2.1 pp. 36; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/classes/cleric.md
   dnd2024:class_features/cleric_level_1_divine_order:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1236,7 +1236,7 @@ definitions:
     requires:
     - dnd2024:class_features_cleric_level_1_divine_order
     citations:
-    - SRD 5.2.1 pp. 37; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/cleric_level_1_divine_order.md
+    - SRD 5.2.1 pp. 37; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/cleric_level_1_divine_order.md
   dnd2024:class_features/cleric_level_3_cleric_subclass:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1273,7 +1273,7 @@ definitions:
     requires:
     - dnd2024:class_features_cleric_level_3_cleric_subclass
     citations:
-    - SRD 5.2.1 pp. 37; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/cleric_level_3_cleric_subclass.md
+    - SRD 5.2.1 pp. 37; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/cleric_level_3_cleric_subclass.md
   dnd2024:class_features/cleric_level_5_sear_undead:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1320,7 +1320,7 @@ definitions:
     requires:
     - dnd2024:class_features_cleric_level_5_sear_undead
     citations:
-    - SRD 5.2.1 pp. 37; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/cleric_level_5_sear_undead.md
+    - SRD 5.2.1 pp. 37; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/cleric_level_5_sear_undead.md
   dnd2024:class_features/cleric_level_10_divine_intervention:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1358,7 +1358,7 @@ definitions:
     requires:
     - dnd2024:class_features_cleric_level_10_divine_intervention
     citations:
-    - SRD 5.2.1 pp. 38; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/cleric_level_10_divine_intervention.md
+    - SRD 5.2.1 pp. 38; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/cleric_level_10_divine_intervention.md
   dnd2024:class_features/cleric_level_19_epic_boon:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1391,7 +1391,7 @@ definitions:
     requires:
     - dnd2024:class_features_cleric_level_19_epic_boon
     citations:
-    - SRD 5.2.1 pp. 38; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/cleric_level_19_epic_boon.md
+    - SRD 5.2.1 pp. 38; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/cleric_level_19_epic_boon.md
   dnd2024:subclasses/cleric_cleric_subclass_life_domain:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1440,7 +1440,7 @@ definitions:
     requires:
     - dnd2024:subclasses_cleric_cleric_subclass_life_domain
     citations:
-    - SRD 5.2.1 pp. 40; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/subclasses/cleric_cleric_subclass_life_domain.md
+    - SRD 5.2.1 pp. 40; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/subclasses/cleric_cleric_subclass_life_domain.md
   dnd2024:class_features/life_domain_level_3_life_domain_spells:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1484,7 +1484,7 @@ definitions:
     requires:
     - dnd2024:class_features_life_domain_level_3_life_domain_spells
     citations:
-    - SRD 5.2.1 pp. 40; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/life_domain_level_3_life_domain_spells.md
+    - SRD 5.2.1 pp. 40; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/life_domain_level_3_life_domain_spells.md
   dnd2024:class_features/life_domain_level_6_blessed_healer:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1523,7 +1523,7 @@ definitions:
     requires:
     - dnd2024:class_features_life_domain_level_6_blessed_healer
     citations:
-    - SRD 5.2.1 pp. 40; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/life_domain_level_6_blessed_healer.md
+    - SRD 5.2.1 pp. 40; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/life_domain_level_6_blessed_healer.md
   dnd2024:classes/druid:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1662,7 +1662,7 @@ definitions:
     requires:
     - dnd2024:classes_druid
     citations:
-    - SRD 5.2.1 pp. 41; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/classes/druid.md
+    - SRD 5.2.1 pp. 41; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/classes/druid.md
   dnd2024:class_features/druid_level_1_druidic:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1700,7 +1700,7 @@ definitions:
     requires:
     - dnd2024:class_features_druid_level_1_druidic
     citations:
-    - SRD 5.2.1 pp. 42; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/druid_level_1_druidic.md
+    - SRD 5.2.1 pp. 42; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/druid_level_1_druidic.md
   dnd2024:class_features/druid_level_2_wild_shape:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1830,7 +1830,7 @@ definitions:
     requires:
     - dnd2024:class_features_druid_level_2_wild_shape
     citations:
-    - SRD 5.2.1 pp. 42, 43; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/druid_level_2_wild_shape.md
+    - SRD 5.2.1 pp. 42, 43; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/druid_level_2_wild_shape.md
   dnd2024:class_features/druid_level_3_druid_subclass:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1867,7 +1867,7 @@ definitions:
     requires:
     - dnd2024:class_features_druid_level_3_druid_subclass
     citations:
-    - SRD 5.2.1 pp. 43; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/druid_level_3_druid_subclass.md
+    - SRD 5.2.1 pp. 43; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/druid_level_3_druid_subclass.md
   dnd2024:class_features/druid_level_5_wild_resurgence:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1913,7 +1913,7 @@ definitions:
     requires:
     - dnd2024:class_features_druid_level_5_wild_resurgence
     citations:
-    - SRD 5.2.1 pp. 43; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/druid_level_5_wild_resurgence.md
+    - SRD 5.2.1 pp. 43; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/druid_level_5_wild_resurgence.md
   dnd2024:class_features/druid_level_15_improved_elemental_fury:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1956,7 +1956,7 @@ definitions:
     requires:
     - dnd2024:class_features_druid_level_15_improved_elemental_fury
     citations:
-    - SRD 5.2.1 pp. 43; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/druid_level_15_improved_elemental_fury.md
+    - SRD 5.2.1 pp. 43; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/druid_level_15_improved_elemental_fury.md
   dnd2024:class_features/druid_level_19_epic_boon:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -1989,7 +1989,7 @@ definitions:
     requires:
     - dnd2024:class_features_druid_level_19_epic_boon
     citations:
-    - SRD 5.2.1 pp. 43; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/druid_level_19_epic_boon.md
+    - SRD 5.2.1 pp. 43; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/druid_level_19_epic_boon.md
   dnd2024:subclasses/druid_circle_of_the_land:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2038,7 +2038,7 @@ definitions:
     requires:
     - dnd2024:subclasses_druid_circle_of_the_land
     citations:
-    - SRD 5.2.1 pp. 46; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/subclasses/druid_circle_of_the_land.md
+    - SRD 5.2.1 pp. 46; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/subclasses/druid_circle_of_the_land.md
   dnd2024:class_features/circle_of_the_land_level_3_land_s_aid:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2121,7 +2121,7 @@ definitions:
     requires:
     - dnd2024:class_features_circle_of_the_land_level_3_land_s_aid
     citations:
-    - SRD 5.2.1 pp. 46; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/circle_of_the_land_level_3_land_s_aid.md
+    - SRD 5.2.1 pp. 46; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/circle_of_the_land_level_3_land_s_aid.md
   dnd2024:class_features/circle_of_the_land_level_10_nature_s_ward:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2151,7 +2151,7 @@ definitions:
     requires:
     - dnd2024:class_features_circle_of_the_land_level_10_nature_s_ward
     citations:
-    - SRD 5.2.1 pp. 46; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/circle_of_the_land_level_10_nature_s_ward.md
+    - SRD 5.2.1 pp. 46; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/circle_of_the_land_level_10_nature_s_ward.md
   dnd2024:classes/fighter:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2318,7 +2318,7 @@ definitions:
     requires:
     - dnd2024:classes_fighter
     citations:
-    - SRD 5.2.1 pp. 47; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/classes/fighter.md
+    - SRD 5.2.1 pp. 47; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/classes/fighter.md
   dnd2024:class_features/fighter_level_1_second_wind:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2370,7 +2370,7 @@ definitions:
     requires:
     - dnd2024:class_features_fighter_level_1_second_wind
     citations:
-    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fighter_level_1_second_wind.md
+    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fighter_level_1_second_wind.md
     - SRD 5.2.1 p. 47; builtin/srd-5.2.1/source.txt (full page layout)
   dnd2024:class_features/fighter_level_2_action_surge:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2411,7 +2411,7 @@ definitions:
     requires:
     - dnd2024:class_features_fighter_level_2_action_surge
     citations:
-    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fighter_level_2_action_surge.md
+    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fighter_level_2_action_surge.md
   dnd2024:class_features/fighter_level_3_fighter_subclass:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2448,7 +2448,7 @@ definitions:
     requires:
     - dnd2024:class_features_fighter_level_3_fighter_subclass
     citations:
-    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fighter_level_3_fighter_subclass.md
+    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fighter_level_3_fighter_subclass.md
   dnd2024:class_features/fighter_level_5_extra_attack:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2479,7 +2479,7 @@ definitions:
     requires:
     - dnd2024:class_features_fighter_level_5_extra_attack
     citations:
-    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fighter_level_5_extra_attack.md
+    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fighter_level_5_extra_attack.md
   dnd2024:class_features/fighter_level_9_indomitable:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2522,7 +2522,7 @@ definitions:
     requires:
     - dnd2024:class_features_fighter_level_9_indomitable
     citations:
-    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fighter_level_9_indomitable.md
+    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fighter_level_9_indomitable.md
   dnd2024:class_features/fighter_level_11_two_extra_attacks:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2553,7 +2553,7 @@ definitions:
     requires:
     - dnd2024:class_features_fighter_level_11_two_extra_attacks
     citations:
-    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fighter_level_11_two_extra_attacks.md
+    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fighter_level_11_two_extra_attacks.md
   dnd2024:class_features/fighter_level_19_epic_boon:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2586,7 +2586,7 @@ definitions:
     requires:
     - dnd2024:class_features_fighter_level_19_epic_boon
     citations:
-    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fighter_level_19_epic_boon.md
+    - SRD 5.2.1 pp. 48; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fighter_level_19_epic_boon.md
   dnd2024:subclasses/fighter_fighter_subclass_champion:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2639,7 +2639,7 @@ definitions:
     requires:
     - dnd2024:subclasses_fighter_fighter_subclass_champion
     citations:
-    - SRD 5.2.1 pp. 49; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/subclasses/fighter_fighter_subclass_champion.md
+    - SRD 5.2.1 pp. 49; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/subclasses/fighter_fighter_subclass_champion.md
   dnd2024:class_features/champion_level_3_remarkable_athlete:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2676,7 +2676,7 @@ definitions:
     requires:
     - dnd2024:class_features_champion_level_3_remarkable_athlete
     citations:
-    - SRD 5.2.1 pp. 49; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/champion_level_3_remarkable_athlete.md
+    - SRD 5.2.1 pp. 49; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/champion_level_3_remarkable_athlete.md
   dnd2024:class_features/champion_level_10_heroic_warrior:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2702,7 +2702,7 @@ definitions:
     requires:
     - dnd2024:class_features_champion_level_10_heroic_warrior
     citations:
-    - SRD 5.2.1 pp. 49; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/champion_level_10_heroic_warrior.md
+    - SRD 5.2.1 pp. 49; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/champion_level_10_heroic_warrior.md
   dnd2024:class_features/champion_level_18_survivor:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2749,7 +2749,7 @@ definitions:
     requires:
     - dnd2024:class_features_champion_level_18_survivor
     citations:
-    - SRD 5.2.1 pp. 49; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/champion_level_18_survivor.md
+    - SRD 5.2.1 pp. 49; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/champion_level_18_survivor.md
   dnd2024:class_features/monk_level_1_martial_arts:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2824,7 +2824,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_1_martial_arts
     citations:
-    - SRD 5.2.1 pp. 50; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_1_martial_arts.md
+    - SRD 5.2.1 pp. 50; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_1_martial_arts.md
   dnd2024:class_features/monk_level_2_monk_s_focus:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2904,7 +2904,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_2_monk_s_focus
     citations:
-    - SRD 5.2.1 pp. 50, 51; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_2_monk_s_focus.md
+    - SRD 5.2.1 pp. 50, 51; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_2_monk_s_focus.md
   dnd2024:class_features/monk_level_2_uncanny_metabolism:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2952,7 +2952,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_2_uncanny_metabolism
     citations:
-    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_2_uncanny_metabolism.md
+    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_2_uncanny_metabolism.md
   dnd2024:class_features/monk_level_3_monk_subclass:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -2989,7 +2989,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_3_monk_subclass
     citations:
-    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_3_monk_subclass.md
+    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_3_monk_subclass.md
   dnd2024:class_features/monk_level_4_slow_fall:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3026,7 +3026,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_4_slow_fall
     citations:
-    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_4_slow_fall.md
+    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_4_slow_fall.md
   dnd2024:class_features/monk_level_5_stunning_strike:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3082,7 +3082,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_5_stunning_strike
     citations:
-    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_5_stunning_strike.md
+    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_5_stunning_strike.md
   dnd2024:class_features/monk_level_7_evasion:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3119,7 +3119,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_7_evasion
     citations:
-    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_7_evasion.md
+    - SRD 5.2.1 pp. 51; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_7_evasion.md
   dnd2024:class_features/monk_level_10_heightened_focus:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3172,7 +3172,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_10_heightened_focus
     citations:
-    - SRD 5.2.1 pp. 51, 52; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_10_heightened_focus.md
+    - SRD 5.2.1 pp. 51, 52; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_10_heightened_focus.md
   dnd2024:class_features/monk_level_13_deflect_energy:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3205,7 +3205,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_13_deflect_energy
     citations:
-    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_13_deflect_energy.md
+    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_13_deflect_energy.md
   dnd2024:class_features/monk_level_15_perfect_focus:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3231,7 +3231,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_15_perfect_focus
     citations:
-    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_15_perfect_focus.md
+    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_15_perfect_focus.md
   dnd2024:class_features/monk_level_19_epic_boon:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3264,7 +3264,7 @@ definitions:
     requires:
     - dnd2024:class_features_monk_level_19_epic_boon
     citations:
-    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/monk_level_19_epic_boon.md
+    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/monk_level_19_epic_boon.md
   dnd2024:subclasses/monk_monk_subclass_warrior_of_the_open_hand:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3309,7 +3309,7 @@ definitions:
     requires:
     - dnd2024:subclasses_monk_monk_subclass_warrior_of_the_open_hand
     citations:
-    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/subclasses/monk_monk_subclass_warrior_of_the_open_hand.md
+    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/subclasses/monk_monk_subclass_warrior_of_the_open_hand.md
   dnd2024:class_features/warrior_of_the_open_hand_level_6_wholeness_of_body:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3361,7 +3361,7 @@ definitions:
     requires:
     - dnd2024:class_features_warrior_of_the_open_hand_level_6_wholeness_of_body
     citations:
-    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/warrior_of_the_open_hand_level_6_wholeness_of_body.md
+    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/warrior_of_the_open_hand_level_6_wholeness_of_body.md
   dnd2024:class_features/warrior_of_the_open_hand_level_17_quivering_palm:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3430,7 +3430,7 @@ definitions:
     requires:
     - dnd2024:class_features_warrior_of_the_open_hand_level_17_quivering_palm
     citations:
-    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/warrior_of_the_open_hand_level_17_quivering_palm.md
+    - SRD 5.2.1 pp. 52; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/warrior_of_the_open_hand_level_17_quivering_palm.md
   dnd2024:class_features/paladin_level_1_lay_on_hands:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3489,7 +3489,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_1_lay_on_hands
     citations:
-    - SRD 5.2.1 pp. 53, 54; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_1_lay_on_hands.md
+    - SRD 5.2.1 pp. 53, 54; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_1_lay_on_hands.md
   dnd2024:class_features/paladin_level_1_weapon_mastery:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3525,7 +3525,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_1_weapon_mastery
     citations:
-    - SRD 5.2.1 pp. 54; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_1_weapon_mastery.md
+    - SRD 5.2.1 pp. 54; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_1_weapon_mastery.md
   dnd2024:class_features/paladin_level_2_paladin_s_smite:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3562,7 +3562,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_2_paladin_s_smite
     citations:
-    - SRD 5.2.1 pp. 54; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_2_paladin_s_smite.md
+    - SRD 5.2.1 pp. 54; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_2_paladin_s_smite.md
   dnd2024:class_features/paladin_level_3_paladin_subclass:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3599,7 +3599,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_3_paladin_subclass
     citations:
-    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_3_paladin_subclass.md
+    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_3_paladin_subclass.md
   dnd2024:class_features/paladin_level_5_extra_attack:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3630,7 +3630,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_5_extra_attack
     citations:
-    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_5_extra_attack.md
+    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_5_extra_attack.md
   dnd2024:class_features/paladin_level_6_aura_of_protection:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3678,7 +3678,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_6_aura_of_protection
     citations:
-    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_6_aura_of_protection.md
+    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_6_aura_of_protection.md
   dnd2024:class_features/paladin_level_10_aura_of_courage:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3715,7 +3715,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_10_aura_of_courage
     citations:
-    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_10_aura_of_courage.md
+    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_10_aura_of_courage.md
   dnd2024:class_features/paladin_level_14_restoring_touch:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3758,7 +3758,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_14_restoring_touch
     citations:
-    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_14_restoring_touch.md
+    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_14_restoring_touch.md
   dnd2024:class_features/paladin_level_19_epic_boon:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3791,7 +3791,7 @@ definitions:
     requires:
     - dnd2024:class_features_paladin_level_19_epic_boon
     citations:
-    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/paladin_level_19_epic_boon.md
+    - SRD 5.2.1 pp. 55; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/paladin_level_19_epic_boon.md
   dnd2024:class_features/oath_of_devotion_level_3_oath_of_devotion_spells:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3837,7 +3837,7 @@ definitions:
     requires:
     - dnd2024:class_features_oath_of_devotion_level_3_oath_of_devotion_spells
     citations:
-    - SRD 5.2.1 pp. 56; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/oath_of_devotion_level_3_oath_of_devotion_spells.md
+    - SRD 5.2.1 pp. 56; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/oath_of_devotion_level_3_oath_of_devotion_spells.md
   dnd2024:class_features/oath_of_devotion_level_7_aura_of_devotion:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3874,7 +3874,7 @@ definitions:
     requires:
     - dnd2024:class_features_oath_of_devotion_level_7_aura_of_devotion
     citations:
-    - SRD 5.2.1 pp. 56; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/oath_of_devotion_level_7_aura_of_devotion.md
+    - SRD 5.2.1 pp. 56; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/oath_of_devotion_level_7_aura_of_devotion.md
   dnd2024:class_features/oath_of_devotion_level_20_holy_nimbus:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -3939,7 +3939,7 @@ definitions:
     requires:
     - dnd2024:class_features_oath_of_devotion_level_20_holy_nimbus
     citations:
-    - SRD 5.2.1 pp. 57; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/oath_of_devotion_level_20_holy_nimbus.md
+    - SRD 5.2.1 pp. 57; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/oath_of_devotion_level_20_holy_nimbus.md
   dnd2024:class_features/ranger_level_1_spellcasting:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4001,7 +4001,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_1_spellcasting
     citations:
-    - SRD 5.2.1 pp. 57, 58; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_1_spellcasting.md
+    - SRD 5.2.1 pp. 57, 58; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_1_spellcasting.md
   dnd2024:class_features/ranger_level_1_weapon_mastery:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4037,7 +4037,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_1_weapon_mastery
     citations:
-    - SRD 5.2.1 pp. 58, 59; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_1_weapon_mastery.md
+    - SRD 5.2.1 pp. 58, 59; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_1_weapon_mastery.md
   dnd2024:class_features/ranger_level_2_fighting_style:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4085,7 +4085,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_2_fighting_style
     citations:
-    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_2_fighting_style.md
+    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_2_fighting_style.md
   dnd2024:class_features/ranger_level_4_ability_score_improvement:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4124,7 +4124,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_4_ability_score_improvement
     citations:
-    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_4_ability_score_improvement.md
+    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_4_ability_score_improvement.md
   dnd2024:class_features/ranger_level_6_roving:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4156,7 +4156,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_6_roving
     citations:
-    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_6_roving.md
+    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_6_roving.md
   dnd2024:class_features/ranger_level_10_tireless:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4206,7 +4206,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_10_tireless
     citations:
-    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_10_tireless.md
+    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_10_tireless.md
   dnd2024:class_features/ranger_level_14_nature_s_veil:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4249,7 +4249,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_14_nature_s_veil
     citations:
-    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_14_nature_s_veil.md
+    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_14_nature_s_veil.md
   dnd2024:class_features/ranger_level_18_feral_senses:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4272,7 +4272,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_18_feral_senses
     citations:
-    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_18_feral_senses.md
+    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_18_feral_senses.md
   dnd2024:class_features/ranger_level_20_foe_slayer:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4304,7 +4304,7 @@ definitions:
     requires:
     - dnd2024:class_features_ranger_level_20_foe_slayer
     citations:
-    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/ranger_level_20_foe_slayer.md
+    - SRD 5.2.1 pp. 59; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/ranger_level_20_foe_slayer.md
   dnd2024:class_features/hunter_level_3_hunter_s_lore:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4334,7 +4334,7 @@ definitions:
     requires:
     - dnd2024:class_features_hunter_level_3_hunter_s_lore
     citations:
-    - SRD 5.2.1 pp. 61; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/hunter_level_3_hunter_s_lore.md
+    - SRD 5.2.1 pp. 61; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/hunter_level_3_hunter_s_lore.md
   dnd2024:class_features/hunter_level_7_defensive_tactics:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4384,7 +4384,7 @@ definitions:
     requires:
     - dnd2024:class_features_hunter_level_7_defensive_tactics
     citations:
-    - SRD 5.2.1 pp. 61; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/hunter_level_7_defensive_tactics.md
+    - SRD 5.2.1 pp. 61; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/hunter_level_7_defensive_tactics.md
   dnd2024:class_features/hunter_level_15_superior_hunter_s_defense:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4420,7 +4420,7 @@ definitions:
     requires:
     - dnd2024:class_features_hunter_level_15_superior_hunter_s_defense
     citations:
-    - SRD 5.2.1 pp. 61; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/hunter_level_15_superior_hunter_s_defense.md
+    - SRD 5.2.1 pp. 61; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/hunter_level_15_superior_hunter_s_defense.md
   dnd2024:class_features/rogue_level_1_expertise:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4454,7 +4454,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_1_expertise
     citations:
-    - SRD 5.2.1 pp. 61; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_1_expertise.md
+    - SRD 5.2.1 pp. 61; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_1_expertise.md
   dnd2024:class_features/rogue_level_1_thieves_cant:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4486,7 +4486,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_1_thieves_cant
     citations:
-    - SRD 5.2.1 pp. 62; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_1_thieves_cant.md
+    - SRD 5.2.1 pp. 62; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_1_thieves_cant.md
   dnd2024:class_features/rogue_level_2_cunning_action:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4514,7 +4514,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_2_cunning_action
     citations:
-    - SRD 5.2.1 pp. 62; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_2_cunning_action.md
+    - SRD 5.2.1 pp. 62; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_2_cunning_action.md
   dnd2024:class_features/rogue_level_3_steady_aim:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4555,7 +4555,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_3_steady_aim
     citations:
-    - SRD 5.2.1 pp. 62; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_3_steady_aim.md
+    - SRD 5.2.1 pp. 62; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_3_steady_aim.md
   dnd2024:class_features/rogue_level_5_cunning_strike:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4628,7 +4628,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_5_cunning_strike
     citations:
-    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_5_cunning_strike.md
+    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_5_cunning_strike.md
   dnd2024:class_features/rogue_level_7_evasion:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4665,7 +4665,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_7_evasion
     citations:
-    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_7_evasion.md
+    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_7_evasion.md
   dnd2024:class_features/rogue_level_11_improved_cunning_strike:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4690,7 +4690,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_11_improved_cunning_strike
     citations:
-    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_11_improved_cunning_strike.md
+    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_11_improved_cunning_strike.md
   dnd2024:class_features/rogue_level_15_slippery_mind:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4716,7 +4716,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_15_slippery_mind
     citations:
-    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_15_slippery_mind.md
+    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_15_slippery_mind.md
   dnd2024:class_features/rogue_level_19_epic_boon:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4749,7 +4749,7 @@ definitions:
     requires:
     - dnd2024:class_features_rogue_level_19_epic_boon
     citations:
-    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/rogue_level_19_epic_boon.md
+    - SRD 5.2.1 pp. 63; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/rogue_level_19_epic_boon.md
   dnd2024:subclasses/rogue_rogue_subclass_thief:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4798,7 +4798,7 @@ definitions:
     requires:
     - dnd2024:subclasses_rogue_rogue_subclass_thief
     citations:
-    - SRD 5.2.1 pp. 64; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/subclasses/rogue_rogue_subclass_thief.md
+    - SRD 5.2.1 pp. 64; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/subclasses/rogue_rogue_subclass_thief.md
   dnd2024:class_features/thief_level_3_second_story_work:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4829,7 +4829,7 @@ definitions:
     requires:
     - dnd2024:class_features_thief_level_3_second_story_work
     citations:
-    - SRD 5.2.1 pp. 64; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/thief_level_3_second_story_work.md
+    - SRD 5.2.1 pp. 64; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/thief_level_3_second_story_work.md
   dnd2024:class_features/thief_level_13_use_magic_device:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4879,7 +4879,7 @@ definitions:
     requires:
     - dnd2024:class_features_thief_level_13_use_magic_device
     citations:
-    - SRD 5.2.1 pp. 64; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/thief_level_13_use_magic_device.md
+    - SRD 5.2.1 pp. 64; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/thief_level_13_use_magic_device.md
   dnd2024:classes/sorcerer:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -4997,7 +4997,7 @@ definitions:
     requires:
     - dnd2024:classes_sorcerer
     citations:
-    - SRD 5.2.1 pp. 64; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/classes/sorcerer.md
+    - SRD 5.2.1 pp. 64; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/classes/sorcerer.md
   dnd2024:class_features/sorcerer_level_1_innate_sorcery:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5034,7 +5034,7 @@ definitions:
     requires:
     - dnd2024:class_features_sorcerer_level_1_innate_sorcery
     citations:
-    - SRD 5.2.1 pp. 65, 66; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_1_innate_sorcery.md
+    - SRD 5.2.1 pp. 65, 66; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_1_innate_sorcery.md
   dnd2024:class_features/sorcerer_level_2_metamagic:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5078,7 +5078,7 @@ definitions:
     requires:
     - dnd2024:class_features_sorcerer_level_2_metamagic
     citations:
-    - SRD 5.2.1 pp. 66; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_2_metamagic.md
+    - SRD 5.2.1 pp. 66; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_2_metamagic.md
   dnd2024:class_features/sorcerer_level_4_ability_score_improvement:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5117,7 +5117,7 @@ definitions:
     requires:
     - dnd2024:class_features_sorcerer_level_4_ability_score_improvement
     citations:
-    - SRD 5.2.1 pp. 66; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_4_ability_score_improvement.md
+    - SRD 5.2.1 pp. 66; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_4_ability_score_improvement.md
   dnd2024:class_features/sorcerer_level_7_sorcery_incarnate:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5148,7 +5148,7 @@ definitions:
     requires:
     - dnd2024:class_features_sorcerer_level_7_sorcery_incarnate
     citations:
-    - SRD 5.2.1 pp. 66; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_7_sorcery_incarnate.md
+    - SRD 5.2.1 pp. 66; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_7_sorcery_incarnate.md
   dnd2024:class_features/sorcerer_level_20_arcane_apotheosis:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5177,7 +5177,7 @@ definitions:
     requires:
     - dnd2024:class_features_sorcerer_level_20_arcane_apotheosis
     citations:
-    - SRD 5.2.1 pp. 66; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_20_arcane_apotheosis.md
+    - SRD 5.2.1 pp. 66; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/sorcerer_level_20_arcane_apotheosis.md
   dnd2024:class_features/draconic_sorcery_level_3_draconic_resilience:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5212,7 +5212,7 @@ definitions:
     requires:
     - dnd2024:class_features_draconic_sorcery_level_3_draconic_resilience
     citations:
-    - SRD 5.2.1 pp. 69; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/draconic_sorcery_level_3_draconic_resilience.md
+    - SRD 5.2.1 pp. 69; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/draconic_sorcery_level_3_draconic_resilience.md
   dnd2024:class_features/draconic_sorcery_level_6_elemental_affinity:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5263,7 +5263,7 @@ definitions:
     requires:
     - dnd2024:class_features_draconic_sorcery_level_6_elemental_affinity
     citations:
-    - SRD 5.2.1 pp. 70; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/draconic_sorcery_level_6_elemental_affinity.md
+    - SRD 5.2.1 pp. 70; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/draconic_sorcery_level_6_elemental_affinity.md
   dnd2024:class_features/draconic_sorcery_level_18_dragon_companion:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5304,7 +5304,7 @@ definitions:
     requires:
     - dnd2024:class_features_draconic_sorcery_level_18_dragon_companion
     citations:
-    - SRD 5.2.1 pp. 70; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/draconic_sorcery_level_18_dragon_companion.md
+    - SRD 5.2.1 pp. 70; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/draconic_sorcery_level_18_dragon_companion.md
   dnd2024:class_features/warlock_level_1_eldritch_invocations:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5348,7 +5348,7 @@ definitions:
     requires:
     - dnd2024:class_features_warlock_level_1_eldritch_invocations
     citations:
-    - SRD 5.2.1 pp. 70, 71; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/warlock_level_1_eldritch_invocations.md
+    - SRD 5.2.1 pp. 70, 71; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/warlock_level_1_eldritch_invocations.md
   dnd2024:class_features/warlock_level_2_magical_cunning:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5388,7 +5388,7 @@ definitions:
     requires:
     - dnd2024:class_features_warlock_level_2_magical_cunning
     citations:
-    - SRD 5.2.1 pp. 72; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/warlock_level_2_magical_cunning.md
+    - SRD 5.2.1 pp. 72; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/warlock_level_2_magical_cunning.md
   dnd2024:class_features/warlock_level_4_ability_score_improvement:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5427,7 +5427,7 @@ definitions:
     requires:
     - dnd2024:class_features_warlock_level_4_ability_score_improvement
     citations:
-    - SRD 5.2.1 pp. 72; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/warlock_level_4_ability_score_improvement.md
+    - SRD 5.2.1 pp. 72; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/warlock_level_4_ability_score_improvement.md
   dnd2024:class_features/warlock_level_11_mystic_arcanum:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5482,7 +5482,7 @@ definitions:
     requires:
     - dnd2024:class_features_warlock_level_11_mystic_arcanum
     citations:
-    - SRD 5.2.1 pp. 72; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/warlock_level_11_mystic_arcanum.md
+    - SRD 5.2.1 pp. 72; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/warlock_level_11_mystic_arcanum.md
   dnd2024:class_features/warlock_level_20_eldritch_master:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5507,7 +5507,7 @@ definitions:
     requires:
     - dnd2024:class_features_warlock_level_20_eldritch_master
     citations:
-    - SRD 5.2.1 pp. 72; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/warlock_level_20_eldritch_master.md
+    - SRD 5.2.1 pp. 72; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/warlock_level_20_eldritch_master.md
   dnd2024:class_features/fiend_patron_level_3_dark_one_s_blessing:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5541,7 +5541,7 @@ definitions:
     requires:
     - dnd2024:class_features_fiend_patron_level_3_dark_one_s_blessing
     citations:
-    - SRD 5.2.1 pp. 76; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fiend_patron_level_3_dark_one_s_blessing.md
+    - SRD 5.2.1 pp. 76; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fiend_patron_level_3_dark_one_s_blessing.md
   dnd2024:class_features/fiend_patron_level_6_dark_one_s_own_luck:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5584,7 +5584,7 @@ definitions:
     requires:
     - dnd2024:class_features_fiend_patron_level_6_dark_one_s_own_luck
     citations:
-    - SRD 5.2.1 pp. 76; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fiend_patron_level_6_dark_one_s_own_luck.md
+    - SRD 5.2.1 pp. 76; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fiend_patron_level_6_dark_one_s_own_luck.md
   dnd2024:class_features/fiend_patron_level_14_hurl_through_hell:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5652,7 +5652,7 @@ definitions:
     requires:
     - dnd2024:class_features_fiend_patron_level_14_hurl_through_hell
     citations:
-    - SRD 5.2.1 pp. 76; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/fiend_patron_level_14_hurl_through_hell.md
+    - SRD 5.2.1 pp. 76; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/fiend_patron_level_14_hurl_through_hell.md
   dnd2024:class_features/wizard_level_1_spellcasting:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5756,7 +5756,7 @@ definitions:
     requires:
     - dnd2024:class_features_wizard_level_1_spellcasting
     citations:
-    - SRD 5.2.1 pp. 77, 78; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/wizard_level_1_spellcasting.md
+    - SRD 5.2.1 pp. 77, 78; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/wizard_level_1_spellcasting.md
   dnd2024:class_features/wizard_level_1_arcane_recovery:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5796,7 +5796,7 @@ definitions:
     requires:
     - dnd2024:class_features_wizard_level_1_arcane_recovery
     citations:
-    - SRD 5.2.1 pp. 78; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/wizard_level_1_arcane_recovery.md
+    - SRD 5.2.1 pp. 78; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/wizard_level_1_arcane_recovery.md
   dnd2024:class_features/wizard_level_3_wizard_subclass:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5860,7 +5860,7 @@ definitions:
     requires:
     - dnd2024:class_features_wizard_level_3_wizard_subclass
     citations:
-    - SRD 5.2.1 pp. 78, 79; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/wizard_level_3_wizard_subclass.md
+    - SRD 5.2.1 pp. 78, 79; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/wizard_level_3_wizard_subclass.md
     - SRD 5.2.1 p. 78; builtin/srd-5.2.1/source.txt (full page layout)
   dnd2024:class_features/wizard_level_5_memorize_spell:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5890,7 +5890,7 @@ definitions:
     requires:
     - dnd2024:class_features_wizard_level_5_memorize_spell
     citations:
-    - SRD 5.2.1 pp. 79; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/wizard_level_5_memorize_spell.md
+    - SRD 5.2.1 pp. 79; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/wizard_level_5_memorize_spell.md
   dnd2024:class_features/wizard_level_19_epic_boon:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5923,7 +5923,7 @@ definitions:
     requires:
     - dnd2024:class_features_wizard_level_19_epic_boon
     citations:
-    - SRD 5.2.1 pp. 79; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/wizard_level_19_epic_boon.md
+    - SRD 5.2.1 pp. 79; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/wizard_level_19_epic_boon.md
   dnd2024:subclasses/wizard_wizard_subclass_evoker:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -5972,7 +5972,7 @@ definitions:
     requires:
     - dnd2024:subclasses_wizard_wizard_subclass_evoker
     citations:
-    - SRD 5.2.1 pp. 82; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/subclasses/wizard_wizard_subclass_evoker.md
+    - SRD 5.2.1 pp. 82; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/subclasses/wizard_wizard_subclass_evoker.md
   dnd2024:class_features/evoker_level_3_potent_cantrip:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6010,7 +6010,7 @@ definitions:
     requires:
     - dnd2024:class_features_evoker_level_3_potent_cantrip
     citations:
-    - SRD 5.2.1 pp. 82; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/evoker_level_3_potent_cantrip.md
+    - SRD 5.2.1 pp. 82; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/evoker_level_3_potent_cantrip.md
   dnd2024:class_features/evoker_level_10_empowered_evocation:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6044,7 +6044,7 @@ definitions:
     requires:
     - dnd2024:class_features_evoker_level_10_empowered_evocation
     citations:
-    - SRD 5.2.1 pp. 82; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/class_features/evoker_level_10_empowered_evocation.md
+    - SRD 5.2.1 pp. 82; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/class_features/evoker_level_10_empowered_evocation.md
   dnd2024:backgrounds/acolyte:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6118,7 +6118,7 @@ definitions:
     requires:
     - dnd2024:backgrounds_acolyte
     citations:
-    - SRD 5.2.1 pp. 83; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/backgrounds/acolyte.md
+    - SRD 5.2.1 pp. 83; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/backgrounds/acolyte.md
   dnd2024:backgrounds/sage:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6192,7 +6192,7 @@ definitions:
     requires:
     - dnd2024:backgrounds_sage
     citations:
-    - SRD 5.2.1 pp. 83; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/backgrounds/sage.md
+    - SRD 5.2.1 pp. 83; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/backgrounds/sage.md
   dnd2024:species/dragonborn:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6323,7 +6323,7 @@ definitions:
     requires:
     - dnd2024:species_dragonborn
     citations:
-    - SRD 5.2.1 pp. 84; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/species/dragonborn.md
+    - SRD 5.2.1 pp. 84; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/species/dragonborn.md
   dnd2024:species/elf:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6431,7 +6431,7 @@ definitions:
     requires:
     - dnd2024:species_elf
     citations:
-    - SRD 5.2.1 pp. 84, 85; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/species/elf.md
+    - SRD 5.2.1 pp. 84, 85; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/species/elf.md
     - SRD 5.2.1 p. 85; builtin/srd-5.2.1/source.txt (full page layout)
   dnd2024:species/goliath:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6563,7 +6563,7 @@ definitions:
     requires:
     - dnd2024:species_goliath
     citations:
-    - SRD 5.2.1 pp. 85, 86; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/species/goliath.md
+    - SRD 5.2.1 pp. 85, 86; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/species/goliath.md
   dnd2024:species/human:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6617,7 +6617,7 @@ definitions:
     requires:
     - dnd2024:species_human
     citations:
-    - SRD 5.2.1 pp. 86; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/species/human.md
+    - SRD 5.2.1 pp. 86; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/species/human.md
     - SRD 5.2.1 p. 86; builtin/srd-5.2.1/source.txt (full page layout)
   dnd2024:species/tiefling:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6715,7 +6715,7 @@ definitions:
     requires:
     - dnd2024:species_tiefling
     citations:
-    - SRD 5.2.1 pp. 86; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/species/tiefling.md
+    - SRD 5.2.1 pp. 86; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/species/tiefling.md
     - SRD 5.2.1 p. 86; builtin/srd-5.2.1/source.txt (full page layout)
   dnd2024:feats/origin_feats_magic_initiate:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6786,7 +6786,7 @@ definitions:
     requires:
     - dnd2024:feats_origin_feats_magic_initiate
     citations:
-    - SRD 5.2.1 pp. 87; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/feats/origin_feats_magic_initiate.md
+    - SRD 5.2.1 pp. 87; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/feats/origin_feats_magic_initiate.md
   dnd2024:feats/origin_feats_skilled:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6818,7 +6818,7 @@ definitions:
     requires:
     - dnd2024:feats_origin_feats_skilled
     citations:
-    - SRD 5.2.1 pp. 87; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/feats/origin_feats_skilled.md
+    - SRD 5.2.1 pp. 87; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/feats/origin_feats_skilled.md
   dnd2024:feats/general_feats_grappler:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6888,7 +6888,7 @@ definitions:
     requires:
     - dnd2024:feats_general_feats_grappler
     citations:
-    - SRD 5.2.1 pp. 87; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/feats/general_feats_grappler.md
+    - SRD 5.2.1 pp. 87; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/feats/general_feats_grappler.md
   dnd2024:feats/fighting_style_feats_defense:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6919,7 +6919,7 @@ definitions:
     requires:
     - dnd2024:feats_fighting_style_feats_defense
     citations:
-    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/feats/fighting_style_feats_defense.md
+    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/feats/fighting_style_feats_defense.md
   dnd2024:feats/fighting_style_feats_two_weapon_fighting:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6954,7 +6954,7 @@ definitions:
     requires:
     - dnd2024:feats_fighting_style_feats_two_weapon_fighting
     citations:
-    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/feats/fighting_style_feats_two_weapon_fighting.md
+    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/feats/fighting_style_feats_two_weapon_fighting.md
   dnd2024:feats/epic_boon_feats_boon_of_dimensional_travel:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -6996,7 +6996,7 @@ definitions:
     requires:
     - dnd2024:feats_epic_boon_feats_boon_of_dimensional_travel
     citations:
-    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/feats/epic_boon_feats_boon_of_dimensional_travel.md
+    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/feats/epic_boon_feats_boon_of_dimensional_travel.md
   dnd2024:feats/epic_boon_feats_boon_of_irresistible_offense:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -7048,7 +7048,7 @@ definitions:
     requires:
     - dnd2024:feats_epic_boon_feats_boon_of_irresistible_offense
     citations:
-    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/feats/epic_boon_feats_boon_of_irresistible_offense.md
+    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/feats/epic_boon_feats_boon_of_irresistible_offense.md
   dnd2024:feats/epic_boon_feats_boon_of_the_night_spirit:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
     disposition: specified
@@ -7104,7 +7104,7 @@ definitions:
     requires:
     - dnd2024:feats_epic_boon_feats_boon_of_the_night_spirit
     citations:
-    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1/source.pdf; builtin/dnd2024-definitions/feats/epic_boon_feats_boon_of_the_night_spirit.md
+    - SRD 5.2.1 pp. 88; builtin/srd-5.2.1.pdf; builtin/dnd2024-definitions/feats/epic_boon_feats_boon_of_the_night_spirit.md
 ---
 
 # SRD character option contracts, batch 1

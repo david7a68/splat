@@ -88,7 +88,12 @@ fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
 
 /// The toolbar: the mode switch, Back (while the window's Back leads to another entry), the
 /// extras, and the draft's reason on its line.
-fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn toolbar(
+    view: &ReaderView,
+    back: bool,
+    unsaved: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let bar = &view.toolbar;
     let mode = kit::Segmented::new(
@@ -144,6 +149,10 @@ fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyEle
     }
     if let Some(reason) = &bar.draft_reason {
         line = line.child(kit::text(Type::Small, c.muted, reason.clone()));
+    }
+    // The entry's draft, marked as its list row is (`Library::unsaved_entry`).
+    if unsaved {
+        line = line.child(kit::unsaved_mark("library-reader-unsaved"));
     }
     div()
         .flex()
@@ -398,6 +407,7 @@ fn entry(
             root.places
                 .destination(crate::history::Step::Back, &root.app)
                 .is_some_and(crate::places::Place::in_library),
+            root.app.library.unsaved_entry().is_some(),
             cx,
         ))
         .child(file_line(&view));
@@ -556,7 +566,7 @@ fn read_body(
         (parsed.revision(), parsed.revision()),
         move || {
             let entry = parsed.as_ref().as_ref().ok();
-            let body = entry.map_or("", |entry| entry.body.as_str());
+            let body = entry.map_or("", |entry| entry.body.as_ref());
             // The draft's parse read the reading once; the title above reads the same.
             EntryText::read(&name, entry, parsed.reading.clone(), body, source)
         },

@@ -147,7 +147,7 @@ pub(super) struct EditDraft {
     pub name: String,
     path: String,
     /// The entry as the index read it, so a draft without changes can follow the file.
-    seen: (EntryFields, String, Vec<Flag>),
+    seen: (EntryFields, splat::content::SharedText, Vec<Flag>),
     /// The whole file when editing began, or when the DM last chose between versions.
     baseline: String,
     start: Fields,
@@ -570,16 +570,40 @@ impl Reader {
         })
     }
 
-    /// An edit form with changes, a Log line with typed words, or a world entry's text with
-    /// words its file does not hold, that is not saved.
+    /// An edit form with changes, Status words, a Log line with typed words, or a world
+    /// entry's text with words its file does not hold, that is not saved.
     pub fn has_unsaved_edits(&self) -> bool {
         self.edits.values().any(EditDraft::dirty)
+            || self.status_unsaved_now()
+            || !self.status_drafts.is_empty()
             || self.typed_log_lines().next().is_some()
             || self.held.texts.any_unsaved()
     }
 
-    /// Entries with changes that are not saved, by name: edit forms, typed Log lines, and texts
-    /// with unsaved words (of the campaigns the readers hold).
+    /// Whether note `id` has work here that is not saved: its edit form, its Status words, a
+    /// typed Log line, or its text. The one answer for its list row, its title and the leave
+    /// question (`unsaved_edits` names the same sources). A look-up by the note's id over what
+    /// the DM has open, never over the notes.
+    pub fn unsaved(&self, id: Uuid) -> bool {
+        self.edits.get(&id).is_some_and(EditDraft::dirty)
+            || self.status_drafts.contains_key(&id)
+            || (self.showing == Some(id) && self.status_unsaved_now())
+            || self
+                .held
+                .log_fields
+                .iter()
+                .any(|((_, at), open)| *at == id && !open.field.words.trim().is_empty())
+            || self.held.texts.unsaved_at(id, self.place())
+    }
+
+    /// The open note's Status field holds words that differ from its status.
+    pub(super) fn status_unsaved_now(&self) -> bool {
+        self.status_editing && self.status.trim() != self.status_start
+    }
+
+    /// Entries with changes that are not saved, by name: edit forms, Status words, typed Log
+    /// lines, and texts with unsaved words (of the campaigns the readers hold). The sources of
+    /// `unsaved`.
     pub fn unsaved_edits(&self) -> Vec<(Uuid, String)> {
         let texts: Vec<_> = self
             .edits
@@ -594,6 +618,16 @@ impl Reader {
             .filter(|(_, draft)| draft.dirty())
             .map(|(id, draft)| (*id, draft.name.clone()))
             .chain(self.typed_log_lines())
+            .chain(
+                self.status_drafts
+                    .iter()
+                    .map(|(id, draft)| (*id, draft.name.clone())),
+            )
+            .chain(
+                self.showing
+                    .filter(|_| self.status_unsaved_now())
+                    .map(|id| (id, self.showing_name.clone())),
+            )
             .chain(
                 texts
                     .into_iter()

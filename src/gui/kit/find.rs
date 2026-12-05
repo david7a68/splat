@@ -42,10 +42,10 @@ gpui::actions!(find_bar, [NextMatch, PreviousMatch, CloseFind]);
 /// The key context of an open find bar: its keys, and the window's Escape leaves it alone.
 pub const BAR: &str = "FindBar";
 
-/// The find keys: Ctrl+F anywhere; Enter, Shift+Enter and Escape in an open bar.
-pub fn bindings() -> [gpui::KeyBinding; 4] {
+/// The keys of an open bar: Enter, Shift+Enter and Escape. Ctrl+F is a row of the app's key
+/// table (`gui::keys`).
+pub fn bindings() -> [gpui::KeyBinding; 3] {
     [
-        gpui::KeyBinding::new("ctrl-f", Find, None),
         gpui::KeyBinding::new("enter", NextMatch, Some(BAR)),
         gpui::KeyBinding::new("shift-enter", PreviousMatch, Some(BAR)),
         gpui::KeyBinding::new("escape", CloseFind, Some(BAR)),

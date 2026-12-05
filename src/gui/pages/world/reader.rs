@@ -790,10 +790,15 @@ fn title_line(
     campaign: &Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let id = item.entry.id;
+    let unsaved = root.app.world_note_unsaved(id);
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
-    let id = item.entry.id;
     let mut actions = Vec::new();
+    // The note's unsaved edits, marked as its list row is (`Splat::world_note_unsaved`).
+    if unsaved {
+        actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
+    }
     let action = |cx: &mut Context<SplatRoot>, act: TitleAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
             page.reader.press_title(act, item, index, Some(campaign));
@@ -1545,17 +1550,14 @@ fn status_field(
         .max_w(theme::FORM_WIDTH)
         .child(kit::field("Status", None, None, field));
     if unsaved {
-        let c = theme::colors();
         block = block.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(theme::S)
-                .child(kit::status(&kit::Status::new(
-                    icons::DRAFT,
-                    "Unsaved",
-                    c.document.unsaved,
+                .child(kit::status(&kit::Status::of(
+                    &crate::design::save_row::SaveWord::Unsaved.status(),
                 )))
                 .child(
                     kit::Button::secondary(host.id("world-save-status"), "Save status")

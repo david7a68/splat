@@ -43,6 +43,22 @@ enum Flat {
     Draft(String),
 }
 
+impl Flat {
+    /// The row's id in the list, for the place the window keeps (`kit::list_place`).
+    fn key(&self) -> kit::RowKey {
+        match self {
+            Self::Nothing => kit::RowKey::of(&"nothing"),
+            Self::Check(_, label, _) => kit::RowKey::of(&("check", label)),
+            Self::Heading { title, folder, .. } => kit::RowKey::of(&("heading", title, folder)),
+            Self::Note(row) => kit::RowKey::of(&row.id),
+            Self::BrokenHeading(_) => kit::RowKey::of(&"broken"),
+            Self::Broken { path, .. } => kit::RowKey::of(&("broken", path)),
+            Self::DraftHeading(_) => kit::RowKey::of(&"drafts"),
+            Self::Draft(path) => kit::RowKey::of(&("draft", path)),
+        }
+    }
+}
+
 /// A note's row words.
 #[derive(Clone, PartialEq)]
 struct ListRowData {
@@ -175,11 +191,15 @@ pub(super) fn render(
         filter: page.filter(),
         small: before.iter().chain(&after).cloned().collect(),
     };
+    let place =
+        kit::PlaceKey::new("world-list", root.app.campaigns.active_id()).view(&page.search());
     let folds = page.fold_count();
     let same = root.pages.world.list.key.as_ref() == Some(&key);
     if same && root.pages.world.list.folds != folds {
         refold(root, index);
     } else if !same {
+        // The splice below moves the list to its top: its kept place comes back.
+        root.pages.lists.rebuilt(&place);
         let cache = &mut root.pages.world.list;
         let searching = !key.search.trim().is_empty();
         let terms = Rc::new(crate::matching::search_terms(&key.search, true));
@@ -212,17 +232,20 @@ pub(super) fn render(
         cache.key = Some(key);
         cache.folds = folds;
     }
-    let cache = &root.pages.world.list;
+    let rows = root.pages.world.list.rows.clone();
+    let state = root.pages.world.list.state.clone();
+    // The list's place in the window, by the row at its top: a change to the notes keeps it.
+    // It comes first; a note opened by a way in then moves the list to its row.
+    root.pages
+        .lists
+        .keep(&place, &state, rows.len(), |at| rows.get(at).map(Flat::key));
     if let Some(id) = reveal
-        && let Some(at) = cache
-            .rows
+        && let Some(at) = rows
             .iter()
             .position(|row| matches!(row, Flat::Note(note) if note.id == id))
     {
-        cache.state.scroll_to_reveal_item(at);
+        state.scroll_to_reveal_item(at);
     }
-    let rows = cache.rows.clone();
-    let state = cache.state.clone();
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
     let filter = root.app.world_page.filter();
@@ -394,8 +417,9 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
             let root = entity.upgrade();
             let root = root.as_ref().map(|root| root.read(cx));
             let selected = root.is_some_and(|root| root.app.world_page.row_selected(note.id));
+            let unsaved = root.is_some_and(|root| root.app.world_note_unsaved(note.id));
             let index = root.and_then(|root| root.app.lookup.index());
-            note_row(note, selected, index.as_deref(), entity).into_any_element()
+            note_row(note, selected, unsaved, index.as_deref(), entity).into_any_element()
         }
         Flat::BrokenHeading(count) => kit::heading(
             kit::Heading::Group {
@@ -493,6 +517,7 @@ fn heading(
 fn note_row(
     note: &ListRowData,
     selected: bool,
+    unsaved: bool,
     index: Option<&ContentIndex>,
     entity: &WeakEntity<SplatRoot>,
 ) -> impl IntoElement {
@@ -512,6 +537,7 @@ fn note_row(
     );
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
         .selected(selected)
+        .unsaved(unsaved)
         .on_click(press(entity, move |root, _, _| {
             root.app.world_page.press_note(id);
         }));
