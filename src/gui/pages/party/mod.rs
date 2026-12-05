@@ -276,7 +276,6 @@ fn body(
     if narrow && let Some(pane) = by_hand::pane(root, cx) {
         let back = kit::Button::quiet("party-hand-back", "Back to the party")
             .icon(icons::HISTORY_BACK)
-            .line_start()
             .on_click(cx.listener(|root, _, _, cx| {
                 root.app.party.by_hand.leave();
                 cx.notify();
