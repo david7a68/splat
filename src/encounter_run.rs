@@ -6193,6 +6193,8 @@ mod tests {
         );
         run.apply(Command::Condition(0, "Lair action at 12".into()))
             .unwrap();
+        run.apply(Command::Condition(0, "Rally at 5".into()))
+            .unwrap();
         run.apply(Command::Spend(0, 1)).unwrap();
         run.apply(Command::Recharge(0, 2)).unwrap();
         let counters = |run: &Run| run.state.participants[0].conditions[1..3].to_vec();
@@ -6201,6 +6203,12 @@ mod tests {
             vec!["Legendary actions 1 of 2", "Fire Breath spent"]
         );
         run.apply(Command::Next).unwrap();
+        let last = |run: &Run| run.state.log.last().cloned().unwrap_or_default();
+        assert!(
+            last(&run).ends_with("’s turn."),
+            "from 20 to 15 passes no count: {}",
+            last(&run)
+        );
         assert_eq!(
             run.state.participants[2].conditions[1],
             "Hold Person · last round"
@@ -6212,7 +6220,6 @@ mod tests {
         );
         // From 15 to 10 the turn passes 12.
         run.apply(Command::Next).unwrap();
-        let last = |run: &Run| run.state.log.last().cloned().unwrap_or_default();
         assert!(
             last(&run).ends_with("’s turn. Lair action at 12."),
             "{}",
@@ -6230,6 +6237,11 @@ mod tests {
             last(&run)
         );
         assert!(!last(&run).contains("Lair action"), "20 does not pass 12");
+        assert!(
+            last(&run).contains("’s turn. Rally at 5."),
+            "a new round passes 5: {}",
+            last(&run)
+        );
         assert_eq!(
             counters(&run),
             vec!["Legendary actions 2 of 2", "Fire Breath ready"]
