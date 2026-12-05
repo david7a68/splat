@@ -3300,7 +3300,7 @@ impl Sessions {
                         act: RecordingAct::Process,
                     });
                     if let Some(reason) = reason.as_ref().filter(|_| !live && self.job.is_none()) {
-                        let speech = crate::processing::host(&settings.config.speech_url);
+                        let speech = crate::processing::host(&settings.in_use().speech_url);
                         let key = reason.starts_with("Save an API key for this speech service");
                         let named = if key {
                             format!(

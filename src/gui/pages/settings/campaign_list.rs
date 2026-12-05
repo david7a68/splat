@@ -399,7 +399,7 @@ pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
         {
             CampaignSave::Details
         }
-        crate::Page::Campaign if root.app.campaign_tab == crate::CampaignTab::Link => {
+        crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
             if editing && !root.app.campaigns.form_unchanged() {
                 CampaignSave::Details
             } else {
@@ -439,7 +439,6 @@ pub(crate) fn details_form(
     locked: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let focus = root.app.campaigns.take_focus_name();
     let campaigns = &root.app.campaigns;
     let editing = campaigns.editing().unwrap_or_default();
@@ -461,40 +460,35 @@ pub(crate) fn details_form(
             root.app.campaigns.details_edited();
             cx.notify();
         }));
-    let state = if unchanged {
-        Status::new(icons::OK, "No changes", c.muted)
-    } else {
-        Status::new(icons::DRAFT, "Unsaved", c.document.unsaved)
-    };
-    let undo = if unchanged {
-        Button::quiet("campaign-details-cancel", "Cancel")
-            .line_start()
-            .on_click(cx.listener(|root, _, _, cx| {
-                root.app.campaigns.cancel_form();
-                cx.notify();
-            }))
-    } else {
-        Button::quiet("campaign-details-discard", "Discard").on_click(cx.listener(
-            |root, _, _, cx| {
-                root.app.campaigns.discard_details();
-                cx.notify();
-            },
-        ))
-    };
-    let save = if primary {
-        Button::primary("campaign-details-save", "Save details")
-    } else {
-        Button::secondary("campaign-details-save", "Save details")
-    };
-    let save = if campaign_save(root) == CampaignSave::Details {
-        save.key("Ctrl+S")
-    } else {
-        save
-    };
-    let save = save
-        .blocked(locked.or(reason))
-        .on_click(cx.listener(|root, _, _, cx| {
+    let mut state = crate::design::DraftState::new(
+        crate::design::save_row::DraftOrigin::Saved,
+        if unchanged {
+            crate::design::save_row::Changed::No
+        } else {
+            crate::design::save_row::Changed::Yes
+        },
+        if primary {
+            crate::design::save_row::Primary::Draft
+        } else {
+            crate::design::save_row::Primary::Elsewhere
+        },
+    )
+    .cancels(None);
+    if let Some(why) = locked.or(reason) {
+        state = state.waits(why);
+    }
+    let save = kit::SaveRow::new(crate::SettingsForm::CampaignDetails, "Save details", &state)
+        .key(campaign_save(root) == CampaignSave::Details)
+        .on_save(cx.listener(|root, _, _, cx| {
             commit(root);
+            cx.notify();
+        }))
+        .on_discard(cx.listener(|root, _, _, cx| {
+            root.app.campaigns.discard_details();
+            cx.notify();
+        }))
+        .on_cancel(cx.listener(|root, _, _, cx| {
+            root.app.campaigns.cancel_form();
             cx.notify();
         }));
     div()
@@ -528,23 +522,7 @@ pub(crate) fn details_form(
             .pb(XS),
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(S)
-                .py(XS)
-                .child(kit::status(&state))
-                .child(undo)
-                .child(div().flex_1())
-                .children(
-                    locked
-                        .or(reason.filter(|_| !unchanged))
-                        .map(|words| kit::text(Type::Small, c.muted, words)),
-                )
-                .child(save),
-        )
+        .child(save)
         .into_any_element()
 }
 
@@ -733,7 +711,7 @@ fn import(
                                 app.dndbeyond
                                     .choose_link(&mut app.campaigns, Some(remote.clone()));
                                 // The link's result, with its Undo, is Link and folder's.
-                                app.campaign_tab = crate::CampaignTab::Link;
+                                app.set_campaign_tab(crate::CampaignTab::Link);
                                 root.show_page(crate::Page::Campaign, cx);
                             }
                             cx.notify();
@@ -801,19 +779,30 @@ pub(crate) fn link_dropdown(
     for (at, lock) in locks {
         dropdown = dropdown.blocked_choice(at, lock);
     }
+    let dropdown = dropdown
+        .width(FORM_WIDTH)
+        .blocked(blocked)
+        .on_select(cx.listener(move |root, index: &usize, _, cx| {
+            if let Some((id, locked)) = ids.get(*index)
+                && !locked
+            {
+                let SplatRoot { app, .. } = root;
+                app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
+                cx.notify();
+            }
+        }));
+    // A link is an act on the campaign with its own Undo, not a form: it does not wait for a
+    // Save, and says so beside it.
     Some(
-        dropdown
-            .width(FORM_WIDTH)
-            .blocked(blocked)
-            .on_select(cx.listener(move |root, index: &usize, _, cx| {
-                if let Some((id, locked)) = ids.get(*index)
-                    && !locked
-                {
-                    let SplatRoot { app, .. } = root;
-                    app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
-                    cx.notify();
-                }
-            }))
+        div()
+            .flex()
+            .flex_col()
+            .gap(XS)
+            .child(dropdown)
+            .child(kit::help(format!(
+                "{} Each change has Undo.",
+                kit::APPLIES_AT_ONCE
+            )))
             .into_any_element(),
     )
 }

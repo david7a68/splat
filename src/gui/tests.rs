@@ -272,14 +272,81 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     assert!(!form_open(&mut shell), "Escape cancels the form");
 }
 
-/// The campaign switcher's menu opens from the rail and changes the campaign.
+/// The campaign switcher's menu opens from the rail and changes the campaign. At the smallest
+/// window, with 12 campaigns and a long name: the campaigns come first, one line each and
+/// inside the window, then `No campaign` and `Add campaign` after them.
 #[test]
 fn the_switcher_changes_the_campaign() {
-    let mut shell = Shell::new("gpui-switcher", Seed::Campaign);
+    let mut shell = Shell::with_size("gpui-switcher", Seed::Campaign, size(px(960.0), px(1080.0)));
     let before = shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(before.as_deref(), Some("The Emberfall Marches"));
+    const LONG: &str = "The Lanterns Under the Ninefold Bridges of the Ashen Reach";
+    let names: Vec<String> = std::iter::once(LONG.to_owned())
+        .chain((1..=8).map(|n| format!("Campaign {n:02}")))
+        .collect();
+    shell.update(|root, _, cx| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        let parent = active.path.parent().expect("its parent folder").to_owned();
+        for (at, name) in names.iter().enumerate() {
+            let campaign = crate::persistence::Campaign {
+                id: uuid::Uuid::new_v4(),
+                name: name.clone(),
+                path: parent.join(format!("more-{at}")),
+                dndbeyond_campaign_id: None,
+                dndbeyond_campaign_name: None,
+            };
+            std::fs::create_dir_all(&campaign.path).expect("its folder");
+            crate::content_workspace::CampaignDocument::new(&campaign)
+                .expect("its manifest")
+                .save()
+                .expect("its Campaign.md");
+            root.app.campaigns.open_for_test(&campaign);
+        }
+        root.app.campaigns.choose(Some(active.id));
+        cx.notify();
+    });
+    let all: Vec<String> = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.name.clone())
+            .collect()
+    });
+    assert_eq!(all.len(), 12);
+    // The room the menu has: the rail's column, up to its splitter, and the window's height.
+    let splitter = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
     shell.click("id:active-campaign");
-    shell.capture("gpui-switcher__01-menu__1200x800");
+    shell.capture("gpui-switcher__01-menu__960x1080");
+    let row = |shell: &mut Shell, name: &str| {
+        shell
+            .bounds(name)
+            .unwrap_or_else(|| panic!("the menu row {name}"))
+    };
+    // One line of a menu row: the token's height, not another row's.
+    let one_line = super::theme::Density::Read.control();
+    let none = row(&mut shell, "No campaign");
+    let add = row(&mut shell, "Add campaign");
+    assert!(none.bottom() <= add.top(), "Add campaign is the last item");
+    for (name, bounds) in all
+        .iter()
+        .map(|name| (name.as_str(), row(&mut shell, name)))
+        .chain([("No campaign", none), ("Add campaign", add)])
+    {
+        if name != "No campaign" && name != "Add campaign" {
+            assert!(
+                bounds.bottom() <= none.top(),
+                "{name} comes before No campaign"
+            );
+        }
+        assert_eq!(bounds.size.height, one_line, "{name} keeps one line");
+        assert!(
+            bounds.right() <= splitter.left() && bounds.bottom() <= px(1080.0),
+            "{name} stays inside the rail's room {splitter:?} and the window: {bounds:?}"
+        );
+    }
     shell.click("Quiet Harbor");
     let after = shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(after.as_deref(), Some("Quiet Harbor"));
@@ -2058,7 +2125,7 @@ fn nav_state() {
     );
     shell.click("Campaign");
     assert!(
-        shell.read(|root| root.app.campaign_tab == CampaignTab::RunSettings),
+        shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings),
         "the Campaign page reopens its last tab"
     );
     // A drop-down's value is in `Body`, as a text field's is.
