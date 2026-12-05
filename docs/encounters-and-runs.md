@@ -75,22 +75,38 @@ Moving the current participant takes effect after **Next turn**.
 You resolve attacks, damage modifiers, condition effects, Concentration,
 death and recovery. Splat records your decisions.
 
+The **Keys** tab lists every key, from the same table the run reads. Letters
+work while no text field has the keyboard, beside Lookup too. Beside Notes,
+words typed with nothing focused go to the note.
+
 | Key | Command |
 | --- | --- |
 | N | Next turn |
-| Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides |
+| Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed and no amount, Enter uses it on the keyboard's row |
+| T | Replace temporary HP with the amount |
+| A | Focus the amount |
 | U or Ctrl+Z | Undo |
 | Up or Down | Select another row |
-| Ctrl+click | Add a row to the targets; with an action armed, roll with disadvantage |
+| Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
+| Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage |
+| H | Half damage for that target |
+| Shift+F10 or Menu | The row's menu |
 | Shift+click | With an action armed, roll with advantage |
-| I | Put the offered damage (**If it hits**) in the amount |
-| Escape | Select the current turn |
-| A | Focus the amount |
-| C | Conditions |
+| Escape | Stop the armed action, or select the current turn |
+| C | Conditions, with the keyboard there |
+| Shift+C | Mark or clear concentration |
+| Shift+A | Mark absent or present |
 | E | Effect |
+| I | Put the offered damage (**If it hits**) in the amount |
+| Ctrl+1 to 9 | Arm an action |
 | Ctrl+G | Add to fight |
+| Ctrl+R | Before combat: roll NPC initiative |
 | Ctrl+K | Toggle Lookup |
+| Ctrl+J | Toggle Notes |
 | Ctrl+T | Toggle Trackers |
+
+In setup, Enter in an initiative field goes to the next participant without a
+total, and after the last one to **Begin combat**.
 
 ### Add a creature or group
 

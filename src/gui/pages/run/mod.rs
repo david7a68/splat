@@ -35,6 +35,7 @@ use gpui::{
 };
 use theme::{Type, colors};
 
+pub(crate) use keys::side_key_down;
 pub(crate) use strip::render_strip;
 
 impl State {
@@ -72,10 +73,17 @@ pub struct State {
     roster_whole: std::rc::Rc<std::cell::Cell<f32>>,
     /// Lookup or Notes was open beside the run last frame.
     side_open: bool,
+    /// Begin combat's keyboard place: Enter after the last initiative total goes there.
+    begin_focus: Option<gpui::FocusHandle>,
+    /// The Conditions tab's first toggle: `C` puts the keyboard there.
+    conditions_focus: Option<gpui::FocusHandle>,
 }
 
 /// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
+pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
+    root.pages.run.begin_focus = Some(cx.focus_handle());
+    root.pages.run.conditions_focus = Some(cx.focus_handle());
+}
 
 /// Once per frame, before anything draws: the requests the last frame's acts left, the save,
 /// and the keyboard for the page when nothing else has it.
@@ -88,6 +96,18 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_portraits();
         run.autosave();
+        // A key asked for the keyboard on Begin combat or on the Conditions tab.
+        let begin = std::mem::take(&mut run.focus_begin);
+        let conditions = std::mem::take(&mut run.focus_conditions);
+        let pages = &root.pages.run;
+        if let Some(handle) = begin.then_some(pages.begin_focus.as_ref()).flatten() {
+            window.focus(handle, cx);
+        } else if let Some(handle) = conditions
+            .then_some(pages.conditions_focus.as_ref())
+            .flatten()
+        {
+            window.focus(handle, cx);
+        }
     }
     // When Lookup or Notes closes, the keyboard comes back to the page area, so the run's
     // letters work again (the closed panel's field no longer holds it); a hidden editor keeps

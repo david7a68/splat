@@ -45,7 +45,7 @@ pub(super) fn render(
         .h_full()
         .w(width)
         .flex_none()
-        .child(header(run, cx))
+        .child(header(run, root.pages.run.begin_focus.as_ref(), cx))
         .child(kit::rule())
         .children(roster_faults(run))
         .child(
@@ -103,7 +103,11 @@ fn message_footer(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> 
 
 /// The header: the title with the ties, Roll NPCs and Begin combat with its reason; the
 /// ready line; then Add to fight and Undo.
-fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+fn header(
+    run: &Run,
+    begin_focus: Option<&gpui::FocusHandle>,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
     let c = colors();
     let blocked = run.setup_blocked();
     let default_roll = run.initiative.grouping;
@@ -149,6 +153,7 @@ fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 .name("Roll NPC initiative")
                 .icon(icons::DICE)
                 .density(Density::Glance)
+                .key("Ctrl+R")
                 .hint(format!("Campaign default: {}", default_roll.label()))
                 .on_click(roll_npcs(cx, default_roll)),
         )
@@ -160,6 +165,7 @@ fn header(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .child(
             kit::Button::primary("run-begin-combat", "Begin combat")
                 .density(Density::Glance)
+                .when_some(begin_focus, |button, handle| button.focus_handle(handle))
                 .blocked(blocked.clone())
                 .on_click(on_run(cx, |run| {
                     run.panel = Panel::Reference;
@@ -268,17 +274,7 @@ fn roll_npcs(
     cx: &mut Context<SplatRoot>,
     mode: splat_encounters_ui::encounter_settings::Grouping,
 ) -> super::OnClick {
-    on_run(cx, move |run| {
-        run.run_command(Command::RollNpcs(mode));
-        run.focus_field = run
-            .state
-            .participants
-            .iter()
-            .position(|p| p.initiative.is_none() && p.present);
-        if run.focus_field.is_none() {
-            run.return_focus = run.lookup_open;
-        }
-    })
+    on_run(cx, move |run| run.roll_npcs(mode))
 }
 
 /// Each unread roster row's fault, with the file's line (`roster_faults`).
@@ -619,14 +615,7 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
             )
             .on_enter(plain(cx, move |root, _, cx| {
                 if let Some(run) = root.app.encounters.run_mut() {
-                    let count = run.state.participants.len();
-                    run.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
-                        let p = &run.state.participants[*i];
-                        p.initiative.is_none() && p.present
-                    });
-                    if run.focus_field.is_none() {
-                        run.return_focus = run.lookup_open;
-                    }
+                    run.initiative_entered(index);
                 }
                 cx.notify();
             })),

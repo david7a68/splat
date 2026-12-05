@@ -306,6 +306,13 @@ pub struct Run {
     /// An attack's damage that Amount did not take because the total was below the target's
     /// AC (`rolling::HitOffer`): the dock offers it, `If it hits: 10`.
     pub hit_offer: Option<rolling::HitOffer>,
+    /// The row the keyboard reached with Ctrl+Up or Ctrl+Down, without selecting it: Space,
+    /// H, Enter and the row menu act on it (`Run::key_row`). Any selection ends it.
+    pub keyboard_row: Option<usize>,
+    /// The next frame puts the keyboard on the Conditions tab's first control (`C`).
+    pub focus_conditions: bool,
+    /// The next frame puts the keyboard on Begin combat (Enter after the last initiative).
+    pub focus_begin: bool,
     /// Amount's words that a press could not read, with the reason (`Run::amount_refusal`).
     /// It shows only while Amount still holds those words.
     pub amount_refused: Option<(String, String)>,
@@ -853,6 +860,9 @@ impl Run {
             amount_typed: false,
             amount_refused: None,
             hit_offer: None,
+            keyboard_row: None,
+            focus_conditions: false,
+            focus_begin: false,
             spent_inspiration: BTreeSet::new(),
             sheet_inspiration: BTreeMap::new(),
             storage: None,
@@ -4523,6 +4533,9 @@ impl Run {
             amount_typed: false,
             amount_refused: None,
             hit_offer: None,
+            keyboard_row: None,
+            focus_conditions: false,
+            focus_begin: false,
             spent_inspiration: saved.spent_inspiration,
             sheet_inspiration: BTreeMap::new(),
             selected: match saved.state.phase {

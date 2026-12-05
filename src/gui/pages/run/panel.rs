@@ -91,7 +91,12 @@ pub(super) fn render(
     };
     body = match run.panel {
         Panel::Reference => body.child(reference(root, run, index, cx)),
-        Panel::Conditions => body.child(conditions(run, index, cx)),
+        Panel::Conditions => body.child(conditions(
+            run,
+            index,
+            root.pages.run.conditions_focus.as_ref(),
+            cx,
+        )),
         Panel::Record => body
             .children(changes_block(p))
             .child(record(run, index, window, cx)),
@@ -900,7 +905,12 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
 
 /// The Conditions tab (`conditions_tab`): the official conditions as toggles, the Exhaustion
 /// level, the other effects with their Remove, the `Other effect…` field and its help.
-fn conditions(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn conditions(
+    run: &Run,
+    index: usize,
+    first_focus: Option<&gpui::FocusHandle>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let p = &run.state.participants[index];
     let mut grid = div()
@@ -909,7 +919,7 @@ fn conditions(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElemen
         .flex_wrap()
         .gap(theme::XS)
         .max_w(theme::FORM_WIDTH);
-    for (_, name) in splat_party::combat_sync::CONDITIONS.iter() {
+    for (at, (_, name)) in splat_party::combat_sync::CONDITIONS.iter().enumerate() {
         let label = view::condition_label(p, name);
         let selected = label.is_some();
         let shown = label.unwrap_or_else(|| (*name).to_owned());
@@ -924,6 +934,9 @@ fn conditions(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElemen
                 .name(*name)
                 .density(Density::Read)
                 .selected(selected)
+                .when_some(first_focus.filter(|_| at == 0), |button, handle| {
+                    button.focus_handle(handle)
+                })
                 .on_click(on_command(cx, command)),
             ),
         );
@@ -1536,40 +1549,22 @@ pub(super) fn prep(
     column.into_any_element()
 }
 
-/// The Keys tab: the run's keyboard commands.
+/// The Keys tab: the run's keys, from the table the dispatch reads (`keys::KEYS`).
 fn keys(run: &Run) -> AnyElement {
     let c = colors();
     div()
         .flex()
         .flex_col()
-        .gap(px(2.0))
         .pt(theme::XS)
-        .children(view::KEYS.iter().map(|(key, what)| {
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .child(
-                    div()
-                        .w(px(96.0))
-                        .flex_none()
-                        .child(kit::text(Type::Heading, c.text, *key)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(kit::text(Type::Body, c.muted, *what)),
-                )
-        }))
+        .child(kit::key_table::panel(super::keys::KEYS))
         .child(kit::gap(theme::XS))
         .child(kit::text(
             Type::Small,
             c.muted,
-            if run.lookup_open {
-                "Letters do nothing while Notes or Lookup is open. Use the buttons."
+            if run.notes_open {
+                "Letters work while no field has the keyboard. With nothing focused, typed words go to Notes."
             } else {
-                "Letters work when the amount has focus, or nothing has."
+                "Letters work while no field but the amount has the keyboard, beside Lookup too."
             },
         ))
         .into_any_element()

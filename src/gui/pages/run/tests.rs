@@ -183,6 +183,71 @@ fn encounter_run_live() {
     assert_eq!(targets(&mut shell), (also, Default::default(), selected));
     shell.press("escape");
     shell.click("Ember Cultist");
+    // The keyboard does the same: Ctrl+Up moves the keyboard's row and keeps the selection,
+    // Space takes that row in or out of the targets, and H gives it half.
+    let key_row =
+        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().key_row());
+    shell.press("ctrl-up");
+    let row = key_row(&mut shell);
+    assert_ne!(row, selected, "Ctrl+Up moves the keyboard's row");
+    assert_eq!(
+        targets(&mut shell),
+        (Default::default(), Default::default(), selected)
+    );
+    shell.press("space");
+    shell.press("h");
+    assert_eq!(
+        targets(&mut shell),
+        ([row].into(), [row].into(), selected),
+        "Space adds the row, H halves it"
+    );
+    shell.press("space");
+    assert_eq!(
+        targets(&mut shell),
+        (Default::default(), Default::default(), selected)
+    );
+    // Shift+C marks concentration; damage makes its save due, and Shift+F10 opens the row's
+    // menu, where the DM records it. +2 heals the damage back.
+    let conc = |shell: &mut Shell| participant(shell, "Ember Cultist").concentration;
+    shell.press("shift-c");
+    assert!(conc(&mut shell), "Shift+C marks concentration");
+    shell.type_text("2");
+    shell.press("enter");
+    shell.press("shift-f10");
+    shell.click("Save made");
+    assert!(conc(&mut shell), "the save is made, concentration stays");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected)),
+        None
+    );
+    shell.type_text("+2");
+    shell.press("enter");
+    shell.press("shift-c");
+    assert!(!conc(&mut shell));
+    // T replaces temporary HP with the amount; Shift+A marks absent and present again.
+    shell.type_text("4");
+    shell.press("t");
+    assert_eq!(participant(&mut shell, "Ember Cultist").temporary_hp, 4);
+    shell.type_text("0");
+    shell.press("t");
+    shell.press("shift-a");
+    assert!(!participant(&mut shell, "Ember Cultist").present);
+    shell.press("shift-a");
+    assert!(participant(&mut shell, "Ember Cultist").present);
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    // C opens Conditions with the keyboard on its first toggle.
+    shell.press("c");
+    assert!(
+        shell.update(|root, window, _| root
+            .pages
+            .run
+            .conditions_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))),
+        "C puts the keyboard in Conditions"
+    );
+    shell.press("escape");
+    shell.click("Ember Cultist");
 
     // Conditions: the dock opens the tab; a toggle adds one; U takes it back.
     shell.click("id:run-dock-conditions");
@@ -354,7 +419,8 @@ fn encounter_run_setup() {
     shell.capture("encounter-run__12-run-setup__1200x800");
     let reason = shell.read(|root| root.app.encounters.run().unwrap().setup_blocked());
     assert!(reason.is_some_and(|reason| reason.contains("need initiative")));
-    shell.click("Roll NPCs");
+    // Ctrl+R rolls them as Roll NPCs does, from a row's initiative field too.
+    shell.press("ctrl-r");
     let npcs_rolled = shell.read(|root| {
         root.app
             .encounters
@@ -385,6 +451,17 @@ fn encounter_run_setup() {
         shell.click(&format!("Initiative for {name}"));
         shell.type_text(&format!("{}", 10 + at));
     }
+    // Enter after the last total puts the keyboard on Begin combat, one Enter from the fight.
+    shell.press("enter");
+    assert!(
+        shell.update(|root, window, _| root
+            .pages
+            .run
+            .begin_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))),
+        "Enter goes on to Begin combat"
+    );
     // Correct: a negative initiative bonus is typed from its sign.
     let first = players[0].clone();
     shell.update(|root, _, _| {
@@ -1368,6 +1445,24 @@ fn run_keys_after_lookup_and_notes() {
         shell.read(|root| root.app.lookup.open),
         "Ctrl+K opens Lookup"
     );
+    // Beside Lookup: in its search field a letter is the search's; with the keyboard in no
+    // field, N moves the turn and Lookup stays open.
+    let before = current_name(&mut shell);
+    shell.press("n");
+    assert_eq!(
+        before,
+        current_name(&mut shell),
+        "N in Lookup's search is a word"
+    );
+    let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
+    shell.click_at(blank);
+    shell.press("n");
+    assert_ne!(
+        before,
+        current_name(&mut shell),
+        "N moves the turn beside Lookup"
+    );
+    assert!(shell.read(|root| root.app.lookup.open));
     shell.press("escape");
     assert!(
         !shell.read(|root| root.app.lookup.open),

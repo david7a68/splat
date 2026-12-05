@@ -985,6 +985,8 @@ impl Render for SplatRoot {
             .on_action(cx.listener(pages::lookup::forward))
             // The DM screen's keys, wherever the keyboard is while it is shown.
             .on_key_down(cx.listener(pages::screen::key_down))
+            // The run's letters while the keyboard is beside the run page (Lookup's entry).
+            .on_key_down(cx.listener(pages::run::side_key_down))
             .relative()
             .flex()
             .flex_row()

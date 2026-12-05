@@ -593,6 +593,8 @@ impl Run {
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
             RowChoice::ConcSave(made) => {
                 self.run_command(Command::ConcSave(row, made));
+                // The menu closes: the keyboard goes back for the next number.
+                self.follow_with_keyboard();
                 return;
             }
             RowChoice::Damage(index) => match self.asking.take() {

@@ -198,7 +198,7 @@ fn amount_keys(
     };
     let keys = &event.keystroke;
     if keys.key == "enter" && !keys.modifiers.control && !keys.modifiers.alt {
-        run.use_amount(if keys.modifiers.shift {
+        run.enter(if keys.modifiers.shift {
             Press::ShiftEnter
         } else {
             Press::Enter

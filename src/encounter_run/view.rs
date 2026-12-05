@@ -371,35 +371,6 @@ pub enum RowClick {
     Ctrl,
 }
 
-/// The run's keyboard commands.
-pub const KEYS: [(&str, &str); 16] = [
-    ("N", "Next turn"),
-    (
-        "Enter",
-        "Damage the selected rows by the amount. +5 heals, \u{2212}7 damages, =20 sets HP",
-    ),
-    ("Shift+Enter", "Heal the selected rows by the amount"),
-    (
-        "Ctrl+click",
-        "Add a row to the targets of one amount. With an action armed, roll with disadvantage",
-    ),
-    ("Shift+click", "With an action armed, roll with advantage"),
-    ("I", "If it hits: put the offered damage in the amount"),
-    ("E", "Effect"),
-    ("Escape", "Select the current turn again"),
-    ("U or Ctrl+Z", "Undo"),
-    ("Up, Down", "Select another row"),
-    ("A", "Focus the amount"),
-    ("C", "Conditions"),
-    (
-        "Ctrl+1 to 9",
-        "Arm an action; click a row to target it; Escape stops",
-    ),
-    ("Ctrl+G", "Add to fight"),
-    ("Ctrl+K", "Open or close Lookup. Escape also closes it"),
-    ("Ctrl+J", "Open or close Notes. Escape also closes them"),
-];
-
 impl Run {
     /// The last refused Undo as a message for the footer that shows the run's result.
     pub fn undo_refusal_message<A>(&self) -> Option<crate::design::outcome::FaultMessage<A>> {
@@ -444,6 +415,110 @@ impl Run {
     pub fn clear_targets(&mut self) {
         self.also.clear();
         self.halved.clear();
+        self.keyboard_row = None;
+    }
+
+    /// The row the keyboard acts on: the one Ctrl+Up or Ctrl+Down reached, else the selected
+    /// row.
+    pub fn key_row(&self) -> usize {
+        self.keyboard_row
+            .filter(|row| *row < self.state.participants.len())
+            .unwrap_or(self.selected)
+    }
+
+    /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
+    /// targets stay.
+    pub fn step_key_row(&mut self, delta: isize) {
+        let order = &self.state.order;
+        let Some(position) = order.iter().position(|i| *i == self.key_row()) else {
+            return;
+        };
+        let next = position
+            .saturating_add_signed(delta)
+            .min(order.len().saturating_sub(1));
+        self.keyboard_row = Some(order[next]);
+        self.scroll_to_selected = true;
+    }
+
+    /// Space: the keyboard's row joins the targets of one amount, or leaves them.
+    pub fn toggle_key_row_target(&mut self) {
+        let row = self.key_row();
+        // The selected row alone is already the one target: nothing to add or take back.
+        if row == self.selected && self.also.is_empty() {
+            return;
+        }
+        self.toggle_target(row);
+        self.keyboard_row = Some(row);
+    }
+
+    /// H: the keyboard's row takes half or full damage again, while several rows are targets
+    /// and it is one of them.
+    pub fn toggle_key_row_half(&mut self) {
+        let row = self.key_row();
+        if !self.also.is_empty() && (row == self.selected || self.also.contains(&row)) {
+            let key = self.state.participants[row].key.clone();
+            self.toggle_half(&key);
+        }
+    }
+
+    /// Enter: Amount applies by its press; with an action armed and Amount empty, the armed
+    /// action goes at the keyboard's row instead, once (a row that shows this action's result
+    /// already takes nothing more from Enter).
+    pub fn enter(&mut self, press: super::dock::Press) {
+        if press == super::dock::Press::Enter
+            && self.amount.trim().is_empty()
+            && self.armed.is_some()
+        {
+            let row = self.key_row();
+            let save = self.armed.as_ref().is_some_and(|armed| {
+                matches!(
+                    armed.link,
+                    splat::content::dice_text::RollLink::SaveDc { .. }
+                )
+            });
+            if save || !self.badges.contains_key(&row) {
+                self.target(row, None);
+            }
+            return;
+        }
+        self.use_amount(press);
+    }
+
+    /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
+    /// keyboard goes on to the first row still without a total.
+    pub fn roll_npcs(&mut self, mode: Grouping) {
+        self.run_command(Command::RollNpcs(mode));
+        self.focus_field = self
+            .state
+            .participants
+            .iter()
+            .position(|p| p.initiative.is_none() && p.present);
+        if self.focus_field.is_none() {
+            self.after_last_initiative();
+        }
+    }
+
+    /// Enter in a row's initiative field: on to the next row without a total; after the last,
+    /// to Begin combat, so one more Enter begins.
+    pub fn initiative_entered(&mut self, index: usize) {
+        let count = self.state.participants.len();
+        self.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
+            let p = &self.state.participants[*i];
+            p.initiative.is_none() && p.present
+        });
+        if self.focus_field.is_none() {
+            self.after_last_initiative();
+        }
+    }
+
+    /// Every total is in: the keyboard goes to Begin combat when it can begin, else back to
+    /// the panel beside the run.
+    fn after_last_initiative(&mut self) {
+        if self.setup_blocked().is_none() {
+            self.focus_begin = true;
+        } else {
+            self.return_focus = self.lookup_open;
+        }
     }
 
     /// Add or take back one row, for one amount on several targets.
@@ -875,6 +950,7 @@ impl Run {
     pub fn open_conditions_tab(&mut self) {
         self.panel = Panel::Conditions;
         self.close_lookup = true;
+        self.focus_conditions = true;
     }
 
     /// `E`: the dock's effect field for the selected row; when `Effect` has no room there, or
