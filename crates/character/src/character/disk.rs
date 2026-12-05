@@ -484,7 +484,11 @@ mod tests {
             .split("\n#[cfg(test)]\nmod tests")
             .next()
             .unwrap_or(source);
-        for (call, allowed) in [("read_directory(", 3), ("required_references(", 1)] {
+        for (call, allowed) in [
+            ("read_directory(", 2),
+            ("read_folder(", 1),
+            ("required_references(", 1),
+        ] {
             assert_eq!(
                 code.matches(call).count(),
                 allowed,
