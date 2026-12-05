@@ -389,7 +389,7 @@ fn two_grids_show_dots_and_a_preview() {
         assert_eq!(grid_shown(&mut shell), "Notes", "the dot switches grids");
         shell.click("Switch grid");
         shell.capture(&format!("screen-grids__05-names__{suffix}"));
-        shell.click("id:screen-grid-picker-Table");
+        shell.click("id:screen-grid-picker-table");
         assert_eq!(
             grid_shown(&mut shell),
             "Table",
@@ -445,6 +445,16 @@ fn two_grids_show_dots_and_a_preview() {
             );
             write_screen(&mut shell, TWO_GRIDS);
             assert_eq!(party_states(&mut shell), ["notes", "table"]);
+            write_screen(&mut shell, &TWO_GRIDS.replace(r#""Notes""#, r#""Table""#));
+            shell.click("Switch grid");
+            let notes = shell
+                .bounds("id:screen-grid-picker-notes")
+                .expect("the second Table has its own menu item");
+            shell.click_at(notes.center());
+            assert!(
+                shell.bounds("id:screen-tile-notes-tray-box").is_some(),
+                "the menu opens the second Table"
+            );
         }
     }
 }
@@ -1214,8 +1224,18 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("down down down down");
         shell.press("enter");
         assert!(painted(&mut shell).contains(&added), "added again");
+        let saved = fs::read(&run_file).unwrap();
+        fs::write(&run_file, b"{\"changed\": \"again\"}").unwrap();
+        shell.click(&undo);
+        let refusal = "The run file changed on disk. Choose how to keep this run first.";
+        assert!(
+            painted(&mut shell).contains(refusal),
+            "Undo was refused again"
+        );
+        fs::write(&run_file, saved).unwrap();
         shell.update(|root, _, cx| {
             let run = root.app.encounters.run_mut().expect("the run");
+            run.disk_conflict = false;
             run.apply(crate::encounter_run::Command::Initiative(0, Some(3)))
                 .expect("an initiative");
             cx.notify();
@@ -1224,6 +1244,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         assert!(
             !painted(&mut shell).contains(&added),
             "a later step in the run ends the add's line"
+        );
+        assert!(
+            !painted(&mut shell).contains(refusal),
+            "a later step in the run ends the Undo refusal"
         );
         shell.update(|root, _, cx| {
             root.app.encounters.run_mut().expect("the run").undo();

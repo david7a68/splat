@@ -467,7 +467,7 @@ pub struct Run {
     /// with another reason, and the encounter deleted or restored (`answer_still_stands`) end
     /// it. Never saved.
     pub unend_refused: Option<(&'static str, bool, crate::design::results::Refusal)>,
-    /// The answer to the DM's last refused Undo of a step on the Run page (`undo`): the run
+    /// The answer to the DM's last refused Undo of a run step: the run
     /// file changed on disk, or could not be written, so nothing was undone. It belongs to that
     /// attempt: Dismiss, the next Undo, the next step and the DM's choice of how to keep the
     /// run (`keep_this_run`, `save_as_new_run`) end it. Never saved.
@@ -1662,8 +1662,8 @@ impl Run {
     }
     /// The Undo of a planned group's add, by its result's ticket, while its step is the newest:
     /// the run's one Undo of a step (`undo_newest`), which checks the run file, puts back the
-    /// file's bytes from before the add and only then takes the group out. Its refusal is the
-    /// caller's to say, where the DM pressed. An older ticket, or a join that a write of the
+    /// file's bytes from before the add and only then takes the group out. The run keeps a
+    /// refusal for its result footer. An older ticket, or a join that a write of the
     /// file ended, does nothing.
     pub fn undo_plan_join(
         &mut self,
@@ -1680,7 +1680,9 @@ impl Run {
         if !newest || !ours {
             return Ok(());
         }
-        self.undo_newest()
+        let outcome = self.undo_newest();
+        self.undo_refused = outcome.as_ref().err().cloned();
+        outcome
     }
     /// The newest step's footer result while that step joined a planned group from the
     /// encounter tile, with the group's name.

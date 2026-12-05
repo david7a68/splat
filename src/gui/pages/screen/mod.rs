@@ -747,6 +747,14 @@ fn encounter_result(
     };
     let mut messages = Messages::new();
     messages.kept(line);
+    if let Some(refusal) = root
+        .app
+        .encounters
+        .run()
+        .and_then(crate::encounter_run::Run::undo_refusal_message)
+    {
+        messages.outcome(refusal);
+    }
     result_elements(
         root,
         window,
@@ -758,11 +766,7 @@ fn encounter_result(
                 && let Some(ticket) = pressed.take().and_then(|press| press.ticket)
                 && let Some(run) = root.app.encounters.run_mut()
             {
-                let refused = run.undo_plan_join(ticket).err();
-                root.app.screen.end_refusal();
-                if let Some(refusal) = refused {
-                    root.app.screen.refused_result(refusal);
-                }
+                let _ = run.undo_plan_join(ticket);
                 cx.notify();
             }
         }),

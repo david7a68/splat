@@ -3822,7 +3822,7 @@ separate tiles.
   column). Arrange is blocked there. The band names Lookup or Notes when closing that panel makes room. It asks for
   a wider window when the grid still needs more room.
 - A grid with no tiles says `This grid has no tiles.` with its next step under it: `Arrange`, or, while the
-  grid is stacked, `Make the window wider to arrange tiles.` in muted `Small`.
+  grid is stacked, the same advice as the band, in muted `Small`.
 - The row height is kept for each computer (UI state), because it follows the monitor. One function gives the
   DM screen's settings (`screen::settings`), so the place they are kept can change without a change to a
   caller.
@@ -4227,7 +4227,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
   (a later step, a revised Prep, `Save as a new run`) ends the add's line and its Undo.
 - An encounter action's refusal shows in the shared footer while its tab is active. The next encounter
   action, a change of grid, Arrange, or a campaign switch ends it. A refusal from pressing Undo in the
-  shared footer shows there even if its tab has left.
+  shared footer belongs to the run. The next Undo attempt, the next run step, or resolving the run file
+  ends it. It stays available across grid and tab changes while its result still holds.
 - Every action of the tile, its name links too, shows its target or says why not where the DM looks: an
   encounter's name opens it in Lookup, on the row of the fight that may still go on too while the campaign
   has its encounter; a group's name shows the Sessions page with that group's editor

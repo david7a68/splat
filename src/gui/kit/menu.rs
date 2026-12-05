@@ -244,9 +244,14 @@ pub struct MenuItem {
 impl MenuItem {
     pub fn new(label: impl Into<SharedString>) -> Self {
         let label = label.into();
+        Self::keyed(label.clone(), label)
+    }
+
+    /// Keep separate keyboard targets for items that can have the same label.
+    pub fn keyed(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         Self {
-            id: label.clone(),
-            label,
+            id: id.into(),
+            label: label.into(),
             icon: None,
             checked: None,
             blocked: None,

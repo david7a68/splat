@@ -95,14 +95,8 @@ pub(super) enum Said {
 /// [`DmScreen::end_refusal`] alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileRefusal {
-    at: RefusedAt,
+    tab: super::TabKey,
     said: TileAnswer,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum RefusedAt {
-    Tab(super::TabKey),
-    Results,
 }
 
 /// What a tile's refusal says: a typed `Refusal` (the thing, the cause and a next step), or the
@@ -357,14 +351,7 @@ impl DmScreen {
     /// the shared footer while the tab is shown, until it ends (`end_refusal`).
     pub fn refused(&mut self, key: &super::TabKey, said: impl Into<TileAnswer>) {
         self.refusal = Some(TileRefusal {
-            at: RefusedAt::Tab(key.clone()),
-            said: said.into(),
-        });
-    }
-
-    pub fn refused_result(&mut self, said: crate::design::results::Refusal) {
-        self.refusal = Some(TileRefusal {
-            at: RefusedAt::Results,
+            tab: key.clone(),
             said: said.into(),
         });
     }
@@ -380,7 +367,7 @@ impl DmScreen {
         if self
             .refusal
             .as_ref()
-            .is_some_and(|refusal| matches!(&refusal.at, RefusedAt::Tab(tab) if tab == key))
+            .is_some_and(|refusal| refusal.tab == *key)
         {
             self.end_refusal();
         }
@@ -392,7 +379,7 @@ impl DmScreen {
         if self
             .refusal
             .as_ref()
-            .is_some_and(|refusal| matches!(&refusal.at, RefusedAt::Tab(tab) if arranging || shown != Some(tab.grid())))
+            .is_some_and(|refusal| arranging || shown != Some(refusal.tab.grid()))
         {
             self.end_refusal();
         }
@@ -477,11 +464,6 @@ impl DmScreen {
         if let Some(answer) = &self.answer {
             messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
         }
-        if let Some(refusal) = &self.refusal
-            && refusal.at == RefusedAt::Results
-        {
-            messages.outcome(FaultMessage::new(&RefusalFault(&refusal.said)));
-        }
     }
 
     /// The domain refusal follows the active tab that owns it.
@@ -491,7 +473,7 @@ impl DmScreen {
         messages: &mut Messages<'_, A>,
     ) {
         if let Some(refusal) = &self.refusal
-            && matches!(&refusal.at, RefusedAt::Tab(key) if key == tab)
+            && refusal.tab == *tab
         {
             messages.outcome(FaultMessage::new(&RefusalFault(&refusal.said)));
         }

@@ -64,7 +64,7 @@ pub(super) fn render(
         for (at, (id, name)) in shown.grids.iter().enumerate() {
             let (id, campaign) = (id.clone(), shown.campaign);
             menu = menu.item(
-                kit::MenuItem::new(name.clone())
+                kit::MenuItem::keyed(id.0.clone(), name.clone())
                     .checked(at == shown.at)
                     .on_click(cx.listener(move |root, _, _, cx| {
                         super::show_grid(root, campaign, &id);
