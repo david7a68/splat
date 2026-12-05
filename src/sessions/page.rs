@@ -6358,8 +6358,10 @@ mod tests {
         );
         // While the fight is open, a delete refuses each session its event is in: the one it
         // started in and the one it went on in (the same `Event::is_in` as the recap's).
-        let mut sessions = Sessions::default();
-        sessions.open_run_id = Some(run);
+        let sessions = Sessions {
+            open_run_id: Some(run),
+            ..Sessions::default()
+        };
         for session in [first, later] {
             assert!(
                 sessions.delete_blocked(&book, session).is_some(),

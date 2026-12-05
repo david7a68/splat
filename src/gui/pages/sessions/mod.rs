@@ -433,14 +433,18 @@ fn notes_view(
         }));
         // The last session's delete keeps its result and Undo here: its place needs no other
         // session.
+        // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
+        let scope = kit::UndoScope::new("session-empty");
         let lines = root.app.sessions.gv_deleted_footer();
         let footer = footer::lines(
             "session-empty-footer",
+            &scope,
             lines,
             std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),
             cx,
         );
-        return div()
+        return scope
+            .surface(div())
             .flex()
             .flex_col()
             .size_full()
