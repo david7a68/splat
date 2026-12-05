@@ -1539,6 +1539,16 @@ impl Folder {
             .filter(|error| !self.broken.contains_key(&error.path))
     }
 
+    /// The first file that may require any entry: one of which nothing is known (`unknown`),
+    /// or a note whose requirements cannot be read (`uses::UseTarget::Anything`). While one
+    /// stands, nothing may drop a choice that a note of the campaign could need.
+    pub fn may_require_anything(&self) -> Option<&str> {
+        self.unknown()
+            .map(|error| error.path.as_str())
+            .chain(self.users(&uses::UseTarget::Anything))
+            .next()
+    }
+
     /// The paths of the files that use `target` (`uses::of_file`): a note or a plain file.
     pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
         self.users

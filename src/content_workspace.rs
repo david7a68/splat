@@ -1710,7 +1710,7 @@ impl Catalogue {
             let (entries, errors) = (folder.entries.clone(), folder.errors.clone());
             result.remember_unreadable(&campaign.path, &errors, &folder);
             result.broken = folder.broken().cloned().collect();
-            result.unknown_note = folder.unknown().next().map(|error| error.path.clone());
+            result.unknown_note = folder.may_require_anything().map(str::to_owned);
             result.errors.extend(
                 errors
                     .into_iter()
@@ -2394,9 +2394,11 @@ impl CampaignDocument {
         content::list_formats::write_references(&text, &entries)
     }
 
-    /// The one write of the package choices. A write that drops a choice the file holds waits
-    /// while a file of the campaign is of unknown content: that file may need what is dropped.
-    /// It asks the files now, whatever the page last read.
+    /// The one write of the package choices (Save selections and Remove). A write that drops a
+    /// choice the file holds waits while a file of the campaign may require anything
+    /// (`Folder::may_require_anything`: of unknown content, or with requirements Splat cannot
+    /// read): that file may need what is dropped. It asks the files now, whatever the page last
+    /// read. A write that only adds goes through.
     pub fn save(&mut self) -> Result<(), String> {
         self.save_wrote().map(|_| ())
     }
@@ -2405,9 +2407,11 @@ impl CampaignDocument {
     fn save_wrote(&mut self) -> Result<ChoiceWrite, String> {
         let narrows = selections_in(&self.path, &self.text)
             .map_or(true, |old| narrows(&old, &self.selections));
-        if narrows && let Some(error) = content::read_folder(&self.campaign.path)?.unknown().next()
+        // The files as they are now: an outside edit since the page loaded counts.
+        if narrows
+            && let Some(path) = content::read_folder(&self.campaign.path)?.may_require_anything()
         {
-            return Err(save_lock_words(&error.path));
+            return Err(save_lock_words(path));
         }
         let text = self.text_with(&self.selections)?;
         #[allow(
