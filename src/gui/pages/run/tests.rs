@@ -260,6 +260,16 @@ fn encounter_run_live() {
         before,
         "no Undo behind the menu"
     );
+    // F1 opens no Keys panel over the menu: the menu and its pending choice stay.
+    shell.press("f1");
+    assert!(
+        !shell.update(|_, _, cx| crate::gui::keys::open(cx)),
+        "no Keys panel over the row menu"
+    );
+    assert!(
+        shell.bounds("Save made").is_some() && due(&mut shell).is_some(),
+        "F1 kept the row menu and its pending save"
+    );
     shell.press("enter");
     assert!(
         shell.bounds("Save made").is_none(),
