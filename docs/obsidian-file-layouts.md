@@ -70,7 +70,9 @@ is one. Splat fills `{{title}}`, `{{date}}`, `{{time}}`, `{{date:<format>}}`
 and `{{time:<format>}}` with Obsidian's format words, such as
 `{{date:dddd, MMMM Do YYYY}}`. A session template also gets `{{number}}` and
 `{{campaign}}`. Splat leaves any other `{{…}}` as written. A template's own
-properties stay, and Splat adds its fields to them.
+properties stay, and Splat adds its fields to them. A template that holds a
+note's identity (a copy of a Splat note, with `splat_id`, `splat_kind` and the
+like) makes no note: Splat names the template and those properties.
 
 Splat saves runs as JSON. In Obsidian Sync, enable **other file types** to sync
 these files.

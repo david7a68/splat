@@ -3775,6 +3775,29 @@ mod tests {
         );
         assert_eq!(own.number, 14);
         fs::remove_file(&own.path).unwrap();
+        // A typed note copied into the templates (it holds its identity): two sessions made
+        // from it would be two copies of that note. Each is refused, names the template and
+        // its identity, and leaves no file; the catalogue still reads one note with that id.
+        let id = uuid::Uuid::new_v4();
+        let copied = format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\n---\n# Rook\n"
+        );
+        fs::write(dir.path().join("Rook.md"), &copied).unwrap();
+        for number in [15, 16] {
+            let refused = create_note(dir.path(), &new_note(number, "", &copied)).unwrap_err();
+            assert!(
+                refused.contains("is a copy of a note: it has splat_schema, splat_id, splat_kind, splat_name. Nothing was created."),
+                "{refused}"
+            );
+        }
+        assert_eq!(list_notes(dir.path()).len(), 1);
+        let (entries, _) = splat::content::read_directory(dir.path()).unwrap();
+        assert_eq!(
+            entries.iter().filter(|entry| entry.id == id).count(),
+            1,
+            "one note has the identity"
+        );
+        fs::remove_file(dir.path().join("Rook.md")).unwrap();
         // Round 30 B7d (review F2 of PR 416): a failed Create session says plain words, never
         // the system's, and leaves no file.
         FAILING_WRITES.with(|code| code.set(Some(28)));

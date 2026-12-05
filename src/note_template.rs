@@ -9,7 +9,9 @@
 //!   Obsidian's words (`YYYY-MM-DD`, `dddd, MMMM Do`, `HH:mm`, text in `[brackets]`). Any other
 //!   `{{…}}` stays as written, in case it belongs to another plugin.
 //! - **The note** (`note_from`) is the filled template with Splat's own properties added: into
-//!   the template's own front matter, whose other bytes stay, or as a new one.
+//!   the template's own front matter, whose other bytes stay, or as a new one. A template that
+//!   holds a note's identity (`splat::content::IDENTITY_FIELDS`, a copy of a note) makes no
+//!   note, and the DM is told which template and which properties.
 use serde_yaml_ng::{Mapping, Value};
 use std::path::{Path, PathBuf};
 
@@ -245,19 +247,35 @@ pub fn fill(template: &str, values: &Values<'_>) -> String {
 /// template with front matter keeps it, and each of `own` is set in it; other bytes stay. A
 /// template without one gets one. `name` is the template's, for the fault's words (empty: none).
 pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, String> {
-    if crate::session_notes::split_note(filled).is_some() {
+    let named = if name.is_empty() {
+        String::new()
+    } else {
+        format!(" {name}")
+    };
+    if let Some((front, _)) = crate::session_notes::split_note(filled) {
+        // A template made from a note holds that note's identity: the new note would be a
+        // second copy of it (`IDENTITY_FIELDS`). It is named, and nothing is made.
+        if let crate::world::properties::Properties::Read(fields) =
+            crate::world::properties::Properties::read(Some(front))
+        {
+            let held: Vec<&str> = splat::content::IDENTITY_FIELDS
+                .into_iter()
+                .filter(|field| fields.contains_key(*field))
+                .collect();
+            if !held.is_empty() {
+                return Err(format!(
+                    "The template{named} is a copy of a note: it has {}. Nothing was created. Delete those properties from the template in Obsidian, then try again.",
+                    held.join(", ")
+                ));
+            }
+        }
         let changes: Vec<(&str, Option<Value>)> = own
             .iter()
             .filter_map(|(key, value)| Some((key.as_str()?, Some(value.clone()))))
             .collect();
         splat::content::patch_fields(filled, &changes).map_err(|_| {
-            let name = if name.is_empty() {
-                String::new()
-            } else {
-                format!(" {name}")
-            };
             format!(
-                "The template{name} has properties at its top that Splat cannot read. Nothing was created. Fix them in Obsidian, then try again."
+                "The template{named} has properties at its top that Splat cannot read. Nothing was created. Fix them in Obsidian, then try again."
             )
         })
     } else {
