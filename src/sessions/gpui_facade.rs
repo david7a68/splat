@@ -85,6 +85,9 @@ pub struct ListModel {
     twins: std::sync::Arc<std::collections::HashSet<Uuid>>,
     /// The search has words and no note holds them.
     pub nothing_found: bool,
+    /// Which build of the list this is: each build has a new one, so a place in one list
+    /// (the keyboard's row) is never taken for a place in the next.
+    pub made: u64,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -164,7 +167,9 @@ impl Sessions {
                 rows
             }
         };
+        self.list_builds += 1;
         let model = std::rc::Rc::new(ListModel {
+            made: self.list_builds,
             nothing_found: found.is_some() && rows.is_empty(),
             rows,
             twins,

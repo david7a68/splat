@@ -227,13 +227,9 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     // The active row is a place in this list: a new list (a search, a note that came or went)
     // starts with none, so the keyboard never lands on another session.
     let state = &mut root.pages.sessions;
-    if !state
-        .list_seen
-        .as_ref()
-        .is_some_and(|seen| std::rc::Rc::ptr_eq(seen, &model))
-    {
+    if state.list_seen != Some(model.made) {
         state.list_keys.reset();
-        state.list_seen = Some(std::rc::Rc::clone(&model));
+        state.list_seen = Some(model.made);
     }
     let search = search(root, cx);
     let body = if model.nothing_found {

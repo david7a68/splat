@@ -739,6 +739,8 @@ pub struct Sessions {
     /// The session list as rows, kept for the notes, their words and the search it was made
     /// for (`gv_list`): a frame with no change makes nothing.
     pub(super) list_model: Option<(gpui_facade::ListKey, std::rc::Rc<gpui_facade::ListModel>)>,
+    /// How many times the list was made (`ListModel::made`).
+    pub(super) list_builds: u64,
     /// The notes that share their label and date with another note, by the notes' revision.
     pub(super) list_twins: crate::design::memo::Memo<
         crate::design::memo::Revision,
