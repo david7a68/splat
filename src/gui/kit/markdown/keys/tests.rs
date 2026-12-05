@@ -1148,3 +1148,77 @@ fn a_key_leaves_its_selection_on_characters() {
         }
     }
 }
+
+/// A URL pasted over words: the Reader draws the one link it proposes, with the selected words
+/// as its label and the URL as its target, or the paste goes in as text. Each refusal stands
+/// beside a paste in the same words that the Reader takes.
+#[test]
+fn a_pasted_link_is_the_one_link_the_reader_draws() {
+    use splat_content_ui::note_editor::markdown_keys::link_over;
+    let url = "https://example.com/gåte";
+    // The words after the paste, where the Reader agrees.
+    let paste = |words: &str, selected: &str| {
+        let start = words.find(selected).unwrap();
+        let proposal = link_over(words, start..start + selected.len(), false, url)?;
+        accepts_link(words, &proposal, None, None, &art, None).then(|| {
+            let Edit::Replace { range, text, .. } = &proposal.edit else {
+                unreachable!("a link is one replace");
+            };
+            let mut after = words.to_owned();
+            after.replace_range(range.clone(), text);
+            after
+        })
+    };
+    // The label and the target the Reader gets.
+    let links = |words: &str| -> Vec<(String, LinkTarget)> {
+        let prepared = parse::prepare(
+            words,
+            &Inputs {
+                mode: Mode::Reader,
+                index: None,
+                from: None,
+                art: &art,
+                managed: None,
+                source: Source::Written,
+                sections: None,
+            },
+        );
+        prepared
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Paragraph(paragraph) => Some(paragraph),
+                _ => None,
+            })
+            .flat_map(|paragraph| {
+                paragraph.links.iter().map(|link| {
+                    (
+                        paragraph.words.text[link.range.clone()].to_owned(),
+                        link.target.clone(),
+                    )
+                })
+            })
+            .collect()
+    };
+    let target = LinkTarget::Url(url.to_owned());
+    let words = "Café 🐉 by the old gate. See [Gate](https://example.com/old) now.";
+    let linked = paste(words, "the old gate").expect("plain words take the link");
+    assert_eq!(
+        links(&linked),
+        [
+            ("the old gate".to_owned(), target.clone()),
+            (
+                "Gate".to_owned(),
+                LinkTarget::Url("https://example.com/old".to_owned())
+            )
+        ]
+    );
+    let styled = paste(words, "Café 🐉").expect("words with an emoji take the link");
+    assert_eq!(links(&styled)[0], ("Café 🐉".to_owned(), target.clone()));
+    // Inside a link: the old link would break.
+    assert_eq!(paste(words, "Gate"), None);
+    // A bracket in the words cuts the label short.
+    let bracket = "The gate] and the [road.";
+    assert_eq!(paste(bracket, "gate] and"), None);
+    assert!(paste(bracket, "and the").is_some());
+}

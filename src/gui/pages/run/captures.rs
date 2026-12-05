@@ -1059,9 +1059,17 @@ fn run_effects() {
     shell.capture("run-effects__03-effects-beside-lookup__1200x800");
 
     shell.press("escape");
+    // An effect on the caster's clock says whose turn moves it.
+    effect(
+        &mut shell,
+        ISELLE,
+        &format!("Hold Person 10 rounds, end of {CASTER}’s turn"),
+    );
     on_run(&mut shell, Run::open_conditions_tab);
     assert_eq!(with_run(&mut shell, |run| run.panel), Panel::Conditions);
     shell.capture("run-effects__04-effects-in-conditions__1200x800");
+    on_run(&mut shell, |run| run.panel = Panel::Log);
+    shell.capture("run-effects__05-log__1200x800");
 
     let mut shell = small("run-effects", Seed::Campaign);
     effects_on_its_turn(&mut shell);
@@ -1076,6 +1084,8 @@ fn run_effects() {
         "{alert:?} runs over the roster at {roster_top:?}"
     );
     shell.capture("run-effects__01-effects-on-its-turn__960x640");
+    on_run(&mut shell, |run| run.panel = Panel::Log);
+    shell.capture("run-effects__05-log__960x640");
 }
 
 // ---------------------------------------------------------------------------------------------

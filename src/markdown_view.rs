@@ -47,7 +47,7 @@ impl LinkTarget {
             splat::content::dice_text::RollLink::from_destination(destination)
         {
             Some(Self::Roll(link))
-        } else if destination.starts_with("https://") || destination.starts_with("http://") {
+        } else if crate::note_editor::web_link(destination) {
             Some(Self::Url(destination.to_owned()))
         } else {
             None

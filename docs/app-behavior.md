@@ -58,7 +58,8 @@ This reference describes how Splat behaves across pages. The
   shows the block with the caret as Markdown in its place. The keys and the
   mouse move through the whole note; Undo covers the whole note.
 - Ctrl+F finds where the keyboard is. In a note (Write or Read) or a Library or
-  Lookup entry, a find bar opens above the text: it marks every match, ignoring
+  Lookup entry, a find bar opens above the text: it marks every match of the
+  words the page shows (not a link's target or a hidden comment), ignoring
   case, and says `3 of 12`. Enter and Shift+Enter go to the next and previous
   match and bring it into view; Escape closes the bar and gives the keyboard
   back. After a press in a note or an entry, Ctrl+F finds in it. Elsewhere,
@@ -151,6 +152,23 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
+- **Rename the file** in World, and **Update links** after a rename in the
+  Library, change the links and embeds that named the old name, and keep their
+  words, heading and block. A note that changed on disk since Splat read it
+  keeps its words and is named in the result. Undo puts back each note that
+  still holds what the rename wrote. A note that held other bytes at a reload
+  since leaves the Undo for good, and Undo names it.
+- **Rename the file** first saves typed words and reads the campaign's files
+  again, then follows each link as the reader does. It changes a link that
+  names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)
+  and leads to it, in a note's words and in its properties, in every kind of
+  campaign note and in the note itself, and a relative Markdown link to the
+  file (`[map](Old.md#Door)`). A bare link that also means another note stays
+  as it is; a link by an alias stays. Properties that would not read after the
+  change stay, and so does a property that names the note without a link; a
+  file that cannot be read stays. The result names each of them.
+- **Rename the note to** the file's name does not change links by the old name.
+  When other notes name the note, the result says so.
 - Before a World group change, Splat checks **Part of** on disk. If the field is
   unreadable, it shows the source line. Saving other fields keeps that group
   text intact.

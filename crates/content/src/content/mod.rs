@@ -8,6 +8,21 @@ use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// The properties that say which note a file is and where it came from: its identity, kind,
+/// name and provenance. Only Splat writes them, for the note it makes; a copy of them in
+/// another file (a template made from a note) would make a second note with the same
+/// identity. Markdown data markers may not set them, and a template may not hold them
+/// (`note_template::note_from`).
+pub const IDENTITY_FIELDS: [&str; 7] = [
+    "splat_schema",
+    "splat_id",
+    "splat_key",
+    "splat_kind",
+    "splat_name",
+    "splat_origin",
+    "splat_sources",
+];
+
 /// A note's line that makes the table below it rollable. It holds no entry data.
 pub const ROLLS_MARKER: &str = "<!-- splat:rolls ";
 

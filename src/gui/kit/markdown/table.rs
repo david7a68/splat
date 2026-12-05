@@ -197,6 +197,19 @@ pub(super) fn draw(
     if laid.widths.is_empty() {
         return div().into_any_element();
     }
+    // Each cell's bounds, for a find's mark on it (`Presses::tint_found`).
+    let place = |row: usize, position: usize, cell: Div| -> Div {
+        match source {
+            Some((recorder, _)) => {
+                let recorder = recorder.clone();
+                cell.relative()
+                    .child(super::source::position(move |bounds| {
+                        recorder.cell(bounds, row, position);
+                    }))
+            }
+            None => cell,
+        }
+    };
     let cell = |row: usize, position: usize| -> Div {
         let role = if row == 0 {
             Type::StatLabel
@@ -266,7 +279,7 @@ pub(super) fn draw(
                         );
                     }))
             })
-            .children(positions.map(|position| cell(row, position)))
+            .children(positions.map(|position| place(row, position, cell(row, position))))
     };
     let count = laid.widths.len();
     let rows = 0..table.rows.len();
