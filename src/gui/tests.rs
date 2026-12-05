@@ -407,6 +407,23 @@ fn the_kit_parts_work() {
     shell.click("Rename");
     assert_eq!(gallery(&mut shell, |g| g.pressed.join(",")), "rename");
     assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    // A menu that opens from code (`LayerMenu`, a row's Shift+F10): the same keys. Its first
+    // item has the keyboard; Enter picks by key and closes it; Escape closes it.
+    for (keys, acted) in [("enter", "roll"), ("down enter", "skip"), ("up up enter", "roll")] {
+        shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").pressed.clear());
+        shell.click("Row actions");
+        assert!(shell.bounds("Skip the bite").is_some(), "the menu opened");
+        shell.press(keys);
+        assert_eq!(
+            gallery(&mut shell, |g| g.pressed.join(",")),
+            acted,
+            "{keys} in the menu from code"
+        );
+        assert!(shell.bounds("Skip the bite").is_none(), "{keys} closed it");
+    }
+    shell.click("Row actions");
+    shell.press("escape");
+    assert!(shell.bounds("Skip the bite").is_none(), "Escape closed it");
     // A menu's keys: the first enabled item has the keyboard as it opens; Down and Up skip a
     // blocked item and wrap; End and Home go to the ends; a letter goes to the next item that
     // starts with it; Enter acts and closes the menu.
