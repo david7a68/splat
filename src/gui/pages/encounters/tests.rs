@@ -2224,10 +2224,24 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
         Some("Bone Rat".to_owned()),
         "Undo discard brings the form back"
     );
-    for (field, words) in [("Hit points", "4"), ("Armor class", "12")] {
+    // Hit points take the one check the run's Arrivals uses: 0 is refused with its reason.
+    for (field, words) in [("Hit points", "0"), ("Armor class", "12")] {
         shell.click(field);
         shell.type_text(words);
     }
+    shell.click("Save creature");
+    assert_eq!(
+        shell.update(|root, _, _| root
+            .app
+            .encounters
+            .creature_view()
+            .and_then(|view| view.error)),
+        Some("HP must be from 1 to 1000000.".to_owned()),
+        "0 hit points are refused"
+    );
+    shell.click("Hit points");
+    shell.press("ctrl-a");
+    shell.type_text("4");
     shell.click("Save creature");
     let rat = campaign.join("Creatures/Bone Rat.md");
     assert!(rat.exists(), "the made-up creature is written");
