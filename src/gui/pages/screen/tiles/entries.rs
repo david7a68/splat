@@ -358,17 +358,14 @@ fn results(
     if empty {
         return div().into_any_element();
     }
-    let layer = div()
+    // A raised layer (`kit::menu::raised`): F6 waits while it shows, so the keyboard stays in
+    // the search and its Escape still closes it.
+    let layer = kit::menu::raised()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
         .p(XS)
-        .bg(c.raised)
-        .border(crate::gui::theme::HAIRLINE_WIDTH)
-        .border_color(c.rule)
-        .rounded(crate::gui::theme::RADIUS_LAYER)
-        .shadow_lg()
         .occlude()
         .children(
             refused

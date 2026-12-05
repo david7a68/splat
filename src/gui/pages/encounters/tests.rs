@@ -1489,6 +1489,29 @@ fn an_encounters_own_groups() {
         "Save encounter saves its groups"
     );
     shell.capture("encounter-owned-groups__07-encounter-and-group-saved__1200x1800");
+    // F6 into a pane not visited yet gives its first control, not the column splitter on its
+    // edge: back from the roster into the editor around it.
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    shell.update(|_, window, cx| window.blur(cx));
+    for _ in 0..12 {
+        shell.press("shift-f6");
+        if pane(&mut shell).is_some_and(|name| name.starts_with("encounter-roster")) {
+            break;
+        }
+    }
+    assert!(
+        pane(&mut shell).is_some_and(|name| name.starts_with("encounter-roster")),
+        "Shift+F6 reaches the roster"
+    );
+    shell.press("shift-f6");
+    assert_eq!(pane(&mut shell).as_deref(), Some("encounter-editor"));
+    assert!(
+        !shell
+            .update(|_, window, cx| crate::gui::kit::pane_step::splitter_has_keyboard(window, cx)),
+        "the editor's first control has the keyboard, not the splitter"
+    );
     shell.click("More actions for Ash Hounds");
     shell.capture("encounter-owned-groups__08-move-encounter-group-menu__1200x1800");
     shell.click("Make available to any encounter");

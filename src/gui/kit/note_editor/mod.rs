@@ -63,12 +63,14 @@ use splat_content_ui::note_editor::{
 use std::ops::Range;
 use std::rc::Rc;
 
+mod link_source;
 mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
+pub use link_source::{BEST, LinkSource, Made, NewNote, NoteKey, NoteLink, NoteLinks};
 use moves::NoteState;
 #[cfg(test)]
-pub(crate) use moves::{FRAMES_ASKED, POINTED, SET_VALUES};
+pub(crate) use moves::{FRAMES_ASKED, POINTED, ROWS_ASKED, SET_VALUES};
 
 /// The DM's edit, in bytes of the whole note, from the view at revision `base`: the draft's
 /// answer, in the same call (`None`: no draft takes edits).
@@ -165,6 +167,8 @@ pub struct NoteEditor {
     landing: Option<super::markdown::Landing>,
     /// The find whose matches the drawn blocks mark (`find`).
     find: Option<super::find::FindHandle>,
+    /// The campaign's notes, for the link picker (`[[`, `/`, Ctrl+K).
+    note_links: NoteLinks,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -175,10 +179,13 @@ pub(super) struct Given {
     pub on_move: Option<OnMove>,
     pub scroll: Option<ScrollHandle>,
     pub managed: Option<splat_content_ui::note_editor::Managed>,
+    pub note_links: NoteLinks,
 }
 
 impl NoteEditor {
-    pub fn new(id: impl Into<ElementId>, snapshot: Snapshot) -> Self {
+    /// An editor of campaign text: `links` is the campaign's notes, which its link picker reads
+    /// (`[[`, `/`, Ctrl+K on selected words). Every editor has the picker.
+    pub fn new(id: impl Into<ElementId>, snapshot: Snapshot, links: NoteLinks) -> Self {
         Self {
             id: id.into(),
             snapshot,
@@ -199,6 +206,7 @@ impl NoteEditor {
             heading_rules: true,
             landing: None,
             find: None,
+            note_links: links,
         }
     }
 
@@ -356,6 +364,7 @@ impl RenderOnce for NoteEditor {
             on_move: self.on_move.clone(),
             scroll: self.scroll.clone(),
             managed: self.managed,
+            note_links: self.note_links.clone(),
         };
         let snapshot = self.snapshot.clone();
         let moves::Frame {
@@ -442,11 +451,7 @@ impl RenderOnce for NoteEditor {
                         state.input(moves::Input::Press(moves::Press::End, event), window, cx);
                     });
                 })
-                .child(super::text(
-                    Type::Small,
-                    colors().muted,
-                    "Nothing written yet.",
-                ))
+                .child(super::text(Type::Small, colors().muted, EMPTY_HINT))
                 .into_any_element()
         } else {
             document(
@@ -590,7 +595,11 @@ impl RenderOnce for NoteEditor {
                 .px(XS + FOCUS_WIDTH - HAIRLINE_WIDTH)
                 .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         }
-        .key_context("NoteEditor")
+        .key_context(if moves::link_open(&state, cx) {
+            "NoteEditor LinkPicker"
+        } else {
+            "NoteEditor"
+        })
         .track_focus(&focus.clone().tab_stop(at_rest))
         .items_start()
         .w_full()
@@ -615,10 +624,27 @@ impl RenderOnce for NoteEditor {
             }
         });
         frame = moves::keys(frame, &state);
+        // The link picker, while it is open, under the place it opened at.
+        frame = frame.children(moves::link_layer(&state, &self.id, window, cx));
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
     }
 }
+
+/// Whether the keyboard is in a note editor whose link picker is open, as last drawn: its
+/// Escape closes the picker, so the root's Escape steps aside.
+pub fn link_picker_has_keyboard(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(LINK_PICKER))
+}
+
+/// The key context of an editor whose link picker is open.
+const LINK_PICKER: &str = "LinkPicker";
+
+/// An empty note at rest: what it holds, and the two marks that link (`moves::links`).
+pub const EMPTY_HINT: &str = "Nothing written yet. Type [[ to link a note, or / for commands.";
 
 /// The frame of a note that is part of the caller's page: nothing at rest, so its words keep the
 /// page's text edge; with the keyboard, a focus ring around the words that takes no room.

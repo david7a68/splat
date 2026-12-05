@@ -661,6 +661,7 @@ fn text_editor(
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
         view.snapshot.clone(),
+        crate::gui::links::note_links(root, cx),
     )
     .handle(&handle)
     .name("Text")
@@ -1232,11 +1233,12 @@ fn values(
                 }))
                 .into_any_element(),
         };
+        let act = crate::world::model::ValueAct::Now;
         let change = kit::Button::quiet(
             host.id(gpui::ElementId::Name(format!("world-change-{key}").into())),
-            "Change",
+            act.word(),
         )
-        .name(format!("Change {}", row.label))
+        .name(act.name(row.label))
         .blocked(row.blocked)
         .on_click(on_item(cx, host, id, move |page, item, _, _| {
             page.reader.press_change(key, item);

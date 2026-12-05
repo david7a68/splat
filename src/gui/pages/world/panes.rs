@@ -298,8 +298,8 @@ fn card_view(
             },
             true,
         ))
-        .children(npc_parts(
-            ("world-npc-name", "world-npc-reroll"),
+        .children(kit::npc_card::npc_parts(
+            ("world-npc-name".into(), "world-npc-reroll".into()),
             &card.npc,
             on_words(cx, |root, words| {
                 root.app.world_page.set_generated_name(words)
@@ -391,7 +391,7 @@ fn card_view(
                         .on_click(act_on(cx, CardAct::Again)),
                 ),
                 card.can_undo_reroll.then(|| {
-                    undo_reroll_button("world-card-undo-reroll")
+                    kit::npc_card::undo_reroll_button("world-card-undo-reroll")
                         .on_click(act_on(cx, CardAct::UndoReroll))
                 }),
                 Some(
@@ -404,82 +404,6 @@ fn card_view(
             .flatten(),
         ))
         .into_any_element()
-}
-
-/// `Undo reroll all` on a card that holds a generated NPC (World's, Lookup's, a session note's
-/// `/` menu), while its `npc_generator::RerollUndo` holds the NPC from before: it brings that
-/// NPC back. The next roll or change of the card, and its close, take it away.
-pub(crate) fn undo_reroll_button(id: &'static str) -> kit::Button {
-    kit::Button::quiet(id, UNDO_REROLL).density(theme::Density::Read)
-}
-
-/// The words of `undo_reroll_button`.
-pub(crate) const UNDO_REROLL: &str = "Undo reroll all";
-
-/// A generated NPC's parts, as each card that holds one draws them (World's, Lookup's, a session
-/// note's `/` menu): its name in a field the DM can change, then each attribute; each part with
-/// its own `Reroll`, which rolls that part again and keeps the others (`npc_generator::Move`).
-/// `ids` are the name field's id and the rerolls' id stem.
-pub(crate) fn npc_parts(
-    (name_id, reroll_id): (&'static str, &'static str),
-    npc: &splat_content_ui::npc_generator::Generated,
-    on_name: impl Fn(&str, &mut Window, &mut gpui::App) + 'static,
-    on_enter: Option<super::KeyHandler>,
-    mut on_reroll: impl FnMut(
-        splat_content_ui::npc_generator::Part,
-    )
-        -> Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>,
-) -> Vec<AnyElement> {
-    use splat_content_ui::npc_generator::Part;
-    let c = theme::colors();
-    let mut reroll = |part: Part, at: usize| {
-        kit::Button::quiet((reroll_id, at), "Reroll")
-            .icon(icons::DICE)
-            .density(theme::Density::Read)
-            .name(format!("Reroll {}", part.label().to_lowercase()))
-            .on_click(on_reroll(part))
-    };
-    let mut rows = vec![
-        kit::field(
-            "Name",
-            None,
-            None,
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(theme::S)
-                .child(
-                    div().flex_1().min_w_0().max_w(theme::FORM_WIDTH).child(
-                        kit::TextField::new(name_id, npc.name.clone())
-                            .name("NPC name")
-                            .on_change(on_name)
-                            .when_some(on_enter, |field, on_enter| {
-                                field.on_enter(move |window, cx| on_enter(window, cx))
-                            }),
-                    ),
-                )
-                .child(reroll(Part::Name, 0)),
-        )
-        .into_any_element(),
-    ];
-    for (at, part) in Part::ALL.into_iter().enumerate().skip(1) {
-        rows.push(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(theme::S)
-                .child(div().flex_1().min_w_0().child(kit::text(
-                    theme::Type::Body,
-                    c.text,
-                    format!("{}: {}", part.label(), npc.part(part)),
-                )))
-                .child(reroll(part, at))
-                .into_any_element(),
-        );
-    }
-    rows
 }
 
 /// A card's table file opens as a note link does (`markdown_view::send_note_link`):
@@ -1113,14 +1037,16 @@ pub(super) fn edit_form(
     };
     let change =
         |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
+            // The form's value only: Save changes writes it (`ValueAct::Draft`).
+            let act = crate::world::model::ValueAct::Draft;
             kit::Button::quiet(
                 host.id(gpui::ElementId::Name(
                     format!("world-draft-change-{key}").into(),
                 )),
-                "Change",
+                act.word(),
             )
             .density(theme::Density::Read)
-            .name(format!("Change {label}"))
+            .name(act.name(label))
             .blocked(blocked)
             .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
                 host.reader(root).press_draft_change(key);
