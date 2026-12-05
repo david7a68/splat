@@ -195,17 +195,15 @@ impl Campaigns {
     pub fn begin_import(&mut self, id: &str, name: &str) {
         self.clear_form();
         self.name = name.into();
+        // Beside the first campaign's folder, else in a folder the DM can find: `Splat` in
+        // their Documents folder (never the app's settings folder).
         let parent = self
             .data
             .campaigns
             .first()
             .and_then(|campaign| campaign.path.parent())
             .map(PathBuf::from)
-            .or_else(|| {
-                self.store
-                    .as_ref()
-                    .and_then(|store| store.path.parent().map(|path| path.join("campaigns")))
-            });
+            .or_else(|| crate::hermetic::documents().map(|documents| documents.join("Splat")));
         if let Some(parent) = parent {
             let safe: String = name
                 .chars()
@@ -233,9 +231,9 @@ impl Campaigns {
     }
 
     fn save_form(&mut self) -> Result<(), String> {
-        if self.remote.is_some() && self.editing.is_none() {
-            std::fs::create_dir_all(self.path.trim())
-                .map_err(|error| format!("Could not create the campaign folder: {error}"))?;
+        let adding = self.editing.is_none();
+        if adding {
+            make_folder(self.path.trim())?;
         }
         let path = PathBuf::from(self.path.trim())
             .canonicalize()
@@ -282,8 +280,11 @@ impl Campaigns {
         } else {
             data.campaigns.push(campaign.clone());
         }
-        data.active_campaign_id = Some(campaign.id);
-        let adding = self.editing.is_none();
+        // An add opens the campaign it adds (its result's `Build an encounter` goes there). A
+        // save of details changes the details only: the open campaign stays open.
+        if adding {
+            data.active_campaign_id = Some(campaign.id);
+        }
         self.persist(data)?;
         self.clear_form();
         // A new result replaces the copy's registration result, and its Undo with it.
@@ -1046,21 +1047,26 @@ fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
         == Some(remote)
 }
 
-/// The folder `Add campaign` will add, by its last name (`…/Salt Road`), after the words
-/// `Will create `: the end of the path is what a narrow field cuts. A folder name alone (a
-/// relative path) is the name.
+/// The folder `Add campaign` will make, whole, after the words `Will create `: only while the
+/// folder does not exist yet and its path is whole (`make_folder` makes exactly that one).
 fn folder_preview(path: &str) -> Option<String> {
     let path = std::path::Path::new(path.trim());
-    let name = path.file_name()?.to_string_lossy();
-    Some(
-        match path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            Some(_) => format!("…/{name}"),
-            None => name.into_owned(),
-        },
-    )
+    (path.is_absolute() && path.file_name().is_some() && !path.exists())
+        .then(|| path.display().to_string())
+}
+
+/// An add's folder: an existing folder is used as it is; a missing one is made, when its path
+/// is whole (a folder name alone would land wherever Splat was started).
+fn make_folder(path: &str) -> Result<(), String> {
+    let path = std::path::Path::new(path);
+    if path.exists() {
+        return Ok(());
+    }
+    if !path.is_absolute() {
+        return Err("Enter the folder’s whole path, or choose it with Browse….".into());
+    }
+    std::fs::create_dir_all(path)
+        .map_err(|error| format!("Could not create the campaign folder: {error}"))
 }
 
 /// The open import form (`Campaigns::remote`).
@@ -1243,6 +1249,17 @@ mod tests {
         let first = campaigns.all()[0].id;
         let before_copy = campaigns.active_campaign().unwrap().id;
         assert_ne!(first, before_copy, "Third is active before the copy");
+        // A save of Original's details changes its details only: Third stays open.
+        let original_campaign = campaigns.all()[0].clone();
+        campaigns.start_edit(&original_campaign, false);
+        campaigns.name = "Original road".into();
+        campaigns.save_form().unwrap();
+        assert_eq!(campaigns.all()[0].name, "Original road");
+        assert_eq!(
+            campaigns.active_campaign().map(|c| c.id),
+            Some(before_copy),
+            "a save of another campaign's details opens nothing"
+        );
         std::fs::copy(original.join("Campaign.md"), copied.join("Campaign.md")).unwrap();
         campaigns.name = "Copy".into();
         campaigns.path = copied.to_string_lossy().into_owned();
@@ -1695,8 +1712,10 @@ mod tests {
         assert_eq!(campaigns.modules()[0].path, temp.path().join("new-folder"));
     }
 
-    /// G137, G138: the Folder field cuts a long folder Splat proposes. The kept line names it
-    /// whole by its last name, `Will create …/<name>` (`form_preview`; the GPUI form draws it).
+    /// G137, G138: the first import proposes a folder the DM can find (`Splat` in their
+    /// Documents folder, not the settings folder), and the kept line names it whole,
+    /// `Will create <path>` (`form_preview`; the GPUI form draws it). A local add makes a
+    /// missing folder, as its words say; a folder name alone is refused, and makes nothing.
     #[test]
     fn import_form_names_the_proposed_folder_whole() {
         let temp = tempfile::tempdir().unwrap();
@@ -1705,9 +1724,31 @@ mod tests {
             .join("a-long-folder-of-settings/with/several/levels/settings");
         let mut campaigns = Campaigns::at(settings.join("settings.json"));
         campaigns.begin_import("7", "Salt Road");
-        assert!(campaigns.path.ends_with("Salt Road"));
-        assert_eq!(campaigns.form_preview().as_deref(), Some("…/Salt Road"));
+        let proposed = crate::hermetic::documents()
+            .unwrap()
+            .join("Splat/Salt Road");
+        assert_eq!(std::path::Path::new(&campaigns.path), proposed);
+        assert_eq!(
+            campaigns.form_preview(),
+            Some(proposed.display().to_string())
+        );
         // The form opens for that campaign, with the name field taking the keyboard.
         assert!(campaigns.importing("7") && campaigns.take_focus_name());
+        campaigns.cancel_import();
+        // A local add: `Will create` is true.
+        let folder = temp.path().join("new/Copper Coast");
+        campaigns.name = "Copper Coast".into();
+        campaigns.path = "Copper Coast".into();
+        assert_eq!(campaigns.form_preview(), None, "no whole path, no preview");
+        assert!(campaigns.save_form().is_err());
+        assert!(!std::path::Path::new("Copper Coast").exists());
+        campaigns.path = folder.to_string_lossy().into_owned();
+        assert_eq!(
+            campaigns.form_preview(),
+            Some(folder.display().to_string())
+        );
+        campaigns.save_form().unwrap();
+        assert!(folder.join("Campaign.md").is_file());
+        assert_eq!(campaigns.active_campaign().unwrap().name, "Copper Coast");
     }
 }

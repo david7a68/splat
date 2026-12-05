@@ -121,7 +121,8 @@ impl Campaigns {
             .map(FormReason::words)
     }
 
-    /// `Will create …/Salt Road`: the folder the add form makes, by its last name.
+    /// `Will create /home/…/Salt Road`: the folder the add form makes, whole, while it does not
+    /// exist yet.
     pub fn form_preview(&self) -> Option<String> {
         folder_preview(&self.path)
     }

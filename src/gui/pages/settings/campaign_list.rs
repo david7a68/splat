@@ -321,11 +321,16 @@ pub(crate) fn add_form(
         );
     }
     if let Some(preview) = preview {
-        kept = kept.child(kit::text(
-            Type::Small,
-            c.muted,
-            format!("Will create {preview}"),
-        ));
+        // The whole folder, cut at its start when it does not fit; whole on hover.
+        let words = format!("Will create {preview}");
+        kept = kept.child(
+            div()
+                .id("campaign-add-preview")
+                .flex_1()
+                .min_w_0()
+                .child(kit::text::path_line(Type::Small, c.muted, words.clone()))
+                .with_tooltip(words),
+        );
     }
     if let Some(reason) = locked.or(reason) {
         kept = kept.child(kit::text(Type::Small, c.muted, reason));
