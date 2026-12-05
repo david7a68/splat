@@ -55,6 +55,16 @@ pub fn source_file(path: &str) -> Option<&'static [u8]> {
     splat_assets::SRD.get_file(path).map(|file| file.contents())
 }
 
+/// A source file for a check: an embedded note or a file only the checks read
+/// (`splat_assets::SRD_CHECK_FILES`). Only checks call this, so the app does not link those files.
+pub fn check_file(path: &str) -> Option<&'static [u8]> {
+    splat_assets::SRD_CHECK_FILES
+        .iter()
+        .find(|(name, _)| *name == path)
+        .map(|(_, bytes)| *bytes)
+        .or_else(|| source_file(path))
+}
+
 fn embedded_files() -> BTreeMap<String, &'static [u8]> {
     fn files<'a>(dir: &'a Dir<'a>, out: &mut BTreeMap<String, &'a [u8]>) {
         for file in dir.files() {
@@ -69,8 +79,19 @@ fn embedded_files() -> BTreeMap<String, &'static [u8]> {
     contents
 }
 
+/// The embedded notes together with the source files only this check reads.
+fn verification_files() -> BTreeMap<String, &'static [u8]> {
+    let mut files = embedded_files();
+    files.extend(
+        splat_assets::SRD_CHECK_FILES
+            .iter()
+            .map(|(path, bytes)| ((*path).to_owned(), *bytes)),
+    );
+    files
+}
+
 pub fn load() -> Package {
-    verify(&embedded_files())
+    verify(&verification_files())
 }
 
 /// The SRD notes, parsed once for use in the app. `load` also audits their original sources.
@@ -299,7 +320,7 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
     }
     let mut report = validate(&entries);
     report.errors.extend(errors);
-    report.limitations.push("Complete original PDF and all page text are included. Named entries are source excerpts, not typed spells, items, or creatures. PDF extraction can change table layout; consult the original PDF for typography.".into());
+    report.limitations.push("All page text is included. The original PDF is not: the repository keeps it beside the package. Named entries are source excerpts, not typed spells, items, or creatures. PDF extraction can change table layout; consult the original PDF for typography.".into());
     Package { entries, report }
 }
 
@@ -317,6 +338,26 @@ mod tests {
         let pdf = std::fs::read(root.join(SOURCE_PDF)).expect("the repository keeps the SRD PDF");
         assert_eq!(hash(&pdf), PDF_HASH);
         assert!(splat_assets::SRD.get_file("source.pdf").is_none());
+    }
+
+    #[test]
+    fn the_app_embeds_only_the_files_it_reads() {
+        for (dir, path) in [
+            (&splat_assets::SRD, "source.txt"),
+            (&splat_assets::SRD, "transcription_patches.json"),
+            (&splat_assets::DEFINITIONS, "contracts.json"),
+            (&splat_assets::DEFINITIONS, "coverage.json"),
+            (&splat_assets::MECHANICS, "generated/coverage.json"),
+        ] {
+            assert!(dir.get_file(path).is_none(), "{path} is embedded");
+        }
+        for (dir, path) in [
+            (&splat_assets::SRD, "inventory.json"),
+            (&splat_assets::SRD, "Package.md"),
+            (&splat_assets::DEFINITIONS, "LICENSE.txt"),
+        ] {
+            assert!(dir.get_file(path).is_some(), "{path} is missing");
+        }
     }
 
     #[test]
@@ -356,16 +397,7 @@ mod tests {
 
     #[test]
     fn altered_or_missing_content_fails_verification() {
-        let mut files = BTreeMap::new();
-        fn collect(dir: &Dir<'static>, files: &mut BTreeMap<String, &'static [u8]>) {
-            for file in dir.files() {
-                files.insert(file.path().to_string_lossy().into_owned(), file.contents());
-            }
-            for subdir in dir.dirs() {
-                collect(subdir, files);
-            }
-        }
-        collect(&splat_assets::SRD, &mut files);
+        let mut files = verification_files();
         files.insert("source.txt".into(), b"changed");
         files.insert("pages/001.md".into(), b"changed");
         files.remove("spell/acid_arrow.md");

@@ -111,7 +111,7 @@ pub fn verify() -> CatalogueReport {
                     .strip_prefix("builtin/srd-5.2.1/")
                     .ok_or("Definition provenance must name the bundled SRD")?;
                 let source_bytes =
-                    builtin::source_file(source_path).ok_or("Definition source file missing")?;
+                    builtin::check_file(source_path).ok_or("Definition source file missing")?;
                 source_hashes
                     .entry(source_path.to_owned())
                     .or_insert_with(|| format!("{:x}", Sha256::digest(source_bytes)))

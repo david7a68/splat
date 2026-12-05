@@ -1,10 +1,23 @@
 //! Read-only bundled bytes, separate from the code that parses or displays them.
 use include_dir::{Dir, include_dir};
 
-pub static SRD: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../builtin/srd-5.2.1");
-pub static DEFINITIONS: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/../../builtin/dnd2024-definitions");
-pub static MECHANICS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../builtin/dnd2024-mechanics");
+// The built-in folders, without the files the app never reads (`APP_FOLDERS` in build.rs).
+pub static SRD: Dir<'_> = include_dir!("$OUT_DIR/srd-5.2.1");
+pub static DEFINITIONS: Dir<'_> = include_dir!("$OUT_DIR/dnd2024-definitions");
+pub static MECHANICS: Dir<'_> = include_dir!("$OUT_DIR/dnd2024-mechanics");
+
+/// The SRD files only the source checks read. The app never links those checks, so these bytes
+/// stay out of its executable.
+pub static SRD_CHECK_FILES: [(&str, &[u8]); 2] = [
+    (
+        "source.txt",
+        include_bytes!("../../../builtin/srd-5.2.1/source.txt"),
+    ),
+    (
+        "transcription_patches.json",
+        include_bytes!("../../../builtin/srd-5.2.1/transcription_patches.json"),
+    ),
+];
 
 pub static FONTS: [(&str, &[u8]); 10] = [
     (
