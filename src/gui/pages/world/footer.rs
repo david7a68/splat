@@ -40,6 +40,7 @@ pub(super) fn render(
 ) -> Vec<AnyElement> {
     kit::messages::lines(
         "world-footer",
+        &super::detail_scope(),
         lines,
         cx.listener(
             |root: &mut SplatRoot, pressed: &kit::messages::Pressed<FooterAct>, _, cx| {

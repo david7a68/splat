@@ -9,6 +9,11 @@ use gpui::{
 use kit::WithTooltip as _;
 use theme::{Density, Type, TypeExt, colors};
 
+/// The strip's Undo scope: the strip is its surface (`kit::undo_key`).
+fn strip_scope() -> kit::UndoScope {
+    kit::UndoScope::new("run-strip")
+}
+
 /// The strip.
 pub(crate) fn render_strip(
     root: &mut SplatRoot,
@@ -25,8 +30,8 @@ pub(crate) fn render_strip(
     } else {
         format!("{} · {}", run.state_words(false), strip.name)
     };
-    let mut line = div()
-        .id("run-strip")
+    let mut line = strip_scope()
+        .surface(div().id("run-strip"))
         .flex()
         .flex_row()
         .items_center()
@@ -136,24 +141,19 @@ pub(crate) fn render_strip(
         }
         if run.newest_is_next_turn() {
             line = line.child(
-                // No key letter: U is the Run page's own key.
+                // No key letter: U is the Run page's own key. Ctrl+Z presses it with the
+                // keyboard in the strip, its own scope.
                 super::undo_button_keyed(
                     run,
-                    "run-strip-undo",
-                    "Undo".to_owned(),
-                    Density::Read,
-                    false,
-                )
-                .on_click(cx.listener(
-                    |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                        if let Some(run) = root.app.encounters.run_mut()
-                            && run.newest_is_next_turn()
-                        {
+                    &strip_scope(),
+                    ("run-strip-undo", "Undo".to_owned()),
+                    (Density::Read, false),
+                    super::on_run_plain(cx, |run| {
+                        if run.newest_is_next_turn() {
                             run.undo();
                         }
-                        cx.notify();
-                    },
-                )),
+                    }),
+                ),
             );
         }
         line = line.child(
