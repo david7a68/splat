@@ -106,18 +106,33 @@ pub(super) fn render(
     }
     column = column.children(repairs(root, &active, cx));
     if !active.path.exists() {
-        let folder = active.clone();
+        // A moved folder is the usual cause: choosing where it is now comes first. The choice
+        // opens the details form on Link and folder with that folder, for Save details.
+        let (moved, folder) = (active.clone(), active.clone());
         column = column.child(
-            Message::new(Tone::Error, "The campaign folder is missing.").action(
-                Button::secondary("content-create-folder", "Create campaign folder").on_click(
-                    cx.listener(move |root, _, _, cx| {
-                        let crate::gui::SplatRoot { app, ctx, .. } = root;
-                        app.campaign_content
-                            .create_folder(ctx, &app.campaigns, &folder);
-                        cx.notify();
-                    }),
+            Message::new(Tone::Error, "The campaign folder is missing.")
+                .action(
+                    Button::secondary("content-choose-folder", "Choose its new folder…").on_click(
+                        cx.listener(move |root, _, _, cx| {
+                            let campaigns = &mut root.app.campaigns;
+                            campaigns.start_edit(&moved, true);
+                            campaigns.browse_folder();
+                            campaigns.details_edited();
+                            root.app.campaign_tab = crate::CampaignTab::Link;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .action(
+                    Button::quiet("content-create-folder", "Create campaign folder").on_click(
+                        cx.listener(move |root, _, _, cx| {
+                            let crate::gui::SplatRoot { app, ctx, .. } = root;
+                            app.campaign_content
+                                .create_folder(ctx, &app.campaigns, &folder);
+                            cx.notify();
+                        }),
+                    ),
                 ),
-            ),
         );
     }
     if root.app.campaign_content.loading() {
@@ -353,9 +368,10 @@ fn save_bar(
                     })),
             );
     } else {
+        // Its subject named: the review below has changes of its own (`Apply 1 change`).
         row = row.child(kit::status(&kit::Status::new(
             icons::OK,
-            "No changes",
+            "Selections saved",
             c.muted,
         )));
     }

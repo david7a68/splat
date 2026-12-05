@@ -88,7 +88,7 @@ pub(super) fn render(
         .map(crate::encounter_run::Run::party_now)
         .unwrap_or_default();
     let glances = app.party.glances(&run);
-    let source = app.party.glance_source(!run.is_empty());
+    let source = app.party.glance_source(&glances);
     // While a fight is open, the bar holds its level until the fight ends.
     let fight = app
         .encounters

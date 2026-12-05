@@ -5,7 +5,7 @@ use super::{
     SettingsFault, Text, key_service_name,
 };
 use crate::credentials;
-use crate::design::outcome::{Fault as _, NoPress, plain::PlainLine};
+use crate::design::outcome::{Fault as _, plain::PlainLine};
 use crate::recording::Probe;
 use crate::state_context::StateContext;
 use zeroize::{Zeroize as _, Zeroizing};
@@ -24,6 +24,54 @@ pub enum Setting {
 pub enum Prompt {
     Clean,
     Review,
+}
+
+impl crate::design::results::Owner for Prompt {
+    type Scope = ();
+    fn scope(&self) -> &() {
+        &()
+    }
+}
+
+/// A `Reset` of an instruction: the DM's words it replaced.
+pub struct PromptReset {
+    prompt: Prompt,
+    words: String,
+}
+
+impl crate::design::results::Kept for PromptReset {
+    type Owner = Prompt;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        // The DM's edit of the same instruction (`set_prompt`).
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        disk_changed: crate::design::results::DiskChanged::Stays,
+        press: crate::design::results::Press::Undo,
+    };
+    fn owner(&self) -> Prompt {
+        self.prompt
+    }
+}
+
+impl PromptReset {
+    /// `First pass instructions are Splat’s own again.` with `Undo change to first pass
+    /// instructions`.
+    pub(super) fn outcome(&self) -> crate::design::outcome::KeptOutcome<Prompt> {
+        use crate::design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
+        let (said, object) = match self.prompt {
+            Prompt::Clean => (
+                crate::sentence!("First pass instructions are Splat’s own again."),
+                "first pass instructions",
+            ),
+            Prompt::Review => (
+                crate::sentence!("Second pass instructions are Splat’s own again."),
+                "second pass instructions",
+            ),
+        };
+        KeptOutcome::Notice(
+            Notice::new(said),
+            UndoStep::of(Verb::Change, object).pressed_as(self.prompt),
+        )
+    }
 }
 
 /// What the recorder search found, as the Recording group says it.
@@ -216,20 +264,68 @@ impl ProcessingSettings {
         }
     }
 
+    /// The DM's edit of an instruction: it saves as they type, and ends that instruction's
+    /// Reset result (its Undo would write over the edit).
     pub fn set_prompt(&mut self, prompt: Prompt, words: &str) {
-        let value = match prompt {
-            Prompt::Clean => &mut self.config.clean_prompt,
-            Prompt::Review => &mut self.config.review_prompt,
-        };
-        if value != words {
-            *value = words.to_owned();
-            self.persist();
+        if self.write_prompt(prompt, words) {
+            self.prompt_resets.owner_changed(&prompt);
         }
     }
 
-    /// `Reset`: Splat's own prompt comes back.
+    fn prompt_mut(&mut self, prompt: Prompt) -> &mut String {
+        match prompt {
+            Prompt::Clean => &mut self.config.clean_prompt,
+            Prompt::Review => &mut self.config.review_prompt,
+        }
+    }
+
+    /// The one write of an instruction: true when its words changed and were saved.
+    fn write_prompt(&mut self, prompt: Prompt, words: &str) -> bool {
+        let value = self.prompt_mut(prompt);
+        if value == words {
+            return false;
+        }
+        *value = words.to_owned();
+        self.persist()
+    }
+
+    /// Undo of a Reset: the DM's words go back only with a save that worked. A failed save
+    /// puts the instruction as it was back on screen; a file changed outside Splat shows the
+    /// file's words.
+    fn put_prompt_back(&mut self, prompt: Prompt, words: &str) -> Result<(), ()> {
+        let before = self.prompt(prompt).to_owned();
+        *self.prompt_mut(prompt) = words.to_owned();
+        match self.saved() {
+            Ok(()) => Ok(()),
+            Err(super::Unsaved::Failed) => {
+                *self.prompt_mut(prompt) = before;
+                Err(())
+            }
+            Err(super::Unsaved::Outside) => Err(()),
+        }
+    }
+
+    /// `Reset`: Splat's own instruction comes back, and the DM's words wait in a result with
+    /// Undo.
     pub fn reset_prompt(&mut self, prompt: Prompt) {
-        self.set_prompt(prompt, &Self::default_prompt(prompt));
+        let words = self.prompt(prompt).to_owned();
+        if self.write_prompt(prompt, &Self::default_prompt(prompt)) {
+            self.prompt_resets.record(PromptReset { prompt, words });
+        }
+    }
+
+    /// A press in the tab's footer: `Undo change to … instructions` puts the DM's words back.
+    pub fn footer_press(&mut self, press: crate::design::outcome::Press<Prompt>) {
+        let Some(ticket) = press.ticket else {
+            return;
+        };
+        // The Undo is used only by a write that worked; a refused one keeps it, and the words
+        // on screen stay the file's.
+        let mut resets = std::mem::take(&mut self.prompt_resets);
+        let _ = resets.undo_by(ticket, |reset| {
+            self.put_prompt_back(reset.prompt, &reset.words)
+        });
+        self.prompt_resets = resets;
     }
 
     /// One key's row.
@@ -327,7 +423,8 @@ impl ProcessingSettings {
     }
 
     /// The tab's footer (`messages`), as plain lines.
-    pub fn footer_lines(&self) -> Vec<PlainLine<NoPress>> {
-        self.messages().into_plain()
+    pub fn footer_lines(&self) -> Vec<PlainLine<Prompt>> {
+        let frame = crate::design::outcome::PaneFrame::new();
+        self.messages(&frame).into_plain()
     }
 }

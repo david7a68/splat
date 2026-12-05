@@ -149,7 +149,18 @@ pub(crate) fn footer(
         id,
         lines,
         on_press(cx, |root, press, cx| {
-            root.app.campaigns.footer_act(press);
+            if press.id == CampaignAct::UndoLink {
+                if let Some(ticket) = press.ticket {
+                    let crate::Splat {
+                        dndbeyond,
+                        campaigns,
+                        ..
+                    } = &mut root.app;
+                    dndbeyond.undo_link(campaigns, ticket);
+                }
+            } else {
+                root.app.campaigns.footer_act(press);
+            }
             cx.notify();
         }),
     )
@@ -177,7 +188,10 @@ pub(crate) fn render_account(
         for line in footer("settings-campaign-footer", campaign_lines, cx) {
             campaigns = campaigns.footer(line);
         }
-        let mut account_pane = Pane::new("settings-account").flush().child(account);
+        let mut account_pane = Pane::new("settings-account")
+            .flush()
+            .child(account)
+            .child(version_line());
         for line in footer("settings-account-footer", account_lines, cx) {
             account_pane = account_pane.footer(line);
         }
@@ -212,6 +226,7 @@ pub(crate) fn render_account(
                 .child(campaign_list::list(root, session, blocked, window, cx))
                 .child(account::compact(root, false, window, cx));
         }
+        column = column.child(version_line());
         let mut pane = Pane::new("settings-narrow")
             .flush()
             .scroll(&root.pages.settings.scroll)
@@ -228,6 +243,14 @@ pub(crate) fn render_account(
         .size_full()
         .child(body)
         .children(dialog)
+        .into_any_element()
+}
+
+/// `Splat 0.1.0`: one quiet line at the end of the account column.
+fn version_line() -> AnyElement {
+    div()
+        .pt(L)
+        .child(kit::help(format!("Splat {}", crate::commands::VERSION)))
         .into_any_element()
 }
 
