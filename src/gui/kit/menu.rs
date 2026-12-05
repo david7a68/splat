@@ -63,6 +63,9 @@ pub struct OpenPopup {
     drawn: bool,
     /// The open layer opened since the last frame began, so it has not been drawn yet.
     fresh: bool,
+    /// Where the open layer opens while its own trigger is out of view: the trigger and room of
+    /// the menu whose item opened it (`stand_in`). Only a menu item's act sets it.
+    stand_in: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)>,
 }
 
 impl Global for OpenPopup {}
@@ -179,6 +182,16 @@ pub(super) fn mark_drawn(id: &ElementId, cx: &mut App) {
     }
 }
 
+/// While layer `id` is open from a menu item: the trigger and room of that menu, where the layer
+/// opens when its own trigger is out of view (`kit::layer`).
+pub(super) fn stand_in(
+    id: &ElementId,
+    cx: &App,
+) -> Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)> {
+    let popup = cx.try_global::<OpenPopup>()?;
+    popup.stand_in.filter(|_| popup.open.as_ref() == Some(id))
+}
+
 /// Whether the layer of `id` is open.
 pub fn is_open(id: &ElementId, cx: &App) -> bool {
     cx.try_global::<OpenPopup>()
@@ -213,6 +226,7 @@ fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
     popup.scroll = ScrollHandle::new();
     popup.reveal = true;
     popup.fresh = true;
+    popup.stand_in = None;
     window.refresh();
 }
 
@@ -702,16 +716,22 @@ impl MenuItem {
         // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
         // by a press, or by Enter or Space from the menu's keys.
         // A layer the act opens (a picker, from `Move to another encounter…`) gives the keyboard
-        // back to what had it as this menu opened.
+        // back to what had it as this menu opened, and opens from this menu's trigger while its
+        // own is out of view (`stand_in`).
         let act: Option<OnClick> = self.on_click.map(|on_click| {
             Rc::new(
                 move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    let opener = cx.default_global::<OpenPopup>().opener.clone();
+                    let popup = cx.default_global::<OpenPopup>();
+                    let opener = popup.opener.clone();
+                    let place = popup.open.as_ref().and_then(super::layer::trigger_of);
                     close_layer(window, cx);
                     on_click(event, window, cx);
                     let popup = cx.default_global::<OpenPopup>();
-                    if popup.open.is_some() && opener.is_some() {
-                        popup.opener = opener;
+                    if popup.open.is_some() {
+                        if opener.is_some() {
+                            popup.opener = opener;
+                        }
+                        popup.stand_in = place;
                     }
                 },
             ) as OnClick

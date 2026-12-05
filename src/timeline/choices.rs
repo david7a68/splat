@@ -166,13 +166,17 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     }
 }
 
-/// The sessions, for the Timeline's session pickers: each listed note's id, label and file.
+/// The sessions, for the Timeline's session pickers: each listed note's id, label and file,
+/// its path from the session folder whole (`North/Arrival.md`), so two of one label in two
+/// folders show two details.
 pub fn sessions<'a>(notes: impl IntoIterator<Item = (Uuid, &'a Path, String)>) -> ChoiceList<Uuid> {
     ChoiceList::new(notes.into_iter().map(|(id, path, label)| {
         let file = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        (id, label, file)
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        (id, label, Some(file))
     }))
 }
 
@@ -250,5 +254,20 @@ mod tests {
             assert_eq!(list.position(&found, key), Some(row), "{key}");
         }
         assert_eq!(list.position(&found, &"b"), None);
+        // Two sessions of one number and title in two folders show their paths from the
+        // session folder, not one file name twice.
+        let (north, south) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let sessions = sessions([
+            (north, Path::new("North/Arrival.md"), "Session 3 · Arrival".to_owned()),
+            (south, Path::new("South/Arrival.md"), "Session 3 · Arrival".to_owned()),
+        ]);
+        assert_eq!(
+            [north, south].map(|id| sessions.get(&id).and_then(|row| row.detail.clone())),
+            [
+                Some(ChoiceDetail::File("North/Arrival.md".to_owned())),
+                Some(ChoiceDetail::File("South/Arrival.md".to_owned()))
+            ],
+            "two sessions of one label show their folders"
+        );
     }
 }

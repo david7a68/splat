@@ -321,9 +321,16 @@ fn arrow_labels(text: &str, last_line: usize) -> usize {
 }
 
 /// Whether a drop-down's choices are a fixed set: an array literal, a constant (a path whose
-/// last segment is in capitals: `KINDS`, `Kind::ALL`), or a method on one (`FILTERS.map(…)`,
-/// `KINDS.iter()…`), also behind a reference or parentheses.
+/// last segment is in capitals: `KINDS`, `Kind::ALL`), or one of those through methods that keep
+/// its size (`.map(…)`, `.iter()`, `.collect()`: `SIZE_KEEPING`), also behind a reference or
+/// parentheses. Any other method counts, even on a fixed set: `["All"].into_iter().chain(labels)`
+/// and `KINDS.iter().filter(…)` are not known to stay small.
 fn fixed_choices(choices: &syn::Expr) -> bool {
+    /// The methods that give as many items as they take.
+    const SIZE_KEEPING: [&str; 10] = [
+        "map", "iter", "into_iter", "cloned", "copied", "collect", "to_vec", "to_owned", "clone",
+        "into",
+    ];
     match choices {
         syn::Expr::Array(_) => true,
         syn::Expr::Path(path) => path.path.segments.last().is_some_and(|segment| {
@@ -333,7 +340,9 @@ fn fixed_choices(choices: &syn::Expr) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         }),
-        syn::Expr::MethodCall(call) => fixed_choices(&call.receiver),
+        syn::Expr::MethodCall(call) => {
+            SIZE_KEEPING.contains(&call.method.to_string().as_str()) && fixed_choices(&call.receiver)
+        }
         syn::Expr::Reference(inner) => fixed_choices(&inner.expr),
         syn::Expr::Paren(inner) => fixed_choices(&inner.expr),
         syn::Expr::Group(inner) => fixed_choices(&inner.expr),
@@ -1515,6 +1524,9 @@ fn the_message_rules_find_what_they_should() {
         "fn f() { Dropdown::new(\"s\", \"Session\", labels, None); }",
         "fn f() { kit::Dropdown::keyed(\"s\", \"Session\", sessions.iter().map(|s| s.label.clone()), None); }",
         "fn f() { kit::Dropdown::new(\"s\", \"Session\", labels.clone(), Some(0)); }",
+        // A fixed head on a list from data, or a fixed set cut by data, is not a fixed set.
+        "fn f() { Dropdown::new(\"s\", \"Show\", [\"All sessions\".to_owned()].into_iter().chain(session_labels).collect::<Vec<_>>(), None); }",
+        "fn f() { Dropdown::new(\"k\", \"Kind\", KINDS.iter().filter(|k| used(k)).collect::<Vec<_>>(), None); }",
     ] {
         assert_eq!(rules("src/a.rs", code), ["dropdown-from-data"], "{code}");
     }

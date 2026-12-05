@@ -1567,10 +1567,45 @@ fn an_encounters_own_groups() {
             .and_then(|owned| owned.cards.first().map(|card| card.name.clone()))
             .expect("the encounter's first group")
     });
-    shell.click(&format!("More actions for {first}"));
+    let more = format!("More actions for {first}");
+    shell.click(&more);
     shell.click("Move to another encounter…");
     assert!(shell.bounds(search).is_some(), "Move to opens the picker");
     shell.capture("encounter-owned-groups__09-move-to-picker__960x1080");
+    shell.press("escape");
+    // The card's `⋯` at its pane's foot, its Belongs to scrolled out below: Move to, by keys,
+    // opens the picker from the `⋯` button, in view.
+    shell.bounds(&more);
+    let (button, view) = crate::gui::kit::probe::find_in_view(&more).expect("the ⋯ button");
+    shell.scroll(
+        button.center(),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), view.bottom() - button.bottom() - px(8.0))),
+        gpui::Modifiers::default(),
+    );
+    let (button, view) = {
+        shell.bounds(&more);
+        crate::gui::kit::probe::find_in_view(&more).expect("the ⋯ button")
+    };
+    let belongs = crate::gui::kit::probe::find_all("Belongs to")
+        .into_iter()
+        .filter(|at| at.top() > button.top())
+        .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
+        .expect("the card's Belongs to");
+    assert!(
+        view.contains(&button.center()) && belongs.top() >= view.bottom(),
+        "the ⋯ button is in view and its Belongs to is not: {button:?}, {belongs:?} in {view:?}"
+    );
+    shell.click(&more);
+    shell.press("enter");
+    let found = shell
+        .bounds(search)
+        .and_then(|_| crate::gui::kit::probe::find_in_view(search));
+    assert!(
+        found.is_some_and(|(at, seen)| seen.contains(&at.center())),
+        "Move to opens the picker in view while Belongs to is scrolled away: {found:?}"
+    );
+    shell.press("escape");
+    assert!(shell.bounds(search).is_none(), "Escape closed it");
 }
 
 /// The encounter's loot: Enter adds typed words; `roll` offers the campaign's tables, and a
