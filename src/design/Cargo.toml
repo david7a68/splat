@@ -11,7 +11,6 @@ test-support = []
 [dependencies]
 splat-assets = { path = "../../crates/assets" }
 splat-campaign = { path = "../../crates/campaign" }
-splat-content = { path = "../../crates/content" }
 unicode-segmentation = "1.13"
 url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }

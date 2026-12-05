@@ -6764,7 +6764,6 @@ dependencies = [
  "serde_json",
  "splat-assets",
  "splat-campaign",
- "splat-content",
  "splat-design",
  "syn 2.0.119",
  "tempfile",
