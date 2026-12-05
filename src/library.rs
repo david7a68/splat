@@ -993,20 +993,13 @@ impl Library {
         owner: &Owner,
         entry: Uuid,
         campaigns: &Campaigns,
-    ) -> Result<Option<crate::content_workspace::ChoiceChange>, PageError> {
+    ) -> Result<Option<crate::content_workspace::ChoiceWrite>, PageError> {
         let (false, Owner::Package(module), Some(campaign)) =
             (self.new_not_used, owner, campaigns.active_campaign())
         else {
             return Ok(None);
         };
-        crate::content_workspace::ChoiceChange::record(&campaign, || {
-            crate::content_workspace::use_in_campaign(
-                &campaign,
-                module.id,
-                &module.name,
-                Some(entry),
-            )
-        })
+        crate::content_workspace::choose_in_campaign(&campaign, module.id, &module.name, Some(entry))
         .map(Some)
         .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
     }
@@ -2379,39 +2372,30 @@ impl Library {
         }
     }
 
-    /// The Undo of a new entry, a copy or a choice: what it made goes, while all of it still
-    /// holds what it made. A note or the choices that changed since end it, with the reason; a
-    /// write that failed keeps it, with the error, so the DM can try again.
+    /// The Undo of a new entry, a copy or a choice: every file it wrote goes back, as one guarded
+    /// batch, or none does. A file that changed since ends it, with the reason; a batch that
+    /// changed nothing (a refusal, a system error) keeps it, with the reason, so the DM can try
+    /// again.
     fn undo_made(&mut self) {
         let Some((made, ..)) = self.kept.made() else {
             return;
         };
-        let changed = made.check().err();
-        let result = match changed {
-            Some(reason) => Err((reason, true)),
-            None => made.undo().map_err(|error| (error, false)),
-        };
-        let folder = made
-            .choice
-            .as_ref()
-            .map(|choice| choice.campaign.path.clone())
-            .or_else(|| {
-                made.files
-                    .first()
-                    .and_then(|(path, _)| path.parent().map(Path::to_path_buf))
-            });
-        match result {
-            Ok(()) => {
+        if let Err(reason) = made.check() {
+            let _ = self.kept.take_made();
+            self.error = Some(reason.into());
+            return;
+        }
+        let folder = made.folder();
+        match made.undo() {
+            Ok(unsynced) => {
                 let _ = self.kept.take_made();
                 self.stale = true;
                 self.content_changed = folder;
-            }
-            Err((reason, ends)) => {
-                if ends {
-                    let _ = self.kept.take_made();
+                if let Some(words) = unsynced {
+                    self.error = Some(words.into());
                 }
-                self.error = Some(reason.into());
             }
+            Err(reason) => self.error = Some(reason.into()),
         }
     }
 
@@ -2519,21 +2503,16 @@ impl Library {
         let Some(campaign) = campaigns.active_campaign() else {
             return;
         };
-        let result = crate::content_workspace::ChoiceChange::record(&campaign, || {
-            crate::content_workspace::use_in_campaign(
-                &campaign,
-                module.id,
-                &module.name,
-                Some(entry.id),
-            )
-        });
+        let result = crate::content_workspace::choose_in_campaign(
+            &campaign,
+            module.id,
+            &module.name,
+            Some(entry.id),
+        );
         match result {
             Ok(choice) => {
                 self.kept.set_made((
-                    crate::content_workspace::Made {
-                        files: Vec::new(),
-                        choice: Some(choice),
-                    },
+                    crate::content_workspace::Made::default().with_choice(choice),
                     crate::sentence!("{} is now chosen for this campaign.", entry.name),
                     PACKAGE_CHOICE_UNDO,
                 ));

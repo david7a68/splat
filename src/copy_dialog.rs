@@ -200,24 +200,19 @@ impl CopyDialog {
                 let files = plan.files()?;
                 let entry = plan.save()?;
                 // What the copy made, for its Undo in the Library: the notes, then the choice.
-                let mut made = crate::content_workspace::Made {
-                    files,
-                    choice: None,
-                };
+                let mut made = crate::content_workspace::Made::notes(files);
                 if !d.0
                     && !not_used
                     && let Some(campaign) = campaigns.active_campaign()
                 {
-                    let chosen = crate::content_workspace::ChoiceChange::record(&campaign, || {
-                        crate::content_workspace::use_in_campaign(
-                            &campaign,
-                            d.1,
-                            d.2.strip_prefix("Package · ").unwrap_or(&d.2),
-                            Some(entry.id),
-                        )
-                    });
+                    let chosen = crate::content_workspace::choose_in_campaign(
+                        &campaign,
+                        d.1,
+                        d.2.strip_prefix("Package · ").unwrap_or(&d.2),
+                        Some(entry.id),
+                    );
                     match chosen {
-                        Ok(choice) => made.choice = Some(choice),
+                        Ok(choice) => made = made.with_choice(choice),
                         Err(e) => {
                             // The copy stands: its Undo still takes it back.
                             made_out = Some((made, entry.name.clone()));

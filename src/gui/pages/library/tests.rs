@@ -2272,20 +2272,21 @@ fn package_duplicate_id() {
     shell.click(separate_copy);
     loaded(&mut shell);
     assert_ne!(note_id(&copy), original_id);
-    shell.click("Choose for this campaign");
-    loaded(&mut shell);
-    assert!(
-        shell.bounds("Choose for this campaign").is_none(),
-        "the copy is chosen"
-    );
-    // The choice leaves its result, with Undo: Undo un-chooses it, and the campaign file has its
-    // bytes back. Then it is chosen again for the steps below.
+    // The choice leaves its result, with Undo: Undo un-chooses it, and the campaign file has the
+    // exact bytes it had before the first Choose.
     let campaign_file = shell.read(|root| {
         let campaign = root.app.campaigns.active_campaign().expect("a campaign");
         crate::content_workspace::CampaignDocument::load(&campaign)
             .map(|document| campaign.path.join(document.path))
             .expect("the campaign file")
     });
+    let before_choice = std::fs::read(&campaign_file).unwrap();
+    shell.click("Choose for this campaign");
+    loaded(&mut shell);
+    assert!(
+        shell.bounds("Choose for this campaign").is_none(),
+        "the copy is chosen"
+    );
     shell.click("Undo package choice");
     loaded(&mut shell);
     assert!(
@@ -2293,18 +2294,33 @@ fn package_duplicate_id() {
         "Undo un-chooses the copy: {:?}",
         names_starting("Undo")
     );
-    let unchosen = std::fs::read(&campaign_file).unwrap();
-    shell.click("Choose for this campaign");
-    loaded(&mut shell);
-    shell.click("Undo package choice");
-    loaded(&mut shell);
     assert_eq!(
         std::fs::read(&campaign_file).unwrap(),
-        unchosen,
+        before_choice,
         "Undo puts the campaign file's bytes back"
     );
+    // Chosen again, then a sync edits the campaign file's body: Undo changes nothing, keeps the
+    // sync's words, and says why.
     shell.click("Choose for this campaign");
     loaded(&mut shell);
+    let mut synced = std::fs::read(&campaign_file).unwrap();
+    synced.extend_from_slice(b"\nA line a sync added.\n");
+    splat_campaign::file_batch::outside::write(&campaign_file, &synced).unwrap();
+    if shell.bounds("Undo package choice").is_some() {
+        shell.click("Undo package choice");
+        loaded(&mut shell);
+    }
+    assert_eq!(
+        std::fs::read(&campaign_file).unwrap(),
+        synced,
+        "Undo keeps a sync's edit of the campaign file"
+    );
+    assert!(
+        shell.bounds("Choose for this campaign").is_none()
+            && shell.bounds("Undo package choice").is_none(),
+        "the copy stays chosen, and the Undo ends: {:?}",
+        names_starting("Undo")
+    );
     // 07: the repaired encounter keeps the original's wolves (HP 22).
     open_paused_encounter(&mut shell);
     assert!(

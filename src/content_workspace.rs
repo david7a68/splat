@@ -655,6 +655,16 @@ pub fn use_in_campaign(
     package_name: &str,
     entry: Option<Uuid>,
 ) -> Result<(), String> {
+    choose_in_campaign(campaign, package, package_name, entry).map(|_| ())
+}
+
+/// `use_in_campaign`, with the guarded writer's exact bytes: the Undo of a choice (`Made`).
+pub fn choose_in_campaign(
+    campaign: &Campaign,
+    package: Uuid,
+    package_name: &str,
+    entry: Option<Uuid>,
+) -> Result<ChoiceWrite, String> {
     let mut document = CampaignDocument::load(campaign)?;
     if let Some(selection) = document
         .selections
@@ -680,7 +690,7 @@ pub fn use_in_campaign(
             }),
         });
     }
-    document.save()
+    document.save_wrote()
 }
 
 pub fn builtin_manifest() -> Entry {
@@ -2188,21 +2198,31 @@ impl CampaignDocument {
     }
 
     pub fn save(&mut self) -> Result<(), String> {
+        self.save_wrote().map(|_| ())
+    }
+
+    /// `save`, with what the guarded writer did: the exact bytes it replaced and wrote.
+    fn save_wrote(&mut self) -> Result<ChoiceWrite, String> {
         let text = self.text_with(&self.selections)?;
         #[allow(
             clippy::disallowed_methods,
-            reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+            reason = "the campaign file, not a world note: its bytes are a choice's Undo"
         )]
-        write_note(
+        let (_, wrote) = crate::library::write_note_bytes(
             &self.campaign.path,
             &self.path,
             self.baseline.as_deref(),
             &text,
         )?;
+        let path = note_path(&self.campaign.path, &self.path)?;
         self.baseline = Some(text.clone());
         self.text = text;
         self.selections = self.in_file_order(&self.selections);
-        Ok(())
+        Ok(ChoiceWrite {
+            path,
+            replaced: wrote.replaced().map(|text| text.as_bytes().to_vec()),
+            written: wrote.written().as_bytes().to_vec(),
+        })
     }
 
     /// `selections` in the order the file lists them, as the file reads after a write: the
@@ -4017,32 +4037,9 @@ mod tests {
     }
 }
 
-/// A change of a campaign's package choices: the choices before and after it.
-#[derive(Clone, Debug)]
-pub struct ChoiceChange {
-    pub campaign: Campaign,
-    pub before: Vec<PackageSelection>,
-    pub after: Vec<PackageSelection>,
-}
 
-impl ChoiceChange {
-    /// `change` runs on `campaign`, and the choices are read before and after it.
-    pub fn record(
-        campaign: &Campaign,
-        change: impl FnOnce() -> Result<(), String>,
-    ) -> Result<Self, String> {
-        let before = CampaignDocument::load(campaign)?.selections;
-        change()?;
-        let after = CampaignDocument::load(campaign)?.selections;
-        Ok(Self {
-            campaign: campaign.clone(),
-            before,
-            after,
-        })
-    }
-}
-
-/// Why an Undo of a made entry wrote nothing: a note it made holds other words now.
+/// Why an Undo of a create, a copy or a choice wrote nothing: a file it wrote holds other bytes
+/// now.
 pub fn made_note_changed(path: &Path) -> String {
     format!(
         "{} changed since it was made. Nothing was undone.",
@@ -4050,57 +4047,80 @@ pub fn made_note_changed(path: &Path) -> String {
     )
 }
 
-/// Why an Undo of a choice wrote nothing: the campaign's choices changed since.
-pub const MADE_CHOICES_CHANGED: &str =
-    "Campaign choices changed since. Nothing was undone. Edit the package choices in Campaign.";
-
-/// What a create, a copy or a choice made: the notes it wrote, each with its exact words, and
-/// the package choices it changed. Its one Undo (`undo`) puts back the bytes there were: the
-/// notes go, and the choices go back. It refuses, with its reason and before it writes, when a
-/// note or the choices changed since.
-#[derive(Clone, Debug, Default)]
+/// What a create, a copy or a choice wrote: each file's path, the exact bytes the guarded write
+/// replaced (`None`: it made the file) and the exact bytes it wrote. Only the guarded writes make
+/// its parts (`notes`, `choose_in_campaign`), so its bytes are the file's, never a later read's.
+/// Its one Undo (`undo`) is one guarded batch (`file_batch::apply`): every file goes back, or
+/// none does, with the reason.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Made {
-    pub files: Vec<(PathBuf, String)>,
-    pub choice: Option<ChoiceChange>,
+    files: Vec<(PathBuf, Option<Vec<u8>>, Vec<u8>)>,
 }
 
 impl Made {
-    /// Whether everything it made still holds what it made: each note its words, the choices
-    /// their `after`. `Err`: why not, in words.
+    /// The new notes a create or a copy made, each with the exact words it wrote.
+    pub fn notes(files: Vec<(PathBuf, String)>) -> Self {
+        Self {
+            files: files
+                .into_iter()
+                .map(|(path, text)| (path, None, text.into_bytes()))
+                .collect(),
+        }
+    }
+
+    /// Adds the campaign file's write that a choice made (`choose_in_campaign`).
+    pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
+        self.files.push((choice.path, choice.replaced, choice.written));
+        self
+    }
+
+    /// The file this result is about, its owner in the kept store: the first note it made, or
+    /// the campaign file a choice changed.
+    pub fn file(&self) -> Option<&Path> {
+        self.files.first().map(|(path, ..)| path.as_path())
+    }
+
+    /// The folder to read again after its Undo: the last file's (a choice's campaign file, or
+    /// the note).
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.files
+            .last()
+            .and_then(|(path, ..)| path.parent().map(Path::to_path_buf))
+    }
+
+    /// Whether every file still holds the exact bytes it wrote. `Err`: why not, in words.
     pub fn check(&self) -> Result<(), String> {
-        for (path, text) in &self.files {
-            if fs::read(path).ok().as_deref() != Some(text.as_bytes()) {
+        for (path, _, written) in &self.files {
+            if fs::read(path).ok().as_deref() != Some(written.as_slice()) {
                 return Err(made_note_changed(path));
             }
-        }
-        if let Some(choice) = &self.choice
-            && CampaignDocument::load(&choice.campaign)?.selections != choice.after
-        {
-            return Err(MADE_CHOICES_CHANGED.to_owned());
         }
         Ok(())
     }
 
-    /// Takes back what it made: each note goes while it holds the words it was made with, then
-    /// the choices go back. `Err`: why it stopped, in words.
-    pub fn undo(&self) -> Result<(), String> {
-        self.check()?;
-        let mut words = Vec::new();
-        for (path, text) in self.files.iter().rev() {
-            let outcome = crate::file_batch::write(path, Some(text.as_bytes()), None);
-            words.extend(outcome.words(path));
-        }
-        if !words.is_empty() {
-            return Err(words.join(" "));
-        }
-        if let Some(choice) = &self.choice {
-            let mut document = CampaignDocument::load(&choice.campaign)?;
-            if document.selections != choice.after {
-                return Err(MADE_CHOICES_CHANGED.to_owned());
-            }
-            document.selections = choice.before.clone();
-            document.save()?;
-        }
-        Ok(())
+    /// Takes back what it wrote, as one batch: the notes go and the campaign file gets its exact
+    /// bytes back, while each file holds what it wrote; else nothing changes. `Ok(Some(words))`:
+    /// done, but a folder was not confirmed. `Err`: why nothing changed, in words.
+    pub fn undo(&self) -> Result<Option<String>, String> {
+        let back: Vec<_> = self
+            .files
+            .iter()
+            .rev()
+            .map(|(path, replaced, written)| crate::file_batch::Change {
+                path: path.clone(),
+                before: Some(written.clone()),
+                after: replaced.clone(),
+            })
+            .collect();
+        crate::file_batch::apply(&back).done()
     }
+}
+
+/// A choice's write of the campaign file, from the guarded writer: its path, the exact bytes it
+/// replaced and the exact bytes it wrote.
+#[derive(Clone, Debug)]
+pub struct ChoiceWrite {
+    path: PathBuf,
+    replaced: Option<Vec<u8>>,
+    written: Vec<u8>,
 }

@@ -2973,9 +2973,15 @@ impl Library {
                 // What Create entry made, for its Undo: the note, then the choice.
                 if let Ok(file) = note_path(&root, &path) {
                     self.kept.set_made((
-                        crate::content_workspace::Made {
-                            files: vec![(file, text.clone())],
-                            choice: used.as_ref().ok().cloned().flatten(),
+                        match used.as_ref().ok().cloned().flatten() {
+                            Some(choice) => crate::content_workspace::Made::notes(vec![(
+                                file,
+                                text.clone(),
+                            )])
+                            .with_choice(choice),
+                            None => {
+                                crate::content_workspace::Made::notes(vec![(file, text.clone())])
+                            }
                         },
                         crate::sentence!("{} created.", entry.name),
                         crate::design::outcome::UndoStep::of(
