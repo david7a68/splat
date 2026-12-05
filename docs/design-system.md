@@ -2700,8 +2700,10 @@ shows in the dice total's place, named `Rolled 2 for Cinder Drake: Fire Breath`,
 total's hover say `Rolled 2 for Cinder Drake: Fire Breath still spent.` until the DM's next act: any step, roll or
 Undo. The row's
 hover and accessible name hold every whole word. After damage to a row marked Conc, `Conc save DC 12` ends
-its second line until the next step, only in the room that the effects leave; else only in the hover and the
-accessible name. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
+its second line while that row's save is due, only in the room that the effects leave; else only in the hover and the
+accessible name. The save is the row's, in the run's state (`State::conc_checks`): it ends when the DM records it
+from the row's menu (`Save made`, or `Save failed: concentration ends`), when the row's concentration ends, or when
+new damage replaces it with a new DC. Another row's step never ends it, and Undo puts it back. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
 the accessible name keep `Conc save DC 12`. R27 (amended): where the DC gives way and a roll's result follows the mark, the mark reads
 `✧ Conc save due`, never a bare `Conc` and never `Conc save` before a result word (`Conc Saved` reads as a save that
 passed); where `due` would not keep the row's place, the row shows its DC and the result takes its own line. The roll's

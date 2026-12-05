@@ -107,6 +107,8 @@ pub enum RowChoice {
     Reroll(rolls::Die),
     /// Close the question without rolling.
     Cancel,
+    /// Record the row's pending concentration save: made, or failed.
+    ConcSave(bool),
 }
 
 /// `link` with this damage in place of its own.
@@ -549,6 +551,10 @@ impl Run {
                 Ok(())
             }
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
+            RowChoice::ConcSave(made) => {
+                self.run_command(Command::ConcSave(row, made));
+                return;
+            }
             RowChoice::Damage(index) => match self.asking.take() {
                 Some(asking) if asking.row == row => self.answer(asking, index),
                 _ => Ok(()),
@@ -632,6 +638,19 @@ impl Run {
                     .take(REROLL_CHOICES)
                     .map(|(words, die)| (words, RowChoice::Reroll(die)))
                     .collect(),
+            ));
+        }
+        // A concentration save that is due: the DM records how it went.
+        if let Some(dc) = self.conc_save_dc(row) {
+            sections.push((
+                format!("Concentration save, DC {dc}"),
+                vec![
+                    ("Save made".to_owned(), RowChoice::ConcSave(true)),
+                    (
+                        "Save failed: concentration ends".to_owned(),
+                        RowChoice::ConcSave(false),
+                    ),
+                ],
             ));
         }
         sections

@@ -802,16 +802,12 @@ impl Run {
         })
     }
 
-    /// A row marked Conc that the newest step damaged: the DC of its save, 10 or half the
-    /// damage dealt if that is more, and at most 30. The step keeps its own damage in memory,
-    /// so the DC lasts until the next step; the run file gains no field, and after a restart
-    /// the row has no DC. Splat does not roll it.
+    /// A row marked Conc with a concentration save due: its DC (`State::conc_check`). It
+    /// lasts until that save is recorded, its concentration ends or new damage gives a new
+    /// DC; the run file gains no field, and after a restart the row has no DC. Splat does
+    /// not roll it.
     pub fn conc_save_dc(&self, index: usize) -> Option<u32> {
-        let p = self.state.participants.get(index)?;
-        // The newest step's own damage to this row, as dealt: nothing is read from words.
-        let damage = *self.state.damage.get(&index)?;
-        (p.concentration && damage > 0 && self.history_from_sheet.last() != Some(&true))
-            .then(|| (damage / 2).clamp(10, 30) as u32)
+        self.state.conc_check(index)
     }
 
     /// What a long roster's line under it says (both views): how many rows are out of view

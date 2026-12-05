@@ -728,6 +728,8 @@ pub enum Command {
     AddCreature(Arc<RunGroup>, Option<i64>),
     /// One amount on several targets, as one step of undo.
     Several(Vec<Command>),
+    /// Record a row's pending concentration save: made, or failed (concentration ends).
+    ConcSave(usize, bool),
     /// A roll on a marked table in a note, on this run's dice, with its row in the log.
     TableRoll(crate::roll_table::TableRoll),
     /// Rolls for loot on campaign tables, for the encounter or its creatures, as one step. It
@@ -864,7 +866,7 @@ impl Run {
                 last_change: None,
                 loot: BTreeMap::new(),
                 roll_results: BTreeMap::new(),
-                damage: BTreeMap::new(),
+                conc_checks: BTreeMap::new(),
                 cast: None,
                 random: Random::seeded(seed),
             },
@@ -2104,6 +2106,7 @@ impl Run {
                 last
             }
             Command::TableRoll(roll) => roll.resolve(&mut next.random)?,
+            Command::ConcSave(row, made) => next.record_conc_save(row, made)?,
             Command::Recharge(index, at) => {
                 let done = effect::recharge(&mut next, index, at)?;
                 recharged = done.roll;
@@ -2123,7 +2126,7 @@ impl Run {
             next.roll_results.clear();
         }
         next.roll_results.extend(roll_results);
-        next.damage = damage;
+        next.take_damage(damage);
         next.cast = None;
         next.last_change = Some(Self::change_with_result(
             &next,
@@ -2805,6 +2808,11 @@ impl Run {
             Command::Concentration(i, value) => format!(
                 "{} concentration for {}",
                 if *value { "start" } else { "stop" },
+                name(i)
+            ),
+            Command::ConcSave(i, made) => format!(
+                "concentration save {} for {}",
+                if *made { "made" } else { "failed" },
                 name(i)
             ),
             // FJ5: which save the step added, success or failure.
@@ -5931,13 +5939,35 @@ mod tests {
             assert_eq!(run.conc_save_dc(2), Some(dc), "{damage}");
             assert_eq!(run.conc_save_dc(1), None, "only the row that took it");
         }
+        // The save belongs to its row: another row's step does not end it.
         run.apply(Command::Note(1, "Next step".into())).unwrap();
-        assert_eq!(run.conc_save_dc(2), None, "until the next step");
+        assert_eq!(run.conc_save_dc(2), Some(30), "another row's step keeps it");
         // The damage dealt, not the HP it could take: 40 against 17 HP and 3 temporary HP is
         // DC 20. A correction is not damage, whatever the row's name says (review of PR 276).
         run.apply(Command::Concentration(1, true)).unwrap();
         run.apply(Command::Damage(1, 40)).unwrap();
         assert_eq!(run.conc_save_dc(1), Some(20));
+        // Two casters hit: recording one save leaves the other's DC, and Undo of the record
+        // puts its DC back. New damage replaces a DC; the end of concentration ends it.
+        assert_eq!(run.conc_save_dc(2), Some(30));
+        run.apply(Command::ConcSave(1, true)).unwrap();
+        assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (None, Some(30)));
+        assert!(
+            run.apply(Command::ConcSave(1, true)).is_err(),
+            "no save is due"
+        );
+        run.undo();
+        assert_eq!(
+            (run.conc_save_dc(1), run.conc_save_dc(2)),
+            (Some(20), Some(30))
+        );
+        run.apply(Command::Damage(2, 24)).unwrap();
+        assert_eq!(run.conc_save_dc(2), Some(12), "new damage, new DC");
+        run.apply(Command::ConcSave(2, false)).unwrap();
+        assert!(!run.state.participants[2].concentration);
+        assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (Some(20), None));
+        run.apply(Command::Concentration(1, false)).unwrap();
+        assert_eq!(run.conc_save_dc(1), None);
         run.state.participants[0].name = "Guard damage bearer".into();
         run.apply(Command::Concentration(0, true)).unwrap();
         let max = run.state.participants[0].max_hp;

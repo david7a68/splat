@@ -442,10 +442,12 @@ pub struct State<C = ()> {
     /// belongs to the step, so Undo takes it back with the HP. Not saved.
     #[serde(skip)]
     pub roll_results: BTreeMap<usize, String>,
-    /// The damage the step dealt each row, before temporary HP or 0 HP took any of it: a
-    /// concentrating row's save DC comes from it. It belongs to the step. Not saved.
+    /// Each concentrating row's pending concentration save, by row: its DC. It belongs to that
+    /// row and to no step: it ends when its save is recorded, when its concentration ends,
+    /// or when new damage replaces it with a new DC (`State::take_damage`). Another row's
+    /// step never ends it. Undo puts it back with the state. Not saved.
     #[serde(skip)]
-    pub damage: BTreeMap<usize, i64>,
+    pub conc_checks: BTreeMap<usize, u32>,
     /// The save as it stood before the next step applied its damage, so Undo of that step
     /// arms the save again with its results. Only the state before a save's damage step has
     /// one. Not saved.
@@ -454,6 +456,47 @@ pub struct State<C = ()> {
 }
 
 impl<C> State<C> {
+    /// A step dealt this damage to these rows, before temporary HP or 0 HP took any of it. A
+    /// concentrating row's save is due again, at 10 or half the damage if that is more, and
+    /// at most 30. A row no longer concentrating has no save due.
+    pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
+        for (row, damage) in dealt {
+            if damage > 0 && self.participants.get(row).is_some_and(|p| p.concentration) {
+                self.conc_checks
+                    .insert(row, (damage / 2).clamp(10, 30) as u32);
+            }
+        }
+        let participants = &self.participants;
+        self.conc_checks
+            .retain(|row, _| participants.get(*row).is_some_and(|p| p.concentration));
+    }
+
+    /// The DC of this row's pending concentration save, if one is due.
+    pub fn conc_check(&self, row: usize) -> Option<u32> {
+        self.conc_checks
+            .get(&row)
+            .copied()
+            .filter(|_| self.participants.get(row).is_some_and(|p| p.concentration))
+    }
+
+    /// Record this row's concentration save: made, or failed so that concentration ends.
+    pub fn record_conc_save(&mut self, row: usize, made: bool) -> Result<String, String> {
+        let dc = self
+            .conc_check(row)
+            .ok_or("No concentration save is due for this participant.")?;
+        self.conc_checks.remove(&row);
+        let p = &mut self.participants[row];
+        if made {
+            Ok(format!("{}: concentration save made (DC {dc}).", p.name))
+        } else {
+            p.concentration = false;
+            Ok(format!(
+                "{}: concentration save failed (DC {dc}). Concentration ends.",
+                p.name
+            ))
+        }
+    }
+
     /// What Begin combat waits for, by name: HP first, then initiative. Absent rows wait for
     /// nothing. `Mara, Tobin, Goblin 1 and 2 more need initiative.`
     pub fn not_ready(&self) -> Option<String> {
