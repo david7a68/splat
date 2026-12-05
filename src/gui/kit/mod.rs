@@ -65,7 +65,7 @@ pub use find::{FindBar, FindHandle};
 pub use key_list::{KeyList, Keys, ListKey};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
-pub use list::{Row, two_line_row};
+pub use list::{Row, selected_look, selected_mark, two_line_row};
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
@@ -114,6 +114,23 @@ pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E 
     }
     #[cfg(not(test))]
     element
+}
+
+/// An element that opens a panel or a section: its expanded state for assistive technology and,
+/// for tests, the same state as the target `<name> (open)`. One function sets both from one
+/// value, so a test of the target reads the state assistive technology gets (the test platform
+/// builds no accessibility tree to read).
+pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
+    element: E,
+    name: &str,
+    open: bool,
+) -> E {
+    let element = element.aria_expanded(open);
+    if open {
+        target(element, format!("{name} (open)"))
+    } else {
+        element
+    }
 }
 
 /// Tests only: note that `element` lays out `words`, so a test can check that they are laid out

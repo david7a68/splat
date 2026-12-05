@@ -7,8 +7,8 @@ use super::common::reason;
 use crate::gui::theme::{Density, L, S, Type, XL, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Styled,
+    div, px,
 };
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR, parts};
 use splat_encounters_ui::encounters::model::{ChangeEdit, ChangesOf};
@@ -732,30 +732,17 @@ fn suggestion(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let name = title.clone();
-    let id = ElementId::Name(id.into());
-    let id_name = kit::button::element_name(&id);
-    let row = kit::target(
-        div()
-            .id(id)
-            .flex()
-            .flex_row()
-            .items_baseline()
-            .gap(S)
-            .px(S)
-            .min_h(Density::Read.control())
-            .rounded(crate::gui::theme::RADIUS_CONTROL)
-            .cursor_pointer()
-            .when(chosen, |row| row.bg(c.selected))
-            .hover(|row| row.bg(c.hover))
-            .child(kit::text(Type::Body, c.text, title))
-            .child(kit::text(Type::Small, c.muted, detail))
-            .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                act(root);
-                cx.notify();
-            })),
-        name,
-    );
-    // Its id names it too, so a test finds a row by what it adds.
-    kit::target(row, id_name)
+    // The arrows choose it from the add field, which keeps the keyboard: a listed row, with the
+    // selected look while it is chosen.
+    kit::Row::new(ElementId::Name(id.into()), title.clone())
+        .height(Density::Read.control())
+        .grows()
+        .listed()
+        .selected(chosen)
+        .child(kit::text(Type::Body, c.text, title))
+        .child(kit::text(Type::Small, c.muted, detail))
+        .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+            act(root);
+            cx.notify();
+        }))
 }

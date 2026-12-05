@@ -923,7 +923,7 @@ fn gallery_pressed(shell: &mut Shell) -> Vec<&'static str> {
 /// The rail, the side panel and a page's columns keep the widths the DM drags them to
 /// (`design::Column`): the side panel's natural width is the window's share (`side_panel_width`,
 /// 432 px at 1200), a drag stops at the column's range, the widths are saved for the next start
-/// under their column ids, and Home on a splitter gives the natural width back.
+/// under their column ids, and Home or a double-click on a splitter gives the natural width back.
 #[test]
 fn columns_keep_the_widths_the_dm_drags() {
     let mut shell = Shell::new("gpui-columns", Seed::Campaign);
@@ -978,8 +978,50 @@ fn columns_keep_the_widths_the_dm_drags() {
         px(136.0)
     );
     assert_eq!(saved(&mut shell, "navigation"), None);
-    // Lookup beside the page at the window's share; dragged wider; Left on its splitter.
+    // A double-click on the splitter does what Home does.
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.drag(edge.center(), point(px(200.0), y));
+    assert_eq!(saved(&mut shell, "navigation"), Some(200.0));
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.click_at_count(edge.center(), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(
+        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        px(136.0),
+        "a double-click gives back the rail's natural width"
+    );
+    assert_eq!(saved(&mut shell, "navigation"), None);
+    // A press beside the splitter, then a quick one on it, is no double-click on it: the width
+    // the DM dragged stays.
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.drag(edge.center(), point(px(200.0), y));
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.click_at_count(point(edge.right() + px(2.0), y), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(
+        saved(&mut shell, "navigation"),
+        Some(200.0),
+        "a press beside the splitter and one on it keep the width"
+    );
+    shell.click_at_count(edge.center(), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(saved(&mut shell, "navigation"), None);
+    // Lookup beside the page at the window's share; dragged wider; Left on its splitter. Its
+    // rail toggle gives its state apart from its name.
+    assert!(shell.bounds("Lookup (open)").is_none(), "Lookup is closed");
     shell.press("ctrl-k");
+    assert!(
+        shell.bounds("Lookup (open)").is_some(),
+        "the toggle's state is open"
+    );
     assert_eq!(
         shell.update(|root, window, cx| root.side_width(window, cx)),
         Some(px(432.0))
@@ -1083,6 +1125,25 @@ fn columns_keep_the_widths_the_dm_drags() {
     assert!(
         (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
         "Home gives back the default width: {:?}",
+        list.size.width
+    );
+    // A double-click on the splitter does what Home does.
+    let splitter = point(list.right(), list.center().y);
+    shell.drag(splitter, point(splitter.x + px(50.0), splitter.y));
+    assert!(saved(&mut shell, "library_entries").is_some());
+    let list = shell.bounds("column library_entries").expect("the list");
+    let splitter = point(list.right(), list.center().y);
+    shell.click_at_count(splitter, 1);
+    shell.click_at_count(splitter, 2);
+    assert_eq!(
+        saved(&mut shell, "library_entries"),
+        None,
+        "a double-click forgets the dragged width"
+    );
+    let list = shell.bounds("column library_entries").expect("the list");
+    assert!(
+        (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
+        "a double-click gives back the default width: {:?}",
         list.size.width
     );
 }
