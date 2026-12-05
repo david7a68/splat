@@ -862,6 +862,34 @@ fn callout_title(
         strong: true,
         ..Look::plain(Type::ProseStrong, c.text)
     };
+    if blocks.written {
+        // Write draws the line as written, its marker faint as markup is: each drawn letter is
+        // its own source byte, as the Markdown keys' guard reads the words.
+        let end = found
+            .title
+            .as_ref()
+            .map_or(marker.end, |title| at(title).start);
+        words.append_event(
+            &parsed[marker.start..end],
+            muted,
+            line,
+            parsed,
+            marker.start..end,
+            blocks.offsets.as_ref(),
+        );
+        if let Some(title) = &found.title {
+            let title = at(title);
+            words.append_event(
+                &parsed[title.clone()],
+                strong,
+                line,
+                parsed,
+                title,
+                blocks.offsets.as_ref(),
+            );
+        }
+        return;
+    }
     match &found.title {
         Some(title) => {
             let kind = found.kind_words(quote);
@@ -2116,7 +2144,8 @@ mod tests {
             assert_eq!(leaf.line_count, original.lines().count());
         }
         // A callout (`note_editor::callout`) draws its title line in place of its marker; a
-        // folded one shows only its title in Read, and all its words in Write.
+        // folded one shows only its title in Read. Write draws all its words, the marker as
+        // written.
         let callouts = "> [!warning] Bridge out\n> The ford is deep.\n\n> [!tip]-\n> Hidden words.\n\n> > [!NOTE]\n> > Inner.\n";
         let read = tracked(callouts, false);
         assert_eq!(
@@ -2150,7 +2179,7 @@ mod tests {
         );
         let written = tracked(callouts, true);
         assert!(
-            kinds(&written.blocks).contains(&"Tip\nHidden words.".to_owned()),
+            kinds(&written.blocks).contains(&"[!tip]-\nHidden words.".to_owned()),
             "Write draws a folded callout whole: {:?}",
             kinds(&written.blocks)
         );
