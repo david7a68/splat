@@ -291,6 +291,10 @@ pub(crate) fn add_form(
         .on_change(cx.listener(|root, words: &str, _, cx| {
             root.app.campaigns.set_form_path(words);
             cx.notify();
+        }))
+        .on_enter(super::act(cx, |root, _, cx| {
+            commit(root);
+            cx.notify();
         }));
     let create = if primary {
         Button::primary("campaign-add", "Add campaign")
@@ -371,6 +375,16 @@ fn list_lock(root: &SplatRoot) -> Option<&'static str> {
     root.app.campaigns.list_lock(root.app.blocked_switch())
 }
 
+/// Ctrl+S on Settings and on Campaign → Link and folder: the open details form's Save details,
+/// exactly when its button can (a save row's key). The add form takes Enter instead.
+pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
+    if root.app.campaigns.editing().is_none() {
+        return false;
+    }
+    commit(root);
+    true
+}
+
 /// Add campaign or Save details: a new campaign's form closes.
 fn commit(root: &mut SplatRoot) {
     if root.app.campaigns.form_reason_words().is_some() || list_lock(root).is_some() {
@@ -437,6 +451,7 @@ pub(crate) fn details_form(
     } else {
         Button::secondary("campaign-details-save", "Save details")
     }
+    .key("Ctrl+S")
     .blocked(locked.or(reason))
     .on_click(cx.listener(|root, _, _, cx| {
         commit(root);

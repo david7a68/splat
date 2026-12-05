@@ -54,6 +54,10 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
             }
         }
         crate::CampaignTab::Link => {
+            // The open details form first: its Save details is the tab's save then.
+            if crate::gui::pages::settings::campaign_list::save_details_key(root) {
+                return;
+            }
             let lock = crate::campaigns::Campaigns::link_lock(root.app.blocked_switch());
             let crate::Splat {
                 sessions, timeline, ..
