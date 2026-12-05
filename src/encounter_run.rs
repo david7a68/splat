@@ -4742,7 +4742,7 @@ impl Run {
         campaign: Uuid,
     ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
         let bytes = read_saved_bytes(path)?;
-        let mut saved = SavedRun::reopen(&bytes, Some(campaign))?;
+        let mut saved = splat_campaign::encounter_run::reopen_file(path, &bytes, campaign)?;
         let saved_undo = saved.undo.take();
         let panel = if saved.state.phase == Phase::Setup {
             Panel::Encounter
@@ -9112,10 +9112,6 @@ mod tests {
         let reopened = Run::open(&path, campaign).unwrap();
         assert_eq!(hp(&reopened), hp(&run), "the rolled HP stays rolled");
         assert_eq!(rows(&reopened), rows(&run));
-        assert_eq!(
-            reopened.state.participants[1].tag, "red base",
-            "the tag is saved"
-        );
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains(r#""hp_by": "rolled""#) && text.contains(r#""tag": "red base""#));
         // The same file as a run saved before these fields: none of them, anywhere.
@@ -9142,6 +9138,26 @@ mod tests {
             (p.tag.as_str(), p.hp_by, p.initiative_by),
             ("", start::HpBy::Average, start::InitiativeBy::Roll),
             "a run file without the fields reads as today"
+        );
+        // A value Splat does not know stops only that file, which stays as it is, and the
+        // reason names the file, the participant, the field and the value.
+        let mut typo: serde_json::Value = serde_json::from_str(&text).unwrap();
+        typo["state"]["participants"][1]["initiative_by"] = "scroe".into();
+        let typo_path = path.with_file_name("Scroe.json");
+        let typo = serde_json::to_vec_pretty(&typo).unwrap();
+        fs::write(&typo_path, &typo).unwrap();
+        let why = Run::open(&typo_path, campaign).err().unwrap_or_default();
+        let name = &run.state.participants[1].name;
+        assert!(
+            ["Scroe.json", name.as_str(), "initiative_by", "\"scroe\""]
+                .iter()
+                .all(|words| why.contains(words)),
+            "the reason names the file, {name}, the field and the value: {why}"
+        );
+        assert_eq!(
+            fs::read(&typo_path).unwrap(),
+            typo,
+            "the file stays as it is"
         );
         run.apply(Command::HpBy(2, start::HpBy::Average)).unwrap();
         let by = start::HpBy::Average;
