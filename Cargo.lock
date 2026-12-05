@@ -6736,6 +6736,7 @@ dependencies = [
  "directories",
  "image",
  "libc",
+ "memchr",
  "proptest",
  "pulldown-cmark",
  "reqwest",

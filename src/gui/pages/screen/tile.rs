@@ -957,6 +957,7 @@ pub(super) fn render(
     let tile_box = tile_box
         .size_full()
         .track_focus(&focus)
+        .child(kit::pane_step::takes_keyboard(tile_scope.name(), &focus))
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
         // In Arrange the frame lies `XS` outside the tile (`arrange::tile_layer`), so its title

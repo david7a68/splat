@@ -79,6 +79,7 @@ use splat_library_page::library;
 mod load_bench;
 use splat_content_ui::lookup;
 use splat_content_ui::markdown_view;
+use splat_content_ui::matching;
 use splat_content_ui::persistence;
 use splat_content_ui::requests;
 use splat_content_ui::roll_table;
