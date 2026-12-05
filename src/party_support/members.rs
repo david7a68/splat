@@ -43,25 +43,27 @@ pub fn source(entry: &Entry, linked_campaign: Option<&str>) -> Option<Source> {
             });
     }
     let party = entry.fields.get("splat_party")?;
-    (entry.fields.contains_key("splat_character") && in_folder(&entry.path)).then(|| {
+    (entry.fields.contains_key("splat_character") && in_folder(Path::new(&entry.path))).then(|| {
         Source::ByHand {
             guest: party.get("guest").and_then(Value::as_bool).unwrap_or(false),
         }
     })
 }
 
-/// A note at `path` (in the campaign, or whole) is in the by-hand folder.
-fn in_folder(path: &str) -> bool {
-    Path::new(path)
-        .parent()
-        .and_then(Path::file_name)
-        .is_some_and(|folder| folder == FOLDER)
+/// A note at `path` (its path in the campaign) is directly in the by-hand folder: not in a
+/// folder under it (the linked copies' `Characters/D&D Beyond`), nor in a `Characters` folder
+/// elsewhere in the campaign (`Retired/Characters`).
+fn in_folder(path: &Path) -> bool {
+    path.parent() == Some(Path::new(FOLDER))
 }
 
-/// Whether a note that Splat cannot read was meant as a party member, from its text: its level is
-/// then not known, and the reason can name its file.
-pub fn looks_like_member(text: &str) -> bool {
-    text.contains("splat_character") && (text.contains("dndbeyond") || text.contains("splat_party"))
+/// Whether a note that Splat cannot read, at `path` in the campaign, was meant as a party
+/// member: a linked copy, wherever the DM keeps it, or a by-hand note directly in the
+/// `Characters` folder (the party mark elsewhere is not a member). Its level is then not known,
+/// and the reason can name its file.
+pub fn looks_like_member(path: &Path, text: &str) -> bool {
+    text.contains("splat_character")
+        && (text.contains("dndbeyond") || (in_folder(path) && text.contains("splat_party")))
 }
 
 /// What every reader of the party takes from a member, whatever its source.
@@ -728,8 +730,10 @@ mod tests {
         assert_eq!(Form::of(&entry), form("Mira Vey", "3"));
         // The same note elsewhere in the campaign is not a member: the Party page reads only
         // its folder, and the encounters agree.
-        let elsewhere = Entry::parse("World/Mira Vey.md", &text).unwrap();
-        assert_eq!(source(&elsewhere, None), None);
+        for elsewhere in ["World/Mira Vey.md", "Retired/Characters/Mira Vey.md"] {
+            let elsewhere = Entry::parse(elsewhere, &text).unwrap();
+            assert_eq!(source(&elsewhere, None), None, "{}", elsewhere.path);
+        }
 
         let with_words = text.replace("# Mira Vey", "# Mira Vey\n\nKeep these words.");
         let with_words = if with_words == text {

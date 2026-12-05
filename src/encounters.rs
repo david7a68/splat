@@ -1791,10 +1791,13 @@ fn campaign_party(
     let unreadable = catalogue
         .unreadable
         .iter()
-        .filter(|(_, note)| !note.duplicate && note.path.starts_with(&campaign.path))
+        .filter(|(_, note)| !note.duplicate)
         .filter(|(_, note)| {
-            fs::read_to_string(&note.path)
-                .is_ok_and(|text| splat_party::members::looks_like_member(&text))
+            // Its path in the campaign: a by-hand note counts only in the by-hand folder.
+            note.path.strip_prefix(&campaign.path).is_ok_and(|path| {
+                fs::read_to_string(&note.path)
+                    .is_ok_and(|text| splat_party::members::looks_like_member(path, &text))
+            })
         })
         .map(|(id, _)| (*id, None));
     readable.chain(unreadable).collect()
@@ -7840,14 +7843,18 @@ mod tests {
         campaign.dndbeyond_campaign_id = None;
         let ana = hand_member(dir.path(), "Ana", "3");
         let bex = hand_member(dir.path(), "Bex", "3");
-        let stray = dir.path().join("Stray.md");
-        fs::copy(dir.path().join("Characters/Ana.md"), &stray).unwrap();
-        let text = fs::read_to_string(&stray).unwrap();
-        fs::write(
-            &stray,
-            text.replace(&ana.to_string(), &Uuid::new_v4().to_string()),
-        )
-        .unwrap();
+        // Copies outside the folder: one at the top, one moved to a `Characters` folder
+        // elsewhere, and one there that Splat cannot read. None of them is a member.
+        let text = fs::read_to_string(dir.path().join("Characters/Ana.md")).unwrap();
+        let retired = dir.path().join("Retired/Characters");
+        fs::create_dir_all(&retired).unwrap();
+        for (path, text) in [
+            (dir.path().join("Stray.md"), text.clone()),
+            (retired.join("Cal.md"), text.clone()),
+            (retired.join("Dee.md"), text.replace("level: 3", "level: three")),
+        ] {
+            fs::write(path, text.replace(&ana.to_string(), &Uuid::new_v4().to_string())).unwrap();
+        }
         let monster = creature(dir.path(), "Monster", false);
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let party: Vec<_> = snapshot
@@ -7857,6 +7864,11 @@ mod tests {
             .map(|c| c.id)
             .collect();
         assert_eq!(party, [ana, bex], "the party made by hand");
+        assert_eq!(
+            snapshot.scale.party.keys().copied().collect::<BTreeSet<_>>(),
+            BTreeSet::from([ana, bex]),
+            "the party that weighs the difficulty, with no copy outside the folder"
+        );
         assert_eq!(
             snapshot
                 .scale
