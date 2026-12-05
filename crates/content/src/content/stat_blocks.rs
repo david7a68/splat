@@ -159,7 +159,7 @@ fn string(fields: &Mapping, root: &str, key: &str) -> String {
         .into()
 }
 fn numeric(fields: &Mapping, key: &str) -> Option<i64> {
-    val(fields, "splat_stats", key)?.get("value")?.as_i64()
+    super::fields::stat(fields.get("splat_stats")?, key)
 }
 
 /// Remove marked data blocks for the stat roots, and the headings they leave empty.
@@ -1985,7 +1985,7 @@ fn without_printed_record(body: &str) -> String {
 
 /// Compare the words and model, independent of the on-disk layout.
 pub fn comparison_body(entry: &Entry) -> String {
-    let mut body = entry.body.clone();
+    let mut body = entry.body.to_string();
     for root in roots(&entry.kind) {
         body = body.replace(&format!("path={root}_extras "), &format!("path={root} "));
     }

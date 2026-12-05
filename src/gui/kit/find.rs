@@ -59,12 +59,11 @@ pub const BAR: &str = "FindBar";
 /// The key context of the bar's replace field: Enter there replaces.
 const REPLACE: &str = "FindReplaceField";
 
-/// The find keys: Ctrl+F and Ctrl+H anywhere; Enter, Shift+Enter and Escape in an open bar;
-/// Enter in its replace field replaces the current match, Ctrl+Alt+Enter replaces every one.
-pub fn bindings() -> [gpui::KeyBinding; 7] {
+/// The keys of an open bar: Enter, Shift+Enter and Escape; Enter in its replace field replaces
+/// the current match, Ctrl+Alt+Enter replaces every one. Ctrl+F and Ctrl+H are rows of the app's
+/// key table (`gui::keys`).
+pub fn bindings() -> [gpui::KeyBinding; 5] {
     [
-        gpui::KeyBinding::new("ctrl-f", Find, None),
-        gpui::KeyBinding::new("ctrl-h", FindReplace, None),
         gpui::KeyBinding::new("enter", NextMatch, Some(BAR)),
         gpui::KeyBinding::new("shift-enter", PreviousMatch, Some(BAR)),
         gpui::KeyBinding::new("escape", CloseFind, Some(BAR)),

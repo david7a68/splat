@@ -5324,9 +5324,9 @@ fn the_note_editor_on_the_page() {
         shell
             .texts()
             .iter()
-            .any(|(drawn, _)| drawn.contains("Notes saved"))
+            .any(|(drawn, _)| drawn.as_str() == "Saved")
     };
-    assert!(saved(&mut shell), "Notes saved shows before the walk");
+    assert!(saved(&mut shell), "Saved shows before the walk");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
         note.set_caret(0, window, cx);
@@ -5339,7 +5339,7 @@ fn the_note_editor_on_the_page() {
         shell.press("up");
     }
     assert_eq!(note_words(&mut shell), words, "the walk changed no word");
-    assert!(saved(&mut shell), "Notes saved stays");
+    assert!(saved(&mut shell), "Saved stays");
     shell.wait(std::time::Duration::from_secs(3));
     assert_eq!(
         std::fs::read_to_string(&path).expect("the note's file"),

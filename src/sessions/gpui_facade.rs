@@ -62,6 +62,8 @@ pub struct ListRow {
     pub state: Option<super::RecordingStatus>,
     pub playing: bool,
     pub selected: bool,
+    /// Its note has work that is not saved (`Sessions::unsaved_note`).
+    pub unsaved: bool,
     /// The full words of a short state, for the row's name and hover.
     pub spoken: Option<String>,
 }
@@ -254,14 +256,18 @@ impl Sessions {
     /// `Details`: the same fields for this session.
     pub fn gv_edit_details(&mut self) {
         if let Some(note) = self.gv_selected_note().cloned() {
-            self.form = Some(Form {
-                editing: Some(note.id),
-                number: note.number.to_string(),
-                title: note.title.clone(),
-                date: note.date.clone(),
-                template: String::new(),
-                error: None,
-            });
+            self.form = Some(
+                Form {
+                    editing: Some(note.id),
+                    number: note.number.to_string(),
+                    title: note.title.clone(),
+                    date: note.date.clone(),
+                    template: String::new(),
+                    error: None,
+                    opened: Default::default(),
+                }
+                .opened(),
+            );
         }
     }
 
@@ -273,6 +279,7 @@ impl Sessions {
         let job = self.job.as_ref().map(|(_, session)| *session);
         let result = self.processed_session;
         let current = self.current();
+        let unsaved = self.unsaved_note().map(|draft| draft.path.as_path());
         self.notes
             .iter()
             .map(|note| {
@@ -343,6 +350,7 @@ impl Sessions {
                     state,
                     playing: current == Some(note.id),
                     selected: self.selected == Some(note.id),
+                    unsaved: unsaved == Some(note.path.as_path()),
                     spoken,
                 }
             })

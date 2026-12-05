@@ -1,5 +1,5 @@
 //! The run's footers and second steps:
-//! the live footer's Close run, End encounter…, Sync party, Keys and the save state; the end
+//! the live footer's Close run, End encounter…, Sync party and the save state; the end
 //! step's outcome field; the close dialog; and the message footer under each body.
 use super::{on_run, save_status};
 use crate::encounter_run::{Command, NO_OUTCOME, Panel, PartySync, Run, view};
@@ -47,8 +47,8 @@ pub(super) fn close_button(
         }))
 }
 
-/// The live footer: Close run and End encounter… on the left; Sync party, Keys and the save
-/// state on the right. While the DM ends the fight, the outcome field, End encounter and Keep
+/// The live footer: Close run and End encounter… on the left; Sync party and the save state on
+/// the right. While the DM ends the fight, the outcome field, End encounter and Keep
 /// playing take the line.
 pub(super) fn live(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let line = div()
@@ -74,24 +74,10 @@ pub(super) fn live(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             run.ending = true;
             run.focus_outcome = true;
         }));
-    let keys = kit::Button::quiet("run-keys", "Keys")
-        .icon(icons::KEYS)
-        .density(Density::Read)
-        .name("Keyboard commands")
-        .selected(run.panel == Panel::Keys)
-        .on_click(on_run(cx, |run| {
-            run.panel = if run.panel == Panel::Keys && !run.hide_panel {
-                Panel::Reference
-            } else {
-                Panel::Keys
-            };
-            run.close_lookup = true;
-        }));
     line.child(close_button(run, "run-close", false, cx))
         .child(end)
         .child(div().flex_1())
         .children(sync_party(run, cx))
-        .child(keys)
         .child(div().w(theme::S).flex_none())
         .child(save_status(run))
 }
