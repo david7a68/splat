@@ -8,7 +8,7 @@ This reference describes how Splat behaves across pages. The
 
 - The campaign switcher stays above the sidebar pages. **DM screen** comes
   first: while a session is played it shows the party and the open fight as
-  tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
+  tiles on a grid. F6 and Shift+F6 move between its tiles (each tile is a pane), Alt+1 to Alt+9 go to
   a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** (F1) lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run, with the window at the size
@@ -20,7 +20,9 @@ This reference describes how Splat behaves across pages. The
 - **Keys** (F1, or the key icon after the app's name in the rail) lists
   the shown page's keys and the keys of every page; Escape closes it. On every
   page Ctrl+Q quits (unsaved work asks first, as the close button does),
-  Ctrl+, opens Settings and F11 switches full screen. In a row of tabs,
+  Ctrl+, opens Settings and F11 switches full screen. F6 and Shift+F6 move
+  the keyboard to the next and the previous pane (a column, a side panel, a
+  tile, the run strip), and back to the control it had there. In a row of tabs,
   Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
