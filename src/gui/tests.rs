@@ -2455,3 +2455,301 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
     }
     assert_eq!(made[0], made[1], "the work does not grow with the rows");
 }
+
+/// Each list keeps its place (`kit::list_place`) while the DM is on another page: the row they
+/// scrolled to is where it was when they come back, and the chosen row is still chosen.
+#[test]
+fn a_list_keeps_its_place_after_a_visit() {
+    let mut shell = Shell::with_size("gpui-list-places", Seed::World, size(px(960.0), px(420.0)));
+    // Sessions enough to scroll, written as a sync would, then the folder read again.
+    let sessions = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+        crate::sessions::folder(&campaign).expect("the sessions folder")
+    });
+    std::fs::create_dir_all(&sessions).expect("the sessions folder");
+    for number in 1..=20_u32 {
+        std::fs::write(
+            sessions.join(format!("Session {number}.md")),
+            format!(
+                "---\nsession_id: {}\nsession_number: {number}\nsession_title: Road {number}\nsession_date: 2026-01-{number:02}\n---\n\nNotes.\n",
+                uuid::Uuid::from_u128(0x5e55_0000 + u128::from(number))
+            ),
+        )
+        .expect("a session note");
+    }
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    // World notes enough to scroll.
+    let folder = sessions
+        .parent()
+        .expect("the campaign folder")
+        .join("Places");
+    std::fs::create_dir_all(&folder).expect("a notes folder");
+    for number in 1..=30 {
+        std::fs::write(
+            folder.join(format!("Place {number}.md")),
+            format!("# Place {number}\n\nA place on the road.\n"),
+        )
+        .expect("a world note");
+    }
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    // Timeline events enough to scroll.
+    let events: Vec<crate::timeline::Event> = (1..=30)
+        .map(|number| {
+            serde_yaml_ng::from_str(&format!(
+                "id: t-road-{number}\nkind: travel\ntitle: Road {number}\nduration: 10 minutes\n"
+            ))
+            .expect("an event")
+        })
+        .collect();
+    std::fs::write(
+        sessions.join(crate::timeline::FILE),
+        crate::timeline::formats::render(&events, &Default::default()),
+    )
+    .expect("the timeline");
+    shell.update(|root, _, _| root.app.timeline.reload());
+    shell.settle();
+    // A row of each list in view, by its harness name.
+    let first = |shell: &mut Shell, page: Page| -> String {
+        shell.update(|root, _, _| match page {
+            Page::Sessions => {
+                let rows = root.app.sessions.gv_list_rows();
+                format!("id:session-row-{}", rows.first().expect("a session").id)
+            }
+            Page::Party => {
+                let party = &root.app.party;
+                let id = party
+                    .reader
+                    .members
+                    .first()
+                    .map(|member| member.id.clone())
+                    .or_else(|| {
+                        let member = party.by_hand.members().first()?;
+                        Some(member.id.to_string())
+                    })
+                    .expect("a member");
+                format!("id:party-member-{id}")
+            }
+            Page::World => {
+                let index = root.app.lookup.index().expect("the index").clone();
+                let groups = root.app.world_page.list_groups(&index);
+                let row = groups
+                    .first()
+                    .and_then(|group| group.rows.first())
+                    .expect("a note");
+                format!("{} · {}", row.name, row.detail)
+            }
+            Page::Library => {
+                let entry = root.app.library.entry_row(0, None).expect("an entry");
+                format!("id:library-row-{}", entry.id)
+            }
+            Page::Timeline => {
+                // The Timeline opens at its latest events: its last row.
+                let view = root.app.timeline_page.view(&root.app.timeline);
+                let index = *view.rows.last().expect("an event");
+                format!("id:timeline-row-{}", root.app.timeline.events()[index].id)
+            }
+            _ => unreachable!(),
+        })
+    };
+    let chosen = |shell: &mut Shell| {
+        shell.read(|root| {
+            (
+                root.app.sessions.selected(),
+                root.app.world_page.selected(),
+                root.app.library.selected(),
+                root.app.party.by_hand.selected,
+                root.app.party.reader.selected.clone(),
+                root.app.timeline_page.selected.clone(),
+            )
+        })
+    };
+    for (word, page) in [
+        ("Session", Page::Sessions),
+        ("Party", Page::Party),
+        ("World", Page::World),
+        ("Library", Page::Library),
+        ("Timeline", Page::Timeline),
+    ] {
+        shell.click(word);
+        if page == Page::Library {
+            wait_for(&mut shell, "the Library loads", |root| {
+                root.app.library.loaded() && !root.app.library.loading()
+            });
+        }
+        shell.settle();
+        // The DM turns the wheel over the row: the list moves under it.
+        let name = first(&mut shell, page);
+        let top = shell
+            .bounds(&name)
+            .unwrap_or_else(|| panic!("{word}: no row {name:?}: {:?}", super::kit::probe::names()));
+        let up = if page == Page::Timeline { 6.0 } else { -6.0 };
+        shell.scroll(
+            top.center(),
+            gpui::ScrollDelta::Pixels(point(px(0.0), px(up))),
+            gpui::Modifiers::default(),
+        );
+        shell.settle();
+        let place = shell.bounds(&name).expect("the row");
+        assert_ne!(place.top(), top.top(), "{word}: the list scrolled");
+        let before = chosen(&mut shell);
+        shell.click(if page == Page::Timeline {
+            "Party"
+        } else {
+            "Timeline"
+        });
+        if page == Page::World {
+            // A note comes in by a sync while the DM is away: the World list is built again,
+            // and still shows the row that was at its top.
+            std::fs::write(
+                folder.join("Yonder Hill.md"),
+                "# Yonder Hill\n\nA hill past the road.\n",
+            )
+            .expect("a world note");
+            shell.update(|root, _, _| root.app.lookup.refresh());
+            shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        }
+        shell.click(word);
+        shell.settle();
+        assert_eq!(
+            shell.bounds(&name),
+            Some(place),
+            "{word}: the list keeps its place after a visit to another page"
+        );
+        assert_eq!(chosen(&mut shell), before, "{word}: the chosen row stays");
+    }
+    // The Timeline keeps a place for each set of filters: a search, then the list without it.
+    let name = first(&mut shell, Page::Timeline);
+    let place = shell.bounds(&name).expect("the Timeline row");
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.search = "Road 1".into();
+        cx.notify();
+    });
+    shell.settle();
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.search.clear();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(
+        shell.bounds(&name),
+        Some(place),
+        "Timeline: the list without its search is where it was"
+    );
+    // Sessions, half a row in (a real column's scroll): another campaign, then back, with two
+    // sessions written meanwhile (one sorts above the row, one below). The row and the pixels into
+    // it come back: from the new layout, not the rows' old bounds.
+    shell.click("Session");
+    shell.settle();
+    let name = first(&mut shell, Page::Sessions);
+    let place = shell.bounds(&name).expect("the session row");
+    let here = shell.read(|root| root.app.campaigns.active_id());
+    let other = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.id)
+            .find(|&id| Some(id) != root.app.campaigns.active_id())
+            .expect("another campaign")
+    });
+    for campaign in [Some(other), here] {
+        shell.update(move |root, _, cx| {
+            root.app.campaigns.choose(campaign);
+            cx.notify();
+        });
+        shell.settle();
+        if campaign == Some(other) {
+            // Long titles wrap: the new rows are taller than the rest, so the rows' old bounds
+            // do not match the new layout.
+            for (number, date) in [(0_u32, "2025-12-31"), (21, "2026-01-21")] {
+                std::fs::write(
+                    sessions.join(format!("Session {number}.md")),
+                    format!(
+                        "---\nsession_id: {}\nsession_number: {number}\nsession_title: Road {number}, the long way round past the old mill and the ford where the ferryman sings\nsession_date: {date}\n---\n\nNotes.\n",
+                        uuid::Uuid::from_u128(0x5e55_0000 + u128::from(number))
+                    ),
+                )
+                .expect("a session note");
+            }
+        }
+    }
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    wait_for(&mut shell, "the sessions are read again", |root| {
+        root.app.sessions.gv_list_rows().len() == 22
+    });
+    shell.settle();
+    assert_eq!(
+        shell.bounds(&name),
+        Some(place),
+        "Session: the row and the pixels into it come back after another campaign"
+    );
+    // A quiet frame asks the place for one or two row keys, whatever the count of rows: 20
+    // sessions here.
+    let keys = crate::design::list_place::keys_made();
+    shell.settle();
+    let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
+    assert!(
+        per_frame <= 2,
+        "Session: a quiet frame made {per_frame} row keys"
+    );
+    // The Encounters ledger, over a campaign with groups.
+    let mut shell = Shell::with_size(
+        "gpui-list-places-groups",
+        Seed::Groups,
+        size(px(960.0), px(420.0)),
+    );
+    // Groups enough to scroll, read again from disk.
+    let groups = shell
+        .read(|root| {
+            root.app
+                .campaigns
+                .active_campaign()
+                .expect("a campaign")
+                .path
+        })
+        .join("Encounter Groups");
+    std::fs::create_dir_all(&groups).expect("the groups folder");
+    for number in 1..=12_u128 {
+        std::fs::write(
+            groups.join(format!("Road guards {number}.md")),
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Road guards {number}\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 2 | [Goblin](splat:dnd2024:creatures/goblin_warrior) | | | |\n",
+                uuid::Uuid::from_u128(0x6a00_0000 + number)
+            ),
+        )
+        .expect("a group");
+    }
+    shell.click("Encounters");
+    shell.click("Reload from disk");
+    wait_for(&mut shell, "the encounters are read", |root| {
+        root.app.encounters.is_read()
+    });
+    shell.click("Groups section");
+    let top = shell
+        .bounds("In progress 2")
+        .unwrap_or_else(|| panic!("the first heading: {:?}", super::kit::probe::names()));
+    shell.scroll(
+        top.center(),
+        gpui::ScrollDelta::Pixels(point(px(0.0), px(-6.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    let place = shell.bounds("In progress 2").expect("the first heading");
+    assert!(place.top() < top.top(), "Encounters: the list scrolled");
+    shell.click("Timeline");
+    shell.click("Encounters");
+    shell.settle();
+    assert_eq!(
+        shell.bounds("In progress 2"),
+        Some(place),
+        "Encounters: the list keeps its place after a visit to another page"
+    );
+    let keys = crate::design::list_place::keys_made();
+    shell.settle();
+    let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
+    assert!(
+        per_frame <= 2,
+        "Encounters: a quiet frame made {per_frame} row keys"
+    );
+}

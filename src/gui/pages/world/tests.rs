@@ -225,6 +225,40 @@ fn world_list_and_new_npc() {
     assert!(shell.read(|root| root.app.world_page.new_kind().is_none()));
     assert!(shell.read(|root| root.app.world_page.selected().is_some()));
     shell.capture("world__04-world-new-note-created__1200x800");
+    // A Status typed and not saved: the note's row and its title have the unsaved mark, also
+    // while another note is open; Save status clears both.
+    let marked = |shell: &mut Shell| {
+        let row = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Watchkeeper · "))
+            .expect("Watchkeeper's row");
+        let row = shell.bounds(&row).expect("the row");
+        crate::gui::kit::probe::find_all("Unsaved")
+            .iter()
+            .any(|mark| row.contains(&mark.center()))
+    };
+    let title = |shell: &mut Shell| shell.bounds("id:world-title-unsaved").is_some();
+    assert!(
+        !marked(&mut shell) && !title(&mut shell),
+        "a saved note has no mark"
+    );
+    shell.click("Change Status");
+    shell.type_text("missing");
+    shell.settle();
+    assert!(marked(&mut shell), "the row has the mark");
+    assert!(title(&mut shell), "the title has the mark");
+    click_starting(&mut shell, "Setting · ");
+    assert!(
+        marked(&mut shell),
+        "the kept Status words keep the row's mark"
+    );
+    assert!(!title(&mut shell), "another note's title has none");
+    click_starting(&mut shell, "Watchkeeper · ");
+    assert!(title(&mut shell), "the title has the mark again");
+    shell.click("Save status");
+    reload(&mut shell, None);
+    assert!(!marked(&mut shell), "Save clears the row's mark");
+    assert!(!title(&mut shell), "and the title's");
 }
 
 /// An NPC's place and stat block, a change with its Undo (scenario `world-places`).

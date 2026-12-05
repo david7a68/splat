@@ -62,7 +62,7 @@ pub struct State {
     /// The focus of the row that holds the keyboard (`keys`' active row).
     pub(super) row_focus: Option<FocusHandle>,
     /// The entry list's row count and the open entry's row, as the list drew them.
-    pub(super) list_rows: usize,
+    pub(crate) list_rows: usize,
     pub(super) list_selected: Option<usize>,
     /// A folder field's suggestions (`forms::folder_combo`): the field whose menu is open, and
     /// the folders read when it opened, kept while it stays open, for one root and kind.

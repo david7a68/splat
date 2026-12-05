@@ -1161,6 +1161,47 @@ fn library_keys() {
         place,
         "Back into another scope keeps the list where the DM left it"
     );
+    // In one scope too: a turn of the wheel with the entry in view, another entry opened and
+    // another turn, then Back: the list is where the DM left it with the entry.
+    let wheel = |shell: &mut Shell, by: f32| {
+        let at = shell
+            .read(|root| root.app.library.selected())
+            .expect("an open entry");
+        let row = shell
+            .bounds(&format!("id:library-row-{at}"))
+            .expect("the open entry's row");
+        shell.scroll(
+            row.center(),
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(by))),
+            gpui::Modifiers::default(),
+        );
+        shell.settle();
+    };
+    wheel(&mut shell, -12.0);
+    let kept = top(&mut shell);
+    assert_ne!(kept, place, "the wheel moved the list");
+    shell.update(|root, _, cx| {
+        let row = root.pages.library.list_selected.expect("the open row") - 1;
+        let row = root
+            .app
+            .library
+            .entry_row(row, None)
+            .expect("the row above");
+        root.app.library.press_entry(row.note);
+        cx.notify();
+    });
+    shell.settle();
+    assert_ne!(open(&mut shell), left, "another entry opens");
+    wheel(&mut shell, -12.0);
+    assert_ne!(top(&mut shell), kept, "the wheel moved the list again");
+    shell.press("alt-left");
+    shell.settle();
+    assert_eq!(open(&mut shell), left, "Back opens the entry left");
+    assert_eq!(
+        top(&mut shell),
+        kept,
+        "Back in one scope keeps the list where the DM left it"
+    );
     // A draft on an open entry: Back from another page to it only shows it, and keeps the draft.
     scope(&mut shell, "Ashen Marches");
     shell.update(|root, _, cx| {
@@ -1181,6 +1222,42 @@ fn library_keys() {
     assert!(
         shell.read(|root| root.app.library.dirty()),
         "the draft stays"
+    );
+    // The draft's row has the unsaved mark, and the reader's title line the same; no other row.
+    let (row, other) = shell.read(|root| {
+        let library = &root.app.library;
+        let at = library.unsaved_entry().expect("the entry with the draft");
+        let other = (0..root.pages.library.list_rows)
+            .filter_map(|row| library.entry_row(row, None))
+            .find(|entry| entry.id != at)
+            .expect("another row");
+        (
+            format!("id:library-row-{at}"),
+            format!("id:library-row-{}", other.id),
+        )
+    });
+    let row = shell.bounds(&row).expect("the draft's row");
+    let other = shell.bounds(&other).expect("another row");
+    let marks = crate::gui::kit::probe::find_all("Unsaved");
+    assert!(
+        marks.iter().any(|mark| row.contains(&mark.center())),
+        "the draft's row has the mark: {marks:?}"
+    );
+    assert!(
+        !marks.iter().any(|mark| other.contains(&mark.center())),
+        "another row has none"
+    );
+    let title = shell
+        .bounds("id:library-reader-unsaved")
+        .expect("the reader's title has the mark");
+    assert!(
+        marks.iter().any(|mark| title.contains(&mark.center())),
+        "the title's mark is one of the marks: {marks:?}"
+    );
+    assert_eq!(
+        marks.len(),
+        2,
+        "the row and the reader's title line, no more: {marks:?}"
     );
     shell.press("alt-right");
     assert_eq!(
@@ -1864,8 +1941,24 @@ fn package_about() {
     .unwrap();
     let edited = format!("{renamed}\nA package for the watch at Emberfall.\n");
     shell.update(move |root, _, _| root.app.library.edit_draft(&edited));
+    shell.settle();
+    // The About row and the reader's title have the unsaved mark, each by its place.
+    let about = shell.bounds("id:library-about").expect("the About row");
+    let marks = crate::gui::kit::probe::find_all("Unsaved");
+    assert!(
+        marks.iter().any(|mark| about.contains(&mark.center())),
+        "the About row has the mark: {marks:?}"
+    );
+    assert!(
+        shell.bounds("id:library-reader-unsaved").is_some(),
+        "the reader's title has the mark"
+    );
     shell.click("id:library-save");
     loaded(&mut shell);
+    assert!(
+        crate::gui::kit::probe::find_all("Unsaved").is_empty(),
+        "Save clears both marks"
+    );
     shell.click("Read");
     let path = folder.join("Module.md");
     let manifest = std::fs::read_to_string(&path).unwrap();
