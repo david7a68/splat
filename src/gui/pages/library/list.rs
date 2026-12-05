@@ -390,21 +390,22 @@ pub(super) fn entries_column(
         });
     }
     let handle = root.pages.library.keys.scroll().clone();
+    // The list's place in the window, for its view and by the file at its top; then the page's
+    // own move.
+    let library = &root.app.library;
+    let key = kit::PlaceKey::new("library-entries", root.app.campaigns.active_id())
+        .view(&library.list_view_key());
+    root.pages.lists.keep(&key, &handle, list.rows, |row| {
+        library.row_file(row).map(|file| kit::RowKey::of(&file))
+    });
     match (list.list_move, list.selected_row) {
         (Some(ListMove::Reveal), Some(row)) => handle.scroll_to_item(row, ScrollStrategy::Center),
-        (Some(ListMove::Restore(top)), selected) => {
-            // Back or Forward: the list where the DM left it, and the open row in view.
-            let base = handle.0.borrow().base_handle.clone();
-            base.set_offset(gpui::point(base.offset().x, px(-top)));
-            if let Some(row) = selected {
-                handle.scroll_to_item(row, ScrollStrategy::Nearest);
-            }
+        // Back or Forward: the list at its kept place, and the open row in view.
+        (Some(ListMove::Restore), Some(row)) => {
+            handle.scroll_to_item(row, ScrollStrategy::Nearest);
         }
         _ => {}
     }
-    // The offset this draw starts from, for the place a trail step records.
-    let top = -f32::from(handle.0.borrow().base_handle.offset().y);
-    root.app.library.note_list_top(top);
     // The row Up and Down gave the keyboard to, while the list still has it.
     let row_focus = root
         .pages
@@ -423,6 +424,7 @@ pub(super) fn entries_column(
         list.rows,
         cx.processor(
             move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
+                let unsaved = root.app.library.unsaved_entry();
                 range
                     .filter_map(|row| {
                         let entry = root.app.library.entry_row(row, index.as_deref())?;
@@ -449,6 +451,7 @@ pub(super) fn entries_column(
                                     )
                                     .height(px(crate::design::ENTRY_ROW_HEIGHT))
                                     .selected(entry.selected)
+                                    .unsaved(unsaved == Some(entry.id))
                                     .child(
                                         div()
                                             .flex()

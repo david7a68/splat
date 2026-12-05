@@ -39,6 +39,22 @@ enum Flat {
     Draft(String),
 }
 
+impl Flat {
+    /// The row's id in the list, for the place the window keeps (`kit::list_place`).
+    fn key(&self) -> kit::RowKey {
+        match self {
+            Self::Nothing => kit::RowKey::of(&"nothing"),
+            Self::Check(_, label, _) => kit::RowKey::of(&("check", label)),
+            Self::Heading { title, folder, .. } => kit::RowKey::of(&("heading", title, folder)),
+            Self::Note(row) => kit::RowKey::of(&row.id),
+            Self::BrokenHeading(_) => kit::RowKey::of(&"broken"),
+            Self::Broken { path, .. } => kit::RowKey::of(&("broken", path)),
+            Self::DraftHeading(_) => kit::RowKey::of(&"drafts"),
+            Self::Draft(path) => kit::RowKey::of(&("draft", path)),
+        }
+    }
+}
+
 /// A note's row words.
 #[derive(Clone, PartialEq)]
 struct ListRowData {
@@ -124,8 +140,12 @@ pub(super) fn render(
         search: root.app.world_page.search().to_owned(),
         small: before.iter().chain(&after).cloned().collect(),
     };
+    let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
+        .view(&root.app.world_page.search());
     let cache = &mut root.pages.world.list;
     if cache.key.as_ref() != Some(&key) {
+        // The splice below moves the list to its top: its kept place comes back.
+        root.pages.lists.rebuilt(&place);
         let groups = root.app.world_page.list_groups(index);
         let mut rows = before;
         if groups.is_empty() && index.broken_world.is_empty() {
@@ -153,8 +173,14 @@ pub(super) fn render(
     }
     let rows = cache.rows.clone();
     let state = cache.state.clone();
+    // The list's place in the window, by the row at its top: a change to the notes keeps it.
+    root.pages
+        .lists
+        .keep(&place, &state, rows.len(), |at| rows.get(at).map(Flat::key));
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
+    // The notes with unsaved edits, read once for the rows in view.
+    let unsaved = root.app.unsaved_world_notes();
     div()
         .flex()
         .flex_col()
@@ -197,7 +223,7 @@ pub(super) fn render(
         .child(div().flex_1().min_h_0().child(kit::measured_column(
             "world-list",
             &state,
-            move |at, _, cx| row(&rows[at], at, &entity, cx),
+            move |at, _, cx| row(&rows[at], at, &entity, &unsaved, cx),
         )))
         .into_any_element()
 }
@@ -219,7 +245,13 @@ fn press(
 }
 
 /// One row, laid out when it is in view.
-fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> AnyElement {
+fn row(
+    flat: &Flat,
+    at: usize,
+    entity: &WeakEntity<SplatRoot>,
+    unsaved: &[uuid::Uuid],
+    cx: &mut App,
+) -> AnyElement {
     let c = theme::colors();
     let page = entity
         .upgrade()
@@ -281,7 +313,7 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
             let selected = entity
                 .upgrade()
                 .is_some_and(|root| root.read(cx).app.world_page.row_selected(note.id));
-            note_row(note, selected, entity).into_any_element()
+            note_row(note, selected, unsaved.contains(&note.id), entity).into_any_element()
         }
         Flat::BrokenHeading(count) => kit::heading(
             kit::Heading::Group {
@@ -322,6 +354,7 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
 fn note_row(
     note: &ListRowData,
     selected: bool,
+    unsaved: bool,
     entity: &WeakEntity<SplatRoot>,
 ) -> impl IntoElement {
     let c = theme::colors();
@@ -343,6 +376,7 @@ fn note_row(
     .truncate();
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
         .selected(selected)
+        .unsaved(unsaved)
         .on_click(press(entity, move |root, _, _| {
             root.app.world_page.press_note(id);
         }));

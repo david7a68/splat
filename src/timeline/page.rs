@@ -1139,21 +1139,22 @@ pub fn saving_blocked(book: &Book) -> Option<String> {
 /// The open event's save state's four words, in the room of the widest: Saved, Saving…,
 /// Unsaved and Saving blocked.
 pub fn saving_states() -> [Status<'static>; 4] {
+    use crate::design::save_row::SaveWord;
     let c = colors();
     [
         Status {
             icon: icons::OK,
-            word: "Saved",
+            word: SaveWord::Saved.words(),
             color: c.document.clean,
         },
         Status {
             icon: icons::BUSY,
-            word: "Saving…",
+            word: SaveWord::Saving.words(),
             color: c.muted,
         },
         Status {
             icon: icons::WARN,
-            word: "Unsaved",
+            word: SaveWord::Unsaved.words(),
             color: c.document.external,
         },
         Status {

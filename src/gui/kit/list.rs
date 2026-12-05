@@ -19,6 +19,7 @@ pub struct Row {
     name: SharedString,
     height: Pixels,
     selected: bool,
+    unsaved: bool,
     grows: bool,
     steady: bool,
     listed: bool,
@@ -34,6 +35,7 @@ impl Row {
             name: name.into(),
             height: Density::Scan.row(),
             selected: false,
+            unsaved: false,
             grows: false,
             steady: false,
             listed: false,
@@ -84,6 +86,14 @@ impl Row {
         self
     }
 
+    /// Its object has unsaved work or a kept draft: the row ends with the quiet mark
+    /// ([`unsaved_mark`]). The caller asks the object's owner, the same answer its title and the
+    /// leave question read.
+    pub fn unsaved(mut self, unsaved: bool) -> Self {
+        self.unsaved = unsaved;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -124,6 +134,12 @@ impl RenderOnce for Row {
             .aria_label(self.name.clone())
             .aria_selected(self.selected)
             .children(self.children)
+            .when(self.unsaved, |row| {
+                row.child(unsaved_mark(ElementId::NamedChild(
+                    std::sync::Arc::new(self.id.clone()),
+                    "unsaved".into(),
+                )))
+            })
             .when(!self.selected, |row| row.hover(|s| s.bg(c.hover)))
             .when_some(self.focus, |row, focus| {
                 row.track_focus(&focus.tab_stop(true))
@@ -141,6 +157,24 @@ impl RenderOnce for Row {
         let row = target(row, self.name.clone());
         target(row, element_name(&self.id))
     }
+}
+
+/// The mark of an object with unsaved work or a kept draft: the draft icon in the `unsaved`
+/// tone, named `Unsaved` (`SaveWord::Unsaved`) for a screen reader and on hover, so the state is
+/// not a colour alone. A list row ends with it ([`Row::unsaved`]), and the object's title shows
+/// the same mark.
+pub fn unsaved_mark(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
+    use super::WithTooltip as _;
+    let word = crate::design::save_row::SaveWord::Unsaved.words();
+    let mark = div()
+        .id(id.into())
+        .flex_none()
+        .ty(Type::Body)
+        .text_color(colors().document.unsaved)
+        .aria_label(word)
+        .child(crate::gui::icons::DRAFT)
+        .with_tooltip(word);
+    target(mark, word)
 }
 
 /// The selected state's mark: a bar at the start of a selected row, over its fill. The fill alone

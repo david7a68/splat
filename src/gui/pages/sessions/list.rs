@@ -73,6 +73,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .height(Density::Glance.control() + S)
         .grows()
         .selected(row.selected)
+        .unsaved(row.unsaved)
         .child(content);
         if !locked {
             item = item.on_click(cx.listener(move |root, _, _, cx| {
@@ -81,21 +82,18 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             }));
         }
         // A row's height follows its wrapped title, at least a Glance target.
-        div()
-            .w_full()
-            .child(item)
-            .when(locked, |row| row.opacity(0.5))
+        (
+            kit::RowKey::of(&id),
+            div()
+                .w_full()
+                .child(item)
+                .when(locked, |row| row.opacity(0.5))
+                .into_any_element(),
+        )
     });
-    kit::scroll_column(
-        "session-list",
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(gpui::px(2.0))
-            .children(rows),
-    )
-    .into_any_element()
+    let rows: Vec<_> = rows.collect();
+    let key = kit::PlaceKey::new("session-list", root.app.campaigns.active_id());
+    kit::kept_column(&mut root.pages.lists, &key, gpui::px(2.0), rows)
 }
 
 trait SmallText {

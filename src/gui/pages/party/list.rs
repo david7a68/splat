@@ -75,8 +75,9 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     let reader = &party.reader;
     // One member is open: a member made by hand, else a linked member's sheet.
     let hand_selected = party.by_hand.selected;
+    let unsaved = party.by_hand.unsaved();
     let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
-    let mut rows = div().flex().flex_col();
+    let mut rows: Vec<(kit::RowKey, AnyElement)> = Vec::new();
     for member in &reader.members {
         let record = reader.sheets.get(&member.id);
         let from_fights = record.and_then(|record| party.tonight_values(record));
@@ -111,8 +112,9 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             local_edits: reader.conflicts.contains_key(&member.id),
             guest: false,
             selected: selected.as_deref() == Some(member.id.as_str()),
+            unsaved: false,
         };
-        rows = rows.child(row(data, wide, cx));
+        rows.push((kit::RowKey::of(&data.id), row(data, wide, cx)));
     }
     for member in party.by_hand.members() {
         let facts = &member.facts;
@@ -139,9 +141,11 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             local_edits: false,
             guest: member.guest,
             selected: hand_selected == Some(member.id),
+            unsaved: unsaved == Some(splat_party::members::FormOf::Member(member.id)),
         };
-        rows = rows.child(row(data, wide, cx));
+        rows.push((kit::RowKey::of(&data.id), row(data, wide, cx)));
     }
+    let key = kit::PlaceKey::new("party_members_list", root.app.campaigns.active_id());
     div()
         .flex()
         .flex_col()
@@ -149,12 +153,12 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
         .pr(crate::gui::theme::M)
         .child(header)
         .child(kit::rule())
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(kit::scroll_column("party_members_list", rows)),
-        )
+        .child(div().flex_1().min_h_0().child(kit::kept_column(
+            &mut root.pages.lists,
+            &key,
+            px(0.0),
+            rows,
+        )))
         .into_any_element()
 }
 
@@ -176,6 +180,8 @@ struct RowData {
     local_edits: bool,
     guest: bool,
     selected: bool,
+    /// Its form has values that are not saved (`ByHand::unsaved`).
+    unsaved: bool,
 }
 
 /// One member's row, with its rule under it.
@@ -195,6 +201,7 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
         local_edits,
         guest,
         selected,
+        unsaved,
     } = data;
     let compared = COMPARE_WORDS
         .iter()
@@ -314,6 +321,7 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
             MEMBER_ROW + px(16.0)
         })
         .selected(selected)
+        .unsaved(unsaved)
         .on_click(cx.listener(move |root, _, _, cx| {
             root.app.party.choose(id.clone());
             root.pages.party.search.clear();

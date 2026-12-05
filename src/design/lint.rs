@@ -338,6 +338,14 @@ fn phrase_owner(path: &str, words: &str) -> bool {
             words.starts_with("Dismiss this ") || words.starts_with("Dismiss the "),
             "src/design/outcome.rs",
         ),
+        // A save state's word: `SaveWord::words`, and the local forms it replaced.
+        (
+            matches!(
+                words,
+                "Saved" | "Saving…" | "Unsaved" | "Not saved" | "Notes saved" | "Changes saved"
+            ),
+            "src/design/save_row.rs",
+        ),
     ];
     owned
         .iter()
@@ -1340,7 +1348,7 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                     "Name a banned owner or function as clippy.toml names it: an alias (`use … as …`, `type … =`) hides it from review"
                 }
                 "phrase-owner" => {
-                    "Call the phrase's owner: `XP {` in src/difficulty.rs, `· line {` in `fault_words`, `N of M chosen` in `chosen_count`, a close icon's `Dismiss this …` in `MessageChoice::Dismiss`"
+                    "Call the phrase's owner: `XP {` in src/difficulty.rs, `· line {` in `fault_words`, `N of M chosen` in `chosen_count`, a close icon's `Dismiss this …` in `MessageChoice::Dismiss`, a save state's `Saved` in `SaveWord::words`"
                 }
                 "fact-owner" => {
                     "Make a sheet's fact with `design::fact::line` and a tile label that holds its number with `fact::tile_label` (M5)"
@@ -1414,6 +1422,28 @@ fn the_message_rules_find_what_they_should() {
         ["phrase-owner"]
     );
     assert!(rules("src/a.rs", "const A: &str = \"Dismiss\";").is_empty());
+    // A save state's word outside `SaveWord`; the same word in a longer sentence passes.
+    for word in ["Saved", "Saving…", "Unsaved", "Not saved", "Notes saved"] {
+        assert_eq!(
+            rules("src/a.rs", &format!("const A: &str = \"{word}\";")),
+            ["phrase-owner"],
+            "{word}"
+        );
+        assert!(
+            rules(
+                "src/design/save_row.rs",
+                &format!("const A: &str = \"{word}\";")
+            )
+            .is_empty()
+        );
+    }
+    assert!(
+        rules(
+            "src/a.rs",
+            "const A: &str = \"Saved when this run began.\";"
+        )
+        .is_empty()
+    );
     assert_eq!(
         rules(
             "src/a.rs",
