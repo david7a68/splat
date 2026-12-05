@@ -614,8 +614,9 @@ impl Markdown {
 /// generation, for those find words and the part of the words drawn. They are made again when
 /// any of the three changes, and dropped when the find's bar closes.
 struct KeptFound {
-    /// The blocks the matches were found in: made again with the words or their context.
-    blocks: Rc<Vec<Block>>,
+    /// The version of the blocks the matches were found in: they are made again with the words
+    /// or their context.
+    blocks: Option<crate::design::memo::Revision>,
     words: String,
     within: Range<usize>,
     /// The note editor's open block, which shows its source (`found::Shown::hole`).
@@ -845,6 +846,9 @@ struct Prepared {
     /// What the words were resolved against.
     context: Option<ContextKey>,
     blocks: Rc<Vec<Block>>,
+    /// The version of `blocks`: a new one each time they are made (a find's kept matches are
+    /// keyed by it, `KeptFound`).
+    blocks_made: Option<crate::design::memo::Revision>,
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
     /// The blocks by segment (`rows::Row`): the document places them (`placed`).
     rows: Rc<Vec<Row>>,
@@ -1020,6 +1024,7 @@ impl RenderOnce for Markdown {
                 kept.tab_rows = None;
                 kept.context = Some(context);
                 kept.blocks = Rc::new(prepared.blocks);
+                kept.blocks_made = Some(crate::design::memo::Revised::new(()).revision());
                 kept.source = prepared.source.map(Rc::new);
                 kept.rows = Rc::new(prepared.rows);
                 kept.tables.clear();
@@ -1045,7 +1050,7 @@ impl RenderOnce for Markdown {
                 let hole = self.hole.as_ref().map(|hole| hole.range.clone());
                 let found = kept.update(cx, |kept, _| match &kept.found {
                     Some(found)
-                        if Rc::ptr_eq(&found.blocks, &kept.blocks)
+                        if found.blocks == kept.blocks_made
                             && found.words == words
                             && found.within == within
                             && found.hole == hole =>
@@ -1065,7 +1070,7 @@ impl RenderOnce for Markdown {
                             &words,
                         )));
                         kept.found = Some(KeptFound {
-                            blocks: kept.blocks.clone(),
+                            blocks: kept.blocks_made,
                             words,
                             within,
                             hole,
