@@ -1042,6 +1042,25 @@ pub(crate) const STAGED: &[Staged] = &[
         "Ctrl+S has one owner, the app table's `Save` row (`gui::keys::APP_KEYS`). Give the area a `save_key` that `gui::pages::save_key` calls.",
         &[("src/gui/keys.rs", 1)],
     ),
+    // A raised layer starts from `kit::menu::raised`, which marks its window (`kit::layer::
+    // raised_drawn`): F6 waits under it. A layer with its own shadow would not mark it.
+    (
+        ".shadow_lg()",
+        "A raised layer starts from `kit::menu::raised` (its look, and the mark F6 waits under).",
+        &[("src/gui/kit/menu.rs", 1)],
+    ),
+    // A page splits into columns only through `kit::Columns` or `kit::EdgeColumn`, which mark
+    // each column as a pane for F6 (`kit::pane_step::column`).
+    (
+        "h_resizable(",
+        "Split a page with `kit::Columns` or `kit::EdgeColumn`: each column is then a pane for F6 (`kit::pane_step::column`).",
+        &[("src/gui/kit/panes.rs", 1)],
+    ),
+    (
+        "resizable_panel(",
+        "Split a page with `kit::Columns` or `kit::EdgeColumn`: each column is then a pane for F6 (`kit::pane_step::column`).",
+        &[("src/gui/kit/panes.rs", 1)],
+    ),
     // `key_table::bindings` is the one place that makes a binding from a row.
     (
         "KeyBinding::load(",

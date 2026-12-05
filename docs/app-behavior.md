@@ -8,7 +8,7 @@ This reference describes how Splat behaves across pages. The
 
 - The campaign switcher stays above the sidebar pages. **DM screen** comes
   first: while a session is played it shows the party and the open fight as
-  tiles on a grid. F6 and Shift+F6 move between its tiles, Alt+1 to Alt+9 go to
+  tiles on a grid. F6 and Shift+F6 move between its tiles (each tile is a pane), Alt+1 to Alt+9 go to
   a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** (F1) lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run, with the window at the size
@@ -20,7 +20,10 @@ This reference describes how Splat behaves across pages. The
 - **Keys** (F1, or the key icon after the app's name in the rail) lists
   the shown page's keys and the keys of every page; Escape closes it. On every
   page Ctrl+Q quits (unsaved work asks first, as the close button does),
-  Ctrl+, opens Settings and F11 switches full screen. In a row of tabs,
+  Ctrl+, opens Settings and F11 switches full screen. F6 and Shift+F6 move
+  the keyboard to the next and the previous pane (a column, a side panel, a
+  tile, the run strip, the rail), and back to the control it had there; they
+  wait while a menu, a list of results or a dialog is open. In a row of tabs,
   Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
@@ -29,6 +32,9 @@ This reference describes how Splat behaves across pages. The
   is outside it, Ctrl+K gives it the keyboard with its search selected; from
   inside it, Ctrl+K closes it. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
+  Each result marks the search's words, and under its name shows the words
+  around them in its text. With no words, Lookup lists the entries you opened
+  last in this window; **Clear** keeps the entry it takes away among them.
   While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
   and Forward buttons over it, go back and forward in Lookup.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, go back and
@@ -92,6 +98,17 @@ This reference describes how Splat behaves across pages. The
   campaign has **Open in World** or **Open in Encounters**. A creature has
   **Compare in Lookup**: it stays in Lookup while you open another creature in
   the Library, so you read the two side by side.
+- The World list's groups fold: press a group's heading, or use Left and
+  Right, Enter or Space on it. Each window keeps its folds for each campaign
+  until it closes; a search shows every group open. **Filter notes** keeps
+  the notes of a type, a status or a tag. A note you open from anywhere shows
+  its row: the filter lets it in and says so, and its group opens. While a
+  search has words, each row shows the words around its match.
+- A note you just made, with no words yet, raises no suggestion in **Things to
+  check**.
+- A value's **Change** in World's or Lookup's reader writes the note at once,
+  with a Log line and **Undo**. In the Edit form, **Choose** sets the form's
+  value only; **Save changes** writes every value together, with one Undo.
 - Filters are available in the Library's Creatures, Spells and Items, in Library
   search and in encounter search. Filter creatures by habitat, type, size,
   alignment, challenge, movement, senses, languages, resistances, immunities or

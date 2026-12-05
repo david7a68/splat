@@ -379,6 +379,29 @@ fn encounter_run_live() {
         "the toggle adds Frightened"
     );
     shell.capture("encounter-run__07-condition-added__1200x800");
+    // F6 on the live run: from a roster control to the Conditions panel beside it, and back to
+    // that same control.
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    shell.click("Ember Cultist");
+    let (roster, control) = (pane(&mut shell), focused(&mut shell));
+    assert!(
+        roster.is_some() && control.is_some(),
+        "a roster control has the keyboard: {roster:?}"
+    );
+    shell.press("f6");
+    assert_eq!(
+        pane(&mut shell).as_deref(),
+        Some("column-run_panel"),
+        "F6 goes from the roster to the Conditions panel"
+    );
+    shell.press("shift-f6");
+    assert!(
+        pane(&mut shell) == roster && focused(&mut shell) == control,
+        "Shift+F6 goes back to the roster control it left"
+    );
     let frightened = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
             .conditions
@@ -2250,21 +2273,24 @@ fn run_keys_after_lookup_and_notes() {
             .is_some_and(|words| words.contains("What happened\n\nn\n")),
         "the keyboard went back to the note: {words:?}"
     );
-    // The note's `/` menu open beside the run: a press on Next turn only closes the menu; the
-    // next press moves the turn.
+    // The note's link picker open beside the run: a press on Next turn only closes the picker;
+    // the next press moves the turn.
     shell.press("enter");
     shell.type_text("/");
-    assert!(shell.bounds("Generate NPC").is_some(), "the / menu is open");
+    assert!(
+        shell.bounds("Link picker").is_some(),
+        "the link picker is open"
+    );
     let turn = current_name(&mut shell);
     shell.click("Next turn");
     assert!(
-        shell.bounds("Generate NPC").is_none(),
-        "the press closed the / menu"
+        shell.bounds("Link picker").is_none(),
+        "the press closed the link picker"
     );
     assert_eq!(
         turn,
         current_name(&mut shell),
-        "the press that closed the / menu did not move the turn"
+        "the press that closed the link picker did not move the turn"
     );
     shell.click("Next turn");
     assert_ne!(

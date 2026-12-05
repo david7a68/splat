@@ -30,6 +30,7 @@ pub(crate) mod keys;
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod kit;
+mod links;
 pub mod pages;
 mod places;
 mod rail;
@@ -288,18 +289,16 @@ impl SplatRoot {
                 cx.stop_propagation();
                 return;
             }
-            // An open find bar's Escape closes it (`kit::find`).
-            if kit::find::bar_has_keyboard(window) {
+            // An open find bar's Escape closes it (`kit::find`); an open link picker's too
+            // (`kit::NoteEditor`, which takes it itself).
+            if kit::find::bar_has_keyboard(window)
+                || kit::note_editor::link_picker_has_keyboard(window)
+            {
                 return;
             }
-            // Every interceptor runs, even after one stopped the key: the note's `/` menu takes
-            // its Escape itself (it runs after this one), so the root leaves it alone then. A DM
-            // screen tile that holds the keyboard takes it next (its open search closes).
+            // A DM screen tile that holds the keyboard takes it next (its open search closes).
             let took = root
                 .update(cx, |root, cx| {
-                    if pages::sessions::takes_escape(root, window, cx) {
-                        return false;
-                    }
                     let took = pages::screen::take_escape(root, window, cx)
                         || root.take_escape(window, cx);
                     cx.notify();
@@ -495,6 +494,8 @@ impl SplatRoot {
             // The Apply's result is in: the close the DM asked for goes on, through the guard
             // (a draft still opens the prompt; after Discard and close, nothing does).
             if app.discard_on_close || self.should_close(window, cx) {
+                kit::pane_step::forget(window, cx);
+                kit::layer::forget(window, cx);
                 window.remove_window();
                 return;
             }
@@ -548,6 +549,8 @@ impl SplatRoot {
             self.ctx.request_repaint();
             cx.notify();
         } else {
+            kit::pane_step::forget(window, cx);
+            kit::layer::forget(window, cx);
             window.remove_window();
         }
     }
@@ -1206,6 +1209,8 @@ impl Render for SplatRoot {
             .on_action(cx.listener(keys::quit))
             .on_action(cx.listener(keys::open_settings))
             .on_action(cx.listener(keys::full_screen))
+            .on_action(cx.listener(keys::next_pane))
+            .on_action(cx.listener(keys::previous_pane))
             .on_action(cx.listener(places::back))
             .on_action(cx.listener(places::forward))
             // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).

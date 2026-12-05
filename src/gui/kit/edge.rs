@@ -221,7 +221,11 @@ impl EdgeColumn {
                 window.refresh();
             })
             .child(super::layer::room_start(px(0.0)))
-            .child(content)
+            // The column is a pane for F6 (`kit::pane_step::column`).
+            .child(super::pane_step::column(
+                format!("column-{}", self.key),
+                content,
+            ))
             .child(handle)
             .child(super::layer::room_end())
             .into_any_element()
@@ -262,6 +266,7 @@ fn splitter(
         .justify_center()
         .cursor(CursorStyle::ResizeLeftRight)
         .track_focus(focus)
+        .child(super::pane_step::not_first(focus))
         // A press on the band gives it the keyboard before an element drawn over its outer half
         // takes the press (the shell's page area beside the rail's splitter holds a focus handle
         // and is drawn after the rail). The drag still starts: it does not wait on this.
