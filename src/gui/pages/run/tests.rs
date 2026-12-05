@@ -518,6 +518,21 @@ fn encounter_run_small() {
         "10",
         "I puts the offer in Amount"
     );
+    // Redo beside Undo at the smallest window: after one Undo, a whole target clear of Next turn.
+    shell.press("enter");
+    shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().undo());
+    shell.settle();
+    let redo = shell.read(|root| root.app.encounters.run().unwrap().redo_label());
+    let redo = shell
+        .bounds(&redo.expect("a step to redo"))
+        .expect("Redo shows beside Undo");
+    let next = shell.bounds("Next turn").expect("Next turn");
+    assert!(redo.size.height >= px(24.0), "Redo is a whole target: {redo:?}");
+    assert!(
+        redo.intersect(&next).is_empty(),
+        "Redo is clear of Next turn: {redo:?} {next:?}"
+    );
+    shell.capture("encounter-run__08b-redo__960x640");
 
     // The Keys panel lists the run's key table first at the narrowest window (the app's keys
     // follow it), and Escape closes it.
