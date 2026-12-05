@@ -511,7 +511,7 @@ impl GroupDraft {
             revision: next_revision(),
             members_saved: None,
             saved_name: entry.name.clone(),
-            name: entry.name,
+            name: entry.name.clone(),
             saved_setup: setup.clone(),
             setup,
             saved_notes: Revised::new(notes.clone()),
@@ -985,7 +985,7 @@ impl GroupDraft {
         self.recovery = Default::default();
         self.source = text.to_owned();
         if let Ok(entry) = Entry::parse(&self.path, text) {
-            self.flags = entry.flags;
+            self.flags = entry.flags.clone();
         }
         self.reread_lines();
         self.baseline = Some(text.to_owned());
@@ -2966,7 +2966,7 @@ mod tests {
         .unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let names: Vec<_> = snapshot
-            .run_creatures
+            .run_creatures()
             .iter()
             .map(|creature| creature.entry.name.as_str())
             .collect();
@@ -3632,6 +3632,49 @@ mod tests {
         assert_eq!(
             found.last().map(|row| (row.id, row.detail.clone())),
             Some((new_id, Some(BelongsDetail::Unsaved)))
+        );
+        // Move to is each card's own Belongs to picker: a card lists no encounters, so a frame
+        // of the open encounter's cards walks none, at 5,000 encounters as at 10,000, and a
+        // page of Belongs to's rows reads only that page.
+        let ctx = StateContext::new();
+        let mut open = super::super::Draft::open(dir.path(), "Arena.md").unwrap();
+        open.groups = vec![
+            GroupDraft::for_encounter(arena),
+            GroupDraft::for_encounter(arena),
+        ];
+        open.groups_read = true;
+        encounters.draft = Some(open);
+        let mut work = Vec::new();
+        for count in [5_000, 10_000] {
+            let snapshot = encounters.snapshot.as_mut().unwrap();
+            let mut rows = std::mem::take(&mut snapshot.templates).into_rows();
+            rows.truncate(3);
+            rows.extend((0..count).map(|n| super::super::Template {
+                path: format!("Encounters/Fight {n}.md"),
+                id: Uuid::new_v4(),
+                name: format!("Fight {n}"),
+                summary: None,
+                difficulty: Default::default(),
+                repeatable: false,
+                seen: None,
+            }));
+            snapshot.templates = super::super::Templates::new(rows);
+            let walked = || super::super::CHOICES_WALKED.with(std::cell::Cell::get);
+            let start = walked();
+            let cards = encounters
+                .owned_groups(&ctx)
+                .map_or(0, |owned| owned.cards.len());
+            assert_eq!(cards, 2, "the open encounter's two groups");
+            let matches = encounters.belongs_find(GroupAt::Owned(0), "fight");
+            let page = encounters
+                .belongs_rows(GroupAt::Owned(0), &matches, 0..8)
+                .len();
+            work.push((walked() - start, page));
+        }
+        assert_eq!(
+            work,
+            [(0, 8), (0, 8)],
+            "a frame of the cards walks no encounters; a page reads a page: {work:?}"
         );
     }
 

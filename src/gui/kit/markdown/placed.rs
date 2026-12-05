@@ -632,7 +632,6 @@ pub(super) struct Jump {
 /// the find, told when its current match came into view.
 pub(super) struct Found {
     pub marks: crate::gui::kit::find::Marks,
-    pub source: gpui::SharedString,
     pub find: crate::gui::kit::find::FindHandle,
 }
 
@@ -931,7 +930,7 @@ impl Element for PlacedRows {
                 .current
                 .and_then(|current| found.marks.found.get(current))
         {
-            self.reveal(at.start, bounds, &layout, found, window);
+            self.reveal(at.anchor, bounds, &layout, found, window);
         }
         if let Some(presses) = &self.presses {
             presses.place(Placement {
@@ -956,11 +955,10 @@ impl Element for PlacedRows {
     ) {
         // The find's matches behind the words, from the hits this frame's prepaint recorded:
         // only those on the rows built, each row's found by a binary search in the sorted
-        // matches (`Presses::tint_each`).
+        // matches (`Presses::tint_found`).
         if let (Some(presses), Some(found)) = (&self.presses, &self.found) {
             let c = crate::gui::theme::colors();
-            let space = space_width(window);
-            presses.tint_each(&found.source, &found.marks.found, &space, |at, bounds| {
+            presses.tint_found(&found.marks.found, |at, bounds| {
                 let current = found.marks.current == Some(at);
                 let color = if current { c.found_current } else { c.found };
                 #[cfg(test)]

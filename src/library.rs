@@ -346,7 +346,7 @@ fn moved_note(root: &Path, id: Uuid, old: &str) -> Result<Option<(String, String
     let mut found = None;
     for path in entries
         .into_iter()
-        .map(|e| e.path)
+        .map(|e| e.path.clone())
         .chain(errors.into_iter().map(|e| e.path))
     {
         if path == old {
@@ -1014,8 +1014,8 @@ impl Library {
         }) {
             let _ = self.kept.take_package_use();
         }
-        self.link_edits
-            .disk_changed(|result| result.edits.on_disk());
+        // A linking file that holds other bytes leaves its Undo for good (`LinkEdits::check`).
+        self.link_edits.disk_changed(|result| result.edits.check());
     }
 
     /// A new entry made in a package is chosen for the open campaign, unless the DM unticked
@@ -1204,7 +1204,7 @@ impl Library {
         });
         self.loaded.as_mut().unwrap().edit(index, |note| {
             note.entry = Some(updated);
-            note.text = crate::design::memo::Revised::new(after.clone());
+            note.text = crate::design::memo::Revised::new(after.clone().into());
         });
         let _ = self.draft.replace(after);
         // The draft changed: a failed Save of the old words no longer owns it.
@@ -1228,7 +1228,7 @@ impl Library {
             let note = &loaded.notes[index];
             if note.path == undo.path && note.owner.root() == Some(undo.root.as_path()) {
                 loaded.edit(index, |note| {
-                    note.text = crate::design::memo::Revised::new(undo.before.clone());
+                    note.text = crate::design::memo::Revised::new(undo.before.clone().into());
                     note.entry = Entry::parse(&note.path, &note.text).ok();
                 });
                 let _ = self.draft.replace(&undo.before);
@@ -1307,7 +1307,7 @@ impl Library {
                         note.error = Some(error);
                     }
                 }
-                note.text = crate::design::memo::Revised::new(text.clone());
+                note.text = crate::design::memo::Revised::new(text.clone().into());
                 let _ = self.draft.replace(text);
                 NoteChange::Edit(index, note)
             }
@@ -1871,30 +1871,33 @@ impl Library {
             if !loaded.offer_holds(&offer) {
                 self.error = Some(PageError::Own(LINKS_NOT_CHANGED.clone()));
             } else {
+                // The one rename of links (`link_rename`), as World's renames use it. A file
+                // that changed since the load keeps its words and is named in the result.
                 let files: Vec<_> = loaded
                     .notes
                     .iter()
                     .filter_map(|note| {
-                        let root = note.owner.root()?;
-                        let (after, changed) =
-                            crate::world::rename_note_links(&note.text, &offer.old, &offer.new);
-                        (changed > 0).then(|| {
-                            (
-                                root.to_path_buf(),
-                                note.path.clone(),
-                                note.text.to_string(),
-                                after,
-                            )
+                        Some(crate::link_rename::Linking {
+                            root: note.owner.root()?.to_path_buf(),
+                            path: note.path.clone(),
+                            text: note.text.to_string(),
                         })
                     })
                     .collect();
-                let written = crate::content_workspace::ContentEdits::write_checked(files, || {
-                    if loaded.offer_holds_on_disk(&offer) {
-                        Ok(())
-                    } else {
-                        Err(LINKS_NOT_CHANGED.as_str().into())
-                    }
-                });
+                let (old_name, new_name) = (offer.old.clone(), offer.new.clone());
+                let rule = crate::link_rename::by_name(&old_name, &new_name);
+                let renames = crate::link_rename::Renames {
+                    link: &rule,
+                    markdown: None,
+                };
+                let written =
+                    crate::link_rename::LinkEdits::write(files, Vec::new(), renames, || {
+                        if loaded.offer_holds_on_disk(&offer) {
+                            Ok(())
+                        } else {
+                            Err(LINKS_NOT_CHANGED.as_str().into())
+                        }
+                    });
                 let LinkOffer {
                     owner,
                     source,
@@ -1904,6 +1907,10 @@ impl Library {
                 } = offer;
                 match written {
                     Ok(edits) => {
+                        // A file that changed since the load keeps its words: the page names it.
+                        if !edits.kept().is_empty() {
+                            self.error = Some(crate::link_rename::kept_words(edits.kept()).into());
+                        }
                         // The owner's new update ends its earlier result.
                         self.link_edits.record(LinkResult {
                             owner,
@@ -2013,7 +2020,13 @@ impl Library {
                     .link_edits
                     .undo_by(ticket, |result| result.edits.undo())
                 {
-                    Ok((result, ())) => self.links_undone(result, campaigns),
+                    Ok((result, kept)) => {
+                        // A file that changed since keeps its words, and the page says which.
+                        if !kept.is_empty() {
+                            self.error = Some(crate::link_rename::kept_words(&kept).into());
+                        }
+                        self.links_undone(result, campaigns)
+                    }
                     Err(ByTicket::Failed(error)) => self.error = Some(error.into()),
                     Err(ByTicket::Gone) => {}
                 }
@@ -2217,7 +2230,7 @@ impl Library {
             match moved {
                 Ok(Some(Some((owner, path, text)))) => {
                     let loaded = self.loaded.as_mut().unwrap();
-                    let (same, moved_to) = (*loaded.notes[i].text == text, path.clone());
+                    let (same, moved_to) = (loaded.notes[i].text.as_str() == text, path.clone());
                     // The note has a new place: the notes follow it, or load again when it went
                     // to another owner or onto another note's path.
                     if loaded.move_note(i, owner, path) == Moved::LoadAgain {
@@ -2362,7 +2375,7 @@ impl Library {
                 let text = self.draft.as_str().to_owned();
                 l.edit(i, |note| {
                     note.entry = Some(entry);
-                    note.text = crate::design::memo::Revised::new(text);
+                    note.text = crate::design::memo::Revised::new(text.into());
                     note.error = None;
                     // A manifest written from its draft is on disk again.
                     note.manifest_gone = false;
@@ -2655,7 +2668,7 @@ mod tests {
             Note {
                 entry: Some(Entry::parse(&path, &text).expect("it parses")),
                 path,
-                text: crate::design::memo::Revised::new(text),
+                text: crate::design::memo::Revised::new(text.into()),
                 error: None,
                 fault: None,
                 manifest_gone: false,
@@ -3223,7 +3236,7 @@ mod tests {
                         "Rule.md".into()
                     },
                     entry: Some(Entry::parse("Rule.md", &text).unwrap()),
-                    text: crate::design::memo::Revised::new(text),
+                    text: crate::design::memo::Revised::new(text.into()),
                     error: None,
                     fault: None,
                     manifest_gone: false,
@@ -3255,7 +3268,7 @@ mod tests {
                     Note {
                         entry: Some(Entry::parse(&path, &text).unwrap()),
                         path,
-                        text: crate::design::memo::Revised::new(text),
+                        text: crate::design::memo::Revised::new(text.into()),
                         error: None,
                         fault: None,
                         manifest_gone: false,
@@ -3408,7 +3421,7 @@ mod tests {
         library.loaded.as_mut().unwrap().notes.fixture_mut()[0] = Note {
             path: "Package.md".into(),
             entry: Some(Entry::parse("Package.md", &text).unwrap()),
-            text: crate::design::memo::Revised::new(text),
+            text: crate::design::memo::Revised::new(text.into()),
             error: None,
             fault: None,
             manifest_gone: false,
@@ -3484,7 +3497,7 @@ mod tests {
             .expect("fixture: a note in a folder");
         loaded.edit(linker, |note| {
             note.text.revise(|text| {
-                text.push_str("\nSee [[Watch]].\n");
+                *text = format!("{text}\nSee [[Watch]].\n").into();
                 crate::design::memo::Changed::Yes
             });
         });
@@ -4224,7 +4237,7 @@ mod tests {
         assert!(!entry.body.contains("Str 10"));
         assert!(!entry.body.contains("CR 1"));
         let mut conflicting = entry.clone();
-        conflicting.body.push_str("\nCR 9 (XP 5,000; PB +4)\n");
+        conflicting.body = format!("{}\nCR 9 (XP 5,000; PB +4)\n", conflicting.body).into();
         assert_eq!(
             presentation::challenge_text(&conflicting),
             Some("1 (XP 200; PB +2)")
@@ -4596,11 +4609,12 @@ mod tests {
         .collect();
         // The Druid's list lines end with `\`, and here it also casts a spell no note has.
         let druid = notes.last_mut().unwrap();
-        druid.text = crate::design::memo::Revised::new(druid.text.replacen(
+        let text = druid.text.replacen(
             "\n\nSpellcasting. The druid",
             "\n\nDread Word. The druid casts Vellora's Storm, using the same spellcasting ability as Spellcasting.\n\nSpellcasting. The druid",
             1,
-        ));
+        );
+        druid.text = crate::design::memo::Revised::new(text.into());
         druid.entry = Some(Entry::parse(&druid.path, &druid.text).unwrap());
         let loaded = Loaded::fixture(notes);
         let references = creature::spell_references(loaded.notes[0].entry.as_ref().unwrap());
@@ -4838,7 +4852,7 @@ mod tests {
         let note = Note {
             path: "Cinder Wolf.md".into(),
             entry: Some(Entry::parse("Cinder Wolf.md", &text).unwrap()),
-            text: crate::design::memo::Revised::new(text.clone()),
+            text: crate::design::memo::Revised::new(text.clone().into()),
             error: None,
             fault: None,
             manifest_gone: false,
@@ -5319,7 +5333,7 @@ mod tests {
         let note = |owner: Owner| Note {
             path: "Rules/X.md".into(),
             entry: Entry::parse("Rules/X.md", text).ok(),
-            text: crate::design::memo::Revised::new(text.to_owned()),
+            text: crate::design::memo::Revised::new(text.to_owned().into()),
             error: None,
             fault: None,
             manifest_gone: false,
@@ -5900,7 +5914,7 @@ mod tests {
         let note = |path: &str, text: String, owner: &Owner| Note {
             path: path.into(),
             entry: Entry::parse(path, &text).ok(),
-            text: crate::design::memo::Revised::new(text),
+            text: crate::design::memo::Revised::new(text.into()),
             error: None,
             fault: None,
             manifest_gone: false,

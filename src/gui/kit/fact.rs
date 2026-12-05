@@ -18,8 +18,11 @@ const AFTER_DOT: &str = "·\u{a0}";
 
 /// `Resistance: Fire · Cold` on a line of its own, in `Body`, wrapped so no line ends at a dot.
 pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) -> Div {
-    let shown = words(label, values).replace("· ", AFTER_DOT);
-    div().ty(Type::Body).text_color(colors().text).child(shown)
+    let shown = gpui::SharedString::from(words(label, values).replace("· ", AFTER_DOT));
+    let element = div().ty(Type::Body).text_color(colors().text);
+    #[cfg(test)]
+    let element = super::shown_text(element, &shown);
+    element.child(shown)
 }
 
 /// A stat tile whose value rolls: the label line (sentence-case muted `Small` words, cut to the

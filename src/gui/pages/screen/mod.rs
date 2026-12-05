@@ -244,6 +244,11 @@ impl State {
 /// Once, when the root is built.
 pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
 
+/// The DM screen's keys as the Keys panel shows them (`gui::keys`).
+pub(crate) fn key_sections() -> Vec<crate::gui::kit::key_table::Section> {
+    keys::sections()
+}
+
 /// Once per frame, before anything draws: a composition in a section tile is found, the
 /// window's state follows what was read, and a drag whose tile changed or went drops
 /// (`Move::Read`).

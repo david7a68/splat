@@ -316,10 +316,12 @@ fn creature_stat_block_and_its_dice() {
     // Issue 982: a stat block with a long section of its own builds only the rows near the
     // view.
     let mut dragon = builtin("definitions/creatures/adult_black_dragon.md");
-    dragon.body.push_str(&format!(
-        "\n\n## Patrol\n\n{}",
+    dragon.body = format!(
+        "{}\n\n## Patrol\n\n{}",
+        dragon.body,
         "Room on the road.\n\n".repeat(300)
-    ));
+    )
+    .into();
     show_entry(
         &mut shell,
         READER,
@@ -406,15 +408,42 @@ fn the_end_sections_open_on_a_press() {
         "Spell · Level 3 · D&D 2024 · SRD 5.2.1",
         Rc::new(Cell::new(None)),
     );
+    // The support line: `Implemented`, `Reference only` and the like.
+    let support = |shell: &mut Shell| {
+        shell.texts().iter().any(|(words, _)| {
+            [
+                "Implemented",
+                "Incomplete",
+                "Reference only",
+                "Conversion incomplete",
+                "Not established",
+            ]
+            .contains(&words.as_str())
+        })
+    };
+    assert!(!support(&mut shell), "the section starts closed");
+    // One name for what Splat reads from the entry, as the docs name it: an end section of its
+    // own, not inside Source and identifiers, and no second "Technical details".
+    let key = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("dnd2024:spells/fireball"))
+    };
+    assert!(shell.bounds("Technical details").is_none());
+    scroll_to(&mut shell, &scroll, "What Splat applies");
+    shell.click("What Splat applies");
     assert!(
-        shell.bounds("What Splat applies").is_none(),
-        "the section starts closed"
+        support(&mut shell) && !key(&mut shell),
+        "What Splat applies opens on its own, with Source and identifiers closed"
     );
+    shell.click("What Splat applies");
+    assert!(!support(&mut shell), "a second press closes it");
     scroll_to(&mut shell, &scroll, "Source and identifiers");
     shell.click("Source and identifiers");
     assert!(
-        shell.bounds("What Splat applies").is_some(),
-        "the open section shows what is inside it"
+        key(&mut shell) && !support(&mut shell),
+        "where the entry comes from does not hold what Splat applies"
     );
 }
 

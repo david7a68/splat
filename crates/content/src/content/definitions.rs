@@ -4,7 +4,6 @@ use include_dir::{Dir, File};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use splat_assets::{CONTRACTS, COVERAGE};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -71,6 +70,9 @@ fn hash(text: &str) -> String {
 
 /// Validate authored status declarations; neither status grants execution.
 pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
+    if let Some(report) = entry.fields.validated_conversion() {
+        return report.map(Some);
+    }
     let Some(value) = field(&entry.fields, "splat_conversion") else {
         if field(&entry.fields, "splat_clauses").is_some() {
             return Err("splat_clauses requires splat_conversion".into());
@@ -238,7 +240,7 @@ fn parse_entries() -> Result<Vec<Entry>, String> {
             files
                 .par_iter()
                 .map(|file| {
-                    Entry::parse(
+                    Entry::parse_embedded(
                         &format!("definitions/{}", file.path().display()),
                         file.contents_utf8().ok_or("Definition must be UTF-8")?,
                     )
@@ -248,8 +250,8 @@ fn parse_entries() -> Result<Vec<Entry>, String> {
         },
         || {
             let (coverage, registry) = rayon::join(
-                || serde_json::from_str::<serde_json::Value>(COVERAGE),
-                || read_registry(CONTRACTS),
+                || serde_json::from_str::<serde_json::Value>(&splat_assets::coverage()),
+                || read_registry(&splat_assets::contracts()),
             );
             Ok::<_, String>((
                 coverage.map_err(|e| e.to_string())?,
@@ -314,6 +316,7 @@ fn attach_reports(
     if interfaces.len() != registry.contracts.len() {
         return Err("Duplicate contract definition".into());
     }
+    let fields = super::fields::FieldPool::default();
     entries.par_iter_mut().try_for_each(|entry| {
         let record = entry
             .key
@@ -347,6 +350,7 @@ fn attach_reports(
             contract.validate(entry)?;
         }
         conversion(entry)?;
+        entry.fields.pack(&fields, true);
         Ok(())
     })
 }
@@ -355,6 +359,58 @@ fn attach_reports(
 mod tests {
     use super::*;
     use serde_yaml_ng::Value;
+
+    /// The Library lists built-in entries by name: a numbered step of a section
+    /// (`1: Choose Abilities`) carries its section's name, so no bare number leads the list.
+    #[test]
+    fn every_builtin_name_starts_with_a_word() {
+        let numbered: Vec<&str> = entries()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            // A quoted title (`“The Next Dawn”`) starts with its first word.
+            .filter(|name| {
+                !name
+                    .chars()
+                    .find(|c| c.is_alphanumeric())
+                    .is_some_and(char::is_alphabetic)
+            })
+            .collect();
+        assert_eq!(numbered, Vec::<&str>::new());
+        // Each step keeps its printed name as an alias, on its own id, so a link by it opens it.
+        for (old, id) in [
+            (
+                "1: Choose Abilities",
+                "00f66409-316e-5ce6-805a-8f00df17b893",
+            ),
+            ("2: Choose a Feat", "a8237060-0ccc-59a5-8e75-f13f410956f1"),
+            (
+                "3: Choose Skill Proficiencies",
+                "cf3565a4-1d71-5569-b07d-9bc6b80a4329",
+            ),
+            (
+                "4: Choose a Tool Proficiency",
+                "7ee7b424-c870-5191-9014-f20da4182cf3",
+            ),
+            (
+                "5: Choose Equipment",
+                "26ea07ed-dd70-53d2-909f-323829f0c8fb",
+            ),
+        ] {
+            let named: Vec<_> = entries()
+                .unwrap()
+                .iter()
+                .filter(|entry| super::super::formats::aliases(entry).contains(&old))
+                .map(|entry| (entry.id.to_string(), entry.name.clone()))
+                .collect();
+            assert_eq!(named.len(), 1, "{old}: {named:?}");
+            assert_eq!(named[0].0, id, "{old}");
+            assert!(
+                named[0].1.starts_with("Creating a Background, Step "),
+                "{old}"
+            );
+        }
+    }
 
     #[test]
     fn cannot_hide_unconverted_clauses() {

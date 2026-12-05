@@ -25,7 +25,7 @@ pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, S
     }
     normalize(&mut fields);
     let (inventory, inventory_containers) = inventory(body)?;
-    let entry = Entry {
+    let entry = Entry::from(super::EntryData {
         path: path.into(),
         id,
         key,
@@ -37,7 +37,7 @@ pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, S
         inventory,
         inventory_containers,
         flags: Vec::new(),
-    };
+    });
     entry.validate_shape()?;
     if entry.kind == "encounter_group" {
         super::encounter_group::EncounterGroup::of(&entry)?;

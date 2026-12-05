@@ -78,7 +78,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
     let mut rows = Vec::new();
     for member in &reader.members {
-        let record = reader.sheets.get(&member.id);
+        let record = reader.sheet(&member.id);
         let from_fights = record.and_then(|record| party.tonight_values(record));
         let level = record.map(|r| r.character.level).or(member.level);
         let classes = record.map_or_else(String::new, |r| {
