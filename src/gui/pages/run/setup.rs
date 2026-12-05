@@ -158,20 +158,16 @@ fn header(
                 .on_click(roll_npcs(cx, default_roll)),
         )
         .child(modes);
-    let begin = div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .child(
-            kit::Button::primary("run-begin-combat", "Begin combat")
-                .density(Density::Glance)
-                .when_some(begin_focus, |button, handle| button.focus_handle(handle))
-                .blocked(blocked.clone())
-                .on_click(on_run(cx, |run| {
-                    run.panel = Panel::Reference;
-                    run.run_command(Command::Begin);
-                })),
-        );
+    let begin = div().flex().flex_col().items_end().child(
+        kit::Button::primary("run-begin-combat", "Begin combat")
+            .density(Density::Glance)
+            .when_some(begin_focus, |button, handle| button.focus_handle(handle))
+            .blocked(blocked.clone())
+            .on_click(on_run(cx, |run| {
+                run.panel = Panel::Reference;
+                run.run_command(Command::Begin);
+            })),
+    );
     let first = div()
         .flex()
         .flex_row()
