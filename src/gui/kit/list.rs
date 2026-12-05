@@ -23,6 +23,7 @@ pub struct Row {
     grows: bool,
     steady: bool,
     listed: bool,
+    raised: bool,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
     focus: Option<gpui::FocusHandle>,
@@ -39,10 +40,18 @@ impl Row {
             grows: false,
             steady: false,
             listed: false,
+            raised: false,
             children: Vec::new(),
             on_click: None,
             focus: None,
         }
+    }
+
+    /// It is on the raised surface (a picker's list in its layer): its hover is `raised_hover`,
+    /// which stands apart from `raised` as `hover` does from the page.
+    pub fn raised(mut self) -> Self {
+        self.raised = true;
+        self
     }
 
     /// Its keyboard focus is this handle, which the caller keeps: a list that moves the
@@ -140,7 +149,10 @@ impl RenderOnce for Row {
                     "unsaved".into(),
                 )))
             })
-            .when(!self.selected, |row| row.hover(|s| s.bg(c.hover)))
+            .when(!self.selected, |row| {
+                let hover = if self.raised { c.raised_hover } else { c.hover };
+                row.hover(move |s| s.bg(hover))
+            })
             .when_some(self.focus, |row, focus| {
                 row.track_focus(&focus.tab_stop(true))
             })
