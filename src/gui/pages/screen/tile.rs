@@ -191,13 +191,13 @@ struct FrameRoom {
     width: Pixels,
     height: Pixels,
     footer_least: Pixels,
-    strip_room: Pixels,
+    action_room: Pixels,
 }
 
 impl FrameRoom {
     /// The room under the title line: the body's and the footer's.
     fn under_title(&self) -> Pixels {
-        self.height - title_height() - self.strip_room
+        self.height - title_height() - self.action_room
     }
 
     /// The most the footer takes: the room under the title line less the body's one row
@@ -729,15 +729,25 @@ pub(super) fn render(
     });
     let title = tile.title();
     let width = px(rect.width);
-    let title_width = match &title {
-        crate::screen::Title::Kind(words) => {
-            kit::measure::width(window, Type::Label, &words.to_uppercase())
+    let has_strip = tile.tabs().has_strip();
+    let title_room = width - theme::SCROLL_BAR_WIDTH;
+    let actions_below = has_strip
+        && title_room
+            < tabs::preferred_width(tile.tabs(), window) + (Density::Read.control() + S) * 4.0;
+    let title_width = if has_strip {
+        tabs::minimum_width()
+    } else {
+        match &title {
+            crate::screen::Title::Kind(words) => {
+                kit::measure::width(window, Type::Label, &words.to_uppercase())
+            }
+            crate::screen::Title::Words(words) => kit::measure::width(window, Type::Label, words),
         }
-        crate::screen::Title::Words(words) => kit::measure::width(window, Type::Label, words),
     };
-    let entry_fits = tabs::too_small(tile, crate::screen::ENTRY_LEAST, true).is_none();
+    let entry_fits = tabs::too_small(tile, crate::screen::ENTRY_LEAST).is_none();
     let entry_actions = !arranging
         && entry_fits
+        && !tile.tabs().as_slice().is_empty()
         && tile
             .tabs()
             .as_slice()
@@ -746,16 +756,20 @@ pub(super) fn render(
     let picker = (!arranging)
         .then(|| tiles::entries::picker(root, key, tile.tabs(), cx))
         .flatten();
-    let (strip, overlay) = if let Some((field, results)) = picker {
+    let (tab_header, overlay) = if let Some((field, results)) = picker {
         (Some(field), results)
-    } else if tile.tabs().has_strip() {
+    } else if has_strip {
         (
             Some(tabs::strip(
                 root,
                 key,
                 tile.tabs(),
                 selected.map(|tab| tab.id()),
-                width - theme::SCROLL_BAR_WIDTH,
+                if actions_below {
+                    title_room
+                } else {
+                    title_room - theme::MIN_TARGET - S
+                },
                 arranging,
                 cx,
             )),
@@ -763,11 +777,6 @@ pub(super) fn render(
         )
     } else {
         (None, None)
-    };
-    let strip_room = if strip.is_some() {
-        Density::Read.row() + S
-    } else {
-        px(0.0)
     };
     let height = px(rect.height);
     let mut controls = Vec::new();
@@ -784,21 +793,17 @@ pub(super) fn render(
         }
     } else {
         let mut view = if let Some((tab, kind)) = &active {
-            let reserved = if entry_actions || !tile.tabs().has_strip() {
-                2.0
-            } else {
-                1.0
-            };
+            let reserved = 1 + u32::from(entry_actions) + u32::from(!has_strip);
             let room = Room {
                 key: tab.clone(),
                 width,
-                height: height - strip_room,
-                actions: (width
-                    - theme::SCROLL_BAR_WIDTH
-                    - title_width
-                    - (theme::MIN_TARGET + XS) * reserved
-                    - S)
-                    .max(px(0.0)),
+                height,
+                actions: if actions_below {
+                    (title_room - S).max(px(0.0))
+                } else {
+                    (title_room - title_width - (theme::MIN_TARGET + XS) * reserved as f32 - S)
+                        .max(px(0.0))
+                },
             };
             let view = tiles::view(root, kind, &room, window, cx);
             if !matches!(view.body, Body::Rows(_))
@@ -807,16 +812,14 @@ pub(super) fn render(
                 window.focus(&focus, cx);
             }
             view
-        } else if entry_fits {
-            View::body(tiles::entries::empty(key, cx))
         } else {
             View::body(Body::Empty {
                 words: "No tabs".into(),
-                action: None,
+                action: entry_fits.then(|| tiles::entries::pin_first(key, cx)),
             })
         };
         if let Some((tab, kind)) = &active
-            && !tile.tabs().has_strip()
+            && !has_strip
         {
             controls.push(tabs::close_button(root, tab, kind.title().words(), cx));
         }
@@ -835,6 +838,67 @@ pub(super) fn render(
         _ => None,
     });
     let mark = warning.map(|words| missing_status(part("missing"), words));
+    let heading = match tab_header {
+        Some(header) => header,
+        None => {
+            let caption = div()
+                .id(part("title-words"))
+                .w_full()
+                .child(title_words(&title, if focused { c.text } else { c.muted }))
+                .with_tooltip(title.to_string());
+            if let Some(tab) = selected {
+                let name = tab.kind().title().to_string();
+                kit::target(
+                    caption
+                        .role(gpui::Role::Tab)
+                        .aria_label(name.clone())
+                        .aria_selected(true),
+                    format!("tab {name}"),
+                )
+                .into_any_element()
+            } else {
+                caption.into_any_element()
+            }
+        }
+    };
+    let actions = (!view.actions.is_empty()).then(|| {
+        let actions = div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(XS)
+            .children(view.actions);
+        if let Some(active) = &presentation {
+            div()
+                .flex_none()
+                .child(gate(InputOwner::Tab(active.clone()), false, actions, cx))
+                .into_any_element()
+        } else {
+            actions.into_any_element()
+        }
+    });
+    let action_room = if actions_below {
+        Density::Read.control()
+    } else {
+        px(0.0)
+    };
+    let (controls, inline, below) = if actions_below {
+        let below = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .gap(S)
+            .h(action_room)
+            .flex_none()
+            .pr(theme::SCROLL_BAR_WIDTH)
+            .children(controls)
+            .children(actions);
+        (Vec::new(), None, Some(below))
+    } else {
+        (controls, actions, None)
+    };
     let title_line = div()
         .flex()
         .flex_row()
@@ -842,39 +906,11 @@ pub(super) fn render(
         .gap(S)
         .h(Density::Read.row())
         .flex_none()
-        // Its end is where the body's words may end: the scroll lane is no status's or
-        // action's room (`Room::content_width`).
         .pr(theme::SCROLL_BAR_WIDTH)
-        .child(
-            div()
-                .id(part("title-words"))
-                .flex_1()
-                .min_w_0()
-                .child(title_words(&title, if focused { c.text } else { c.muted }))
-                .with_tooltip(title.to_string()),
-        )
+        .child(div().flex_1().min_w_0().child(heading))
         .children(controls)
         .children(mark)
-        // No box for no actions: a status that ends the line ends at its end, not a gap before.
-        .when(!view.actions.is_empty(), |line| {
-            let actions = div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(XS)
-                .children(view.actions);
-            if let Some(active) = &presentation {
-                line.child(div().flex_none().child(gate(
-                    InputOwner::Tab(active.clone()),
-                    false,
-                    actions,
-                    cx,
-                )))
-            } else {
-                line.child(actions)
-            }
-        });
+        .children(inline);
     // The rule under the title line: a hairline, or the accent while the tile holds the
     // keyboard, in one slot of the accent's width.
     let rule = div()
@@ -898,10 +934,9 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .child(title_line)
+        .children(below)
         .child(rule)
-        .children(strip.map(|strip| div().pr(theme::SCROLL_BAR_WIDTH).child(strip)))
-        .child(kit::gap(S))
-        .when(strip_room > px(0.0), |header| header.child(kit::gap(S)));
+        .child(kit::gap(S));
     let keep = match &view.body {
         Body::Rows(rows) => rows.1.max(Density::Read.row()),
         _ => Density::Read.row(),
@@ -910,7 +945,7 @@ pub(super) fn render(
         width,
         height,
         footer_least,
-        strip_room,
+        action_room,
     };
     let mut pane = kit::Pane::new(part("pane"))
         .flush()

@@ -9,6 +9,7 @@ use gpui::{
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use kit::WithTooltip as _;
+use std::cell::Cell;
 use std::rc::Rc;
 
 const TAB_MOST: Pixels = px(160.0);
@@ -16,6 +17,7 @@ const TAB_MOST: Pixels = px(160.0);
 #[derive(Default)]
 pub(super) struct State {
     scroll: ScrollHandle,
+    width: Rc<Cell<Pixels>>,
     revealed: Option<(Tabs, TabId, i32)>,
     pub(super) search: entries::Picker,
     pub(super) search_rows: gpui::UniformListScrollHandle,
@@ -117,7 +119,11 @@ pub(super) fn add(
     if can_leave(root, key, window, cx)
         && let Some(held) = root.app.screen.hold(key.clone())
     {
-        let result = root.app.screen.commit(held, OnTile::AddTab(kind));
+        let preferred = super::current_tab(root, key).map(|tab| tab.tab().clone());
+        let result = root
+            .app
+            .screen
+            .commit(held, OnTile::add_tab(kind, preferred));
         super::tab_changed(root, result, window, cx);
     }
 }
@@ -171,7 +177,7 @@ pub(super) fn add_menu(
         let blocked = if kind.is_lookup() && has_lookup {
             Some("This grid has the Lookup tab.")
         } else {
-            too_small(data, kind.spec().least, false)
+            too_small(data, kind.spec().least)
         };
         let key = key.clone();
         menu = menu.item(
@@ -188,7 +194,7 @@ pub(super) fn add_menu(
     let key = key.clone();
     menu.item(
         kit::MenuItem::new("Entry")
-            .blocked(too_small(data, crate::screen::ENTRY_LEAST, true))
+            .blocked(too_small(data, crate::screen::ENTRY_LEAST))
             .on_click(cx.listener(move |root, _, window, cx| {
                 if tile::plays_on(root, window, cx, key.grid()) {
                     entries::open_search(root, &key, cx);
@@ -199,16 +205,8 @@ pub(super) fn add_menu(
     .into_any_element()
 }
 
-pub(super) fn too_small(
-    tile: &Tile,
-    body: crate::screen::Span,
-    entry: bool,
-) -> Option<&'static str> {
-    let least = if tile.tabs().as_slice().is_empty() && !entry {
-        body
-    } else {
-        tile.tabs().least_with(body)
-    };
+pub(super) fn too_small(tile: &Tile, body: crate::screen::Span) -> Option<&'static str> {
+    let least = tile.tabs().least_with(body);
     let span = tile.place.span();
     (span.cols < least.cols || span.rows < least.rows)
         .then_some("Make the tile larger to add this tab.")
@@ -241,6 +239,23 @@ pub(super) fn key(
     true
 }
 
+pub(super) fn preferred_width(list: &Tabs, window: &mut Window) -> Pixels {
+    let control = Density::Read.control();
+    let labels: Pixels = list
+        .as_slice()
+        .iter()
+        .map(|tab| {
+            kit::measure::width(window, Type::Small, tab.kind().title().words()).min(TAB_MOST)
+                + S * 2.0
+        })
+        .fold(px(0.0), |total, next| total + next);
+    minimum_width().max(labels + control * 2.0)
+}
+
+pub(super) fn minimum_width() -> Pixels {
+    Density::Read.control() * 3.0 + MIN_TARGET + S + XS
+}
+
 /// The tabs, in their sideways scroll, with `‹` `›` at the ends while there is more that way.
 pub(super) fn strip(
     root: &mut SplatRoot,
@@ -256,6 +271,8 @@ pub(super) fn strip(
     let shown = tabs.iter().position(|tab| Some(tab.id()) == selected);
     let state = &mut root.pages.screen.tile(key, cx).tabs;
     let handle = state.scroll.clone();
+    let outer_width = state.width.clone();
+    let measured = outer_width.get();
     // The shown tab comes whole into view each time it changes, and when the strip's width
     // does (an arrow that comes or goes changes it).
     let strip = f32::from(handle.bounds().size.width) as i32;
@@ -282,7 +299,8 @@ pub(super) fn strip(
         .track_scroll(&handle);
     // A tab's name fits the strip between both arrows, with the shown tab's close beside it.
     let control = Density::Read.control();
-    let tab_most = (width - control * 3.0 - S - XS)
+    let room = if measured > px(0.0) { measured } else { width };
+    let tab_most = (room - control * 3.0 - S - XS)
         .min(TAB_MOST)
         .max(MIN_TARGET);
     for (at, item) in tabs.iter().enumerate() {
@@ -368,10 +386,12 @@ pub(super) fn strip(
     let edges = more_tabs(offset, most);
     let check = {
         let handle = handle.clone();
-        move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut gpui::App| {
+        move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut gpui::App| {
             let (offset, most) = (handle.offset().x, handle.max_offset().x);
             let width = f32::from(handle.bounds().size.width) as i32;
-            if more_tabs(offset, most) != edges
+            let resized = outer_width.replace(bounds.size.width) != bounds.size.width;
+            if resized
+                || more_tabs(offset, most) != edges
                 || width != strip
                 || seen_tabs(&handle, count) != seen
             {
@@ -417,7 +437,7 @@ pub(super) fn strip(
                 .size(Density::Read.control())
                 .into_any_element()
         })
-        .child(gpui::canvas(|_, _, _| (), check).absolute().size_0())
+        .child(gpui::canvas(|_, _, _| (), check).absolute().size_full())
         .into_any_element()
 }
 

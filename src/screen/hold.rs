@@ -48,7 +48,7 @@ pub trait Target: sealed::Sealed + Sized {
         Footer::Page
     }
     /// What the screen shows again when `act`'s Undo puts the bytes back.
-    fn shows_after_undo(&self, _act: &Self::Act) -> super::write::Shows {
+    fn shows_after_undo(&self, _act: &Self::Act, _was: &Self::Was) -> super::write::Shows {
         super::write::Shows::Nothing
     }
 }
@@ -85,7 +85,24 @@ pub enum OnTile {
     Resize(Span),
     Remove,
     /// Add a view to the end of this tile's tabs.
-    AddTab(Kind),
+    AddTab(AddTab),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddTab {
+    id: TabId,
+    kind: Kind,
+    preferred: Option<TabId>,
+}
+
+impl OnTile {
+    pub fn add_tab(kind: Kind, preferred: Option<TabId>) -> Self {
+        Self::AddTab(AddTab {
+            id: TabId::new(),
+            kind,
+            preferred,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -339,14 +356,14 @@ impl Target for TileKey {
                     .map_err(Why::Grid)?;
                 Ok(Told::of(Verb::Remove, &title))
             }
-            OnTile::AddTab(kind) => {
+            OnTile::AddTab(AddTab { id, kind, .. }) => {
                 let title = kind.title();
                 let verb = if matches!(kind, Kind::Entry(_)) {
                     Verb::Pin
                 } else {
                     Verb::Add
                 };
-                let id = grid.add_tab(self.tile(), kind)?;
+                let id = grid.add_tab(self.tile(), id, kind)?;
                 Ok(Told::of(verb, title.words()).select(self.clone(), Some(id)))
             }
         }
@@ -359,6 +376,19 @@ impl Target for TileKey {
                 tile: self.tile().clone(),
             },
             OnTile::Move { .. } | OnTile::Resize(_) | OnTile::Remove => Footer::Page,
+        }
+    }
+
+    fn shows_after_undo(&self, act: &OnTile, was: &Tile) -> super::write::Shows {
+        match act {
+            OnTile::AddTab(AddTab { preferred, .. }) => super::write::Shows::Tab(TabSelection {
+                tile: self.clone(),
+                preferred: was
+                    .tabs()
+                    .selected(preferred.as_ref())
+                    .map(|tab| tab.tab().id().clone()),
+            }),
+            _ => super::write::Shows::Nothing,
         }
     }
 }
@@ -389,8 +419,11 @@ impl Target for TabKey {
         })
     }
 
-    fn shows_after_undo(&self, _: &OnTab) -> super::write::Shows {
-        super::write::Shows::Tab(self.clone())
+    fn shows_after_undo(&self, _: &OnTab, _: &Tab) -> super::write::Shows {
+        super::write::Shows::Tab(TabSelection {
+            tile: self.tile_key().clone(),
+            preferred: Some(self.tab().clone()),
+        })
     }
 
     fn footer(&self, _: &OnTab) -> Footer {
@@ -542,7 +575,7 @@ impl DmScreen {
             Some(_) => {}
         }
         let footer = target.footer(&act);
-        let shows = target.shows_after_undo(&act);
+        let shows = target.shows_after_undo(&act, &was);
         let mut next = screen.clone();
         let mut told = match target.apply(&mut next, act) {
             Ok(told) => told,

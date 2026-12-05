@@ -4057,7 +4057,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | Kind | Title | Least (columns × rows) | Default |
 | --- | --- | --- | --- |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
-| Entries | `Entries` | 3 × 3 | 4 × 6 |
+| Entry | The entry's name | 3 × 3 | 4 × 6 |
 | Lookup | `Lookup` | 4 × 6 | 4 × 8 |
 | Party | `Party` | 2 × 2 | 4 × 3 |
 | Encounters | `Fights and groups` | 3 × 2 | 4 × 4 |
@@ -4163,13 +4163,14 @@ Each kind has a least span, below which a resize stops, and a default span for a
   every tile kind and **Entry**, which opens the entry search below the title. If a view
   needs a larger tile, the menu says so. Arrange moves and resizes the box. Choose a tab in
   Arrange to open that tab's settings.
-- A tile with several tabs shows the shared strip under the title. A single pinned entry keeps
-  the strip. Names use `Small` and keep one line. The active tab has the accent underline.
+- A single tab supplies the tile title. With several tabs, their names fill the title line.
+  The controls sit beside the names or move below them when space is tight. Names use `Small`
+  and keep one line. The active tab has the accent underline.
   Arrows scroll to the next whole tab. Selecting a tab brings it fully into view.
 - Ctrl+Tab and Ctrl+Shift+Tab cycle while the tile holds the keyboard. Ctrl+W and the active
   tab's close action close it with Undo. The next tab is selected, or the previous one at
   the end. The last close leaves an empty tile with **Add tab**. Undo restores and selects
-  the closed tab.
+  the closed tab. Undo of Add or Pin restores the view shown before the new tab.
 - Ctrl+K selects a Lookup tab on this grid and focuses its search. When another tab is active,
   Lookup can also open as the side panel. Ctrl+J can select a tab on this session's note.
 - A tab keeps its own scroll position and editor caret. Menus and entry search close when

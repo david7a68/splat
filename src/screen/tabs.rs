@@ -11,6 +11,10 @@ use std::sync::Arc;
 pub struct TabId(String);
 
 impl TabId {
+    pub(super) fn new() -> Self {
+        Self(crate::hermetic::new_uuid().to_string())
+    }
+
     // A machine can read an old selection after another machine synced the converted file.
     pub(super) fn legacy_entry(reference: &PinRef) -> Self {
         Self(format!("entry:{}", reference.as_str()))
@@ -99,8 +103,8 @@ impl Tabs {
         Some(SelectedTab { tabs, at })
     }
 
-    pub(super) fn push(&mut self, kind: Kind) -> TabId {
-        self.push_named(crate::hermetic::new_uuid().to_string(), kind, Map::new())
+    pub(super) fn push(&mut self, id: TabId, kind: Kind) -> TabId {
+        self.push_named(id.0, kind, Map::new())
     }
 
     fn push_named(&mut self, id: String, kind: Kind, extra: Map<String, Value>) -> TabId {
@@ -147,11 +151,16 @@ impl Tabs {
     }
 
     pub fn has_strip(&self) -> bool {
-        self.0.len() > 1 || matches!(self.0.as_slice(), [one] if matches!(one.kind, Kind::Entry(_)))
+        self.0.len() > 1
     }
 
-    fn bodies_least(&self) -> Span {
-        self.0.iter().fold(Span { cols: 1, rows: 1 }, |least, tab| {
+    pub fn least(&self) -> Span {
+        let minimum = if self.has_strip() {
+            strip_span()
+        } else {
+            Span { cols: 1, rows: 1 }
+        };
+        self.0.iter().fold(minimum, |least, tab| {
             let body = tab.kind.spec().least;
             Span {
                 cols: least.cols.max(body.cols),
@@ -160,17 +169,20 @@ impl Tabs {
         })
     }
 
-    pub fn least(&self) -> Span {
-        let mut least = self.bodies_least();
-        least.rows += u32::from(self.has_strip());
-        least
-    }
-
     pub fn least_with(&self, body: Span) -> Span {
-        let least = self.bodies_least();
+        let least = self.least();
+        let strip = if self.0.is_empty() {
+            Span { cols: 1, rows: 1 }
+        } else {
+            strip_span()
+        };
         Span {
-            cols: least.cols.max(body.cols),
-            rows: least.rows.max(body.rows) + 1,
+            cols: least.cols.max(body.cols).max(strip.cols),
+            rows: least.rows.max(body.rows).max(strip.rows),
         }
     }
+}
+
+fn strip_span() -> Span {
+    Span { cols: 3, rows: 2 }
 }

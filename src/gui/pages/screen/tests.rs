@@ -2940,7 +2940,10 @@ fn entry_tile_search() {
     shell.wait_for_index();
     write_screen(&mut shell, &entries_screen(&[], 4, 6));
     shell.wait_for_index();
-    assert!(painted(&mut shell).contains("No entries pinned"));
+    assert!(
+        painted(&mut shell).contains("No tabs"),
+        "an empty tile says No tabs"
+    );
     shell.capture("screen-entries-search__01-empty__1920x1080");
     // The field's Escape comes before the shell's, which would close the Notes panel.
     shell.press("ctrl-j");
@@ -2981,6 +2984,27 @@ fn entry_tile_search() {
         shell.bounds("Search entries to pin").is_none(),
         "the search ended with the Play view"
     );
+    let only_pin = pin_of(&mut shell, "Goblin Boss");
+    write_screen(&mut shell, &entries_screen(&[only_pin], 4, 6));
+    shell.wait_for_index();
+    let frame = shell
+        .bounds("id:screen-tile-table-pins-box")
+        .expect("the entry tile");
+    let title_end = frame.top() + crate::gui::theme::Density::Read.row();
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, bounds)| words == "Goblin Boss"
+                && frame.contains(&bounds.origin)
+                && bounds.bottom() <= title_end),
+        "a single pin supplies the tile's title"
+    );
+    assert!(
+        shell.bounds("tabs pins").is_none(),
+        "a single tab has no second strip"
+    );
+    shell.capture("screen-entries-search__00-single__1920x1080");
     let pins = [
         pin_of(&mut shell, "Goblin Boss"),
         pin_of(&mut shell, "Setting"),
@@ -5253,7 +5277,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     });
     assert_eq!(
         kinds,
-        ["Party", "What happened", "Lookup", "Entries"],
+        ["Party", "What happened", "Lookup", "Empty tile"],
         "Lookup and Entries added"
     );
     shell.click("Add tile");
@@ -5495,16 +5519,24 @@ fn a_tile_kind_keeps_only_view_state() {
         "Option<Stamped<Of, Resolved>>",
         "Option<Stamped<(Uuid, u64), SharedString>>",
         "Option<Stamped<(NoteId, String), ()>>",
+        // The tab strip's scroll and measure, its stamped reveal, and the entry picker.
+        "ScrollHandle",
+        "Rc<Cell<Pixels>>",
+        "Option<(Tabs, TabId, i32)>",
+        "entries::Picker",
+        "gpui::UniformListScrollHandle",
     ];
     let mut used = std::collections::HashSet::new();
-    let folder =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/pages/screen/tiles");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/pages/screen");
     let mut faults = Vec::new();
     let mut seen = 0;
-    for item in std::fs::read_dir(&folder).expect("the kinds' folder") {
-        let path = item.expect("a file").path();
+    let kinds = std::fs::read_dir(folder.join("tiles"))
+        .expect("the kinds' folder")
+        .map(|item| (item.expect("a file").path(), "pub(crate) struct Kept {"));
+    let strip = (folder.join("tabs.rs"), "pub(super) struct State {");
+    for (path, declaration) in kinds.chain(std::iter::once(strip)) {
         let text = std::fs::read_to_string(&path).expect("a kind's source");
-        let Some(start) = text.find("pub(crate) struct Kept {") else {
+        let Some(start) = text.find(declaration) else {
             continue;
         };
         seen += 1;
@@ -7155,7 +7187,10 @@ fn wrong_reference(shell: &mut Shell, tile: Bounds<Pixels>, words: &str, actions
     for action in actions {
         let action = one_target(shell, action);
         assert!(
-            mark.right() + XS <= action.left() || action.right() + XS <= mark.left(),
+            mark.right() + XS <= action.left()
+                || action.right() + XS <= mark.left()
+                || mark.bottom() <= action.top()
+                || action.bottom() <= mark.top(),
             "{words}: the mark {mark:?} is clear of the action {action:?}"
         );
     }
@@ -7190,6 +7225,20 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
         shell.wait_for_index();
         let mixed = "id:screen-tile-table-mixed-box";
         let frame = shell.bounds(mixed).expect("the mixed tile");
+        let strip = shell.bounds("tabs mixed");
+        assert!(
+            strip
+                .is_some_and(|strip| strip.top()
+                    < frame.top() + crate::gui::theme::Density::Read.row() / 2.0),
+            "a mixed tile starts with the tab strip in place of a separate title"
+        );
+        assert!(
+            !shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words.replace('\u{200a}', "").eq_ignore_ascii_case("Tabs")),
+            "a mixed tile has no generic Tabs caption"
+        );
         shell.press("ctrl-k");
         assert!(
             shell.bounds("Close Lookup").is_some(),
@@ -7200,12 +7249,14 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
             painted(&mut shell).contains("Gate Mechanics"),
             "Ctrl+K hands typing to the Lookup search"
         );
-        shell.click("tab Party");
         shell.click("id:screen-table-mixed-tabs-add");
         shell.capture(&format!("screen-tile-tabs__01-add__{}", dims(window)));
-        shell.click("Entry");
-        shell.type_text("gate mechanics");
-        shell.press("enter");
+        let pin = |shell: &mut Shell| {
+            shell.click("Entry");
+            shell.type_text("gate mechanics");
+            shell.press("enter");
+        };
+        pin(&mut shell);
         assert!(
             painted(&mut shell).contains("Every forced trip rolls here."),
             "add Entry opens the Reader for the selected search result"
@@ -7215,6 +7266,13 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
             Some(frame),
             "the mixed tile keeps its box when views change"
         );
+        shell.click("Undo pin “Gate Mechanics”");
+        assert!(
+            shell.bounds("Close Lookup").is_some(),
+            "Undo of Pin returns to the non-first tab shown before it"
+        );
+        shell.click("id:screen-table-mixed-tabs-add");
+        pin(&mut shell);
         shell.capture(&format!("screen-tile-tabs__02-entry__{}", dims(window)));
 
         let path = shell.read(|root| root.app.screen.path().expect("the file"));
@@ -7238,6 +7296,40 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
             fs::read(&path).expect("the file after Undo"),
             before,
             "tab Undo restores the exact hand-formatted bytes"
+        );
+        write_screen(
+            &mut shell,
+            r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+                {"id":"other","col":0,"row":0,"cols":6,"rows":5,"tabs":[
+                    {"id":"party","kind":"party"}
+                ]}
+            ]}]}"#,
+        );
+        shell.press("alt-1");
+        shell.press("ctrl-w");
+        let empty = shell
+            .bounds("id:screen-tile-table-other-box")
+            .expect("the tile remains after its last tab closes");
+        let words = |name: &str, shell: &mut Shell| {
+            shell.texts().iter().any(|(text, bounds)| {
+                text.replace('\u{200a}', "").eq_ignore_ascii_case(name)
+                    && empty.contains(&bounds.center())
+            })
+        };
+        assert!(
+            words("Empty tile", &mut shell),
+            "the last close gives the tile a generic title: {}",
+            painted(&mut shell)
+        );
+        assert!(
+            words("No tabs", &mut shell),
+            "the last close gives the tile an empty body"
+        );
+        shell.capture(&format!("screen-tile-tabs__03-empty__{}", dims(window)));
+        shell.click("Undo close “Party”");
+        assert!(
+            shell.bounds("Close Party").is_some(),
+            "Undo of the last close shows the restored tab"
         );
     }
 }

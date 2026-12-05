@@ -82,7 +82,7 @@ Splat writes the file at the first saved change.
   its ordered `actions` with the same tracker references as the notes. A tab with an unknown kind
   or unreadable settings keeps its fields and shows the fault in its place.
 - The active grid and active tabs are kept on this computer. A tile has the minimum span needed
-  by every view it holds and the tab strip. On load, Splat brings places inside the columns,
+  by every view it holds. On load, Splat brings places inside the columns,
   grows short spans to the minimum, and moves overlapping tiles down to free rows.
 - When a campaign opens, Splat converts version 1 with a checked write. Each old kind becomes
   one tab. Entries become one tab per pin in order, and the remembered pin follows its new ID.

@@ -17,8 +17,6 @@ use std::sync::Arc;
 const RESULTS: usize = 8;
 /// The search field's hint.
 const SEARCH_HINT: &str = "Search entries to pin…";
-/// The empty state.
-pub(crate) const NO_PINS: &str = "No entries pinned";
 
 #[derive(Default)]
 pub(in crate::gui::pages::screen) struct Picker(Option<(Tabs, Search)>);
@@ -205,7 +203,7 @@ pub(in crate::gui::pages::screen) fn open_search(
     let Some(data) = root.app.screen.tile(tile) else {
         return;
     };
-    if super::super::tabs::too_small(data, crate::screen::ENTRY_LEAST, true).is_some() {
+    if super::super::tabs::too_small(data, crate::screen::ENTRY_LEAST).is_some() {
         return;
     }
     let tabs = data.tabs().clone();
@@ -237,7 +235,7 @@ pub(in crate::gui::pages::screen) fn search_button(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let tile = key.clone();
-    kit::IconButton::new(id(key, "pin"), icons::ADD, "Pin an entry")
+    kit::IconButton::new(id(key, "pin"), icons::SEARCH, "Pin an entry")
         .hint("Pin an entry (Alt+N)")
         .on_click(tile::on_tile(key, cx, move |root, _, _, cx| {
             open_search(root, &tile, cx);
@@ -246,19 +244,17 @@ pub(in crate::gui::pages::screen) fn search_button(
         .into_any_element()
 }
 
-pub(in crate::gui::pages::screen) fn empty(key: &TileKey, cx: &mut Context<SplatRoot>) -> Body {
+pub(in crate::gui::pages::screen) fn pin_first(
+    key: &TileKey,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let tile = key.clone();
-    Body::Empty {
-        words: NO_PINS.into(),
-        action: Some(
-            kit::Button::secondary(id(key, "pin-first"), "Pin an entry")
-                .on_click(tile::on_tile(key, cx, move |root, _, _, cx| {
-                    open_search(root, &tile, cx);
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ),
-    }
+    kit::Button::secondary(id(key, "pin-first"), "Pin an entry")
+        .on_click(tile::on_tile(key, cx, move |root, _, _, cx| {
+            open_search(root, &tile, cx);
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 /// The `+` search's field, in the tabs' place.

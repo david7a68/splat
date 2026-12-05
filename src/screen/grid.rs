@@ -135,11 +135,12 @@ impl Tile {
 
     pub fn title(&self) -> Title {
         match self.tabs.as_slice() {
-            [one] if !matches!(one.kind(), Kind::Entry(_)) => one.kind().title(),
+            [] => Title::Kind("Empty tile".to_owned()),
+            [one] => one.kind().title(),
             tabs if tabs.iter().all(|tab| matches!(tab.kind(), Kind::Entry(_))) => {
                 Title::Kind("Entries".to_owned())
             }
-            _ => Title::Kind("Tabs".to_owned()),
+            [first, ..] => first.kind().title(),
         }
     }
 }
@@ -242,7 +243,12 @@ impl Grid {
         Ok(result)
     }
 
-    pub(super) fn add_tab(&mut self, id: &TileId, kind: Kind) -> Result<TabId, super::Why> {
+    pub(super) fn add_tab(
+        &mut self,
+        id: &TileId,
+        tab: TabId,
+        kind: Kind,
+    ) -> Result<TabId, super::Why> {
         self.edit_tabs(id, |tabs| {
             match &kind {
                 Kind::Lookup if tabs.has_lookup() => {
@@ -257,7 +263,7 @@ impl Grid {
                 }
                 _ => {}
             }
-            Ok(tabs.push(kind))
+            Ok(tabs.push(tab, kind))
         })
     }
 

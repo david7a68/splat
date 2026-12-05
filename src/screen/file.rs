@@ -162,27 +162,15 @@ fn read_tabs(
     }
     if version == 1 {
         if fields.get("kind").and_then(Value::as_str) == Some("entries") {
-            return match super::pins::read_legacy(fields.get("pins")) {
-                Ok(pins) => {
-                    fields.remove("kind");
-                    fields.remove("pins");
-                    let tabs = Tabs::from_fields(pins.iter().map(|pin| {
-                        (
-                            TabId::legacy_entry(&pin.entry).as_str().to_owned(),
-                            Kind::Entry(pin.clone()),
-                            Map::new(),
-                        )
-                    }));
-                    (tabs, fields)
-                }
-                Err(reason) => (
-                    Tabs::single(Kind::kept(
-                        fields,
-                        CannotShow::Unreadable(super::kind::sentence(&reason)),
-                    )),
-                    Map::new(),
-                ),
-            };
+            let kind = fields.remove("kind").expect("checked entries");
+            let mut entries = Map::from_iter([("kind".to_owned(), kind)]);
+            if let Some(pins) = fields.remove("pins") {
+                entries.insert("pins".to_owned(), pins);
+            }
+            return (
+                Tabs::from_fields(read_entries("view".to_owned(), entries)),
+                fields,
+            );
         }
         let (kind, extra) = read_kind(fields, &mut has_lookup);
         return (
@@ -198,7 +186,7 @@ fn read_tabs(
     let Some(Value::Array(raw_tabs)) = fields.remove("tabs") else {
         unreachable!("checked list")
     };
-    let tabs = Tabs::from_fields(raw_tabs.into_iter().map(|tab| {
+    let tabs = Tabs::from_fields(raw_tabs.into_iter().flat_map(|tab| {
         let mut fields = match tab {
             Value::Object(fields) => fields,
             value => Map::from_iter([("value".to_owned(), value)]),
@@ -207,10 +195,35 @@ fn read_tabs(
             .remove("id")
             .and_then(|id| id.as_str().map(str::to_owned))
             .unwrap_or_default();
-        let (kind, extra) = read_kind(fields, &mut has_lookup);
-        (id, kind, extra)
+        // Only migration writes this recovery record. A hand edit can make its pins readable.
+        if fields.get("kind").and_then(Value::as_str) == Some("entries")
+            && fields
+                .keys()
+                .all(|key| matches!(key.as_str(), "kind" | "pins"))
+        {
+            read_entries(id, fields)
+        } else {
+            let (kind, extra) = read_kind(fields, &mut has_lookup);
+            vec![(id, kind, extra)]
+        }
     }));
     (tabs, fields)
+}
+
+fn read_entries(id: String, fields: Map<String, Value>) -> Vec<(String, Kind, Map<String, Value>)> {
+    match super::pins::read_legacy(fields.get("pins")) {
+        Ok(pins) => pins
+            .into_iter()
+            .map(|pin| {
+                let id = TabId::legacy_entry(&pin.entry).as_str().to_owned();
+                (id, Kind::Entry(pin), Map::new())
+            })
+            .collect(),
+        Err(reason) => {
+            let why = CannotShow::Unreadable(super::kind::sentence(&reason));
+            vec![(id, Kind::kept(fields, why), Map::new())]
+        }
+    }
 }
 
 fn read_kind(fields: Map<String, Value>, has_lookup: &mut bool) -> (Kind, Map<String, Value>) {

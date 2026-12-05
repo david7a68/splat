@@ -474,7 +474,7 @@ pub(crate) fn stacked(width: Pixels) -> bool {
 }
 
 /// The Undo a footer line's press names (the page's footer or a tile's): the bytes go back,
-/// and the screen shows again what the act's Undo names (a closed tab comes back shown).
+/// and the screen returns to the selection that the act's Undo names.
 pub(super) fn undo(
     root: &mut SplatRoot,
     ticket: crate::design::results::Ticket,
@@ -482,13 +482,13 @@ pub(super) fn undo(
     cx: &mut gpui::App,
 ) {
     if let Some(tab) = root.app.screen.undo_tab(&ticket)
-        && !tabs::can_leave(root, tab.tile_key(), window, cx)
+        && !tabs::can_leave(root, &tab.tile, window, cx)
     {
         return;
     }
     match root.app.screen.undo(ticket) {
         screen::Undone::PutBack(screen::Shows::Tab(tab)) => {
-            select_tab(root, tab.tile_key(), Some(tab.tab().clone()), window, cx);
+            select_tab(root, &tab.tile, tab.preferred, window, cx);
         }
         screen::Undone::PutBack(screen::Shows::Nothing)
         | screen::Undone::NothingPutBack

@@ -290,7 +290,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         let made = screen
             .commit(held, act.clone())
             .map_err(|refused| refused.reason);
-        if made == Ok(Committed::Written) {
+        if matches!(made, Ok(Committed::Written | Committed::TabsChanged(_))) {
             let after = read(&fs::read(path).unwrap()).unwrap();
             assert_eq!(
                 target.find(&before).as_ref(),
@@ -355,6 +355,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         // An outside change Splat has not read yet: a commit then finds other bytes.
         let mut unread = false;
         let mut tiles: Vec<Held<TileKey>> = Vec::new();
+        let mut tabs: Vec<Held<TabKey>> = Vec::new();
         let mut grids: Vec<Held<GridKey>> = Vec::new();
         let mut seen = screen.revision();
         for step in 0..120 {
@@ -381,8 +382,11 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                 0 | 1 => {
                     let order = shown.tiles();
                     if !order.is_empty() {
-                        let (key, _) = &order[dice.roll(order.len() as u64) as usize];
+                        let (key, tile) = &order[dice.roll(order.len() as u64) as usize];
                         tiles.extend(screen.hold(key.clone()));
+                        if let Some(tab) = tile.tabs().as_slice().last() {
+                            tabs.extend(screen.hold(key.tab_key(tab)));
+                        }
                     }
                     grids.extend(screen.hold(shown.grid_key()));
                 }
@@ -447,10 +451,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                             rows: 1 + dice.roll(4) as u32,
                         }),
                         2 => OnTile::Remove,
-                        _ => OnTile::Move {
-                            col: held.was().place.col(),
-                            row: held.was().place.row(),
-                        },
+                        _ => OnTile::add_tab(Kind::Due, None),
                     };
                     let changed = !screen.still_as_held(&held);
                     let made = checked(&mut screen, &path, held, act, seed);
@@ -458,7 +459,21 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         assert!(made.is_err(), "seed {seed}: a changed target is refused");
                         refused_changed += 1;
                     }
-                    if made == Ok(Committed::Written) {
+                    if matches!(made, Ok(Committed::Written | Committed::TabsChanged(_))) {
+                        written += 1;
+                        unread = false;
+                    }
+                }
+                // Close a tab held on an earlier step.
+                7 if step % 2 == 0 && !tabs.is_empty() => {
+                    let held = tabs.swap_remove(dice.roll(tabs.len() as u64) as usize);
+                    let changed = !screen.still_as_held(&held);
+                    let made = checked(&mut screen, &path, held, OnTab::Close, seed);
+                    if changed {
+                        assert!(made.is_err(), "seed {seed}: a changed tab is refused");
+                        refused_changed += 1;
+                    }
+                    if matches!(made, Ok(Committed::TabsChanged(_))) {
                         written += 1;
                         unread = false;
                     }
@@ -1093,8 +1108,8 @@ fn pins_keep_their_order_and_the_tab_shown() {
         "close at the end chooses the predecessor"
     );
     assert_eq!(
-        closed.selected(Some(mill.id())).unwrap().tab().id(),
-        goblin.id(),
+        closed.selected(Some(mill.id())).map(|tab| tab.tab().id()),
+        Some(goblin.id()),
         "an absent remembered ID falls back"
     );
     closed.close(goblin.id()).expect("the last tab can close");
@@ -2097,7 +2112,9 @@ fn opening_a_legacy_screen_advances_to_tab_ids() {
         br#"{"version":1,"grids":[{"id":"table","name":"Table","tiles":[
         {"id":"pins","col":0,"row":0,"cols":4,"rows":4,"kind":"entries","pins":[
             {"entry":"srd:creature/goblin","name":"Goblin"},
-            {"entry":"srd:creature/owl","name":"Owl"}]}]}]}"#,
+            {"entry":"srd:creature/owl","name":"Owl"}]},
+        {"id":"bad","col":4,"row":0,"cols":4,"rows":4,"kind":"entries","pins":3,
+            "later":{"check":true}}]}]}"#,
     )
     .unwrap();
     let mut screen = DmScreen::default();
@@ -2107,7 +2124,7 @@ fn opening_a_legacy_screen_advances_to_tab_ids() {
         false,
         &crate::state_context::StateContext::new(),
     );
-    let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         written["version"], 2,
         "opening the campaign advances its legacy file"
@@ -2123,6 +2140,30 @@ fn opening_a_legacy_screen_advances_to_tab_ids() {
         ["entry:srd:creature/goblin", "entry:srd:creature/owl"],
         "legacy IDs encode the pin references in file order"
     );
+    assert!(
+        matches!(
+            only_kind(screen.screen().unwrap().grids()[0].tile(&TileId("bad".into())).unwrap()),
+            Kind::Unknown(bad) if matches!(bad.why(), CannotShow::Unreadable(_))
+        ),
+        "a converted unreadable pin list keeps its parse error"
+    );
+    written["grids"][0]["tiles"][1]["tabs"][0]["pins"] = serde_json::json!([
+        {"entry":"srd:creature/wolf","name":"Wolf"}
+    ]);
+    fs::write(&path, serde_json::to_vec(&written).unwrap()).unwrap();
+    screen.read_file();
+    let repaired = screen.screen().unwrap().grids()[0]
+        .tile(&TileId("bad".into()))
+        .unwrap();
+    assert!(
+        matches!(only_kind(repaired), Kind::Entry(pin) if pin.name == "Wolf"),
+        "a corrected legacy pin list opens as entry tabs"
+    );
+    assert_eq!(
+        repaired.extra.get("later"),
+        Some(&serde_json::json!({"check":true})),
+        "a repaired entry tile keeps its other fields"
+    );
 }
 
 #[test]
@@ -2137,7 +2178,7 @@ fn a_tab_that_does_not_fit_is_refused_before_writing() {
         act(
             &mut screen,
             |screen| tile_key(screen, "short"),
-            OnTile::AddTab(Kind::Lookup)
+            OnTile::add_tab(Kind::Lookup, None)
         ),
         Err(Reason::Rule(Why::Grid(Refused::UnderLeast))),
         "a background tab must fit before it is written"
