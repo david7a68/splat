@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub enum CampaignAct {
     UndoDiscard,
     UndoRegister,
+    UndoRemove,
     BuildEncounter,
     RegisterAsNew,
 }
@@ -28,6 +29,9 @@ enum FormResult {
     /// The campaign just added or the copy just registered. It ends with the next add, the
     /// registered campaign's removal, and the copy's Undo.
     Added,
+    /// The campaign just removed from Splat: its Undo registers it again at its place. It ends
+    /// with the next removal (a new result) and its Undo.
+    Removed,
 }
 
 impl crate::design::results::Owner for FormResult {
@@ -45,6 +49,13 @@ enum FormKept {
         path: String,
     },
     Added(String),
+    /// What `Remove from Splat` took: the registration, its place in the list, and the campaign
+    /// it opened in its place (when the removed one was open).
+    Removed {
+        campaign: Campaign,
+        at: usize,
+        opened: Option<Option<Uuid>>,
+    },
 }
 
 impl crate::design::results::Kept for FormKept {
@@ -60,6 +71,7 @@ impl crate::design::results::Kept for FormKept {
         match self {
             Self::Discarded { campaign, .. } => FormResult::Discarded(*campaign),
             Self::Added(_) => FormResult::Added,
+            Self::Removed { .. } => FormResult::Removed,
         }
     }
 }
@@ -657,13 +669,6 @@ impl Campaigns {
         }
     }
 
-    fn save(&mut self, data: UserData) {
-        match self.persist(data) {
-            Ok(()) => self.clear_form(),
-            Err(error) => self.error = Some(error),
-        }
-    }
-
     pub fn link(&mut self, remote_id: Option<String>) -> Result<(), String> {
         let id = self
             .data
@@ -808,7 +813,7 @@ impl Campaigns {
     fn added(&self) -> Option<&str> {
         match self.results.get(&FormResult::Added)?.value() {
             FormKept::Added(words) => Some(words),
-            FormKept::Discarded { .. } => None,
+            FormKept::Discarded { .. } | FormKept::Removed { .. } => None,
         }
     }
 
@@ -833,6 +838,32 @@ impl Campaigns {
             .get(&FormResult::Added)
             .expect("an add or copy result")
             .ticket_for_caller_test()
+    }
+
+    /// `Undo remove`: the removed registration comes back at its place. The campaign it was
+    /// open comes back open only while the one the removal opened in its place still is; other
+    /// changes made since stay. A folder registered again since refuses, with its reason.
+    fn register_again(
+        &mut self,
+        campaign: &Campaign,
+        at: usize,
+        opened: Option<Option<Uuid>>,
+    ) -> Result<(), String> {
+        if self
+            .data
+            .campaigns
+            .iter()
+            .any(|known| known.id == campaign.id || known.path == campaign.path)
+        {
+            return Err(format!("{} is in Splat again.", campaign.name));
+        }
+        let mut data = self.data.clone();
+        data.campaigns
+            .insert(at.min(data.campaigns.len()), campaign.clone());
+        if opened.is_some_and(|opened| opened == data.active_campaign_id) {
+            data.active_campaign_id = Some(campaign.id);
+        }
+        self.persist(data)
     }
 
     fn undo_copy_files(&mut self) -> Result<(), String> {
@@ -923,6 +954,29 @@ impl Campaigns {
                 Said::new(words).undo(undo).choice(build()).into()
             }));
         }
+        if list && let Some(shown) = self.results.get(&FormResult::Removed) {
+            // Its Undo can open the campaign again, so it waits for what blocks a switch.
+            let reason = locked
+                .and_then(Sentence::outside)
+                .unwrap_or(splat::sentence!(
+                    "Save or discard your changes to change campaigns."
+                ));
+            messages.kept(shown.outcome(frame, |kept| {
+                let name = match kept {
+                    FormKept::Removed { campaign, .. } => campaign.name.as_str(),
+                    FormKept::Discarded { .. } | FormKept::Added(_) => "",
+                };
+                Said::new(footer_words(&format!(
+                    "Removed {name} from Splat. Its folder stays."
+                )))
+                .undo(
+                    UndoStep::of(Verb::Remove, name)
+                        .pressed_as(A::from(CampaignAct::UndoRemove))
+                        .locked_when(locked.is_some(), reason),
+                )
+                .into()
+            }));
+        }
         if let Some(error) = &self.error {
             let mut fault = FaultMessage::new(&NotDone::words(error));
             if error.contains("registered at another folder") {
@@ -961,7 +1015,9 @@ impl Campaigns {
                         name,
                         path,
                     } if Some(*campaign) == editing => Ok((name.clone(), path.clone())),
-                    FormKept::Discarded { .. } | FormKept::Added(_) => Err(()),
+                    FormKept::Discarded { .. } | FormKept::Added(_) | FormKept::Removed { .. } => {
+                        Err(())
+                    }
                 });
                 if let Ok((_, (name, path))) = undone {
                     self.name = name;
@@ -973,7 +1029,25 @@ impl Campaigns {
                     self.error = Some(error);
                 }
             }
-            (CampaignAct::UndoDiscard | CampaignAct::UndoRegister, None) => {}
+            (CampaignAct::UndoRemove, Some(ticket)) => {
+                let mut results = std::mem::take(&mut self.results);
+                let undone = results.undo_by(ticket, |kept| match kept {
+                    FormKept::Removed {
+                        campaign,
+                        at,
+                        opened,
+                    } => self.register_again(campaign, *at, *opened),
+                    FormKept::Discarded { .. } | FormKept::Added(_) => Err("Nothing to undo.".into()),
+                });
+                self.results = results;
+                if let Err(design::results::ByTicket::Failed(error)) = undone {
+                    self.error = Some(error);
+                }
+            }
+            (
+                CampaignAct::UndoDiscard | CampaignAct::UndoRegister | CampaignAct::UndoRemove,
+                None,
+            ) => {}
             (CampaignAct::BuildEncounter, _) => self.build_encounter(),
             (CampaignAct::RegisterAsNew, _) => {
                 if let Err(error) = self.register_campaign_copy() {

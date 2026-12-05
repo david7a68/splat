@@ -194,10 +194,13 @@ fn edit_details_discard_and_undo() {
         Some(other.id),
         "the form and its draft stay"
     );
-    // Without the block, Save details saves.
+    // Without the block, Ctrl+S in the field presses Save details: B's details change, and the
+    // open campaign stays open (a save of details opens nothing).
     shell.update(|root, _, _| root.app.lookup.discard_generated());
-    shell.click("Save details");
+    shell.click(&format!("id:campaign_name-{}", other.id));
+    shell.press("ctrl-s");
     assert_eq!(stored(&mut shell), Some(format!("{} Renamed", other.name)));
+    assert_eq!(shell.read(|root| root.app.campaigns.active_id()), active);
 }
 
 /// Remove… opens the confirm dialog; Escape keeps the campaign; Remove from Splat forgets it.
@@ -205,6 +208,19 @@ fn edit_details_discard_and_undo() {
 fn remove_asks_first() {
     let mut shell = settings("settings", Seed::Campaign);
     after_the_account_steps(&mut shell);
+    // The version, as one quiet line.
+    let version = format!("Splat {}", crate::commands::VERSION);
+    assert!(shell.texts().iter().any(|(text, _)| *text == version));
+    // The switcher's last item opens the add form, also while there are campaigns.
+    shell.click("Library");
+    let switcher = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Active campaign: "))
+        .expect("the switcher");
+    shell.click(&switcher);
+    shell.click("Add campaign");
+    assert_eq!(shell.read(|root| root.app.page), Page::Settings);
+    assert!(shell.read(|root| root.pages.settings.add_open), "the add form opens");
     let second = shell.read(|root| root.app.campaigns.all()[1].clone());
     let count = shell.read(|root| root.app.campaigns.all().len());
     shell.click(&format!("id:campaign-more-{}", second.id));
@@ -220,6 +236,37 @@ fn remove_asks_first() {
     shell.click("Remove from Splat");
     assert_eq!(shell.read(|root| root.app.campaigns.all().len()), count - 1);
     assert!(shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)));
+    let order = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .campaigns
+                .all()
+                .iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let active = |shell: &mut Shell| shell.read(|root| root.app.campaigns.active_id());
+    // A: the open campaign's removal opens the first one left, and says so with Undo. The
+    // earlier removal's result (B, unrelated) ends: one removal result at a time.
+    let first = shell.read(|root| root.app.campaigns.active_campaign().expect("one is open"));
+    let before = order(&mut shell);
+    shell.click(&format!("id:campaign-more-{}", first.id));
+    shell.click("Remove…");
+    shell.click("Remove from Splat");
+    assert!(active(&mut shell).is_some_and(|id| id != first.id), "another opens");
+    assert!(shell.bounds(&format!("Undo remove {}", second.name)).is_none());
+    shell.capture("settings__15-campaign-removed__1200x800");
+    // Undo of A: its registration comes back at its place, open again.
+    shell.click(&format!("Undo remove {}", first.name));
+    assert_eq!(order(&mut shell), before);
+    assert_eq!(active(&mut shell), Some(first.id));
+    assert!(shell.bounds(&format!("Undo remove {}", first.name)).is_none());
+    // The window's title names the open campaign and the page.
+    assert_eq!(
+        shell.read(|root| root.title.clone()),
+        format!("{} · Settings — Splat", first.name)
+    );
 }
 
 /// With no campaign, the add form is open; Add waits for a name and a folder, then adds the
