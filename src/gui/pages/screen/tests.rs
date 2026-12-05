@@ -615,10 +615,16 @@ fn keys_move_between_tiles_and_grids() {
         shell.press(key);
         assert_eq!(pane(&mut shell), want, "step {step}: {key}");
     }
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("fight"),
-        "F6 gives the tile's box the keyboard"
+    assert!(
+        shell.update(|root, window, _| {
+            root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
+                loaded
+                    .tiles
+                    .iter()
+                    .any(|(key, state)| key.tile().0 == "fight" && state.focus.is_focused(window))
+            })
+        }),
+        "F6 gives the tile's box itself the keyboard"
     );
     shell.press("alt-1");
     assert_eq!(
