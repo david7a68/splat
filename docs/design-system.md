@@ -3807,7 +3807,11 @@ shows part of the session being played or of the campaign. Its tiles act only in
 played, the page is the empty state `No session is being played`. Its words say when a session plays (a fight
 is open, a recording is live, or its note is dated today or later), and its next steps follow as controls:
 `Resume fight` (primary) while a fight is paused, `New session` (on Sessions, primary when no fight is
-paused), and `Arrange`. Arrange needs no session: it shows the grid with its tiles' stand-ins. Its rail
+paused), and `Arrange`. Arrange needs no session: it shows the grid with its tiles' stand-ins. `Arrange`
+waits, with its reason under the controls in muted `Small`, while the room is stacked (the band's words) or
+`DM screen.json` cannot be read (`Fix DM screen.json to arrange tiles.`); then the file's fault follows, the
+same message as the page's fault view. A press on `New session` goes to the new-session form; one that is
+open already is shown as it is. Its rail
 item `DM screen` is the rail's first item, above the Run slot. No page change happens on its own: a session
 that starts does not open the DM screen.
 
