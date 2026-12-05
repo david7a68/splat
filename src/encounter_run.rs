@@ -9104,6 +9104,9 @@ mod tests {
             run.apply(Command::Tag(1, "x".repeat(start::TAG_LIMIT + 1)))
                 .is_err()
         );
+        // Saved on the score (not the read default), and with rolled HP.
+        run.apply(Command::InitiativeBy(1, start::InitiativeBy::Score))
+            .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let campaign = Uuid::new_v4();
         run.configure_storage(campaign, dir.path(), Initiative::default())
@@ -9112,6 +9115,23 @@ mod tests {
         let reopened = Run::open(&path, campaign).unwrap();
         assert_eq!(hp(&reopened), hp(&run), "the rolled HP stays rolled");
         assert_eq!(rows(&reopened), rows(&run));
+        // A copy, so this run's own file stays its own: Roll NPCs keeps the saved score.
+        let copy = path.with_file_name("Copy.json");
+        fs::copy(&path, &copy).unwrap();
+        let mut again = Run::open(&copy, campaign).unwrap();
+        again.state.random = Random::controlled([3, 3]);
+        again
+            .apply(Command::RollNpcs(Grouping::Individual))
+            .unwrap();
+        assert_eq!(
+            rows(&again)[1..],
+            [score, score],
+            "the saved score stays the score"
+        );
+        assert_eq!(
+            reopened.state.participants[1].tag, "red base",
+            "the tag is saved"
+        );
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains(r#""hp_by": "rolled""#) && text.contains(r#""tag": "red base""#));
         // The same file as a run saved before these fields: none of them, anywhere.
