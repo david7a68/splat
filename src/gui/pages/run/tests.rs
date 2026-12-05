@@ -518,6 +518,24 @@ fn encounter_run_small() {
         "10",
         "I puts the offer in Amount"
     );
+    // Redo beside Undo at the smallest window: after one Undo, a whole target clear of Next turn.
+    shell.press("enter");
+    shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().undo());
+    shell.settle();
+    let redo = shell.read(|root| root.app.encounters.run().unwrap().redo_label());
+    let redo = shell
+        .bounds(&redo.expect("a step to redo"))
+        .expect("Redo shows beside Undo");
+    let next = shell.bounds("Next turn").expect("Next turn");
+    assert!(
+        redo.size.height >= px(24.0),
+        "Redo is a whole target: {redo:?}"
+    );
+    assert!(
+        redo.intersect(&next).is_empty(),
+        "Redo is clear of Next turn: {redo:?} {next:?}"
+    );
+    shell.capture("encounter-run__08b-redo__960x640");
 
     // The Keys panel lists the run's key table first at the narrowest window (the app's keys
     // follow it), and Escape closes it.
@@ -756,9 +774,42 @@ fn encounter_run_setup() {
         run.path().unwrap().to_path_buf()
     });
     shell.click("Begin combat");
+    let phase = |shell: &mut Shell| {
+        shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone())
+    };
+    assert_eq!(phase(&mut shell), Phase::Running);
+    // Undo of Begin combat leaves the run in Setup, and Redo is there too: by its control
+    // beside Undo and by Ctrl+Shift+Z, two Redos put back the fight and the step after it.
+    let fought = shell.update(|root, window, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.run_command(Command::Note(0, "Redo after Begin".into()));
+        window.focus(&root.focus, cx);
+        serde_json::to_value(&root.app.encounters.run().unwrap().state).unwrap()
+    });
+    shell.press("u");
+    shell.press("u");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),
-        Phase::Running
+        phase(&mut shell),
+        Phase::Setup,
+        "U twice undoes Begin combat"
+    );
+    let redo = shell.read(|root| root.app.encounters.run().unwrap().redo_label());
+    let redo = redo.expect("Begin combat to redo");
+    assert!(
+        shell.bounds(&redo).is_some(),
+        "Setup shows Redo beside Undo"
+    );
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        phase(&mut shell),
+        Phase::Running,
+        "Redo begins the fight again"
+    );
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        shell.read(|root| serde_json::to_value(&root.app.encounters.run().unwrap().state).unwrap()),
+        fought,
+        "a second Redo puts back the step after it"
     );
     let reopen = |shell: &mut Shell| {
         shell.click("Close run");
@@ -1857,13 +1908,60 @@ fn run_effects_on_rows() {
         "the row's second line shows the effect: {:?}",
         names()
     );
-    shell.press("u");
-    assert!(
-        !names()
+    let shield = |names: Vec<String>| names.iter().any(|name| name.starts_with("Shield of Faith"));
+    let blinded = |shell: &mut Shell| {
+        participant(shell, "Ember Cultist")
+            .conditions
             .iter()
-            .any(|name| name.starts_with("Shield of Faith")),
-        "U takes the effect off the row"
+            .any(|c| c.name().contains("Blinded"))
+    };
+    // The page has the keyboard (in Amount, Ctrl+Z and Ctrl+Shift+Z are the field's own).
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.settle();
+    shell.press("u");
+    assert!(!shield(names()), "U takes the effect off the row");
+    // The run's history keys leave the keyboard where it was, so they work in a row: U again
+    // takes back the step before (Blinded's removal), and Ctrl+Shift+Z twice puts both back, in
+    // order, with no move of the focus.
+    shell.press("u");
+    assert!(blinded(&mut shell), "a second U puts Blinded back");
+    shell.press("ctrl-shift-z");
+    assert!(
+        !blinded(&mut shell),
+        "Ctrl+Shift+Z redoes the older step first"
     );
+    assert!(!shield(names()));
+    shell.press("ctrl-shift-z");
+    assert!(shield(names()), "Ctrl+Shift+Z again redoes the effect");
+    // The Redo control beside Undo puts it back too, and then nothing is left to redo.
+    shell.press("u");
+    let redo = shell.read(|root| root.app.encounters.run().unwrap().redo_label());
+    let redo = redo.expect("a step to redo");
+    assert!(shell.bounds(&redo).is_some(), "Redo shows beside Undo");
+    // In a text field, Ctrl+Shift+Z is the field's own Redo, not the run's.
+    shell.click("Amount");
+    shell.type_text("12");
+    shell.press("ctrl-z");
+    let amount =
+        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().amount.clone());
+    assert_eq!(
+        amount(&mut shell),
+        "",
+        "Ctrl+Z in Amount takes back its typing"
+    );
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        amount(&mut shell),
+        "12",
+        "Ctrl+Shift+Z in Amount redoes its typing"
+    );
+    assert!(!shield(names()), "and not the run's step");
+    shell.press("backspace backspace");
+    shell.click(&redo);
+    assert!(shield(names()), "the Redo control redoes the effect");
+    assert!(shell.bounds(&redo).is_none(), "nothing left to redo");
+    shell.press("u");
+    assert!(!shield(names()));
     // The dock's Effect field belongs to its row:
     // its words wait while another row is selected, and Enter adds them to that row only.
     let cultist = participant(&mut shell, "Ember Cultist").key;

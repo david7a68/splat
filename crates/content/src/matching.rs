@@ -1,10 +1,13 @@
 //! Typed words against names and note text: each word on its own, in any order, and with a
 //! small typo allowed. "healing potion" and "potoin of healng" both find Potion of Healing.
 
+mod blocks;
 pub mod choices;
 mod index;
 mod names;
 mod postings;
+#[cfg(any(test, feature = "test-support"))]
+pub use blocks::ENTRIES_VISITED;
 #[cfg(any(test, feature = "test-support"))]
 pub use index::DOCUMENTS_TOKENISED;
 pub use index::WordIndex;

@@ -260,6 +260,8 @@ pub struct Item {
     /// The entry's `splat_reading`, read from its fields on the first ask (`Item::reading`),
     /// so the title and the reader read one value and a frame reads none.
     reading: std::sync::OnceLock<Option<splat::content::Reading>>,
+    /// The first line a link's card shows (`card::first_line`), made on the first ask.
+    first_line: std::sync::OnceLock<String>,
 }
 
 /// A line on one page that links to another page or names it. With no line, only the page
@@ -340,6 +342,9 @@ pub struct ContentIndex {
     /// Every name a note link can use for an item, in item order: its lower-case name, file
     /// stem and path, and its aliases. Headings are not link names.
     link_names: HashMap<String, Vec<usize>>,
+    /// Every item by its lower-case name, in item order: a bold name opens the one item of its
+    /// words (`card::Destination::bold_name`).
+    by_lower: HashMap<String, Vec<usize>>,
     /// Different for each index this process loads, so a cache of its answers can tell when
     /// the index changed.
     generation: u64,
@@ -628,6 +633,7 @@ fn note_items(
         source_text: None,
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
+        first_line: std::sync::OnceLock::new(),
         entry,
     };
     // The reader already shows the name as the title.
@@ -917,6 +923,7 @@ impl ContentIndex {
                 Item {
                     revision: design::memo::Revised::new(()).revision(),
                     reading: std::sync::OnceLock::new(),
+                    first_line: std::sync::OnceLock::new(),
                     duplicate_identity,
                     lower: e.entry.name.to_lowercase(),
                     subtitle: if duplicate_identity {
@@ -1045,6 +1052,11 @@ impl ContentIndex {
         };
         for (position, item) in items.iter().enumerate() {
             index.by_id.insert(item.entry.id, position);
+            index
+                .by_lower
+                .entry(item.lower.clone())
+                .or_default()
+                .push(position);
             if let Some(key) = &item.entry.key {
                 index.by_key.insert(key.clone(), position);
             }
@@ -2497,6 +2509,9 @@ pub struct Lookup {
     /// `Show all` lists every match in place. New words return to five.
     show_all: bool,
     highlight: usize,
+    /// An arrow key moved the highlight to its row, and the field still has its words: the
+    /// highlighted row has the keyboard (its card, `kit::link_card`).
+    arrowed: bool,
     /// An entry the DM asked to see in the Library.
     pub open_in_library: Option<Entry>,
     /// A note or an event the DM asked to see where it lives.
@@ -2740,37 +2755,24 @@ impl Lookup {
             reading.and_then(|place| self.written.iter().position(|note| note.place == place));
     }
 
-    /// An entry named in a note's link, if there is one by that name.
+    /// An entry named in a note's link, if there is one by that name (`card::Destination::
+    /// exact_name`, which its card shows too).
     pub fn open_name(&mut self, name: &str) -> bool {
-        let found = self.index.as_ref().and_then(|index| {
-            let wanted = name.to_lowercase();
-            index
-                .search(&wanted)
-                .into_iter()
-                .find(|at| index.items[*at].lower == wanted)
-        });
-        if let Some(position) = found {
-            self.open_position(position);
-        }
-        found.is_some()
+        let Some(to) = self.index.as_ref().map(|index| index.exact_name(name)) else {
+            return false;
+        };
+        matches!(to, card::Destination::Object { .. }) && self.open_destination(&to)
     }
 
-    /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup.
+    /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup
+    /// (`card::Destination::bold_name`, which its card shows too).
     pub fn open_words(&mut self, words: &str) {
-        let found = self.index.as_ref().and_then(|index| {
-            let wanted = words.to_lowercase();
-            let mut matches = index
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.lower == wanted);
-            let (position, _) = matches.next()?;
-            matches.next().is_none().then_some(position)
-        });
-        if let Some(position) = found {
-            self.open_position(position);
-        } else {
-            self.search_for(words);
+        let to = self.index.as_ref().map(|index| index.bold_name(words));
+        match to {
+            Some(to @ card::Destination::Object { .. }) => {
+                self.open_destination(&to);
+            }
+            _ => self.search_for(words),
         }
     }
 
@@ -2944,24 +2946,39 @@ impl Lookup {
 
     /// Open one entry from a link somewhere else in the app.
     pub fn open_note_link(&mut self, target: &str, from: Option<Uuid>, ctx: &StateContext) {
-        let Some(index) = &self.index else {
-            return;
+        if let Some(index) = &self.index {
+            let to = index.note_link(target, from);
+            self.open_destination(&to);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Open where a link goes (`card::Destination`, the value its card shows): its object, the
+    /// choice between several, or a Timeline event. Whether it went anywhere.
+    pub fn open_destination(&mut self, to: &card::Destination) -> bool {
+        let Some(index) = self.index.clone() else {
+            return false;
         };
-        match index.resolve_link(target, from) {
-            Go::Item(at, heading) => {
-                self.reader.show_heading(heading);
+        match to {
+            card::Destination::Object { id, path, heading } => {
+                let Some(at) = index.place(*id, path) else {
+                    return false;
+                };
+                self.reader.show_heading(heading.clone());
                 self.open_position(at);
             }
-            Go::Many(positions) => {
+            card::Destination::Several { ids, words } => {
+                let positions: Vec<usize> =
+                    ids.iter().filter_map(|&id| index.position(id)).collect();
                 self.show();
                 self.leave_trackers();
                 self.query.clear();
-                self.reader.choose_link(positions, target);
+                self.reader.choose_link(positions, words);
             }
-            Go::Timeline(id) => self.reader.open_timeline = Some(id),
-            _ => {}
+            card::Destination::Timeline(id) => self.reader.open_timeline = Some(id.clone()),
+            card::Destination::Nothing { .. } => return false,
         }
-        ctx.request_repaint();
+        true
     }
 
     pub fn open_position(&mut self, position: usize) {
@@ -3246,6 +3263,8 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
     }
 }
 
+#[path = "lookup/card.rs"]
+pub mod card;
 #[path = "lookup/held.rs"]
 mod held;
 pub use held::{HeldEnd, HeldNpc};
@@ -3682,15 +3701,50 @@ mod tests {
     #[test]
     fn bold_words_open_a_unique_note_and_search_missing_or_ambiguous_names() {
         let (_dir, campaign) = campaign_with(&[
-            ("NPCs/Docket.md", "The clerk.\n"),
+            ("NPCs/Docket.md", "The clerk.\n\n## Ledger\n\nHis book.\n"),
             ("A/Twin.md", "One.\n"),
             ("B/Twin.md", "Two.\n"),
+            ("Places/Room.md", "A room.\n\n## 3\n\nThe third.\n"),
+            ("Places/Room #3.md", "The third room.\n"),
         ]);
         let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
         let mut lookup = Lookup {
             index: Some(index.clone()),
             ..Default::default()
         };
+        // A bold name is its whole words: **Room #3** is the note `Room #3`, not `Room` at a
+        // heading.
+        lookup.open_words("Room #3");
+        assert_eq!(
+            lookup.current,
+            index.position(world::note_id("Places/Room #3.md")),
+            "a bold name with a # opens the note of that whole name"
+        );
+        // A plan's or a session note's link opens the searched item of exactly its name, in any
+        // case: a heading's name too, a part of a name never. The name index finds what the
+        // whole search found.
+        for name in [
+            "docket",
+            "Ledger",
+            "Room #3",
+            "room",
+            "dock",
+            "Twin",
+            "Unknown name",
+        ] {
+            let wanted = name.to_lowercase();
+            let searched = index
+                .search(&wanted)
+                .into_iter()
+                .find(|&at| index.items[at].lower == wanted)
+                .map(|at| index.items[at].entry.id);
+            assert_eq!(index.exact_name(name).object(), searched, "{name:?}");
+        }
+        assert!(
+            index.exact_name("Ledger").object().is_some(),
+            "a heading's name is found"
+        );
+        assert!(!lookup.open_name("dock"), "a part of a name opens nothing");
         lookup.set_query("old search");
         lookup.open_words("docket");
         assert!(lookup.open);
@@ -4741,6 +4795,7 @@ mod tests {
             source_text: None,
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),
+            first_line: std::sync::OnceLock::new(),
         }
     }
 

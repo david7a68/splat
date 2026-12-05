@@ -19,8 +19,12 @@
 //! its own rule, so the results and their order are the rule's.
 //!
 //! The index follows a change of one document ([`WordIndex::apply`]): only that document's words
-//! are read, and only their postings change. A word no document has any longer keeps its place
-//! with no documents, so the index stays a superset and finds nothing more.
+//! are read, and only their postings change. A new word takes the next number and its places in
+//! the sorted words and the suffixes, which are kept in blocks ([`Blocks`]), so a change finds
+//! each place by a binary search, moves at most one block, and visits no other word. A word no
+//! document has any longer keeps its place with no documents, so the index stays a superset and
+//! finds nothing more.
+use super::blocks::Blocks;
 use super::{Postings, Typed, typos_allowed, words};
 use std::collections::HashMap;
 
@@ -30,16 +34,16 @@ use std::collections::HashMap;
 pub struct WordIndex {
     /// How many documents the index was made for.
     len: usize,
-    /// Every different word of the documents, sorted.
+    /// Every different word of the documents, by its number: a word keeps its number while the
+    /// index stands, so a new word moves no other word's number.
     words: Vec<Box<str>>,
-    /// Each word's documents, in order.
+    /// Each word's documents, in order, by the word's number.
     docs: Vec<Vec<u32>>,
-    /// How many documents the words before each word have, summed (one more entry than
-    /// `words`): the size of a prefix range in O(1).
-    before: Vec<usize>,
-    /// Every suffix of every word, as the word and the byte where it starts, sorted by the
-    /// suffix: the words that hold some letters are one range.
-    suffixes: Vec<(u32, u32)>,
+    /// The words' numbers, sorted by their words.
+    sorted: Blocks<u32>,
+    /// Every suffix of every word, as the word's number and the byte where it starts, sorted by
+    /// the suffix: the words that hold some letters are one range.
+    suffixes: Blocks<(u32, u32)>,
     /// The documents that have each character that is not a letter or a digit.
     marks: HashMap<char, Vec<u32>>,
     /// The letters of the longest word: a typed word longer than it by more than the typo limit
@@ -88,13 +92,6 @@ impl WordIndex {
         }
         let mut sorted: Vec<(Box<str>, Vec<u32>)> = by_word.into_iter().collect();
         sorted.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let mut before = Vec::with_capacity(sorted.len() + 1);
-        let mut total = 0;
-        before.push(0);
-        for (_, docs) in &sorted {
-            total += docs.len();
-            before.push(total);
-        }
         let mut suffixes = Vec::new();
         for (at, (word, _)) in sorted.iter().enumerate() {
             let at = u32::try_from(at).expect("fewer than 2^32 words");
@@ -109,13 +106,15 @@ impl WordIndex {
             .map(|word| word.chars().count())
             .max()
             .unwrap_or(0);
+        // Made sorted, so the numbers are in the words' order to start with.
+        let numbers = (0..u32::try_from(words.len()).expect("fewer than 2^32 words")).collect();
         Self {
             longest,
             len,
             words,
             docs,
-            before,
-            suffixes,
+            sorted: Blocks::of(numbers),
+            suffixes: Blocks::of(suffixes),
             marks,
         }
     }
@@ -123,8 +122,8 @@ impl WordIndex {
     /// Document `doc`'s texts change from those `old` gives to those `new` gives (each calls its
     /// `add` with every text, in lower case, as [`WordIndex::new`]'s `texts` does). A `doc` past
     /// the last is a new document. Only these texts are read: the words they lose and gain
-    /// change their postings, and a new word takes its place in the sorted words (a move of the
-    /// words after it, with no document read).
+    /// change their postings, and a new word takes its places (see the module's words): the
+    /// work grows with the document's words, not with the index.
     pub fn apply(
         &mut self,
         doc: usize,
@@ -138,23 +137,17 @@ impl WordIndex {
             .iter()
             .filter(|word| new_words.binary_search(word).is_err())
         {
-            if let Ok(at) = self
-                .words
-                .binary_search_by(|known| (**known).cmp(word.as_str()))
-            {
-                unpost(&mut self.docs[at], number);
+            if let Some(known) = self.number_of(word) {
+                unpost(&mut self.docs[known as usize], number);
             }
         }
         for word in new_words
             .iter()
             .filter(|word| old_words.binary_search(word).is_err())
         {
-            match self
-                .words
-                .binary_search_by(|known| (**known).cmp(word.as_str()))
-            {
-                Ok(at) => post(&mut self.docs[at], number),
-                Err(at) => self.insert_word(at, word, number),
+            match self.number_of(word) {
+                Some(known) => post(&mut self.docs[known as usize], number),
+                None => self.insert_word(word, number),
             }
         }
         for mark in old_marks
@@ -172,12 +165,6 @@ impl WordIndex {
             post(self.marks.entry(*mark).or_default(), number);
         }
         self.len = self.len.max(doc + 1);
-        self.before.truncate(1);
-        let mut total = 0;
-        for docs in &self.docs {
-            total += docs.len();
-            self.before.push(total);
-        }
     }
 
     /// The index has `len` documents: the documents from `len` on were taken out (each `apply`d
@@ -186,24 +173,33 @@ impl WordIndex {
         self.len = len;
     }
 
-    /// `word` (new) at `at` in the sorted words, with its one document: the words after it move
-    /// one place, in the words and in their suffixes, and its own suffixes take their places.
-    fn insert_word(&mut self, at: usize, word: &str, number: u32) {
-        let place = u32::try_from(at).expect("fewer than 2^32 words");
-        self.words.insert(at, word.into());
-        self.docs.insert(at, vec![number]);
-        for entry in &mut self.suffixes {
-            if entry.0 >= place {
-                entry.0 += 1;
-            }
-        }
+    /// The number of `word`, when the index has it.
+    fn number_of(&self, word: &str) -> Option<u32> {
+        let at = self
+            .sorted
+            .partition_point(|&known| &*self.words[known as usize] < word);
+        self.sorted
+            .get(at)
+            .filter(|&known| &*self.words[known as usize] == word)
+    }
+
+    /// `word` (new), with its one document: it takes the next number, its place in the sorted
+    /// words and its suffixes' places. No other word's number or place changes.
+    fn insert_word(&mut self, word: &str, number: u32) {
+        let known = u32::try_from(self.words.len()).expect("fewer than 2^32 words");
+        let at = self
+            .sorted
+            .partition_point(|&other| &*self.words[other as usize] < word);
+        self.words.push(word.into());
+        self.docs.push(vec![number]);
+        self.sorted.insert(at, known);
         for (start, _) in word.char_indices() {
             let tail = &word[start..];
             let from = self
                 .suffixes
                 .partition_point(|&entry| suffix(&self.words, entry) < tail);
             self.suffixes
-                .insert(from, (place, u32::try_from(start).expect("a short word")));
+                .insert(from, (known, u32::try_from(start).expect("a short word")));
         }
         self.longest = self.longest.max(word.chars().count());
     }
@@ -278,22 +274,34 @@ impl WordIndex {
     }
 
     /// The documents that have, for the typed word that finds the fewest, a word it fits: a
-    /// word it starts, or one within its typo limit (`fit`).
+    /// word it starts, or one within its typo limit (`fit`). A typed word's prefix range is read
+    /// only while its count stays under the fewest so far, so the count costs no more than the
+    /// postings the search reads.
     fn word_documents<'a>(&'a self, typed: &Typed, found: &mut Vec<&'a [u32]>) {
-        let fitting = typed.words.iter().map(|word| {
-            let prefix = self.prefix_range(word);
-            let mut typos = Vec::new();
+        let mut fewest: Option<(usize, Vec<u32>)> = None;
+        for word in &typed.words {
+            let mut fitting = Vec::new();
             let limit = typos_allowed(word);
             if limit > 0 {
-                self.typo_words(word, limit, &mut typos);
+                self.typo_words(word, limit, &mut fitting);
             }
-            let count = self.before[prefix.end] - self.before[prefix.start]
-                + self.documents_of(typos.iter().copied());
-            (count, prefix, typos)
-        });
-        if let Some((_, prefix, typos)) = fitting.min_by_key(|(count, ..)| *count) {
-            for word in prefix.chain(typos.into_iter().map(|word| word as usize)) {
-                found.push(&self.docs[word]);
+            let most = fewest.as_ref().map_or(usize::MAX, |(count, _)| *count);
+            let mut count = self.documents_of(fitting.iter().copied());
+            for known in self.starting(word) {
+                if count >= most {
+                    break;
+                }
+                count += self.docs[known as usize].len();
+                fitting.push(known);
+            }
+            // The first of equal counts stays, as `min_by_key` keeps it.
+            if count < most {
+                fewest = Some((count, fitting));
+            }
+        }
+        if let Some((_, fitting)) = fewest {
+            for known in fitting {
+                found.push(&self.docs[known as usize]);
             }
         }
     }
@@ -303,23 +311,26 @@ impl WordIndex {
         words.map(|word| self.docs[word as usize].len()).sum()
     }
 
-    /// The words that start with `start`.
-    fn prefix_range(&self, start: &str) -> std::ops::Range<usize> {
-        let from = self.words.partition_point(|word| &**word < start);
-        let to = from + self.words[from..].partition_point(|word| word.starts_with(start));
-        from..to
+    /// The numbers of the words that start with `start`, in the words' order.
+    fn starting<'a>(&'a self, start: &'a str) -> impl Iterator<Item = u32> + 'a {
+        let from = self
+            .sorted
+            .partition_point(|&known| &*self.words[known as usize] < start);
+        self.sorted
+            .from(from)
+            .take_while(move |&known| self.words[known as usize].starts_with(start))
     }
 
-    /// The words that hold `run`, each once.
+    /// The words that hold `run`, each once, sorted by number.
     fn holding(&self, run: &str) -> Vec<u32> {
         let from = self
             .suffixes
             .partition_point(|&at| suffix(&self.words, at) < run);
-        let to = from
-            + self.suffixes[from..].partition_point(|&at| suffix(&self.words, at).starts_with(run));
-        let mut words: Vec<u32> = self.suffixes[from..to]
-            .iter()
-            .map(|&(word, _)| word)
+        let mut words: Vec<u32> = self
+            .suffixes
+            .from(from)
+            .take_while(|&at| suffix(&self.words, at).starts_with(run))
+            .map(|(word, _)| word)
             .collect();
         words.sort_unstable();
         words.dedup();
@@ -342,9 +353,9 @@ impl WordIndex {
         // `letters`: those letters.
         let mut rows: Vec<Band> = vec![Band::first(typed.len(), limit)];
         let mut letters: Vec<char> = Vec::new();
-        let mut at = 0;
-        while at < self.words.len() {
-            let word = &self.words[at];
+        let mut at = self.sorted.partition_point(|_| false);
+        while let Some(known) = self.sorted.get(at) {
+            let word = &self.words[known as usize];
             let shared = letters
                 .iter()
                 .zip(word.chars())
@@ -368,14 +379,18 @@ impl WordIndex {
             match too_far {
                 Some(end) => {
                     let start = &word[..end];
-                    at += self.words[at..].partition_point(|word| word.starts_with(start));
+                    // The first word after every word that starts with `start`.
+                    at = self.sorted.partition_point(|&other| {
+                        let other = &*self.words[other as usize];
+                        other < start || other.starts_with(start)
+                    });
                 }
                 None => {
                     let last = rows.last().expect("row 0 at least");
                     if last.at(letters.len(), typed.len(), limit) <= limit {
-                        found.push(u32::try_from(at).expect("fewer than 2^32 words"));
+                        found.push(known);
                     }
-                    at += 1;
+                    at = self.sorted.next(at);
                 }
             }
         }
@@ -588,6 +603,7 @@ mod tests {
                 ROWS_HELD.with(|most| most.set(0));
                 let mut walked = Vec::new();
                 index.typo_words(&typed, limit, &mut walked);
+                walked.sort_unstable();
                 let every: Vec<u32> = (0..index.words.len() as u32)
                     .filter(|&at| within(&index.words[at as usize], &typed, limit))
                     .collect();
@@ -689,5 +705,26 @@ mod tests {
         DOCUMENTS_TOKENISED.with(|count| count.set(0));
         index.apply(3, |add| add(&texts[3]), |add| add("zebra"));
         assert_eq!(DOCUMENTS_TOKENISED.with(std::cell::Cell::get), 2);
+        // A change of one document visits about as few entries of the index in a large index
+        // as in a small one: binary searches, never a walk of the words or their suffixes.
+        let mut visits = |documents: usize| {
+            let texts: Vec<String> = (0..documents)
+                .map(|at| format!("{} w{at} {}", seed.word(), seed.word()))
+                .collect();
+            let mut index = build(&texts);
+            let visited = |index: &mut WordIndex, new: &str| {
+                super::super::ENTRIES_VISITED.with(|count| count.set(0));
+                index.apply(3, |add| add(&texts[3]), |add| add(new));
+                super::super::ENTRIES_VISITED.with(std::cell::Cell::get)
+            };
+            let first = visited(&mut index, "quokka narwhal w7");
+            (first, index.candidates(&Typed::new("narwhal")))
+        };
+        let ((small, found_small), (large, found_large)) = (visits(1_000), visits(16_000));
+        assert_eq!((found_small, found_large), (vec![3], vec![3]));
+        assert!(
+            large <= small + small / 2,
+            "a change visits {small} entries of 1,000 documents and {large} of 16,000"
+        );
     }
 }
