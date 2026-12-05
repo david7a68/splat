@@ -153,6 +153,40 @@ fn search_open_and_back() {
         root.app.lookup.showing(),
         crate::lookup::panel_view::Showing::Nothing
     )));
+    // With no words, Lookup lists the entries this window opened last, newest first, each
+    // once: the one Clear took off the screen leads. A press opens one again.
+    let recent: Vec<String> = shell.read(|root| {
+        root.app
+            .lookup
+            .recent()
+            .into_iter()
+            .map(|(_, title)| title)
+            .collect()
+    });
+    assert_eq!(
+        recent.first(),
+        goblin.as_ref(),
+        "the entry Clear took away leads the recent entries: {recent:?}"
+    );
+    let mut once = recent.clone();
+    once.sort();
+    once.dedup();
+    assert!(
+        recent.len() >= 2 && recent.len() <= 5 && once.len() == recent.len(),
+        "a few recent entries, each once: {recent:?}"
+    );
+    assert!(shell.bounds("id:lookup-recent-1").is_some());
+    shell.capture("run-lookup__01-recent-entries__1200x800");
+    shell.click("id:lookup-recent-1");
+    assert_eq!(
+        shell.read(entry_name),
+        recent.get(1).cloned(),
+        "a recent entry opens"
+    );
+    // Back to an empty reader for Generate NPC.
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("goblin");
+    shell.click("Clear");
     shell.click("Generate NPC");
     let npc = shell.read(|root| root.app.lookup.generated_name().map(str::to_owned));
     assert!(npc.is_some(), "Generate NPC holds an NPC");
@@ -640,7 +674,7 @@ fn npc_in_lookup() {
         shell.bounds("Save changes").is_some(),
         "the edit form shows"
     );
-    shell.click("Change Place");
+    shell.click("Choose Place");
     shell.type_text("North");
     shell.click("North Gate");
     shell.click("Text");

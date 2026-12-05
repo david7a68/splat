@@ -8,6 +8,7 @@ use crate::{
     lookup::{ContentIndex, WorldGroups},
     persistence::Campaign,
 };
+use splat::content::creature_filter::Filter;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -214,9 +215,20 @@ pub struct WorldPage {
     tick_error: Option<String>,
     /// The card's `Copy the marker` result (`MarkerCopied`).
     marker_copied: design::Results<MarkerSlot, MarkerCopied>,
-    /// The list's groups for one load of the index and one set of search words. A search reads
-    /// the text of every note, so a frame with neither changed reads none (`groups`).
+    /// The list's groups for one load of the index, one set of search words and one filter. A
+    /// frame with none of them changed reads no note (`groups`).
     groups: Option<GroupsKept>,
+    /// How this window shows each campaign's list: its folded groups and its filter, by the
+    /// campaign's id. Not saved: a new window starts with every group open and no filter.
+    lists: std::collections::HashMap<Uuid, ListView>,
+}
+
+/// How the window shows one campaign's World list.
+#[derive(Clone, Default)]
+struct ListView {
+    /// The groups the DM folded, by their key in `WorldGroups`.
+    folded: std::collections::BTreeSet<(u8, String)>,
+    filter: Filter,
 }
 
 #[cfg(test)]
@@ -229,6 +241,7 @@ thread_local! {
 struct GroupsKept {
     generation: u64,
     search: String,
+    filter: Filter,
     groups: Arc<WorldGroups>,
 }
 
@@ -657,8 +670,13 @@ pub struct ListRow {
 
 /// One group of the list: its kind (3 is a folder), its title and its rows.
 pub struct ListGroup {
+    /// The group's identity, for its fold (`WorldPage::set_folded`).
+    pub key: (u8, String),
     pub folder: bool,
     pub title: String,
+    /// How many notes it holds, also while it is folded.
+    pub count: usize,
+    /// Its rows: none while it is folded.
     pub rows: Vec<ListRow>,
 }
 
@@ -767,17 +785,23 @@ impl WorldPage {
     pub fn groups(&mut self, index: &ContentIndex) -> Arc<WorldGroups> {
         let search = self.search.trim().to_lowercase();
         let generation = index.generation();
+        let filter = self.filter();
         match &self.groups {
-            Some(kept) if kept.generation == generation && kept.search == search => {
+            Some(kept)
+                if kept.generation == generation
+                    && kept.search == search
+                    && kept.filter == filter =>
+            {
                 kept.groups.clone()
             }
             _ => {
                 #[cfg(test)]
                 GROUP_SEARCHES.with(|count| count.set(count.get() + 1));
-                let groups = Arc::new(index.world_groups(&search));
+                let groups = Arc::new(index.world_groups_filtered(&search, &filter));
                 self.groups = Some(GroupsKept {
                     generation,
                     search,
+                    filter,
                     groups: groups.clone(),
                 });
                 groups
@@ -785,11 +809,69 @@ impl WorldPage {
         }
     }
 
+    /// The open campaign's list view in this window.
+    fn list_view(&self) -> Option<&ListView> {
+        self.lists.get(&self.campaign?)
+    }
+
+    fn list_view_mut(&mut self) -> Option<&mut ListView> {
+        Some(self.lists.entry(self.campaign?).or_default())
+    }
+
+    /// The list's filter in the open campaign.
+    pub fn filter(&self) -> Filter {
+        self.list_view()
+            .map(|view| view.filter.clone())
+            .unwrap_or_default()
+    }
+
+    /// The DM changed the list's filter.
+    pub fn set_filter(&mut self, filter: Filter) {
+        if let Some(view) = self.list_view_mut() {
+            view.filter = filter;
+        }
+    }
+
+    /// Whether the group `key` is folded. While a search has words every group shows its
+    /// matches, and no group folds.
+    pub fn folded(&self, key: &(u8, String)) -> bool {
+        self.search.trim().is_empty()
+            && self
+                .list_view()
+                .is_some_and(|view| view.folded.contains(key))
+    }
+
+    /// The group `key` folds (`open` false) or opens. A search shows every group open, so it
+    /// does nothing then.
+    pub fn set_folded(&mut self, key: &(u8, String), open: bool) {
+        if !self.search.trim().is_empty() {
+            return;
+        }
+        if let Some(view) = self.list_view_mut() {
+            if open {
+                view.folded.remove(key);
+            } else {
+                view.folded.insert(key.clone());
+            }
+        }
+    }
+
+    /// The folded groups this frame, for a list's key: none while a search has words.
+    pub fn folds(&self) -> Vec<(u8, String)> {
+        if !self.search.trim().is_empty() {
+            return Vec::new();
+        }
+        self.list_view()
+            .map(|view| view.folded.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// The page has nothing at all: no note, no search, no form, no NPC and no error.
     pub fn is_empty(&mut self, index: &ContentIndex) -> bool {
         index.broken_world.is_empty()
             && self.groups(index).is_empty()
             && self.search.trim().is_empty()
+            && self.filter().is_empty()
             && self.new_kind.is_none()
             && self.generated.is_none()
             && self.error.is_none()
@@ -800,13 +882,18 @@ impl WorldPage {
         let groups = self.groups(index);
         groups
             .iter()
-            .map(|((kind, title), rows)| ListGroup {
-                folder: *kind == 3,
-                title: title.clone(),
-                rows: rows
-                    .iter()
-                    .map(|&(position, depth)| list_row(index, position, depth))
-                    .collect(),
+            .map(|(key, rows)| ListGroup {
+                key: key.clone(),
+                folder: key.0 == 3,
+                title: key.1.clone(),
+                count: rows.len(),
+                rows: if self.folded(key) {
+                    Vec::new()
+                } else {
+                    rows.iter()
+                        .map(|&(position, depth)| list_row(index, position, depth))
+                        .collect()
+                },
             })
             .collect()
     }

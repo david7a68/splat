@@ -60,57 +60,12 @@ pub fn bar_has_keyboard(window: &Window) -> bool {
         .any(|context| context.contains(BAR))
 }
 
-/// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case (each
-/// character compared in lower case, whole: a character whose lower case is two letters matches
-/// only both). Empty for an empty query.
-///
-/// It costs O(length of `within` + length of `query`): the text is put in lower case once, with
-/// each lower-case byte's source character, and `memchr::memmem` (Two-Way: linear time for any
-/// text and query, a pasted query that nearly matches a long run too) finds the query in it. A
-/// find that lands inside one character's lower case is not a match, and the next search starts
-/// one byte on.
-pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
-    let needle: String = query.chars().flat_map(char::to_lowercase).collect();
-    let mut found = Vec::new();
-    let (Some(hay), false) = (text.get(within.clone()), needle.is_empty()) else {
-        return found;
-    };
-    let (folded, source) = folded(hay);
-    let finder = memchr::memmem::Finder::new(needle.as_bytes());
-    let mut from = 0;
-    while let Some(at) = finder.find(&folded.as_bytes()[from..]) {
-        #[cfg(test)]
-        TRIED.with(|tried| tried.set(tried.get() + 1));
-        let (start, end) = (from + at, from + at + needle.len());
-        match (source[start], source[end]) {
-            (Some(first), Some(last)) => {
-                found.push(within.start + first..within.start + last);
-                from = end;
-            }
-            _ => from = start + 1,
-        }
-    }
-    found
-}
-
-/// `hay` in lower case, and for each of its bytes (and its end) the byte of `hay` whose
-/// character's lower case starts there; `None` inside one character's lower case.
-fn folded(hay: &str) -> (String, Vec<Option<usize>>) {
-    let mut folded = String::with_capacity(hay.len());
-    let mut source = Vec::with_capacity(hay.len() + 1);
-    for (at, letter) in hay.char_indices() {
-        folded.extend(letter.to_lowercase());
-        source.push(Some(at));
-        source.resize(folded.len(), None);
-    }
-    source.push(Some(hay.len()));
-    (folded, source)
-}
+/// The matches of `query` in `text[within]`, ignoring case: the one finder of a find bar and a
+/// search's marked line (`crate::matching::find_ignoring_case`).
+pub use crate::matching::find_ignoring_case as matches;
 
 #[cfg(test)]
 thread_local! {
-    /// The places `matches` tried a match at, for the near-miss bound.
-    pub(crate) static TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The documents a find's reports and frame ends looked at, for the cost bound of a text
     /// of many documents.
     pub(crate) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -793,10 +748,10 @@ mod tests {
         // here shows the matcher adds no try per place on top of it.
         let run = "a".repeat(20_000);
         let query = format!("{}b", "a".repeat(10_000));
-        TRIED.with(|tried| tried.set(0));
+        crate::matching::FIND_TRIED.with(|tried| tried.set(0));
         assert!(matches(&run, 0..run.len(), &query).is_empty());
         assert_eq!(
-            TRIED.with(std::cell::Cell::get),
+            crate::matching::FIND_TRIED.with(std::cell::Cell::get),
             0,
             "the near miss tries nothing"
         );

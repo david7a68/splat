@@ -16,6 +16,10 @@ pub(crate) mod search_words;
 pub struct ResultRow {
     pub title: String,
     pub detail: String,
+    /// The words around the match in the text, for the row's quiet second line.
+    pub line: Option<String>,
+    /// The search's words, marked in the title and the line.
+    pub terms: Vec<String>,
     pub selected: bool,
 }
 
@@ -61,6 +65,11 @@ impl Lookup {
     /// The field's Clear: the reader empties too. A held NPC is not the search's: it stays held,
     /// and only Save, Discard or a new Generate ends it.
     pub fn clear_search(&mut self) {
+        // The entry or found note it takes off the screen goes on Back's trail, as a search's
+        // match would leave it, so Back and the recent entries keep it.
+        if let Some(here @ (super::Shown::Entry(_) | super::Shown::Written(..))) = self.shown() {
+            self.trail.leave(Some(here));
+        }
         self.query.clear();
         self.current = None;
         self.reader.clear();
@@ -91,7 +100,9 @@ impl Lookup {
                 && !self.written_search.has_title(&query);
             self.matches = Some(Matches {
                 query: query.clone(),
+                terms: crate::matching::search_terms(&query, false),
                 hits,
+                lines: Default::default(),
                 new_name,
             });
             self.highlight = 0;
@@ -165,15 +176,48 @@ impl Lookup {
         if row >= self.result_count() {
             return None;
         }
-        Some(match *self.hits().get(row)? {
+        let found = self.matches.as_ref()?;
+        let hit = *found.hits.get(row)?;
+        let line = found
+            .lines
+            .borrow_mut()
+            .entry(row)
+            .or_insert_with(|| match hit {
+                Hit::Entry(position) => index.match_line(position, &found.terms),
+                Hit::Written(at) => {
+                    crate::matching::match_line(self.written[at].text.lines(), &found.terms)
+                }
+            })
+            .clone();
+        let terms = found.terms.clone();
+        Some(match hit {
             Hit::Entry(position) => ResultRow {
                 title: index.name_of(&index.items[position]).to_owned(),
-                detail: index.result_detail(position),
+                detail: {
+                    // The line under the title holds the words that matched, so the first line
+                    // drops the page's summary rather than say its words twice.
+                    let detail = index.result_detail(position);
+                    let summary = index.items[position].summary();
+                    match line
+                        .is_some()
+                        .then(|| detail.strip_suffix(summary))
+                        .flatten()
+                    {
+                        Some(rest) if !summary.is_empty() => {
+                            rest.trim_end_matches(" · ").to_owned()
+                        }
+                        _ => detail,
+                    }
+                },
+                line,
+                terms,
                 selected: self.reading_written.is_none() && row == self.highlight,
             },
             Hit::Written(at) => ResultRow {
                 title: self.written[at].title.clone(),
                 detail: self.written[at].detail.clone(),
+                line,
+                terms,
                 selected: self.reading_written == Some(at) && row == self.highlight,
             },
         })

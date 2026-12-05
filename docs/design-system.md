@@ -1586,8 +1586,15 @@ was deleted.
 
 ### Lookup and copies
 
-Lookup shows up to five one-line results and selects the open result. A sole open result closes the list. Rows
-use Scan height, Body names, then Small muted type and level. Campaign entries add Campaign; source appears
+Lookup shows up to five results and selects the open result. A sole open result closes the list. A row is two
+lines, 40 px: the Body name, then Small muted type and level on its line; under it, one quiet Small line holds the
+words around the search's first match in the entry's text (`matching::match_line`, cut by `matching::cut_around`, read
+once per drawn row and kept with the search), empty when only the name matched; above it the first line then leaves out
+a World page's summary. The search's words are marked in the
+name and in that line, behind the words as a find marks a match (`kit::marked`, the one marked-text part; `found`).
+With no words, Lookup lists under a `Recent` label the entries and found notes this window opened last, newest first,
+each once, at most five (`Lookup::recent`): they are read from Back's trail, its one record of what it showed, and a
+press opens one as a result does. Clear leaves the entry it takes off the screen on that trail. Campaign entries add Campaign; source appears
 only when different from the campaign's main source. Shorten metadata only, by whole parts; hover and accessibility
 keep the whole row. The kind and other parts before a fault go first, then parts after it. The file, which tells
 duplicate rows apart, stays whole while the fault shortens to whole words and then to its warning mark; only then is
@@ -2153,7 +2160,10 @@ sentence, `Save or discard to add a Log line or switch campaign.` (`Cancel to ad
 form in the other reader, this pane's footer says `Save or discard your edit to add a Log line.`. The form never moves. A package's entry has no `Add to Log`. Edit replaces the value
 rows with one form; the entry's text stays below it. Read and Edit show Stat block, Place, Part of, then Status, so a value keeps its place when the DM
 presses Edit; conflict lines after Overwrite use the same order. The form has no Text field: the text is written where it
-is read (below). Stat block, In and Part of share one Change
+is read (below). One rule says what a value's button does, by its word (`world::model::ValueAct`): in a reader, World's
+or Lookup's, `Change` writes the note at once, with a Log line and Undo, as an act on the note leaves a result with Undo;
+in the Edit form, `Choose` sets the form's value only, as a form keeps a draft, and `Save changes` writes every value
+together under one Undo. Stat block, In and Part of share one Choose
 column, an `L` gap after the widest of their values, which wrap within it. The shared save row
 keeps the state at the left, then quiet `Cancel` while the form has no changes or quiet `Discard` while it
 has changes, and Save changes at that right edge. Save changes is primary unless a live run owns Next turn;
@@ -2201,6 +2211,16 @@ after the whole list (`S` in a compact reader). A plan row's words are one line 
 in the line.
 
 Task marks at the start of a list item show an empty box for `[ ]` and a checked box for `[x]`, with the accessible names `Open` and `Done`. Stored Markdown stays unchanged. Other brackets stay as text.
+
+Each group of the World list has a fold heading (`kit::FoldHeading`): a caret before the group's words and count, a
+24 px target; a press, Enter or Space toggles it, Left folds and Right opens. The folds are the window's state for each
+campaign (`WorldPage`'s list view by campaign id), never saved; a new window opens every group. While the search has
+words every group shows its matches and its heading has no caret. Under the search line, `Filter notes`
+(`kit::FilterBar`, the Library's filter part) filters by Type, Status and Tag; its choices and counts come from the
+index's facts of the World notes (`ContentIndex::world_choices`), read only while the menu is open, and a filter reads
+only the notes of its narrowest fact (`world_groups_filtered`). While the search has words, a note row's second line
+holds the words around the match in the note's text (`ListRowData::second_line`, read once for each drawn row), else
+its detail; the search's words are marked as in Lookup (`kit::marked`).
 
 A note row has selected fill only while its reader is open. Open questions, Things to check, creation and repair
 keep the remembered note without selected fill. Open questions answers "which questions are open?": each question is
@@ -2256,7 +2276,9 @@ Nothing was written.` Its result, `“<words>” ticked in <note>.` with `Undo t
 the note and the line, newest first. An open edit form of the note blocks it (`Save or discard your edit of <note>
 first.`). A question in a note without properties, which Splat does not write, keeps the box's room and has no box.
 `Things to check` lists advice (no summary, nothing points here, pages to write), not faults: its row counts
-suggestions (`3 suggestions`), and `needs fixing` stays for faults only.
+suggestions (`3 suggestions`), and `needs fixing` stays for faults only. An entry with nothing written yet (a title
+and no words, as New makes it) waits to be written (`checks::Page::Unwritten`): no check of an entry's text or ties
+reads it, so a new note raises no suggestion.
 
 Broken notes stay under Cannot be read. A note that cannot be read is an error in its row, the header count (and
 Lookup's) and its pane: each row's second line is the error icon in the error colour, then the cause in muted words; a

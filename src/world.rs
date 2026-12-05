@@ -75,6 +75,8 @@ pub struct PlainNote {
     pub name: String,
     pub role: Role,
     pub body: String,
+    /// The note's `tags` as its front matter wrote them (`tags`), kept for the World filter.
+    pub tags: Option<Value>,
 }
 
 #[derive(Default)]
@@ -317,6 +319,9 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             name,
             role,
             body: body.to_owned(),
+            tags: front
+                .and_then(|front| serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(front).ok())
+                .and_then(|front| front.get("tags").cloned()),
         });
     }
     scan
@@ -831,6 +836,45 @@ pub fn world_type(entry: &Entry) -> WorldType {
         world_field(entry, "type")
             .and_then(Value::as_str)
             .unwrap_or(""),
+    )
+}
+
+/// A note's tags, as Obsidian reads its front matter's `tags`: a list, or words split at commas
+/// and spaces, each without its `#`. The one reader of tags (the World filter).
+pub fn tags(entry: &Entry) -> Vec<String> {
+    let words = |text: &str| -> Vec<String> {
+        text.split([',', ' '])
+            .map(|tag| tag.trim().trim_start_matches('#').trim())
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    match entry.fields.get("tags") {
+        Some(Value::Sequence(tags)) => tags
+            .iter()
+            .filter_map(Value::as_str)
+            .flat_map(words)
+            .collect(),
+        Some(Value::String(text)) => words(text),
+        _ => Vec::new(),
+    }
+}
+
+/// A World note's facts for the World list's filter: its type (none for a plain note or a
+/// note with no type), its status as written and its tags.
+pub fn facets(entry: &Entry) -> splat::content::creature_filter::Facets {
+    use splat::content::creature_filter::{Facet, Facets};
+    let kind = (entry.kind == "world")
+        .then(|| world_type(entry))
+        .filter(|kind| !kind.is_none())
+        .map(|kind| (Facet::WorldType, type_label(&kind)));
+    let status = Some(status(entry).trim())
+        .filter(|status| !status.is_empty())
+        .map(|status| (Facet::WorldStatus, status.to_owned()));
+    Facets::from_values(
+        kind.into_iter()
+            .chain(status)
+            .chain(tags(entry).into_iter().map(|tag| (Facet::WorldTag, tag))),
     )
 }
 
