@@ -135,14 +135,6 @@ struct Store {
     baseline: Option<Vec<u8>>,
 }
 
-/// Why a save did not happen, as the settings see it.
-enum Unsaved {
-    /// The file changed outside Splat; the settings now hold the file's words.
-    Outside,
-    /// The write failed; the settings hold the change that was not saved.
-    Failed,
-}
-
 /// Why a save of the processing settings did not happen.
 enum NotWritten {
     /// The file holds bytes Splat did not write: they stay.
@@ -243,7 +235,14 @@ enum Reply {
 
 pub struct ProcessingSettings {
     store: Store,
+    /// The settings as saved: what recording and processing use.
     pub config: Config,
+    /// The tab's form (`docs/design-system.md`, How settings apply): every edit changes only
+    /// this draft, and `save_settings` is the one write of it. A setting added to `Config` is
+    /// in the draft and its save row with no more code.
+    draft: Config,
+    /// The last Save wrote the draft, and nothing changed since: the save row says `Saved`.
+    just_saved: bool,
     /// A recording is live, so a new input cannot apply to it.
     pub recording_now: bool,
     pub focus_input: bool,
@@ -272,6 +271,8 @@ impl Default for ProcessingSettings {
         Self {
             store: Store::user(),
             config: Config::default(),
+            draft: Config::default(),
+            just_saved: false,
             recording_now: false,
             focus_input: false,
             focus_speech_key: false,
@@ -302,6 +303,7 @@ impl ProcessingSettings {
             Ok(config) => self.config = config,
             Err(error) => self.load_error = Some(error),
         }
+        self.draft = self.config.clone();
         self.probing = Some(recording::probe());
         // Test builds behave the same on every computer.
         self.codex_found = cfg!(any(test, feature = "test-support")) || recording::on_path("codex");
@@ -403,6 +405,7 @@ impl ProcessingSettings {
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_input(&mut self, name: &str) {
         self.config.input = Some(name.to_owned());
+        self.draft.input = Some(name.to_owned());
     }
 
     /// Both keys saved for the services chosen now, as after the DM saved them in Settings.
@@ -412,6 +415,7 @@ impl ProcessingSettings {
         self.llm_key.saved = true;
         self.config.speech_key_for = self.config.speech_url.clone();
         self.config.llm_key_for = self.config.llm_url.clone();
+        self.draft = self.config.clone();
     }
 
     /// A key for the service chosen now. A key saved for another service does not count,
@@ -456,39 +460,62 @@ impl ProcessingSettings {
         )
     }
 
-    /// Save the configuration. `false`: not saved (`saved` says why).
-    fn persist(&mut self) -> bool {
-        self.saved().is_ok()
-    }
-
-    /// Save the configuration. A file changed outside Splat keeps its words: Splat reads it
-    /// again, so the screen shows them, and says the last change was not saved
-    /// (`Err(Unsaved::Outside)`).
-    fn saved(&mut self) -> Result<(), Unsaved> {
-        match self.store.save(&self.config) {
+    /// The one write of the settings file: `settings` replace it while it still holds the bytes
+    /// Splat last read or wrote. A file changed outside Splat keeps its words: Splat reads it
+    /// again and says so (`Err`).
+    fn write_settings(&mut self, settings: &Config) -> Result<(), ()> {
+        match self.store.save(settings) {
             Ok(()) => {
                 self.save_error = None;
                 Ok(())
             }
             Err(NotWritten::Outside) => {
-                match self.store.load() {
-                    Ok(config) => {
-                        self.config = config;
-                        self.load_error = None;
-                    }
-                    Err(error) => self.load_error = Some(error),
-                }
+                self.read_again_under_draft();
                 self.save_error = Some(
-                    "The settings file changed outside Splat, so Splat kept its words and read it again."
+                    "The settings file changed outside Splat, so Splat kept its words and read it again. Your changes wait here; Save writes them."
                         .into(),
                 );
-                Err(Unsaved::Outside)
+                Err(())
             }
             Err(NotWritten::Failed(error)) => {
                 self.save_error = Some(error);
-                Err(Unsaved::Failed)
+                Err(())
             }
         }
+    }
+
+    /// The file's settings, read again after an outside change, with the draft's own changes
+    /// on top: each field the DM changed keeps the DM's value, and every other field takes the
+    /// file's, so the next Save keeps the outside edit.
+    fn read_again_under_draft(&mut self) {
+        let file = match self.store.load() {
+            Ok(file) => {
+                self.load_error = None;
+                file
+            }
+            Err(error) => {
+                self.load_error = Some(error);
+                return;
+            }
+        };
+        let (Ok(serde_json::Value::Object(old)), Ok(serde_json::Value::Object(draft))) = (
+            serde_json::to_value(&self.config),
+            serde_json::to_value(&self.draft),
+        ) else {
+            return;
+        };
+        let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(&file) else {
+            return;
+        };
+        for (field, value) in draft {
+            if old.get(&field) != Some(&value) {
+                merged.insert(field, value);
+            }
+        }
+        if let Ok(draft) = serde_json::from_value(serde_json::Value::Object(merged)) {
+            self.draft = draft;
+        }
+        self.config = file;
     }
 
     /// Settings kept in this file, for a test of the outside-change walk.
@@ -504,6 +531,7 @@ impl ProcessingSettings {
         if let Ok(config) = settings.store.load() {
             settings.config = config;
         }
+        settings.draft = settings.config.clone();
         settings
     }
 
@@ -610,56 +638,82 @@ mod tests {
         });
     }
 
-    /// Review: an Undo of a Reset never writes over an outside edit of the file, and it is used
-    /// only by a save that worked.
+    /// One rule (How settings apply): an edit, a Reset and its Undo change only the draft; Save
+    /// is the one write. A Save over a file changed outside Splat keeps the file's words and the
+    /// DM's changes on top of them, and the next Save writes both. A failed Save keeps the draft.
     #[test]
-    fn undo_of_a_reset_keeps_an_outside_edit() {
+    fn edits_wait_for_save_and_a_save_keeps_an_outside_edit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session-processing.json");
+        let read =
+            |path: &Path| -> Config { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
         let mut settings = ProcessingSettings::in_file(path.clone());
         settings.set_prompt(Prompt::Clean, "My first pass words.");
+        assert!(!path.exists(), "an edit writes nothing");
+        assert!(settings.settings_unsaved());
+        settings.save_settings();
+        assert_eq!(read(&path).clean_prompt, "My first pass words.");
+        assert!(!settings.settings_unsaved());
+        assert_eq!(
+            settings.settings_state().word(),
+            crate::design::save_row::SaveWord::Saved
+        );
+        // A Reset and its Undo stay in the draft: the file keeps the DM's saved words.
         settings.reset_prompt(Prompt::Clean);
-        // The DM edits the second pass in the file with an editor.
-        let mut config: Config = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_ne!(settings.prompt(Prompt::Clean), "My first pass words.");
+        assert_eq!(read(&path).clean_prompt, "My first pass words.");
+        undo(&mut settings, Prompt::Clean);
+        assert_eq!(settings.prompt(Prompt::Clean), "My first pass words.");
+        assert!(settings.prompt_resets.get(&Prompt::Clean).is_none());
+        // The DM changes the speech model; meanwhile an editor changes the second pass.
+        settings.set_setting(view::Setting::SpeechModel, "whisper-table");
+        let mut config = read(&path);
         config.review_prompt = "Edited in the file.".into();
         fs::write(&path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
-        undo(&mut settings, Prompt::Clean);
-        let on_disk: Config = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        settings.save_settings();
         assert_eq!(
-            on_disk.review_prompt, "Edited in the file.",
+            read(&path).review_prompt,
+            "Edited in the file.",
             "the outside edit stays in the file"
         );
+        assert_ne!(read(&path).speech_model, "whisper-table", "Save refused");
+        assert!(settings.save_error.is_some(), "the refusal says why");
         assert_eq!(
             settings.prompt(Prompt::Review),
             "Edited in the file.",
-            "the screen shows the file's words"
+            "the form shows the file's words"
         );
-        assert!(settings.save_error.is_some(), "the refusal says why");
-        assert!(
-            settings.prompt_resets.get(&Prompt::Clean).is_some(),
-            "a refused Undo stays"
+        assert_eq!(
+            settings.setting(view::Setting::SpeechModel),
+            "whisper-table",
+            "and keeps the DM's change"
         );
-        // Pressed again over the file as read now, it works and keeps the outside edit.
-        undo(&mut settings, Prompt::Clean);
-        let on_disk: Config = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(on_disk.clean_prompt, "My first pass words.");
+        // Saved again, the file holds both.
+        settings.save_settings();
+        let on_disk = read(&path);
+        assert_eq!(on_disk.speech_model, "whisper-table");
         assert_eq!(on_disk.review_prompt, "Edited in the file.");
-        assert!(settings.prompt_resets.get(&Prompt::Clean).is_none());
-
-        // A write that fails: the Undo stays, and the screen keeps Splat's own words.
-        settings.reset_prompt(Prompt::Clean);
-        let shown = settings.prompt(Prompt::Clean).to_owned();
+        assert!(settings.save_error.is_none());
+        // A write that fails keeps the draft, says Not saved, and changes nothing in use.
+        settings.set_setting(view::Setting::SpeechModel, "whisper-large");
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        undo(&mut settings, Prompt::Clean);
+        settings.save_settings();
         assert_eq!(
-            settings.prompt(Prompt::Clean),
-            shown,
-            "a failed Undo changes nothing"
+            settings.setting(view::Setting::SpeechModel),
+            "whisper-large"
         );
-        assert!(
-            settings.prompt_resets.get(&Prompt::Clean).is_some(),
-            "a failed Undo is not used"
+        assert_eq!(settings.config.speech_model, "whisper-table");
+        assert_eq!(
+            settings.settings_state().word(),
+            crate::design::save_row::SaveWord::NotSaved
         );
+        // Discard puts the saved settings back in the form.
+        settings.discard_settings();
+        assert_eq!(
+            settings.setting(view::Setting::SpeechModel),
+            "whisper-table"
+        );
+        assert!(!settings.settings_unsaved());
     }
 }

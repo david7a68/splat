@@ -5,7 +5,7 @@ use crate::gui::kit::{self, Button, Link, Pane, TextField};
 use crate::gui::pages::settings::{self, campaign_list};
 use crate::gui::theme::{Density, FORM_WIDTH, L, LIST_MEASURE, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -102,7 +102,7 @@ fn session_folder(
     let crate::Splat {
         sessions, timeline, ..
     } = &mut root.app;
-    let Some((state, changed)) = sessions.folder_row(timeline, lock) else {
+    let Some((state, _)) = sessions.folder_row(timeline, lock) else {
         return div().into_any_element();
     };
     let lines = sessions.folder_lines(timeline, lock.is_some());
@@ -136,47 +136,25 @@ fn session_folder(
                 "Notes, Timeline.md, Templates and Recordings are all here.",
             ));
     }
-    let primary = state.save_weight() == crate::design::save_row::SaveWeight::Primary;
-    let reason = state.save_blocked().map(str::to_owned);
-    let save = if primary {
-        Button::primary("session-folder-save", "Save folder")
-    } else {
-        Button::secondary("session-folder-save", "Save folder")
-    };
     let owns_key = campaign_list::campaign_save(root) == campaign_list::CampaignSave::SessionFolder;
-    let save = if owns_key { save.key("Ctrl+S") } else { save };
-    let save = save
-        .blocked(reason.clone())
-        .on_click(cx.listener(|root, _, _, cx| {
-            let crate::Splat {
-                sessions, timeline, ..
-            } = &mut root.app;
-            sessions.folder_act(timeline, crate::sessions::page::FolderAct::Save);
-            cx.notify();
-        }));
-    let row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .py(XS)
-        .child(kit::status(&kit::Status::of(&state.status())))
-        .when(changed && lock.is_none(), |row| {
-            row.child(
-                Button::quiet("session-folder-discard", "Discard").on_click(cx.listener(
-                    |root, _, _, cx| {
-                        root.app.sessions.discard_folder();
-                        cx.notify();
-                    },
-                )),
-            )
-        })
-        .child(div().flex_1())
-        .child(save);
-    block = block.child(row);
-    if lock.is_none() && changed {
-        block = block.children(campaign_list::blocked_reason(reason.as_deref()));
-    }
+    // The page's lock is said once, at the tab's top.
+    block = block.child(
+        kit::SaveRow::new("session-folder", "Save folder", &state)
+            .key(owns_key)
+            .discard_locked(lock.is_some())
+            .reason_said_above(lock.is_some())
+            .on_save(cx.listener(|root, _, _, cx| {
+                let crate::Splat {
+                    sessions, timeline, ..
+                } = &mut root.app;
+                sessions.folder_act(timeline, crate::sessions::page::FolderAct::Save);
+                cx.notify();
+            }))
+            .on_discard(cx.listener(|root, _, _, cx| {
+                root.app.sessions.discard_folder();
+                cx.notify();
+            })),
+    );
     let messages = kit::messages::lines(
         "session-folder-messages",
         lines,

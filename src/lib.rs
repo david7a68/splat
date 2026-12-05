@@ -267,17 +267,34 @@ enum Page {
     Settings,
 }
 
-/// FF2: the page (and Campaign tab) that holds the draft a rail status names. The rail's draft
+/// The tab of a page that holds a draft (`draft_page`).
+#[derive(Clone, Copy)]
+enum DraftTab {
+    Campaign(CampaignTab),
+    Settings(SettingsTab),
+}
+
+/// FF2: the page (and its tab) that holds the draft a rail status names. The rail's draft
 /// list and this table share one constant for each draft, so a new draft names its page here.
-fn draft_page(word: &str) -> Option<(Page, Option<CampaignTab>)> {
+fn draft_page(word: &str) -> Option<(Page, Option<DraftTab>)> {
     Some(match word {
         LIBRARY_DRAFT => (Page::Library, None),
         WORLD_DRAFT | WORLD_REPAIR_DRAFT => (Page::World, None),
         encounters::ENCOUNTER_DRAFT | encounters::GROUP_DRAFT | encounters::CREATURE_DRAFT => {
             (Page::Encounters, None)
         }
-        CAMPAIGN_DRAFT => (Page::Campaign, Some(CampaignTab::Packages)),
-        encounters::RUN_SETTINGS_DRAFT => (Page::Campaign, Some(CampaignTab::RunSettings)),
+        CAMPAIGN_DRAFT => (
+            Page::Campaign,
+            Some(DraftTab::Campaign(CampaignTab::Packages)),
+        ),
+        encounters::RUN_SETTINGS_DRAFT => (
+            Page::Campaign,
+            Some(DraftTab::Campaign(CampaignTab::RunSettings)),
+        ),
+        RECORDING_SETTINGS_DRAFT => (
+            Page::Settings,
+            Some(DraftTab::Settings(SettingsTab::Recording)),
+        ),
         _ => return None,
     })
 }
@@ -285,6 +302,7 @@ const LIBRARY_DRAFT: &str = "Library draft";
 const WORLD_DRAFT: &str = "World draft";
 const WORLD_REPAIR_DRAFT: &str = "World repair draft";
 const CAMPAIGN_DRAFT: &str = "Campaign draft";
+const RECORDING_SETTINGS_DRAFT: &str = "Recording settings draft";
 
 impl Page {
     fn name(self) -> &'static str {
@@ -621,6 +639,12 @@ impl Splat {
             items.push((
                 format!("Package choices for {campaign} have unsaved changes."),
                 Page::Campaign,
+            ));
+        }
+        if self.processing.settings_unsaved() {
+            items.push((
+                "Recording and processing settings have unsaved changes.".into(),
+                Page::Settings,
             ));
         }
         if self.world_page.dirty() {
@@ -1021,6 +1045,7 @@ impl Splat {
                 self.encounters.settings_unsaved(),
                 encounters::RUN_SETTINGS_DRAFT,
             ),
+            (self.processing.settings_unsaved(), RECORDING_SETTINGS_DRAFT),
         ] {
             if dirty {
                 statuses.push(Status {

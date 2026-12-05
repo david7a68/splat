@@ -135,7 +135,7 @@ impl ProcessingSettings {
                             .map(|input| (Some(input.name.clone()), input.description.clone())),
                     );
                     if let Some(name) = self
-                        .config
+                        .draft
                         .input
                         .clone()
                         .filter(|name| !inputs.iter().any(|input| input.name == *name))
@@ -151,9 +151,9 @@ impl ProcessingSettings {
 
     /// The DM chose an input (`None`: the system default).
     pub fn set_input(&mut self, input: Option<String>) {
-        if self.config.input != input {
-            self.config.input = input;
-            self.persist();
+        if self.draft.input != input {
+            self.draft.input = input;
+            self.just_saved = false;
         }
     }
 
@@ -161,7 +161,7 @@ impl ProcessingSettings {
     pub fn speech_services(&self) -> (Vec<&'static str>, &'static str) {
         let current = SPEECH_CHOICES
             .iter()
-            .find(|(_, url, _)| self.config.speech_url == *url)
+            .find(|(_, url, _)| self.draft.speech_url == *url)
             .map_or(OTHER_SERVICE, |(name, ..)| name);
         let mut names: Vec<_> = SPEECH_CHOICES.iter().map(|(name, ..)| *name).collect();
         names.push(OTHER_SERVICE);
@@ -172,7 +172,7 @@ impl ProcessingSettings {
         let current = LLM_CHOICES
             .iter()
             .find(|(_, provider, url, _)| {
-                self.config.provider == *provider && self.config.llm_url == *url
+                self.draft.provider == *provider && self.draft.llm_url == *url
             })
             .map_or(OTHER_SERVICE, |(name, ..)| name);
         let mut names: Vec<_> = LLM_CHOICES.iter().map(|(name, ..)| *name).collect();
@@ -189,9 +189,9 @@ impl ProcessingSettings {
             .iter()
             .find(|(name, ..)| *name == chosen)
             .map_or(("", ""), |(_, url, model)| (*url, *model));
-        self.config.speech_url = url.to_owned();
-        self.config.speech_model = model.to_owned();
-        self.persist();
+        self.draft.speech_url = url.to_owned();
+        self.draft.speech_model = model.to_owned();
+        self.just_saved = false;
     }
 
     /// The DM chose a transcript and summary service.
@@ -206,15 +206,15 @@ impl ProcessingSettings {
                 (Provider::OpenAiCompatible, "", ""),
                 |(_, provider, url, model)| (*provider, *url, *model),
             );
-        self.config.provider = provider;
-        self.config.llm_url = url.to_owned();
-        self.config.llm_model = model.to_owned();
-        self.persist();
+        self.draft.provider = provider;
+        self.draft.llm_url = url.to_owned();
+        self.draft.llm_model = model.to_owned();
+        self.just_saved = false;
     }
 
-    /// The transcript service is the Codex command (no address, no key).
+    /// The transcript service the form shows is the Codex command (no address, no key).
     pub fn uses_codex(&self) -> bool {
-        self.config.provider == Provider::CodexCli
+        self.draft.provider == Provider::CodexCli
     }
 
     /// The Codex command is on this computer.
@@ -224,31 +224,31 @@ impl ProcessingSettings {
 
     pub fn setting(&self, setting: Setting) -> &str {
         match Text::from(setting) {
-            Text::SpeechUrl => &self.config.speech_url,
-            Text::SpeechModel => &self.config.speech_model,
-            Text::LlmUrl => &self.config.llm_url,
-            Text::LlmModel => &self.config.llm_model,
+            Text::SpeechUrl => &self.draft.speech_url,
+            Text::SpeechModel => &self.draft.speech_model,
+            Text::LlmUrl => &self.draft.llm_url,
+            Text::LlmModel => &self.draft.llm_model,
         }
     }
 
-    /// An edit of a text setting saves as the DM types.
+    /// An edit of a text setting changes the draft.
     pub fn set_setting(&mut self, setting: Setting, words: &str) {
         let value = match Text::from(setting) {
-            Text::SpeechUrl => &mut self.config.speech_url,
-            Text::SpeechModel => &mut self.config.speech_model,
-            Text::LlmUrl => &mut self.config.llm_url,
-            Text::LlmModel => &mut self.config.llm_model,
+            Text::SpeechUrl => &mut self.draft.speech_url,
+            Text::SpeechModel => &mut self.draft.speech_model,
+            Text::LlmUrl => &mut self.draft.llm_url,
+            Text::LlmModel => &mut self.draft.llm_model,
         };
         if value != words {
             *value = words.to_owned();
-            self.persist();
+            self.just_saved = false;
         }
     }
 
     pub fn prompt(&self, prompt: Prompt) -> &str {
         match prompt {
-            Prompt::Clean => &self.config.clean_prompt,
-            Prompt::Review => &self.config.review_prompt,
+            Prompt::Clean => &self.draft.clean_prompt,
+            Prompt::Review => &self.draft.review_prompt,
         }
     }
 
@@ -264,7 +264,7 @@ impl ProcessingSettings {
         }
     }
 
-    /// The DM's edit of an instruction: it saves as they type, and ends that instruction's
+    /// The DM's edit of an instruction: it changes the draft, and ends that instruction's
     /// Reset result (its Undo would write over the edit).
     pub fn set_prompt(&mut self, prompt: Prompt, words: &str) {
         if self.write_prompt(prompt, words) {
@@ -274,39 +274,24 @@ impl ProcessingSettings {
 
     fn prompt_mut(&mut self, prompt: Prompt) -> &mut String {
         match prompt {
-            Prompt::Clean => &mut self.config.clean_prompt,
-            Prompt::Review => &mut self.config.review_prompt,
+            Prompt::Clean => &mut self.draft.clean_prompt,
+            Prompt::Review => &mut self.draft.review_prompt,
         }
     }
 
-    /// The one write of an instruction: true when its words changed and were saved.
+    /// The one edit of an instruction in the draft: true when its words changed.
     fn write_prompt(&mut self, prompt: Prompt, words: &str) -> bool {
         let value = self.prompt_mut(prompt);
         if value == words {
             return false;
         }
         *value = words.to_owned();
-        self.persist()
+        self.just_saved = false;
+        true
     }
 
-    /// Undo of a Reset: the DM's words go back only with a save that worked. A failed save
-    /// puts the instruction as it was back on screen; a file changed outside Splat shows the
-    /// file's words.
-    fn put_prompt_back(&mut self, prompt: Prompt, words: &str) -> Result<(), ()> {
-        let before = self.prompt(prompt).to_owned();
-        *self.prompt_mut(prompt) = words.to_owned();
-        match self.saved() {
-            Ok(()) => Ok(()),
-            Err(super::Unsaved::Failed) => {
-                *self.prompt_mut(prompt) = before;
-                Err(())
-            }
-            Err(super::Unsaved::Outside) => Err(()),
-        }
-    }
-
-    /// `Reset`: Splat's own instruction comes back, and the DM's words wait in a result with
-    /// Undo.
+    /// `Reset`: Splat's own instruction comes back in the draft, and the DM's words wait in a
+    /// result with Undo.
     pub fn reset_prompt(&mut self, prompt: Prompt) {
         let words = self.prompt(prompt).to_owned();
         if self.write_prompt(prompt, &Self::default_prompt(prompt)) {
@@ -314,34 +299,83 @@ impl ProcessingSettings {
         }
     }
 
-    /// A press in the tab's footer: `Undo change to … instructions` puts the DM's words back.
+    /// A press in the tab's footer: `Undo change to … instructions` puts the DM's words back
+    /// in the draft.
     pub fn footer_press(&mut self, press: crate::design::outcome::Press<Prompt>) {
         let Some(ticket) = press.ticket else {
             return;
         };
-        // The Undo is used only by a write that worked; a refused one keeps it, and the words
-        // on screen stay the file's.
         let mut resets = std::mem::take(&mut self.prompt_resets);
         let _ = resets.undo_by(ticket, |reset| {
-            self.put_prompt_back(reset.prompt, &reset.words)
+            self.write_prompt(reset.prompt, &reset.words);
+            Ok::<(), ()>(())
         });
         self.prompt_resets = resets;
     }
 
+    /// The form differs from the saved settings: its save row says `Unsaved`, the rail names
+    /// the draft, and closing the window asks first.
+    pub fn settings_unsaved(&self) -> bool {
+        self.draft != self.config
+    }
+
+    /// The form's save row (`kit::SaveRow`): its state from the draft, the last Save and its
+    /// failure.
+    pub fn settings_state(&self) -> crate::design::DraftState<'static> {
+        use crate::design::save_row::{Changed, DraftOrigin, Primary};
+        let changed = self.settings_unsaved();
+        let mut state = crate::design::DraftState::new(
+            DraftOrigin::Saved,
+            if changed { Changed::Yes } else { Changed::No },
+            Primary::Draft,
+        );
+        if self.just_saved && !changed {
+            state = state.just_saved();
+        }
+        if changed && self.save_error.is_some() {
+            state = state.not_saved();
+        }
+        state
+    }
+
+    /// `Save settings` (or Ctrl+S): the one write of the form. An outside change of the file
+    /// keeps its words and the form's changes on top of them (`read_again_under_draft`).
+    pub fn save_settings(&mut self) {
+        if !self.settings_unsaved() {
+            return;
+        }
+        let draft = self.draft.clone();
+        if self.write_settings(&draft).is_ok() {
+            self.config = draft;
+            self.just_saved = true;
+        }
+    }
+
+    /// `Discard`: the saved settings come back in the form, and the Resets' results end.
+    pub fn discard_settings(&mut self) {
+        self.draft = self.config.clone();
+        self.just_saved = false;
+        self.save_error = None;
+        for prompt in [Prompt::Clean, Prompt::Review] {
+            self.prompt_resets.owner_changed(&prompt);
+        }
+    }
+
     /// One key's row.
     pub fn key_view(&mut self, slot: KeySlot) -> KeyView {
+        // The form's service: a key is for the service the DM sees.
         let fits = match slot {
-            KeySlot::Speech => self.config.speech_key_fits(),
-            KeySlot::Llm => self.config.llm_key_fits(),
+            KeySlot::Speech => self.draft.speech_key_fits(),
+            KeySlot::Llm => self.draft.llm_key_fits(),
         };
         let saved_for = match slot {
-            KeySlot::Speech => &self.config.speech_key_for,
-            KeySlot::Llm => &self.config.llm_key_for,
+            KeySlot::Speech => &self.draft.speech_key_for,
+            KeySlot::Llm => &self.draft.llm_key_for,
         };
         let owner = key_service_name(saved_for).to_owned();
         let target = key_service_name(match slot {
-            KeySlot::Speech => &self.config.speech_url,
-            KeySlot::Llm => &self.config.llm_url,
+            KeySlot::Speech => &self.draft.speech_url,
+            KeySlot::Llm => &self.draft.llm_url,
         })
         .to_owned();
         let slot_word = if slot == KeySlot::Speech {
@@ -387,13 +421,23 @@ impl ProcessingSettings {
         std::mem::take(&mut self.focus_speech_key)
     }
 
-    /// `Save key`: the key is usable at once and saves to the keyring in the background.
+    /// `Save key`: a key is its own small form with its own Save. It is for the service the
+    /// form shows; the key is usable at once and saves to the keyring in the background.
     pub fn save_key(&mut self, slot: KeySlot, ctx: &StateContext) {
+        let mut saved = self.config.clone();
         match slot {
-            KeySlot::Speech => self.config.speech_key_for = self.config.speech_url.clone(),
-            KeySlot::Llm => self.config.llm_key_for = self.config.llm_url.clone(),
+            KeySlot::Speech => {
+                self.draft.speech_key_for = self.draft.speech_url.clone();
+                saved.speech_key_for = self.draft.speech_url.clone();
+            }
+            KeySlot::Llm => {
+                self.draft.llm_key_for = self.draft.llm_url.clone();
+                saved.llm_key_for = self.draft.llm_url.clone();
+            }
         }
-        self.persist();
+        if self.write_settings(&saved).is_ok() {
+            self.config = saved;
+        }
         let key = Zeroizing::new(self.field(slot).typing.trim().to_owned());
         self.field(slot).typing.zeroize();
         self.field(slot).typing.clear();

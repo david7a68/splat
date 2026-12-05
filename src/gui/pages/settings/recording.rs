@@ -21,14 +21,28 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let lines = root.app.processing.footer_lines();
+    // The form's save row first, below the tabs (as Packages keeps its own), so it stays in view
+    // whatever the form's length.
+    let state = root.app.processing.settings_state();
+    let save = kit::SaveRow::new("recording-settings", "Save settings", &state)
+        .key(true)
+        .on_save(cx.listener(|root, _, _, cx| {
+            root.app.processing.save_settings();
+            cx.notify();
+        }))
+        .on_discard(cx.listener(|root, _, _, cx| {
+            root.app.processing.discard_settings();
+            cx.notify();
+        }));
     let mut column = div()
         .flex()
         .flex_col()
         .w_full()
         .max_w(FORM_WIDTH + XXL)
         .pl(S)
+        .child(div().max_w(FORM_WIDTH).child(save))
         .child(kit::help(
-            "Recording is your choice in each session. Splat sends nothing until you select Process on a recording. Changes here save as you type. A key needs Save key.",
+            "Recording is your choice in each session. Splat sends nothing until you select Process on a recording. Each API key has its own Save key.",
         ));
     column = column.child(input_section(root, cx));
     column = column.child(kit::heading(

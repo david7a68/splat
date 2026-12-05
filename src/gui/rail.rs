@@ -477,8 +477,10 @@ fn rail_status(
                     app.sessions.show_group_plan();
                 } else {
                     app.page = page;
-                    if let Some(tab) = tab {
-                        app.set_campaign_tab(tab);
+                    match tab {
+                        Some(crate::DraftTab::Campaign(tab)) => app.set_campaign_tab(tab),
+                        Some(crate::DraftTab::Settings(tab)) => app.settings_tab = tab,
+                        None => {}
                     }
                 }
             }

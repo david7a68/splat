@@ -317,7 +317,10 @@ fn the_switcher_changes_the_campaign() {
     let add = row(&mut shell, "Add campaign");
     assert!(none.bottom() <= add.top(), "Add campaign is the last item");
     let short = row(&mut shell, "Quiet Harbor");
-    assert_eq!(add.size.height, short.size.height, "Add campaign keeps one line");
+    assert_eq!(
+        add.size.height, short.size.height,
+        "Add campaign keeps one line"
+    );
     for name in names
         .iter()
         .map(String::as_str)
@@ -328,7 +331,10 @@ fn the_switcher_changes_the_campaign() {
             campaign.bottom() <= none.top(),
             "{name} comes before No campaign"
         );
-        assert_eq!(campaign.size.height, short.size.height, "{name} keeps one line");
+        assert_eq!(
+            campaign.size.height, short.size.height,
+            "{name} keeps one line"
+        );
         assert!(
             campaign.right() <= px(960.0),
             "{name} stays inside the window: {campaign:?}"

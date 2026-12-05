@@ -801,19 +801,30 @@ pub(crate) fn link_dropdown(
     for (at, lock) in locks {
         dropdown = dropdown.blocked_choice(at, lock);
     }
+    let dropdown = dropdown
+        .width(FORM_WIDTH)
+        .blocked(blocked)
+        .on_select(cx.listener(move |root, index: &usize, _, cx| {
+            if let Some((id, locked)) = ids.get(*index)
+                && !locked
+            {
+                let SplatRoot { app, .. } = root;
+                app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
+                cx.notify();
+            }
+        }));
+    // A link is an act on the campaign with its own Undo, not a form: it does not wait for a
+    // Save, and says so beside it.
     Some(
-        dropdown
-            .width(FORM_WIDTH)
-            .blocked(blocked)
-            .on_select(cx.listener(move |root, index: &usize, _, cx| {
-                if let Some((id, locked)) = ids.get(*index)
-                    && !locked
-                {
-                    let SplatRoot { app, .. } = root;
-                    app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
-                    cx.notify();
-                }
-            }))
+        div()
+            .flex()
+            .flex_col()
+            .gap(XS)
+            .child(dropdown)
+            .child(kit::help(format!(
+                "{} Each change has Undo.",
+                kit::APPLIES_AT_ONCE
+            )))
             .into_any_element(),
     )
 }

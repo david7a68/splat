@@ -447,6 +447,27 @@ fn recording_tab() {
             .bounds("Undo change to second pass instructions")
             .is_none()
     );
+    // One rule for the tab: every change above waits for Save settings. Nothing is in use yet,
+    // the rail names the draft, and Ctrl+S saves it.
+    let in_use =
+        |shell: &mut Shell| shell.read(|root| root.app.processing.config.clean_prompt.clone());
+    let rail = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Recording settings draft")
+    };
+    assert_eq!(
+        in_use(&mut shell),
+        defaults.0,
+        "an edit is not in use before Save"
+    );
+    assert!(rail(&mut shell), "the rail names the draft");
+    shell.capture("settings-recording__04-unsaved__1200x1600");
+    shell.click("Second pass: check and summarize");
+    shell.press("ctrl-s");
+    assert_eq!(in_use(&mut shell), mine, "Ctrl+S saved the form");
+    assert!(!rail(&mut shell), "no draft is left");
     // `Choose input` on a session's recording opens this tab with the keyboard on the input
     // drop-down: a key opens its list.
     shell.click("Account and campaigns");
@@ -579,10 +600,8 @@ fn signed_in_remote_list_and_link() {
             .and_then(|campaign| campaign.dndbeyond_campaign_id)),
         Some(salt)
     );
-    assert!(
-        shell.read(|root| root.app.page == Page::Campaign
-            && root.app.campaign_tab() == crate::CampaignTab::Link)
-    );
+    assert!(shell.read(|root| root.app.page == Page::Campaign
+        && root.app.campaign_tab() == crate::CampaignTab::Link));
     // The link's result there has Undo: the campaign has no link again.
     assert!(shell.bounds("Campaign link saved.").is_some());
     shell.click("Undo link campaign");

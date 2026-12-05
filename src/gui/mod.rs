@@ -361,6 +361,7 @@ impl SplatRoot {
             || app.lookup.generated_name().is_some()
             || app.any_unsaved_edits()
             || app.campaign_content.dirty()
+            || app.processing.settings_unsaved()
             || app.encounters.unsaved()
             || app.encounters.pending_sync()
             || app.party.unconfirmed()
@@ -920,7 +921,14 @@ impl SplatRoot {
             ))
             .child(kit::field(
                 "Scrolling speed",
-                Some("Mouse wheels keep their speed.".into()),
+                // The one setting that does not wait for a Save: the DM feels it while scrolling.
+                Some(
+                    format!(
+                        "{} Try it as you scroll. Mouse wheels keep their speed.",
+                        kit::APPLIES_AT_ONCE
+                    )
+                    .into(),
+                ),
                 None,
                 choice,
             ))

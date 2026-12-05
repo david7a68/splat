@@ -1041,6 +1041,19 @@ sort by origin and then by name. Creature results keep names close to stats with
 results. The CR column fits `CR 1/8` plus an `M` gap. Paths shorten before file actions wrap; hover keeps the
 full path.
 
+### How settings apply
+
+One rule for every setting, in Settings and on the Campaign page: a setting changes when the DM presses its
+form's Save, or Ctrl+S. Until then the form is a draft: its save row says `Unsaved`, `Discard` puts the saved
+settings back, the rail names the draft, and closing the window asks first. A form's save row is the kit's
+`SaveRow`, drawn from its one `DraftState`, so no form picks its own words, weight or Discard. The forms:
+Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save folder`), a campaign's
+details (`Save details`) and Recording and processing (`Save settings`, the form's save row first under the tabs,
+so it stays in view). An API key is a small form of its own with `Save key`, and Connect is the account's.
+A setting that cannot wait for a Save says so beside it, in the words of `kit::APPLIES_AT_ONCE`: Touchpad's
+scrolling speed (the DM feels it while scrolling) and the D&D Beyond campaign link (an act on the campaign with its
+own result and Undo). A form whose setting saves elsewhere is not a fourth way: it is a bug.
+
 ## Keeping a draft
 
 Draft comparisons align unchanged lines before drawing. Blank rows mark actual additions
@@ -2269,8 +2282,8 @@ name; full hover and accessible text includes name and state. It resumes in one 
 runs and `2 fights` open Encounters. An open run keeps Run and its round or Setup. Rail details never end on a
 separator; a short rail shows Ended or Paused with full state on hover. Every unsaved-draft status in the rail
 (`Encounter draft`, `Group draft`, `Creature draft`, `Run settings draft`, `Library draft`, `World draft`, `World repair
-draft`, `Campaign draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the Campaign tab, that holds the
-draft.
+draft`, `Campaign draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
+tab, that holds the draft.
 
 **Encounter difficulty** (F1) is passive words at the end of a line that exists: `Low`, `Moderate`, `High` or
 `Above High`, from `difficulty::Scale::weigh`, the one computation. It compares the XP of every creature against
@@ -4597,8 +4610,9 @@ summary key (OpenAI). Put them below key state at the left edge.
 ### Touchpad
 
 The Touchpad tab has one TOUCHPAD group. Scrolling speed is a segmented choice of 1×, 2×, 4×, 8× and 12×,
-default 4×, with Small help `Mouse wheels keep their speed.` Save it with the computer in ui-state.json, not
-with the campaign.
+default 4×, with Small help `Applies at once. Try it as you scroll. Mouse wheels keep their speed.`: the one
+setting that does not wait for a Save ([How settings apply](#how-settings-apply)). Save it with the computer in
+ui-state.json, not with the campaign.
 
 ## Icons
 

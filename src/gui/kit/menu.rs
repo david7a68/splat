@@ -630,9 +630,7 @@ impl MenuItem {
             })
             // The words keep one line while the layer's room allows; a narrow room wraps them,
             // or cuts them at their end for a one-line item, whole on hover.
-            .when(self.one_line, |row| {
-                row.tooltip(tip(self.label.clone()))
-            })
+            .when(self.one_line, |row| row.tooltip(tip(self.label.clone())))
             .child(
                 div()
                     .flex_1()
