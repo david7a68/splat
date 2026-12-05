@@ -430,7 +430,11 @@ fn a_broken_note_blocks_only_what_it_requires() {
     fs::write(&bad, [0xff, 0xfe, 0x00]).unwrap();
     let (repairs, bar, _) = load();
     assert_eq!(repairs, 2, "no editor for bytes that are not text");
-    assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Bad.md first."));
+    assert_eq!(
+        bar.repair.as_deref(),
+        Some("Fix Notes/Bad.md first."),
+        "a file that is not text locks Save"
+    );
     fs::remove_file(&bad).unwrap();
 
     fs::write(

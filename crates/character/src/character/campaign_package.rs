@@ -3933,7 +3933,10 @@ mod tests {
             let lines = format!("---\nsplat_stats: 3\n{spelling}");
             fs::write(&custom, valid.replacen("---\n", &lines, 1)).unwrap();
             let read = crate::content::read_folder(campaign.path()).unwrap();
-            assert!(read.known("Custom.md").is_none(), "{spelling}");
+            assert!(
+                read.known("Custom.md").is_none(),
+                "a note with a dropped value, a key or a link is not known: {spelling}"
+            );
             let rows: Vec<_> = check(campaign.path(), &none(), &records)
                 .unwrap()
                 .into_iter()
