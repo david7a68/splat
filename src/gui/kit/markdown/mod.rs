@@ -34,7 +34,8 @@ pub(crate) use placed::{
     CHECK_EVERY_ROW, FOUND, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED, VISITED,
 };
 mod controls;
-mod found;
+pub(crate) mod found;
+pub(crate) use found::Match;
 mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES, ROOTS};
@@ -1289,7 +1290,6 @@ impl RenderOnce for Markdown {
                 .then(|| (self.selection.clone(), self.source.clone())),
             found: marks.map(|marks| placed::Found {
                 marks,
-                source: self.source.clone(),
                 find: self.find.clone().unwrap_or_default(),
             }),
             jump,
@@ -2057,7 +2057,11 @@ impl Draw {
     /// Where block `at` leaves its drawn geometry: under its row.
     fn recorder(&self, at: usize) -> Option<source::Recorder> {
         let presses = self.presses.clone()?;
-        Some(source::Recorder::new(presses, rows::row_of(&self.rows, at)))
+        Some(source::Recorder::new(
+            presses,
+            rows::row_of(&self.rows, at),
+            at,
+        ))
     }
 
     fn source_block(&self, at: usize, kind: &Block, element: AnyElement) -> AnyElement {

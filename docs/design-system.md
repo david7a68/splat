@@ -870,7 +870,10 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. A find searches the
   words the document shows (`markdown::found`): each drawn block's words through its source map, so a match
   may cross a mark that is not drawn, and a link's target or a hidden comment is never found; the note
-  editor's open block shows its source, so there the source is searched. Matches are tinted
+  editor's open block shows its source, so there the source is searched. Each match keeps where it is
+  drawn (`found::Match`: a paragraph's shown words, a table's cell, a block drawn whole) and a source byte
+  for its reveal; the current match is kept by what it is, so matches found again before it (an opened
+  block, an edit) do not move it. Matches are tinted
   behind their words (`found`), the current one stronger (`found_current`), only on the rows built; the
   current one comes into the column's view a third of the way down. Escape closes the bar and gives the
   keyboard back where it was at the last Ctrl+F from outside the bar; the bar keeps its words for the next

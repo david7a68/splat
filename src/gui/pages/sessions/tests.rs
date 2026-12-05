@@ -5784,6 +5784,32 @@ fn find_in_the_note() {
         "a phrase across a mark is found: {:?}",
         shell.texts()
     );
+    // Its mark is drawn over those words, in a frame after the typing: inside their
+    // paragraph, narrower than it.
+    crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    shell.settle();
+    let gulls = shell
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text == "Gulls circle the mast.")
+        .map(|(_, at)| at)
+        .expect("the bold line");
+    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    let current: Vec<_> = marks
+        .iter()
+        .filter(|(_, current)| *current)
+        .map(|(bounds, _)| *bounds)
+        .collect();
+    assert!(
+        !current.is_empty()
+            && current.iter().all(|mark| {
+                mark.left() >= gulls.left() - px(1.0)
+                    && mark.right() < gulls.right()
+                    && mark.top() >= gulls.top() - px(1.0)
+                    && mark.bottom() <= gulls.bottom() + px(1.0)
+            }),
+        "the mark is on the words: {current:?} in {gulls:?}"
+    );
     shell.type_text("nothing like it");
     assert!(painted(&mut shell, "No matches"), "{:?}", shell.texts());
     shell.press("escape");
