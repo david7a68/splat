@@ -323,10 +323,12 @@ impl CampaignContent {
                 matches!(payload, Payload::Discarded { .. })
             });
         }
-        let repair = self
-            .repairs
-            .first()
-            .map(|repair| format!("Fix {} first.", repair.path));
+        // The lock as the load read the campaign's files; the write asks again (`save`).
+        let repair = snapshot
+            .catalogue
+            .unknown_note
+            .as_deref()
+            .map(crate::content_workspace::save_lock_words);
         Some(SaveBar {
             changed,
             dirty: changed || document.baseline.is_none(),
@@ -849,14 +851,6 @@ impl CampaignContent {
     /// Open an entry in Lookup (a needed entry, an entry's name).
     pub fn open_in_lookup(&mut self, id: Uuid) {
         self.open_lookup = Some(id);
-    }
-
-    /// The repairs waiting, by their files.
-    pub fn repair_paths(&self) -> Vec<String> {
-        self.repairs
-            .iter()
-            .map(|repair| repair.path.clone())
-            .collect()
     }
 
     /// The invalid notes in repair, in order, each with its message (`repair_section`);

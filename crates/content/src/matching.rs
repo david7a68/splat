@@ -76,15 +76,28 @@ pub fn name_rank(name: &str, query: &str) -> Option<u8> {
     }
 }
 
-/// True if lower-case `name` appears in lower-case `text` as whole words.
+/// True if lower-case `name` appears in lower-case `text` as whole words. Each place the name
+/// starts counts, also one inside an earlier copy that is not whole words: `a-a` in `xa-a-a`.
 pub fn names_lower_word(text: &str, name: &str) -> bool {
     if name.is_empty() {
         return false;
     }
+    let mut from = 0;
+    while let Some(found) = text[from..].find(name) {
+        let at = from + found;
+        if whole_words_at(text, at..at + name.len()) {
+            return true;
+        }
+        from = at + text[at..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+/// True if the words of `text` in `range` stand alone: no letter or digit just before or just
+/// after. The one word-bound rule of `names_lower_word` and of a scan for many names at once.
+pub fn whole_words_at(text: &str, range: std::ops::Range<usize>) -> bool {
     let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-    text.match_indices(name).any(|(at, _)| {
-        boundary(text[..at].chars().next_back()) && boundary(text[at + name.len()..].chars().next())
-    })
+    boundary(text[..range.start].chars().next_back()) && boundary(text[range.end..].chars().next())
 }
 
 /// A row that can also match another way, such as by its facts, path or section: the name as
@@ -484,6 +497,12 @@ mod tests {
         );
         assert_eq!(rank("potion of healing", "potion"), Some(Rank::typed(1)));
         assert_eq!(rank("potion of healing", "healing"), Some(Rank::typed(2)));
+        // A whole-word copy counts when it starts inside an earlier copy that is not one.
+        assert_eq!(
+            rank("xa-a-a", "a-a"),
+            Some(Rank::typed(2)),
+            "a whole-word copy inside a partial copy"
+        );
         assert_eq!(
             rank("potion of healing", "healing potion"),
             Some(Rank::typed(4))

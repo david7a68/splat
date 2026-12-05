@@ -301,26 +301,54 @@ pub fn note_id(text: &str) -> Option<Uuid> {
     Uuid::parse_str(string(&fields, "splat_id").ok()?).ok()
 }
 
+/// A note that failed a check: why, and what Splat could still read of it (#973).
+#[derive(Debug, Clone)]
+pub struct Failed {
+    pub message: String,
+    /// The note as a valid one would read, when only a check after the reading failed and the
+    /// reading was whole ([`Entry::whole`]): its id, name, kind, key and every field, and each
+    /// thing it requires by id. None otherwise: then it may be any note and require anything.
+    pub known: Option<Box<Entry>>,
+}
+
+impl Failed {
+    fn unknown(message: String) -> Self {
+        Self {
+            message,
+            known: None,
+        }
+    }
+}
+
 impl Entry {
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
+        Self::read(path, text).map_err(|failed| failed.message)
+    }
+
+    /// [`Entry::parse`] that keeps what it could read of a note that fails a check.
+    pub fn read(path: &str, text: &str) -> Result<Self, Failed> {
         #[cfg(any(test, feature = "test-support"))]
         work::entry_work(work::EntryWork::Parse);
         let Front {
             text,
             mut fields,
             end,
-        } = front(text)?;
+        } = front(text).map_err(Failed::unknown)?;
         let rest = &text["---\n".len()..];
         match fields.get("splat_schema").and_then(Value::as_u64) {
             Some(2) => {}
-            _ => return Err("Unsupported content schema; expected 2".into()),
+            _ => {
+                return Err(Failed::unknown(
+                    "Unsupported content schema; expected 2".into(),
+                ));
+            }
         }
         let Identity {
             id,
             name,
             kind,
             key,
-        } = identity(&fields)?;
+        } = identity(&fields).map_err(Failed::unknown)?;
         let body = rest.get(end + 5..).unwrap_or("").to_owned();
         let tables = stat_blocks::owns(
             &kind,
@@ -330,15 +358,16 @@ impl Entry {
             markdown::read(
                 &stat_blocks::without_marked_stats(&body, &kind),
                 &mut fields,
-            )?;
+            )
+            .map_err(Failed::unknown)?;
         } else {
-            markdown::read(&body, &mut fields)?;
+            markdown::read(&body, &mut fields).map_err(Failed::unknown)?;
         }
         let flags = formats::read(&text, &mut fields);
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
-        let (inventory, inventory_containers) = inventory(&body)?;
+        let (inventory, inventory_containers) = inventory(&body).map_err(Failed::unknown)?;
         let entry = Self {
             path: path.into(),
             id,
@@ -356,11 +385,33 @@ impl Entry {
             inventory_containers,
             flags,
         };
-        entry.validate_shape()?;
-        entry.reading()?;
-        character::validate(&entry)?;
-        definitions::conversion(&entry)?;
-        Ok(entry)
+        // Every field is read: a fault from here on leaves the note's facts known.
+        let checked = entry
+            .validate_shape()
+            .and_then(|()| entry.reading())
+            .and_then(|_| character::validate(&entry))
+            .and_then(|()| definitions::conversion(&entry));
+        match checked {
+            Ok(_) => Ok(entry),
+            Err(message) => Err(Failed {
+                message,
+                known: entry.whole().then(|| Box::new(entry)),
+            }),
+        }
+    }
+
+    /// Whether a note's reading kept everything: no field or item was dropped or skipped (any
+    /// flag), it is not the campaign's manifest (whose rule choices are read later), and each
+    /// thing it requires is named by id, which needs no other note to read. Only such a broken
+    /// note's facts are known (#973); when in doubt it may require anything.
+    fn whole(&self) -> bool {
+        self.flags.is_empty()
+            && self.kind != "campaign"
+            && required_references(self).is_ok_and(|references| {
+                references
+                    .iter()
+                    .all(|reference| matches!(reference, Reference::Id(_)))
+            })
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
         field(&self.fields, "splat_reference").and_then(Value::as_mapping)
@@ -1285,6 +1336,9 @@ pub struct Folder {
     by_path: std::collections::HashMap<String, usize>,
     pub entries: Vec<Entry>,
     pub errors: Vec<Diagnostic>,
+    /// What was read of each note in `errors` that failed a check after its fields were read
+    /// (`Failed::known`), by path. A note in `errors` that is not here is of unknown content.
+    broken: std::collections::BTreeMap<String, Entry>,
     /// Which reading this is: a new one each time the folder is parsed, the same while a
     /// reading is reused because no text changed. A cache built from readings compares these,
     /// never addresses, which a freed reading can hand to the next one.
@@ -1318,6 +1372,25 @@ impl Folder {
     /// Which reading this is. See `generation` on the struct.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The notes in `errors` whose facts are known: each is what a valid note with its fields
+    /// would be. A caller asks them what it asks a valid note, and blocks what they name.
+    pub fn broken(&self) -> impl Iterator<Item = &Entry> {
+        self.broken.values()
+    }
+
+    /// The broken note at this path, when its facts are known.
+    pub fn known(&self, path: &str) -> Option<&Entry> {
+        self.broken.get(path)
+    }
+
+    /// The problems of files of which nothing is known: such a file may be any note and may
+    /// require anything, so it stops every answer that needs all notes.
+    pub fn unknown(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.errors
+            .iter()
+            .filter(|error| !self.broken.contains_key(&error.path))
     }
 
     /// The text of a note, or of a file with a problem, as this reading saw it.
@@ -1470,19 +1543,21 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     // Parallel parsing preserves traversal order for entries and diagnostics.
     let parsed: Vec<_> = files
         .par_iter()
-        .map(|(path, text, _)| {
-            Entry::parse(path, text.as_str().unwrap_or_default()).map_err(|message| Diagnostic {
-                path: path.clone(),
-                message,
-            })
-        })
+        .map(|(path, text, _)| Entry::read(path, text.as_str().unwrap_or_default()))
         .collect();
     let mut entries = Vec::new();
     let mut errors = walked.clone();
-    for result in parsed {
+    let mut known = Vec::new();
+    for (result, (path, _, _)) in parsed.into_iter().zip(&files) {
         match result {
             Ok(entry) => entries.push(entry),
-            Err(error) => errors.push(error),
+            Err(failed) => {
+                errors.push(Diagnostic {
+                    path: path.clone(),
+                    message: failed.message,
+                });
+                known.extend(failed.known.map(|entry| *entry));
+            }
         }
     }
     let by_path: std::collections::HashMap<_, _> = texts
@@ -1491,10 +1566,16 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .map(|(at, (path, _, _))| (path.clone(), at))
         .collect();
     let catalogue = entries.clone();
+    // A broken note is known only when it names what it requires by id (`Entry::whole`): it
+    // needs no link resolved, so its reading costs nothing per readable note.
     for entry in &mut entries {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
         list_formats::resolve(entry, &catalogue, source);
     }
+    let broken = known
+        .into_iter()
+        .map(|entry| (entry.path.clone(), entry))
+        .collect();
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let folder = Arc::new(Folder {
         texts,
@@ -1502,6 +1583,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         by_path,
         entries,
         errors,
+        broken,
         generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
     });
     read_cache::keep(key, folder.clone());
