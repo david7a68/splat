@@ -38,8 +38,7 @@ pub enum Act {
 }
 
 /// What Amount reads as, said when it reads as nothing.
-pub const AMOUNT_HELP: &str =
-    "Type a number or a sum such as 3+4. +5 heals, \u{2212}7 deals damage, =20 sets HP.";
+pub const AMOUNT_HELP: &str = "Try 7, 3+4, +5 to heal, or =20 to set HP.";
 
 impl Amount {
     /// The one reader of Amount's words: a whole number, or whole numbers joined by `+`, after
