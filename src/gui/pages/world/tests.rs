@@ -1457,7 +1457,7 @@ fn links_to_a_heading(level: &str) {
     .unwrap();
     std::fs::write(
         root(&mut shell).join("Tide Notes.md"),
-        "---\naliases: [Lighthouse\n---\n# Tide Notes\n\nThe tide turned.\n",
+        "---\naliases: Lighthouse\ntags: harbor: north\n---\n# Tide Notes\n\nThe tide turned.\n",
     )
     .unwrap();
     reload(&mut shell, Some(warden));
@@ -1616,7 +1616,7 @@ fn plain_note_properties(shell: &mut Shell) {
     shell.update(|root, _, _| root.app.world_page.press_note(tide));
     shell.settle();
     assert!(
-        drawn(shell, "The tide turned.") && drawn(shell, "cannot be read (line "),
+        drawn(shell, "The tide turned.") && drawn(shell, "cannot be read (line 3)."),
         "the note opens under its warning"
     );
     shell.capture("world-entry-links__04-plain-note-properties-unread__1200x800");

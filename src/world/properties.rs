@@ -146,6 +146,11 @@ mod tests {
             panic!("{read:?}");
         };
         assert!(words.contains("cannot be read (line "), "{words}");
+        // The line in the file: the fence is line 1, so the bad line here is line 3.
+        assert_eq!(
+            Properties::read(Some(&front("name: Rook\ntags: harbor: north\nrole: x"))),
+            Properties::Unread(unread_words(Some(3)))
+        );
         assert!(!words.contains("did not find"), "{words}");
         assert_eq!(
             Properties::read(Some(&front("- a list"))),

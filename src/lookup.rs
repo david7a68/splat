@@ -4822,7 +4822,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.path().join("Broken.md"),
-            "---\naliases: [Lighthouse\n---\n# Broken\nKept words.\n",
+            "---\naliases: Lighthouse\ntags: harbor: north\n---\n# Broken\nKept words.\n",
         )
         .unwrap();
         let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -4850,7 +4850,9 @@ mod tests {
             index
                 .errors
                 .iter()
-                .filter(|error| error.starts_with("Broken.md: The properties"))
+                .filter(|error| error.starts_with(
+                    "Broken.md: The properties at the top of this note cannot be read (line 3)."
+                ))
                 .count(),
             1,
             "{:?}",
