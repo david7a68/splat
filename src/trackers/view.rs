@@ -234,6 +234,9 @@ pub enum Act {
     Dismiss(super::Notice),
     DismissAll(super::Notice),
     Undo(Vec<Entry>),
+    /// A typed value's own Undo, by its line, which the press's ticket named
+    /// (`Trackers::undo_set`).
+    UndoSet(super::SetLine),
     AddToTimeline(String, String),
     UndoAdd(String),
     ReadAgain,
@@ -421,17 +424,20 @@ pub enum TrackerPress {
     UndoAdd,
     ReadAgain,
     ShowFile,
+    /// `Undo: <label>` of a typed value that is no longer the newest act: its line's own Undo.
+    UndoSet,
 }
 
 impl TrackerPress {
     /// Every press, in one order: a view that carries a press by number (a DM screen tile's
     /// footer) gets the same press back by its place here.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::UndoAct,
         Self::AddToTimeline,
         Self::UndoAdd,
         Self::ReadAgain,
         Self::ShowFile,
+        Self::UndoSet,
     ];
 
     /// Its place in [`Self::ALL`].
@@ -487,6 +493,8 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
             if trackers.reason.is_some() {
                 let again = trackers.asker(asker.from);
                 trackers.view.ask_again(Asked::Value(line), value, again);
+            } else if trackers.newest.first().map(|entry| &entry.id) != before.as_ref() {
+                trackers.record_set(&line.tracker, line.line.as_deref());
             }
         }
         Act::Roll(notice, table) => trackers.roll_notice(&notice, &table, from),
@@ -499,6 +507,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
         Act::Dismiss(notice) => trackers.dismiss(&notice, from),
         Act::DismissAll(notice) => trackers.dismiss_all(&notice, from),
         Act::Undo(entries) => trackers.undo(&entries, from),
+        Act::UndoSet(line) => trackers.undo_set(&line, from),
         Act::AddToTimeline(entry, label) => trackers.wants_timeline = Some((entry, label)),
         Act::UndoAdd(event) => {
             trackers.added = None;
@@ -781,6 +790,13 @@ impl Trackers {
         ticket: &crate::design::results::Ticket,
         from: Asker,
     ) {
+        if press == TrackerPress::UndoSet {
+            if let Some(shown) = self.set_results.get_by(ticket) {
+                let line = shown.value().0.clone();
+                self.press_in_view(Act::UndoSet(line), from);
+            }
+            return;
+        }
         let Some(owner) = self.played_owner() else {
             return;
         };
@@ -939,7 +955,43 @@ pub fn messages<'f>(frame: &'f PaneFrame, trackers: &Trackers) -> Messages<'f, T
     if let Some(line) = kept(frame, trackers, Room::Whole) {
         messages.kept(line);
     }
+    for line in set_lines(frame, trackers) {
+        messages.kept(line);
+    }
     messages
+}
+
+/// Each typed value of the session played that is not the newest act, with its line's own Undo,
+/// newest first. The newest act's line (`kept`) already shows the newest one.
+pub fn set_lines<'f>(
+    frame: &'f PaneFrame,
+    trackers: &Trackers,
+) -> Vec<crate::design::outcome::KeptLine<'f, TrackerPress>> {
+    let Some(owner) = trackers
+        .played_owner()
+        .filter(|_| trackers.unreadable.is_none())
+    else {
+        return Vec::new();
+    };
+    trackers
+        .set_results
+        .newest_first(owner.root.as_path())
+        .filter(|shown| {
+            let super::SetKept(line, entries) = shown.value();
+            line.session == owner.session && *entries != trackers.newest
+        })
+        .map(|shown| {
+            let entries = &shown.value().1;
+            let label = super::label(&trackers.rules, &trackers.ledger, entries);
+            let words =
+                super::result_words(&trackers.rules, &trackers.ledger, &trackers.state, entries);
+            shown.outcome(frame, |_| {
+                Said::new(words)
+                    .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoSet))
+                    .into()
+            })
+        })
+        .collect()
 }
 
 /// The room a view gives the kept result: `Whole` offers every choice (Trackers), `Short` only

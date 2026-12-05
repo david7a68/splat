@@ -454,7 +454,17 @@ fn quick_actions_notices_and_amounts() {
         shell.bounds("Undo: Crowd Favor change").is_some(),
         "the typed value has its Undo"
     );
+    // B, an act on another tracker: the typed value keeps its own Undo, by its line.
+    press_in_view(&mut shell, "Enter room");
+    shell.settle();
+    assert_eq!(value(&mut shell, "race_clock", None), race + 10);
+    assert!(
+        shell.bounds("Undo: Crowd Favor change").is_some()
+            && shell.bounds("Undo: Enter room").is_some(),
+        "the typed value keeps its Undo beside the newest act's"
+    );
     capture(&mut shell, "trackers__02b-a-typed-value__1200x800");
+    // Undo of A, after B: the old value comes back, and B's change stays.
     shell.click("Undo: Crowd Favor change");
     shell.settle();
     assert_eq!(
@@ -462,6 +472,15 @@ fn quick_actions_notices_and_amounts() {
         favor,
         "Undo puts the old value back"
     );
+    assert_eq!(
+        value(&mut shell, "race_clock", None),
+        race + 10,
+        "the other tracker keeps B's change"
+    );
+    assert!(shell.bounds("Undo: Crowd Favor change").is_none());
+    shell.click("Undo: Enter room");
+    shell.settle();
+    assert_eq!(value(&mut shell, "race_clock", None), race);
 
     // The race reaches 40, the second bell rolls each rival and the wandering table, and two seals
     // are taken: three notices are due.

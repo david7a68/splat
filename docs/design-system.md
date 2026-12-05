@@ -1697,7 +1697,7 @@ encounter draft, an open run): one function (`settings_wait`) answers both. The 
 rules in play** has a switch for each house rule note, and its help line says `Trackers (Ctrl+T) shows the trackers of
 each note in play.` A campaign with no house rule note shows `Make a house rule note` there in its place.
 A tracker's value is a quiet button (`Set value: <name>`): Enter, Space or a press puts a number field in its place;
-Enter sets the value, with its Undo by the tracker (`Undo: <name> change`), and Escape or leaving the field cancels.
+Enter sets the value, with its Undo (`Undo: <name> change`): the newest act's Undo, and, once another act is newer, the line's own Undo beside it, which ends at the next entry on that line. Escape or leaving the field cancels.
 A value the tracker refuses (below its `min`) keeps the field and the typed number, and says why.
 
 **A tracker's history** is in the reader of its house rule note in Lookup (a house rule note is no World entry),

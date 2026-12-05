@@ -2181,7 +2181,24 @@ fn world_table_rolls_with_no_marker() {
     );
     shell.click("Undo add Log line");
     assert_eq!(std::fs::read_to_string(&keepers_path).unwrap(), unlogged);
-    // B, an unrelated note: its table's marker goes on the line above it.
+    // A: the table's marker goes on the line above the drawn table, not on a hidden copy.
+    shell.click("Add Gift to roll tables");
+    drive_load(&mut shell);
+    let marked = std::fs::read_to_string(&keepers_path).unwrap();
+    assert!(
+        marked.contains("## Gifts\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |"),
+        "the marker is written above the drawn table: {marked}"
+    );
+    assert!(
+        marked.contains(hidden),
+        "the hidden copies stay as they were: {marked}"
+    );
+    assert!(
+        shell.bounds("Add Gift to roll tables").is_none() && shell.bounds("Roll 1d6").is_some(),
+        "a marked table rolls by its marker and offers no second one"
+    );
+    shell.capture("world-roll-table__02-marked__960x1080");
+    // B, an unrelated note: a table with the same words takes the next free key.
     shell.update(move |root, _, _| root.app.world_page.press_note(guild));
     shell.settle();
     shell.click("Add Gift to roll tables");
@@ -2189,29 +2206,12 @@ fn world_table_rolls_with_no_marker() {
     let guild_marked = std::fs::read_to_string(&guild_path).unwrap();
     assert!(
         guild_marked
-            .contains("## Gifts\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |"),
-        "the marker is written above the table: {guild_marked}"
+            .contains("## Gifts\n\n<!-- splat:rolls key=gift_2 dice=1d6 -->\n\n| d6 | Gift |"),
+        "a second table takes a key of its own: {guild_marked}"
     );
-    assert!(
-        shell.bounds("Add Gift to roll tables").is_none() && shell.bounds("Roll 1d6").is_some(),
-        "a marked table rolls by its marker and offers no second one"
-    );
-    // A: a table with the same words takes the next free key.
+    // Undo of A, after B's change: A's bytes come back, and B keeps its marker.
     shell.update(move |root, _, _| root.app.world_page.press_note(keepers));
     shell.settle();
-    shell.click("Add Gift to roll tables");
-    drive_load(&mut shell);
-    let marked = std::fs::read_to_string(&keepers_path).unwrap();
-    assert!(
-        marked.contains("## Gifts\n\n<!-- splat:rolls key=gift_2 dice=1d6 -->\n\n| d6 | Gift |"),
-        "a second table takes a key of its own, on the drawn table: {marked}"
-    );
-    assert!(
-        marked.contains(hidden),
-        "the hidden copies stay as they were: {marked}"
-    );
-    shell.capture("world-roll-table__02-marked__960x1080");
-    // Undo of A puts back A's bytes; B's marker stays.
     shell.click("Undo add roll table");
     assert_eq!(
         std::fs::read_to_string(&keepers_path).unwrap(),
