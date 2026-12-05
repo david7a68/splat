@@ -747,11 +747,16 @@ package, Register a copy; the Library's New entry):
   scrolls it. Its words sit `PART_INSET` (the focus ring's width and a hairline) inside its edge, so the
   focus ring never crosses a letter.
 - A body control that gains the keyboard scrolls whole into view above the footer, with its whole field
-  block (caption, control, help, error) or its action's help line. One owner: the kit's focusable
-  parts (`Button`, `Checkbox`, `Switch`, `TextField`, `TextEditor`, a drop-down's trigger) ask with
-  `reveal::on_focus` once, as the keyboard comes by a key, and every scroll column (`scroll_column`,
-  `scroll_column_with`, so every `Pane`) takes the ask and scrolls the least that shows the control.
-  The ask covers the control only; its caption, help and error are not part of it yet. The pane checks this again when its
+  block (caption, control, help, error) or its action's help line. One owner: the window notes, once
+  per frame, that a key moved the keyboard (`focus::note_focus`, from the root); in that frame only the
+  control with the keyboard, through `focus::tab_stop`, draws one canvas that asks to be shown (a text
+  field asks through gpui-base). A frame where the keyboard stayed builds no such canvas. A page's reveal
+  (`reveal::ask`, `reveal::revealed`) is an ask too, taken after any input. Every kit scroll takes asks
+  through `scroll::takes_asks` (`scroll_column`, `scroll_column_with` and so every `Pane`, `kept_column`,
+  a layer's frame, `sideways`, the screen's tab strip): the nearest scroll around the ask moves once per
+  frame, from that frame's bounds (`scroll::show`), and a later ask in it wins, so a form's reveal wins
+  over the ask of the field it opens with. The ask covers the control only; its caption, help and error
+  are not part of it yet. The pane checks this again when its
   room changes or the block changes, and scrolls only when the block is not whole in view. Nothing moves
   while the pointer presses, holds or releases in that column. The DM's own wheel is never pulled back. A
   block taller than the view is never pulled to its top by a click.

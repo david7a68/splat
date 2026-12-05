@@ -15,7 +15,7 @@ use crate::sessions::page::gpui_facade::{
 };
 use crate::timeline::Kind;
 use gpui::{
-    AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle,
+    AnyElement, App, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle,
     SharedString, Styled, Window, canvas, div, prelude::*, px,
 };
 use std::cell::RefCell;
@@ -107,14 +107,13 @@ fn probe(
 /// The details' height comes from this frame's probe, which the row wrote before this box, its
 /// later sibling, is laid out.
 fn reveal_head(
-    handle: &ScrollHandle,
     probes: &Rc<RefCell<Probes>>,
     at: usize,
     align: kit::reveal::Align,
 ) -> impl IntoElement {
-    let (handle, probes) = (handle.clone(), probes.clone());
+    let probes = probes.clone();
     canvas(
-        move |bounds, window: &mut Window, _| {
+        move |bounds, window: &mut Window, cx: &mut App| {
             let details = probes
                 .borrow()
                 .now
@@ -129,13 +128,7 @@ fn reveal_head(
                     (bounds.size.height - details).max(px(0.0)),
                 ),
             );
-            let now = handle.offset();
-            let y =
-                kit::reveal::offset_for(head, handle.bounds(), now.y, handle.max_offset().y, align);
-            if y != now.y {
-                handle.set_offset(gpui::point(now.x, y));
-                window.refresh();
-            }
+            kit::reveal::ask(head, align, window, cx);
         },
         |_, _, _, _| {},
     )
@@ -426,7 +419,7 @@ fn body(
                 .relative()
                 .w_full()
                 .child(element)
-                .child(reveal_head(measures.scroll, probes, at, align))
+                .child(reveal_head(probes, at, align))
                 .into_any_element(),
             None => element,
         });

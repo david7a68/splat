@@ -2542,9 +2542,9 @@ impl Draw {
                         element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
                     if line == 0 {
-                        if let Some(column) = &reveal {
-                            element = element
-                                .child(super::reveal::reveal(column, super::reveal::Align::Least));
+                        if reveal.is_some() {
+                            element =
+                                element.child(super::reveal::reveal(super::reveal::Align::Least));
                         }
                         if stop {
                             // The row holds a Tab stop where the stop is made.
@@ -2610,10 +2610,7 @@ impl Draw {
                 let reveal = (ring && !self.shown(id, ring, window, cx))
                     .then(|| self.column.clone())
                     .flatten()
-                    .map(|column| {
-                        super::reveal::reveal(&column, super::reveal::Align::Least)
-                            .into_any_element()
-                    });
+                    .map(|_| super::reveal::reveal(super::reveal::Align::Least).into_any_element());
                 let open = {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone(), focus.clone());

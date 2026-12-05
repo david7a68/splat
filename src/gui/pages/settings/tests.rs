@@ -596,13 +596,8 @@ fn recording_tab() {
     );
 }
 
-/// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an
-/// added one as Added and the others with Add…, which opens the import form under its row.
-/// On Link and folder, a D&D Beyond campaign linked to another campaign is a blocked choice
-/// with its reason: choosing it changes nothing.
-#[test]
-fn signed_in_remote_list_and_link() {
-    let mut shell = settings("signed-in", Seed::Campaign);
+/// Signed in, with Add from D&D Beyond's list of the account's campaigns read.
+fn remote_list(shell: &mut Shell) {
     shell.update(|root, _, _| root.app.settings.simulate(Account::Connected));
     if shell.bounds("Add Salt Road from D&D Beyond").is_none() {
         shell.click("Add from D&D Beyond");
@@ -616,6 +611,16 @@ fn signed_in_remote_list_and_link() {
     }
     shell.settle();
     assert!(shell.bounds("Add Salt Road from D&D Beyond").is_some());
+}
+
+/// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an
+/// added one as Added and the others with Add…, which opens the import form under its row.
+/// On Link and folder, a D&D Beyond campaign linked to another campaign is a blocked choice
+/// with its reason: choosing it changes nothing.
+#[test]
+fn signed_in_remote_list_and_link() {
+    let mut shell = settings("signed-in", Seed::Campaign);
+    remote_list(&mut shell);
     // The added campaign is listed, as Added, with no Add….
     assert!(
         shell.read(|root| root
@@ -759,6 +764,63 @@ fn signed_in_remote_list_and_link() {
     assert!(
         after.top() > top,
         "the page scrolls back up and stays: {after:?}"
+    );
+
+    // Add… opened by a key with its row at the column's bottom edge, in a window short enough
+    // that the list scrolls: the form comes into view in one move of the column, its reveal in
+    // place of its name field's own ask.
+    let mut shell = Shell::with_size(
+        "signed-in-short",
+        Seed::Campaign,
+        size(px(960.0), px(480.0)),
+    );
+    // Shorter than the smallest Splat is built for: the page opens as a link opens it.
+    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    remote_list(&mut shell);
+    // The last campaign with Add…, its row at the column's bottom edge.
+    let last = shell.read(|root| {
+        root.app
+            .dndbeyond
+            .remotes()
+            .filter(|remote| !root.app.campaigns.is_added(remote.id))
+            .last()
+            .map(|remote| remote.name.to_string())
+            .expect("a campaign to add")
+    });
+    let add = format!("Add {last} from D&D Beyond");
+    let add = add.as_str();
+    let on_add = |shell: &mut Shell| {
+        shell.settle();
+        let row = shell.bounds(add);
+        crate::gui::kit::probe::focused()
+            .zip(row)
+            .is_some_and(|((focused, _), row)| row.contains(&focused.center()))
+    };
+    for _ in 0..80 {
+        if on_add(&mut shell) {
+            break;
+        }
+        shell.press("tab");
+    }
+    assert!(on_add(&mut shell), "Tab reaches Add…");
+    let view = shell.read(|root| root.pages.settings.scroll.bounds());
+    let row = shell.bounds(add).expect("Add…");
+    assert!(
+        row.bottom() <= view.bottom() && view.bottom() - row.bottom() < row.size.height * 2.0,
+        "the row is in view at the bottom edge, with no room for the form under it: {row:?} in \
+         {view:?}"
+    );
+    crate::gui::kit::probe::most_scroll_moves();
+    shell.press("enter");
+    let name = shell.bounds("Campaign name").expect("the import form");
+    assert_eq!(
+        crate::gui::kit::probe::most_scroll_moves(),
+        1,
+        "the column moved once in a frame: {name:?} in {view:?}, row {row:?}"
+    );
+    assert!(
+        view.contains(&name.origin) && view.contains(&name.bottom_right()),
+        "the form's name field is in view: {name:?} in {view:?}"
     );
 }
 

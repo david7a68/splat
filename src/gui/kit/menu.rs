@@ -365,8 +365,8 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// The row with the keyboard was placed at `row`: when it is to be revealed, the layer scrolls
-/// so the whole row is in view.
+/// The row with the keyboard was placed at `row`: when it is to be revealed, it asks the layer
+/// to show it whole.
 fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let popup = cx.default_global::<OpenPopup>();
     if !popup.reveal {
@@ -379,17 +379,8 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         return;
     }
     popup.reveal = false;
-    let mut offset = popup.scroll.offset();
-    if row.bottom() > view.bottom() {
-        offset.y -= row.bottom() - view.bottom();
-    } else if row.top() < view.top() {
-        offset.y += view.top() - row.top();
-    } else {
-        return;
-    }
-    popup.scroll.set_offset(offset);
-    // GPUI drops a `refresh` asked for while it draws; a next-frame callback it keeps.
-    window.on_next_frame(|window, _| window.refresh());
+    // The layer's frame takes the ask (`kit::scroll::takes_asks`).
+    super::reveal::ask(row, super::reveal::Align::Least, window, cx);
 }
 
 fn single_char(words: &str) -> Option<char> {
@@ -434,6 +425,8 @@ fn frame(
         std::sync::Arc::new(id.clone()),
         SharedString::new_static("trap"),
     );
+    // The row with the keyboard, or a field in it, comes into the layer's view.
+    let asks = super::scroll::takes_asks(&scroll, gpui::Axis::Vertical);
     let frame = raised()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id),
@@ -447,20 +440,23 @@ fn frame(
         .p(XS)
         .occlude()
         .role(gpui::Role::Menu)
+        .child(asks.0)
         .child(content)
         .child(dismiss_outside(move |window, cx| {
             if is_open(&layer, cx) {
                 close_layer(window, cx);
             }
-        }));
+        }))
+        .child(asks.1);
     // Tab and Shift+Tab stay inside the layer while it is open.
-    match focus {
+    let frame = match focus {
         Some(focus) => frame
             .track_focus(&focus)
             .focus_trap(trap, &focus)
             .into_any_element(),
         None => frame.into_any_element(),
-    }
+    };
+    super::surface::raised(frame).into_any_element()
 }
 
 /// `container` (the trigger's box) with the layer of `id` open from it (`kit::layer::attach`).

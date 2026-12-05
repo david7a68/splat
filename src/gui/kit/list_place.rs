@@ -168,6 +168,8 @@ pub fn kept_column(
         window.request_animation_frame();
     }
     let id = ElementId::Name(list.into());
+    // A control in it that a key gave the keyboard, or a page's reveal, comes into view.
+    let (before, after) = super::scroll::takes_asks(&handle, gpui::Axis::Vertical);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id.clone()),
@@ -176,6 +178,7 @@ pub fn kept_column(
         .relative()
         .size_full()
         .min_h_0()
+        .child(before)
         .child(
             div()
                 .id(id)
@@ -188,6 +191,7 @@ pub fn kept_column(
                 .pr(SCROLL_BAR_WIDTH)
                 .children(rows),
         )
+        .child(after)
         .vertical_scrollbar(&handle)
         .into_any_element()
 }

@@ -1,13 +1,14 @@
-//! A reveal: an invisible box over its parent that,
-//! in the frame it is laid out, scrolls a column the page keeps (`scroll::scroll_column_with`) so
-//! the parent comes into view. Give it for one frame: the frame after an add or an act whose
-//! result the DM must see (a plan row after an add, a check's result after a roll).
+//! A reveal: an ask that the scroll column around a part shows it, made in the frame the part
+//! is laid out. Give it for one frame: the frame after an add or an act whose result the DM must
+//! see (a plan row after an add, a check's result after a roll).
 //!
-//! GPUI lays a frame out before it knows where the parent lands, so the scroll lands in the next
-//! frame, which the reveal asks for at once. No scroll the app makes is animated (R43).
-use gpui::{
-    Bounds, IntoElement, ParentElement, Pixels, ScrollHandle, Styled, Window, canvas, div, point,
-};
+//! Every ask to show something, a reveal's or a control's that a key gave the keyboard
+//! (`kit::focus`), goes to the one ask slot of the window, and the nearest column around it takes
+//! it once, after its content is placed (`kit::scroll`): one resolve per column per frame, from
+//! the bounds of that layout. A later ask in the same column takes the place of an earlier one,
+//! so a form's reveal, drawn after the control in it, wins over the control's ask. No scroll the
+//! app makes is animated (R43).
+use gpui::{App, Bounds, IntoElement, ParentElement, Pixels, Styled, Window, canvas, div};
 
 /// How a reveal places its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,52 +42,18 @@ pub fn offset_for(
     wanted.clamp(-max, gpui::px(0.0))
 }
 
-/// Put in a `.relative()` parent: scrolls `handle`'s column to show the parent, once per frame
-/// it is drawn.
-pub fn reveal(handle: &ScrollHandle, align: Align) -> impl IntoElement {
-    let handle = handle.clone();
-    canvas(
-        move |bounds, window: &mut Window, _| {
-            let view = handle.bounds();
-            let now = handle.offset();
-            let y = offset_for(bounds, view, now.y, handle.max_offset().y, align);
-            if y != now.y {
-                handle.set_offset(point(now.x, y));
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+/// Ask the column around `bounds` to show them, in this frame, whatever the last input was
+/// (the page's ask; a control's ask by a key is `kit::focus`'s). Call it while GPUI places the
+/// part (a canvas's prepaint).
+pub fn ask(bounds: Bounds<Pixels>, align: Align, window: &mut Window, cx: &mut App) {
+    window.request_autoscroll(bounds);
+    super::focus::note_page_ask((bounds, align), window, cx);
 }
 
-/// Put in a focusable control (a `.relative()` parent, the control's own `id`): in the frame
-/// the control gains the keyboard by a key (Tab, Shift+Tab, an arrow), it asks the scroll column
-/// around it to show it whole (`window.request_autoscroll`, which `kit::scroll` takes). A press
-/// that gives the keyboard moves nothing, and the DM's own wheel is never pulled back: the ask is
-/// made once, as the keyboard comes.
-pub fn on_focus(id: &gpui::ElementId, handle: &gpui::FocusHandle) -> impl IntoElement {
-    let key = gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus-in-view".into());
-    let handle = handle.clone();
+/// Put in a parent: asks the column around it to show the parent, once per frame it is drawn.
+pub fn reveal(align: Align) -> impl IntoElement {
     canvas(
-        move |bounds, window: &mut Window, cx| {
-            let focused = handle.is_focused(window);
-            #[cfg(test)]
-            if focused {
-                super::probe::note_focused(bounds, window.content_mask().bounds);
-            }
-            let seen = window.use_keyed_state(key, cx, |_, _| false);
-            if *seen.read(cx) == focused {
-                return;
-            }
-            seen.update(cx, |seen, _| *seen = focused);
-            if focused && window.last_input_was_keyboard() {
-                window.request_autoscroll(bounds);
-            }
-        },
+        move |bounds, window: &mut Window, cx: &mut App| ask(bounds, align, window, cx),
         |_, _, _, _| {},
     )
     .absolute()
@@ -96,17 +63,12 @@ pub fn on_focus(id: &gpui::ElementId, handle: &gpui::FocusHandle) -> impl IntoEl
 }
 
 /// `element` with a reveal over it while `align` is given.
-pub fn revealed(
-    element: impl IntoElement,
-    handle: &ScrollHandle,
-    align: Option<Align>,
-) -> gpui::AnyElement {
+pub fn revealed(element: impl IntoElement, align: Option<Align>) -> gpui::AnyElement {
     match align {
         Some(align) => div()
-            .relative()
             .w_full()
             .child(element)
-            .child(reveal(handle, align))
+            .child(reveal(align))
             .into_any_element(),
         None => element.into_any_element(),
     }
@@ -115,7 +77,7 @@ pub fn revealed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{px, size};
+    use gpui::{point, px, size};
 
     fn at(top: f32, height: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(0.0), px(top)), size(px(100.0), px(height)))

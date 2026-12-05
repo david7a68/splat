@@ -439,9 +439,7 @@ impl Out<'_> {
         let reveal = (ring && !was)
             .then_some(self.jump.as_ref())
             .flatten()
-            .map(|column| {
-                kit::reveal::reveal(column, kit::reveal::Align::Least).into_any_element()
-            });
+            .map(|_| kit::reveal::reveal(kit::reveal::Align::Least).into_any_element());
         Keyboard {
             focus,
             ring,
