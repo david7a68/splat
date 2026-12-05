@@ -4470,7 +4470,10 @@ layout with no account, `To import from D&D Beyond, connect your account first.`
 the form, the session and the layout, never on what is in view, so it never moves the form. The edit form is a save
 row, with Cancel or Discard at the left and the commit at the right. An unchanged form blocks Save details with No changes to save.
 One key rule for both forms, in Settings and on Link and folder: Enter in either add field presses Add campaign (an
-inline creation form); Ctrl+S presses Save details (a save row), which shows the key.
+inline creation form); Ctrl+S presses the Save of the one form on screen that owns it, and only that Save shows the
+key. In Settings that is Save details, while the details form is open on Account and campaigns (on another tab the
+form is not on screen, and Ctrl+S saves nothing of it). On Link and folder it is Save details while the details form
+holds changes, else Save folder.
 Details hides Edit details, uses a plain Details heading, and puts state and Discard at the left, Save details
 at the right. Discard restores saved details with Undo discard; clean forms use Cancel. In the wide tab (1000 px
 and wider), each column is its own pane with its own footer, `S` below its content, so a result stands under the

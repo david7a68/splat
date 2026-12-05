@@ -54,7 +54,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
             }
         }
         crate::CampaignTab::Link => {
-            // The open details form first: its Save details is the tab's save then.
+            // The details form while it owns the key (`campaign_save`), else the folder.
             if crate::gui::pages::settings::campaign_list::save_details_key(root) {
                 return;
             }

@@ -197,6 +197,15 @@ fn edit_details_discard_and_undo() {
     // Without the block, Ctrl+S in the field presses Save details: B's details change, and the
     // open campaign stays open (a save of details opens nothing).
     shell.update(|root, _, _| root.app.lookup.discard_generated());
+    // On another tab the form is not on screen: Ctrl+S there saves nothing of it.
+    shell.click("Recording and processing");
+    shell.press("ctrl-s");
+    assert_eq!(
+        stored(&mut shell),
+        Some(other.name.clone()),
+        "Ctrl+S does not save a form that is not on screen"
+    );
+    shell.click("Account and campaigns");
     shell.click(&format!("id:campaign_name-{}", other.id));
     shell.press("ctrl-s");
     assert_eq!(stored(&mut shell), Some(format!("{} Renamed", other.name)));

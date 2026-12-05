@@ -46,6 +46,29 @@ fn link_and_folder() {
         shell.read(|root| root.app.sessions.folder_text().to_owned()),
         saved
     );
+    // The open, unchanged details form does not take Ctrl+S from the folder the DM edits: the
+    // folder's Save shows the key, and the key leaves the details form open.
+    shell.click("id:session_folder");
+    shell.type_text(" more");
+    use crate::gui::pages::settings::campaign_list::{CampaignSave, campaign_save};
+    assert!(
+        shell.read(|root| campaign_save(root) == CampaignSave::SessionFolder),
+        "the folder owns Ctrl+S, and only its Save shows the key"
+    );
+    shell.press("ctrl-s");
+    assert_eq!(
+        shell.read(|root| root.app.campaigns.editing()),
+        Some(active.id),
+        "Ctrl+S did not press the unchanged details form's Save"
+    );
+    assert!(
+        shell.bounds("id:session-folder-discard").is_none(),
+        "Ctrl+S saved the folder"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.sessions.folder_text().to_owned()),
+        format!("{saved} more")
+    );
     // A moved campaign folder: Packages offers to choose where it is now, first. The choice
     // opens the details form here with that folder, and Ctrl+S saves it (the tab's save while
     // the form is open).

@@ -375,10 +375,45 @@ fn list_lock(root: &SplatRoot) -> Option<&'static str> {
     root.app.campaigns.list_lock(root.app.blocked_switch())
 }
 
-/// Ctrl+S on Settings and on Campaign → Link and folder: the open details form's Save details,
-/// exactly when its button can (a save row's key). The add form takes Enter instead.
+/// Which form on screen Ctrl+S saves, among the campaign forms: the one place that decides,
+/// for the key and for the `Ctrl+S` shown on a Save button.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CampaignSave {
+    /// The open details form's Save details.
+    Details,
+    /// Link and folder's Save folder.
+    SessionFolder,
+    /// No campaign form on screen.
+    Nothing,
+}
+
+/// The owner of Ctrl+S now. On Settings, the details form while it is open on the Account tab
+/// (on another tab it is not on screen). On Link and folder, the details form while it holds
+/// changes, else the session folder: an open, unchanged details form does not take the key
+/// from the folder the DM edits. The add form takes Enter instead.
+pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
+    let editing = root.app.campaigns.editing().is_some();
+    match root.app.page {
+        crate::Page::Settings
+            if root.app.settings_tab == crate::SettingsTab::Account && editing =>
+        {
+            CampaignSave::Details
+        }
+        crate::Page::Campaign if root.app.campaign_tab == crate::CampaignTab::Link => {
+            if editing && !root.app.campaigns.form_unchanged() {
+                CampaignSave::Details
+            } else {
+                CampaignSave::SessionFolder
+            }
+        }
+        _ => CampaignSave::Nothing,
+    }
+}
+
+/// Ctrl+S for the details form, while it owns the key (`campaign_save`): its Save details,
+/// exactly when its button can. `false`: it does not own the key.
 pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
-    if root.app.campaigns.editing().is_none() {
+    if campaign_save(root) != CampaignSave::Details {
         return false;
     }
     commit(root);
@@ -450,13 +485,18 @@ pub(crate) fn details_form(
         Button::primary("campaign-details-save", "Save details")
     } else {
         Button::secondary("campaign-details-save", "Save details")
-    }
-    .key("Ctrl+S")
-    .blocked(locked.or(reason))
-    .on_click(cx.listener(|root, _, _, cx| {
-        commit(root);
-        cx.notify();
-    }));
+    };
+    let save = if campaign_save(root) == CampaignSave::Details {
+        save.key("Ctrl+S")
+    } else {
+        save
+    };
+    let save = save
+        .blocked(locked.or(reason))
+        .on_click(cx.listener(|root, _, _, cx| {
+            commit(root);
+            cx.notify();
+        }));
     div()
         .flex()
         .flex_col()
