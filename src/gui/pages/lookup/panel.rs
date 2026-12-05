@@ -108,6 +108,10 @@ pub(crate) fn view(
             }
             if root.app.lookup.results_shown() {
                 root.app.lookup.move_highlight(key == "down");
+                keep_row_in_view(
+                    &root.pages.lookup.results_scroll,
+                    root.app.lookup.highlighted(),
+                );
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -116,7 +120,15 @@ pub(crate) fn view(
         .flex_row()
         .items_center()
         .gap(S)
-        .child(div().flex_1().min_w_0().child(field))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .when_some(root.pages.lookup.search_focus.clone(), |line, focus| {
+                    line.track_focus(&focus)
+                })
+                .child(field),
+        )
         .when(has_words, |line| {
             line.child(
                 Button::quiet("lookup-search-clear", "Clear").on_click(cx.listener(
@@ -134,12 +146,26 @@ pub(crate) fn view(
     };
     column = column.child(search);
     let lookup = &root.app.lookup;
+    // A failed read says why and offers Retry, over the content read before it if there is any.
     if let Some(error) = lookup.error() {
-        column = column.child(Message::new(Tone::Error, error.to_owned()));
+        column = column.child(
+            Message::new(
+                Tone::Error,
+                format!("Lookup could not read the content: {error}"),
+            )
+            .action(
+                Button::secondary("lookup-retry", "Retry").on_click(cx.listener(
+                    |root, _, _, cx| {
+                        root.app.lookup.retry_load();
+                        cx.notify();
+                    },
+                )),
+            ),
+        );
     }
-    if lookup.reading() {
-        return column
-            .child(
+    if lookup.index().is_none() {
+        if lookup.reading() {
+            column = column.child(
                 div()
                     .flex()
                     .flex_row()
@@ -147,8 +173,9 @@ pub(crate) fn view(
                     .gap(S)
                     .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
                     .child(kit::text(Type::Body, c.muted, "Reading content…")),
-            )
-            .into_any_element();
+            );
+        }
+        return column.into_any_element();
     }
     if let Some((count, _)) = lookup.broken() {
         column = column.child(
@@ -502,7 +529,11 @@ fn results(
         list = list.child(
             div()
                 .h(RESULT_ROW * listed as f32)
-                .child(kit::scroll_column("lookup_results", column)),
+                .child(kit::scroll::scroll_column_with(
+                    "lookup_results",
+                    &root.pages.lookup.results_scroll,
+                    column,
+                )),
         );
     }
     if lookup.more_results() {
@@ -523,6 +554,21 @@ fn results(
     list.into_any_element()
 }
 
+/// Scroll the result list just enough that `row` is in view (after an arrow key chose it).
+fn keep_row_in_view(scroll: &gpui::ScrollHandle, row: usize) {
+    let listed = crate::lookup::Lookup::rows_listed() as f32;
+    let top = RESULT_ROW * row as f32;
+    let shown_top = -scroll.offset().y;
+    let shown_top = if top < shown_top {
+        top
+    } else if top + RESULT_ROW > shown_top + RESULT_ROW * listed {
+        top + RESULT_ROW - RESULT_ROW * listed
+    } else {
+        return;
+    };
+    scroll.set_offset(gpui::point(scroll.offset().x, -shown_top));
+}
+
 /// `New NPC “…”` and `New location “…”` for a name nothing has, or `Generate NPC`.
 fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let lookup = &root.app.lookup;
@@ -533,7 +579,10 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     }
     let mut actions = Vec::new();
     if let Some(name) = name {
-        for (at, (word, kind)) in [("New NPC", "npc"), ("New location", "location")]
+        for (at, (word, kind)) in [
+            ("New NPC", crate::world::WorldType::NPC),
+            ("New location", crate::world::WorldType::LOCATION),
+        ]
             .into_iter()
             .enumerate()
         {
@@ -541,7 +590,7 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
                 Button::quiet(("lookup-new", at), format!("{word} “{name}”"))
                     .density(Density::Read)
                     .on_click(cx.listener(move |root, _, _, cx| {
-                        root.app.lookup.create_named(kind);
+                        root.app.lookup.create_named(&kind);
                         cx.notify();
                     })),
             );

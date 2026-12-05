@@ -1478,7 +1478,9 @@ card the view again. Lookup's place and its NPC are not kept across a restart.
 
 **Trackers** is a view of Lookup, never a third panel (F4). Ctrl+T shows it in the Lookup panel and Ctrl+T again
 shows what Lookup showed before: its entry, its found note or its results; when Ctrl+T opened Lookup, the second
-press closes it. Ctrl+K opens Lookup on what it showed last, also on Trackers. `Back` (and Alt+Left) returns to
+press closes it. Ctrl+K opens Lookup on what it showed last, also on Trackers. While Lookup is open and the keyboard is
+not in its search field, Ctrl+K puts it there with the words selected, as in the DM screen's tile; with the keyboard
+in the field, Ctrl+K closes the panel. `Back` (and Alt+Left) returns to
 the entry that Lookup held. While Trackers is the view, the search field is empty with its placeholder and no
 `Clear`, so it never reads as a filter of the trackers; Lookup keeps its words for its own view, and words typed in
 the field are a new search that leaves Trackers for its results. An entry that opens from elsewhere takes the panel. The title line says `Trackers` in `Heading`, then `Back` when Lookup holds an entry, and the

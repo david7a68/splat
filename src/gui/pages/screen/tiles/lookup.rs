@@ -94,7 +94,7 @@ pub(crate) fn take_keyboard(
     if !super::super::mode(root, window, cx).arranging()
         && super::super::tabs::choose(root, &key, window, cx)
     {
-        root.app.lookup.focus_in_tile();
+        root.app.lookup.focus_field();
     }
     true
 }

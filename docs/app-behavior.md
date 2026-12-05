@@ -12,7 +12,9 @@ This reference describes how Splat behaves across pages. The
   a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run.
-- **Lookup** (Ctrl+K) opens beside any page. It keeps up to five results above
+- **Lookup** (Ctrl+K) opens beside any page. While it is open, Ctrl+K puts the
+  keyboard in its search field with the words selected; with the keyboard already
+  there, Ctrl+K closes it. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
   Use Alt+Left and Alt+Right, or the mouse Back and Forward buttons, in Lookup
   and Library.

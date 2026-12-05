@@ -475,6 +475,16 @@ impl SplatRoot {
         if self.modal_open(cx) {
             return;
         }
+        // Ctrl+K with the side panel open and the keyboard elsewhere: the panel's field takes
+        // it. With the keyboard in the field, Ctrl+K closes the panel.
+        self.place_lookup(window, cx);
+        if self.app.lookup.place() == crate::lookup::Place::Panel
+            && !pages::lookup::search_focused(self, window, cx)
+        {
+            self.app.lookup.focus_field();
+            cx.notify();
+            return;
+        }
         self.lookup_key(window, cx);
     }
 

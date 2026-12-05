@@ -10,7 +10,7 @@ use crate::Page;
 use crate::gui::SplatRoot;
 use crate::history::Step;
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, MouseButton,
+    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, MouseButton,
     NavigationDirection, ParentElement, Styled, Window, actions, div,
 };
 
@@ -31,6 +31,10 @@ pub struct State {
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     /// The panel's keyboard place, so Back by key knows whether the keyboard is in Lookup.
     pub(super) panel_focus: Option<FocusHandle>,
+    /// The search field's keyboard place, so Ctrl+K knows whether the keyboard is in it.
+    pub(super) search_focus: Option<FocusHandle>,
+    /// The result list's scroll, which follows the row an arrow key chose.
+    pub(super) results_scroll: gpui::ScrollHandle,
     /// A pure memo of the result rows' fitted details (`panel::fitted_detail`): by a row's own
     /// words (its title, which takes its room's first part, and its detail), for the rows' room
     /// in whole pixels. A changed detail is a new key, so no row reads another's words; the
@@ -130,6 +134,16 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
         KeyBinding::new("alt-right", Forward, Some("SplatRoot")),
     ]);
     root.pages.lookup.panel_focus = Some(cx.focus_handle());
+    root.pages.lookup.search_focus = Some(cx.focus_handle());
+}
+
+/// Whether the keyboard is in Lookup's search field.
+pub(crate) fn search_focused(root: &SplatRoot, window: &Window, cx: &App) -> bool {
+    root.pages
+        .lookup
+        .search_focus
+        .as_ref()
+        .is_some_and(|focus| focus.contains_focused(window, cx))
 }
 
 /// Alt+Left at the root (`history_input`): Lookup goes Back while it is open, unless the

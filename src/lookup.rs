@@ -2295,6 +2295,14 @@ impl Lookup {
         self.index.clone()
     }
 
+    /// A test's read of the index that stops before it gives an answer, as a failed read does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stop_reading(&mut self) {
+        let (_, stopped) = mpsc::channel();
+        self.pending = Some(stopped);
+        self.index = None;
+    }
+
     /// Load or reload in the background when the active campaign or packages change.
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         let active = campaigns.active_campaign();
@@ -2353,7 +2361,7 @@ impl Lookup {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.pending = None;
-                    self.error = Some("Loading stopped. Switch pages to retry.".into());
+                    self.error = Some("Reading stopped.".into());
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -2475,9 +2483,10 @@ impl Lookup {
         }
     }
 
-    /// Ctrl+K while Lookup is in its tile: the tile takes the keyboard, with the search
-    /// selected unless Trackers is the view (its keys are its own). Nothing opens or closes.
-    pub fn focus_in_tile(&mut self) {
+    /// Ctrl+K while Lookup is drawn and the keyboard is not in its search field: the field
+    /// takes the keyboard with its words selected, in the tile and in the side panel alike.
+    /// Nothing opens or closes; in the panel, a second Ctrl+K closes it.
+    pub fn focus_field(&mut self) {
         // The field is drawn above Trackers too: Ctrl+K always reaches a search field.
         self.focus_search = SearchFocus::Selected;
         self.trackers_closes = false;
@@ -3937,9 +3946,9 @@ mod tests {
         // Folders belong to the DM: a new entry goes where its type already is.
         assert_eq!(index.type_folder("location").as_deref(), Some("Places"));
         assert_eq!(index.type_folder("quest"), None);
-        world::create_entry(&campaign, "Watch House", "location").unwrap();
+        world::create_entry(&campaign, "Watch House", &crate::world::WorldType::LOCATION).unwrap();
         assert!(campaign.path.join("Places/Watch House.md").exists());
-        world::create_entry(&campaign, "Find the Key", "quest").unwrap();
+        world::create_entry(&campaign, "Find the Key", &crate::world::WorldType::from_words("quest")).unwrap();
         assert!(campaign.path.join("Quests/Find the Key.md").exists());
     }
 
@@ -4005,7 +4014,7 @@ mod tests {
         // The file name, the saved name and the heading are the name the action shows.
         let (_dir, campaign) = campaign_with(&[]);
         let name = typed_name("toll at the old mill");
-        let id = world::create_entry(&campaign, &name, "npc").unwrap();
+        let id = world::create_entry(&campaign, &name, &crate::world::WorldType::NPC).unwrap();
         let text = std::fs::read_to_string(campaign.path.join("NPCs/Toll at the old mill.md"))
             .expect("the file is named as the action said");
         let (entries, _) = splat::content::read_directory(&campaign.path).unwrap();

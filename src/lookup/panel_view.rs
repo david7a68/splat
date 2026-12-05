@@ -75,17 +75,34 @@ impl Lookup {
                 self.reader.show_heading(heading);
             }
             Some(Hit::Written(top)) => self.show_typed(Landing::Written(*top)),
-            None => {}
+            None => self.show_nothing_typed(),
         }
     }
 
-    /// The field's Clear: the reader empties too.
+    /// The words found nothing: the reader shows no entry or note that they did not find. What
+    /// was on screen stays on Back's trail, as a match would leave it; the held NPC's card is not
+    /// the search's, and stays.
+    fn show_nothing_typed(&mut self) {
+        if !matches!(self.on_screen(), OnScreen::Entry(_) | OnScreen::Written(_)) {
+            return;
+        }
+        if !self.typed_shown {
+            let here = self.shown();
+            self.trail.leave(here);
+            self.typed_shown = true;
+        }
+        self.current = None;
+        self.reading_written = None;
+        self.reader.clear();
+    }
+
+    /// The field's Clear: the reader empties too. A held NPC is not the search's: it stays held,
+    /// and only Save, Discard or a new Generate ends it.
     pub fn clear_search(&mut self) {
         self.query.clear();
         self.current = None;
         self.reader.clear();
         self.reading_written = None;
-        self.generated = None;
         self.typed_shown = false;
     }
 
@@ -225,9 +242,15 @@ impl Lookup {
         }
     }
 
-    /// An arrow key in the field: the highlight moves and its match opens.
+    /// The row an arrow key or a press chose.
+    pub fn highlighted(&self) -> usize {
+        self.highlight
+    }
+
+    /// An arrow key in the field: the highlight moves over the rows the list shows, and its
+    /// match opens.
     pub fn move_highlight(&mut self, down: bool) {
-        let count = self.hits().len();
+        let count = rows_shown(self.hits().len(), self.show_all);
         let next = if down {
             (self.highlight + 1 < count).then_some(self.highlight + 1)
         } else {
@@ -258,14 +281,20 @@ impl Lookup {
         }
     }
 
-    /// The index is still being read.
+    /// The index is still being read: none is loaded, and no read of it failed.
     pub fn reading(&self) -> bool {
-        self.index.is_none()
+        self.index.is_none() && self.error.is_none()
     }
 
-    /// The index's error.
+    /// Why the last read of the index failed. Retry reads it again.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// `Retry` beside a failed read: read the index again.
+    pub fn retry_load(&mut self) {
+        self.error = None;
+        self.refresh();
     }
 
     /// The last create's or generate's error.
@@ -328,7 +357,7 @@ impl Lookup {
     }
 
     /// `New NPC “…”` (`kind` `npc`) or `New location “…”` (`location`).
-    pub fn create_named(&mut self, kind: &str) {
+    pub fn create_named(&mut self, kind: &world::WorldType) {
         let (Some(campaign), Some(name)) = (self.campaign.clone(), self.new_name()) else {
             return;
         };
@@ -389,7 +418,7 @@ impl Lookup {
         Some(world::new_entry_path(
             self.index.as_deref(),
             &npc.name,
-            "npc",
+            &world::WorldType::NPC,
         ))
     }
 
