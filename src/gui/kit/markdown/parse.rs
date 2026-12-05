@@ -1047,11 +1047,8 @@ fn relative_note(destination: &str) -> Option<String> {
         None => (decoded.as_str(), None),
     };
     let mut path = path;
-    loop {
-        match path.strip_prefix("./").or_else(|| path.strip_prefix("../")) {
-            Some(rest) => path = rest,
-            None => break,
-        }
+    while let Some(rest) = path.strip_prefix("./").or_else(|| path.strip_prefix("../")) {
+        path = rest;
     }
     let file = path.rsplit('/').next().unwrap_or(path);
     let path = match file.rsplit_once('.') {
