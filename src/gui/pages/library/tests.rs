@@ -589,8 +589,20 @@ fn library_to_encounter_copy() {
         Some("Deep Aboleth".to_owned()),
         "the name field holds the keyboard, its words selected"
     );
+    // The form says what a copy that keeps its name does to links, before the DM saves.
+    let keeps_name = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with("This copy keeps the name “Aboleth”."))
+    };
+    assert!(
+        !keeps_name(&mut shell),
+        "a copy with its own name keeps links"
+    );
     shell.press("ctrl-a");
     shell.type_text("Aboleth");
+    assert!(keeps_name(&mut shell), "a copy that keeps its name says so");
     shell.click("Create copy");
     assert!(
         shell.read(|root| root
@@ -608,6 +620,14 @@ fn library_to_encounter_copy() {
         crate::gui::kit::probe::names()
     );
     shell.capture("library-to-encounter__03-copied__1200x800");
+    let copied = shell
+        .read(|root| {
+            root.app
+                .copy_dialog
+                .as_ref()
+                .and_then(|dialog| dialog.completed()?.1.map(std::path::Path::to_path_buf))
+        })
+        .expect("the copy's file");
     let before = shell.read(|root| {
         root.app
             .encounters
@@ -628,6 +648,12 @@ fn library_to_encounter_copy() {
         "the copy joins the draft"
     );
     shell.capture("library-to-encounter__04-copy-in-open-draft-results__1200x800");
+    // The copy left its result in the Library, with Undo: Undo takes the copy's file away.
+    library(&mut shell);
+    assert!(copied.is_file());
+    shell.click("Undo copy Aboleth");
+    loaded(&mut shell);
+    assert!(!copied.exists(), "Undo removed {}", copied.display());
 }
 
 #[test]
@@ -702,7 +728,64 @@ fn library_keys() {
     shell.press("alt-left");
     assert_eq!(open(&mut shell), Some(second.clone()), "Alt+Left goes Back");
     shell.press("alt-right");
-    assert_eq!(open(&mut shell), Some(first), "Alt+Right goes Forward");
+    assert_eq!(
+        open(&mut shell),
+        Some(first.clone()),
+        "Alt+Right goes Forward"
+    );
+    // Down in the search field goes on into the list; End and Home reach its ends.
+    shell.click("id:library-search");
+    shell.type_text("a");
+    shell.press("down");
+    shell.press("end");
+    shell.press("enter");
+    let rows = shell.read(|root| root.pages.library.list_rows);
+    assert!(rows > 2, "the search lists rows: {rows}");
+    let last = name(&mut shell, rows - 1);
+    assert_eq!(open(&mut shell), Some(last), "End reaches the last row");
+    shell.press("home");
+    shell.press("enter");
+    assert_eq!(
+        open(&mut shell),
+        Some(name(&mut shell, 0)),
+        "Home reaches the first row"
+    );
+    // Escape in the field clears its words first.
+    shell.click("id:library-search");
+    shell.press("escape");
+    assert_eq!(
+        shell.read(|root| root.app.library.search_text().to_owned()),
+        "",
+        "Escape clears the search"
+    );
+    // Back shows the list where the DM left it, not the entry centred.
+    scope(&mut shell, "Everything");
+    shell.click("id:library-search");
+    shell.press("down");
+    shell.press("home");
+    // Page Down twice: the row with the keyboard is at the foot of the list's view.
+    shell.press("pagedown");
+    shell.press("pagedown");
+    shell.press("enter");
+    let top = |shell: &mut Shell| {
+        shell.read(|root| {
+            let scroll = root.pages.library.keys.scroll().0.borrow();
+            -f32::from(scroll.base_handle.offset().y)
+        })
+    };
+    let left = shell.read(|root| root.app.library.open_name().map(str::to_owned));
+    let place = top(&mut shell);
+    assert!(place > 0.0, "Page Down scrolled the list: {place}");
+    shell.press("up");
+    shell.press("enter");
+    shell.press("alt-left");
+    shell.settle();
+    assert_eq!(open(&mut shell), left, "Back opens the entry left");
+    assert_eq!(
+        top(&mut shell),
+        place,
+        "Back keeps the list where the DM left it, not the entry centred"
+    );
 }
 
 /// The list heading's count groups its thousands (`design::count`): a search that matches over a thousand entries says `SEARCH RESULTS 1,234`.

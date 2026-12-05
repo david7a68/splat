@@ -384,3 +384,15 @@ impl CopyDialog {
         self.add_to_draft = self.copied_creature;
     }
 }
+
+/// The warning a copy that keeps its source's name gets before it is made: a link by that name
+/// then finds both entries, and asks which one it means. `None` for a copy with its own name.
+pub fn same_name_warning(dialog: &CopyDialog) -> Option<String> {
+    let name = dialog.name.trim();
+    name.eq_ignore_ascii_case(dialog.source.entry.name.trim())
+        .then(|| {
+            format!(
+                "This copy keeps the name “{name}”. Where a campaign uses both entries, a link to “{name}” asks which one it means. Give the copy its own name to keep links as they are."
+            )
+        })
+}
