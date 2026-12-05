@@ -701,11 +701,18 @@ impl MenuItem {
             });
         // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
         // by a press, or by Enter or Space from the menu's keys.
+        // A layer the act opens (a picker, from `Move to another encounter…`) gives the keyboard
+        // back to what had it as this menu opened.
         let act: Option<OnClick> = self.on_click.map(|on_click| {
             Rc::new(
                 move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let opener = cx.default_global::<OpenPopup>().opener.clone();
                     close_layer(window, cx);
                     on_click(event, window, cx);
+                    let popup = cx.default_global::<OpenPopup>();
+                    if popup.open.is_some() && opener.is_some() {
+                        popup.opener = opener;
+                    }
                 },
             ) as OnClick
         });
