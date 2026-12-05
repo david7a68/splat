@@ -2312,7 +2312,15 @@ then the side, then the XP number, through the one difficulty line (`difficulty:
 never adds a line. The answer is worked out when the encounter, the saved sheets or the rules
 change, and when the editor's draft changes; never on a frame with no change.
 
-A Ready row's menu has `Remove` after Edit encounter. It acts only for an encounter with no saved run
+A Ready row's menu has `Duplicate` after Edit encounter: a new note in `Encounters/` with a new id and the next
+free name (`Bridge Ambush copy`, then `Bridge Ambush copy 2`), with the roster, loot and text, and none of its saved
+runs or History. The copy opens, and its result, `Made Bridge Ambush copy from Bridge Ambush.` with `Undo copy
+encounter Bridge Ambush copy`, shows in its editor and in the list. The copy owns its result by its id: another
+Duplicate keeps it, and it ends with its Undo, a reload of the campaign, or a read that no longer finds the copy. Undo
+removes the copy only while it holds the bytes Duplicate wrote and its editor has no changes; otherwise it says why
+and removes nothing.
+
+A Ready row's menu has `Remove` after Duplicate. It acts only for an encounter with no saved run
 (unfinished, ended, or unreadable but named), and is blocked with its reason otherwise. It removes the
 encounter's file and says `Removed encounter <name>.` with `Undo remove encounter <name>`, as a saved group's
 `Remove` does (`Removed group <name>.`, `Undo remove group <name>`); the Undo writes the file back only where no
@@ -2377,6 +2385,15 @@ Start, a reload or another campaign ends it. Creatures of several unreadable fil
 on and retains names and starting values, with one Undo. In a group's editor, Use says `Replaced Unknown creature
 with Ember Cultist.` with `Undo replacement` in the editor's footer, where Remove's result goes; the newest member result owns
 that line. Undo puts back only the creature, so later edits stay; a move or a removal ends it.
+
+`New creature`, a quiet action under the search in Add participants, makes up a creature that is in no package
+(T8): the creature pane opens in Add participants' place, headed `New creature`, with its name taking the keyboard,
+then Hit points, Armor class, Initiative (its bonus, `+2`) and CR (`2`, `1/4`). Its first Save writes it as this
+campaign's creature in `Creatures/` and adds it where Add puts a creature; its XP counts as any creature's does, from
+its CR. A roster row whose creature has no XP says `XP not known` in the warning tone on its second line, with the
+link `Set CR`: it opens the creature pane at CR (a package creature is copied for this row first, as `Make it yours`
+does, and the link's hover names the file whose CR does not read). The pane's CR is saved with its XP and
+proficiency bonus (`1/2 (XP 100; PB +2)`).
 
 Roster rows have name and detail, quiet Edit and a row menu. Sides sit on the second line and change in Edit.
 Menus hold ordering, duplication, Make it yours (a package creature) or Edit creature (the campaign's own) and Remove; missing rows keep Edit and Remove there. A menu choice's

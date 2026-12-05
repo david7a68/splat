@@ -934,6 +934,9 @@ pub struct RosterRow {
     /// The row's creature edit in its menu, by the one case it is: `Make it yours` copies a
     /// package creature into the campaign; `Edit creature` opens the campaign's own in place.
     pub make_yours: Option<&'static str>,
+    /// The row's creature has no XP (`difficulty::creature_xp`): `XP not known` with `Set CR`,
+    /// whose hover is these words (which file, and what Set CR does).
+    pub set_cr: Option<String>,
     pub first: bool,
     pub last: bool,
     pub form: Option<RowForm>,
@@ -1478,6 +1481,16 @@ impl Encounters {
         self.make_it_yours(slot, active, modules);
     }
 
+    /// A row's `Set CR` (its creature has no XP): the creature opens beside the roster, as
+    /// `Make it yours` opens it (a package creature is copied for this row first), with its CR
+    /// taking the keyboard.
+    pub fn set_cr(&mut self, slot: usize, active: &Campaign, modules: &[Module]) {
+        self.make_it_yours(slot, active, modules);
+        if let Some(editor) = self.creature.as_mut() {
+            editor.focus = Some(forms::CreatureField::Cr);
+        }
+    }
+
     /// Add participants (`add_pane`), as data. The ranking is kept until its key changes.
     pub fn add_view(&mut self, filter: Filter) -> Option<AddView> {
         if self.draft.is_none() && self.group_draft.is_some() {
@@ -1929,6 +1942,25 @@ fn roster_row(
                 MAKE_IT_YOURS
             }
         }),
+        set_cr: creature
+            .filter(|c| !c.party && !missing)
+            .zip(definition)
+            .filter(|(_, entry)| crate::difficulty::creature_xp(entry).is_none())
+            .map(|_| {
+                let own = resolved
+                    .and_then(|id| snapshot.catalogue.entries.get(&id))
+                    .filter(|indexed| indexed.private);
+                match own {
+                    Some(_) => "Its CR is not set. Set CR opens it here, at its CR.".to_owned(),
+                    None => format!(
+                        "{} gives no CR that Splat can read. Set CR makes a copy for this \
+                         campaign, in this row, and opens it at its CR.",
+                        resolved
+                            .and_then(|id| snapshot.catalogue.entries.get(&id))
+                            .map_or("Its file", |indexed| indexed.entry.path.as_str())
+                    ),
+                }
+            }),
         first: i == 0,
         last: i + 1 == count,
         form,

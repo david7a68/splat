@@ -626,7 +626,9 @@ pub fn challenge_xp(raw: &str) -> Option<u64> {
     printed_xp(raw).or_else(|| challenge_defaults(raw).map(|(xp, _)| xp))
 }
 
-fn complete_challenge(raw: &str) -> String {
+/// `raw` with its XP and proficiency bonus added where it gives a challenge rating without them
+/// (`2` → `2 (XP 450; PB +2)`): the form a saved note keeps.
+pub fn complete_challenge(raw: &str) -> String {
     let Some((xp, pb)) = challenge_defaults(raw) else {
         return raw.into();
     };

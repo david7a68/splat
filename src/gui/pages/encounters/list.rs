@@ -575,6 +575,9 @@ fn ready_row(row: &ReadyRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
     let mut items = vec![
         kit::MenuItem::new("Edit encounter").on_click(act(cx, ListAction::Edit(row.path.clone()))),
     ];
+    items.push(
+        kit::MenuItem::new("Duplicate").on_click(act(cx, ListAction::Duplicate(row.path.clone()))),
+    );
     // Where Remove cannot act, it says why in its place (T6).
     items.push(
         kit::MenuItem::new("Remove")
