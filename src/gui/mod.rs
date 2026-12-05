@@ -121,6 +121,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-s", Save, Some("SplatRoot")),
     ]);
     cx.bind_keys(kit::markdown_source::bindings());
+    cx.bind_keys(kit::find::bindings());
 }
 
 /// What the rail says about the D&D Beyond account (`crate::Connection`).
@@ -225,6 +226,8 @@ impl SplatRoot {
             if keystroke.key != "escape"
                 || keystroke.modifiers.modified()
                 || window.window_handle() != this_window
+                // An open find bar's Escape closes it (`kit::find`).
+                || kit::find::bar_has_keyboard(window)
             {
                 return;
             }
@@ -656,6 +659,8 @@ impl SplatRoot {
         let area = div()
             .id("page-area")
             .track_focus(&self.focus)
+            .relative()
+            .child(kit::find::page_region())
             .flex_1()
             .min_w_0()
             .h_full()
@@ -917,6 +922,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
         self.app.begin_draw();
+        kit::find::begin_frame(window, cx);
         pages::screen::begin_results(self);
         let c = colors();
         let rail = rail::render(self, self.connection(), window, cx);
@@ -1030,6 +1036,14 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(places::back))
             .on_action(cx.listener(places::forward))
+            // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).
+            .on_action(cx.listener(|root, _: &kit::find::Find, window, cx| {
+                let side = root.pages.lookup.panel_focus.clone();
+                if !kit::find::fallback(&root.focus, side.as_ref(), window, cx) {
+                    // Nothing finds here: the key goes on to the page's own key listeners.
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(pages::lookup::back))
             .on_action(cx.listener(pages::lookup::forward))
             // The mouse's side buttons step the window; over Lookup they are Lookup's.

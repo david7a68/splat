@@ -31,7 +31,7 @@ pub struct State {
     /// The reader's scroll and its heading jump.
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     /// The panel's keyboard place: a press in Lookup gives it the keyboard, so its keys
-    /// (`init`) reach it.
+    /// (`init`) reach it, and Back by key and Ctrl+K know whether the keyboard is in Lookup.
     pub(crate) panel_focus: Option<FocusHandle>,
     /// A pure memo of the result rows' fitted details (`panel::fitted_detail`): by a row's own
     /// words (its title, which takes its room's first part, and its detail), for the rows' room

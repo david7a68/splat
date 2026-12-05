@@ -188,8 +188,11 @@ pub struct Library {
     /// The draft's words as one shared string, for the revision of the draft they are
     /// (`shared_draft`).
     draft_words: Option<(crate::design::memo::Revision, std::sync::Arc<str>)>,
-    /// The list should scroll to the selected entry, which arrived by a link.
-    reveal_row: bool,
+    /// How the list moves on its next draw: to the selected entry (it arrived by a link), or
+    /// back to the place Back or Forward left (`ListMove`). Taken by the list view.
+    list_move: Option<model::ListMove>,
+    /// The list's scroll offset as it was last drawn (`note_list_top`), for the trail's places.
+    list_top: f32,
     /// The selected entry's row in the matches when last found (issue #539): checked in one
     /// step on a quiet frame (`matches[row]` is still the entry), searched again only when not.
     selected_row: Option<usize>,
@@ -265,6 +268,8 @@ pub struct Library {
     name: String,
     pub run_open: bool,
     pub open_world_npc: Option<Uuid>,
+    /// `Open in World` or `Open in Encounters`: the app opens the entry there, once.
+    pub open_elsewhere: Option<model::OpenElsewhere>,
     pending_edit: Option<Entry>,
     pending_repair: Option<PathBuf>,
     /// A missing link that Campaign's repair opened this file for. Edit Markdown names it at its
@@ -275,6 +280,9 @@ pub struct Library {
     new_form: bool,
     focus_new_name: bool,
     focus_hp: bool,
+    /// Edit Markdown opened on an entry: the caret goes to its text, below the properties
+    /// (`take_editor_focus`), once.
+    focus_body: bool,
     focus_repair: bool,
     focus_markdown: bool,
     new_name: String,
@@ -288,9 +296,10 @@ pub struct Library {
     focus_package_name: bool,
     package_path: Option<PathBuf>,
     package_folder_changed: bool,
-    pub use_entry: Option<(Uuid, Uuid)>,
     source: bool,
     reselect: Option<FileId>,
+    /// The file the next load opens in place of the open one: an entry an Undo put back.
+    open_after_load: Option<FileId>,
     pub copy: Option<crate::content_workspace::CopySource>,
     pub copy_to_package: Option<Uuid>,
     /// An entry to read beside the open draft, in Lookup.
@@ -364,6 +373,8 @@ pub struct Place {
     scope: Scope,
     section: Section,
     search: String,
+    /// The list's scroll offset when the DM left it: Back and Forward show the list there.
+    list_top: f32,
 }
 impl Place {
     fn find(&self, loaded: &Loaded) -> Option<usize> {
@@ -383,6 +394,37 @@ fn file_at(notes: &[Note], (owner, path): (OwnerKey, &str)) -> Option<usize> {
     notes
         .iter()
         .position(|note| note.owner.key() == owner && note.path == path)
+}
+
+/// Delete's result: the entry went, and what still uses it, by kind (`Loaded::users_of`). A file
+/// Splat could not read may use it too: the words name it, so no clean answer is shown.
+fn deleted_words(name: &str, users: &EntryUsers) -> Sentence {
+    let mut words = crate::sentence!("{} deleted.", name);
+    if !users.requires.is_empty() {
+        words = words.then(crate::sentence!(
+            "{} now needs a missing entry.",
+            name_list(&users.requires)
+        ));
+    }
+    if !users.links.is_empty() {
+        words = words.then(crate::sentence!(
+            "Links to it in {} now lead nowhere.",
+            name_list(&users.links)
+        ));
+    }
+    if !users.copies.is_empty() {
+        words = words.then(crate::sentence!(
+            "Copies of it stay: {}.",
+            name_list(&users.copies)
+        ));
+    }
+    if !users.unread.is_empty() {
+        words = words.then(crate::sentence!(
+            "Splat could not read {}, so it may use this entry too.",
+            name_list(&users.unread)
+        ));
+    }
+    words
 }
 
 impl Library {
@@ -473,7 +515,10 @@ impl Library {
             | KeptKind::Discarded
             | KeptKind::Heading
             | KeptKind::Vital
-            | KeptKind::Copy => return None,
+            | KeptKind::Copy
+            // One result per file: `page_messages` makes each one's line.
+            | KeptKind::Made
+            | KeptKind::Deleted => return None,
         })
     }
 
@@ -598,6 +643,36 @@ impl Library {
                 };
                 Said::new(USE_COPY_RESULT).undo(undo).into()
             }));
+        }
+        // Each made or deleted entry's own result, in the campaign it was made in.
+        let active = campaigns.active_id();
+        for made in self.kept.made().iter().filter(|made| made.3 == active) {
+            let (_, words, step, _) = made;
+            if let Some(line) = self.kept.made_line(frame, made, || {
+                Said::new(words.clone())
+                    .undo(results.draft_lock(step.clone(), LibraryPress::Undo))
+                    .into()
+            }) {
+                messages.kept(line);
+            }
+        }
+        for deleted in self
+            .kept
+            .deleted()
+            .iter()
+            .filter(|deleted| Some(deleted.4) == active)
+        {
+            let (_, _, words, name, ..) = deleted;
+            if let Some(line) = self.kept.deleted_line(frame, deleted, || {
+                Said::new(words.clone())
+                    .undo(results.draft_lock(
+                        UndoStep::of(Verb::Delete, name.as_str()),
+                        LibraryPress::Undo,
+                    ))
+                    .into()
+            }) {
+                messages.kept(line);
+            }
         }
         for (kind, shows) in [
             (KeptKind::Unregistered, true),
@@ -907,6 +982,11 @@ impl Library {
     fn forget_changed_undos(&mut self) {
         use crate::content_workspace::{CampaignDocument, holds};
         self.kept.forget_manifest_if_changed();
+        // A file it made, or the campaign file it changed, changed since: its Undo ends.
+        self.kept.retain_made(|(made, ..)| made.check().is_ok());
+        // A file took a deleted entry's path since: its Undo ends.
+        self.kept
+            .retain_deleted(|(path, ..)| fs::symlink_metadata(path).is_err());
         if self
             .kept
             .identities()
@@ -945,14 +1025,20 @@ impl Library {
         owner: &Owner,
         entry: Uuid,
         campaigns: &Campaigns,
-    ) -> Result<(), PageError> {
+    ) -> Result<Option<crate::content_workspace::ChoiceWrite>, PageError> {
         let (false, Owner::Package(module), Some(campaign)) =
             (self.new_not_used, owner, campaigns.active_campaign())
         else {
-            return Ok(());
+            return Ok(None);
         };
-        crate::content_workspace::use_in_campaign(&campaign, module.id, &module.name, Some(entry))
-            .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
+        crate::content_workspace::choose_in_campaign(
+            &campaign,
+            module.id,
+            &module.name,
+            Some(entry),
+        )
+        .map(Some)
+        .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
     }
 
     /// The manifest repair: `Package.md` written again for `module`. Its result, with Undo, is
@@ -1343,7 +1429,7 @@ impl Library {
         if self.dirty() {
             return false;
         }
-        self.reveal_row = true;
+        self.list_move = Some(model::ListMove::Reveal);
         let Some((index, in_scope)) = self.loaded.as_ref().and_then(|l| {
             let index = l
                 .notes
@@ -1522,7 +1608,7 @@ impl Library {
         self.matches = None;
     }
     fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
-        self.reselect = self.open_file_id();
+        self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
         self.load_key = Some(load_key(campaigns));
         let modules = campaigns.modules().to_vec();
         let campaign = campaigns.active_campaign();
@@ -1675,7 +1761,9 @@ impl Library {
                                 // The draft changed: a failed Save of the old words no longer owns it.
                                 self.draft_revision += 1;
                             }
-                            self.reveal_row |= reselected.is_some();
+                            if reselected.is_some() {
+                                self.list_move = Some(model::ListMove::Reveal);
+                            }
                             self.focus_repair =
                                 reselected.is_some_and(|i| l.notes[i].error.is_some());
                             self.forget_changed_undos();
@@ -1705,6 +1793,7 @@ impl Library {
         {
             if self.reveal(&entry) {
                 self.source = true;
+                self.focus_body = true;
             } else {
                 self.pending_edit = Some(entry);
             }
@@ -1897,6 +1986,17 @@ impl Library {
                 Some(KeptKind::Unregistered) => self.undo_unregister(campaigns),
                 Some(KeptKind::PackageUse) => self.undo_package_use(),
                 Some(KeptKind::Manifest) => self.undo_manifest(),
+                // Its kind holds one result per file: the one the ticket names.
+                Some(KeptKind::Made) => {
+                    if let Some(at) = self.kept.made_at(&ticket) {
+                        self.undo_made(at);
+                    }
+                }
+                Some(KeptKind::Deleted) => {
+                    if let Some(at) = self.kept.deleted_at(&ticket) {
+                        self.undo_delete(at);
+                    }
+                }
                 // Gone (replaced or ended since its line was drawn), or a kind that no typed
                 // footer shows yet.
                 _ => {}
@@ -2007,6 +2107,7 @@ impl Library {
             scope: self.scope,
             section: self.section,
             search: self.search.clone(),
+            list_top: self.list_top,
         })
     }
 
@@ -2031,6 +2132,7 @@ impl Library {
             && self.scope == place.scope
             && self.section == place.section
             && self.search == place.search
+            && self.list_top == place.list_top
             && self.loaded.as_ref().is_some_and(|loaded| {
                 self.selected()
                     .and_then(|at| loaded.notes.get(at))
@@ -2055,7 +2157,8 @@ impl Library {
             return false;
         }
         self.set_open(Some(index));
-        self.reveal_row = true;
+        // The list shows the place the DM left, not the entry centred.
+        self.list_move = Some(model::ListMove::Restore(target.list_top));
         let _ = self
             .draft
             .replace(self.loaded.as_ref().unwrap().notes[index].text.as_str());
@@ -2346,6 +2449,152 @@ impl Library {
         }
     }
 
+    /// The Undo of a new entry, a copy or a choice: every file it wrote goes back, as one guarded
+    /// batch, or none does. A file that changed since ends it, with the reason; a batch that
+    /// changed nothing (a refusal, a system error) keeps it, with the reason, so the DM can try
+    /// again.
+    fn undo_made(&mut self, at: usize) {
+        let Some((made, ..)) = self.kept.made().get(at) else {
+            return;
+        };
+        if let Err(reason) = made.check() {
+            let _ = self.kept.take_made(at);
+            self.error = Some(reason.into());
+            return;
+        }
+        let folder = made.folder();
+        match made.undo() {
+            Ok(unsynced) => {
+                let _ = self.kept.take_made(at);
+                self.stale = true;
+                self.content_changed = folder;
+                if let Some(words) = unsynced {
+                    self.error = Some(words.into());
+                }
+            }
+            Err(reason) => self.error = Some(reason.into()),
+        }
+    }
+
+    /// Delete entry: the open entry's file goes, while it holds the words the Library read
+    /// (`file_batch::remove_seen`), and its result keeps the exact bytes it removed for Undo. Only
+    /// an entry the campaign owns, with no unsaved draft, in a file and folder Splat may write.
+    fn delete_entry(&mut self) {
+        use splat_campaign::file_batch::{Print, Written, remove_seen};
+        let Some(i) = self.selected() else {
+            return;
+        };
+        if self.dirty() {
+            return;
+        }
+        let note = &self.loaded.as_ref().unwrap().notes[i];
+        let (Owner::Campaign(campaign), Some(root)) = (&note.owner, note.owner.root()) else {
+            return;
+        };
+        let Ok(path) = note_path(root, &note.path) else {
+            return;
+        };
+        // A file Splat may not save, it may not delete either.
+        if let Some(read_only) = ReadOnly::of(root, &path) {
+            self.error = Some(read_only.delete_reason().to_owned().into());
+            return;
+        }
+        let name = note.name().to_owned();
+        let words = deleted_words(&name, &self.loaded.as_ref().unwrap().users_of(i));
+        let (campaign_path, campaign_id) = (campaign.path.clone(), campaign.id);
+        let file: FileId = (note.owner.key(), note.path.clone());
+        let outcome = remove_seen(&path, &Print::of(note.text.as_bytes()));
+        if let Some(error) = outcome.words(&path) {
+            self.error = Some(error.into());
+        }
+        if let Written::Done(bytes) | Written::Unsynced(bytes, _) = outcome {
+            self.kept
+                .set_deleted((path, bytes, words, name, campaign_id, file));
+            self.stale = true;
+            self.content_changed = Some(campaign_path);
+        }
+    }
+
+    /// Undo delete: the file's exact bytes go back to its path, while no file has taken it, and
+    /// the entry opens again. A file at the path ends the Undo, and that file stays. A failure
+    /// that can pass (a folder that refuses writes now) keeps the bytes for another try, and
+    /// shows its own reason: nothing is read again, so no reload clears it.
+    fn undo_delete(&mut self, at: usize) {
+        use splat_campaign::file_batch::{Refusal, Written, write};
+        let Some((path, bytes, _, _, _, file)) = self.kept.deleted().get(at) else {
+            return;
+        };
+        let (path, file) = (path.clone(), file.clone());
+        let outcome = write(&path, None, Some(bytes));
+        let words = outcome.words(&path);
+        match outcome {
+            Written::Done(()) | Written::Unsynced(..) => {
+                let _ = self.kept.take_deleted(at);
+                self.open_after_load = Some(file);
+                self.stale = true;
+                self.content_changed = path.parent().map(Path::to_path_buf);
+            }
+            Written::Refused(Refusal::Exists | Refusal::Changed) => {
+                let _ = self.kept.take_deleted(at);
+                self.error = Some(
+                    format!(
+                        "{} is taken by another file now. Nothing was undone.",
+                        path.display()
+                    )
+                    .into(),
+                );
+                return;
+            }
+            Written::Refused(_) | Written::NotRestored { .. } => {}
+        }
+        if let Some(words) = words {
+            self.error = Some(words.into());
+        }
+    }
+
+    /// A copy the copy dialog made: the newest kept result, with Undo (`undo_made`).
+    pub fn copy_made(
+        &mut self,
+        made: crate::content_workspace::Made,
+        name: String,
+        campaign: Option<Uuid>,
+    ) {
+        self.kept.set_made((
+            made,
+            crate::sentence!("{} copied.", name),
+            UndoStep::of(Verb::Copy, name),
+            campaign,
+        ));
+    }
+
+    /// `Choose for this campaign` on a package entry: the entry is chosen for the open campaign,
+    /// and the choice is the newest kept result, with Undo.
+    fn choose_entry(&mut self, module: &Module, entry: &Entry, campaigns: &Campaigns) {
+        let Some(campaign) = campaigns.active_campaign() else {
+            return;
+        };
+        let result = crate::content_workspace::choose_in_campaign(
+            &campaign,
+            module.id,
+            &module.name,
+            Some(entry.id),
+        );
+        match result {
+            Ok(choice) => {
+                self.kept.set_made((
+                    crate::content_workspace::Made::default().with_choice(choice),
+                    crate::sentence!("{} is now chosen for this campaign.", entry.name),
+                    PACKAGE_CHOICE_UNDO,
+                    Some(campaign.id),
+                ));
+                self.stale = true;
+                self.reconcile_registrations(campaigns);
+                self.content_changed = Some(campaign.path);
+            }
+            Err(error) => self.error = Some(error.into()),
+        }
+    }
+
     /// Undo write of a manifest: the file gets its old text back. A failure keeps the result
     /// and its Undo, with the error.
     fn undo_manifest(&mut self) {
@@ -2383,6 +2632,79 @@ mod tests {
 
     impl Library {}
 
+    /// Delete's "what uses this entry": each kind of use is found in the index, a note that does
+    /// not parse is named, and an edit moves only that note's uses.
+    #[test]
+    fn users_of_names_each_kind_of_use_and_follows_an_edit() {
+        let target = Uuid::from_u128(7);
+        let note = |name: &str, fields: &str, body: &str| {
+            let path = format!("{name}.md");
+            let text = splat::content::formats::fixture(
+                &path,
+                &format!(
+                    "splat_id: {}\nsplat_kind: item\nsplat_name: {name}\nsplat_item: {{category: gear}}\n{fields}",
+                    if name == "Fireball" {
+                        target
+                    } else {
+                        Uuid::new_v4()
+                    }
+                ),
+                body,
+            )
+            .expect("a fixture note");
+            Note {
+                entry: Some(Entry::parse(&path, &text).expect("it parses")),
+                path,
+                text: crate::design::memo::Revised::new(text),
+                error: None,
+                fault: None,
+                manifest_gone: false,
+                owner: Owner::Builtin,
+            }
+        };
+        let mut loaded = Loaded::fixture(vec![
+            note("Fireball", "", "The spell.\n"),
+            note("Needs", &format!("splat_requires:\n  - id: {target}\n"), ""),
+            note("Links", "", "Cast [[Fireball]] here.\n"),
+            note("Copy", &format!("splat_origin: {{id: {target}}}\n"), ""),
+            note("Other", "", "Nothing here.\n"),
+            Note {
+                path: "Broken.md".into(),
+                text: crate::design::memo::Revised::default(),
+                entry: None,
+                error: Some("Invalid YAML".into()),
+                fault: None,
+                manifest_gone: false,
+                owner: Owner::Builtin,
+            },
+        ]);
+        let users = loaded.users_of(0);
+        assert_eq!(users.requires, ["Needs"], "a note that needs it is named");
+        assert_eq!(users.links, ["Links"], "a note that links to it is named");
+        assert_eq!(users.copies, ["Copy"], "a copy of it is named");
+        assert_eq!(
+            users.unread,
+            ["Broken.md"],
+            "a note that does not parse is named"
+        );
+        // An edit moves that note's uses: the link goes, and a new link joins.
+        let _ = loaded.apply(NoteChange::Edit(2, note("Links", "", "No link now.\n")));
+        let _ = loaded.apply(NoteChange::Edit(
+            4,
+            note("Other", "", "See [[fireball]].\n"),
+        ));
+        assert_eq!(
+            loaded.users_of(0).links,
+            ["Other"],
+            "the index follows an edit"
+        );
+        let _ = loaded.apply(NoteChange::Remove(5));
+        assert!(
+            loaded.users_of(0).unread.is_empty(),
+            "a removed note leaves the index"
+        );
+    }
+
     #[test]
     fn duplicate_checks_keep_id_key_matches_and_refresh_after_edits() {
         // Row 115 (FH10): a new rule or effect has no heading that repeats its kind line.
@@ -2390,7 +2712,26 @@ mod tests {
             let text = note_text("Watch Orders", kind, None);
             assert!(!text.contains(&format!("## {word}\n")), "{text}");
             assert!(text.contains("\n# Watch Orders\n\nDescribe "), "{text}");
+            // Edit Markdown's caret goes to the entry's own words, past properties and title.
+            assert!(
+                text[model::body_start(&text)..].starts_with("Describe "),
+                "the caret starts at the entry's words: {text}"
+            );
+            // The same with `\r\n` endings, a byte-order mark, and both.
+            let crlf = text.replace('\n', "\r\n");
+            for other in [
+                crlf.clone(),
+                format!("\u{feff}{text}"),
+                format!("\u{feff}{crlf}"),
+            ] {
+                assert!(
+                    other[model::body_start(&other)..].starts_with("Describe "),
+                    "the caret starts at the entry's words: {other:?}"
+                );
+            }
         }
+        // A closing rule that ends the file: the words start at its end.
+        assert_eq!(model::body_start("---\nsplat_id: x\n---"), 19);
         let base = Entry::parse("Rule.md", &note_text("Rule", "rule", None)).unwrap();
         let mut loaded = Loaded::default();
         // Same ID, same key, both, no key, and unreadable notes all occur in a

@@ -487,6 +487,9 @@ fn entry(
     .child(body);
     if view.toolbar.source && view.disk.is_none() {
         pane = pane.fixed();
+    } else {
+        // Read: Ctrl+F finds in the entry's prose. The Markdown editor has no find.
+        pane = pane.find(&root.pages.library.find, "Find in entry");
     }
     for line in footer {
         pane = pane.footer(line);
@@ -558,7 +561,8 @@ fn read_body(
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_note(follow)
     .jump_in(&root.pages.library.reader_scroll)
-    .lands(root.pages.library.asked.landing());
+    .lands(root.pages.library.asked.landing())
+    .find(&root.pages.library.find);
     let reader = match root.app.library.links() {
         Some(links) => reader.render_with(links, window, cx),
         None => reader.render_with(&NoLinks, window, cx),

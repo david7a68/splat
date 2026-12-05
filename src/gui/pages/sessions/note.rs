@@ -32,6 +32,9 @@ pub(crate) struct State {
     plan_focus: Option<gpui::FocusHandle>,
     /// The Read view's column: its links are Tab stops that come into its view.
     read_scroll: gpui::ScrollHandle,
+    /// The find in the page's note, in Write and in Read, and in the Notes panel's (`kit::find`).
+    find: kit::FindHandle,
+    panel_find: kit::FindHandle,
     /// Where words typed or pasted while the keyboard is with the page go in this frame: the
     /// Notes panel's editor, only while the panel drew an editable note (`panel::render`). The
     /// shell writes it once a frame (`set_page_text`), so it never outlives the editor it names.
@@ -597,17 +600,36 @@ fn drawn_editor(
                 .flatten()
         });
     let menu = super::slash::render(root, view, cx);
+    let find = match frame {
+        Frame::Page => root.pages.sessions.note.find.clone(),
+        Frame::Panel => root.pages.sessions.note.panel_find.clone(),
+    };
+    let editor = editor.find(&find);
     let drawn = div()
         .key_context("SessionNote")
+        .on_action(find.on_find())
+        .child(find.region())
         .relative()
         .size_full()
+        .flex()
+        .flex_col()
         // The page's note frame has the DM's width; the Notes panel's is its own (the natural
         // measure in the side panel).
         .max_w(match frame {
             Frame::Panel => natural_frame_width(),
             Frame::Page => frame_width(cx),
         })
-        .child(editor)
+        .child(
+            kit::FindBar::new(
+                match frame {
+                    Frame::Page => "session-note-find",
+                    Frame::Panel => "session-panel-find",
+                },
+                &find,
+            )
+            .placeholder("Find in note"),
+        )
+        .child(div().flex_1().min_h_0().child(editor))
         .children(menu)
         .into_any_element();
     (drawn, Some(handle))
@@ -634,6 +656,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         return div().into_any_element();
     };
     let measure = frame_width(cx) - frame_edges();
+    let find = root.pages.sessions.note.find.clone();
     let mut column = div().flex().flex_col().gap(S).max_w(measure);
     if !view.written {
         column = column.child(
@@ -654,14 +677,14 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         );
     } else {
         let scroll = root.pages.sessions.note.read_scroll.clone();
-        column = column.children(parts(view.before, "before", &scroll, cx));
+        column = column.children(parts(view.before, "before", (&scroll, &find), cx));
         if let Some(summary) = view.summary {
             column = column
                 .child(kit::text(Type::Small, c.muted, summary))
-                .children(parts(view.after, "after", &scroll, cx));
+                .children(parts(view.after, "after", (&scroll, &find), cx));
         }
     }
-    kit::scroll::scroll_column_with(
+    let column = kit::scroll::scroll_column_with(
         ElementId::Name(SharedString::from(format!(
             "session-reader-{}",
             root.app
@@ -671,14 +694,24 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         ))),
         &root.pages.sessions.note.read_scroll,
         column,
-    )
-    .into_any_element()
+    );
+    // Ctrl+F with the keyboard on the page opens the bar (`kit::find::fallback`).
+    div()
+        .relative()
+        .size_full()
+        .flex()
+        .flex_col()
+        .on_action(find.on_find())
+        .child(find.region())
+        .child(kit::FindBar::new("session-read-find", &find).placeholder("Find in note"))
+        .child(div().flex_1().min_h_0().child(column))
+        .into_any_element()
 }
 
 fn parts(
     parts: Vec<crate::sessions::page::gpui_facade::ReadPart>,
     place: &str,
-    scroll: &gpui::ScrollHandle,
+    (scroll, find): (&gpui::ScrollHandle, &kit::FindHandle),
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     use crate::sessions::page::gpui_facade::ReadPart;
@@ -695,6 +728,7 @@ fn parts(
                     kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
                         .full_width()
                         .jump_in(scroll)
+                        .find(find)
                         .on_note(link)
                         .into_any_element()
                 }
@@ -723,6 +757,7 @@ fn parts(
                         kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
                             .full_width()
                             .jump_in(scroll)
+                            .find(find)
                             .on_note(link),
                     )
                     .into_any_element(),

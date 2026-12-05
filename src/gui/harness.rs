@@ -172,6 +172,16 @@ impl Shell {
 
     /// The app over a state the test built itself.
     pub(crate) fn over(app: Splat, home: tempfile::TempDir, window: Size<Pixels>) -> Self {
+        // A Trash of the shell's own, beside its campaigns (on their disk), never this
+        // computer's: a deleted recording goes there.
+        let data = home.path().join(".data");
+        std::fs::create_dir_all(&data).expect("the data folder of the shell");
+        splat_campaign::file_batch::trash::set_test_trash(
+            splat_campaign::file_batch::trash::TestTrash {
+                data: Some(data),
+                top: None,
+            },
+        );
         let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
             super::theme::family::UI,
         ));

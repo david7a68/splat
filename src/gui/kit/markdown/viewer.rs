@@ -174,6 +174,8 @@ pub(super) fn viewer(
     deferred(
         anchored().position(point(px(0.0), px(0.0))).child(
             backdrop
+                // Ctrl+F finds only in the layer while it is open (`kit::find`).
+                .child(super::super::find::layer_start())
                 .flex()
                 .flex_col()
                 .items_center()
