@@ -182,7 +182,7 @@ fn undo_pane(
 /// Draw the gallery.
 pub(crate) fn render(
     root: &mut SplatRoot,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let Some(gallery) = &root.gallery else {
@@ -363,7 +363,7 @@ pub(crate) fn render(
             // A menu that opens from code (a row's right-click or Shift+F10): `LayerMenu`.
             let id = gpui::ElementId::Name("g-layer-menu".into());
             let opener = id.clone();
-            let open = kit::menu::is_open(&id, cx);
+            let open = kit::menu::is_open(&id, window, cx);
             div()
                 .flex()
                 .flex_col()

@@ -94,7 +94,7 @@ pub(super) fn render(
     let creature = root.app.encounters.creature_view();
     let owned = root.app.encounters.owned_groups(&ctx);
     let lines = root.app.encounters.editor_footer(&active.path);
-    let choices = kit::menu::is_open(&super::filter::menu_id(), cx)
+    let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
         .then(|| root.app.encounters.filter_choices());
     let focus_name = root.app.encounters.take_focus_name();
     let focus_search = root.app.encounters.take_focus_search();
@@ -132,6 +132,7 @@ pub(super) fn render(
                         choices.as_ref(),
                         (focus_search, !narrow),
                         (&root.pages.encounters.results_scroll.clone(), columns),
+                        window,
                         cx,
                     )
                     .into_any_element()
@@ -1224,9 +1225,8 @@ pub(super) fn add_head(
     add: &AddView,
     (unused, repairs): Offers<'_>,
     choices: Option<&super::filter::Choices>,
-    focus: bool,
-    heading: bool,
-    summary: Option<&str>,
+    (focus, heading, summary): (bool, bool, Option<&str>),
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let c = colors();
@@ -1276,7 +1276,7 @@ pub(super) fn add_head(
     } else {
         "Find a creature or party member"
     };
-    head = head.child(search(add, choices, focus, name, cx));
+    head = head.child(search(add, choices, focus, name, window, cx));
     if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
         head = head.child(kit::WithTooltip::with_tooltip(
             kit::text::one_line(Type::Small, c.muted, summary.to_owned())
@@ -1363,6 +1363,7 @@ pub(super) fn search(
     choices: Option<&super::filter::Choices>,
     focus: bool,
     name: &'static str,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let results = add.results.clone();
@@ -1398,7 +1399,7 @@ pub(super) fn search(
         .flex_col()
         .gap(XS)
         .child(field)
-        .child(super::filter::bar(&add.filter, choices, cx))
+        .child(super::filter::bar(&add.filter, choices, window, cx))
 }
 
 /// Add participants: its head, then the results in a virtual list that fills the column.
@@ -1408,6 +1409,7 @@ pub(super) fn add_column(
     choices: Option<&super::filter::Choices>,
     (focus, heading): (bool, bool),
     (handle, columns): (&gpui::UniformListScrollHandle, ResultColumns),
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     add_column_with(
@@ -1416,6 +1418,7 @@ pub(super) fn add_column(
         choices,
         (focus, heading, None),
         (handle, columns),
+        window,
         cx,
     )
 }
@@ -1533,17 +1536,21 @@ pub(super) fn add_column_with(
     choices: Option<&super::filter::Choices>,
     (focus, heading, summary): (bool, bool, Option<&str>),
     (handle, columns): (&gpui::UniformListScrollHandle, ResultColumns),
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     div()
         .flex()
         .flex_col()
         .size_full()
-        .child(
-            div()
-                .flex_none()
-                .child(add_head(add, offers, choices, focus, heading, summary, cx)),
-        )
+        .child(div().flex_none().child(add_head(
+            add,
+            offers,
+            choices,
+            (focus, heading, summary),
+            window,
+            cx,
+        )))
         .child(div().flex_1().min_h_0().pt(S).child(results(
             add,
             !offers.1.is_empty() || !offers.0.is_empty(),

@@ -189,7 +189,7 @@ pub(crate) fn listener(
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(
         move |root: &mut SplatRoot, event: &KeyDownEvent, window, cx| {
-            if root.modal_open(cx) {
+            if root.modal_open(window, cx) {
                 return;
             }
             handle(root, event, window, cx);

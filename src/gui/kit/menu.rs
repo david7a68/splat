@@ -5,8 +5,9 @@
 //!   campaign switcher, a kind).
 //! - `Popover`: any content in a raised layer under a trigger.
 //!
-//! One layer is open at a time. The kit keeps which one in a GPUI global (`OpenPopup`), so a
-//! caller keeps no open flag: a press on the trigger opens or closes it, a press outside closes
+//! One layer is open at a time in each window. The window's layers (`kit::layer::Layers`) keep
+//! which one (`OpenPopup`), so a caller keeps no open flag, and a layer open in one window is not
+//! open in another: a press on the trigger opens or closes it, a press outside closes
 //! it and does nothing else, a choice closes it, and the root's Escape closes it
 //! (`escape_open_popup`; a layer with levels of its own closes its inner one first,
 //! `on_inner_escape`). A close by a key gives the keyboard back to what had it when the layer
@@ -26,19 +27,21 @@ use crate::gui::theme::{
     TypeExt, XS, colors,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Global, InteractiveElement,
-    IntoElement, KeyboardButton, KeyboardClickEvent, Keystroke, ParentElement, Pixels, Point,
-    RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
-    div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    KeyboardButton, KeyboardClickEvent, Keystroke, ParentElement, Pixels, Point, RenderOnce,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::*, px,
 };
 use std::rc::Rc;
 
 /// The drop-down frame's padding above and below its words (a two-line name fills 39 px).
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
-/// Which layer is open, what had the keyboard when it opened, and the open menu's keys.
+/// Which layer is open in one window, what had the keyboard when it opened, and the open menu's
+/// keys. A part of that window's layers (`kit::layer::Layers`), reached only through the window
+/// ([`state`], [`state_ref`]).
 #[derive(Default)]
-pub struct OpenPopup {
+pub(super) struct OpenPopup {
     open: Option<ElementId>,
     /// What Escape closes first inside the open layer, as the layer last drew it
     /// (`on_inner_escape`).
@@ -72,7 +75,15 @@ pub struct OpenPopup {
     stand_in: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)>,
 }
 
-impl Global for OpenPopup {}
+/// The open layer of `window`.
+fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut OpenPopup {
+    &mut super::layer::of(window, cx).popup
+}
+
+/// The open layer of `window`, if the window has layers yet.
+fn state_ref<'a>(window: &Window, cx: &'a App) -> Option<&'a OpenPopup> {
+    super::layer::get(window, cx).map(|layers| &layers.popup)
+}
 
 /// One level inside an open layer that Escape closes first; true when it closed one.
 type InnerEscape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
@@ -85,7 +96,7 @@ type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 /// or was scrolled out of its room. So no invisible menu keeps the global keys refused or eats the
 /// next press.
 pub fn begin_frame(window: &mut Window, cx: &mut App) {
-    let popup = cx.default_global::<OpenPopup>();
+    let popup = state(window, cx);
     if popup.open.is_some() && !popup.fresh && !popup.drawn {
         popup.open = None;
         popup.rows = None;
@@ -105,10 +116,8 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
 pub fn dismiss_outside(dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     let dismiss: Dismiss = Rc::new(dismiss);
     canvas(
-        move |bounds, _, cx| {
-            cx.default_global::<OpenPopup>()
-                .outside
-                .push((bounds, dismiss));
+        move |bounds, window, cx| {
+            state(window, cx).outside.push((bounds, dismiss));
         },
         |_, _, _, _| {},
     )
@@ -122,7 +131,7 @@ pub fn dismiss_outside(dismiss: impl Fn(&mut Window, &mut App) + 'static) -> imp
 /// a press outside every open layer closes them. True when it did, and the press then goes
 /// nowhere else: it presses no control and takes the keyboard to no splitter.
 pub fn press_outside(position: Point<Pixels>, window: &mut Window, cx: &mut App) -> bool {
-    let Some(popup) = cx.try_global::<OpenPopup>() else {
+    let Some(popup) = state_ref(window, cx) else {
         return false;
     };
     if popup.outside.is_empty()
@@ -133,8 +142,7 @@ pub fn press_outside(position: Point<Pixels>, window: &mut Window, cx: &mut App)
     {
         return false;
     }
-    let dismiss: Vec<Dismiss> = cx
-        .default_global::<OpenPopup>()
+    let dismiss: Vec<Dismiss> = state(window, cx)
         .outside
         .drain(..)
         .map(|(_, dismiss)| dismiss)
@@ -152,9 +160,10 @@ pub fn press_outside(position: Point<Pixels>, window: &mut Window, cx: &mut App)
 pub fn on_inner_escape(
     id: &ElementId,
     escape: impl Fn(&mut Window, &mut App) -> bool + 'static,
+    window: &Window,
     cx: &mut App,
 ) {
-    let popup = cx.default_global::<OpenPopup>();
+    let popup = state(window, cx);
     if popup.open.as_ref() == Some(id) {
         popup.inner_escape = Some((id.clone(), Rc::new(escape)));
     }
@@ -163,7 +172,7 @@ pub fn on_inner_escape(
 /// The root's Escape: one level inside the open layer (`on_inner_escape`), else the layer
 /// (`close_open_popup`). True when it closed something.
 pub fn escape_open_popup(window: &mut Window, cx: &mut App) -> bool {
-    let inner = cx.try_global::<OpenPopup>().and_then(|popup| {
+    let inner = state_ref(window, cx).and_then(|popup| {
         popup
             .inner_escape
             .clone()
@@ -179,8 +188,8 @@ pub fn escape_open_popup(window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// The open layer `id` was placed in view in this frame (`kit::layer`).
-pub(super) fn mark_drawn(id: &ElementId, cx: &mut App) {
-    let popup = cx.default_global::<OpenPopup>();
+pub(super) fn mark_drawn(id: &ElementId, window: &Window, cx: &mut App) {
+    let popup = state(window, cx);
     if popup.open.as_ref() == Some(id) {
         popup.drawn = true;
     }
@@ -190,22 +199,21 @@ pub(super) fn mark_drawn(id: &ElementId, cx: &mut App) {
 /// opens when its own trigger is out of view (`kit::layer`).
 pub(super) fn stand_in(
     id: &ElementId,
+    window: &Window,
     cx: &App,
 ) -> Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)> {
-    let popup = cx.try_global::<OpenPopup>()?;
+    let popup = state_ref(window, cx)?;
     popup.stand_in.filter(|_| popup.open.as_ref() == Some(id))
 }
 
-/// Whether the layer of `id` is open.
-pub fn is_open(id: &ElementId, cx: &App) -> bool {
-    cx.try_global::<OpenPopup>()
-        .is_some_and(|popup| popup.open.as_ref() == Some(id))
+/// Whether the layer of `id` is open in `window`.
+pub fn is_open(id: &ElementId, window: &Window, cx: &App) -> bool {
+    state_ref(window, cx).is_some_and(|popup| popup.open.as_ref() == Some(id))
 }
 
-/// Whether any kit layer is open (a modal test).
-pub fn any_open(cx: &App) -> bool {
-    cx.try_global::<OpenPopup>()
-        .is_some_and(|popup| popup.open.is_some())
+/// Whether any kit layer is open in `window` (a modal test).
+pub fn any_open(window: &Window, cx: &App) -> bool {
+    state_ref(window, cx).is_some_and(|popup| popup.open.is_some())
 }
 
 /// Close the open layer, if any; true when one closed. The root calls it on Escape first.
@@ -223,7 +231,7 @@ pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
 fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
     let opener = window.focused(cx);
     let frame_focus = cx.focus_handle();
-    let popup = cx.default_global::<OpenPopup>();
+    let popup = state(window, cx);
     popup.open = Some(id);
     popup.opener = opener;
     popup.focus_in = true;
@@ -242,7 +250,7 @@ fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
 /// press that no control took, the page: a scope chosen with the mouse, then Down walks the list).
 /// True when a layer was open.
 fn close_layer(window: &mut Window, cx: &mut App) -> bool {
-    let popup = cx.default_global::<OpenPopup>();
+    let popup = state(window, cx);
     let closed = popup.open.take().is_some();
     let opener = popup.opener.take();
     popup.focus_in = false;
@@ -257,7 +265,7 @@ fn close_layer(window: &mut Window, cx: &mut App) -> bool {
 }
 
 pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
-    if is_open(id, cx) {
+    if is_open(id, window, cx) {
         close_layer(window, cx);
     } else {
         open_layer(id.clone(), window, cx);
@@ -287,9 +295,8 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
 
 /// The open menu's answer to `keystroke`; true when it took the key.
 fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(rows) = cx
-        .try_global::<OpenPopup>()
-        .and_then(|popup| popup.rows.as_ref().map(|(_, rows)| rows.clone()))
+    let Some(rows) =
+        state_ref(window, cx).and_then(|popup| popup.rows.as_ref().map(|(_, rows)| rows.clone()))
     else {
         return false;
     };
@@ -343,7 +350,7 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         }
     };
     window.focus(&rows[to].focus, cx);
-    cx.default_global::<OpenPopup>().reveal = true;
+    state(window, cx).reveal = true;
     window.refresh();
     true
 }
@@ -351,7 +358,7 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
 /// The row with the keyboard was placed at `row`: when it is to be revealed, the layer scrolls
 /// so the whole row is in view.
 fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    let popup = cx.default_global::<OpenPopup>();
+    let popup = state(window, cx);
     if !popup.reveal {
         return;
     }
@@ -435,7 +442,7 @@ fn frame(
         .role(gpui::Role::Menu)
         .child(content)
         .child(dismiss_outside(move |window, cx| {
-            if is_open(&layer, cx) {
+            if is_open(&layer, window, cx) {
                 close_layer(window, cx);
             }
         }));
@@ -467,7 +474,7 @@ pub(super) fn open_from(
     let layer = id.clone();
     let content = content.into_any_element();
     let focused = window.focused(cx);
-    let popup = cx.default_global::<OpenPopup>();
+    let popup = state(window, cx);
     let scroll = popup.scroll.clone();
     let focus = popup
         .frame_focus
@@ -790,12 +797,15 @@ impl MenuItem {
         let act: Option<OnClick> = self.on_click.map(|on_click| {
             Rc::new(
                 move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    let popup = cx.default_global::<OpenPopup>();
+                    let popup = state(window, cx);
                     let opener = popup.opener.clone();
-                    let place = popup.open.as_ref().and_then(super::layer::trigger_of);
+                    let open = popup.open.clone();
+                    let place = open
+                        .as_ref()
+                        .and_then(|open| super::layer::trigger_of(open, window, cx));
                     close_layer(window, cx);
                     on_click(event, window, cx);
-                    let popup = cx.default_global::<OpenPopup>();
+                    let popup = state(window, cx);
                     if popup.open.is_some() {
                         if opener.is_some() {
                             popup.opener = opener;
@@ -854,8 +864,7 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
     let icon_slot = items
         .iter()
         .any(|item| item.icon.is_some() || item.checked.is_some());
-    let (open, take, reveal) = cx
-        .try_global::<OpenPopup>()
+    let (open, take, reveal) = state_ref(window, cx)
         .filter(|popup| popup.open.as_ref() == Some(menu))
         .map_or((false, false, false), |popup| {
             (true, popup.focus_in, popup.reveal)
@@ -889,7 +898,7 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
         rows.extend(row);
     }
     if open {
-        let popup = cx.default_global::<OpenPopup>();
+        let popup = state(window, cx);
         let lost = popup.rows.as_ref().is_some_and(|(at, before)| {
             at == menu
                 && before
@@ -977,7 +986,7 @@ impl MenuButton {
 
 impl RenderOnce for MenuButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, cx);
+        let open = is_open(&self.id, window, cx);
         let id = self.id.clone();
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
@@ -1187,7 +1196,7 @@ impl ChoiceFrame {
     /// keyboard focus kept under the id. A press on it opens or closes the layer of `id`.
     pub(super) fn column(self, window: &mut Window, cx: &mut App) -> Div {
         let c = colors();
-        let open = is_open(&self.id, cx);
+        let open = is_open(&self.id, window, cx);
         let enabled = self.blocked.is_none();
         // The trigger's keyboard focus, kept under the drop-down's id so the caller can give it
         // the keyboard (`focus`).
@@ -1286,7 +1295,7 @@ impl ChoiceFrame {
 
 impl RenderOnce for Dropdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, cx);
+        let open = is_open(&self.id, window, cx);
         let enabled = self.blocked.is_none();
         let column = ChoiceFrame {
             id: self.id.clone(),
@@ -1398,7 +1407,7 @@ impl Popover {
 
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, cx);
+        let open = is_open(&self.id, window, cx);
         let id = self.id.clone();
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
@@ -1446,7 +1455,7 @@ impl StatusMenu {
 
 impl RenderOnce for StatusMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, cx);
+        let open = is_open(&self.id, window, cx);
         let id = self.id.clone();
         let trigger = super::status_link(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "trigger".into()),

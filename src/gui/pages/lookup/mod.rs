@@ -150,18 +150,23 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
 }
 
 /// Alt+Left inside Lookup (the side panel, or the DM screen's Lookup tile): Lookup's Back.
-pub(crate) fn back(root: &mut SplatRoot, _: &Back, _: &mut Window, cx: &mut Context<SplatRoot>) {
-    press_step(root, Step::Back, cx);
+pub(crate) fn back(
+    root: &mut SplatRoot,
+    _: &Back,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    press_step(root, Step::Back, window, cx);
 }
 
 /// Alt+Right inside Lookup: Lookup's Forward.
 pub(crate) fn forward(
     root: &mut SplatRoot,
     _: &Forward,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    press_step(root, Step::Forward, cx);
+    press_step(root, Step::Forward, window, cx);
 }
 
 /// Whether the keyboard is inside Lookup's frame (the side panel, or its view in the tile).
@@ -174,8 +179,8 @@ pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) ->
 }
 
 /// A step of Lookup's own history, by key inside it or by a side button over it.
-fn press_step(root: &mut SplatRoot, step: Step, cx: &mut Context<SplatRoot>) {
-    if !root.modal_open(cx) {
+fn press_step(root: &mut SplatRoot, step: Step, window: &Window, cx: &mut Context<SplatRoot>) {
+    if !root.modal_open(window, cx) {
         root.app.lookup.go(step);
         cx.stop_propagation();
         cx.notify();
@@ -256,11 +261,11 @@ pub(crate) fn takes_input(
         .surface_in(area, "Lookup")
         .on_mouse_down(
             MouseButton::Navigate(NavigationDirection::Back),
-            cx.listener(|root, _, _, cx| press_step(root, Step::Back, cx)),
+            cx.listener(|root, _, window, cx| press_step(root, Step::Back, window, cx)),
         )
         .on_mouse_down(
             MouseButton::Navigate(NavigationDirection::Forward),
-            cx.listener(|root, _, _, cx| press_step(root, Step::Forward, cx)),
+            cx.listener(|root, _, window, cx| press_step(root, Step::Forward, window, cx)),
         )
 }
 

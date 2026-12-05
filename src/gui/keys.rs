@@ -228,17 +228,17 @@ fn layer_id() -> ElementId {
 }
 
 /// Whether the Keys panel is open.
-pub(crate) fn open(cx: &App) -> bool {
-    kit::menu::is_open(&layer_id(), cx)
+pub(crate) fn open(window: &Window, cx: &App) -> bool {
+    kit::menu::is_open(&layer_id(), window, cx)
 }
 
 /// F1, `Keys` in the rail and `Keys` in Settings: open the Keys panel, or close it. It opens only
 /// over the page: under the close prompt, the copy dialog, a dialog or another open layer (a
 /// run row's menu that holds a pending choice), nothing opens, and that layer stays as it is.
 pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if open(cx) {
+    if open(window, cx) {
         kit::menu::close_open_popup(window, cx);
-    } else if !root.modal_open(cx) {
+    } else if !root.modal_open(window, cx) {
         root.reported = None;
         kit::menu::open_popup(layer_id(), window, cx);
     }
@@ -304,10 +304,10 @@ pub(crate) fn previous_pane(
 pub(crate) fn open_settings(
     root: &mut SplatRoot,
     _: &OpenSettings,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if !root.modal_open(cx) {
+    if !root.modal_open(window, cx) {
         root.show_page(Page::Settings, cx);
     }
 }
@@ -329,7 +329,7 @@ pub(crate) fn layer(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if !open(cx) {
+    if !open(window, cx) {
         return None;
     }
     let id = layer_id();

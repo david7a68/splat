@@ -451,6 +451,35 @@ impl Shell {
         self.settle();
     }
 
+    /// Run `act` in a second window of this app, which draws nothing, then close that window: what
+    /// one window holds (an open menu, a dialog) is not another's.
+    pub(crate) fn in_another_window<R>(
+        &mut self,
+        act: impl FnOnce(&mut Window, &mut gpui::App) -> R,
+    ) -> R {
+        struct Other;
+        impl gpui::Render for Other {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+                gpui::Empty
+            }
+        }
+        let other: AnyWindowHandle = self
+            .cx
+            .open_window(size(px(10.0), px(10.0)), |_, cx| cx.new(|_| Other))
+            .expect("another window")
+            .into();
+        self.cx.run_until_parked();
+        let result = self
+            .cx
+            .update_window(other, |_, window, cx| act(window, cx))
+            .expect("the other window");
+        self.cx
+            .update_window(other, |_, window, _| window.remove_window())
+            .expect("the other window");
+        self.settle();
+        result
+    }
+
     /// Read the root's state.
     pub(crate) fn read<R>(&mut self, read: impl FnOnce(&SplatRoot) -> R) -> R {
         self.cx.read_entity(&self.root, |root, _| read(root))

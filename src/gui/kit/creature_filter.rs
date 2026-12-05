@@ -8,7 +8,7 @@
 //! `on_change`:
 //!
 //! ```ignore
-//! kit::FilterBar::new("library-filter", &library.filter(), || library.filter_choices(), cx)
+//! kit::FilterBar::new("library-filter", &library.filter(), || library.filter_choices(), window, cx)
 //!     .entries("spells")
 //!     .on_change(cx.listener(|root, filter: &Filter, _, cx| { root.app.library.set_filter(filter.clone()); cx.notify() }))
 //! ```
@@ -72,10 +72,11 @@ impl FilterBar {
         id: impl Into<ElementId>,
         filter: &Filter,
         choices: impl FnOnce() -> Arc<Choices>,
+        window: &Window,
         cx: &App,
     ) -> Self {
         let id = id.into();
-        let choices = super::menu::is_open(&Self::menu_id(&id), cx).then(choices);
+        let choices = super::menu::is_open(&Self::menu_id(&id), window, cx).then(choices);
         Self {
             id,
             filter: filter.clone(),
@@ -177,6 +178,7 @@ impl RenderOnce for FilterBar {
                             None => false,
                         }
                     },
+                    window,
                     cx,
                 );
                 menu(

@@ -129,8 +129,8 @@ fn toolbar(
                 .key("Alt+Left")
                 .density(Density::Read)
                 .hint("Return to the entry before this link. During a draft, read it in Lookup.")
-                .on_click(cx.listener(|root, _, _, cx| {
-                    crate::gui::places::step(root, crate::history::Step::Back, cx);
+                .on_click(cx.listener(|root, _, window, cx| {
+                    crate::gui::places::step(root, crate::history::Step::Back, window, cx);
                 })),
         );
     }

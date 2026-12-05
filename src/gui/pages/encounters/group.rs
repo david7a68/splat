@@ -48,7 +48,7 @@ pub(super) fn render(
     };
     let add = root.app.encounters.add_view(filter(&ctx));
     let lines = root.app.encounters.group_footer(&active.path);
-    let choices = kit::menu::is_open(&super::filter::menu_id(), cx)
+    let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
         .then(|| root.app.encounters.filter_choices());
     let focus_name = root.app.encounters.take_focus_name();
     let focus_search = root.app.encounters.take_focus_search();
@@ -98,6 +98,7 @@ pub(super) fn render(
                         choices.as_ref(),
                         (focus_search, false, Some(&summary)),
                         (&handle, columns),
+                        window,
                         cx,
                     );
                     narrow_body(root, &view, members, side.into_any_element(), cx)
@@ -121,6 +122,7 @@ pub(super) fn render(
                                 choices.as_ref(),
                                 (focus_search, true, None),
                                 (&handle, columns),
+                                window,
                                 cx,
                             ),
                         ))

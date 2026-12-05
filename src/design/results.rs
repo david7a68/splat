@@ -1047,6 +1047,29 @@ pub(crate) const STAGED: &[Staged] = &[
         "A raised layer starts from `kit::menu::raised` (its look, and the mark F6 waits under).",
         &[("src/gui/kit/menu.rs", 1)],
     ),
+    // A GPUI global is one value for the whole app. What one window holds (an open menu or dialog,
+    // its panes, its Undo keys, its find targets) lives in a map by the window's handle: a menu
+    // open in one window is then not open in another (#1124). A new global is a decision.
+    (
+        "Global for ",
+        "A GPUI global is shared by every window. Keep a window's state in a map by its handle (`kit::layer::of`); list a global here only when it is the whole app's.",
+        &[
+            // A filter bar's open facts and its long columns' scroll, by the bar's id.
+            ("src/gui/kit/creature_filter.rs", 2),
+            // Each edge column's width, and the splitter of the last press.
+            ("src/gui/kit/edge.rs", 2),
+            // Each window's targets, by handle.
+            ("src/gui/kit/find.rs", 1),
+            // Each window's layers, by handle.
+            ("src/gui/kit/layer.rs", 1),
+            // The app's state context.
+            ("src/gui/kit/markdown/mod.rs", 1),
+            // Each window's panes, by handle.
+            ("src/gui/kit/pane_step.rs", 1),
+            // Each window's Undo keys, by handle.
+            ("src/gui/kit/undo_key.rs", 1),
+        ],
+    ),
     // A page splits into columns only through `kit::Columns` or `kit::EdgeColumn`, which mark
     // each column as a pane for F6 (`kit::pane_step::column`).
     (

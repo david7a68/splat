@@ -307,9 +307,11 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 
 ### Menus, drop-downs and choices
 
-Menus, drop-downs and popovers keep which one is open in a GPUI global (`kit::menu`), so there is no
-open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, cx)` and
-`close_open_popup` exist for keys.
+Each window keeps which menu, drop-down, popover or picker is open, and its dialog, in its own layers
+(`kit::layer::of`, by the window's handle), so there is no open flag in a page's state, and a layer open
+in one window is not open in another. `kit::menu::any_open(window, cx)`, `open_popup(id, window, cx)` and
+`close_open_popup` exist for keys. A new GPUI global is listed in the design lint (`Global for `): a
+window's state does not go in one.
 
 - A press outside an open layer closes it and does nothing else: it presses no control under it,
   opens no other menu and gives no splitter the keyboard. There is one path for it: each open layer

@@ -315,7 +315,7 @@ fn encounter_run_live() {
     // F1 opens no Keys panel over the menu: the menu and its pending choice stay.
     shell.press("f1");
     assert!(
-        !shell.update(|_, _, cx| crate::gui::keys::open(cx)),
+        !shell.update(|_, window, cx| crate::gui::keys::open(window, cx)),
         "no Keys panel over the row menu"
     );
     assert!(
@@ -760,8 +760,9 @@ fn encounter_run_setup() {
         run.state.participants[run.key_row()].key.clone()
     });
     assert!(
-        shell.update(|_, _, cx| crate::gui::kit::menu::is_open(
+        shell.update(|_, window, cx| crate::gui::kit::menu::is_open(
             &super::setup::row_menu_id(&menu),
+            window,
             cx
         )),
         "Shift+F10 opens the Setup row menu"

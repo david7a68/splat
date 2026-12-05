@@ -507,7 +507,7 @@ enum Outcome<K> {
 
 impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, cx) && self.blocked.is_none();
+        let open = is_open(&self.id, window, cx) && self.blocked.is_none();
         let chosen_set = self.chosen.is_some();
         let (words, key) = self
             .chosen

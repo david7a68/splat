@@ -241,7 +241,7 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
     // F1 opens the Keys panel and closes it; Escape closes it too. It lists the app's keys.
-    let keys_open = |shell: &mut Shell| shell.update(|_, _, cx| super::keys::open(cx));
+    let keys_open = |shell: &mut Shell| shell.update(|_, window, cx| super::keys::open(window, cx));
     shell.press("f1");
     assert!(keys_open(&mut shell), "F1 opens the Keys panel");
     assert!(
@@ -328,7 +328,8 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     shell.click("Session title");
     shell.type_text("Bridge night");
     shell.click("id:session-template");
-    let menu_open = |shell: &mut Shell| shell.update(|_, _, cx| super::kit::menu::any_open(cx));
+    let menu_open =
+        |shell: &mut Shell| shell.update(|_, window, cx| super::kit::menu::any_open(window, cx));
     assert!(menu_open(&mut shell), "the template list is open");
     shell.press("escape");
     assert!(!menu_open(&mut shell), "Escape closed the list");
@@ -1754,7 +1755,7 @@ fn a_menu_closes_when_its_trigger_goes() {
     shown.set(false);
     shell.update(|_, _, cx| cx.notify());
     assert!(
-        !shell.update(|_, _, cx| super::kit::menu::any_open(cx)),
+        !shell.update(|_, window, cx| super::kit::menu::any_open(window, cx)),
         "the menu closed with its trigger"
     );
     shell.press("ctrl-k");
@@ -2049,7 +2050,8 @@ fn dialogs() {
     assert_eq!(destination(&mut shell), first);
     // Escape with the drop-down open closes only the drop-down; a second Escape is the
     // dialog's safe action.
-    let menu_open = |shell: &mut Shell| shell.update(|_, _, cx| super::kit::menu::any_open(cx));
+    let menu_open =
+        |shell: &mut Shell| shell.update(|_, window, cx| super::kit::menu::any_open(window, cx));
     let dialog_open = |shell: &mut Shell| shell.read(|root| root.app.copy_dialog.is_some());
     shell.click("Destination");
     assert!(menu_open(&mut shell), "the destination list is open");
@@ -2168,14 +2170,35 @@ fn dialogs() {
     // Ctrl+Q takes the close button's path: the same prompt, and the draft stays. The Keys panel,
     // open first, closes, so it never covers the prompt.
     shell.press("f1");
-    assert!(shell.update(|_, _, cx| super::keys::open(cx)));
+    assert!(shell.update(|_, window, cx| super::keys::open(window, cx)));
     // F6 moves the keyboard nowhere over an open layer, nor under the close prompt.
     let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
     let in_panel = focused(&mut shell);
     shell.press("f6");
     assert!(
-        focused(&mut shell) == in_panel && shell.update(|_, _, cx| super::keys::open(cx)),
+        focused(&mut shell) == in_panel
+            && shell.update(|_, window, cx| super::keys::open(window, cx)),
         "F6 keeps the keyboard in the open Keys panel"
+    );
+    // The open layer is this window's: another window of the app has none, and its Escape and a
+    // press in it close nothing here.
+    let elsewhere = shell.in_another_window(|window, cx| {
+        (
+            super::keys::open(window, cx),
+            super::kit::menu::any_open(window, cx),
+            super::kit::layer::raised_drawn(window, cx),
+            super::kit::menu::escape_open_popup(window, cx),
+            super::kit::menu::press_outside(gpui::point(gpui::px(1.0), gpui::px(1.0)), window, cx),
+        )
+    });
+    assert_eq!(
+        elsewhere,
+        (false, false, false, false, false),
+        "another window has no open layer, and closes none of this one's"
+    );
+    assert!(
+        shell.update(|_, window, cx| super::keys::open(window, cx)),
+        "the Keys panel stays open in its own window"
     );
     shell.press("ctrl-q");
     assert!(
@@ -2189,8 +2212,23 @@ fn dialogs() {
         focused(&mut shell) == under && shell.read(|root| root.app.confirm_close),
         "F6 moves nothing under the close prompt"
     );
+    let elsewhere = shell.in_another_window(|window, cx| {
+        (
+            super::kit::dialog::any_open(window, cx),
+            super::kit::dialog::escape_open_dialog(window, cx),
+        )
+    });
+    assert_eq!(
+        elsewhere,
+        (false, false),
+        "the close prompt is this window's: another window has no dialog and its Escape takes none"
+    );
     assert!(
-        !shell.update(|_, _, cx| super::keys::open(cx)),
+        shell.read(|root| root.app.confirm_close),
+        "the prompt stays"
+    );
+    assert!(
+        !shell.update(|_, window, cx| super::keys::open(window, cx)),
         "the Keys panel closed under the prompt"
     );
     shell.press("escape");

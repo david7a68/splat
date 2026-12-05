@@ -2843,7 +2843,7 @@ fn template_delete_and_undo() {
     shell.type_text("Rest days.");
     shell.click("id:template-more-button");
     assert!(
-        shell.update(|root, _, cx| root.modal_open(cx)),
+        shell.update(|root, window, cx| root.modal_open(window, cx)),
         "the menu is open"
     );
     shell.press("ctrl-s");

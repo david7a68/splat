@@ -180,7 +180,9 @@ enum Keyboard {
 
 /// A menu, a dialog or another raised layer is open.
 pub(super) fn layer_open(window: &Window, cx: &mut App) -> bool {
-    super::menu::any_open(cx) || super::dialog::any_open(cx) || super::find::layer_drawn(window, cx)
+    super::menu::any_open(window, cx)
+        || super::dialog::any_open(window, cx)
+        || super::find::layer_drawn(window, cx)
 }
 
 fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Keyboard {
@@ -242,7 +244,6 @@ pub fn begin_frame(view: u64, window: &Window, cx: &mut App) {
         drawn.regions.clear();
     });
     super::pane_step::begin_frame(window, cx);
-    super::layer::begin_frame(window, cx);
 }
 
 /// The window's last paint (its root's last child), when every Undo, surface, layer and open
