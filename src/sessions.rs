@@ -838,6 +838,11 @@ impl Clone for Template {
     }
 }
 
+/// The headings whose lines Carry over takes to the next session as its open threads, in the
+/// order it looks for them. Each built-in template holds one of them, so what the DM writes there
+/// carries (a test checks every template).
+pub const THREAD_HEADINGS: [&str; 2] = ["Open threads", "Next time"];
+
 pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     (
         "Standard session",
@@ -1619,15 +1624,21 @@ pub struct PlanEntry {
 /// read by block (`Headings::blocks`). The ONE list of the plan's lines and links: the rows,
 /// Remove from tonight, the road days, the lines still to come and Carry over all take it, so no
 /// two readers can count the plan's links apart. A line in a code block is none of them. A
-/// heading in the plan is a line of it, as its first line: a link in it is a plan link.
+/// heading in the plan is a line of it, as its first line: a link in it is a plan link. A line
+/// that starts inside a comment (`%% … %%`, `note_editor::comments`) is none of them either:
+/// Read hides it, so no row shows it and Carry over does not carry it.
 pub fn plan_entries_in(body: &str, headings: &Headings) -> Vec<PlanEntry> {
     let Some(plan) = headings.section(body, PLAN) else {
         return Vec::new();
     };
+    let comments = crate::note_editor::comments::Commented::of(body);
     headings
         .blocks(body, plan.words)
         .filter_map(|block| {
             let start = block.lines.start;
+            if comments.holds(start) {
+                return None;
+            }
             let line = match block.kind {
                 Kind::Words(line) => line,
                 Kind::Heading => body[block.lines.clone()].lines().next().unwrap_or_default(),

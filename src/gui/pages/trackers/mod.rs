@@ -307,7 +307,7 @@ pub(crate) fn render_view(
             )
         });
     // Empty, with its placeholder, so it does not read as a filter of the trackers. Ctrl+K gives
-    // it the keyboard as it gives Lookup's own field (`Lookup::focus_in_tile`).
+    // it the keyboard as it gives Lookup's own field (`Lookup::take_keyboard`).
     let focus = root.app.lookup.take_focus_search();
     let search = kit::TextField::new("trackers-search", "")
         .search()

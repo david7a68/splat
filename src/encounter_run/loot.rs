@@ -9,7 +9,7 @@ use splat::content::loot::Loot;
 pub use splat_session_records::rewards::{Holder, place};
 #[cfg(test)]
 pub(crate) use splat_session_records::rewards::{Rewards, rewards};
-use splat_session_records::rewards::{and_list, holders, note_lines, plain_roll};
+use splat_session_records::rewards::{and_list, holders, note_lines, plain_roll, reward_holders};
 
 use splat_campaign::encounter_run::Found;
 
@@ -80,6 +80,17 @@ impl Run {
     /// Everyone with loot: the encounter first, then participants in turn order.
     pub fn holders(&self) -> Vec<Holder> {
         holders(&self.name, self.prep().0, &self.state)
+    }
+
+    /// What this fight gives its session note, from its state now: the ended view's XP line
+    /// is the one `Add rewards` writes (`Rewards::xp_line`).
+    pub fn rewards(&self) -> splat_session_records::rewards::Rewards {
+        splat_session_records::rewards::Rewards::of(&self.name, self.prep().0, &self.state)
+    }
+
+    /// The loot `Copy loot` copies, as `Add rewards` writes it (`reward_holders`).
+    pub fn reward_holders(&self) -> Vec<Holder> {
+        reward_holders(self.holders(), &self.state)
     }
 
     /// The roll lines of these holders with no result yet, as `(holder, line)`.

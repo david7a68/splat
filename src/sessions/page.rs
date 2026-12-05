@@ -589,6 +589,22 @@ struct WaitingWords {
     words: String,
 }
 
+/// A session note's link as a Log line names it, `[[Session 1]]`, from its link text.
+fn log_link(link: &str) -> String {
+    format!("[[{link}]]")
+}
+
+/// A done scene's `Add to Log`: the entry to open in Lookup, its name, the scene's words outside
+/// its link, and the scene's own session. The Log line names that session, not the one being
+/// played when the DM presses the button.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneLog {
+    pub entry: Uuid,
+    pub name: String,
+    pub words: String,
+    pub session: Option<crate::world::SceneSession>,
+}
+
 #[derive(Default)]
 pub struct Sessions {
     /// `<file> is now a separate session.` and its Undo.
@@ -696,6 +712,8 @@ pub struct Sessions {
     played: Option<(PlayedInputs, Played, Option<String>)>,
     /// The notes' revision the Timeline's session links were made from.
     links_of: Option<crate::design::memo::Revision>,
+    /// The listing (`notes_revision`) the open Log fields' session links were last taken from.
+    log_links_of: Option<u64>,
     /// The folder as last read: the one source of `notes`, `unreadable` and the notes' links
     /// on disk (`mentions_of`).
     folder_read: super::folder_read::SessionFolder,
@@ -721,6 +739,10 @@ pub struct Sessions {
     )>; 2],
     draft: Option<Draft>,
     form: Option<Form>,
+    /// The template the last session made in this run of the app used, by campaign. The New
+    /// session form starts at its campaign's while the folder still has it. Not saved: a new run
+    /// starts at the standard one.
+    last_template: std::collections::HashMap<Uuid, String>,
     templates: Vec<Template>,
     template: Option<String>,
     template_draft: Option<Draft>,
@@ -749,13 +771,11 @@ pub struct Sessions {
     /// The latest result has something the DM must look at.
     job_warned: bool,
     alerts: Vec<Alert>,
-    /// The plan's Add result (`kept::PlanAdded`), with one step of undo.
-    added: design::Results<kept::OfSession, kept::PlanAdded>,
-    /// Its footer line, kept as data across frames (ruling L9): made again only when the store,
-    /// the book or the saved-run facts changed.
-    added_view: design::results::Retained<kept::OfSession, SessionAct, plan::AddedInputs>,
-    /// The book's revision at the last check that the events hold what the Add left.
-    added_seen: Option<design::memo::Revision>,
+    /// The footer line of the book's newest Add result in the open session
+    /// (`Book::results.added`, owned by its event), kept as data across frames (ruling L9):
+    /// made again only when the store, the book or the saved-run facts changed.
+    added_view:
+        design::results::Retained<crate::timeline::AddedEvent, SessionAct, plan::AddedInputs>,
     /// A marker's `Add` result, by the session whose recording holds the marker.
     markers: design::Results<kept::OfSession, kept::MarkerAdd>,
     /// `Recording saved: …`, by the session whose recording it names.
@@ -773,6 +793,8 @@ pub struct Sessions {
     /// Back to the note, with its caret where it was.
     refocus_note: bool,
     focus_form_title: bool,
+    /// A session was just made: the plan's first Add action takes the keyboard once.
+    focus_plan: bool,
     /// The open run's name, and the session its event is in.
     pub open_run: Option<(String, Uuid)>,
     /// Words typed in the run's Amount that go on in the note shown then (`words_for_note`).
@@ -864,8 +886,8 @@ pub struct Sessions {
     pub wants_lookup_id: Option<Uuid>,
     /// A scene's NPC or creature, by its ID, to start a fight that nobody planned with.
     pub wants_start_fight: Option<crate::world::StartFight>,
-    /// A done scene's entry, by its ID, to open in Lookup with its Log field and these words.
-    pub wants_log: Option<(Uuid, String, String)>,
+    /// A done scene's entry to open in Lookup with its Log field.
+    pub wants_log: Option<SceneLog>,
     /// A command wrote a file, so Lookup must read the campaign again.
     pub wants_content_refresh: bool,
     /// The session notes came, went or moved: Lookup's index reads them again.
@@ -1143,6 +1165,18 @@ fn written_prose(body: &str, found: &super::Headings) -> Option<String> {
 /// line before any section. `body` comes without the note's own title and date
 /// (`without_own_heading`); the line is never a heading, a line in a code block, the recap of
 /// the session before, or the plan: no section under either heading, however many there are.
+/// The recap's list of what the DM already recorded in `session`: each event in it, a fight
+/// that went on in it too, one per line.
+fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
+    let days = timeline::day_numbers(book.events());
+    book.events()
+        .iter()
+        .zip(&days)
+        .filter(|(event, _)| event.is_in(Some(session)))
+        .map(|(event, day)| format!("- {}", timeline::Stored::of(event).name(*day)))
+        .collect()
+}
+
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
     // The note's headings, read once for every section below.
     let found = super::headings(body);
@@ -1595,7 +1629,7 @@ impl Sessions {
         {
             self.removal_scans += 1;
         }
-        let owner = removed.session;
+        let owner = removed.own_session();
         let id = removed.id.clone();
         // The owner's words, while its note is the one open.
         let words = self.draft.as_ref().filter(|draft| {
@@ -1749,7 +1783,7 @@ impl Sessions {
         book.poll(ctx);
         // After the book's last update this frame, so the Add result is checked against the
         // book its footer will read.
-        self.settle_timed(ctx, book);
+        self.settle_timed(ctx);
     }
 
     fn recording_row_here(&self, session: Uuid) -> bool {
@@ -2313,8 +2347,6 @@ impl Sessions {
         if self.selected != session {
             self.scenes = plan::Scenes::default();
         }
-        // The plan's Add result is the session's open plan's: a select ends it.
-        self.end_plan_add();
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;
         self.selected = session;
@@ -2353,10 +2385,30 @@ impl Sessions {
         let Played::Session(played) = self.played_session() else {
             return None;
         };
-        let note = self.notes.iter().find(|note| note.id == played)?;
-        note.path
-            .file_stem()
-            .map(|stem| format!("[[{}]]", stem.to_string_lossy()))
+        self.link_to(played)
+    }
+
+    /// The link to a session's note, `[[Session 1]]`, as a Log line's stamp names it.
+    pub(super) fn link_to(&self, session: Uuid) -> Option<String> {
+        let note = self.notes.iter().find(|note| note.id == session)?;
+        Some(log_link(&note.link()))
+    }
+
+    /// Each open Log field's scene session takes its note's name now, once for each listing of
+    /// the notes that found a change (`notes_revision`), never on an unchanged frame.
+    pub fn relink_log_sessions(&mut self, readers: [&mut crate::world::Reader; 2]) {
+        if self.log_links_of == Some(self.notes_revision) {
+            return;
+        }
+        self.log_links_of = Some(self.notes_revision);
+        let links: std::collections::HashMap<Uuid, String> = self
+            .notes
+            .iter()
+            .map(|note| (note.id, log_link(&note.link())))
+            .collect();
+        for reader in readers {
+            reader.relink_log_sessions(|id| links.get(&id).cloned());
+        }
     }
 
     /// The session being played (W14): a fight is open, a recording is live, or the current
@@ -2567,6 +2619,11 @@ impl Sessions {
             .collect()
     }
 
+    /// The session whose note the page shows, for the window's Back and Forward (`places`).
+    pub fn selected(&self) -> Option<Uuid> {
+        self.selected
+    }
+
     pub fn open(&mut self, session: Uuid) {
         self.view = View::Notes;
         self.form = None;
@@ -2596,8 +2653,8 @@ impl Sessions {
     }
 
     /// The session an Add result names (`Session 2`), from the session's own note.
-    fn session_name(&self, session: Option<Uuid>) -> Option<String> {
-        self.notes
+    fn session_name(notes: &[Note], session: Option<Uuid>) -> Option<String> {
+        notes
             .iter()
             .find(|note| Some(note.id) == session)
             .map(|note| format!("Session {}", note.number))
@@ -3139,39 +3196,8 @@ impl Sessions {
     /// `poll`, after the book's last update and before any page or rail reads them: each ends
     /// here, by the frame clock, and asks for a repaint at its next end, so it ends with no
     /// input. No reader reads the clock.
-    fn settle_timed(&mut self, ctx: &StateContext, book: &Book) {
-        self.settle_plan_add(ctx, book);
+    fn settle_timed(&mut self, ctx: &StateContext) {
         self.settle_words(ctx);
-    }
-
-    /// The plan's Add result: its life ends it (`Results::expire`); so does a book whose events
-    /// no longer hold what the add left (their count, its label), checked only when the book's
-    /// revision changed (a reload, a file event, an edit), never on an unchanged frame.
-    fn settle_plan_add(&mut self, ctx: &StateContext, book: &Book) {
-        self.added.expire(ctx);
-        let revision = book.revision();
-        if self.added_seen == Some(revision) {
-            return;
-        }
-        self.added_seen = Some(revision);
-        if self.added.is_empty() {
-            return;
-        }
-        let days = crate::timeline::day_numbers(book.events());
-        self.added.disk_changed(|added| {
-            added.count == book.events().len()
-                && book
-                    .events()
-                    .iter()
-                    .position(|event| event.id == added.id)
-                    .is_some_and(|at| book.events()[at].label(days[at]) == added.label)
-        });
-    }
-
-    /// The plan's Add result ends: the DM's next act on the plan or its note, or another
-    /// session.
-    pub(super) fn end_plan_add(&mut self) {
-        self.added.owner_changed(&self.of_session(self.selected));
     }
 
     /// `Recording saved` ends `SAVED_WORD_FOR` after the stop, and `Hearing sound`
@@ -3396,14 +3422,7 @@ impl Sessions {
             .iter()
             .find(|note| note.id == session)
             .map_or_else(String::new, Note::label);
-        let days = timeline::day_numbers(book.events());
-        let events: Vec<String> = book
-            .events()
-            .iter()
-            .zip(&days)
-            .filter(|(event, _)| event.session == Some(session))
-            .map(|(event, day)| format!("- {}", timeline::Stored::of(event).name(*day)))
-            .collect();
+        let events = recorded_events(book, session);
         let context = format!(
             "{note}\n\n{}\n\nEvents the DM already recorded:\n{}",
             if self.selected == Some(session) {
@@ -3616,9 +3635,20 @@ impl Sessions {
         let template = self
             .templates
             .iter()
-            // The standard one, or a customized copy of it. A name that only sorts first,
+            // The one the last new session used, while the folder has it.
+            .find(|template| {
+                self.campaign
+                    .as_ref()
+                    .and_then(|campaign| self.last_template.get(&campaign.id))
+                    == Some(&template.name)
+            })
+            // Else the standard one, or a customized copy of it. A name that only sorts first,
             // such as a downtime template, is not what a new session wants.
-            .find(|template| template.name == super::BUILT_IN_TEMPLATES[0].0)
+            .or_else(|| {
+                self.templates
+                    .iter()
+                    .find(|template| template.name == super::BUILT_IN_TEMPLATES[0].0)
+            })
             .or(self.templates.first())
             .map_or_else(String::new, |template| template.name.clone());
         self.form = Some(Form {
@@ -3654,8 +3684,16 @@ impl Sessions {
                     self.say_where_the_run_stays(id);
                 }
                 self.write_in_note();
-                // A new session is for typing in, under What happened.
-                self.focus_notes = form.editing.is_none();
+                // A new session is for prep: the keyboard starts in the plan, at its Add strip,
+                // and the plan is shown at every width (a narrow page's Note tab hides it).
+                if form.editing.is_none() {
+                    self.tab = Tab::Plan;
+                    self.focus_plan = true;
+                    if let Some(campaign) = &self.campaign {
+                        self.last_template
+                            .insert(campaign.id, form.template.clone());
+                    }
+                }
                 None
             }
             Err(error) => {
@@ -3697,7 +3735,7 @@ impl Sessions {
             .iter_mut()
             .find(|event| event.run == Some(run))?;
         let before = event.clone();
-        event.session = Some(session);
+        event.set_own_session(Some(session));
         event.continued_in = None;
         book.touch();
         let open_run = self.open_run.clone();
@@ -4481,7 +4519,7 @@ impl Sessions {
                 .iter()
                 .any(|event| event.id == shown.value().id)
         }) {
-            let session = self.session_name(self.selected);
+            let session = Self::session_name(&self.notes, self.selected);
             messages.kept(shown.outcome(frame, |added| {
                 let words = match &session {
                     Some(session) => crate::sentence!("{} added to {}.", added.title, session),
@@ -4932,7 +4970,6 @@ impl Sessions {
     }
 
     pub fn clear_notice(&mut self) {
-        self.end_plan_add();
         // Leaving the Recordings tab ends the marker's result (`MarkerAdd`'s owner event).
         self.markers.owner_changed(&self.of_session(self.selected));
     }
@@ -5122,24 +5159,12 @@ mod tests {
     #[test]
     fn iter10_c_removal_notice_names_the_removed_fight() {
         let session = Some(Uuid::new_v4());
-        let fight = |id: &str, result: &str| timeline::Event {
-            id: id.to_owned(),
-            kind: Kind::Encounter,
-            title: "Bridge Ambush".to_owned(),
-            duration: String::new(),
-            place: String::new(),
-            notes: String::new(),
-            result: result.to_owned(),
-            session,
-            run: Some(Uuid::new_v4()),
-            marker: String::new(),
-            restores: false,
-            continued_in: None,
-            played_order: 0,
-            checks_table: None,
-            checks: Vec::new(),
-            within: None,
-            extra: Default::default(),
+        let fight = |id: &str, result: &str| {
+            let mut event = timeline::Event::new(id.to_owned(), Kind::Encounter, session);
+            event.title = "Bridge Ambush".to_owned();
+            event.result = result.to_owned();
+            event.run = Some(Uuid::new_v4());
+            event
         };
         let mut book = Book::default();
         *book.events_mut() = vec![
@@ -5160,13 +5185,13 @@ mod tests {
         // A removal from another session (made on the Timeline page) is not "the other" fight of
         // a same-name fight in the session shown.
         let other = Some(Uuid::new_v4());
-        book.events_mut()[0].session = other;
+        book.events_mut()[0].set_own_session(other);
         assert_eq!(
             removed_event_words(&book, other, &days, "Bridge Ambush", &[]),
             "Removed “Bridge Ambush” (Round 2 · Paused).",
             "iter10-lead-other-session"
         );
-        book.events_mut()[0].session = session;
+        book.events_mut()[0].set_own_session(session);
         // A remaining fight with no result yet stays, with no result to name.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         book.events_mut()[1].result.clear();
@@ -5209,15 +5234,13 @@ mod tests {
         };
         let (note_a, note_b) = (note(a, "A"), note(b, "B"));
         let mut book = Book::default();
+        let in_session = |mut event: timeline::Event, session| {
+            event.set_own_session(Some(session));
+            event
+        };
         *book.events_mut() = vec![
-            timeline::Event {
-                session: Some(a),
-                ..fight("a", "Round 2")
-            },
-            timeline::Event {
-                session: Some(b),
-                ..fight("b", "")
-            },
+            in_session(fight("a", "Round 2"), a),
+            in_session(fight("b", ""), b),
         ];
         let mut sessions = Sessions {
             draft: Some(Draft::open(&note_b.path, note_b.id).unwrap()),
@@ -5257,7 +5280,7 @@ mod tests {
             Some("a")
         );
         assert_eq!(book.events()[0].id, "a");
-        assert_eq!(book.events()[0].session, Some(a));
+        assert_eq!(book.events()[0].own_session(), Some(a));
         assert!(book.removed().is_none(), "the words go with the Undo");
         book.remove("a");
         sessions.end_removal_on_note_edit(&mut book);
@@ -5997,6 +6020,19 @@ mod tests {
 
     #[test]
     fn recap_uses_prose_and_skips_link_only_lines() {
+        // The recap's list of recorded events keeps a fight that went on in the session.
+        let (first, later) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut book = Book::default();
+        let id = book.add(Kind::Encounter, Some(first));
+        let fight = book.events_mut().iter_mut().find(|e| e.id == id).unwrap();
+        fight.title = "Bridge Ambush".to_owned();
+        fight.record_play(Some(later), 1);
+        assert_eq!(recorded_events(&book, first), ["- Bridge Ambush"]);
+        assert_eq!(
+            recorded_events(&book, later),
+            ["- Bridge Ambush"],
+            "a fight that went on in the later session is in its recap input"
+        );
         let body = "## Recap of last time\n\n## What happened\n\n- [[Timeline#^t-rest|Long rest]]\n\nWe reached the mill.\n";
         let none = || None;
         assert_eq!(
@@ -6505,6 +6541,22 @@ mod tests {
             made.contains("Changed outside"),
             "made from the folder's template: {made:?}"
         );
+        // A new session is for prep: the keyboard starts in the plan, not in the note.
+        assert!(
+            sessions.gv_take_plan_focus() && !sessions.focus_notes,
+            "the plan takes the keyboard"
+        );
+        assert_eq!(
+            sessions.gv_tab(),
+            0,
+            "a new session opens on its plan, which a narrow page shows alone"
+        );
+        // The next New session starts at the template the last one used.
+        sessions.open_form();
+        assert_eq!(
+            sessions.gv_form().map(|form| form.template),
+            Some("Mine".to_owned())
+        );
         // Removed outside before Create: the press is refused, the form keeps its words and
         // says why.
         open(&mut sessions, "Second");
@@ -6539,6 +6591,20 @@ mod tests {
                 .iter()
                 .all(|template| template.name != "Mine"),
             "B's form never offers A's template"
+        );
+        // B gets a template of the same name: B's form still starts at the standard one, as no
+        // session of B used it.
+        let b_templates = super::super::open_folder(&b)
+            .unwrap()
+            .join(super::super::TEMPLATES);
+        fs::create_dir_all(&b_templates).unwrap();
+        fs::write(b_templates.join("Mine.md"), "B's own").unwrap();
+        sessions.form = None;
+        sessions.open_form();
+        assert_eq!(
+            sessions.gv_form().map(|form| form.template),
+            Some(super::super::BUILT_IN_TEMPLATES[0].0.to_owned()),
+            "the last template is A's: B starts at the standard one"
         );
         sessions.poll(&ctx, Some(&a), &mut book);
         assert!(sessions.form.is_none(), "back in A, the form is not B's");
@@ -6747,7 +6813,7 @@ mod tests {
         book.events_mut()[0].continued_in = Some(new);
         let before = book.events().to_vec();
         page.move_run_to_session(&mut book, run, new);
-        assert_eq!(book.events()[0].session, Some(new));
+        assert_eq!(book.events()[0].own_session(), Some(new));
         assert_eq!(book.events()[0].continued_in, None);
         // The act's result is kept in its store, owned by this campaign's page.
         assert!(page.moves.get(&page.page()).is_some());

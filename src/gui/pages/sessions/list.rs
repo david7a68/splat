@@ -1,5 +1,5 @@
 //! The session list (`Sessions::list_pane`): one row per note, its title wrapping over its date
-//! or recording state, `Playing` on the current session's row. It waits while the open note's
+//! and recording state, `Playing` on the current session's row. It waits while the open note's
 //! unsaved words need a choice.
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -28,14 +28,20 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         if let Some(file) = &row.file {
             detail = detail.child(kit::text(Type::Small, c.muted, file.clone()).w_full());
         }
+        // The date stays beside a recording state; the line wraps when the row is narrow.
         let mut spoken = row.detail.clone();
+        detail = detail.child(kit::text(Type::Small, c.muted, row.detail.clone()));
         if let Some(state) = row.state {
             let look = kit::Status::new(state.icon, state.word, theme::color(state.word_color()))
                 .icon_color(theme::color(state.icon_color()));
-            detail = detail.child(kit::status(&look));
-            spoken = row.spoken.clone().unwrap_or_else(|| state.word.to_owned());
-        } else {
-            detail = detail.child(kit::text(Type::Small, c.muted, row.detail.clone()));
+            detail = detail
+                .child(kit::text(Type::Small, c.muted, "·"))
+                .child(kit::status(&look));
+            spoken = format!(
+                "{} · {}",
+                row.detail,
+                row.spoken.clone().unwrap_or_else(|| state.word.to_owned())
+            );
         }
         if row.playing {
             detail = detail
