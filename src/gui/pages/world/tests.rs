@@ -475,6 +475,11 @@ fn world_held_npc_row_discard_and_undo() {
     let undo = undo_words(crate::design::outcome::Verb::Discard, &name);
     assert!(shell.bounds(&undo).is_some(), "Discard has {undo:?}");
     shell.capture("world-held-npc__04-held-npc-discarded__1200x800");
+    // Back to the note that is still open only shows the page: the Undo stays.
+    shell.click("Timeline");
+    shell.press("alt-left");
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::World);
+    assert!(shell.bounds(&undo).is_some(), "Back keeps {undo:?}");
     shell.click(&undo);
     assert_eq!(
         shell.read(|root| root.app.world_page.held_npc().map(str::to_owned)),
@@ -1532,6 +1537,24 @@ fn links_to_a_heading(level: &str) {
     if level == "##" {
         shell.capture("world-entry-links__02-note-at-its-heading__1200x800");
     }
+    // The window's Back returns to the note the link was followed from, and Forward to the
+    // note, at its place.
+    shell.press("alt-left");
+    assert_eq!(
+        shell.read(|root| root.app.world_page.selected()),
+        Some(warden),
+        "Alt+Left returns to Gate Warden"
+    );
+    shell.press("alt-right");
+    shell.settle();
+    assert_eq!(
+        (
+            shell.read(|root| root.app.world_page.selected()),
+            offset(&mut shell, night)
+        ),
+        (Some(night), night_at),
+        "Alt+Right returns to Night Watch at its heading"
+    );
     // Each note keeps its own place: another long note opens at its top, and the first one
     // comes back where the DM left it.
     shell.update(|root, _, _| root.app.world_page.press_note(warden));
@@ -1568,6 +1591,16 @@ fn links_to_a_heading(level: &str) {
             crate::gui::pages::reader::entry::quiet_frame(&mut shell, "Lookup, a plain note").err(),
         );
     }
+    // With Lookup open and the keyboard on the Timeline page, Alt+Left steps the window, and
+    // Lookup keeps its entry.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("alt-left");
+    assert_eq!(
+        shell.read(|root| (root.app.page, root.app.world_page.selected())),
+        (crate::Page::World, Some(night)),
+        "Alt+Left goes back from Timeline to Night Watch"
+    );
+    assert_eq!(lookup_shows(&mut shell).as_deref(), Some("Night Watch"));
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 }
 
@@ -1813,19 +1846,49 @@ fn headings_the_reader_draws_anywhere() {
             "## The **old** mill\n\nThe wheel.",
             "The old mill",
         ),
+        // A block id is a landing too (`[[Block Note#^ford-1]]`).
+        ("Block Note", "The ford is deep. ^ford-1", "^ford-1"),
+        // A relative Markdown link to a note and its heading opens it there: the path is read
+        // from the linking note's folder (`NPCs`), and of two notes with one file name the one
+        // in that folder opens.
+        (
+            "Path Note",
+            "## Over the hill\n\nThe road.",
+            "Over the hill",
+        ),
+        (
+            "Twin Note",
+            "## By the ford\n\nThe near twin.",
+            "By the ford",
+        ),
     ];
+    // Each note's file, from the campaign's root.
+    let file_of = |name: &str| match name {
+        "Twin Note" => format!("NPCs/{name}.md"),
+        _ => format!("{name}.md"),
+    };
+    std::fs::create_dir_all(root(&mut shell).join("Places")).unwrap();
+    std::fs::create_dir_all(root(&mut shell).join("NPCs")).unwrap();
+    std::fs::write(
+        root(&mut shell).join("Places/Twin Note.md"),
+        format!("# Twin Note\n\nThe far twin.\n\n## By the ford\n\n{filler}"),
+    )
+    .unwrap();
     let mut links = String::from("\n# Linker\n\n");
     for (name, heading, words) in cases {
         std::fs::write(
-            root(&mut shell).join(format!("{name}.md")),
+            root(&mut shell).join(file_of(name)),
             format!("# {name}\n\n{filler}{heading}\n\n{filler}"),
         )
         .unwrap();
-        links.push_str(&format!("[[{name}#{words}|To {name}]]\n\n"));
+        match name {
+            "Path Note" => links.push_str(&format!("[To {name}](<../{name}.md#{words}>)\n\n")),
+            "Twin Note" => links.push_str(&format!("[To {name}](<{name}.md#{words}>)\n\n")),
+            _ => links.push_str(&format!("[[{name}#{words}|To {name}]]\n\n")),
+        }
     }
     let linker = splat::character::stable_id("NPCs/Linker.md");
     let file = root(&mut shell).join("NPCs/Linker.md");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
         splat::content::formats::fixture(
@@ -1840,7 +1903,12 @@ fn headings_the_reader_draws_anywhere() {
     .unwrap();
     reload(&mut shell, Some(linker));
     for (name, _, words) in cases {
-        let note = note_id(&mut shell, name);
+        let path = file_of(name);
+        let note = shell.read(|root| {
+            let index = root.app.lookup.index().expect("the index");
+            let found = index.items.iter().find(|item| item.entry.path == path);
+            found.unwrap_or_else(|| panic!("the note {path}")).entry.id
+        });
         shell.update(move |root, _, _| root.app.world_page.press_note(linker));
         shell.settle();
         let link = crate::gui::kit::probe::names()
@@ -1855,6 +1923,10 @@ fn headings_the_reader_draws_anywhere() {
             world < px(-200.0),
             "World opens {name} at {words}: {world:?}"
         );
+        if words.starts_with('^') || name == "Twin Note" {
+            // A search finds words, not a block's id; the two twins share a heading's words.
+            continue;
+        }
         shell.click("Timeline");
         shell.update(|root, _, _| {
             root.app.lookup.clear_search();
@@ -2558,9 +2630,39 @@ fn world_note_deleted() {
     click_starting(&mut shell, "Watchkeeper · ");
     assert!(shell.bounds("Watch House").is_some());
     shell.capture("world-note-deleted__01-npc-before-place-deleted__1200x800");
+    // The window's history: the NPC, its link to Watch House, Timeline; then Back twice.
+    let house = note_id(&mut shell, "Watch House");
+    let selected = |shell: &mut Shell| shell.read(|root| root.app.world_page.selected());
+    shell.click("Watch House");
+    assert_eq!(
+        selected(&mut shell),
+        Some(house),
+        "the link opens Watch House"
+    );
+    shell.click("Timeline");
+    shell.press("alt-left");
+    shell.press("alt-left");
+    assert_eq!(
+        selected(&mut shell),
+        Some(npc),
+        "Back twice returns to the NPC"
+    );
     std::fs::remove_file(root(&mut shell).join("Locations/Watch House.md")).unwrap();
     reload(&mut shell, None);
     shell.capture("world-note-deleted__02-npc-place-deleted-in-world__1200x800");
+    // A deleted note is no place: Forward goes past it, with no error, and Back past it too.
+    shell.press("alt-right");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        crate::Page::Timeline,
+        "Forward skips the deleted Watch House"
+    );
+    shell.press("alt-left");
+    assert_eq!(
+        shell.read(|root| (root.app.page, root.app.world_page.selected())),
+        (crate::Page::World, Some(npc)),
+        "Back returns to the NPC"
+    );
     look_up(&mut shell, "Watchkeeper");
     shell.capture("world-note-deleted__03-npc-place-deleted-in-lookup__1200x800");
     shell.update(|root, _, _| root.app.lookup.close());

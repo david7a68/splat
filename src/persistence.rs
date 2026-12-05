@@ -235,6 +235,37 @@ impl Store {
         Ok(())
     }
 
+    /// The settings file's bytes as Splat last read or wrote them (`None`: there was no file).
+    pub(crate) fn baseline(&self) -> Option<&[u8]> {
+        self.baseline.as_deref()
+    }
+
+    /// Undo of Splat's own last write: while the file still holds `written`, the bytes that
+    /// write made, it gets `before` back byte for byte (hand formatting stays). Other bytes in
+    /// the file are an outside change: they stay, and the Undo refuses with that reason.
+    pub(crate) fn put_back(&mut self, written: &[u8], before: &[u8]) -> Result<UserData, String> {
+        if !self.loaded || self.baseline.as_deref() != Some(written) {
+            return Err("Settings changed since then. Reload them first.".into());
+        }
+        if self.read()?.as_deref() != Some(written) {
+            return Err("Settings changed outside this window. Reload them before saving.".into());
+        }
+        let data = decode(before)?;
+        data.validate()?;
+        let change = crate::file_batch::Change {
+            path: self.path.clone(),
+            before: Some(written.to_vec()),
+            after: Some(before.to_vec()),
+        };
+        use crate::file_batch::Applied;
+        match crate::file_batch::apply(&[change]) {
+            Applied::Done | Applied::Unsynced(_) => {}
+            Applied::Refused(words) | Applied::NeedsRepair(words) => return Err(words),
+        }
+        self.baseline = Some(before.to_vec());
+        Ok(data)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(&mut self, data: &UserData) -> Result<(), String> {
         self.save_with(data, Vec::new())

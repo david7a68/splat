@@ -65,6 +65,9 @@ pub enum Account {
     RefreshFailing,
 }
 
+/// The rail's word for `Not connected` (`Settings::rail_status`).
+pub const RAIL_NOT_CONNECTED: &str = "D&D Beyond off";
+
 const SESSION_ENDED: &str = "Your sign-in ended. Select Connect to sign in again.";
 
 /// 5, 10, 20, 40, then 60 seconds. Renewal starts a minute before the token ends at most,
@@ -320,6 +323,19 @@ impl Settings {
 
     pub fn connection_status(&self) -> Status<'static> {
         Self::status_of((self.account(), self.signed_out()))
+    }
+
+    /// The rail's account line: the same states, in the rail's shorter words. Not connected is
+    /// the ordinary state of a DM who uses no D&D Beyond, so the rail says it as a fact, not a
+    /// fault: `D&D Beyond off`.
+    pub fn rail_status(&self) -> Status<'static> {
+        let mut status = self.connection_status();
+        match self.account() {
+            Account::Failed if self.signed_out() => status.word = "Signed out",
+            Account::NotConnected => status.word = RAIL_NOT_CONNECTED,
+            _ => {}
+        }
+        status
     }
 
     /// The account's status word for each state: the one function that names them, so the

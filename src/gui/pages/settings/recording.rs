@@ -50,7 +50,14 @@ pub(super) fn render(
     let mut pane = Pane::new("recording-settings")
         .flush()
         .child(div().pt(L).child(column));
-    for line in kit::messages::lines("recording-settings-footer", lines, |_, _, _| {}) {
+    for line in kit::messages::lines(
+        "recording-settings-footer",
+        lines,
+        super::on_press(cx, |root, press, cx| {
+            root.app.processing.footer_press(press);
+            cx.notify();
+        }),
+    ) {
         pane = pane.footer(line);
     }
     pane.into_any_element()

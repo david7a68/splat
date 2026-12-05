@@ -1619,15 +1619,27 @@ pub struct PlanEntry {
 /// read by block (`Headings::blocks`). The ONE list of the plan's lines and links: the rows,
 /// Remove from tonight, the road days, the lines still to come and Carry over all take it, so no
 /// two readers can count the plan's links apart. A line in a code block is none of them. A
-/// heading in the plan is a line of it, as its first line: a link in it is a plan link.
+/// heading in the plan is a line of it, as its first line: a link in it is a plan link. A line
+/// that starts inside a comment (`%% … %%`, `note_editor::comments`) is none of them either:
+/// Read hides it, so no row shows it and Carry over does not carry it.
 pub fn plan_entries_in(body: &str, headings: &Headings) -> Vec<PlanEntry> {
     let Some(plan) = headings.section(body, PLAN) else {
         return Vec::new();
+    };
+    let comments = crate::note_editor::comments::comments(body);
+    // The comments are in order and apart: one search finds the one that could hold `at`.
+    let commented = |at: usize| {
+        comments
+            .get(comments.partition_point(|comment| comment.end <= at))
+            .is_some_and(|comment| comment.contains(&at))
     };
     headings
         .blocks(body, plan.words)
         .filter_map(|block| {
             let start = block.lines.start;
+            if commented(start) {
+                return None;
+            }
             let line = match block.kind {
                 Kind::Words(line) => line,
                 Kind::Heading => body[block.lines.clone()].lines().next().unwrap_or_default(),

@@ -63,6 +63,20 @@ pub struct Template {
     pub seen: Option<splat_campaign::file_batch::Print>,
 }
 
+/// Why Start fight waits for an encounter's roster.
+pub const NO_PARTICIPANTS: &str = "Add participants first.";
+
+impl Template {
+    /// Why Start fight waits for this encounter's roster: it has no participant. Read from the
+    /// roster's count, never from its words, which leave out a side that counts for neither.
+    pub fn start_blocked(&self) -> Option<&'static str> {
+        self.summary
+            .as_ref()
+            .is_none_or(|roster| roster.participants == 0)
+            .then_some(NO_PARTICIPANTS)
+    }
+}
+
 /// G118: an encounter's roster summary as the list holds it. The typed parts go to its
 /// difficulty line (so a member the summary shows is not named again after `XP not known`); the
 /// same parts as words are its hover and the plan's text. Built once, where the template is
@@ -70,6 +84,8 @@ pub struct Template {
 pub struct Roster {
     pub parts: crate::difficulty::Summary,
     pub words: String,
+    /// How many rows the roster has, on any side: what Start fight asks.
+    pub participants: usize,
     /// The row's hover: the words, then the difficulty's form (`… · XP not known`).
     pub hover: String,
     /// The Ready row's and the plan's kept lines are keyed by it (ruling M6): a new revision
@@ -81,10 +97,12 @@ pub struct Roster {
 impl Roster {
     pub fn new(
         parts: crate::difficulty::Summary,
+        participants: usize,
         difficulty: &crate::difficulty::Difficulty,
     ) -> Self {
         let words = parts.text();
         Self {
+            participants,
             hover: match difficulty.form() {
                 Some(form) if !words.is_empty() => format!("{words} · {form}"),
                 _ => words.clone(),

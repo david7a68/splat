@@ -83,7 +83,7 @@ death and recovery. Splat records your decisions.
 | C | Conditions |
 | E | Effect |
 | Ctrl+G | Add to fight |
-| Ctrl+K | Open Lookup, then its search field; again to close |
+| Ctrl+K | Open Lookup, or move into it; from inside, close it |
 | Ctrl+T | Toggle Trackers |
 
 ### Add a creature or group

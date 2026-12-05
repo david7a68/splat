@@ -85,24 +85,20 @@ pub(crate) fn view(
     // (`design::focus_and_select`). Emptying the field from the keyboard keeps what the reader
     // shows and the held NPC; only Clear empties the reader too.
     let has_words = !lookup.query().is_empty();
-    // The field tells Ctrl+K whether it has the keyboard (`super::search_field`).
-    let field = super::search_field(
-        &root.pages.lookup,
-        TextField::new("lookup_search", lookup.query().to_owned()),
-    )
-    .search()
-    .placeholder(search_hint(f32::from(width)))
-    .name(crate::lookup::SEARCH_NAME)
-    .focus_selected(focus == crate::lookup::SearchFocus::Selected)
-    .focus(focus == crate::lookup::SearchFocus::End)
-    .on_change(cx.listener(|root, words: &str, _, cx| {
-        root.app.lookup.set_query(words);
-        cx.notify();
-    }))
-    .on_enter(super::super::settings::act(cx, |root, _, cx| {
-        root.app.lookup.close_results();
-        cx.notify();
-    }));
+    let field = TextField::new("lookup_search", lookup.query().to_owned())
+        .search()
+        .placeholder(search_hint(f32::from(width)))
+        .name(crate::lookup::SEARCH_NAME)
+        .focus_selected(focus == crate::lookup::SearchFocus::Selected)
+        .focus(focus == crate::lookup::SearchFocus::End)
+        .on_change(cx.listener(|root, words: &str, _, cx| {
+            root.app.lookup.set_query(words);
+            cx.notify();
+        }))
+        .on_enter(super::super::settings::act(cx, |root, _, cx| {
+            root.app.lookup.close_results();
+            cx.notify();
+        }));
     // Up and Down move the highlight from the field.
     let search = div()
         .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {

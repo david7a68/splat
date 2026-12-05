@@ -198,7 +198,7 @@ its own keys with `actions!` and `KeyBinding` in its `init` (`cx.bind_keys`).
   through the editor's own text input, so the editor owns the composition. With no editable note, no
   `NoteText` exists and the words go nowhere. Words from the run's Amount wait for the note shown when they
   were typed (`WaitingWords`, by session and load) and end with it.
-- Keys that act while the keyboard is with the page (the run's letters, the Library's arrows and Alt+Left)
+- Keys that act while the keyboard is with the page (the run's letters, the Library's arrows)
   hang on the page area through the page's arm of `pages::keys`: its `key_context` and its
   `.on_key_down` or `.on_action(cx.listener(..))`. They hear a key there and from every control inside the
   page. A part's own keys (a form's Escape, a field's Enter) go on that part's element.

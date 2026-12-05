@@ -111,7 +111,7 @@ pub fn render(
 }
 
 /// The campaign switcher (`Campaigns::selector`): the active campaign's name, a lock while the
-/// campaign cannot change, and `Add campaign` when there is none.
+/// campaign cannot change, and `Add campaign` as its last item.
 fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
@@ -158,15 +158,14 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         }
         cx.notify();
     }));
-    if all.is_empty() {
-        dropdown = dropdown.command(kit::MenuItem::new("Add campaign").on_click(cx.listener(
-            |root, _, _, cx| {
-                root.app.campaigns.focus_add();
-                root.app.settings_tab = SettingsTab::Account;
-                root.show_page(Page::Settings, cx);
-            },
-        )));
-    }
+    // The last item, with or without campaigns: it opens the add form.
+    dropdown = dropdown.command(kit::MenuItem::new("Add campaign").on_click(cx.listener(
+        |root, _, _, cx| {
+            root.app.campaigns.focus_add();
+            root.app.settings_tab = SettingsTab::Account;
+            root.show_page(Page::Settings, cx);
+        },
+    )));
     div()
         .h(px(SELECTOR_HEIGHT))
         .flex_none()
@@ -392,10 +391,11 @@ fn rail_status(
     let full = match word {
         world::page::UNSAVED_NPC => held.unwrap_or_else(|| word.to_owned()),
         "Signed out" => "Signed out of D&D Beyond".to_owned(),
-        "Sync stopped" => {
-            "Party sync stopped when D&D Beyond disconnected. Connect, then turn sync on in Party."
+        crate::settings::RAIL_NOT_CONNECTED => {
+            "Not connected to D&D Beyond. Splat works without it; connect in Settings to read a party."
                 .to_owned()
         }
+        "Sync stopped" => splat_party::party::SyncStopped::hover().to_owned(),
         _ => word.to_owned(),
     };
     let updating = account && app.party.connected() && app.party.busy();

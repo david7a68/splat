@@ -186,7 +186,6 @@ pub struct TextField {
     on_escape: Option<super::OnAct>,
     on_blur: Option<super::OnAct>,
     on_focused: Option<super::OnAct>,
-    focus_slot: Option<FocusSlot>,
     focus: Option<FocusAt>,
     text_type: Option<Type>,
     search: bool,
@@ -209,7 +208,6 @@ impl TextField {
             on_escape: None,
             on_blur: None,
             on_focused: None,
-            focus_slot: None,
             focus: None,
             text_type: None,
             search: false,
@@ -294,13 +292,6 @@ impl TextField {
         self
     }
 
-    /// Leave the field's keyboard place in `slot` each time it is drawn, so the caller can ask
-    /// later whether the keyboard is in it (`FocusSlot::has_keyboard`).
-    pub fn focus_slot(mut self, slot: &FocusSlot) -> Self {
-        self.focus_slot = Some(slot.clone());
-        self
-    }
-
     pub fn on_blur(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_blur = Some(Rc::new(handler));
         self
@@ -329,23 +320,6 @@ impl TextField {
             self.focus = Some(FocusAt::All);
         }
         self
-    }
-}
-
-/// The keyboard place of the field drawn last with this slot (`TextField::focus_slot`). Fields
-/// that share a slot, one drawn at a time in one place, replace each other in it, so the answer
-/// is the field on screen's, read from the window when asked: nothing a draw must clear.
-#[derive(Clone, Default)]
-pub struct FocusSlot(Rc<std::cell::RefCell<Option<gpui::WeakFocusHandle>>>);
-
-impl FocusSlot {
-    /// Whether the keyboard is in the field drawn last with this slot.
-    pub fn has_keyboard(&self, window: &Window) -> bool {
-        self.0
-            .borrow()
-            .as_ref()
-            .and_then(gpui::WeakFocusHandle::upgrade)
-            .is_some_and(|handle| handle.is_focused(window))
     }
 }
 
@@ -386,11 +360,7 @@ impl RenderOnce for TextField {
             }
             None => {}
         }
-        let handle = input.read(cx).focus_handle(cx);
-        if let Some(slot) = &self.focus_slot {
-            slot.0.replace(Some(handle.downgrade()));
-        }
-        let focused = handle.is_focused(window);
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
         if focused && let Some(on_focused) = &self.on_focused {
             on_focused(window, cx);
         }

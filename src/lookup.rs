@@ -1551,9 +1551,8 @@ impl ContentIndex {
         {
             return Go::Timeline(id.into());
         }
-        let heading = heading
-            .filter(|h| !h.starts_with('^'))
-            .map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
+        // A block id (`^id`) is kept: the Reader lands on its block as on a heading.
+        let heading = heading.map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
         if name.is_empty() {
             return from
                 .and_then(|id| self.position(id))
@@ -2612,10 +2611,10 @@ impl Lookup {
         }
     }
 
-    /// Ctrl+K while Lookup is drawn and the keyboard is not in its search field: the field
-    /// takes the keyboard with its words selected, in the tile and in the side panel alike.
-    /// Nothing opens or closes; in the panel, a second Ctrl+K closes it.
-    pub fn focus_field(&mut self) {
+    /// Ctrl+K while Lookup is drawn and the keyboard is outside it (in its tile, or the open
+    /// side panel): Lookup takes the keyboard, with the search selected unless Trackers is the
+    /// view (its keys are its own). Nothing opens or closes.
+    pub fn take_keyboard(&mut self) {
         // The field is drawn above Trackers too: Ctrl+K always reaches a search field.
         self.focus_search = SearchFocus::Selected;
         self.trackers_closes = false;
@@ -3452,6 +3451,13 @@ mod tests {
         assert_eq!(
             lookup.current, None,
             "a link to a missing note shows no old entry"
+        );
+        // What the search left stays on Back's trail: no empty place joins it.
+        lookup.step(Step::Back);
+        assert_eq!(
+            lookup.current,
+            index.position(world::note_id("NPCs/Docket.md")),
+            "Back after a search that found nothing returns to the entry it left"
         );
         // Words typed in Trackers' field are the same search.
         lookup.open_words("docket");
@@ -4859,7 +4865,11 @@ mod tests {
             matches!(index.resolve_link("Docks", None), Go::Item(at, _) if index.items[at].entry.name == "Harbour")
         );
         assert!(
-            matches!(index.resolve_link("#Door", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "Door")
+            matches!(index.resolve_link("#Door", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "Door"),
+            "a link to a heading keeps it"
+        );
+        assert!(
+            matches!(index.resolve_link("#^door-1", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "^door-1")
         );
         assert!(
             matches!(index.resolve_link("Place#Door", Some(rule.id)), Go::Many(found) if found.len() == 2)

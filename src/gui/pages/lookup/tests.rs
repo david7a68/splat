@@ -57,8 +57,8 @@ fn search_open_and_back() {
         !shell.read(|root| root.app.lookup.results_shown()),
         "a scroll over the entry closes the result list"
     );
-    // Ctrl+F in the entry opens its find bar. With the keyboard in the bar, Ctrl+K gives it
-    // to the search field and leaves the bar open; Ctrl+K again closes Lookup.
+    // Ctrl+F in the entry opens its find bar. The bar is inside Lookup, so Ctrl+K there closes
+    // Lookup, as from anywhere inside it; Ctrl+K again opens it.
     shell.click_at(entry.center());
     shell.press("ctrl-f");
     assert!(
@@ -67,13 +67,8 @@ fn search_open_and_back() {
     );
     shell.press("ctrl-k");
     assert!(
-        shell.read(|root| root.app.lookup.open && root.pages.lookup.jump.find.is_open()),
-        "Ctrl+K from the find bar keeps Lookup and the bar open"
-    );
-    shell.press("ctrl-k");
-    assert!(
         !shell.read(|root| root.app.lookup.open),
-        "Ctrl+K in the field closes Lookup with the find bar open"
+        "Ctrl+K from the find bar closes Lookup"
     );
     shell.press("ctrl-k");
     assert!(shell.read(|root| root.app.lookup.open));
@@ -103,9 +98,8 @@ fn search_open_and_back() {
     assert_eq!(shell.read(entry_name), first);
     assert!(!shell.read(|root| root.app.lookup.results_shown()));
     // The press left the field: Ctrl+K puts the keyboard back in it and keeps Lookup open.
-    let in_field = |shell: &mut Shell| {
-        shell.update(|root, window, cx| super::search_focused(root, window, cx))
-    };
+    let in_field =
+        |shell: &mut Shell| shell.update(|root, window, cx| super::has_keyboard(root, window, cx));
     assert!(!in_field(&mut shell));
     shell.press("ctrl-k");
     assert!(
