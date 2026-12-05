@@ -86,8 +86,13 @@ impl Stamp {
 /// What the last read of one Markdown file of the folder found.
 #[derive(Clone, Debug, PartialEq)]
 enum Found {
-    /// A session note, and the ids its words link to.
-    Note { note: Note, mentions: Vec<String> },
+    /// A session note, the ids its words link to, and the names its plan links
+    /// (`plan_links_in`), once each.
+    Note {
+        note: Note,
+        mentions: Vec<String>,
+        planned: Vec<String>,
+    },
     /// A file that cannot be read as a session note: its bytes are not text (`mentions` is
     /// `None`), or its words claim a session whose properties do not parse (`named`). `last`
     /// is the note this file held at its last good read, when this file was its row: it keeps
@@ -308,6 +313,19 @@ impl SessionFolder {
         &self.unreadable
     }
 
+    /// Which sessions plan each fight, from the listed notes as their files were last read
+    /// (`PlannedIn`). The owner calls it after a scan that changed something, never per frame.
+    pub fn planned(&self) -> splat_session_records::encounters::PlannedIn {
+        let planned = self.notes.iter().filter_map(|note| {
+            let path = self.rows.get(&note.id)?;
+            match &self.files.get(path)?.found {
+                Found::Note { planned, .. } => Some((note.number, planned.as_slice())),
+                _ => None,
+            }
+        });
+        splat_session_records::encounters::PlannedIn::new(planned)
+    }
+
     /// The ids the listed note `id`'s words link to, as its file was last read as text.
     pub fn mentions_of(&self, id: Uuid) -> &[String] {
         let found = self
@@ -367,6 +385,21 @@ impl SessionFolder {
     }
 }
 
+/// The names a session note's plan links, once each, in their order.
+fn planned_names(text: &str) -> Vec<String> {
+    let body = crate::sessions::body_of(text);
+    let mut names: Vec<String> = Vec::new();
+    for link in crate::sessions::plan_links_in(body, &crate::sessions::headings(body)) {
+        if !names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&link.name))
+        {
+            names.push(link.name);
+        }
+    }
+    names
+}
+
 /// What the file at `path` holds now. A file that cannot be read now keeps `last`, the note it
 /// was the row of. Links are found only in a session's words.
 fn found_in(path: &Path, last: Option<Note>) -> Found {
@@ -382,7 +415,12 @@ fn found_in(path: &Path, last: Option<Note>) -> Found {
     };
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
-        return Found::Note { note, mentions };
+        let planned = planned_names(&text);
+        return Found::Note {
+            note,
+            mentions,
+            planned,
+        };
     }
     if unreadable_note(path, &text) {
         return Found::Unread {

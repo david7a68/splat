@@ -3438,11 +3438,19 @@ pub struct Story<'a> {
     /// The Timeline's events, with each run's looked up (`Book::events_by_run`).
     pub events: crate::timeline::RunEvents<'a>,
     pub sessions: &'a [crate::timeline::SessionLink],
-    /// What the two say, as their sources' revisions: the Timeline's events
-    /// (`Timeline::revision`) and the Sessions folder's listing (`Sessions::notes_revision`).
-    /// The ledger keeps In progress by it (review of #875, #589). `None`: a story with no
-    /// sources (a test's fixed lists), so what reads it is worked out on each frame.
-    pub revision: Option<(crate::design::memo::Revision, u64)>,
+    /// Which sessions plan each fight (`Sessions::planned`): a Ready row's `Planned in
+    /// Session 4`.
+    pub planned: &'a splat_session_records::encounters::PlannedIn,
+    /// What the three say, as their sources' revisions: the Timeline's events
+    /// (`Timeline::revision`), the Sessions folder's listing (`Sessions::notes_revision`) and
+    /// its plans (`Sessions::planned`). The ledger keeps its rows by it (review of #875, #589).
+    /// `None`: a story with no sources (a test's fixed lists), so what reads it is worked out
+    /// on each frame.
+    pub revision: Option<(
+        crate::design::memo::Revision,
+        u64,
+        crate::design::memo::Revision,
+    )>,
 }
 /// What the DM asked for from a row of the list. One press in a frame, so one of these.
 #[derive(Clone, Debug)]
@@ -9241,6 +9249,7 @@ mod tests {
         let story = Story {
             events: book.run_events(),
             sessions: &[],
+            planned: &Default::default(),
             revision: None,
         };
         let body = page.ledger_data(&story);

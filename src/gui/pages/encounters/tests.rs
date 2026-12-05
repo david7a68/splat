@@ -97,6 +97,81 @@ fn encounter_list() {
         "a ledger build walks each encounter, group and event a bounded number of times: \
          {other_walks} for {rows} rows"
     );
+    // The list's search keeps the rows whose names hold its words, in Ready and in Groups,
+    // from each list's name index: a frame with words tests only the names they can be in,
+    // never each of the 600 rows (200 encounters, 200 groups and 200 runs).
+    shell.click("Groups section");
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("group 19");
+    for name in ["Scale group 19", "Scale group 190", "Scale group 199"] {
+        assert!(
+            shell.bounds(&format!("Edit group {name}")).is_some(),
+            "the search keeps {name}"
+        );
+    }
+    for name in ["Scale group 1", "Scale group 20"] {
+        assert!(
+            shell.bounds(&format!("Edit group {name}")).is_none(),
+            "the search leaves out {name}"
+        );
+    }
+    let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
+    shell.settle();
+    tested();
+    shell.frame_cost(1);
+    let names = tested();
+    assert!(
+        (1..=60).contains(&names),
+        "a frame of the search tests the names its words can be in: {names} of 600"
+    );
+    shell.press("escape");
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("SHRINE");
+    assert!(
+        shell.bounds("Open Shrine of Cinders").is_some()
+            && shell.bounds("More actions for Bridge Ambush").is_none(),
+        "the search keeps the rows whose names hold its words, in any case"
+    );
+    shell.press("escape");
+    assert!(
+        shell.bounds("More actions for Bridge Ambush").is_some(),
+        "Escape clears the search and every row comes back"
+    );
+    // A Ready row says which sessions plan it, from the plans' index, which follows a change
+    // of one note: a link in any case, two sessions, then one.
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
+    let folder = crate::sessions::folder(&campaign).unwrap();
+    let session = |shell: &mut Shell, number: u32, plan: &str| {
+        std::fs::write(
+            folder.join(format!("Session {number}.md")),
+            format!(
+                "---\nsession_id: {}\nsession_number: {number}\nsession_title: Plans\nsession_date: 2026-02-0{number}\n---\n\n## Plan for tonight\n\n{plan}\n",
+                uuid::Uuid::from_u128(u128::from(number) + 9000),
+            ),
+        )
+        .unwrap();
+        shell.update(|root, _, _| root.app.sessions.refresh());
+    };
+    session(
+        &mut shell,
+        2,
+        "- [[shrine of cinders]]\n- [ ] Talk to [[Hobb the Miller]]",
+    );
+    session(&mut shell, 3, "- [[Shrine of Cinders]]\n- [[Scale fight 7]]");
+    assert!(
+        shown(&mut shell, "Planned in Sessions 2 and 3"),
+        "Shrine of Cinders is planned in two sessions"
+    );
+    assert!(
+        !shown(&mut shell, "Planned in Session 3"),
+        "a row says only its own plans: Scale fight 7 is no Ready row"
+    );
+    session(&mut shell, 3, "- [ ] Rest at the inn");
+    assert!(
+        shown(&mut shell, "Planned in Session 2"),
+        "a plan that no longer links it leaves its row"
+    );
+    shell.capture("encounter-build__01b-search-and-plans__1200x800");
     let mut shell = small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");

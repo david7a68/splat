@@ -2238,7 +2238,13 @@ row, member or field stay there.
 
 Encounters uses one column, at most `LIST_MEASURE` (880 px), with IN PROGRESS, READY TO RUN, GROUPS and
 HISTORY in that order. The counts are in those headings (`IN PROGRESS 2`), so the page header's context stays
-empty once the campaign is read (`Reading encounters…` before). Groups and History start closed when they have rows. The list keeps the scroll bar's lane
+empty once the campaign is read (`Reading encounters…` before). A search field heads the list (`Find an
+encounter, group or run by name…`): it keeps, in every section, the rows whose names hold its words in any case,
+and the headings count what it keeps. Ready, Groups and History each keep an index of their names, made with the
+rows, so a search reads only the names its words can be in; Escape in the field and `Clear` beside it empty it. A
+Ready row whose encounter a session's plan links says so on a third line, `Planned in Session 4` (`Planned in
+Sessions 4 and 7`; past three, `and 2 more`), from the plans' index (`PlannedIn`), which a read of the session
+folder that changed a note makes again. Groups and History start closed when they have rows. The list keeps the scroll bar's lane
 whether or not the bar shows, so opening Groups moves no row action; the creature results and the encounter
 roster keep it too, so `Add` and the row menus stay put as a list grows or shrinks. When the run folder cannot be
 read (a folder that held runs is gone, or cannot be listed), In progress and History say so (`Splat cannot read the

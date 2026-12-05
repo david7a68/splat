@@ -685,6 +685,9 @@ pub struct Sessions {
     /// The listed notes. Every change gives a new revision, so what is worked out from them
     /// (the session being played) is kept until they change.
     notes: crate::design::memo::Revised<Vec<Note>>,
+    /// Which sessions plan each fight (`SessionFolder::planned`), taken at each read of the
+    /// folder that changed something; its revision moves only when it differs.
+    planned: crate::design::memo::Revised<splat_session_records::encounters::PlannedIn>,
     /// Where each note's id is in `notes`, made once per change of them: a frame finds a note
     /// by its id without a scan of the list (`gv_note_of`).
     ids: crate::design::memo::Memo<
@@ -2111,6 +2114,13 @@ impl Sessions {
         self.notes_revision
     }
 
+    /// Which sessions plan each fight, with its revision (Encounters' `Story`).
+    pub fn planned(
+        &self,
+    ) -> &crate::design::memo::Revised<splat_session_records::encounters::PlannedIn> {
+        &self.planned
+    }
+
     /// The session the DM chose to play, when they chose.
     pub fn chosen_session(&self) -> Option<Option<Uuid>> {
         self.events_to
@@ -2155,6 +2165,7 @@ impl Sessions {
             self.unreadable.clear();
             self.templates.clear();
             self.folder_read = super::folder_read::SessionFolder::default();
+            self.planned.set(Default::default());
             return;
         };
         if !folder.is_dir() {
@@ -2207,6 +2218,7 @@ impl Sessions {
             crate::design::memo::Changed::Yes
         });
         self.unreadable = self.folder_read.unreadable().to_vec();
+        self.planned.set(self.folder_read.planned());
     }
 
     /// Read the file at `path` again now, after Splat wrote it, so its row and links follow the
