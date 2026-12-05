@@ -465,7 +465,15 @@ impl<V: 'static> Keys<V> {
     }
 
     /// What row `row` does: a press on the row calls it, as Enter on the active row does.
+    /// A press on a row gives the list the keyboard, so the arrows go on from that row.
     pub fn act(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
+        let focus = (self.owner)(view).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.act_on(view, row, window, cx);
+    }
+
+    /// What row `row` does, from a key: the keyboard stays where it is (the list, or its search).
+    fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
         self.choose(view, row);
         (self.act)(view, row, window, cx);
     }
@@ -650,7 +658,7 @@ impl<V: 'static> Keys<V> {
                             keys.choose(view, row);
                         }
                     }
-                    Some(ListKey::Act(row)) => keys.act(view, row, window, cx),
+                    Some(ListKey::Act(row)) => keys.act_on(view, row, window, cx),
                 }
             }
             cx.stop_propagation();
@@ -789,7 +797,47 @@ impl<V: 'static> Keys<V> {
         (self.owner)(view).objects.id = Some(id.clone());
         let rows = self.framed(&id, view, rows, cx);
         let handler = self.handler(false, cx);
-        (self.owner)(view).fill(id, name, self.count, rows, handler)
+        let name = name.into();
+        let element = self.frame(view, &id, &name, handler).child(uniform_column(
+            id,
+            (self.owner)(view).scroll(),
+            self.count,
+            rows,
+        ));
+        super::target(element, name).into_any_element()
+    }
+
+    /// A page list's frame: one Tab stop with the list's keys, its ring while no row is active.
+    /// A press on its blank room does not take the keyboard (it goes to the page area, as a
+    /// press on any blank room does); a press on a row does (`act`).
+    fn frame(
+        &self,
+        view: &mut V,
+        id: &ElementId,
+        name: &SharedString,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let c = colors();
+        let list = (self.owner)(view);
+        div()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(id.clone()),
+                "keys".into(),
+            ))
+            .tab_stop(true)
+            .when_some(list.focus.as_ref(), |element, focus| {
+                element.track_focus(focus)
+            })
+            .role(gpui::Role::ListBox)
+            .aria_label(name.clone())
+            .rounded(RADIUS_CONTROL)
+            .border(FOCUS_WIDTH)
+            .border_color(gpui::transparent_black())
+            .when(list.active(self.count).is_none(), |element| {
+                element.focus_visible(|style| style.border_color(c.focus))
+            })
+            .capture_key_down(handler)
+            .size_full()
     }
 
     /// `fill`, for rows of their own heights (World's headings and notes): `state` is the
@@ -819,37 +867,17 @@ impl<V: 'static> Keys<V> {
             cx,
         );
         let handler = self.handler(false, cx);
-        let list = (self.owner)(view);
-        let c = colors();
-        let element = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .when_some(list.focus.as_ref(), |element, focus| {
-                element.track_focus(focus)
-            })
-            .role(gpui::Role::ListBox)
-            .aria_label(name.clone())
-            .rounded(RADIUS_CONTROL)
-            .border(FOCUS_WIDTH)
-            .border_color(gpui::transparent_black())
-            .when(list.active(self.count).is_none(), |element| {
-                element.focus_visible(|style| style.border_color(c.focus))
-            })
-            .capture_key_down(handler)
-            .size_full()
-            .child(super::virtual_list::measured_column(
-                id,
-                state,
-                move |at, window, cx| {
-                    rows(at..at + 1, window, cx)
-                        .pop()
-                        .unwrap_or_else(|| div().into_any_element())
-                },
-            ));
+        let element =
+            self.frame(view, &id, &name, handler)
+                .child(super::virtual_list::measured_column(
+                    id,
+                    state,
+                    move |at, window, cx| {
+                        rows(at..at + 1, window, cx)
+                            .pop()
+                            .unwrap_or_else(|| div().into_any_element())
+                    },
+                ));
         super::target(element, name).into_any_element()
     }
 }
