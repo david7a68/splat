@@ -232,6 +232,13 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
                 .or_insert_with(|| Value::Mapping(Mapping::new()));
         }
         for key in ["splat_origin", "splat_sources", "splat_requires"] {
+            // One text reads as a list of one, as Obsidian shows a text property.
+            if key != "splat_origin"
+                && let Some(value) = fields.get_mut(key)
+                && value.is_string()
+            {
+                *value = Value::Sequence(vec![std::mem::take(value)]);
+            }
             let invalid = fields.get(key).is_some_and(|value| {
                 if key == "splat_origin" {
                     !value.is_string() && !value.is_null()
@@ -244,6 +251,12 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
             if invalid {
                 fields.remove(key);
                 flag(&mut flags, key, &format!("{key}: value not read"));
+                // What the note requires is then unknown, not nothing (`required_references`).
+                if key == "splat_requires"
+                    && let Some(last) = flags.last_mut()
+                {
+                    last.kind = FlagKind::Unread(Field::Requires);
+                }
             }
         }
         if fields.get("splat_kind").and_then(Value::as_str) == Some("world") {
@@ -574,68 +587,170 @@ pub fn one_or_many(value: &Value) -> Vec<&str> {
     }
 }
 
-/// Resolve a readable requirement without choosing an ambiguous catalogue name.
+/// Resolve a readable requirement without choosing an ambiguous catalogue name. It indexes
+/// `entries` for one answer: a caller with many to resolve makes one [`Readable`] and asks it.
 pub fn resolve_readable<'a>(
     raw: &str,
     entries: impl IntoIterator<Item = &'a Entry>,
 ) -> Result<uuid::Uuid, String> {
-    let entries: Vec<_> = entries.into_iter().collect();
-    if let Some(link) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
-        let target = link
-            .split(['|', '#'])
-            .next()
-            .unwrap_or(link)
-            .trim()
-            .trim_end_matches(".md");
-        let found: Vec<_> = entries
-            .iter()
-            .filter(|entry| {
-                entry
-                    .path
-                    .trim_end_matches(".md")
-                    .eq_ignore_ascii_case(target)
-                    || std::path::Path::new(&entry.path)
-                        .file_stem()
-                        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(target))
-            })
-            .collect();
-        return match found.as_slice() {
-            [entry] => Ok(entry.id),
-            [] => resolve_readable(target, entries.iter().copied()),
-            many => Err(format!(
-                "Requirement {raw} matches {} entries; use a link",
-                many.len()
-            )),
+    Readable::new(entries).resolve(raw, |_| true)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many entries the [`Readable`] indexes and answers visited (tests).
+    pub(super) static READABLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+fn visited(entries: usize) {
+    #[cfg(test)]
+    READABLE_VISITS.with(|count| count.set(count.get() + entries));
+    let _ = entries;
+}
+
+/// The entries a readable requirement or link can name, indexed once (a load makes one for all
+/// of its notes), so each answer reads only the entries that match: by path and file name (a
+/// `[[link]]`), by key, by id, and by name or alias. Names compare without regard to ASCII case.
+pub struct Readable<'a> {
+    entries: Vec<&'a Entry>,
+    by_file: std::collections::HashMap<String, Vec<usize>>,
+    by_key: std::collections::HashMap<&'a str, Vec<usize>>,
+    by_id: std::collections::HashMap<uuid::Uuid, Vec<usize>>,
+    by_name: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl<'a> Readable<'a> {
+    pub fn new(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
+        let entries: Vec<&Entry> = entries.into_iter().collect();
+        visited(entries.len());
+        let mut index = Self {
+            entries: Vec::new(),
+            by_file: Default::default(),
+            by_key: Default::default(),
+            by_id: Default::default(),
+            by_name: Default::default(),
         };
+        fn add(map: &mut std::collections::HashMap<String, Vec<usize>>, key: String, at: usize) {
+            let list = map.entry(key).or_default();
+            if list.last() != Some(&at) {
+                list.push(at);
+            }
+        }
+        for (at, entry) in entries.iter().enumerate() {
+            add(
+                &mut index.by_file,
+                entry.path.trim_end_matches(".md").to_ascii_lowercase(),
+                at,
+            );
+            if let Some(stem) = std::path::Path::new(&entry.path).file_stem() {
+                add(
+                    &mut index.by_file,
+                    stem.to_string_lossy().to_ascii_lowercase(),
+                    at,
+                );
+            }
+            if let Some(key) = entry.key.as_deref() {
+                index.by_key.entry(key).or_default().push(at);
+            }
+            index.by_id.entry(entry.id).or_default().push(at);
+            // An old name kept as an alias still resolves (lead exception, round 28 row 144).
+            add(&mut index.by_name, entry.name.to_ascii_lowercase(), at);
+            for alias in aliases(entry) {
+                add(&mut index.by_name, alias.to_ascii_lowercase(), at);
+            }
+        }
+        index.entries = entries;
+        index
     }
-    if let Some(entry) = entries
-        .iter()
-        .find(|entry| entry.key.as_deref() == Some(raw))
-    {
-        return Ok(entry.id);
+
+    /// The entries in `map` under `name` (in any ASCII case) that `keep` keeps, each once.
+    fn found(
+        &self,
+        map: &std::collections::HashMap<String, Vec<usize>>,
+        name: &str,
+        keep: &impl Fn(&Entry) -> bool,
+    ) -> Vec<&'a Entry> {
+        let mut places: Vec<usize> = map
+            .get(&name.to_ascii_lowercase())
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        places.sort_unstable();
+        places.dedup();
+        visited(places.len());
+        places
+            .into_iter()
+            .map(|at| self.entries[at])
+            .filter(|entry| keep(entry))
+            .collect()
     }
-    if let Ok(id) = uuid::Uuid::parse_str(raw)
-        && entries.iter().any(|entry| entry.id == id)
-    {
-        return Ok(id);
+
+    /// The entry with this id, when one was indexed.
+    pub fn entry(&self, id: uuid::Uuid) -> Option<&'a Entry> {
+        let at = *self.by_id.get(&id)?.first()?;
+        visited(1);
+        Some(self.entries[at])
     }
-    let found: Vec<_> = entries
-        .iter()
-        // An old name kept as an alias still resolves (lead exception, round 28 row 144).
-        .filter(|entry| {
-            entry.name.eq_ignore_ascii_case(raw)
-                || aliases(entry)
-                    .iter()
-                    .any(|alias| alias.eq_ignore_ascii_case(raw))
-        })
-        .collect();
-    match found.as_slice() {
-        [entry] => Ok(entry.id),
-        [] => Err(format!("Requirement {raw} not found")),
-        many => Err(format!(
-            "Requirement {raw} matches {} entries; use a link",
-            many.len()
-        )),
+
+    /// The entries that `keep` keeps with this name or alias, in any ASCII case.
+    pub fn named(&self, name: &str, keep: impl Fn(&Entry) -> bool) -> Vec<&'a Entry> {
+        self.found(&self.by_name, name, &keep)
+    }
+
+    /// The one entry that `keep` keeps which `raw` names: a `[[link]]` by path or file name
+    /// (else its words, read as below), else a key, an id, or a name or alias that one entry
+    /// has. An ambiguous name resolves to nothing.
+    pub fn resolve(&self, raw: &str, keep: impl Fn(&Entry) -> bool) -> Result<uuid::Uuid, String> {
+        self.resolve_kept(raw, &keep)
+    }
+
+    fn resolve_kept(
+        &self,
+        raw: &str,
+        keep: &impl Fn(&Entry) -> bool,
+    ) -> Result<uuid::Uuid, String> {
+        let ambiguous =
+            |many: usize| format!("Requirement {raw} matches {many} entries; use a link");
+        if let Some(link) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+            let target = link
+                .split(['|', '#'])
+                .next()
+                .unwrap_or(link)
+                .trim()
+                .trim_end_matches(".md");
+            return match self.found(&self.by_file, target, keep).as_slice() {
+                [entry] => Ok(entry.id),
+                [] => self.resolve_kept(target, keep),
+                many => Err(ambiguous(many.len())),
+            };
+        }
+        if let Some(entry) = self
+            .by_key
+            .get(raw)
+            .into_iter()
+            .flatten()
+            .map(|&at| self.entries[at])
+            .inspect(|_| visited(1))
+            .find(|entry| keep(entry))
+        {
+            return Ok(entry.id);
+        }
+        if let Ok(id) = uuid::Uuid::parse_str(raw)
+            && self
+                .by_id
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .inspect(|_| visited(1))
+                .any(|&at| keep(self.entries[at]))
+        {
+            return Ok(id);
+        }
+        match self.named(raw, keep).as_slice() {
+            [entry] => Ok(entry.id),
+            [] => Err(format!("Requirement {raw} not found")),
+            many => Err(ambiguous(many.len())),
+        }
     }
 }
 

@@ -44,7 +44,7 @@ pub fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
                 .any(|old| old.id == entry.id || old.key == entry.key)
         );
         assert_eq!(catalogue.entries[&entry.id].owner, copy.module.id);
-        for reference in content::required_references(entry).unwrap() {
+        for reference in content::required_references(entry).or_stop().unwrap() {
             assert!(catalogue.resolve(&reference).is_ok());
         }
     }
@@ -54,7 +54,9 @@ pub fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
             .values()
             .find(|e| e.entry.name == name)
             .unwrap();
-        let refs = content::required_references(&encounter.entry).unwrap();
+        let refs = content::required_references(&encounter.entry)
+            .or_stop()
+            .unwrap();
         assert!(!refs.is_empty());
         for reference in refs {
             assert!(catalogue.resolve(&reference).is_ok());

@@ -52,6 +52,7 @@ mod fields;
 pub use fields::{ConversionHeading, Fields};
 pub mod formats;
 pub mod layout;
+pub mod links;
 pub mod list_formats;
 pub mod loot;
 mod markdown;
@@ -316,8 +317,9 @@ fn front(text: &str) -> Result<Front<'_>, String> {
     Ok(Front { text, fields, end })
 }
 
-/// The ID in a note's properties, as `Entry::parse` reads it. A note that does not load can
-/// still have one. Words below the properties never count.
+/// The ID in a note's properties, as `Entry::parse` reads it (with or without hyphens, in any
+/// case). A note that does not load can still have one. Words below the properties never count:
+/// no caller searches a file's text for an id's words.
 pub fn note_id(text: &str) -> Option<Uuid> {
     let fields = front(text).ok()?.fields;
     Uuid::parse_str(string(&fields, "splat_id").ok()?).ok()
@@ -440,11 +442,10 @@ impl Entry {
     fn whole(&self) -> bool {
         self.flags.is_empty()
             && self.kind != "campaign"
-            && required_references(self).is_ok_and(|references| {
-                references
+            && matches!(required_references(self), Requirements::Known(references)
+                if references
                     .iter()
-                    .all(|reference| matches!(reference, Reference::Id(_)))
-            })
+                    .all(|reference| matches!(reference, Reference::Id(_))))
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
         self.fields
@@ -775,12 +776,45 @@ fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
     Ok(())
 }
 
+/// What a note requires (`required_references`): the list, or unknown and why. Unknown is not
+/// nothing: such a note may require anything, so it stops each answer that needs all of a
+/// campaign's requirements, and the answer names its file. It has no `ok()`: a caller says
+/// what unknown means for its answer.
+#[derive(Clone, Debug, PartialEq)]
+#[must_use]
+pub enum Requirements {
+    Known(Vec<Reference>),
+    Unknown(String),
+}
+
+impl Requirements {
+    /// For a caller that stops on unknown with its reason, as an error.
+    pub fn or_stop(self) -> Result<Vec<Reference>, String> {
+        match self {
+            Self::Known(references) => Ok(references),
+            Self::Unknown(reason) => Err(reason),
+        }
+    }
+}
+
 /// Required content references, excluding provenance and optional selections.
-/// Engine contract names are not content entry references.
-pub fn required_references(entry: &Entry) -> Result<Vec<Reference>, String> {
-    let mut result = entry.fields.references()?;
-    result.extend(entry.inventory.iter().map(|row| row.item.clone()));
-    Ok(result)
+/// Engine contract names are not content entry references. The one answer for a valid note,
+/// a broken note whose fields were read, and a note whose `splat_requires` was not read.
+pub fn required_references(entry: &Entry) -> Requirements {
+    if let Some(flag) = entry
+        .flags
+        .iter()
+        .find(|flag| flag.kind == layout::FlagKind::Unread(layout::Field::Requires))
+    {
+        return Requirements::Unknown(format!("{}: {}", entry.path, flag.message));
+    }
+    match entry.fields.references() {
+        Ok(mut result) => {
+            result.extend(entry.inventory.iter().map(|row| row.item.clone()));
+            Requirements::Known(result)
+        }
+        Err(reason) => Requirements::Unknown(reason),
+    }
 }
 
 fn field_references(fields: &Mapping) -> Result<Vec<Reference>, String> {
@@ -1683,12 +1717,14 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .map(|(at, (path, _, _))| (path.clone(), at))
         .collect();
     let catalogue = entries.clone();
+    let readable = formats::Readable::new(&catalogue);
     // A broken note is known only when it names what it requires by id (`Entry::whole`): it
     // needs no link resolved, so its reading costs nothing per readable note.
     for entry in &mut entries {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
-        list_formats::resolve(entry, &catalogue, source);
+        list_formats::resolve(entry, &readable, source);
     }
+    drop(readable);
     drop(catalogue);
     let broken: std::collections::BTreeMap<String, Entry> = known
         .into_iter()
@@ -1705,7 +1741,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     let file_uses: Vec<Arc<[uses::UseTarget]>> = texts
         .iter()
         .zip(links)
-        .map(|((path, _, _), links)| match links {
+        .map(|((path, _, splat), links)| match links {
             Some(mut links) => {
                 uses_read += 1;
                 if let Some(entry) = notes.get(path.as_str()) {
@@ -1713,6 +1749,9 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                     links.extend(fields);
                     links.sort_unstable();
                     links.dedup();
+                } else if *splat {
+                    // A Splat note of which nothing is known may require anything.
+                    links.push(uses::UseTarget::Anything);
                 }
                 Arc::from(links)
             }

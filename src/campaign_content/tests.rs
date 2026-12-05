@@ -407,6 +407,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
         .find(|id| {
             catalogue.selectable(*id)
                 && splat::content::required_references(&catalogue.entries[id].entry)
+                    .or_stop()
                     .is_ok_and(|references| references.is_empty())
         })
         .expect("a built-in entry");
@@ -1627,5 +1628,19 @@ fn removal_of_a_moved_package_names_its_users() {
     assert_eq!(
         words.as_deref(),
         Some("Splat cannot tell which notes now use entries it cannot find.")
+    );
+    // #1085: a note whose requirements Splat cannot read may use the entries: the words name
+    // its file, beside the notes that use them.
+    let unknown = super::PackageUsers {
+        notes: vec![(None, "Den".into())],
+        partial: false,
+        unknown: vec!["Notes/Ledger.md".into()],
+    };
+    assert_eq!(
+        super::users_words(&unknown, false).map(|w| w.as_str().to_owned()),
+        Some(
+            "Den uses its entries. Splat cannot read what Ledger.md needs, so it may use them."
+                .into()
+        )
     );
 }

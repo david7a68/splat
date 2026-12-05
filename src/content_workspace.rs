@@ -855,8 +855,39 @@ impl PackageSelection {
                 .filter_map(|id| Some(&catalogue.entries.get(id)?.entry))
                 .collect(),
         };
-        let mut targets: Vec<UseTarget> =
-            entries.into_iter().flat_map(UseTarget::of_entry).collect();
+        // The campaign's copies of these entries, by the entry each was copied from: one read
+        // of the campaign's entries for the package.
+        let mut copies: BTreeMap<Uuid, Vec<&Entry>> = BTreeMap::new();
+        let ids: BTreeSet<Uuid> = entries.iter().map(|entry| entry.id).collect();
+        for copy in catalogue.entries.values().filter(|item| item.private) {
+            if let Some(origin) = content::links::copy_origin(&copy.entry)
+                && let Ok(origin) = catalogue.resolve(&origin)
+                && ids.contains(&origin)
+            {
+                copies.entry(origin).or_default().push(&copy.entry);
+            }
+        }
+        let mut targets: Vec<UseTarget> = Vec::new();
+        for entry in entries {
+            let copied = copies.get(&entry.id).map_or(&[][..], Vec::as_slice);
+            targets.extend(UseTarget::of_entry(entry).into_iter().filter(|target| {
+                // A name that a campaign copy also has opens the copy (`links::copies_first`),
+                // as a reader follows it: such a link is no use of this entry.
+                let UseTarget::Name(name) = target else {
+                    return true;
+                };
+                let found: Vec<Uuid> = std::iter::once(entry.id)
+                    .chain(
+                        copied
+                            .iter()
+                            .filter(|copy| content::links::names_of(copy).contains(name))
+                            .map(|copy| copy.id),
+                    )
+                    .collect();
+                let origin = |id: Uuid| (id != entry.id).then_some(entry.id);
+                content::links::copies_first(found, origin).contains(&entry.id)
+            }));
+        }
         targets.sort_unstable();
         targets.dedup();
         Some(targets.into())
@@ -895,6 +926,7 @@ impl PackageSelection {
             return PackageUsers {
                 notes: Vec::new(),
                 partial: true,
+                unknown: Vec::new(),
             };
         };
         // An entry of the package is not its own user.
@@ -909,20 +941,29 @@ impl PackageSelection {
             .iter()
             .flat_map(|target| files.users(target))
             .collect();
-        let mut notes: Vec<(Option<Uuid>, String)> = paths
-            .into_iter()
-            .filter_map(|path| match files.note(path) {
-                Some(entry) if own.contains(&entry.id) => None,
-                Some(entry) => Some((Some(entry.id), entry.name.clone())),
-                None => {
-                    let stem = path.trim_end_matches(".md");
-                    Some((None, stem.rsplit('/').next().unwrap_or(stem).to_owned()))
-                }
-            })
-            .collect();
+        let named = |path: &str| match files.note(path) {
+            Some(entry) if own.contains(&entry.id) => None,
+            Some(entry) => Some((Some(entry.id), entry.name.clone())),
+            None => {
+                let stem = path.trim_end_matches(".md");
+                Some((None, stem.rsplit('/').next().unwrap_or(stem).to_owned()))
+            }
+        };
+        let mut notes: Vec<(Option<Uuid>, String)> = paths.into_iter().filter_map(named).collect();
         // By name, as the words list them.
         notes.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-        PackageUsers { notes, partial }
+        // A note whose requirements cannot be read may use these entries too: by its file.
+        let mut unknown: Vec<String> = files
+            .users(&UseTarget::Anything)
+            .filter(|path| named(path).is_some())
+            .map(str::to_owned)
+            .collect();
+        unknown.sort();
+        PackageUsers {
+            notes,
+            partial,
+            unknown,
+        }
     }
 
     pub fn unavailable_message(&self) -> String {
@@ -1010,12 +1051,15 @@ pub struct PackageUsers {
     /// Splat cannot see all of the package's entries (it cannot find the package and never
     /// saw it), so other notes may use them too.
     pub partial: bool,
+    /// The files whose requirements Splat cannot read (`UseTarget::Anything`), by path: each
+    /// may use the entries.
+    pub unknown: Vec<String>,
 }
 
 impl PackageUsers {
     /// No note uses the entries, as far as Splat can know.
     pub fn none(&self) -> bool {
-        self.notes.is_empty() && !self.partial
+        self.notes.is_empty() && !self.partial && self.unknown.is_empty()
     }
 }
 
@@ -1721,12 +1765,14 @@ impl Catalogue {
             }
         }
         let list_entries: Vec<_> = result.entries.values().map(|e| e.entry.clone()).collect();
+        // One index for the load: each link is a lookup, not a read of every entry (#1087).
+        let readable = content::formats::Readable::new(&list_entries);
         for indexed in result.entries.values_mut() {
             let source = result
                 .files
                 .get(&indexed.entry.id)
                 .map_or("", |(_, source)| source.as_ref());
-            content::list_formats::resolve(&mut indexed.entry, &list_entries, source);
+            content::list_formats::resolve(&mut indexed.entry, &readable, source);
             if indexed.entry.kind == "campaign"
                 && let Some((_, source)) = result.files.get(&indexed.entry.id)
             {
@@ -1861,7 +1907,8 @@ impl Catalogue {
         // A broken note keeps what it requires chosen, by its name and file. Its own faults are
         // its repair's to say; a note whose requirements cannot be read blocks Save instead.
         for entry in &self.broken {
-            let Ok(references) = content::required_references(entry) else {
+            let content::Requirements::Known(references) = content::required_references(entry)
+            else {
                 continue;
             };
             for dep in references.iter().filter_map(|r| self.resolve(r).ok()) {
@@ -1891,8 +1938,10 @@ impl Catalogue {
             }
             let entry = &self.entries[&id];
             match content::required_references(&entry.entry) {
-                Err(e) => result.errors.push(format!("{}: {e}", entry.entry.name)),
-                Ok(refs) => {
+                content::Requirements::Unknown(e) => {
+                    result.errors.push(format!("{}: {e}", entry.entry.name));
+                }
+                content::Requirements::Known(refs) => {
                     for reference in refs {
                         match self.resolve(&reference) {
                             Ok(dep) => {
@@ -1999,7 +2048,10 @@ impl Catalogue {
             if !active.insert(id) {
                 return true;
             }
-            if let Ok(refs) = content::required_references(&cat.entries[&id].entry) {
+            // A rule group whose requirements are unknown is its own fault, which its load names.
+            if let content::Requirements::Known(refs) =
+                content::required_references(&cat.entries[&id].entry)
+            {
                 for r in refs {
                     if let Ok(dep) = cat.resolve(&r)
                         && cat.entries[&dep].entry.kind == "rule_group"
@@ -2605,18 +2657,17 @@ impl CopyPlan {
             .get_mut("splat_requires")
             .and_then(Value::as_sequence_mut)
         {
+            let readable =
+                content::formats::Readable::new(catalogue.entries.values().map(|item| &item.entry));
             for value in values {
                 if let Some(raw) = value.as_str() {
-                    let id = content::formats::resolve_readable(
-                        raw,
-                        catalogue.entries.values().map(|item| &item.entry),
-                    )?;
+                    let id = readable.resolve(raw, |_| true)?;
                     *value =
                         serde_yaml_ng::to_value(EntryRef::id(id)).map_err(|e| e.to_string())?;
                 }
             }
         }
-        content::required_references(&entry)
+        content::required_references(&entry).or_stop()
     }
 
     pub fn prepare(
@@ -3020,7 +3071,7 @@ mod tests {
         let rule_entry = entries.iter().find(|entry| entry.name == "Rule").unwrap();
         assert_ne!(new.id, old.id);
         assert_eq!(
-            content::required_references(rule_entry).unwrap(),
+            content::required_references(rule_entry).or_stop().unwrap(),
             vec![Reference::Id(new.id)]
         );
         let repaired_wolf = fs::read_to_string(temp.path().join("Wolf.md")).unwrap();
@@ -3276,6 +3327,13 @@ mod tests {
             note_id(&format!("---\nsplat_id: [\n---\nsplat_id: {id}")),
             None
         );
+        // An id without hyphens, in upper case, beside a broken property.
+        let simple = id.simple().to_string().to_uppercase();
+        assert_eq!(
+            note_id(&format!("---\nsplat_id: {simple}\nsplat_name: [\n---\n")),
+            Some(id)
+        );
+        assert_eq!(note_id("---\nsplat_id: [\nsplat_name: x\n---\n"), None);
     }
 
     #[test]
@@ -3359,7 +3417,9 @@ mod tests {
         fs::write(dir.path().join("Rook.md"), &source).unwrap();
         let cat = Catalogue::load(&[], Some(&campaign)).unwrap();
         assert_eq!(
-            content::required_references(&cat.entries[&source_id].entry).unwrap(),
+            content::required_references(&cat.entries[&source_id].entry)
+                .or_stop()
+                .unwrap(),
             [Reference::Id(target_id)]
         );
         assert!(cat.entries[&source_id].entry.flags.is_empty());
@@ -3381,12 +3441,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            content::required_references(&copied).unwrap(),
+            content::required_references(&copied).or_stop().unwrap(),
             [Reference::Id(dependency.id)]
         );
         fs::remove_file(dir.path().join("Rules/Beacon.md")).unwrap();
         let cat = Catalogue::load(&[], Some(&campaign)).unwrap();
-        assert!(content::required_references(&cat.entries[&source_id].entry).is_err());
+        assert!(
+            content::required_references(&cat.entries[&source_id].entry)
+                .or_stop()
+                .is_err()
+        );
         assert_eq!(cat.entries[&source_id].entry.flags.len(), 1);
         assert_eq!(
             fs::read_to_string(dir.path().join("Rook.md")).unwrap(),
@@ -3468,7 +3532,7 @@ mod tests {
         assert_ne!(copied_dependency.id, dependency.id);
         assert_ne!(copied.id, source_entry.id);
         assert_eq!(
-            content::required_references(&copied).unwrap(),
+            content::required_references(&copied).or_stop().unwrap(),
             vec![Reference::Id(copied_dependency.id)]
         );
         assert_eq!(
@@ -3738,7 +3802,7 @@ mod tests {
             let copy = Entry::parse(&plan.relative, &plan.text).unwrap();
             assert_ne!(copy.id, indexed.entry.id);
             let own_key = indexed.entry.key.clone().unwrap();
-            let references = content::required_references(&copy).unwrap();
+            let references = content::required_references(&copy).or_stop().unwrap();
             assert!(
                 !references.iter().any(|reference| match reference {
                     Reference::Key(key) => *key == own_key,
@@ -4303,6 +4367,29 @@ mod tests {
         assert_eq!(files.uses_read(), 1, "one changed file is read again");
         let users = whole.campaign_users(&linked, Some(&files), None);
         assert!(names(&users).contains(&"Shrine".to_owned()), "{users:?}");
+        assert!(users.unknown.is_empty(), "{users:?}");
+        // #1085: a note whose `splat_requires` Splat cannot read may require anything: the
+        // answer names its file and is never "nothing". One text reads as a list of one, here
+        // the entry's key (#1086).
+        let requiring = |name: &str, value: &str| {
+            let text = note_text(name, "world", None).replacen(
+                "---\n",
+                &format!("---\nsplat_requires: {value}\n"),
+                1,
+            );
+            write(&format!("{name}.md"), &text);
+        };
+        requiring("Ledger", "[12]");
+        requiring("Toll", "ashen:creatures/cinder_wolf");
+        let files = content::read_folder(campaign).unwrap();
+        assert!(matches!(
+            content::required_references(files.note("Ledger.md").unwrap()),
+            content::Requirements::Unknown(_)
+        ));
+        let users = whole.campaign_users(&linked, Some(&files), None);
+        assert!(names(&users).contains(&"Toll".to_owned()), "{users:?}");
+        assert_eq!(users.unknown, ["Ledger.md"], "{users:?}");
+        assert!(!users.none());
         // The package is gone: what it held when it was last seen answers, else the words say
         // the answer is partial; never that nothing uses it.
         let known = whole.targets(&linked).unwrap();

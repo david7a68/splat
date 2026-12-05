@@ -3443,7 +3443,14 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
     let mut names = Vec::new();
     for id in users.iter().filter_map(|(id, _)| id.as_ref()) {
         if let Some(user) = catalogue.entries.get(id) {
-            for reference in content::required_references(&user.entry).unwrap_or_default() {
+            // The entries a user names; one whose requirements are unknown names none here,
+            // and the users list above still names the note.
+            let content::Requirements::Known(references) =
+                content::required_references(&user.entry)
+            else {
+                continue;
+            };
+            for reference in references {
                 if let Ok(id) = catalogue.resolve(&reference)
                     && let Some(entry) = catalogue.entries.get(&id)
                     && entry.owner == module.id

@@ -110,17 +110,13 @@ impl EntitySnapshot {
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
-            if !text.contains(&self.definition.splat_id.to_string()) {
-                continue;
-            }
             // A copy whose properties name this sheet is its file, whatever Splat can read of
             // it. The checksum then decides, as for any copy: a refresh writes unchanged
-            // generated words again, and Replace archives changed ones first.
+            // generated words again, and Replace archives changed ones first. Words below the
+            // properties never make a file this sheet's (`note_id`).
             if note_id(&text) == Some(self.definition.splat_id) {
                 paths.push(path);
-                continue;
             }
-            return Err(format!("{}: {}", path.display(), error.message).into());
         }
         match paths.len() {
             0 => {
@@ -604,7 +600,7 @@ fn retire_plan(
         .collect();
     let mut retained = BTreeSet::new();
     while let Some(entry) = queue.pop() {
-        for reference in crate::content::required_references(entry)? {
+        for reference in crate::content::required_references(entry).or_stop()? {
             if let Reference::Id(id) = reference
                 && let Some((_, _, dependency)) = candidates.get(&id)
                 && retained.insert(id)
@@ -924,21 +920,14 @@ mod tests {
         assert_eq!(fs::read_to_string(&rule).unwrap(), foreign);
 
         // A copy whose properties name another character is the DM's file, whatever its notes
-        // say. A refresh or Replace names the file and changes nothing.
+        // say: only its properties name a file's id (`note_id`). A refresh stops on the
+        // dependency above and changes nothing.
         let another = unreadable_copy(uuid::Uuid::new_v4(), true, &format!("splat_id: {id}\n"));
         let kept = another;
         fs::write(&creature, &kept).unwrap();
-        let expected = format!(
-            "{}: Unsupported content schema; expected 2",
-            creature.display()
-        );
         assert_eq!(
             record.save_campaign_copy(root.path()),
-            Err(expected.clone().into())
-        );
-        assert_eq!(
-            record.overwrite_campaign_copy(root.path()),
-            Err(expected.into())
+            Err(CampaignCopyError::Conflict(rule.clone()))
         );
         assert_eq!(fs::read_to_string(&creature).unwrap(), kept);
         assert!(!creature.with_extension("md.splat-archive").exists());
@@ -960,6 +949,23 @@ mod tests {
         assert_eq!(fs::read_to_string(&archive).unwrap(), changed);
         let replaced = fs::read_to_string(&creature).unwrap();
         assert!(Entry::parse("sheet.md", &replaced).is_ok() && replaced.ends_with("Kept note.\n"));
+
+        // The DM moves the copy, and a tool writes its id without hyphens in upper case. The
+        // copy is still this sheet's file: a refresh writes it there, not a second copy.
+        let moved = root.path().join("Characters/Moved.md");
+        let simple = id.simple().to_string().to_uppercase();
+        let generated = format!(
+            "---\nsplat_schema: 1\nsplat_id: {simple}\nsplat_kind: creature\nsplat_name: Copy\n---\n\nSheet.\n"
+        );
+        let text = format!(
+            "{generated}{MARKER}{} -->\n{PERSONAL_NOTES}",
+            checksum(&generated)
+        );
+        fs::remove_file(&creature).unwrap();
+        let _ = fs::remove_file(record.path_record(root.path()));
+        fs::write(&moved, &text).unwrap();
+        assert_eq!(record.save_campaign_copy(root.path()).unwrap(), moved);
+        assert!(!creature.exists(), "a second copy of the sheet");
     }
 
     #[test]

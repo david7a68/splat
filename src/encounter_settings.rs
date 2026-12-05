@@ -96,11 +96,7 @@ impl Options {
         let mut entry = Entry::parse(&document.path, &document.text)?;
         splat::content::list_formats::resolve(
             &mut entry,
-            &catalogue
-                .entries
-                .values()
-                .map(|e| e.entry.clone())
-                .collect::<Vec<_>>(),
+            &splat::content::formats::Readable::new(catalogue.entries.values().map(|e| &e.entry)),
             &document.text,
         );
         Self::read(&entry, campaign, catalogue, &document)

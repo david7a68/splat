@@ -2975,20 +2975,44 @@ mod proof {
             let folder = crate::content::read_folder(campaign)?;
             let entries = folder.entries.clone();
             let mut references = None;
-            // One question for a valid note and a broken one alike.
-            let mut required_ids = |entry: &Entry| match crate::content::required_references(entry)
-            {
-                Ok(references) => references
-                    .into_iter()
-                    .filter_map(|reference| match reference {
-                        Reference::Id(id) => Some(id),
-                        Reference::Key(_) => None,
-                    })
-                    .collect(),
-                Err(error) => {
-                    references.get_or_insert(error);
-                    Vec::new()
+            // A key names the note of the campaign with that key. A key that no note of the
+            // campaign has names an entry of a package, which is not a note here.
+            let mut by_key: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
+            for entry in entries.iter().chain(folder.broken()) {
+                if let Some(key) = entry.key.as_deref() {
+                    let ids = by_key.entry(key).or_default();
+                    if !ids.contains(&entry.id) {
+                        ids.push(entry.id);
+                    }
                 }
+            }
+            // One question for a valid note and a broken one alike.
+            let mut required_ids = |entry: &Entry| {
+                let found = match crate::content::required_references(entry) {
+                    crate::content::Requirements::Known(found) => found,
+                    crate::content::Requirements::Unknown(error) => {
+                        references.get_or_insert(error);
+                        return Vec::new();
+                    }
+                };
+                let mut ids = Vec::new();
+                for reference in found {
+                    match reference {
+                        Reference::Id(id) => ids.push(id),
+                        Reference::Key(key) => match by_key.get(key.as_str()).map(Vec::as_slice) {
+                            None => {}
+                            Some(&[id]) => ids.push(id),
+                            Some(several) => {
+                                references.get_or_insert(format!(
+                                    "{}: the key {key} names {} notes, so Splat cannot tell which one it needs.",
+                                    entry.path,
+                                    several.len()
+                                ));
+                            }
+                        },
+                    }
+                }
+                ids
             };
             let required: Vec<Vec<Uuid>> = entries.iter().map(&mut required_ids).collect();
             let mut broken = Broken::default();
@@ -3788,6 +3812,7 @@ mod tests {
         let text = fs::read_to_string(record.campaign_path(campaign)).unwrap();
         let entry = Entry::parse("sheet.md", &text).unwrap();
         crate::content::required_references(&entry)
+            .or_stop()
             .unwrap()
             .contains(&Reference::Id(id))
     }
@@ -3930,6 +3955,56 @@ mod tests {
         forced.blocked = None;
         let _ = apply(campaign.path(), &none(), &records, &[forced]);
         assert!(campaign.path().join(&wand.path).exists(), "Wand stays");
+        // #1086: a note that parses and requires Wand by its key uses Wand, as by its id.
+        // The DM gives Wand a key. With nothing requiring it, Wand has a removal row (its edit
+        // only asks first).
+        let wand_file = campaign.path().join(&wand.path);
+        let wand_text = fs::read_to_string(&wand_file).unwrap();
+        let wand_key = "ash:items/wand";
+        fs::write(
+            &wand_file,
+            wand_text.replacen("splat_id:", &format!("splat_key: {wand_key}\nsplat_id:"), 1),
+        )
+        .unwrap();
+        fs::write(&custom, &valid).unwrap();
+        let forget = || -> Vec<Proposal> {
+            check(campaign.path(), &none(), &records)
+                .unwrap()
+                .into_iter()
+                .filter(|p| p.change == Move::Forget)
+                .collect()
+        };
+        let rows = forget();
+        assert!(rows.iter().any(|p| p.name == "Wand"), "{rows:?}");
+        let by_key = valid.replacen("---\n", &format!("---\nsplat_requires:\n- {wand_key}\n"), 1);
+        fs::write(&custom, by_key).unwrap();
+        let rows = forget();
+        assert!(
+            rows.iter().all(|p| p.name != "Wand"),
+            "a key requirement uses Wand: {rows:?}"
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|p| p.name == "Orb")
+                .map(|p| p.blocked.as_deref()),
+            Some(None),
+            "{rows:?}"
+        );
+        // #1085: a note that parses with a `splat_requires` Splat cannot read may require
+        // anything: the check stops, as for any reference it cannot read, and names the file.
+        // One text reads as a list of one.
+        fs::write(
+            &custom,
+            valid.replacen("---\n", "---\nsplat_requires: [5]\n", 1),
+        )
+        .unwrap();
+        let stopped = check(campaign.path(), &none(), &records).unwrap_err();
+        assert!(stopped.starts_with("Custom.md: "), "{stopped}");
+        let one = valid.replacen("---\n", &format!("---\nsplat_requires: {wand_key}\n"), 1);
+        fs::write(&custom, one).unwrap();
+        assert!(forget().iter().all(|p| p.name != "Wand"), "a list of one");
+        fs::write(&custom, &valid).unwrap();
+        fs::write(&wand_file, &wand_text).unwrap();
         // A broken note whose reading dropped an item (the number in its list), or that
         // requires Wand by key or by link, is not known: every removal waits for its file,
         // and Apply leaves Wand.
@@ -6169,7 +6244,10 @@ mod tests {
                 "{at}: S1 both sheets"
             );
             for sheet in entries.iter().filter(|entry| entry.kind == "creature") {
-                for reference in crate::content::required_references(sheet).unwrap() {
+                for reference in crate::content::required_references(sheet)
+                    .or_stop()
+                    .unwrap()
+                {
                     if let Reference::Id(id) = reference {
                         assert!(ids.contains(&id), "{at}: S1 {} needs {id}", sheet.name);
                     }

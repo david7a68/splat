@@ -189,10 +189,19 @@ pub fn name_list(names: &[String]) -> String {
     }
 }
 
+/// Whether `entry`'s requirements meet `needs`: true also when they cannot be read, since such
+/// a note may require anything (`content::Requirements::Unknown`).
+fn required_or_unknown(entry: &Entry, needs: impl Fn(&[content::Reference]) -> bool) -> bool {
+    match content::required_references(entry) {
+        content::Requirements::Known(references) => needs(&references),
+        content::Requirements::Unknown(_) => true,
+    }
+}
+
 /// NPC roster rows keep their stat block and display name, rather than the NPC identity.
 pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
-    if content::required_references(encounter)
-        .is_ok_and(|refs| refs.contains(&content::Reference::Id(entry.id)))
+    if matches!(content::required_references(encounter),
+        content::Requirements::Known(refs) if refs.contains(&content::Reference::Id(entry.id)))
     {
         return true;
     }
@@ -1029,7 +1038,8 @@ fn uses_of(note: &Note) -> Vec<(UseTarget, UseKind)> {
         content::Reference::Id(id) => UseTarget::Id(id),
         content::Reference::Key(key) => UseTarget::Key(key),
     };
-    if let Ok(references) = content::required_references(entry) {
+    // Unknown requirements make the note `unread` (`UsersIndex::list`): it may use anything.
+    if let content::Requirements::Known(references) = content::required_references(entry) {
         uses.extend(
             references
                 .into_iter()
@@ -1069,7 +1079,13 @@ impl UsersIndex {
 
     /// Note `note`, number `at`, joins the index.
     fn list(&mut self, note: &Note, at: usize) {
-        if note.entry.is_none() {
+        // A note that does not parse, or whose requirements cannot be read, may use anything.
+        if note.entry.as_ref().is_none_or(|entry| {
+            matches!(
+                content::required_references(entry),
+                content::Requirements::Unknown(_)
+            )
+        }) {
             self.unread.insert(at);
         }
         for (target, kind) in uses_of(note) {
@@ -1623,7 +1639,7 @@ impl Loaded {
                 .filter_map(|other| {
                     let entry = other.entry.as_ref()?;
                     (entry.id != id
-                        && content::required_references(entry).is_ok_and(|refs| {
+                        && required_or_unknown(entry, |refs| {
                             refs.contains(&content::Reference::Id(id))
                                 || note
                                     .entry
@@ -1892,8 +1908,12 @@ impl Loaded {
             .filter(|note| note.owner != Owner::Builtin)
             .filter_map(|note| {
                 let entry = note.entry.as_ref()?;
-                let unresolved: Vec<String> = content::required_references(entry)
-                    .ok()?
+                // Unknown requirements are the note's own fault, which its flag names.
+                let content::Requirements::Known(references) = content::required_references(entry)
+                else {
+                    return None;
+                };
+                let unresolved: Vec<String> = references
                     .into_iter()
                     .filter_map(|reference| match reference {
                         content::Reference::Id(id) => (!ids.contains(&id)).then(|| id.to_string()),
