@@ -519,18 +519,12 @@ pub fn each_reference<'a>(
     mut found: impl FnMut(usize, usize, &'a str, Option<&'a str>),
 ) {
     const START: &str = "[[Timeline#^";
-    let mut from = 0;
-    while let Some(start) = text[from..].find(START).map(|at| at + from) {
-        let inner = start + START.len();
-        let Some(end) = text[inner..].find("]]").map(|at| at + inner) else {
-            return;
-        };
-        let (id, label) = match text[inner..end].split_once('|') {
+    for (range, inner) in splat_content::content::uses::link_spans(text, START) {
+        let (id, label) = match inner.split_once('|') {
             Some((id, label)) => (id, Some(label)),
-            None => (&text[inner..end], None),
+            None => (inner, None),
         };
-        found(start, end + 2, id, label);
-        from = end + 2;
+        found(range.start, range.end, id, label);
     }
 }
 

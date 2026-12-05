@@ -562,10 +562,7 @@ fn party_sync_editor() {
     );
     // A linked party that was read and has no member yet: connected, the page offers no
     // Connect, and the header's Refresh party reads it again.
-    shell.update(|root, _, cx| {
-        root.app.party.reader.members.clear();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.party.reader.members.clear());
     shell.settle();
     assert!(
         shell.read_app(|app| app.party.reader.members.is_empty()),

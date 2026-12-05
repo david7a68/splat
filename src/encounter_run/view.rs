@@ -1208,7 +1208,7 @@ impl Run {
         }
         #[cfg(any(test, feature = "test-support"))]
         {
-            let (a, b) = PREPARED.with(std::cell::Cell::get);
+            let (a, b) = PREPARED.get();
             PREPARED.with(|count| count.set((a, b + 1)));
         }
         let offered = super::OfferedGroups::of(groups, self.source);

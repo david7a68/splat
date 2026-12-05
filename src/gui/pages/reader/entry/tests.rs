@@ -239,7 +239,7 @@ fn creature_stat_block_and_its_dice() {
         .1
         .link
         .clone();
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let ctx = &root.ctx;
         crate::rolls::set_roller(ctx, Some(0));
         crate::rolls::set_armed(
@@ -252,7 +252,6 @@ fn creature_stat_block_and_its_dice() {
                 actions: vec![("Stop", crate::rolls::ArmedAction::Stop)],
             }),
         );
-        cx.notify();
     });
     shell.settle();
     scroll_to(&mut shell, &scroll, "Stop");
@@ -270,10 +269,9 @@ fn creature_stat_block_and_its_dice() {
     );
     // Tab from the top through the stat block: each control that takes the keyboard (ability
     // numbers, the Skills links, the action tiles) comes into the column's view.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         crate::rolls::set_armed(&root.ctx, None);
         crate::rolls::set_roller(&root.ctx, None);
-        cx.notify();
     });
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     scroll.set_offset(point(px(0.0), px(0.0)));

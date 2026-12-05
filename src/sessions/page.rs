@@ -638,7 +638,7 @@ pub struct Sessions {
     pub party_hidden: bool,
     /// The DM hid the session list. It is the DM's choice for the app, saved with the window's
     /// state, and only the header's toggle (or `Ctrl+\`) changes it. The list still shows where
-    /// it is the only thing to show (`list_hides`).
+    /// it is the only thing to show (`gv_list_hides`).
     pub list_hidden: bool,
     pub run_open: bool,
     campaign: Option<Campaign>,
@@ -2494,13 +2494,13 @@ impl Sessions {
     /// The wide page leaves the list out: the DM hid it, and a session stands in its place.
     /// With no session open, the list is the only thing to show, so it shows; the DM's
     /// choice stays.
-    fn list_hides(&self) -> bool {
+    pub fn gv_list_hides(&self) -> bool {
         self.list_hidden && self.session_open()
     }
 
     /// The header offers the list's toggle: the notes view of a wide page, with a session open
     /// and the folder there. `wide` is the page's width test (`TWO_COLUMNS_FROM`).
-    fn offers_list_toggle(&self, wide: bool) -> bool {
+    pub fn gv_offers_list_toggle(&self, wide: bool) -> bool {
         wide && self.view == View::Notes
             && self.session_open()
             && self.folder.as_ref().is_some_and(|folder| folder.is_dir())
@@ -2509,7 +2509,7 @@ impl Sessions {
     /// `Ctrl+\`: hide or show the session list, where the header offers its toggle. The width
     /// test is the last drawn page's. Returns whether the key does something here.
     pub fn list_toggle_key(&self) -> bool {
-        self.offers_list_toggle(self.list_beside)
+        self.gv_offers_list_toggle(self.list_beside)
     }
 
     pub fn toggle_list(&mut self) {
@@ -2527,19 +2527,19 @@ impl Sessions {
             self.select(current);
         }
         if current == self.selected {
-            self.play_this_one();
+            self.gv_play_this_one();
         }
     }
 
     /// From anywhere: to the form for a new session.
     fn start_new_session(&mut self) {
         self.view = View::Notes;
-        self.open_form();
+        self.gv_open_form();
         self.wants_sessions_page = true;
     }
 
     /// The DM prepared this session earlier, and is playing it now.
-    fn play_this_one(&mut self) {
+    pub fn gv_play_this_one(&mut self) {
         let today = self.today();
         let confirming = self.confirm_record;
         let Some(note) = self
@@ -3312,7 +3312,7 @@ impl Sessions {
 
     /// Stop the recording, and arm the end of its `Recording saved` (`settle_words`), so a stop
     /// made after this frame's owner update still ends with no input.
-    fn finish_recording(&mut self, ctx: &StateContext) {
+    pub fn gv_stop_recording(&mut self, ctx: &StateContext) {
         self.stop_recorder(true);
         self.settle_words(ctx);
     }
@@ -3553,7 +3553,7 @@ impl Sessions {
     }
 
     /// A template draft's state, for its title line (`TitleLine::state`).
-    fn draft_status(state: &DraftState) -> Status<'static> {
+    pub fn gv_template_status(state: &DraftState) -> Status<'static> {
         let c = colors();
         let (icon, word, color) = match state {
             DraftState::Clean => (icons::OK, "Saved", c.document.clean),
@@ -3611,7 +3611,7 @@ impl Sessions {
     }
 
     /// A press in a draft's footer: the Undo of its dropped words, or of a template's delete.
-    fn draft_press(&mut self, press: Press<SessionAct>, template: bool) {
+    pub fn gv_draft_press(&mut self, press: Press<SessionAct>, template: bool) {
         match press.id {
             SessionAct::UndoDrop => {
                 let draft = if template {
@@ -3640,7 +3640,7 @@ impl Sessions {
     /// The new-session form, for every way in (the page's `New session`, the Notes panel's,
     /// the DM screen's). A form open already is the DM's work: it is shown as it is, never
     /// replaced by a blank one.
-    fn open_form(&mut self) {
+    pub fn gv_open_form(&mut self) {
         self.list_only = false;
         self.focus_form_title = true;
         if self.form.is_some() {
@@ -4061,13 +4061,12 @@ impl Sessions {
         messages
     }
 
-    /// A press in the Notes panel's footer (both UIs).
     /// A press in the Notes panel's footer. Its Undo acts by the line's ticket, as the page's
     /// does: a press of a line whose result was replaced does nothing.
-    fn panel_press(&mut self, press: Press<SessionAct>) {
+    pub fn gv_panel_press(&mut self, press: Press<SessionAct>) {
         match press.id {
-            SessionAct::UndoDrop => self.draft_press(press, false),
-            SessionAct::PlayTonight => self.play_this_one(),
+            SessionAct::UndoDrop => self.gv_draft_press(press, false),
+            SessionAct::PlayTonight => self.gv_play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             _ => {}
         }
@@ -4347,7 +4346,7 @@ impl Sessions {
     /// Round 26 FM4, FD3: the session page's results and notices that come and go sit in its
     /// message footer, so the title's line, Last time, the tabs and the recordings never move
     /// when one comes. Made before the body draws (`Messages` hold no borrow of the page), so
-    /// the body may change anything; `session_press` acts on the footer's press after it.
+    /// the body may change anything; `gv_session_press` acts on the footer's press after it.
     #[allow(
         clippy::disallowed_methods,
         reason = "staged: the notice slot of the page keeps its own order (`outcome_at`, design::results::STAGED)"
@@ -4601,7 +4600,7 @@ impl Sessions {
 
     /// What a press in the session page's footer does. A kept result's Undo acts on the entry
     /// its ticket names; an entry replaced or ended since is gone, and nothing happens.
-    fn session_press(&mut self, press: Press<SessionAct>, book: &mut Book, plan: &Plan<'_>) {
+    pub fn gv_session_press(&mut self, press: Press<SessionAct>, book: &mut Book, plan: &Plan<'_>) {
         let Some(press) = self.kept_press(press, book) else {
             return;
         };
@@ -4624,7 +4623,7 @@ impl Sessions {
                 }
                 None => self.end_notice(),
             },
-            SessionAct::PlayThisOne => self.play_this_one(),
+            SessionAct::PlayThisOne => self.gv_play_this_one(),
             SessionAct::Open(session) => self.select(session),
             SessionAct::OpenSettings => self.wants_processing_settings = true,
             SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),
@@ -4638,9 +4637,9 @@ impl Sessions {
                         .ok();
                 }
             }
-            SessionAct::PlayTonight => self.play_this_one(),
+            SessionAct::PlayTonight => self.gv_play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
-            // The template pane's own press (`draft_press`), and the plan's.
+            // The template pane's own press (`gv_draft_press`), and the plan's.
             SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) => {}
         }
     }
@@ -5740,10 +5739,10 @@ mod tests {
             notes: Vec::new(),
             events: book.events().to_vec(),
         });
-        super::NOTE_READS.with(|reads| reads.set(0));
+        super::NOTE_READS.set(0);
         sessions.expire_event_link_undo(false, &book);
         sessions.expire_event_link_undo(false, &book);
-        assert_eq!(super::NOTE_READS.with(std::cell::Cell::get), 0);
+        assert_eq!(super::NOTE_READS.get(), 0);
         // (b) A is replaced by a note with another session id and the same words. Undo refuses
         // it, names it, and leaves it byte for byte.
         let replaced = a_written.replace(&notes[0].id.to_string(), &Uuid::new_v4().to_string());
@@ -6143,16 +6142,7 @@ mod tests {
     }
 
     fn bridge_ambush() -> PlanFight {
-        PlanFight {
-            unsourced: None,
-            saved: None,
-            id: uuid::Uuid::nil(),
-            name: "Bridge Ambush".into(),
-            path: String::new(),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        }
+        PlanFight::unprepared(uuid::Uuid::nil(), "Bridge Ambush".into(), String::new())
     }
 
     fn read_plan(
@@ -6372,45 +6362,45 @@ mod tests {
             ..Sessions::default()
         };
         assert!(
-            !sessions.list_hides(),
+            !sessions.gv_list_hides(),
             "the list shows until the DM hides it"
         );
-        assert!(sessions.offers_list_toggle(true));
+        assert!(sessions.gv_offers_list_toggle(true));
         assert!(
-            !sessions.offers_list_toggle(false),
+            !sessions.gv_offers_list_toggle(false),
             "a narrow page has its own back link"
         );
         sessions.toggle_list();
-        assert!(sessions.list_hides());
+        assert!(sessions.gv_list_hides());
         // No session open: the list is all there is to show, and the choice stays.
         for (case, selected) in [
             ("none chosen", None),
             ("its file went", Some(Uuid::new_v4())),
         ] {
             sessions.selected = selected;
-            assert!(!sessions.list_hides(), "{case}");
-            assert!(!sessions.offers_list_toggle(true), "{case}");
+            assert!(!sessions.gv_list_hides(), "{case}");
+            assert!(!sessions.gv_offers_list_toggle(true), "{case}");
             assert!(sessions.list_hidden, "{case}");
         }
         sessions.selected = Some(note.id);
         assert!(
-            sessions.list_hides(),
+            sessions.gv_list_hides(),
             "the session open again: the list stays hidden"
         );
         sessions.view = View::Templates;
         assert!(
-            !sessions.offers_list_toggle(true),
+            !sessions.gv_offers_list_toggle(true),
             "Templates has its own list"
         );
         sessions.view = View::Notes;
         sessions.folder = Some(dir.path().join("gone"));
         assert!(
-            !sessions.offers_list_toggle(true),
+            !sessions.gv_offers_list_toggle(true),
             "a missing folder shows its fault alone"
         );
         sessions.folder = Some(dir.path().to_path_buf());
         sessions.toggle_list();
-        assert!(!sessions.list_hides());
+        assert!(!sessions.gv_list_hides());
     }
 
     /// Round 28 K4a, the New session form's facts: the chosen template is read from the folder
@@ -6458,7 +6448,7 @@ mod tests {
         let mut sessions = Sessions::default();
         sessions.poll(&ctx, Some(&a), &mut book);
         let open = |sessions: &mut Sessions, title: &str| {
-            sessions.open_form();
+            sessions.gv_open_form();
             sessions.gv_form_set(gpui_facade::FormField::Template, "Mine");
             sessions.gv_form_set(gpui_facade::FormField::Title, title);
         };
@@ -6492,7 +6482,7 @@ mod tests {
             "a new session opens on its plan, which a narrow page shows alone"
         );
         // The next New session starts at the template the last one used.
-        sessions.open_form();
+        sessions.gv_open_form();
         assert_eq!(
             sessions.gv_form().map(|form| form.template),
             Some("Mine".to_owned())
@@ -6520,7 +6510,7 @@ mod tests {
         // Another campaign and back: the switch ends A's form; B's form offers B's templates.
         sessions.poll(&ctx, Some(&b), &mut book);
         assert!(sessions.form.is_none(), "a switch ends the form");
-        sessions.open_form();
+        sessions.gv_open_form();
         assert_eq!(
             sessions.gv_form().map(|form| form.template),
             Some(super::super::BUILT_IN_TEMPLATES[0].0.to_owned())
@@ -6540,7 +6530,7 @@ mod tests {
         fs::create_dir_all(&b_templates).unwrap();
         fs::write(b_templates.join("Mine.md"), "B's own").unwrap();
         sessions.form = None;
-        sessions.open_form();
+        sessions.gv_open_form();
         assert_eq!(
             sessions.gv_form().map(|form| form.template),
             Some(super::super::BUILT_IN_TEMPLATES[0].0.to_owned()),

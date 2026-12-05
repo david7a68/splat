@@ -902,7 +902,7 @@ pub fn write_guarded(
     text: &str,
 ) -> Result<Wrote, Refusal> {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
+    if let Some(code) = FAILING_WRITES.get() {
         return Err(Refusal::Io(splat_campaign::file_batch::Failed::new(
             splat_campaign::file_batch::Act::Save,
         )(std::io::Error::from_raw_os_error(
@@ -956,7 +956,7 @@ pub fn replace_owned_io(
     text: &str,
 ) -> std::io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
+    if let Some(code) = FAILING_WRITES.get() {
         return Err(std::io::Error::from_raw_os_error(code));
     }
     splat_campaign::file_batch::owned::write(file, text.as_bytes())?;

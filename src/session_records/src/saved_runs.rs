@@ -25,34 +25,41 @@ pub struct SavedRuns {
 struct Index {
     /// The unfinished rows.
     unfinished: Vec<usize>,
-    /// The unfinished rows by the encounter their save names.
-    unfinished_by_source: HashMap<Uuid, Vec<usize>>,
-    /// The unfinished rows by their saved name (`saved_name`), whatever their save names: the
-    /// rule of the open run's copy label.
+    /// Runs by source id, or the encounter name for saves that name no source.
+    /// The combined index uses ASCII-lowercase names. The unfinished index uses exact names.
+    /// The ended index uses the original name before ` · saved `.
+    all: ByEncounter,
+    playing: ByEncounter,
+    ended: ByEncounter,
+    /// Unfinished rows by original name, including ones that have a source.
     unfinished_by_name: HashMap<String, Vec<usize>>,
-    /// The unfinished rows whose save names no encounter, by their saved name: the name
-    /// fallback for saves made before a save named its encounter.
+    /// Unfinished rows with no source, by original name.
     unsourced_by_name: HashMap<String, Vec<usize>>,
-    /// The same rows by their encounter's words exactly (issue #1048): an encounter's look-up of
-    /// its run by name visits only runs of that exact name.
-    unsourced_by_encounter: HashMap<String, Vec<usize>>,
-    /// Every row by the encounter its save names, of any standing.
-    by_source: HashMap<Uuid, Vec<usize>>,
-    /// Every row whose save names no encounter, by its encounter's words in ASCII lower case.
-    unsourced_by_words: HashMap<String, Vec<usize>>,
     /// Every row by its run's id: two files can hold one id (a sync conflict's copy).
     by_id: HashMap<Uuid, Vec<usize>>,
     /// Each row by its file: the first row, if two had one file.
     by_path: HashMap<PathBuf, usize>,
-    /// The ended rows by the encounter their save names (issue #1048).
-    ended_by_source: HashMap<Uuid, Vec<usize>>,
-    /// The ended rows whose save names no encounter, by their saved name (`saved_name`).
-    ended_unsourced_by_name: HashMap<String, Vec<usize>>,
     /// The unreadable rows by the encounter their save names.
     unreadable_by_source: HashMap<Uuid, Vec<usize>>,
     /// The unreadable rows, whatever their save names, by their encounter's words in ASCII
     /// lower case.
     unreadable_by_words: HashMap<String, Vec<usize>>,
+}
+
+#[derive(Default)]
+struct ByEncounter {
+    source: HashMap<Uuid, Vec<usize>>,
+    unsourced: HashMap<String, Vec<usize>>,
+}
+
+impl ByEncounter {
+    fn record(&mut self, at: usize, source: Option<Uuid>, name: impl FnOnce() -> String) {
+        match source {
+            Some(id) => self.source.entry(id).or_default(),
+            None => self.unsourced.entry(name()).or_default(),
+        }
+        .push(at);
+    }
 }
 
 /// The encounter's name as a run saved it: a copy saved under another name keeps the
@@ -72,67 +79,38 @@ impl SavedRuns {
             if let Some(id) = row.id {
                 index.by_id.entry(id).or_default().push(at);
             }
-            match row.source {
-                Some(source) => index.by_source.entry(source).or_default().push(at),
-                None => index
-                    .unsourced_by_words
-                    .entry(row.encounter.to_ascii_lowercase())
-                    .or_default()
-                    .push(at),
-            }
+            let original = || saved_name(&row.encounter).to_owned();
+            let folded = || row.encounter.to_ascii_lowercase();
+            index.all.record(at, row.source, folded);
             match row.standing {
-                Standing::Unfinished => {}
-                Standing::Ended => {
-                    match row.source {
-                        Some(source) => index.ended_by_source.entry(source).or_default(),
-                        None => index
-                            .ended_unsourced_by_name
-                            .entry(saved_name(&row.encounter).to_owned())
-                            .or_default(),
-                    }
-                    .push(at);
-                    continue;
-                }
+                Standing::Ended => index.ended.record(at, row.source, original),
                 Standing::Unreadable => {
-                    if let Some(source) = row.source {
-                        index
-                            .unreadable_by_source
-                            .entry(source)
-                            .or_default()
-                            .push(at);
+                    if let Some(id) = row.source {
+                        index.unreadable_by_source.entry(id).or_default().push(at);
                     }
                     index
                         .unreadable_by_words
-                        .entry(row.encounter.to_ascii_lowercase())
+                        .entry(folded())
                         .or_default()
                         .push(at);
-                    continue;
                 }
-            }
-            index.unfinished.push(at);
-            let name = saved_name(&row.encounter);
-            index
-                .unfinished_by_name
-                .entry(name.to_owned())
-                .or_default()
-                .push(at);
-            match row.source {
-                Some(source) => index
-                    .unfinished_by_source
-                    .entry(source)
-                    .or_default()
-                    .push(at),
-                None => {
+                Standing::Unfinished => {
+                    index.unfinished.push(at);
                     index
-                        .unsourced_by_name
-                        .entry(name.to_owned())
+                        .playing
+                        .record(at, row.source, || row.encounter.clone());
+                    index
+                        .unfinished_by_name
+                        .entry(original())
                         .or_default()
                         .push(at);
-                    index
-                        .unsourced_by_encounter
-                        .entry(row.encounter.clone())
-                        .or_default()
-                        .push(at);
+                    if row.source.is_none() {
+                        index
+                            .unsourced_by_name
+                            .entry(original())
+                            .or_default()
+                            .push(at);
+                    }
                 }
             }
         }
@@ -222,7 +200,7 @@ fn walked(rows: usize) {
 /// The run rows walked on this thread so far.
 #[cfg(any(test, feature = "test-support"))]
 pub fn rows_walked() -> usize {
-    ROWS_WALKED.with(std::cell::Cell::get)
+    ROWS_WALKED.get()
 }
 
 /// The saved runs with the open run over its own row.
@@ -260,16 +238,11 @@ impl<'a> RunsNow<'a> {
         self.open.iter().chain(self.beside())
     }
 
-    /// The first row of an entry of the index that the open run does not stand over and that
-    /// `keep` takes.
-    fn first_beside(
-        &self,
-        positions: Option<&'a Vec<usize>>,
-        keep: impl Fn(&SavedRunInfo) -> bool,
-    ) -> Option<&'a SavedRunInfo> {
+    /// The first row of an entry of the index that the open run does not stand over.
+    fn first_beside(&self, positions: Option<&'a Vec<usize>>) -> Option<&'a SavedRunInfo> {
         let rows: &'a SavedRuns = self.rows;
         rows.at_each(positions)
-            .find(|row| self.open.as_ref().is_none_or(|open| !covers(open, row)) && keep(row))
+            .find(|row| self.open.as_ref().is_none_or(|open| !covers(open, row)))
     }
 
     /// The newest unfinished row the open run does not stand over: the paused run the rail
@@ -279,7 +252,7 @@ impl<'a> RunsNow<'a> {
         if self.open.is_none() {
             return index.unfinished.first().map(|&at| &self.rows.rows[at]);
         }
-        self.first_beside(Some(&index.unfinished), |_| true)
+        self.first_beside(Some(&index.unfinished))
     }
 
     /// How many runs as they stand are unfinished.
@@ -304,7 +277,7 @@ impl<'a> RunsNow<'a> {
         {
             return Some(open);
         }
-        self.first_beside(self.rows.index.unfinished_by_source.get(&source), |_| true)
+        self.first_beside(self.rows.index.playing.source.get(&source))
     }
 
     /// The first unfinished run as they stand of the encounter `id` named `name`: one whose save
@@ -318,8 +291,8 @@ impl<'a> RunsNow<'a> {
             return Some(open);
         }
         let index = &self.rows.index;
-        let by_source = self.first_beside(index.unfinished_by_source.get(&id), |_| true);
-        let by_name = self.first_beside(index.unsourced_by_encounter.get(name), |_| true);
+        let by_source = self.first_beside(index.playing.source.get(&id));
+        let by_name = self.first_beside(index.playing.unsourced.get(name));
         let at = |run: &SavedRunInfo| self.rows.index.by_path.get(&run.path).copied();
         match (by_source, by_name) {
             (Some(one), Some(other)) => Some(if at(other) < at(one) { other } else { one }),
@@ -330,7 +303,7 @@ impl<'a> RunsNow<'a> {
     /// The unfinished run of a save that names no encounter, saved under `name` (before
     /// ` · saved `): the rows first, newest first, then the open run.
     pub fn unsourced_unfinished(&self, name: &str) -> Option<&SavedRunInfo> {
-        self.first_beside(self.rows.index.unsourced_by_name.get(name), |_| true)
+        self.first_beside(self.rows.index.unsourced_by_name.get(name))
             .or_else(|| {
                 self.open.as_ref().filter(|open| {
                     open.standing == Standing::Unfinished
@@ -348,10 +321,10 @@ impl<'a> RunsNow<'a> {
         };
         let index = &self.rows.index;
         let twins = match open.source {
-            Some(source) => index.unfinished_by_source.get(&source),
+            Some(source) => index.playing.source.get(&source),
             None => index.unfinished_by_name.get(saved_name(&open.encounter)),
         };
-        self.first_beside(twins, |_| true).is_some()
+        self.first_beside(twins).is_some()
     }
 
     /// Whether any run as it stands, of any standing, came from the encounter `id` named
@@ -364,14 +337,9 @@ impl<'a> RunsNow<'a> {
         };
         let index = &self.rows.index;
         self.open.as_ref().is_some_and(of)
+            || self.first_beside(index.all.source.get(&id)).is_some()
             || self
-                .first_beside(index.by_source.get(&id), |_| true)
-                .is_some()
-            || self
-                .first_beside(
-                    index.unsourced_by_words.get(&name.to_ascii_lowercase()),
-                    |_| true,
-                )
+                .first_beside(index.all.unsourced.get(&name.to_ascii_lowercase()))
                 .is_some()
     }
 
@@ -381,7 +349,7 @@ impl<'a> RunsNow<'a> {
             .as_ref()
             .is_some_and(|open| open.standing == Standing::Ended && open.source == Some(source))
             || self
-                .first_beside(self.rows.index.ended_by_source.get(&source), |_| true)
+                .first_beside(self.rows.index.ended.source.get(&source))
                 .is_some()
     }
 
@@ -393,7 +361,7 @@ impl<'a> RunsNow<'a> {
                 && open.source.is_none()
                 && saved_name(&open.encounter) == name
         }) || self
-            .first_beside(self.rows.index.ended_unsourced_by_name.get(name), |_| true)
+            .first_beside(self.rows.index.ended.unsourced.get(name))
             .is_some()
     }
 
@@ -401,13 +369,10 @@ impl<'a> RunsNow<'a> {
     /// `id`, or its encounter's words are `name` in any ASCII case.
     pub fn unreadable_of(&self, id: Uuid, name: &str) -> bool {
         let index = &self.rows.index;
-        self.first_beside(index.unreadable_by_source.get(&id), |_| true)
+        self.first_beside(index.unreadable_by_source.get(&id))
             .is_some()
             || self
-                .first_beside(
-                    index.unreadable_by_words.get(&name.to_ascii_lowercase()),
-                    |_| true,
-                )
+                .first_beside(index.unreadable_by_words.get(&name.to_ascii_lowercase()))
                 .is_some()
     }
 

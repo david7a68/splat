@@ -2,6 +2,7 @@
 //! It covers built-in, package and campaign-owned entries in one index (T2.3), and the
 //! campaign's plain notes, with each heading as its own result.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
+use self::panel_view::Showing;
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
@@ -37,14 +38,6 @@ pub const RESULTS_LISTED: usize = 8;
 
 pub const SEARCH_NAME: &str = "Search everything";
 
-/// The search field's placeholder for this width of the panel.
-fn search_hint(width: f32) -> &'static str {
-    if width < design::XXL * 10.0 {
-        "Search…"
-    } else {
-        "Search entries and notes…"
-    }
-}
 /// What an empty search finds, below the search field.
 pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline.";
 /// After the help in the side panel, which Escape closes (a tile stays).
@@ -2365,17 +2358,7 @@ const KIND_TAGS: [&str; 5] = [
     " [Hazard]",
 ];
 
-/// What Lookup's reader shows, in the order the body decides it: the held NPC's card, a found
-/// note, an entry, or nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OnScreen {
-    Generated,
-    Written(usize),
-    Entry(usize),
-    Nothing,
-}
-
-/// A place on Back's trail: what the reader showed (`OnScreen`), by a lasting identity.
+/// A place on Back's trail: what the reader showed (`panel_view::Showing`), by a lasting identity.
 #[derive(Clone, Debug, PartialEq)]
 enum Shown {
     Entry(Uuid),
@@ -3026,14 +3009,14 @@ impl Lookup {
 
     /// What is on screen, by a lasting identity, for Back's trail.
     fn shown(&self) -> Option<Shown> {
-        match self.on_screen() {
-            OnScreen::Generated => Some(Shown::Card),
-            OnScreen::Written(at) => self
+        match self.showing() {
+            Showing::Generated => Some(Shown::Card),
+            Showing::Written(at) => self
                 .written
                 .get(at)
                 .map(|note| Shown::Written(note.place.clone(), note.title.clone())),
-            OnScreen::Entry(_) => self.current_id().map(Shown::Entry),
-            OnScreen::Nothing => None,
+            Showing::Entry(_) => self.current_id().map(Shown::Entry),
+            Showing::Nothing => None,
         }
     }
 
@@ -3093,15 +3076,15 @@ impl Lookup {
 
     /// What the reader shows: the one answer for the body and for the title line's open
     /// button, so the button never acts on an entry that is not on screen (FL4).
-    fn on_screen(&self) -> OnScreen {
+    pub fn showing(&self) -> Showing {
         if self.held.is_held() && self.generated_shown {
-            OnScreen::Generated
+            Showing::Generated
         } else if let Some(at) = self.reading_written {
-            OnScreen::Written(at)
+            Showing::Written(at)
         } else if let Some(at) = self.current {
-            OnScreen::Entry(at)
+            Showing::Entry(at)
         } else {
-            OnScreen::Nothing
+            Showing::Nothing
         }
     }
 
@@ -3109,7 +3092,7 @@ impl Lookup {
     /// page to open on. Every World note opens on World, plain notes too (FD4). A found note or
     /// a session note has no such page; it has its own card action.
     fn open_target<'a>(&self, index: &'a ContentIndex) -> Option<&'a Item> {
-        let OnScreen::Entry(at) = self.on_screen() else {
+        let Showing::Entry(at) = self.showing() else {
             return None;
         };
         index
@@ -3119,7 +3102,7 @@ impl Lookup {
     }
 
     /// The open action's words for the entry on show: where a press takes it.
-    fn open_action_words(&self) -> Option<&'static str> {
+    pub fn open_action_label(&self) -> Option<&'static str> {
         let index = self.index.as_ref()?;
         let current = self.open_target(index)?;
         Some(
@@ -3133,8 +3116,8 @@ impl Lookup {
 
     /// Why the open action is locked, from the one fact that locks it: an unsaved Library draft.
     /// The lock, its hover and accessible text, and the painted line take these words.
-    fn open_lock(&self) -> Option<String> {
-        let words = self.open_action_words()?;
+    pub fn open_reason(&self) -> Option<String> {
+        let words = self.open_action_label()?;
         self.library_draft.then(|| {
             format!(
                 "To open this in {}, save or discard the Library draft first.",
@@ -3331,8 +3314,8 @@ mod tests {
         // A found note is named by where it lives, never by its place among the results: the
         // notes are read again in another order below.
         let tonight = WrittenIn::Session(Uuid::from_u128(1));
-        let note_on_screen = |lookup: &Lookup| match lookup.on_screen() {
-            OnScreen::Written(at) => Some(lookup.written[at].place.clone()),
+        let note_on_screen = |lookup: &Lookup| match lookup.showing() {
+            Showing::Written(at) => Some(lookup.written[at].place.clone()),
             _ => None,
         };
         lookup.set_written(notes());
@@ -3341,8 +3324,8 @@ mod tests {
         lookup.show_now(Landing::Written(0));
         lookup.step(Step::Back);
         assert_eq!(
-            (lookup.on_screen(), lookup.current),
-            (OnScreen::Entry(4), Some(4)),
+            (lookup.showing(), lookup.current),
+            (Showing::Entry(4), Some(4)),
             "Back from the found note returns to B, the entry on screen before it"
         );
         lookup.step(Step::Forward);
@@ -3378,7 +3361,7 @@ mod tests {
         };
         lookup.held.hold(tally());
         lookup.show_now(Landing::Card);
-        assert_eq!(lookup.on_screen(), OnScreen::Generated);
+        assert_eq!(lookup.showing(), Showing::Generated);
         lookup.step(Step::Back);
         assert_eq!(
             note_on_screen(&lookup),
@@ -3387,27 +3370,27 @@ mod tests {
         );
         lookup.step(Step::Forward);
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Generated,
+            lookup.showing(),
+            Showing::Generated,
             "Forward returns to the card"
         );
         // An entry that opens takes the card's place under the NPC's row; the NPC stays held,
         // and Back returns to its card.
         lookup.open_position(5);
-        assert_eq!(lookup.on_screen(), OnScreen::Entry(5));
+        assert_eq!(lookup.showing(), Showing::Entry(5));
         assert!(lookup.held.is_held());
         lookup.step(Step::Back);
-        assert_eq!(lookup.on_screen(), OnScreen::Generated);
+        assert_eq!(lookup.showing(), Showing::Generated);
         lookup.step(Step::Forward);
         // The entry on screen, chosen again, is no new step.
         let index = lookup.index.clone().unwrap();
         lookup.open_result(&index, 5);
-        assert_eq!(lookup.on_screen(), OnScreen::Entry(5));
+        assert_eq!(lookup.showing(), Showing::Entry(5));
         assert_eq!(lookup.trail.peek(Step::Back), Some(&Shown::Card));
         // A card no longer held cannot be shown: Back drops it and stays.
         lookup.held.end(HeldEnd::Discarded);
         lookup.step(Step::Back);
-        assert_eq!(lookup.on_screen(), OnScreen::Entry(5));
+        assert_eq!(lookup.showing(), Showing::Entry(5));
         lookup.held.hold(tally());
 
         // Lookup closed and opened again reads the notes again, so the found note goes, and
@@ -3431,7 +3414,7 @@ mod tests {
         assert_eq!((lookup.current, lookup.reading_written), (Some(5), Some(0)));
         // Round 29 FL4: the title line's open button takes the entry on screen. Under the found
         // note, `current` is still an earlier entry; the button must not open it.
-        assert_eq!(lookup.on_screen(), OnScreen::Written(0));
+        assert_eq!(lookup.showing(), Showing::Written(0));
         assert!(
             lookup.open_target(&index).is_none(),
             "a found note on screen offers no open button for the entry under it"
@@ -3464,18 +3447,18 @@ mod tests {
             lookup.set_query(typed);
         }
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Written(0),
+            lookup.showing(),
+            Showing::Written(0),
             "typing opened the note"
         );
         lookup.step(Step::Back);
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Entry(7),
+            lookup.showing(),
+            Showing::Entry(7),
             "Back from the typed match returns to B, once for the whole search"
         );
         lookup.step(Step::Forward);
-        assert_eq!(lookup.on_screen(), OnScreen::Written(0));
+        assert_eq!(lookup.showing(), Showing::Written(0));
 
         // Review of 8560c943: the first match is the entry already on screen. Open A, then the
         // World note B `Qorvax`; type `qorvax` (B stays), then ` landing`: the found note
@@ -3493,14 +3476,14 @@ mod tests {
         lookup.navigate(b);
         lookup.set_query("qorvax");
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Entry(b),
+            lookup.showing(),
+            Showing::Entry(b),
             "B is the best match of `qorvax` and stays on screen"
         );
         lookup.set_query("qorvax landing");
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Written(0),
+            lookup.showing(),
+            Showing::Written(0),
             "the found note opened"
         );
         // #979: the found note's title and the entry's name, in another case, are no new name;
@@ -3515,12 +3498,12 @@ mod tests {
         lookup.campaign = campaign_was;
         lookup.step(Step::Back);
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Entry(b),
+            lookup.showing(),
+            Showing::Entry(b),
             "Back returns to B, not A"
         );
         lookup.step(Step::Forward);
-        assert_eq!(lookup.on_screen(), OnScreen::Written(0));
+        assert_eq!(lookup.showing(), Showing::Written(0));
 
         // Review of 604dd023: keyboard deletion that empties the query ends the typing group,
         // as Clear does. C stays on screen; a new search that opens D records C.
@@ -3545,17 +3528,17 @@ mod tests {
         for typed in ["qorvax", "qorvax landing"] {
             lookup.set_query(typed);
         }
-        assert_eq!(lookup.on_screen(), OnScreen::Written(0), "C opened");
+        assert_eq!(lookup.showing(), Showing::Written(0), "C opened");
         // Select all and Backspace: the field's words become empty.
         lookup.set_query("");
         assert!(lookup.query.is_empty());
-        assert_eq!(lookup.on_screen(), OnScreen::Written(0), "C stays");
+        assert_eq!(lookup.showing(), Showing::Written(0), "C stays");
         lookup.set_query("veldrin tower");
-        assert_eq!(lookup.on_screen(), OnScreen::Written(1), "D opened");
+        assert_eq!(lookup.showing(), Showing::Written(1), "D opened");
         lookup.step(Step::Back);
         assert_eq!(
-            lookup.on_screen(),
-            OnScreen::Written(0),
+            lookup.showing(),
+            Showing::Written(0),
             "Back returns to C, where the new search started"
         );
     }
@@ -4509,7 +4492,7 @@ mod tests {
         // P2 of the review of PR 450: the encounter search keeps its five for its view. A
         // repaint with the same words and the same index visits no name; new words rank again,
         // as typed only (no typo compared); another load of the index ranks again.
-        let names = || UNUSED_NAMES.with(std::cell::Cell::get);
+        let names = || UNUSED_NAMES.get();
         let typos = crate::matching::typo_checks;
         let ctx = StateContext::new();
         let view = "search";
@@ -4816,9 +4799,9 @@ mod tests {
     fn a_search_ranks_only_what_its_words_can_match() {
         const OTHER: [&str; 8] = ["qzv", "kjx", "vvq", "zkk", "jqqz", "xvk", "qqjj", "zxv"];
         let ranked = |query: &str, search: &dyn Fn(&str) -> usize| {
-            let before = RANKED.with(std::cell::Cell::get);
+            let before = RANKED.get();
             let found = search(query);
-            (RANKED.with(std::cell::Cell::get) - before, found)
+            (RANKED.get() - before, found)
         };
         let mut counts = Vec::new();
         for (notes, written) in [(1_000, 300), (100_000, 31_500)] {
@@ -5423,9 +5406,9 @@ mod tests {
         session.lines = world::lines::lines(&session.entry.body, "Session 1", &HashMap::new());
         items.push(session);
         let index = index_of(items);
-        TARGETS_VISITED.with(|visited| visited.set(0));
+        TARGETS_VISITED.set(0);
         let found = index.find_mentions();
-        let visited = TARGETS_VISITED.with(std::cell::Cell::get);
+        let visited = TARGETS_VISITED.get();
         assert_eq!(
             found,
             mentions_by_pairs(&index),
@@ -5452,9 +5435,9 @@ mod tests {
             .collect();
         let lines: usize = items.iter().map(|item| item.lines.len()).sum();
         let index = index_of(items);
-        TEXTS_READ.with(|read| read.set(0));
+        TEXTS_READ.set(0);
         let found = index.find_mentions();
-        let read = TEXTS_READ.with(std::cell::Cell::get);
+        let read = TEXTS_READ.get();
         assert!(found.len() > count / 2, "the notes mention each other");
         assert!(
             count <= read && read <= count + lines,

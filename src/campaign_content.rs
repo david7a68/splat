@@ -524,12 +524,7 @@ struct PageOwner {
     kind: PageResult,
 }
 
-impl design::results::Owner for PageOwner {
-    type Scope = Uuid;
-    fn scope(&self) -> &Uuid {
-        &self.campaign
-    }
-}
+design::results::result_scope!(PageOwner, campaign: Uuid);
 
 /// What a kept result's action left: its words and its Undo come from it, and only from it. The
 /// store holds it with the result's ticket (one owner), so an Undo acts on the data its own
@@ -1460,7 +1455,7 @@ impl CampaignContent {
     /// with no package list, the page's errors are its content (round 27 FB3), so the failure
     /// takes that place and ends an older answer; else it is the newest answer in the footer.
     fn fail_or_content(&mut self, words: String) {
-        if self.body_missing() {
+        if self.errors_are_content() {
             self.error = Some(words);
             self.answer = None;
         } else {
@@ -2043,7 +2038,7 @@ impl CampaignContent {
         }
         // Round 27 FB3, AB1: with no package list to show, the page's errors are its content, at
         // the top of the page (`page`), not in the footer.
-        if !self.body_missing() {
+        if !self.errors_are_content() {
             if let Some(error) = &self.error {
                 // One cause, one message: a missing Campaign.md says what Splat can write and
                 // offers it on the same line.
@@ -2069,7 +2064,7 @@ impl CampaignContent {
 
     /// The package list cannot show: no load is waiting and none gave a snapshot (a missing
     /// Campaign.md, a load that failed). Then the page's errors are its content.
-    fn body_missing(&self) -> bool {
+    pub fn errors_are_content(&self) -> bool {
         self.snapshot.is_none() && self.pending.is_none()
     }
 
@@ -2202,7 +2197,7 @@ impl CampaignContent {
     }
 
     /// Write Campaign.md again from the copy Splat last read.
-    fn write_campaign(&mut self, campaigns: &Campaigns, active: &Campaign) {
+    pub fn write_campaign_now(&mut self, campaigns: &Campaigns, active: &Campaign) {
         match campaigns.write_campaign_again(active) {
             Ok(write) => {
                 new_result!(self, Payload::CampaignWrite(write));
@@ -2216,7 +2211,7 @@ impl CampaignContent {
     /// package list took the frame's input (issue #513), so a box ticked in the frame of the key
     /// is in the save. Only changed choices with no repair standing are saved, as Save's own
     /// lock says; else the key does nothing.
-    fn save_choices(&mut self) {
+    pub fn save_now(&mut self) {
         let repairs = self
             .snapshot
             .as_ref()

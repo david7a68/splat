@@ -43,12 +43,7 @@ pub struct Removed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryOwner(std::path::PathBuf);
 
-impl crate::design::results::Owner for HistoryOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.0
-    }
-}
+crate::design::results::result_scope!(HistoryOwner, 0: std::path::Path);
 
 impl crate::design::results::Kept for Removed {
     type Owner = HistoryOwner;
@@ -210,14 +205,10 @@ fn removal(
     drawn: &Entry,
 ) -> Result<(Placed, String, String), super::Refused> {
     use super::{Part, Refused};
-    let found = ledger
-        .changes
-        .iter()
-        .find(|entry| entry.id == drawn.id)
+    let at = ledger
+        .position_as_read(drawn, Part::Entry)?
         .ok_or(Refused::Gone(Part::Entry))?;
-    if found != drawn {
-        return Err(Refused::Changed(Part::Entry));
-    }
+    let found = &ledger.changes[at];
     let target = with_dependents(ledger, found);
     let next = ledger.apply(&Op::Remove(target.clone()))?;
     // A later change can cross a mark only because of this entry's value.

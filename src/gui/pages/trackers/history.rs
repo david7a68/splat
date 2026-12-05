@@ -93,7 +93,7 @@ pub(crate) fn render(
         );
     }
     #[cfg(test)]
-    ROWS_BUILT.with(|built| built.set(0));
+    ROWS_BUILT.set(0);
     let mut column = kit::v_flex().pt(S);
     for (_, problem) in trackers
         .problems()

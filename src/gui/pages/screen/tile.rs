@@ -1652,7 +1652,7 @@ mod tests {
             let long = RowList::new((0..5_000).map(|n| (format!("r{n}"), ROW)));
             assert_eq!(rows.follow(&long, window, cx), Follow::Stays);
             window.focus(&rows.handles[4_999].row, cx);
-            let reads = || HELD_READS.with(std::cell::Cell::get);
+            let reads = || HELD_READS.get();
             let before = reads();
             assert_eq!(rows.held(window, cx), Some(4_999));
             assert_eq!(reads() - before, 5_000, "the focus moved: one look");
@@ -1669,7 +1669,7 @@ mod tests {
             );
             // No rows, with a row holding the keyboard: the state goes once.
             window.focus(&rows.handles[0].row, cx);
-            let before = CLEARED.with(|cleared| cleared.get());
+            let before = CLEARED.get();
             assert!(rows.clear(window, cx), "a row had the keyboard");
             assert!(rows.handles.is_empty() && rows.list.is_none());
             assert!(
@@ -1677,7 +1677,7 @@ mod tests {
                 "a second frame with no rows does nothing"
             );
             assert_eq!(
-                CLEARED.with(|cleared| cleared.get()) - before,
+                CLEARED.get() - before,
                 1,
                 "the rows' state goes once across two frames with no rows"
             );

@@ -37,12 +37,7 @@ enum FormResult {
     Removed(Uuid),
 }
 
-impl crate::design::results::Owner for FormResult {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(FormResult, ());
 
 /// What a kept result's act left: the dropped draft, or the add's words.
 enum FormKept {
@@ -1777,11 +1772,9 @@ mod tests {
         let mut document = CampaignDocument::load(&campaign).unwrap();
         document
             .selections
-            .push(crate::content_workspace::PackageSelection {
-                name: None,
-                package: crate::content_workspace::EntryRef::id(package.id),
-                selection: crate::content_workspace::Selection::All,
-            });
+            .push(crate::content_workspace::PackageSelection::all(
+                None, package.id,
+            ));
         document.save().unwrap();
         campaigns.unregister_module(package.id).unwrap();
         let document = CampaignDocument::load(&campaign).unwrap();

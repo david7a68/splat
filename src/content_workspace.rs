@@ -828,6 +828,15 @@ pub struct PackageSelection {
 }
 
 impl PackageSelection {
+    /// Select every entry in a package, keeping its last known name if supplied.
+    pub fn all(name: Option<String>, id: Uuid) -> Self {
+        Self {
+            name,
+            package: EntryRef::id(id),
+            selection: Selection::All,
+        }
+    }
+
     pub fn display_name(&self) -> &str {
         self.name
             .as_deref()
@@ -2186,11 +2195,10 @@ impl CampaignDocument {
                 (
                     "splat_packages",
                     Some(
-                        serde_yaml_ng::to_value(vec![PackageSelection {
-                            name: Some(builtin_manifest().name),
-                            package: EntryRef::id(builtin_manifest().id),
-                            selection: Selection::All,
-                        }])
+                        serde_yaml_ng::to_value(vec![PackageSelection::all(
+                            Some(builtin_manifest().name),
+                            builtin_manifest().id,
+                        )])
                         .map_err(|e| e.to_string())?,
                     ),
                 ),
@@ -3168,14 +3176,7 @@ mod tests {
             );
             assert!(
                 catalogue
-                    .closure(
-                        &[PackageSelection {
-                            name: None,
-                            package: EntryRef::id(module.id),
-                            selection: Selection::All
-                        }],
-                        Uuid::new_v4()
-                    )
+                    .closure(&[PackageSelection::all(None, module.id)], Uuid::new_v4())
                     .direct
                     .contains(&id)
             );
@@ -3518,22 +3519,11 @@ mod tests {
                 .direct
                 .contains(&later_id)
         );
-        let all = cat.closure(
-            &[PackageSelection {
-                name: None,
-                package: EntryRef::id(owner),
-                selection: Selection::All,
-            }],
-            Uuid::new_v4(),
-        );
+        let all = cat.closure(&[PackageSelection::all(None, owner)], Uuid::new_v4());
         assert!(all.direct.contains(&optional_id));
         assert!(all.direct.contains(&later_id));
         let unavailable = cat.closure(
-            &[PackageSelection {
-                name: None,
-                package: EntryRef::id(Uuid::new_v4()),
-                selection: Selection::All,
-            }],
+            &[PackageSelection::all(None, Uuid::new_v4())],
             Uuid::new_v4(),
         );
         assert_eq!(unavailable.errors.len(), 1);
@@ -3817,11 +3807,7 @@ mod tests {
         assert!(plan.text.contains("HP 11 (2d8 + 2)"));
         assert!(plan.text.contains(content::builtin::ATTRIBUTION));
         let all = cat.closure(
-            &[PackageSelection {
-                name: None,
-                package: EntryRef::id(builtin_manifest().id),
-                selection: Selection::All,
-            }],
+            &[PackageSelection::all(None, builtin_manifest().id)],
             Uuid::new_v4(),
         );
         assert!(all.errors.is_empty(), "{:?}", all.errors);
@@ -3944,14 +3930,7 @@ mod tests {
         let issues = || {
             Catalogue::load(&modules, None)
                 .unwrap()
-                .closure(
-                    &[PackageSelection {
-                        name: None,
-                        package: EntryRef::id(id),
-                        selection: Selection::All,
-                    }],
-                    Uuid::new_v4(),
-                )
+                .closure(&[PackageSelection::all(None, id)], Uuid::new_v4())
                 .errors
         };
         let lost = "Devil, Elf, Fiend and 1 more need an entry that cannot be found.";
@@ -4227,11 +4206,7 @@ mod tests {
             "# Session 3\n\nThe party met a [[Cinder Wolf]].\n",
         );
         let files = content::read_folder(campaign).unwrap();
-        let whole = PackageSelection {
-            name: Some("Ashen Marches".into()),
-            package: EntryRef::id(package),
-            selection: Selection::All,
-        };
+        let whole = PackageSelection::all(Some("Ashen Marches".into()), package);
         let users = whole.campaign_users(&linked, Some(&files), None);
         assert_eq!(
             (names(&users), users.partial),

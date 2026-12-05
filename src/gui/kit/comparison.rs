@@ -112,26 +112,7 @@ fn next_change(groups: &[usize], current: Option<usize>) -> Option<usize> {
 /// The count, and the heading the change is under (the last `#` line of the draft's side at or
 /// above it), in one sentence.
 fn summary(aligned: &Aligned, current: Option<usize>) -> String {
-    let count = if aligned.groups.is_empty() {
-        "No lines differ".to_owned()
-    } else {
-        crate::design::count(aligned.changed, "line differs", "lines differ")
-    };
-    let line = current.unwrap_or(0);
-    let heading = aligned
-        .rows
-        .iter()
-        .take(line + 1)
-        .rev()
-        .filter_map(|row| row[0].as_deref())
-        .find(|words| words.trim_start().starts_with('#'));
-    match heading {
-        Some(heading) => format!(
-            "{count} · Under the heading “{}”",
-            heading.trim_start_matches('#').trim()
-        ),
-        None => count,
-    }
+    aligned.summary_at(current.unwrap_or(0))
 }
 
 impl RenderOnce for DraftComparison {

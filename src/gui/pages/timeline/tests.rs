@@ -43,14 +43,10 @@ fn session_notes_timeline_steps() {
     shell.click("Session");
     shell.update_app(|app| app.encounters.wait_for_load());
     shell.settle();
-    shell.type_in("New session", "Ash on the Road");
-    shell.click("Create session");
+    crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
     // Step 06: the session's processing has finished before the Timeline steps, so the rail says
     // `Processed` on every page.
-    shell.update(|root, _, cx| {
-        root.app.sessions.simulate_job_finished();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.simulate_job_finished());
     shell.click_through(&[
         "Long rest",
         "id:plan-add-more-button",
@@ -67,10 +63,7 @@ fn session_notes_timeline_steps() {
         .into_iter()
         .find(|event| event.kind == Kind::LongRest)
         .expect("the plan's rest");
-    shell.update(|root, _, cx| {
-        root.app.timeline_page.select(Some(rest.id.clone()));
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.timeline_page.select(Some(rest.id.clone())));
     shell.click("Title");
     shell.press("ctrl-a");
     shell.type_text("Rest at the mill");
@@ -292,13 +285,12 @@ fn add_name_rule_remove_and_save() {
     let path = shell.read_app(|app| app.timeline.path().map(|p| p.to_path_buf()));
     let path = path.expect("a Timeline file");
     let rest_id = rest.id.clone();
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         if let Some(event) = root.app.timeline.event_mut(&rest_id) {
             event.title = "Rest at the old mill".to_owned();
         }
         root.app.timeline.touch();
         root.app.timeline_page.select(Some(rest_id.clone()));
-        cx.notify();
     });
     shell.settle();
     shell.click("More actions for Rest at the old mill");
@@ -344,10 +336,7 @@ fn add_name_rule_remove_and_save() {
         "a new start reads the kept width"
     );
     shell.click("Timeline");
-    shell.update(|root, _, cx| {
-        root.app.timeline_page.select(Some(rest_id.clone()));
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.timeline_page.select(Some(rest_id.clone())));
     shell.settle();
     let edge = shell.expect_bounds(splitter, "the open event’s splitter");
     assert!(
@@ -397,21 +386,11 @@ fn a_journeys_checks() {
         "the road's table is read"
     );
     // The journey is the session's, added in its plan after a Day, then opened on Timeline.
-    shell.click_through(&["Session", "New session"]);
-    shell.type_text("The Crossing");
-    shell.click_through(&[
-        "Create session",
-        "id:plan-add-more-button",
-        "Day",
-        "id:plan-add-more-button",
-        "Travel",
-    ]);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The Crossing");
+    crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
     let journey = events(&mut shell).last().unwrap().id.clone();
     shell.click("Timeline");
-    shell.update(|root, _, cx| {
-        root.app.timeline_page.select(Some(journey.clone()));
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.timeline_page.select(Some(journey.clone())));
     shell.settle();
     shell.click("More actions for Travel");
     shell.settle();
@@ -569,12 +548,11 @@ fn the_title_line_scrolls_with_the_form_when_room_is_short() {
         shell.click("Add Long rest");
         let title = |shell: &mut Shell| shell.expect_bounds("Title", "the Title field").top();
         let before = title(&mut shell);
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             root.pages
                 .timeline
                 .form
-                .set_offset(gpui::point(px(0.0), px(-40.0)));
-            cx.notify();
+                .set_offset(gpui::point(px(0.0), px(-40.0)))
         });
         let after = title(&mut shell);
         assert_eq!(
@@ -596,13 +574,12 @@ fn an_uncounted_length_says_why_on_hover() {
     first_day(&mut shell);
     shell.click("Add Travel");
     let journey = events(&mut shell).last().unwrap().id.clone();
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         if let Some(event) = root.app.timeline.event_mut(&journey) {
             event.duration = "a while".to_owned();
         }
         root.app.timeline.touch();
         root.app.timeline_page.select(None);
-        cx.notify();
     });
     let row = shell
         .bounds(&format!("id:timeline-row-{journey}"))
@@ -660,12 +637,11 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     };
     let form = |shell: &mut Shell| shell.read(|root| root.pages.timeline.form.offset().y);
     open(&mut shell, 57);
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.pages
             .timeline
             .form
-            .set_offset(gpui::point(px(0.0), px(-40.0)));
-        cx.notify();
+            .set_offset(gpui::point(px(0.0), px(-40.0)))
     });
     shell.settle();
     assert!(form(&mut shell) < px(0.0), "the form scrolled");
@@ -680,12 +656,11 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     // changes the list only; its form keeps its place. #967: the field is one height with and
     // without the keyboard (the kit's frame keeps the focus edge's room), so focus moves nothing
     // on the page; and its placeholder is faint.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.pages
             .timeline
             .form
-            .set_offset(gpui::point(px(0.0), px(-40.0)));
-        cx.notify();
+            .set_offset(gpui::point(px(0.0), px(-40.0)))
     });
     let placeholder = shell.update(|_, _, cx| {
         use gpui_component::ActiveTheme;

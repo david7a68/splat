@@ -26,10 +26,26 @@ fn wait_for_fights(shell: &mut Shell) {
 }
 
 /// A session made through the form.
-fn new_session(shell: &mut Shell, title: &str) {
+pub(crate) fn new_session(shell: &mut Shell, title: &str) {
     shell.click("New session");
     shell.type_text(title);
     shell.click("Create session");
+}
+
+/// Open Sessions and create a session through the form.
+pub(crate) fn new_session_on_page(shell: &mut Shell, title: &str) {
+    shell.click("Session");
+    new_session(shell, title);
+}
+
+/// Add a day and a journey through the plan's Add menu.
+pub(crate) fn plan_travel_on_new_day(shell: &mut Shell) {
+    shell.click_through(&[
+        "id:plan-add-more-button",
+        "Day",
+        "id:plan-add-more-button",
+        "Travel",
+    ]);
 }
 
 /// The open note's words, as its draft holds them.
@@ -59,38 +75,65 @@ fn window_start(words: &str) -> usize {
     words.find("## What happened").expect("the heading")
 }
 
-/// The open note's words as a load gives them: saved, then the file changed outside the app,
-/// and the disk check reloads it (a new load: a view takes its window again).
-fn load_note(shell: &mut Shell, words: &str) {
-    shell.update_app(|app| app.sessions.flush());
-    let path = shell
+/// The open session note's file.
+pub(crate) fn session_file(shell: &mut Shell) -> std::path::PathBuf {
+    shell
         .read_app(|app| {
             app.sessions
                 .gv_selected_note()
                 .map(|note| note.path.clone())
         })
-        .expect("the open note");
+        .expect("the open note")
+}
+
+/// Save the open note, edit its file, then run the disk check that reloads it.
+pub(crate) fn change_note_outside(
+    shell: &mut Shell,
+    change: impl FnOnce(&mut Shell, &str) -> String,
+) {
+    shell.update_app(|app| app.sessions.flush());
+    let path = session_file(shell);
     let file = std::fs::read_to_string(&path).expect("the note's file");
-    let body = note_words(shell);
-    let prefix = file
-        .strip_suffix(body.as_str())
-        .expect("the file holds the saved words")
-        .to_owned();
-    std::fs::write(&path, format!("{prefix}{words}")).expect("the outside edit");
-    shell.update(|root, _, cx| {
-        root.app.sessions.check_disk_now();
-        cx.notify();
-    });
+    std::fs::write(&path, change(shell, &file)).expect("the outside edit");
+    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     shell.settle();
+}
+
+/// Replace the saved body by an outside edit, keeping the rest of the file.
+pub(crate) fn load_note_from_disk(
+    shell: &mut Shell,
+    words: &str,
+    read_words: fn(&mut Shell) -> String,
+) {
+    change_note_outside(shell, |shell, file| {
+        let body = read_words(shell);
+        let prefix = file
+            .strip_suffix(body.as_str())
+            .expect("the file holds the saved words");
+        format!("{prefix}{words}")
+    });
+}
+
+fn load_note(shell: &mut Shell, words: &str) {
+    load_note_from_disk(shell, words, note_words);
     assert_eq!(note_words(shell), words, "the disk check loaded the words");
 }
 
 /// The open note's words, as the DM's edit in the editor would leave them.
 fn set_note(shell: &mut Shell, words: &str) {
-    shell.update(|root, _, cx| {
-        root.app.sessions.gv_note_set(words);
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.gv_note_set(words));
+}
+
+/// Insert the fixture's plan text in the open session note.
+fn set_plan_text(shell: &mut Shell, plan: &str) {
+    let words = note_words(shell);
+    set_note(
+        shell,
+        &words.replace(
+            "## Plan for tonight\n",
+            &format!("## Plan for tonight\n\n{plan}"),
+        ),
+    );
 }
 
 fn selected_label(shell: &mut Shell) -> Option<String> {
@@ -128,10 +171,7 @@ fn session_notes_main_states() {
         &format!("{words}\nThe road was covered in ash, and the wolves followed us.\n"),
     );
     // Processing of the session finishes while the DM writes.
-    shell.update(|root, _, cx| {
-        root.app.sessions.simulate_job_finished();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.simulate_job_finished());
     // The DM reads and dismisses the `is processed.` notice.
     shell.expect_bounds("Dismiss this message", "the notice shows");
     shell.click("Dismiss this message");
@@ -158,10 +198,9 @@ fn session_notes_main_states() {
         &mut shell,
         &format!("{words}\nMy words during the conflict.\n"),
     );
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.sessions.simulate_disk_change();
         root.app.sessions.flush();
-        cx.notify();
     });
     assert_eq!(
         shell.read_app(|app| app.sessions.gv_draft_state().cloned()),
@@ -267,8 +306,7 @@ fn read_draws_obsidian_constructs() {
         shell.update_app(|app| app.lookup.refresh());
         shell.update_app(|app| app.lookup.wait_for_load());
         shell.settle();
-        shell.click("Session");
-        new_session(&mut shell, TITLE);
+        new_session_on_page(&mut shell, TITLE);
         let words = note_words(&mut shell).replace(
             "## What happened\n",
             "## What happened\n\n> [!warning] Bridge out\n> The north bridge fell in the storm.\n\n\
@@ -383,8 +421,7 @@ fn session_notes_small_window() {
         Seed::Campaign,
         size(px(SMALL.0), px(SMALL.1)),
     );
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     shell.capture("session-notes__04-session-write__960x640");
     shell.click("Note");
     // E: the note in Write at this size, a block of each kind open.
@@ -427,10 +464,7 @@ fn plain_evening_states() {
                 .map(|note| note.id)
         })
         .expect("the last session");
-    shell.update(|root, _, cx| {
-        root.app.sessions.gv_choose(last);
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.gv_choose(last));
     shell.click(PLAIN_PLAYED);
     for words in ["Log", "Whole run", "Timeline", "Where"] {
         assert!(
@@ -514,7 +548,7 @@ fn plain_evening_states() {
 #[test]
 fn plan_scenes_and_their_fold() {
     // An NPC at a place, linked by a scene, and a done scene in plain words.
-    let scenes = "## Plan for tonight\n\n- [[Bridge Ambush]]\n- [ ] [[Warden Ostrel]]\n- [x] The miller is the informer\n- [[Shrine of Cinders]]\n";
+    let scenes = "- [[Bridge Ambush]]\n- [ ] [[Warden Ostrel]]\n- [x] The miller is the informer\n- [[Shrine of Cinders]]\n";
     for (size, name) in [((1200.0, 800.0), "1200x800"), (SMALL, "960x640")] {
         let mut shell = Shell::with_size(
             "session-plan-scenes",
@@ -538,10 +572,8 @@ fn plan_scenes_and_their_fold() {
         );
         reload(&mut shell, warden);
         wait_for_fights(&mut shell);
-        shell.click("Session");
-        new_session(&mut shell, "The Crossing");
-        let words = note_words(&mut shell);
-        set_note(&mut shell, &words.replace("## Plan for tonight\n", scenes));
+        new_session_on_page(&mut shell, "The Crossing");
+        set_plan_text(&mut shell, scenes);
         if shell.has_target("id:session-tabs-Plan") {
             shell.click("id:session-tabs-Plan");
         }
@@ -628,16 +660,14 @@ fn plan_add_reveals_its_row() {
         Seed::Campaign,
         size(px(SMALL.0), px(SMALL.1)),
     );
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     shell.click("id:session-tabs-Plan");
     // A long plan: many days, made as the Timeline makes them, with no reveal of their own.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let session = root.app.sessions.gv_selected();
         for _ in 0..12 {
             root.app.timeline.add(crate::timeline::Kind::Day, session);
         }
-        cx.notify();
     });
     shell.click("Long rest");
     let added = timeline_events(&mut shell).last().unwrap().id.clone();
@@ -716,10 +746,7 @@ fn session_recording_states() {
     shell.expect_bounds("Last fight", "the party strip’s state is the last fight’s");
     shell.capture("session-recording__11-recording-saved-no-key__1200x800");
     // Both keys are saved by this step, so Process is ready.
-    shell.update(|root, _, cx| {
-        root.app.processing.simulate_keys();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.processing.simulate_keys());
     assert!(
         crate::gui::kit::probe::names()
             .iter()
@@ -784,7 +811,7 @@ fn session_recording_states() {
         "the marker's result ended when the DM left the tab",
     );
     // The recording is processed again, with a warning, before the DM deletes it.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app
             .sessions
             .simulate_job(crate::processing::Progress::Asking {
@@ -794,7 +821,6 @@ fn session_recording_states() {
         root.app.sessions.simulate_job_end_warned(
             "The check returned nothing, so the clean transcript was not checked.",
         );
-        cx.notify();
     });
     let path = shell
         .update(|root, _, _| {
@@ -923,8 +949,7 @@ fn session_recording_states() {
 #[test]
 fn session_carry_over_offered() {
     let mut shell = Shell::new("session-carry-over", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, "The Road to the Burning Shrine");
+    new_session_on_page(&mut shell, "The Road to the Burning Shrine");
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
@@ -1044,10 +1069,9 @@ fn session_carry_over_offered() {
         &mut shell,
         &format!("{words}\nWords during the conflict.\n"),
     );
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.sessions.simulate_disk_change();
         root.app.sessions.flush();
-        cx.notify();
     });
     shell.press("alt-right");
     assert_eq!(
@@ -1076,10 +1100,9 @@ fn recording_banner_priority() {
     wait_for_fights(&mut shell);
     // The first session's processing fails while the DM is there...
     new_session(&mut shell, "Failed processing");
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.processing.simulate_keys();
         root.app.processing.simulate_input("table.mic");
-        cx.notify();
     });
     let record = |shell: &mut Shell| {
         shell.click("Record");
@@ -1101,7 +1124,7 @@ fn recording_banner_priority() {
                 .map(|row| row.path.clone())
         })
         .expect("the failed recording");
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app
             .sessions
             .simulate_job(crate::processing::Progress::Asking {
@@ -1112,7 +1135,6 @@ fn recording_banner_priority() {
             "The transcript and summary service is busy. Wait, then select Continue processing."
                 .to_owned(),
         ));
-        cx.notify();
     });
     // ...then the DM records another session and leaves it unprocessed.
     new_session(&mut shell, "Unprocessed recording");
@@ -1176,8 +1198,7 @@ fn form_creates_cancels_and_edits() {
 #[test]
 fn a_crlf_note_reads_as_its_twin_and_saves_with_lf() {
     let mut shell = Shell::new("session-note-crlf", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     let path = shell
         .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("a note");
@@ -1262,8 +1283,7 @@ fn a_crlf_note_reads_as_its_twin_and_saves_with_lf() {
 #[test]
 fn note_typing_saves_at_ctrl_s() {
     let mut shell = Shell::new("session-note-typing", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     shell.click("Note text");
     shell.press("ctrl-end");
     let start = note_words(&mut shell);
@@ -1448,10 +1468,7 @@ fn note_typing_saves_at_ctrl_s() {
     );
     shell.type_text("Wolves at the ford.");
     // After a step of the run, what is typed next is a new paragraph.
-    shell.update(|root, _, cx| {
-        root.app.sessions.after_a_step_back_to_note(false);
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.after_a_step_back_to_note(false));
     shell.type_text("Ogre arrives.");
     let words = note_words(&mut shell);
     assert!(
@@ -1459,10 +1476,7 @@ fn note_typing_saves_at_ctrl_s() {
         "a new thought starts a paragraph: {words:?}"
     );
     // A correction key goes on with the same line.
-    shell.update(|root, _, cx| {
-        root.app.sessions.after_a_step_back_to_note(false);
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.after_a_step_back_to_note(false));
     shell.press("left right");
     shell.type_text("!");
     let words = note_words(&mut shell);
@@ -1550,10 +1564,7 @@ fn note_typing_saves_at_ctrl_s() {
     });
     let file = std::fs::read_to_string(&path).expect("the note's file");
     std::fs::write(&path, file.replace("red tower", "mill")).expect("the outside edit");
-    shell.update(|root, _, cx| {
-        root.app.sessions.check_disk_now();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     shell.type_text("X");
     shell.press("ctrl-s");
     let file = std::fs::read_to_string(&path).expect("the note's file");
@@ -1593,10 +1604,7 @@ fn note_typing_saves_at_ctrl_s() {
         ),
     )
     .expect("the outside edit");
-    shell.update(|root, _, cx| {
-        root.app.sessions.check_disk_now();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     shell.update(|root, window, cx| {
         let session = root.app.sessions.gv_selected();
         let handle = root
@@ -1624,8 +1632,7 @@ fn note_typing_saves_at_ctrl_s() {
 #[test]
 fn a_load_after_a_run_step_ends_the_new_thought() {
     let mut shell = Shell::new("load-after-run-step", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, "Mica");
+    new_session_on_page(&mut shell, "Mica");
     load_note(&mut shell, "## What happened\n\nFerry.");
     shell.update(|root, _, cx| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
@@ -1738,8 +1745,7 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
 #[test]
 fn list_toggle_key_and_button() {
     let mut shell = Shell::new("session-list-toggle", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     assert!(shell.has_target(&format!("Session 1: {TITLE} · 2026-01-01 · Playing")));
     shell.press("ctrl-\\");
     assert!(shell.read_app(|app| app.sessions.list_hidden));
@@ -1766,8 +1772,7 @@ fn list_toggle_key_and_button() {
 #[test]
 fn plan_add_and_undo() {
     let mut shell = Shell::new("session-plan-add", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     let before = shell.read_app(|app| app.timeline.events().len());
     shell.click("Long rest");
     assert_eq!(
@@ -1818,23 +1823,19 @@ fn plan_add_and_undo() {
     });
     // A quiet frame of the Session page copies no saved runs: the plan's inputs are made from
     // what the last frame kept, however many parts read the plan.
-    super::SAVED_RUNS_COPIED.with(|copied| copied.set(0));
+    super::SAVED_RUNS_COPIED.set(0);
     shell.update(|_, _, cx| cx.notify());
     assert_eq!(
-        super::SAVED_RUNS_COPIED.with(std::cell::Cell::get),
+        super::SAVED_RUNS_COPIED.get(),
         0,
         "a quiet frame copied the saved runs"
     );
     // A quiet frame reads no note's headings and walks no note's blocks: the plan, its rows'
     // places and road days, Read's offer and the note's links are kept for the words. The plan
     // holds a link in a heading, a link line and a code block.
-    let words = note_words(&mut shell);
-    set_note(
+    set_plan_text(
         &mut shell,
-        &words.replace(
-            "## Plan for tonight\n",
-            "## Plan for tonight\n\n### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n\n```\n- [ ] An example\n```\n",
-        ),
+        "### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n\n```\n- [ ] An example\n```\n",
     );
     shell.update_app(|app| app.sessions.flush());
     shell.wait_for_index();
@@ -1864,8 +1865,7 @@ fn plan_add_and_undo() {
 #[test]
 fn plan_scene_add_and_tick() {
     let mut shell = Shell::new("session-plan-scene", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     // A new session starts in the plan: Enter opens the Add strip's Fight.
     shell.press("enter");
     assert!(
@@ -1881,8 +1881,7 @@ fn plan_scene_add_and_tick() {
         Seed::Campaign,
         size(px(SMALL.0), px(SMALL.1)),
     );
-    narrow.click("Session");
-    new_session(&mut narrow, TITLE);
+    new_session_on_page(&mut narrow, TITLE);
     narrow.capture("session-plan-scene__00-created-narrow__960x640");
     narrow.press("enter");
     assert!(
@@ -1895,13 +1894,7 @@ fn plan_scene_add_and_tick() {
     shell.type_in("Add a scene", "Meet the ferryman");
     shell.press("enter");
     assert!(note_words(&mut shell).contains("- [ ] Meet the ferryman"));
-    let path = shell
-        .read_app(|app| {
-            app.sessions
-                .gv_selected_note()
-                .map(|note| note.path.clone())
-        })
-        .expect("the open note");
+    let path = session_file(&mut shell);
     let read = || std::fs::read_to_string(&path).expect("the note's file");
     // An edit outside Splat a moment before is in the words that the tick changes: the tick
     // changes one character, and the outside words stay.
@@ -2048,10 +2041,7 @@ fn plan_scene_add_and_tick() {
         "- [ ] Meet the ferryman\n- [ ] Cross at dawn\n",
     );
     std::fs::write(&path, &with_scene).expect("the outside edit");
-    shell.update(|root, _, cx| {
-        root.app.sessions.check_disk_now();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     assert!(
         shown(&mut shell, "Cross at dawn"),
         "the outside edit's scene is in the plan: {:?}",
@@ -2236,8 +2226,7 @@ fn review_saved_body(shell: &mut Shell) -> String {
 #[test]
 fn review_panel_after_whole_page_undo() {
     let mut shell = Shell::new("panel-page-undo-probe", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     let prefix = "## Plan for tonight\n\nKeep the ferry.\n\n";
     let before = format!("{prefix}## What happened\n\nA bell rang.\n\n");
     load_note(&mut shell, &before);
@@ -2294,15 +2283,11 @@ fn review_panel_after_whole_page_undo() {
 #[test]
 fn review_panel_after_group_rename() {
     let mut shell = Shell::new("panel-group-rename-probe", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     let before = "## Plan for tonight\n\n- [[Oar crew]]\n\n## What happened\n\nA bell rang.\n\n\n\n## Open threads\n\nAsk [[Oar crew]].\n";
     load_note(&mut shell, before);
     shell.click("Timeline");
-    shell.update(|root, _, cx| {
-        root.app.sessions.rename_links("Oar crew", "Reed crew");
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.rename_links("Oar crew", "Reed crew"));
     shell.settle();
     let renamed = before.replace("Oar crew", "Reed crew");
     assert_eq!(note_words(&mut shell), renamed);
@@ -2334,10 +2319,7 @@ fn review_panel_after_group_rename() {
     let moved = path.with_file_name("Field journal.md");
     std::fs::rename(&path, &moved).unwrap();
     std::fs::write(&moved, &incoming).unwrap();
-    shell.update(|root, _, cx| {
-        root.app.sessions.scan_folder_now();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.scan_folder_now());
     shell.settle();
     // The expected words are the incoming file's, not the draft's: a load that drops words
     // fails here.
@@ -2387,10 +2369,7 @@ fn review_panel_after_group_rename() {
             file.replacen("---\n", &format!("---\n{property}\n"), 1),
         )
         .unwrap();
-        shell.update(|root, _, cx| {
-            root.app.sessions.check_disk_now();
-            cx.notify();
-        });
+        shell.update_and_notify(|root| root.app.sessions.check_disk_now());
         shell.settle();
         types_at_the_loaded_caret(&mut shell, &incoming, old);
     }
@@ -2415,8 +2394,7 @@ fn panel_caret_byte(shell: &mut Shell) -> usize {
 #[test]
 fn page_click_after_a_load_types_at_the_drawn_caret() {
     let mut shell = Shell::new("page-click-after-load", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, "Moss");
+    new_session_on_page(&mut shell, "Moss");
     let before = "Old ending.";
     load_note(&mut shell, before);
     let note = note_handle(&mut shell);
@@ -2466,8 +2444,7 @@ fn types_at_the_loaded_caret(shell: &mut Shell, loaded: &str, old: usize) {
 #[test]
 fn notes_panel_beside_another_page() {
     let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     // D1: words typed on the page are a step of the note's one history: Ctrl+Z in the panel
     // takes them back (after the panel's own fresh line, when opening it added one).
     shell.click("Note text");
@@ -2955,19 +2932,10 @@ fn notes_panel_beside_another_page() {
         !shell.read_app(|app| app.sessions.notes_open),
         "Notes is hidden"
     );
-    let path = shell
-        .read_app(|app| {
-            app.sessions
-                .gv_selected_note()
-                .map(|note| note.path.clone())
-        })
-        .expect("the open note");
+    let path = session_file(&mut shell);
     let file = || std::fs::read_to_string(&path).expect("the note's file");
     std::fs::write(&path, format!("{}Outside words.\n", file())).expect("the outside edit");
-    shell.update(|root, _, cx| {
-        root.app.sessions.check_disk_now();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     shell.settle();
     assert!(
         note_words(&mut shell).ends_with("Outside words.\n"),
@@ -3083,10 +3051,7 @@ fn notes_panel_beside_another_page() {
         "the typed word replaced the selection; the rest stays: {file:?}"
     );
     // The file changes under the draft: the panel shows the comparison, not an editor.
-    shell.update(|root, _, cx| {
-        root.app.sessions.simulate_conflict();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
     shell.expect_no_target("Note text", "no editor while the draft cannot save");
     shell.capture("session-notes-panel__02-conflict__1200x800");
     shell.click("Close notes");
@@ -3095,8 +3060,7 @@ fn notes_panel_beside_another_page() {
     // panel.
     use crate::gui::kit::markdown::rows_built;
     let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     let words = format!(
         "# Session\n\n## What happened\n\n{}",
         "Words on the road.\n\n".repeat(300)
@@ -3126,8 +3090,7 @@ fn notes_panel_beside_another_page() {
     // focusable element of its own around its content would take the keyboard at that press,
     // and the words would be lost.
     let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     shell.click("Timeline");
     shell.press("ctrl-j");
     assert!(shell.read_app(|app| app.sessions.notes_open));
@@ -3327,8 +3290,7 @@ fn slash_menu_in_the_note() {
         std::fs::write(dir.join("Powers/Verori.md"), "# Verori\n\n## Culture\n").unwrap();
         app.lookup.refresh();
     });
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     shell.click("Note text");
     shell.press("ctrl-end");
     shell.type_text("Met /");
@@ -3545,8 +3507,7 @@ fn slash_menu_in_the_note() {
     // Marked letters, then a press on a task box: the press ends the composition where it is
     // (the box acts at a release in the words it was pressed in, and those changed), and the
     // autosave keeps the letters. A second press ticks the box.
-    shell.click("Session");
-    new_session(&mut shell, "The birch grove");
+    new_session_on_page(&mut shell, "The birch grove");
     let words = "Birch grove\n\n- [ ] Shut the gate\n\nLast line.";
     set_note(&mut shell, words);
     let note = note_handle(&mut shell);
@@ -3571,8 +3532,7 @@ fn slash_menu_in_the_note() {
     );
     // T1: an outside edit replaces the `/`: the menu closes and the file keeps the outside words.
     {
-        shell.click("Session");
-        new_session(&mut shell, "The amber watch");
+        new_session_on_page(&mut shell, "The amber watch");
         set_note(&mut shell, "Beacon ");
         let note = note_handle(&mut shell);
         shell.update(move |_, window, cx| {
@@ -3619,8 +3579,7 @@ fn slash_menu_in_the_note() {
     // summary) ends it, the menu reads nothing, and a press on a command still on screen changes
     // no word.
     {
-        shell.click("Session");
-        new_session(&mut shell, "East of the moss gate");
+        new_session_on_page(&mut shell, "East of the moss gate");
         shell.click("Note text");
         shell.press("ctrl-end");
         shell.type_text("Birch /");
@@ -3663,10 +3622,7 @@ fn slash_menu_in_the_note() {
         shell.press("ctrl-end");
         shell.type_text("Ferns.");
         let before = note_words(&mut shell);
-        shell.update(|root, _, cx| {
-            root.app.sessions.after_a_step_back_to_note(false);
-            cx.notify();
-        });
+        shell.update_and_notify(|root| root.app.sessions.after_a_step_back_to_note(false));
         shell.type_text("/");
         assert!(note_words(&mut shell).ends_with("Ferns.\n\n/"));
         let slash = shell
@@ -3749,14 +3705,8 @@ fn travel_checks_in_the_plan() {
     });
     crate::gui::pages::trackers::tests::read_content_again(&mut shell);
     wait_for_fights(&mut shell);
-    shell.click("Session");
-    new_session(&mut shell, "The Crossing");
-    shell.click_through(&[
-        "id:plan-add-more-button",
-        "Day",
-        "id:plan-add-more-button",
-        "Travel",
-    ]);
+    new_session_on_page(&mut shell, "The Crossing");
+    plan_travel_on_new_day(&mut shell);
     let journey = timeline_events(&mut shell).last().unwrap().id.clone();
     let event = |shell: &mut Shell| {
         timeline_events(shell)
@@ -3881,9 +3831,8 @@ fn travel_checks_in_the_plan() {
     shell.update(move |_, window, cx| note.set_caret(usize::MAX, window, cx));
     let open = |shell: &mut Shell| shell.read_app(|app| app.lookup.open);
     let close = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             root.app.lookup.open = false;
-            cx.notify();
         });
     };
     // R1: a held link follows only at its release in the document it was pressed in: not just
@@ -3946,9 +3895,8 @@ fn travel_checks_in_the_plan() {
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.set_caret(0, window, cx));
     let close = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             root.app.lookup.open = false;
-            cx.notify();
         });
     };
     shell.click("the moss trail");
@@ -4004,8 +3952,7 @@ fn travel_checks_in_the_plan() {
     assert_eq!(note_words(&mut shell), words, "Ctrl+Enter adds no line");
     // T5: in the Notes panel, Ctrl+Enter resolves a link against the whole note (its reference above What happened).
     {
-        shell.click("Session");
-        new_session(&mut shell, "The alder gate");
+        new_session_on_page(&mut shell, "The alder gate");
         shell.update_app(|app| app.lookup.wait_for_load());
         let words =
             "[gate]: <splat-note:Verori>\n\n## What happened\n\nFollow [the alder trail][gate].";
@@ -4114,8 +4061,7 @@ fn more_fights(shell: &mut Shell, count: usize) {
 #[test]
 fn plan_fight_picker_search() {
     let mut shell = Shell::new("session-plan", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     wait_for_fights(&mut shell);
     shell.click("id:plan-add-fight-button");
     assert!(shell.has_target("Plan Bridge Ambush"));
@@ -4217,8 +4163,7 @@ fn plan_fight_picker_search() {
 #[test]
 fn plan_group_assembly() {
     let mut shell = Shell::new("session-plan-groups", Seed::Groups);
-    shell.click("Session");
-    new_session(&mut shell, "The Crossing");
+    new_session_on_page(&mut shell, "The Crossing");
     wait_for_fights(&mut shell);
     shell.click_through(&["id:plan-add-group-button", "New group"]);
     assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
@@ -4353,17 +4298,10 @@ fn log_from_play() {
         dir.join("NPCs/Captain Varra Black.md")
     });
     crate::gui::pages::trackers::tests::read_content_again(&mut shell);
-    shell.click("Session");
-    new_session(&mut shell, "The Crossing");
-    let words = note_words(&mut shell);
-    set_note(
+    new_session_on_page(&mut shell, "The Crossing");
+    set_plan_text(
         &mut shell,
-        &words.replace(
-            "## Plan for tonight\n",
-            &format!(
-                "## Plan for tonight\n\n- [x] [[{VARRA}]]\n- [x] [[{VARRA}]]: {WORDS}\n- [ ] [[Ashfall Keep]]\n"
-            ),
-        ),
+        &format!("- [x] [[{VARRA}]]\n- [x] [[{VARRA}]]: {WORDS}\n- [ ] [[Ashfall Keep]]\n"),
     );
     shell.update_app(|app| app.sessions.flush());
     let short = format!("Add to Log: {VARRA}");
@@ -4489,7 +4427,7 @@ fn prep_to_table() {
     );
     shell.capture("prep-to-table__03-correct-in-setup__1200x800");
     // With values of one and four digits (HP 9 of 1,000), each Clear still starts at one x.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
         let at = run.selected;
         run.run_command(crate::encounter_run::Command::Health(
@@ -4497,7 +4435,6 @@ fn prep_to_table() {
             Some(9),
             Some(1000),
         ));
-        cx.notify();
     });
     let clears = ["Current HP", "Maximum HP", "Initiative bonus"].map(|label| {
         shell
@@ -4510,13 +4447,9 @@ fn prep_to_table() {
             .all(|left| left.is_some() && *left == clears[0]),
         "with HP 9 of 1,000 each Clear starts at one x: {clears:?}"
     );
-    shell.update(|root, _, cx| {
-        root.app.encounters.run_mut().unwrap().undo();
-        cx.notify();
-    });
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());
+    shell.update_and_notify(|root| {
         root.app.encounters.run_mut().unwrap().panel = crate::encounter_run::Panel::Encounter;
-        cx.notify();
     });
 
     // 04: a player who did not arrive is marked in setup: no field moves, Add to fight keeps
@@ -4741,8 +4674,7 @@ fn a_template_field_keeps_its_own_text_history() {
 fn note_frame_keeps_its_dragged_width() {
     let wide = size(px(1600.0), px(900.0));
     let mut shell = Shell::with_size("session-note-frame", Seed::Campaign, wide);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     let splitter = "Resize note column";
     let kept = |shell: &mut Shell| {
         shell.read(|root| {
@@ -4872,8 +4804,7 @@ fn note_tab_title_line_ends_at_the_note() {
         Seed::Campaign,
         size(px(960.0), px(640.0)),
     );
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     shell.click("id:session-tabs-Note");
     let record = shell.expect_bounds("Record this session", "Record");
     let note = shell.expect_bounds("Note text", "the note’s editor");
@@ -4901,8 +4832,7 @@ fn note_handle(shell: &mut Shell) -> crate::gui::kit::NoteHandle {
 #[test]
 fn a_composition_stays_in_its_session_when_last_time_opens() {
     let mut shell = Shell::new("session-note-composition-owner", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, "Alder at dawn");
+    new_session_on_page(&mut shell, "Alder at dawn");
     let first = note_words(&mut shell);
     shell.press("ctrl-s");
     new_session(&mut shell, "Birch at noon");
@@ -5003,8 +4933,7 @@ fn a_composition_lands_in_its_sentence_after_an_outside_change() {
 #[test]
 fn the_note_editor_on_the_page() {
     let mut shell = Shell::new("session-note-editor", Seed::Campaign);
-    shell.click("Session");
-    new_session(&mut shell, TITLE);
+    new_session_on_page(&mut shell, TITLE);
     let path = shell
         .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the note's file");
@@ -5085,10 +5014,7 @@ fn the_note_editor_on_the_page() {
         .expect("the note's file")
         .replace("Who lit the beacon?", "Rain all week.");
     std::fs::write(&path, &outside).expect("the outside edit");
-    shell.update(|root, _, cx| {
-        root.app.sessions.check_disk_now();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     // The save finds the file changed: the DM chooses.
     shell.press("ctrl-s");
     shell.click("Reload and lose my draft");
@@ -5249,10 +5175,7 @@ fn the_note_editor_on_the_page() {
         let outside = source.replace("## What happened", &format!("{line}\n\n## What happened"));
         assert_ne!(outside, source);
         std::fs::write(&path, &outside).expect("the outside edit");
-        shell.update(|root, _, cx| {
-            root.app.sessions.check_disk_now();
-            cx.notify();
-        });
+        shell.update_and_notify(|root| root.app.sessions.check_disk_now());
         assert!(
             note_words(shell).contains(line),
             "the note followed the file"
@@ -5323,7 +5246,7 @@ fn the_note_editor_on_the_page() {
     shell.press("ctrl-s");
     let before = note_words(&mut shell);
     assert!(before.contains("Moss") && before.contains("|Long rest]]"));
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let app = &mut root.app;
         let book = &mut app.timeline;
         book.events_mut()
@@ -5337,7 +5260,6 @@ fn the_note_editor_on_the_page() {
             .event_link_offer(book, &event)
             .expect("rename offer");
         app.sessions.accept_event_link_offer(offer, book);
-        cx.notify();
     });
     let updated = note_words(&mut shell);
     assert!(updated.contains("|Gate watch]]"));
@@ -5584,13 +5506,13 @@ fn find_in_the_note() {
         shell.settle();
     };
     let quiet = |shell: &mut Shell| {
-        crate::gui::kit::markdown::VISITED.with(|visited| visited.set(0));
-        crate::gui::kit::find::WALKED.with(|walked| walked.set(0));
+        crate::gui::kit::markdown::VISITED.set(0);
+        crate::gui::kit::find::WALKED.set(0);
         shell.update(|_, _, cx| cx.refresh_windows());
         shell.settle();
         (
-            crate::gui::kit::markdown::VISITED.with(std::cell::Cell::get),
-            crate::gui::kit::find::WALKED.with(std::cell::Cell::get),
+            crate::gui::kit::markdown::VISITED.get(),
+            crate::gui::kit::find::WALKED.get(),
         )
     };
     read(&mut shell, 0, 0);
@@ -5607,14 +5529,14 @@ fn find_in_the_note() {
         far <= visited + 2,
         "matches far off screen are not visited: {far} against {visited}"
     );
-    crate::gui::kit::markdown::VISITED.with(|visited| visited.set(0));
+    crate::gui::kit::markdown::VISITED.set(0);
     shell.scroll(
         line,
         gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
         gpui::Modifiers::default(),
     );
     shell.settle();
-    let scrolled = crate::gui::kit::markdown::VISITED.with(std::cell::Cell::get);
+    let scrolled = crate::gui::kit::markdown::VISITED.get();
     assert!(
         scrolled > 0 && scrolled <= visited * 3,
         "a scroll visits the rows it shows: {scrolled} against {visited}"

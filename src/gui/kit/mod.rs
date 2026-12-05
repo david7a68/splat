@@ -341,7 +341,7 @@ pub(crate) mod probe {
 
     /// The window whose frame the records are of.
     pub(crate) fn drawn() -> Option<u64> {
-        DRAWN.with(std::cell::Cell::get)
+        DRAWN.get()
     }
 
     /// The last target laid out under `name`.

@@ -584,7 +584,7 @@ mod tests {
         typed_words.push(long(&mut seed, 16_384));
         for typed in typed_words {
             for limit in 1..=2 {
-                ROWS_HELD.with(|most| most.set(0));
+                ROWS_HELD.set(0);
                 let mut walked = Vec::new();
                 index.typo_words(&typed, limit, &mut walked);
                 let every: Vec<u32> = (0..index.words.len() as u32)
@@ -595,7 +595,7 @@ mod tests {
                 // A row is a band of 2 × limit + 1 cells, and a walk holds a row for each
                 // letter of a word start that is still within the limit: never more rows than
                 // the typed word's letters and the limit, whatever the words' length.
-                let rows = ROWS_HELD.with(std::cell::Cell::get);
+                let rows = ROWS_HELD.get();
                 assert!(
                     rows <= typed.chars().count() + limit + 2,
                     "{short}…: the walk held {rows} rows"
@@ -685,8 +685,8 @@ mod tests {
         index.keep_first(texts.len());
         same_answers(&index, &build(&texts), &typed);
         // A change reads that document only: its old texts and its new.
-        DOCUMENTS_TOKENISED.with(|count| count.set(0));
+        DOCUMENTS_TOKENISED.set(0);
         index.apply(3, |add| add(&texts[3]), |add| add("zebra"));
-        assert_eq!(DOCUMENTS_TOKENISED.with(std::cell::Cell::get), 2);
+        assert_eq!(DOCUMENTS_TOKENISED.get(), 2);
     }
 }

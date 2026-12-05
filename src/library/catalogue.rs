@@ -2633,12 +2633,7 @@ pub struct RegistrationOwner {
     pub campaign: Option<Uuid>,
 }
 
-impl design::results::Owner for RegistrationOwner {
-    type Scope = Option<Uuid>;
-    fn scope(&self) -> &Option<Uuid> {
-        &self.campaign
-    }
-}
+design::results::result_scope!(RegistrationOwner, campaign: Option<Uuid>);
 
 /// A copied package's registration and its kept result: everything its words say and its
 /// Undo needs, in its store entry. Undo takes the entry whole, so the words go with the data.
@@ -2992,12 +2987,7 @@ pub struct LinkOwner {
     pub root: PathBuf,
 }
 
-impl design::results::Owner for LinkOwner {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.root
-    }
-}
+design::results::result_scope!(LinkOwner, root: Path);
 
 impl design::results::Kept for LinkOffer {
     type Owner = LinkOwner;

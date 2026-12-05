@@ -394,24 +394,19 @@ fn outside_code_at(body: &str, mut plain: impl FnMut(&str, usize, &mut String)) 
 
 /// Every `[[link]]` in a text, as (is an embed, target, words).
 pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Option<String>)> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(start) = text[from..].find("[[").map(|at| at + from) {
-        let inner = start + 2;
-        let Some(end) = text[inner..].find("]]").map(|at| at + inner) else {
-            break;
-        };
-        let embed = text[..start].ends_with('!');
-        let mut parts = text[inner..end].splitn(2, '|');
-        let target = parts.next().unwrap_or("").trim_end_matches('\\').trim();
-        let words = parts.next().map(|words| words.trim().to_owned());
-        if !target.is_empty() && !target.contains('\n') {
-            let at = if embed { start - 1 } else { start };
-            found.push((at..end + 2, embed, target.to_owned(), words));
-        }
-        from = end + 2;
-    }
-    found
+    splat::content::uses::link_spans(text, "[[")
+        .filter_map(|(range, inner)| {
+            let embed = text[..range.start].ends_with('!');
+            let mut parts = inner.splitn(2, '|');
+            let target = parts.next().unwrap_or("").trim_end_matches('\\').trim();
+            if target.is_empty() || target.contains('\n') {
+                return None;
+            }
+            let start = range.start - usize::from(embed);
+            let words = parts.next().map(|words| words.trim().to_owned());
+            Some((start..range.end, embed, target.to_owned(), words))
+        })
+        .collect()
 }
 
 /// The file or note each link in a body names, in lower case, without its heading.
@@ -806,11 +801,6 @@ fn merge_groups(
         }
     }
     groups
-}
-
-/// The name part of a missing link: the warning icon and the name, in `Body` as a set link is.
-fn missing_name(name: &str) -> String {
-    format!("{} {name}", design::icons::WARN)
 }
 
 /// The state part of a missing link, in `Small` after the name.
@@ -2896,12 +2886,7 @@ fn recovery(kind: Recovery, campaign: Uuid, id: Uuid) -> Slot {
     Slot::Recovery(kind, campaign, id)
 }
 
-impl design::results::Owner for Slot {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(Slot, ());
 
 /// A kept result of the reader, with what its Undo needs. Each shows only on its own campaign's
 /// note (`shows_on`). End events: its own Undo; a later result of its kind; the owner's ends
@@ -2957,12 +2942,7 @@ pub(crate) struct GoneOwner {
     id: u64,
 }
 
-impl design::results::Owner for GoneOwner {
-    type Scope = Uuid;
-    fn scope(&self) -> &Uuid {
-        &self.campaign
-    }
-}
+design::results::result_scope!(GoneOwner, campaign: Uuid);
 
 impl design::results::Kept for DismissedLog {
     type Owner = GoneOwner;
@@ -3215,7 +3195,7 @@ impl Reader {
     /// Draw any item: a plain note, a world entry, or an entry of another kind.
     /// A newly opened note starts with its own state: the last note's change, kept form,
     /// error and pickers end here. Both the footer and the body call it first.
-    fn prepare(&mut self, item: &Item) {
+    pub fn open_item(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
             self.end(Slot::Change);
             self.kept = None;
@@ -3521,7 +3501,7 @@ impl Reader {
     /// This reader's messages for the open note, for its pane's footer (round 26): every result
     /// with its Undo from the reader's stores, then the reasons, then the notices. Each keeps
     /// its owner and its end events: a change, a kept form and an error belong to the open note
-    /// and end when another note opens (`prepare`), a later change replaces them, and Undo ends
+    /// and end when another note opens (`open_item`), a later change replaces them, and Undo ends
     /// them; a rename, a name change and a separate note end at their Undo or the next of their
     /// kind. The page adds its own result. Take the press with `footer_act`.
     pub fn footer<'f>(
@@ -3532,7 +3512,7 @@ impl Reader {
         index: &ContentIndex,
         campaign: Option<&Campaign>,
     ) {
-        self.prepare(item);
+        self.open_item(item);
         let id = item.entry.id;
         let editing = campaign.is_some_and(|campaign| self.editing(id, campaign));
         self.gone_log_messages(frame, messages, campaign.map(|campaign| campaign.id));
@@ -4320,7 +4300,7 @@ mod tests {
         fs::copy(&gate_path, gate_path.with_file_name("Gate copy.md")).unwrap();
         let plain = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let scans = crate::lookup::FAULT_SCANS.with(std::cell::Cell::get);
+        let scans = crate::lookup::FAULT_SCANS.get();
         let faults = index.note_faults();
         // By path: two files that claim one identity have no one position by id.
         let at_path = |path: &std::path::Path| {
@@ -4362,10 +4342,7 @@ mod tests {
         // Asked again, as every frame asks: no second scan of the notes' bodies.
         let _ = index.note_faults();
         let _ = index.note_faults().listed().len();
-        assert_eq!(
-            crate::lookup::FAULT_SCANS.with(std::cell::Cell::get),
-            scans + 1
-        );
+        assert_eq!(crate::lookup::FAULT_SCANS.get(), scans + 1);
     }
 
     #[test]
@@ -5363,7 +5340,7 @@ mod tests {
     #[test]
     fn every_world_write_saves_unsaved_text_words_first() {
         use texts::{Place, TextState};
-        let writes = || crate::note_draft::WRITES.with(std::cell::Cell::get);
+        let writes = || crate::note_draft::WRITES.get();
         for writer in ["status", "place", "log line", "form", "rename"] {
             let dir = tempfile::tempdir().unwrap();
             let campaign = sample_campaign(dir.path());
@@ -5580,7 +5557,7 @@ mod tests {
             Place::World,
             &format!("{words}Reed's words."),
         );
-        let writes = || crate::note_draft::WRITES.with(std::cell::Cell::get);
+        let writes = || crate::note_draft::WRITES.get();
         let before = writes();
         let (separate, new) = new_identity(&texts, &campaign, &item.entry.path).unwrap();
         assert_eq!(writes() - before, 2, "X5: the words, then the identity");
@@ -6308,7 +6285,7 @@ mod tests {
         }
         index = load(&campaign);
         frames(&mut reader, &index, 3);
-        let reads = || READER_FILE_READS.with(std::cell::Cell::get);
+        let reads = || READER_FILE_READS.get();
         let before = reads();
         frames(&mut reader, &index, 5);
         assert!(
@@ -6446,11 +6423,11 @@ mod tests {
                     // opens or closes in one reader is the only thing that makes the other copy
                     // them.
                     if pass == 3 {
-                        shares = LOG_KEY_SHARES.with(std::cell::Cell::get);
+                        shares = LOG_KEY_SHARES.get();
                     }
                 }
                 assert_eq!(
-                    LOG_KEY_SHARES.with(std::cell::Cell::get),
+                    LOG_KEY_SHARES.get(),
                     shares,
                     "no copy of the Log keys on an unchanged pass"
                 );

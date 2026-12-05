@@ -1819,7 +1819,7 @@ fn next_revision() -> u64 {
 /// unchanged count means that no group of this page changed: a stored edit generation that a
 /// cache reads in constant time. Revisions themselves stay unique across threads.
 pub(super) fn revisions_issued() -> u64 {
-    ISSUED_HERE.with(std::cell::Cell::get)
+    ISSUED_HERE.get()
 }
 
 /// Remove the member at `index`: its data goes with the result to the page's store.
@@ -2542,7 +2542,7 @@ mod tests {
         );
         assert!(encounters.search.is_empty());
         encounters.search = "scout".into();
-        encounters.start_new_draft();
+        encounters.new_encounter();
         assert!(encounters.search.is_empty());
     }
 

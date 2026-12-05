@@ -719,12 +719,7 @@ struct CarryOwner {
     session: Uuid,
 }
 
-impl design::results::Owner for CarryOwner {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(CarryOwner, ());
 
 /// A session's carry-over result in the page's store: its owner only, for the footer's order
 /// (issued at the act) and its press's ticket. Its words and Undo come from `Carries::results`,
@@ -1709,16 +1704,11 @@ mod tests {
         "## Recap of last time\n\n## Plan for tonight\n\n- [[Ashfall]]\n\n## What happened\n\n";
 
     fn fight(name: &str) -> PlanFight {
-        PlanFight {
-            unsourced: None,
-            saved: None,
-            id: uuid::Uuid::nil(),
-            name: name.into(),
-            path: format!("Encounters/{name}.md"),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        }
+        PlanFight::unprepared(
+            uuid::Uuid::nil(),
+            name.into(),
+            format!("Encounters/{name}.md"),
+        )
     }
 
     fn note(dir: &Path, number: u32, title: &str, template: &str) -> Note {

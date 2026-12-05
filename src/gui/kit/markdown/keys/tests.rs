@@ -1018,14 +1018,14 @@ fn a_key_on_a_long_note_prepares_the_blocks_that_hold_it() {
             "## Day\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n",
         ),
     ] {
-        PREPARED.with(|prepared| prepared.set(0));
+        PREPARED.set(0);
         assert!(
             guarded(key, &note, selection, false).is_some(),
             "{key:?} acts on the long note"
         );
         // `guarded` asks both tiers: the whole note once, before and after, and the held block.
         let whole = 2 * note.len();
-        let prepared = PREPARED.with(std::cell::Cell::get) - whole;
+        let prepared = PREPARED.get() - whole;
         assert!(
             prepared <= 2 * (held.len() + 12),
             "{key:?} prepares the block that holds the edit: {prepared} bytes, not {}",

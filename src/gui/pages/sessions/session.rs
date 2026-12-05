@@ -21,7 +21,7 @@ pub(super) enum Shown {
     Recordings,
 }
 
-/// The session pane's footer press: the page's `session_press`.
+/// The session pane's footer press: the page's `gv_session_press`.
 pub(super) fn on_session_press() -> footer::OnPress {
     Rc::new(|root, press, _, _| {
         with_plan(root, |sessions, _, book, plan| {

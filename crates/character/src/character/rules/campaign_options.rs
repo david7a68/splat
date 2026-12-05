@@ -83,12 +83,14 @@ pub(super) fn complete(
         return Err("Unknown campaign option catalogue".into());
     }
     let record = rules.record;
+    let raw_choices = &record.source.raw["choices"];
+    let definitions = list(&raw_choices["choiceDefinitions"]);
     for (feature_id, system) in SYSTEMS {
         let feature = record
             .character
             .features
             .iter()
-            .map(|f| f.get("definition").unwrap_or(f))
+            .map(feature_definition)
             .find(|f| f["id"] == feature_id);
         let Some(feature) = feature else {
             sheet
@@ -96,12 +98,8 @@ pub(super) fn complete(
                 .insert(system.into(), CampaignOptionState::Inactive);
             continue;
         };
-        let choices: Vec<_> = record.source.raw["choices"]
-            .as_object()
-            .into_iter()
-            .flat_map(|groups| groups.iter())
-            .filter(|(key, _)| key.as_str() != "choiceDefinitions")
-            .flat_map(|(_, choices)| list(choices))
+        let choices: Vec<_> = source_choices(raw_choices)
+            .map(|(_, choice)| choice)
             .filter(|c| is_system_choice(c) && c["componentId"] == feature_id)
             .collect();
         if choices.is_empty()
@@ -122,15 +120,7 @@ pub(super) fn complete(
                 continue;
             }
             let option_id = source_id(selected);
-            let scope = format!("{}-{}", choice["componentTypeId"], choice["type"]);
-            let source = list(&choice["options"])
-                .iter()
-                .chain(
-                    list(&record.source.raw["choices"]["choiceDefinitions"])
-                        .iter()
-                        .filter(|d| d["id"] == scope)
-                        .flat_map(|d| list(&d["options"])),
-                )
+            let source = choice_options(choice, definitions)
                 .find(|o| o["id"] == *selected && o.get("description").is_some());
             let spec = catalogue()
                 .options

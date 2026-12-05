@@ -1675,12 +1675,12 @@ mod tests {
             }
         }
         let mut page = TimelinePage::default();
-        let made = VIEWS_MADE.with(std::cell::Cell::get);
+        let made = VIEWS_MADE.get();
         for _ in 0..12 {
             let _ = page.view(&book);
         }
         assert_eq!(
-            VIEWS_MADE.with(std::cell::Cell::get) - made,
+            VIEWS_MADE.get() - made,
             1,
             "twelve reads with an unchanged book and filters work out the list view once"
         );
@@ -1688,11 +1688,7 @@ mod tests {
         for _ in 0..12 {
             let _ = page.view(&book);
         }
-        assert_eq!(
-            VIEWS_MADE.with(std::cell::Cell::get) - made,
-            2,
-            "a new filter, one new view"
-        );
+        assert_eq!(VIEWS_MADE.get() - made, 2, "a new filter, one new view");
     }
 
     /// #979: a search tests only the events its words can match. Books of 300 and of 30,000
@@ -1724,13 +1720,9 @@ mod tests {
             let mut row = Vec::new();
             for words in ["mill", "smugglers", "ill", "old m", "burns."] {
                 page.search = words.to_owned();
-                let before = EVENTS_TESTED.with(std::cell::Cell::get);
+                let before = EVENTS_TESTED.get();
                 let rows = page.view(&book).rows.len();
-                row.push((
-                    words,
-                    EVENTS_TESTED.with(std::cell::Cell::get) - before,
-                    rows,
-                ));
+                row.push((words, EVENTS_TESTED.get() - before, rows));
             }
             page.search.clear();
             assert_eq!(
@@ -1741,7 +1733,7 @@ mod tests {
             // Review R3: the DM types in an event's title beside the list. With Search empty,
             // nothing is indexed; with words, the edited event is found by its new words and
             // the index is not made again.
-            let made = || WORDS_MADE.with(std::cell::Cell::get);
+            let made = || WORDS_MADE.get();
             page.event_words = None;
             for letters in ["L", "La", "Lan"] {
                 book.events_mut()[7].title = letters.to_owned();
@@ -1758,9 +1750,9 @@ mod tests {
             for letters in ["Lant", "Lante", "Lanter", "Lantern road"] {
                 book.events_mut()[7].title = letters.to_owned();
                 book.touch();
-                let before = EVENTS_TESTED.with(std::cell::Cell::get);
+                let before = EVENTS_TESTED.get();
                 let rows = page.view(&book).rows.len();
-                let tested = EVENTS_TESTED.with(std::cell::Cell::get) - before;
+                let tested = EVENTS_TESTED.get() - before;
                 assert!(
                     tested <= 1,
                     "{letters:?}: the edit tests its event only: {tested}"

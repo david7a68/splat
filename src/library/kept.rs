@@ -19,7 +19,7 @@ use crate::content_workspace::{ContentEdits, ManifestWrite};
 use crate::design::{
     self,
     outcome::{KeptLine, KeptOutcome, PaneFrame, Sentence},
-    results::{Ends, Kept, Owner, Ticket},
+    results::{Ends, Kept, Ticket, result_scope},
 };
 use crate::persistence::Module;
 use std::path::PathBuf;
@@ -84,12 +84,7 @@ impl KeptOwner {
     }
 }
 
-impl Owner for KeptOwner {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+result_scope!(KeptOwner, ());
 
 /// A kept result's mark: its owner, for its footer order (and its ticket in a typed footer).
 pub(super) struct KeptMark(KeptOwner);

@@ -738,9 +738,8 @@ fn run_end_undo_and_close() {
     // A run that cannot close quietly (here its file changed on disk) asks first; Keep running
     // and Escape, the safe choice, keep the run at every opening.
     let conflict = |shell: &mut Shell, on: bool| {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             root.app.encounters.run_mut().unwrap().disk_conflict = on;
-            cx.notify();
         });
     };
     conflict(&mut shell, true);
@@ -1074,10 +1073,9 @@ fn run_sync_conflict() {
     });
     shell.click(&current);
     for words in REMINDERS {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().unwrap();
             run.run_command(Command::Condition(at, words.to_owned()));
-            cx.notify();
         });
     }
     shell.update_app(|app| app.encounters.simulate_sync_conflict("Oren Thistlewick"));
@@ -1412,18 +1410,16 @@ fn run_effects_on_rows() {
             .unwrap()
     });
     let add = |shell: &mut Shell, words: &'static str| {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().unwrap();
             run.run_command(Command::Condition(at, words.into()));
-            cx.notify();
         });
     };
     let remove_last = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().unwrap();
             let last = run.state.participants[at].conditions.len() - 1;
             run.run_command(Command::RemoveCondition(at, last));
-            cx.notify();
         });
     };
     add(&mut shell, "Legendary actions 3 uses");
@@ -1494,9 +1490,8 @@ fn run_effects_on_rows() {
     );
     // Copy log puts the run's name and its whole Log on the clipboard, oldest first, as the
     // Log tab shows them newest first.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.encounters.run_mut().unwrap().panel = Panel::Log;
-        cx.notify();
     });
     shell.click("Copy log");
     let (name, log) = shell.read_run(|run| (run.name.clone(), run.state.log.clone()));
@@ -1510,14 +1505,13 @@ fn run_effects_on_rows() {
     let said = |shell: &mut Shell| shell.shows_text("Log copied.");
     assert!(said(&mut shell), "Log copied. shows");
     // A dock roll adds a line with no step: the clipboard no longer holds the whole Log.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app
             .encounters
             .run_mut()
             .unwrap()
             .roll_dice("1d1+3")
-            .unwrap();
-        cx.notify();
+            .unwrap()
     });
     assert!(!said(&mut shell), "a new line ends it");
     shell.click("Copy log");
@@ -1652,9 +1646,8 @@ fn run_effects_on_rows() {
     );
     shell.click("Ember Cultist");
     // Exhaustion moves one level a press, each its own Undo step, and stops at 6 with the reason
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.encounters.run_mut().unwrap().panel = Panel::Conditions;
-        cx.notify();
     });
     let level = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
@@ -1681,10 +1674,7 @@ fn run_effects_on_rows() {
     shell.click("Lower exhaustion");
     assert_eq!(level(&mut shell), Some(5));
     assert_eq!(steps(&mut shell), at_six + 1, "one step a press");
-    shell.update(|root, _, cx| {
-        root.app.encounters.run_mut().unwrap().undo();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());
     assert_eq!(level(&mut shell), Some(6), "Undo takes back one level");
 }
 

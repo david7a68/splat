@@ -92,10 +92,8 @@ pub(crate) fn read_content_again(shell: &mut Shell) {
 /// The evening's session: `The Race`, with the Shrine of Cinders planned for tonight, its note
 /// saved, on the Session page's plan.
 pub(crate) fn the_race_session(shell: &mut Shell) {
-    shell.click_through(&["Session", "New session"]);
-    shell.type_text("The Race");
-    shell.click("Create session");
-    shell.update(|root, _, cx| {
+    crate::gui::pages::sessions::tests::new_session_on_page(shell, "The Race");
+    shell.update_and_notify(|root| {
         let words = root
             .app
             .sessions
@@ -107,7 +105,6 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
         );
         root.app.sessions.gv_note_set(&words);
         root.app.sessions.flush();
-        cx.notify();
     });
     shell.update_app(|app| app.encounters.wait_for_load());
     shell.settle();
@@ -123,12 +120,11 @@ fn show_plan(shell: &mut Shell) {
 /// The Trackers view back at its top, where the Due rows are, as the DM scrolls to them: the
 /// harness presses a target where it was laid out, in view or not.
 fn view_top(shell: &mut Shell) {
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.pages
             .trackers
             .scroll
-            .set_offset(gpui::point(px(0.0), px(0.0)));
-        cx.notify();
+            .set_offset(gpui::point(px(0.0), px(0.0)))
     });
 }
 
@@ -138,7 +134,7 @@ pub(crate) fn press_in_view(shell: &mut Shell, name: &str) {
     let target = shell
         .bounds(name)
         .unwrap_or_else(|| panic!("no target named {name:?}"));
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let scroll = &root.pages.trackers.scroll;
         let (view, now) = (scroll.bounds(), scroll.offset());
         let y = crate::gui::kit::reveal::offset_for(
@@ -149,7 +145,6 @@ pub(crate) fn press_in_view(shell: &mut Shell, name: &str) {
             crate::gui::kit::reveal::Align::Least,
         );
         scroll.set_offset(gpui::point(now.x, y));
-        cx.notify();
     });
     shell.settle();
     shell.click(name);
@@ -378,10 +373,9 @@ fn quick_actions_notices_and_amounts() {
     assert_eq!(shell.read_app(|app| app.trackers.due()), 3);
     press_in_view(&mut shell, "Done: End of month, Day 32");
     shell.settle();
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.timeline.undo_add(&road);
         root.app.timeline.save();
-        cx.notify();
     });
     shell.settle();
     assert_eq!(shell.read_app(|app| app.trackers.due()), 2);
@@ -399,19 +393,13 @@ fn quick_actions_notices_and_amounts() {
     };
     let ledger_path = note.with_file_name(ledger::FILE);
     ledger::commit(&ledger_path, |_| Ok(Op::Restore(vec![(None, wrong)]))).unwrap();
-    shell.update(|root, _, cx| {
-        root.app.trackers.read_disk();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
     shell.settle();
     assert_eq!(shell.read_app(|app| app.trackers.due()), 3);
     // The note's reader in Lookup has each tracker's folded history under the note, drawn by
     // the shared World reader.
     // As the DM looks it up: its name typed in Lookup's search, and the found note opened.
-    shell.update(|root, _, cx| {
-        root.app.lookup.back_from_trackers();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.lookup.back_from_trackers());
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("Tournament");
     // The search shows its best match, the note; Enter closes the result list.
@@ -463,10 +451,7 @@ fn quick_actions_notices_and_amounts() {
         })
         .collect();
     ledger::commit(&ledger_path, |_| Ok(Op::Restore(long))).unwrap();
-    shell.update(|root, _, cx| {
-        root.app.trackers.read_disk();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
     shell.settle();
     assert!(
         shell.has_target("Seals history 602"),
@@ -476,7 +461,7 @@ fn quick_actions_notices_and_amounts() {
             .filter(|name| name.contains("history"))
             .collect::<Vec<_>>()
     );
-    let built = super::history::ROWS_BUILT.with(std::cell::Cell::get);
+    let built = super::history::ROWS_BUILT.get();
     let view = shell.size().height;
     let pitch = crate::gui::theme::Density::Read.control();
     assert!(
@@ -519,11 +504,10 @@ fn quick_actions_notices_and_amounts() {
         .bounds("Seals history 602")
         .map_or(px(0.0), |heading| heading.left());
     shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app
             .world_page
-            .press_note(splat::character::stable_id("Tournament.md"));
-        cx.notify();
+            .press_note(splat::character::stable_id("Tournament.md"))
     });
     shell.settle();
     let headings = crate::gui::kit::probe::find_all("Seals history 602");
@@ -554,7 +538,7 @@ fn quick_actions_notices_and_amounts() {
     );
     // World's reader moves to another note: its range of this history ends, and Lookup's stays.
     let rule = splat::character::stable_id("Tournament.md");
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let other = root
             .app
             .lookup
@@ -568,7 +552,6 @@ fn quick_actions_notices_and_amounts() {
             })
             .expect("another World note");
         root.app.world_page.press_note(other);
-        cx.notify();
     });
     let kept = shell.read(|root| {
         let shown = root.pages.trackers.history_shown.borrow();

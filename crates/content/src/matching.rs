@@ -405,7 +405,7 @@ thread_local! {
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn typo_checks() -> usize {
-    TYPO_CHECKS.with(std::cell::Cell::get)
+    TYPO_CHECKS.get()
 }
 
 #[cfg(test)]
@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(creature("winter wolf", "wolf wintr"), Some(Rank::typo(0)));
         // Review of PR 450: the rank as typed is the creature rank where that fits as typed and
         // none where only a typo fits, and it compares no typo.
-        let checks = TYPO_CHECKS.with(std::cell::Cell::get);
+        let checks = TYPO_CHECKS.get();
         for name in [
             "wolf",
             "wolf spider",
@@ -559,17 +559,13 @@ mod tests {
                 );
             }
         }
-        let after = TYPO_CHECKS.with(std::cell::Cell::get);
+        let after = TYPO_CHECKS.get();
         let typo = Typed::new("wolf wintr");
         assert_eq!(
             typo.creature_as_typed("winter wolf", words("winter wolf")),
             None
         );
-        assert_eq!(
-            TYPO_CHECKS.with(std::cell::Cell::get),
-            after,
-            "a rank as typed compares no typo"
-        );
+        assert_eq!(TYPO_CHECKS.get(), after, "a rank as typed compares no typo");
         assert!(after > checks, "the creature rank above did compare typos");
         // Arrivals' tiers of the search as typed are the same order.
         for name in [

@@ -448,7 +448,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     }
     // The columns are measured again only when their words change: quiet frames do no
     // measuring; moving a row (its number) does.
-    let measured = || super::editor::COLUMNS_MEASURED.with(std::cell::Cell::get);
+    let measured = || super::editor::COLUMNS_MEASURED.get();
     let before = measured();
     shell.frame_cost(5);
     assert_eq!(measured(), before, "quiet frames measure no column");
@@ -832,7 +832,7 @@ fn the_editors_at_the_smallest_window() {
     // where the roster's scroll shows it at its foot, brings its first field whole into the
     // roster's view.
     for _ in 0..6 {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             let last = root
                 .app
                 .encounters
@@ -842,7 +842,6 @@ fn the_editors_at_the_smallest_window() {
             root.app
                 .encounters
                 .roster_act(splat_encounters_ui::encounters::model::RosterAct::Duplicate(last));
-            cx.notify();
         });
     }
     shell.settle();

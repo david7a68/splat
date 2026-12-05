@@ -735,11 +735,6 @@ impl Library {
         self.form = false;
     }
 
-    /// `Reload from disk`.
-    pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
-        self.start_load(ctx, campaigns);
-    }
-
     /// `Manage packages…`: the package form opens, or closes.
     pub fn toggle_package_form(&mut self) {
         self.new_form = false;

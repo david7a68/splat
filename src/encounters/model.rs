@@ -321,11 +321,6 @@ impl Encounters {
         self.message = None;
     }
 
-    /// New encounter, from the list's header or its empty state.
-    pub fn new_encounter(&mut self) {
-        self.start_new_draft();
-    }
-
     /// Reload from disk: a run stays open through it, so only the content is read again.
     pub fn reload_from_disk(
         &mut self,
@@ -1405,11 +1400,6 @@ impl Encounters {
         };
     }
 
-    /// A row's `Make it yours`: a copy of its creature in this campaign.
-    pub fn make_yours(&mut self, slot: usize, active: &Campaign, modules: &[Module]) {
-        self.make_it_yours(slot, active, modules);
-    }
-
     /// Add participants (`add_pane`), as data. The ranking is kept until its key changes.
     pub fn add_view(&mut self, filter: Filter) -> Option<AddView> {
         let snapshot = self.snapshot.as_ref()?;
@@ -1762,7 +1752,7 @@ fn roster_row(
         } else {
             "Edit"
         },
-        // As `make_it_yours` acts: a creature the campaign owns opens in place, any other is copied.
+        // As `make_yours` acts: a creature the campaign owns opens in place, any other is copied.
         make_yours: creature.filter(|c| !c.party).map(|_| {
             let own = resolved
                 .and_then(|id| snapshot.catalogue.entries.get(&id))

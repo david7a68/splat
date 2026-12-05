@@ -16,7 +16,7 @@ use super::{DmScreen, GridId};
 use crate::design::outcome::{
     Done, FaultMessage, KeptOutcome, Messages, PaneFrame, Sentence, Severity, Verb,
 };
-use crate::design::results::{Ends, FailedAct, File, Kept, Limit, Owner, Refusal, Ticket};
+use crate::design::results::{Ends, FailedAct, File, Kept, Limit, Refusal, Ticket, result_scope};
 use std::path::{Path, PathBuf};
 
 /// Why an act does not apply.
@@ -157,12 +157,7 @@ impl crate::design::outcome::Fault for RefusalFault<'_> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreenFile(pub PathBuf);
 
-impl Owner for ScreenFile {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.0
-    }
-}
+result_scope!(ScreenFile, 0: Path);
 
 /// The Undo of one written act: the bytes before it and the bytes it wrote.
 pub struct ScreenUndo {

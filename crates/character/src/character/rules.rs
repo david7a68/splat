@@ -606,95 +606,100 @@ pub(super) fn complete(
     notes.push(creature);
     Ok(())
 }
-fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Import) {
-    let definitions = list(&record.source.raw["choices"]["choiceDefinitions"]);
-    for (group, choices) in record.source.raw["choices"]
+fn source_choices(choices: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    choices
         .as_object()
         .into_iter()
-        .flat_map(|o| o.iter())
-        .filter(|(k, _)| k.as_str() != "choiceDefinitions")
-    {
-        for c in list(choices) {
-            let selected_id = &c["optionValue"];
-            let definition_key = format!("{}-{}", c["componentTypeId"], c["type"]);
-            let defined_options = definitions
-                .iter()
-                .filter(|d| d["id"] == definition_key)
-                .flat_map(|d| list(&d["options"]));
-            let mut selected = if selected_id.is_null() {
-                None
-            } else {
-                list(&c["options"])
-                    .iter()
-                    .chain(defined_options)
-                    .find(|o| o["id"] == *selected_id)
-                    .and_then(|o| o["label"].as_str())
-                    .map(str::to_owned)
-            };
-            if selected.is_none() && !selected_id.is_null() {
-                selected = list(&record.source.raw["options"][group])
-                    .iter()
-                    .find(|o| {
-                        o["componentId"] == c["componentId"]
-                            && o["definition"]["id"] == *selected_id
-                    })
-                    .and_then(|o| o["definition"]["name"].as_str())
-                    .map(str::to_owned);
-            }
-            if selected.is_none() && c["type"] == 7 {
-                selected = list(&record.source.raw["classes"])
-                    .iter()
-                    .find(|class| {
-                        class["subclassDefinition"]["id"] == *selected_id && !selected_id.is_null()
-                    })
-                    .and_then(|class| class["subclassDefinition"]["name"].as_str())
-                    .map(str::to_owned);
-            }
-            let active = record
-                .character
-                .features
-                .iter()
-                .any(|f| f.get("definition").unwrap_or(f)["id"] == c["componentId"])
-                || group == "background";
-            let label = c["label"]
-                .as_str()
-                .filter(|s| !s.is_empty())
+        .flatten()
+        .filter(|(key, _)| key.as_str() != "choiceDefinitions")
+        .flat_map(|(group, rows)| list(rows).iter().map(move |row| (group, row)))
+}
+
+/// A choice can include its own options. The provider catalogue supplies options for its scope.
+fn choice_options<'a>(
+    choice: &'a Value,
+    definitions: &'a [Value],
+) -> impl Iterator<Item = &'a Value> {
+    let scope = format!("{}-{}", choice["componentTypeId"], choice["type"]);
+    list(&choice["options"]).iter().chain(
+        definitions
+            .iter()
+            .filter(move |definition| definition["id"] == scope)
+            .flat_map(|definition| list(&definition["options"])),
+    )
+}
+
+fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Import) {
+    let choices = &record.source.raw["choices"];
+    let definitions = list(&choices["choiceDefinitions"]);
+    for (group, c) in source_choices(choices) {
+        let selected_id = &c["optionValue"];
+        let mut selected = if selected_id.is_null() {
+            None
+        } else {
+            choice_options(c, definitions)
+                .find(|o| o["id"] == *selected_id)
+                .and_then(|o| o["label"].as_str())
                 .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    record
-                        .character
-                        .features
-                        .iter()
-                        .map(|f| f.get("definition").unwrap_or(f))
-                        .find(|f| f["id"] == c["componentId"])
-                        .map(|f| string(&f["name"]).into())
-                        .unwrap_or_else(|| "Future class choice".into())
-                });
-            if active
-                && selected.is_none()
-                && c["isOptional"] != true
-                && !campaign_options::is_system_choice(c)
-            {
-                report.required_inputs.push(Gap {
-                    path: format!(
-                        "choices/{group}/{}/{}",
-                        source_id(&c["componentId"]),
-                        source_id(&c["id"])
-                    ),
-                    reason: format!(
-                        "{label}: source choice is unset or its selected label is unavailable."
-                    ),
-                });
-            }
-            sheet.choices.push(Choice {
-                source_id: source_id(&c["id"]),
-                component_id: source_id(&c["componentId"]),
-                category: group.clone(),
-                label,
-                selected_option_id: (!selected_id.is_null()).then(|| source_id(selected_id)),
-                selected,
+        };
+        if selected.is_none() && !selected_id.is_null() {
+            selected = list(&record.source.raw["options"][group])
+                .iter()
+                .find(|o| {
+                    o["componentId"] == c["componentId"] && o["definition"]["id"] == *selected_id
+                })
+                .and_then(|o| o["definition"]["name"].as_str())
+                .map(str::to_owned);
+        }
+        if selected.is_none() && c["type"] == 7 {
+            selected = list(&record.source.raw["classes"])
+                .iter()
+                .find(|class| {
+                    class["subclassDefinition"]["id"] == *selected_id && !selected_id.is_null()
+                })
+                .and_then(|class| class["subclassDefinition"]["name"].as_str())
+                .map(str::to_owned);
+        }
+        let feature = record
+            .character
+            .features
+            .iter()
+            .map(feature_definition)
+            .find(|f| f["id"] == c["componentId"]);
+        let active = feature.is_some() || group == "background";
+        let label = c["label"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                feature
+                    .map(|f| string(&f["name"]).into())
+                    .unwrap_or_else(|| "Future class choice".into())
+            });
+        if active
+            && selected.is_none()
+            && c["isOptional"] != true
+            && !campaign_options::is_system_choice(c)
+        {
+            report.required_inputs.push(Gap {
+                path: format!(
+                    "choices/{group}/{}/{}",
+                    source_id(&c["componentId"]),
+                    source_id(&c["id"])
+                ),
+                reason: format!(
+                    "{label}: source choice is unset or its selected label is unavailable."
+                ),
             });
         }
+        sheet.choices.push(Choice {
+            source_id: source_id(&c["id"]),
+            component_id: source_id(&c["componentId"]),
+            category: group.clone(),
+            label,
+            selected_option_id: (!selected_id.is_null()).then(|| source_id(selected_id)),
+            selected,
+        });
     }
 }
 fn bind_spells(record: &EntitySnapshot, sheet: &mut Sheet, fields: &Value) {

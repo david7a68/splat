@@ -63,12 +63,7 @@ struct PageKept(crate::world::PageResult);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PageSlot;
 
-impl design::results::Owner for PageSlot {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(PageSlot, ());
 
 impl design::results::Kept for PageKept {
     type Owner = PageSlot;
@@ -86,12 +81,7 @@ struct MarkerCopied(String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MarkerSlot;
 
-impl design::results::Owner for MarkerSlot {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(MarkerSlot, ());
 
 impl design::results::Kept for MarkerCopied {
     type Owner = MarkerSlot;
@@ -109,12 +99,7 @@ struct TickOwner {
     at: usize,
 }
 
-impl design::results::Owner for TickOwner {
-    type Scope = Uuid;
-    fn scope(&self) -> &Uuid {
-        &self.campaign
-    }
-}
+design::results::result_scope!(TickOwner, campaign: Uuid);
 
 /// A tick's result lives while its note holds the ticked line where the tick wrote it (the
 /// check of the notes after each load, `disk_changed`), until its Undo, or a new tick of that
@@ -1739,7 +1724,7 @@ mod tests {
     fn groups_found_once_per_load_and_search() {
         let dir = tempfile::tempdir().unwrap();
         let (_, index) = held_npc_campaign(dir.path());
-        let searches = || GROUP_SEARCHES.with(std::cell::Cell::get);
+        let searches = || GROUP_SEARCHES.get();
         let mut page = WorldPage::default();
         let before = searches();
         assert!(!page.groups(&index).is_empty());

@@ -902,13 +902,9 @@ mod tests {
         // here shows the matcher adds no try per place on top of it.
         let run = "a".repeat(20_000);
         let query = format!("{}b", "a".repeat(10_000));
-        TRIED.with(|tried| tried.set(0));
+        TRIED.set(0);
         assert!(matches(&run, 0..run.len(), &query).is_empty());
-        assert_eq!(
-            TRIED.with(std::cell::Cell::get),
-            0,
-            "the near miss tries nothing"
-        );
+        assert_eq!(TRIED.get(), 0, "the near miss tries nothing");
     }
 
     /// The words are made ready (`Needle`) once for each change of them: the moves of a frame
@@ -917,7 +913,7 @@ mod tests {
     #[test]
     fn the_words_are_made_ready_once_for_each_change() {
         let handle = FindHandle::default();
-        NEEDLES.with(|needles| needles.set(0));
+        NEEDLES.set(0);
         handle.step(Move::Open(Origin::Outside(None)));
         assert!(handle.query().is_none(), "no words, no query");
         handle.step(Move::Words("Café 🐉".into()));
@@ -941,11 +937,7 @@ mod tests {
         );
         handle.step(Move::Words("ash".into()));
         assert_ne!(handle.query().expect("the query").revision(), first);
-        assert_eq!(
-            NEEDLES.with(std::cell::Cell::get),
-            2,
-            "one needle per change"
-        );
+        assert_eq!(NEEDLES.get(), 2, "one needle per change");
         handle.step(Move::Close);
         assert!(handle.query().is_none(), "a closed bar has no query");
     }

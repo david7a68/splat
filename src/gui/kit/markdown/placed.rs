@@ -1061,7 +1061,7 @@ impl PlacedRows {
                 );
             }
         });
-        let fresh = CHECK_EVERY_ROW.with(std::cell::Cell::get).then(|| {
+        let fresh = CHECK_EVERY_ROW.get().then(|| {
             let mut sum = layout.height(Slot::Hole);
             let covered = layout
                 .hole

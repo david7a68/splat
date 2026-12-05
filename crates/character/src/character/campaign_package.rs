@@ -498,6 +498,11 @@ impl Manifest {
     fn routes_text(&self, campaign: Uuid) -> Result<String, String> {
         self.patched(campaign, false)
     }
+    fn write(&self, saving: &Saving, campaign: &Path, owner: Uuid) -> Result<(), String> {
+        let text = self.text(owner)?;
+        let path = campaign.join(MANIFEST);
+        replace(saving, &path, self.previous.as_deref(), &text)
+    }
     fn patched(&self, campaign: Uuid, with_moves: bool) -> Result<String, String> {
         let base = self.previous.clone().unwrap_or_else(|| {
             format!(
@@ -764,9 +769,7 @@ pub(super) fn route(
                 // note that is not one file now (or is gone) is away: the stored link stands.
                 let found = match destinations.target(*package, route.id) {
                     Ok(live) => {
-                        if let Ok(Some(write)) =
-                            package_write(&live, Some(entry), std::slice::from_ref(&key))
-                        {
+                        if let Ok(Some(write)) = package_write(&live, None, Some(entry), &key) {
                             shared.push(write);
                         }
                         Some(live.path())
@@ -817,32 +820,29 @@ pub(super) fn route(
         owing,
     })
 }
-/// Adds D&D Beyond IDs to a shared note. A note that holds one item or spell also takes what it
+/// Adds a D&D Beyond ID to a shared note. A note that holds one item or spell also takes what it
 /// lacks from the definition. A note with other kinds of content, such as a species note with
 /// many traits, takes only the IDs: rule data stays in the conversion list. Its own values and
 /// words stay. None means nothing to add. Another note at its path is refused, by the bytes read.
+/// A pending change supplies the current text while keeping the original bytes for the write.
 fn package_write(
     live: &Live,
+    pending: Option<&SharedWrite>,
     note: Option<&Entry>,
-    ids: &[String],
+    identity: &str,
 ) -> Result<Option<SharedWrite>, String> {
     let path = live.path();
-    if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
-        return Err("This package file is read only.".into());
-    }
-    let previous = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
-    package_change(live, &previous, &previous, note, ids)
-}
-/// `package_write` on `current`, a text that another change of this Apply already made of the
-/// file's `previous` bytes.
-fn package_change(
-    live: &Live,
-    previous: &str,
-    current: &str,
-    note: Option<&Entry>,
-    ids: &[String],
-) -> Result<Option<SharedWrite>, String> {
-    let path = live.path();
+    let read;
+    let (previous, current) = match pending {
+        Some(write) => (write.previous.as_str(), write.text.as_str()),
+        None => {
+            if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
+                return Err("This package file is read only.".into());
+            }
+            read = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
+            (read.as_str(), read.as_str())
+        }
+    };
     let target = Entry::parse(&path.to_string_lossy(), current)?;
     if live.id() != target.id {
         return Err(format!("Another note is at {}.", path.display()));
@@ -850,8 +850,8 @@ fn package_change(
     let mut merged = serde_json::to_value(&target.fields).map_err(|e| e.to_string())?;
     let mut changed = Vec::new();
     let mut listed = listed_ids(&target);
-    if ids.iter().any(|id| !listed.contains(id)) {
-        listed.extend(ids.iter().cloned());
+    if !listed.iter().any(|id| id == identity) {
+        listed.push(identity.to_owned());
         listed.sort();
         listed.dedup();
         merged[DNDBEYOND_IDS] = json!(listed);
@@ -1322,18 +1322,7 @@ fn check_with(
                         for holder in list {
                             let generated =
                                 holder.note.and_then(|note| generated_entry(campaign, note));
-                            let ids = std::slice::from_ref(*source);
-                            let change = match &write {
-                                Some(earlier) => package_change(
-                                    live,
-                                    &earlier.previous,
-                                    &earlier.text,
-                                    generated.as_ref(),
-                                    ids,
-                                ),
-                                None => package_write(live, generated.as_ref(), ids),
-                            };
-                            match change {
+                            match package_write(live, write.as_ref(), generated.as_ref(), source) {
                                 Err(reason) => return Some(reason),
                                 Ok(Some(next)) => write = Some(next),
                                 Ok(None) => {}
@@ -1963,13 +1952,7 @@ fn apply_lines(
                         let committed = failed.map_or_else(
                             || {
                                 let owner = destinations.owner(campaign)?;
-                                let text = planned.manifest.text(owner)?;
-                                replace(
-                                    &saving,
-                                    &campaign.join(MANIFEST),
-                                    manifest.previous.as_deref(),
-                                    &text,
-                                )
+                                planned.manifest.write(&saving, campaign, owner)
                             },
                             Err,
                         );
@@ -2122,18 +2105,7 @@ fn plan_moves(
                         let generated = found
                             .here()
                             .and_then(|entry| generated_entry(campaign, entry));
-                        let ids = std::slice::from_ref(key);
-                        let change = match writes.get(&to.path) {
-                            Some(earlier) => package_change(
-                                &live,
-                                &earlier.previous,
-                                &earlier.text,
-                                generated.as_ref(),
-                                ids,
-                            ),
-                            None => package_write(&live, generated.as_ref(), ids),
-                        };
-                        match change {
+                        match package_write(&live, writes.get(&to.path), generated.as_ref(), key) {
                             Err(reason) => {
                                 refusal = Some(reason);
                                 break;
@@ -2507,22 +2479,14 @@ fn clean_up(
         manifest.moves.remove(key);
         cleaned.push((key.clone(), Outcome::Moved { archived, kept }));
     }
-    if !cleaned.is_empty() {
-        let saved = manifest.text(Uuid::nil()).and_then(|text| {
-            replace(
-                saving,
-                &campaign.join(MANIFEST),
-                manifest.previous.as_deref(),
-                &text,
-            )
-        });
-        if let Err(error) = saved {
-            // The records are still on disk; a second finish finds the notes gone.
-            for (key, _) in cleaned {
-                outcomes.insert(key, unfinished(&error));
-            }
-            return outcomes;
+    if !cleaned.is_empty()
+        && let Err(error) = manifest.write(saving, campaign, Uuid::nil())
+    {
+        // The records are still on disk; a second finish finds the notes gone.
+        for (key, _) in cleaned {
+            outcomes.insert(key, unfinished(&error));
         }
+        return outcomes;
     }
     outcomes.extend(cleaned);
     outcomes
@@ -2655,14 +2619,7 @@ fn remove(
     if routes_gone.is_empty() {
         return;
     }
-    let saved = manifest.text(Uuid::nil()).and_then(|text| {
-        replace(
-            saving,
-            &campaign.join(MANIFEST),
-            manifest.previous.as_deref(),
-            &text,
-        )
-    });
+    let saved = manifest.write(saving, campaign, Uuid::nil());
     for (at, archived) in routes_gone {
         outcomes[at] = Some(match &saved {
             Ok(()) => Outcome::Removed { archived },
@@ -2698,13 +2655,7 @@ pub(super) fn followed(saving: &Saving, campaign: &Path, sheet: Uuid) -> Result<
     if !paid {
         return Ok(());
     }
-    let text = manifest.text(Uuid::nil())?;
-    replace(
-        saving,
-        &campaign.join(MANIFEST),
-        manifest.previous.as_deref(),
-        &text,
-    )
+    manifest.write(saving, campaign, Uuid::nil())
 }
 
 /// What a removal did with a note.
@@ -5547,9 +5498,9 @@ mod tests {
                 )
                 .unwrap();
             }
-            proof::WALKED.with(|count| count.set(0));
+            proof::WALKED.set(0);
             review(campaign.path(), &none(), &records);
-            proof::WALKED.with(std::cell::Cell::get)
+            proof::WALKED.get()
         };
         let (once, twice) = (walk(100), walk(200));
         assert!(
@@ -5769,8 +5720,9 @@ mod tests {
         assert!(
             package_write(
                 &enabled(&folder).target(PACKAGE, WAND).unwrap(),
+                None,
                 Some(&note),
-                &[IDENTITY.into()],
+                IDENTITY,
             )
             .is_err()
         );
@@ -5799,7 +5751,7 @@ mod tests {
         .unwrap();
         let destinations = enabled(shared.path());
         let live = destinations.target(PACKAGE, WAND).unwrap();
-        let write = package_write(&live, Some(&note), &["feature:1".into()])
+        let write = package_write(&live, None, Some(&note), "feature:1")
             .unwrap()
             .unwrap();
         assert!(write.text.contains("- feature:1"));

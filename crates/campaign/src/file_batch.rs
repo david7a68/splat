@@ -585,7 +585,7 @@ pub fn sync_folder(path: &Path) -> std::io::Result<()> {
 /// The folder sync of this module's writes; a test can make it fail.
 fn synced(folder: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
-    if FAILING_SYNC.with(std::cell::Cell::get) {
+    if FAILING_SYNC.get() {
         return Err(io::Error::other("folder sync failed (test)"));
     }
     sync_folder(folder)

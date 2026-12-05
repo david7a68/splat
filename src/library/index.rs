@@ -1357,9 +1357,9 @@ mod tests {
             }
             loaded.uses = None;
             loaded.fixture_changed();
-            NOTES_READ.with(|read| read.set(0));
+            NOTES_READ.set(0);
             let index = loaded.index();
-            let built = NOTES_READ.with(|read| read.replace(0));
+            let built = NOTES_READ.replace(0);
             assert_eq!(built, loaded.notes.len(), "the index reads each note once");
             // Gargantuan: only the three are. Coastal: the three and every creature of any
             // habitat, so the filter alone reads many, and the words are the narrowest.
@@ -1404,10 +1404,10 @@ mod tests {
                     gargantuan.clone(),
                 ),
             ] {
-                crate::matching::POSTINGS_READ.with(|read| read.set(0));
+                crate::matching::POSTINGS_READ.set(0);
                 let found = index.find(&loaded, place, query, &filter);
-                let read = NOTES_READ.with(|read| read.replace(0));
-                let posted = crate::matching::POSTINGS_READ.with(|read| read.replace(0));
+                let read = NOTES_READ.replace(0);
+                let posted = crate::matching::POSTINGS_READ.replace(0);
                 assert!(
                     read <= 4 && posted <= 12 && !found.is_empty(),
                     "{query:?}: notes its words and facts do not match cost nothing more \
@@ -1424,11 +1424,7 @@ mod tests {
                 let last = found.note(found.len() - 1).expect("the scope has notes");
                 assert_eq!(found.row_of(last), Some(found.len() - 1));
             }
-            assert_eq!(
-                NOTES_READ.with(|read| read.replace(0)),
-                0,
-                "the whole scope reads no note"
-            );
+            assert_eq!(NOTES_READ.replace(0), 0, "the whole scope reads no note");
             // A section, and an unreadable kind with nothing typed, are their own postings too.
             for place in [
                 (Scope::Builtin, Section::Creatures, None),
@@ -1439,8 +1435,8 @@ mod tests {
             }
             assert_eq!(
                 (
-                    NOTES_READ.with(|read| read.replace(0)),
-                    crate::matching::POSTINGS_READ.with(|read| read.replace(0)),
+                    NOTES_READ.replace(0),
+                    crate::matching::POSTINGS_READ.replace(0),
                 ),
                 (0, 0),
                 "a section reads no note and no posting"
@@ -1449,31 +1445,27 @@ mod tests {
             let _ = index.total(Scope::All);
             let _ = index.section_counts(Scope::Uses);
             let _ = index.unreadable_counts(Scope::Builtin);
-            assert_eq!(
-                NOTES_READ.with(std::cell::Cell::get),
-                0,
-                "a count reads no note"
-            );
+            assert_eq!(NOTES_READ.get(), 0, "a count reads no note");
             // A change of one note reads and splits into words only that note (its old and
             // new words), and the next search finds it under its new name, reading only it: the
             // index followed the change, and nothing is built again.
             let at = loaded.notes.len() - 1;
-            CHOICES_SORTED.with(|sorted| sorted.set(0));
+            CHOICES_SORTED.set(0);
             for _ in 0..3 {
                 let _ = loaded.index().choices(Scope::All);
             }
             assert_eq!(
-                CHOICES_SORTED.with(|sorted| sorted.replace(0)),
+                CHOICES_SORTED.replace(0),
                 1,
                 "the filter menu's choices are made once and shared from frame to frame"
             );
-            NOTES_READ.with(|read| read.set(0));
-            FACTS_COUNTED.with(|counted| counted.set(0));
-            crate::matching::DOCUMENTS_TOKENISED.with(|count| count.set(0));
+            NOTES_READ.set(0);
+            FACTS_COUNTED.set(0);
+            crate::matching::DOCUMENTS_TOKENISED.set(0);
             loaded.edit(at, |note| {
                 note.entry.as_mut().expect("a creature").name = "Zephyr Runner".into();
             });
-            let counted = FACTS_COUNTED.with(|counted| counted.replace(0));
+            let counted = FACTS_COUNTED.replace(0);
             assert!(
                 counted <= 8,
                 "one change counts that note's facts out and in, in its scopes: {counted}"
@@ -1487,8 +1479,8 @@ mod tests {
             );
             assert_eq!(found.notes(), [at]);
             let work = (
-                NOTES_READ.with(|read| read.replace(0)),
-                crate::matching::DOCUMENTS_TOKENISED.with(|count| count.replace(0)),
+                NOTES_READ.replace(0),
+                crate::matching::DOCUMENTS_TOKENISED.replace(0),
             );
             assert_eq!(
                 work,
@@ -1513,8 +1505,8 @@ mod tests {
                 "{moved} is found under the number it took"
             );
             let work = (
-                NOTES_READ.with(|read| read.replace(0)),
-                crate::matching::DOCUMENTS_TOKENISED.with(|count| count.replace(0)),
+                NOTES_READ.replace(0),
+                crate::matching::DOCUMENTS_TOKENISED.replace(0),
             );
             assert!(
                 work.0 <= 3 && work.1 <= 4,

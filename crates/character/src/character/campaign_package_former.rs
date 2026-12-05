@@ -129,10 +129,10 @@ mod tests {
             )
             .unwrap();
             fs::write(campaign.path().join(MANIFEST), older).unwrap();
-            super::super::proof::WALKED.with(|walked| walked.set(0));
+            super::super::proof::WALKED.set(0);
             let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
             assert_eq!(manifest.routes.len() as u128, count);
-            super::super::proof::WALKED.with(std::cell::Cell::get)
+            super::super::proof::WALKED.get()
         };
         let (once, twice) = (walk(40), walk(80));
         assert!(

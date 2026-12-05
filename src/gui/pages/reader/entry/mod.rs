@@ -951,7 +951,7 @@ fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<(Vec<usize>, usi
     let counts = || {
         (
             crate::library::view::entry_work_done(),
-            kit::markdown::WORDS_COMPARED.with(std::cell::Cell::get),
+            kit::markdown::WORDS_COMPARED.get(),
         )
     };
     let before = counts();

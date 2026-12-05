@@ -313,11 +313,6 @@ impl Trackers {
         &self.problems
     }
 
-    /// `Trackers.md` of the campaign, while one is open.
-    pub fn ledger_path(&self) -> Option<std::path::PathBuf> {
-        self.path()
-    }
-
     /// `Try again` on a ledger that cannot be read, pressed by `asker`: read it again now.
     pub fn read_again(&mut self, asker: Asker) {
         self.press_in_view(Act::ReadAgain, asker);

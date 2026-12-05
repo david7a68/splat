@@ -35,10 +35,7 @@ fn link_and_folder() {
             .id
     });
     let open = |shell: &mut Shell, id: uuid::Uuid| {
-        shell.update(|root, _, cx| {
-            root.app.campaigns.choose(Some(id));
-            cx.notify();
-        });
+        shell.update_and_notify(|root| root.app.campaigns.choose(Some(id)));
         shell.read_app(|app| app.campaign_tab())
     };
     assert_eq!(open(&mut shell, other), CampaignTab::Packages);
@@ -240,10 +237,10 @@ fn packages_choose_and_discard() {
     );
     // Review 2 P3: the built-in package's thousands of entries are filtered and sorted once,
     // not on each frame; the list builds only the rows it shows.
-    let sorts = || crate::campaign_content::view::ENTRY_SORTS.with(std::cell::Cell::get);
+    let sorts = || crate::campaign_content::view::ENTRY_SORTS.get();
     // #979: the affected encounters and each package's counts are kept with the snapshot, so a
     // quiet frame reads no catalogue entry either.
-    let catalogue = || crate::campaign_content::view::CATALOGUE_READ.with(std::cell::Cell::get);
+    let catalogue = || crate::campaign_content::view::CATALOGUE_READ.get();
     let before = (sorts(), catalogue());
     shell.frame_cost(5);
     assert_eq!(sorts(), before.0, "a quiet frame sorts no entries");
@@ -1197,8 +1194,8 @@ fn packages_review_and_apply() {
     checked(&mut shell);
     let (rows, apply, _) = review(&mut shell);
     assert_eq!((rows.len(), apply.as_str()), (17, "Apply 16 changes"));
-    let wordings = || crate::campaign_content::view::REVIEW_WORDINGS.with(std::cell::Cell::get);
-    let built = || super::packages::REVIEW_ROWS_BUILT.with(std::cell::Cell::get);
+    let wordings = || crate::campaign_content::view::REVIEW_WORDINGS.get();
+    let built = || super::packages::REVIEW_ROWS_BUILT.get();
     let (worded, made) = (wordings(), built());
     shell.frame_cost(5);
     assert_eq!(wordings(), worded, "quiet frames word no row");
@@ -1236,7 +1233,7 @@ fn packages_review_and_apply() {
                 }])
                 .collect(),
         );
-        let reports = || crate::campaign_content::APPLIED_WORDINGS.with(std::cell::Cell::get);
+        let reports = || crate::campaign_content::APPLIED_WORDINGS.get();
         let before = reports();
         shell.update_app(move |app| app.campaign_content.show_applied(report));
         assert_eq!(
@@ -1326,9 +1323,7 @@ fn data_integrity() {
     );
     shell.click("id:encounter-back");
     // 02: a session note copied outside Splat: both files claim one session.
-    shell.click_through(&["Session", "New session"]);
-    shell.type_text("A long meeting name");
-    shell.click("Create session");
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "A long meeting name");
     let folder = crate::sessions::folder(&campaign).unwrap();
     let note = crate::sessions::list_notes(&folder).remove(0);
     let copy = folder.join("Session 0.md");

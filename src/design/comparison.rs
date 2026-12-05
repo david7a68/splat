@@ -1,5 +1,6 @@
 //! Align equal source lines before counting, marking or navigating changes.
 
+#[cfg(test)]
 pub(super) struct Comparison<'a> {
     pub columns: [Vec<Option<&'a str>>; 2],
     pub changed: usize,
@@ -58,7 +59,7 @@ impl Layout {
 /// row's line on each side (`None`: no line there), how many rows differ, and the first row of
 /// each run of differing rows (a `Next difference` stop). For a view that keeps it between
 /// frames itself (the GPUI comparison keeps it until either text changes).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Aligned {
     pub rows: Vec<[Option<String>; 2]>,
     pub changed: usize,
@@ -81,6 +82,7 @@ pub fn aligned(text: [&str; 2]) -> Aligned {
     }
 }
 
+#[cfg(test)]
 impl<'a> Comparison<'a> {
     /// Uncached: a UI that keeps its own copy of the result (`kit::comparison`) calls this once
     /// per pair of texts.

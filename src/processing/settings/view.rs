@@ -51,12 +51,7 @@ pub enum Press {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordingForm;
 
-impl crate::design::results::Owner for RecordingForm {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(RecordingForm, ());
 
 /// `Discard` of the form: the draft it dropped.
 pub struct FormDiscard {
@@ -88,12 +83,7 @@ impl FormDiscard {
     }
 }
 
-impl crate::design::results::Owner for Prompt {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(Prompt, ());
 
 /// A `Reset` of an instruction: the DM's words it replaced.
 pub struct PromptReset {

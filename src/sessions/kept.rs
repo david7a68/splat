@@ -1,7 +1,7 @@
 //! The Session page's kept results, each kind in its own `design::Results` store, with its owner
 //! and the events that end it (`Kept::ENDS`). The store issues each result's order at the act,
 //! and a footer press reaches its own entry by the press's ticket.
-use crate::design::results::{DiskChanged, Ends, Kept, Owner, OwnerChanged, Press};
+use crate::design::results::{DiskChanged, Ends, Kept, OwnerChanged, Press, result_scope};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -13,12 +13,7 @@ pub(super) struct Page {
     pub root: PathBuf,
 }
 
-impl Owner for Page {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.root
-    }
-}
+result_scope!(Page, root: Path);
 
 /// One session of a campaign's session folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,12 +22,7 @@ pub(super) struct OfSession {
     pub session: Option<Uuid>,
 }
 
-impl Owner for OfSession {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.root
-    }
-}
+result_scope!(OfSession, root: Path);
 
 /// One campaign's session folder setting: the Session folder form (Campaign's Link and folder
 /// page). It is the campaign's folder, not the session folder, because a move changes the
@@ -42,12 +32,7 @@ pub(super) struct FolderLink {
     pub campaign: PathBuf,
 }
 
-impl Owner for FolderLink {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.campaign
-    }
-}
+result_scope!(FolderLink, campaign: Path);
 
 /// `Moved <counts> to <folder>.`: Move files and save moved the session files of one campaign.
 pub(super) struct FolderMoved {
@@ -110,12 +95,7 @@ pub(super) struct DraftFile {
     pub path: PathBuf,
 }
 
-impl Owner for DraftFile {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.path
-    }
-}
+result_scope!(DraftFile, path: Path);
 
 /// `Reloaded from disk. …` with `Undo reload`, or `Draft discarded.` with `Undo discard`: the
 /// words a draft's warning dropped (M0437). The words stay with the draft (`Draft::dropped`),
@@ -211,12 +191,7 @@ pub(super) struct Template {
     pub path: PathBuf,
 }
 
-impl Owner for Template {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.root
-    }
-}
+result_scope!(Template, root: Path);
 
 /// `Deleted “<template>”.` and `Undo delete`: the template's file, name and the exact words it
 /// held, which the Undo puts back at that same path.
@@ -273,12 +248,7 @@ pub(super) struct PlanOwner {
     pub kind: PlanKind,
 }
 
-impl Owner for PlanOwner {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.root
-    }
-}
+result_scope!(PlanOwner, root: Path);
 
 /// A plan result in the plan's store: its owner only, for the footer's order (issued at the act)
 /// and the press's ticket. Its words and its Undo come from the data its kind holds, which ends

@@ -1062,12 +1062,7 @@ pub enum FormOf {
     New,
 }
 
-impl crate::design::results::Owner for FormOf {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(FormOf, ());
 
 /// The values Discard dropped from a form: `Undo discard` puts them back into that form. It
 /// ends with the next edit, Save or Discard of the same form, its Undo, a change of the

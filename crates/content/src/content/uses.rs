@@ -79,6 +79,36 @@ pub fn of_file(text: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
     targets
 }
 
+/// The byte range and inner text of each closed wiki link, in source order.
+/// `opening` is `[[` for ordinary links, or a specific opening such as `[[Timeline#^`.
+/// An unfinished link and the text after its opening stay outside the returned ranges.
+pub fn link_spans<'a>(
+    text: &'a str,
+    opening: &'static str,
+) -> impl Iterator<Item = (std::ops::Range<usize>, &'a str)> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let start = from + text[from..].find(opening)?;
+        let inner = start + opening.len();
+        let end = inner + text[inner..].find("]]")?;
+        from = end + 2;
+        Some((start..from, &text[inner..end]))
+    })
+}
+
+/// Copy the text around its links exactly. Each complete link supplies its own replacement.
+pub fn map_link_words<'a>(text: &'a str, words: impl Fn(&'a str) -> &'a str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (range, inner) in link_spans(text, "[[") {
+        out.push_str(&text[from..range.start]);
+        out.push_str(words(inner));
+        from = range.end;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// The targets of the `[[links]]` and `![[embeds]]` a reader shows: outside fenced and inline
 /// code, and outside comments.
 pub fn visible_links(text: &str) -> Vec<String> {
@@ -95,18 +125,12 @@ pub fn visible_links(text: &str) -> Vec<String> {
             continue;
         }
         for part in line.split('`').step_by(2) {
-            let mut rest = part;
-            while let Some(start) = rest.find("[[") {
-                let inner = &rest[start + 2..];
-                let Some(end) = inner.find("]]") else {
-                    break;
-                };
-                let target = inner[..end].split('|').next().unwrap_or("");
+            for (_, inner) in link_spans(part, "[[") {
+                let target = inner.split('|').next().unwrap_or("");
                 let target = target.trim_end_matches('\\').trim();
                 if !target.is_empty() {
                     found.push(target.to_owned());
                 }
-                rest = &inner[end + 2..];
             }
         }
     }

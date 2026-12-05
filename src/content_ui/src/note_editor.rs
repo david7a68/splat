@@ -323,7 +323,7 @@ thread_local! {
 /// frame splits nothing).
 #[cfg(any(test, feature = "test-support"))]
 pub fn splits() -> usize {
-    SPLITS.with(std::cell::Cell::get)
+    SPLITS.get()
 }
 
 /// Where segments start, in order: it only grows at its end, so no start is put in the middle

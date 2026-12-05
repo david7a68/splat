@@ -298,7 +298,7 @@ fn measured(content: impl IntoElement) -> AnyElement {
 
 /// A row of stat tiles that breaks evenly: six across, or three, or two.
 fn tiles(children: Vec<AnyElement>) -> AnyElement {
-    let across = tile_columns(ROOM.with(std::cell::Cell::get));
+    let across = tile_columns(ROOM.get());
     measured(
         kit::flex_row()
             .flex_wrap()
@@ -319,7 +319,7 @@ fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -
 /// two-tile column and the rest; else two halves. The items fill each column in turn, top to
 /// bottom.
 pub(super) fn columns(items: Vec<AnyElement>) -> AnyElement {
-    let spans: &[usize] = match tile_columns(ROOM.with(std::cell::Cell::get)) {
+    let spans: &[usize] = match tile_columns(ROOM.get()) {
         6 => &[2, 2, 2],
         3 => &[2, 1],
         _ => &[1, 1],

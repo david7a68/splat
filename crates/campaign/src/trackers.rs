@@ -153,6 +153,16 @@ impl Does {
 }
 
 impl Quick {
+    /// A top-level `add` or `set` changes the line whose action was pressed.
+    fn one_change(&self) -> Change {
+        Change {
+            tracker: None,
+            instance: None,
+            add: self.add.clone(),
+            set: self.set,
+        }
+    }
+
     /// What it does (`Does`): what tells it from another action of its label.
     pub fn does(&self) -> Does {
         Does {
@@ -654,12 +664,7 @@ pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String
         return Err(format!("start names “{word}”, which is not in per."));
     }
     for quick in &def.quick {
-        let one = Change {
-            tracker: None,
-            instance: None,
-            add: quick.add.clone(),
-            set: quick.set,
-        };
+        let one = quick.one_change();
         let change = |c: &Change, alone| check_change(rules, Some(def), c, alone);
         match (
             quick.changes.is_empty(),
@@ -880,7 +885,7 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
             .get(&place)
             .copied()
             .unwrap_or_else(|| def.start(instance));
-        let after = entry.set.unwrap_or(before + entry.add.unwrap_or(0));
+        let after = entry.value_after(before);
         state.values.insert(place, after);
         state.after.insert(entry.id.clone(), after);
         end_below_marks(&mut state, &acted_on, entry, after);

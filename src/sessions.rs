@@ -266,7 +266,7 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     #[cfg(any(test, feature = "test-support"))]
     STORAGE_SCANS.with(|scans| scans.set(scans.get() + 1));
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_SCAN.with(std::cell::Cell::get) {
+    if let Some(code) = FAILING_SCAN.get() {
         return Err(scan_fault(folder, &std::io::Error::from_raw_os_error(code)));
     }
     fn files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -560,7 +560,7 @@ thread_local! {
 /// The test's failure for this transfer at `at`, if it is set there.
 #[cfg(test)]
 fn failing_transfer(at: &str) -> Option<std::io::Error> {
-    let (left, code, step) = FAILING_TRANSFERS.with(std::cell::Cell::get)?;
+    let (left, code, step) = FAILING_TRANSFERS.get()?;
     let here = matches!(
         (step, at),
         (FailAt::Start, "start") | (FailAt::Sync, "sync") | (FailAt::Remove, "remove")
@@ -732,7 +732,7 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
 /// happened in plain words (`not_created`).
 fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
+    if let Some(code) = FAILING_WRITES.get() {
         return Err(std::io::Error::from_raw_os_error(code));
     }
     let parent = path
@@ -1078,7 +1078,7 @@ thread_local! {
 /// A test's refused removal of the file at `path`, when one is set and the file is there.
 fn failing_remove(path: &Path) -> Option<std::io::Error> {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_REMOVES.with(std::cell::Cell::get)
+    if let Some(code) = FAILING_REMOVES.get()
         && path.exists()
         && FAILING_ONLY.with(|only| {
             only.borrow()

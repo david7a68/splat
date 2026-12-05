@@ -431,7 +431,7 @@ pub(super) mod faults {
     /// From now on, fault point `at` (0 is the next one) fails in this way.
     pub fn arm(at: usize, kind: Kind) {
         AT.with(|cell| cell.set(Some((at, kind))));
-        SEEN.with(|cell| cell.set(0));
+        SEEN.set(0);
     }
 
     /// Ends the schedule. Returns how many fault points were passed since `arm`.
@@ -441,7 +441,7 @@ pub(super) mod faults {
     }
 
     pub(super) fn point() -> std::io::Result<()> {
-        let Some((at, kind)) = AT.with(Cell::get) else {
+        let Some((at, kind)) = AT.get() else {
             return Ok(());
         };
         let seen = SEEN.with(|cell| {

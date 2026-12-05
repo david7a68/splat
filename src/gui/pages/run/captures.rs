@@ -19,13 +19,12 @@ fn small(name: &str, seed: Seed) -> Shell {
 
 /// Close the open run, if any, as Close run does when nothing waits.
 fn close(shell: &mut Shell) {
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         if root.app.encounters.has_run() {
             let campaign = root.app.campaigns.active_campaign().expect("the campaign");
             root.app.encounters.close_shown_run(&campaign);
             root.app.run_page_end(true);
         }
-        cx.notify();
     });
     assert!(
         !shell.read_app(|app| app.encounters.has_run()),
@@ -1468,7 +1467,7 @@ fn run_large_roster() {
     // to the selection and says what is out of view.
     let mut shell = Shell::new("run-large-roster", Seed::LargeRosters);
     open_saved(&mut shell, RUN_20);
-    let built = || super::live::ROWS_BUILT.with(std::cell::Cell::get);
+    let built = || super::live::ROWS_BUILT.get();
     let twenty = shell.frame_cost(10);
     let twenty_built = built();
     on_run(&mut shell, |run| {
@@ -1484,7 +1483,7 @@ fn run_large_roster() {
     assert_eq!(count(&mut shell), 300);
     shell.settle();
     // A frame in which nothing the rows show changed fits no row again; a change does.
-    let made = || super::roster::PLANS_MADE.with(std::cell::Cell::get);
+    let made = || super::roster::PLANS_MADE.get();
     let before = made();
     let many = shell.frame_cost(10);
     assert_eq!(made(), before, "still frames reuse the roster’s plan");
@@ -1557,7 +1556,7 @@ fn run_large_roster() {
         made() > live_fits,
         "the final state is fitted once it shows"
     );
-    let ended_built = || super::ended::ROWS_BUILT.with(std::cell::Cell::get);
+    let ended_built = || super::ended::ROWS_BUILT.get();
     let before = made();
     shell.frame_cost(10);
     assert_eq!(made(), before, "still frames reuse the final state’s plan");

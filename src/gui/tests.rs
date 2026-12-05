@@ -274,7 +274,7 @@ fn the_switcher_changes_the_campaign() {
     let names: Vec<String> = std::iter::once(LONG.to_owned())
         .chain((1..=8).map(|n| format!("Campaign {n:02}")))
         .collect();
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let active = root.app.campaigns.active_campaign().expect("a campaign");
         let parent = active.path.parent().expect("its parent folder").to_owned();
         for (at, name) in names.iter().enumerate() {
@@ -291,7 +291,6 @@ fn the_switcher_changes_the_campaign() {
             root.app.campaigns.open_for_test(&campaign);
         }
         root.app.campaigns.choose(Some(active.id));
-        cx.notify();
     });
     let all: Vec<String> = shell.read_app(|app| {
         app.campaigns
@@ -343,9 +342,8 @@ fn the_switcher_changes_the_campaign() {
 #[test]
 fn the_kit_parts_work() {
     let mut shell = Shell::new("gpui-kit", Seed::Campaign);
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.gallery = Some(Gallery::default());
-        cx.notify();
     });
     shell.capture("gpui-kit__01-gallery__1200x800");
     // A message's action stands `L` after its words when it fits on their line (FK3).
@@ -470,9 +468,8 @@ fn the_kit_parts_work() {
     shell.type_in("Campaign name", "Ashen");
     assert_eq!(gallery(&mut shell, |g| g.name.clone()), "Ashen");
     // The program's change replaces the field's words.
-    shell.update(|root, _, cx| {
-        root.gallery.as_mut().expect("the gallery").name = "Reset".into();
-        cx.notify();
+    shell.update_and_notify(|root| {
+        root.gallery.as_mut().expect("the gallery").name = "Reset".into()
     });
     shell.type_in("Campaign name", "!");
     assert!(gallery(&mut shell, |g| g.name.clone()).contains("Reset"));
@@ -646,9 +643,8 @@ fn the_kit_parts_work() {
     // and Clear.
     for (w, h) in [(960.0, 1080.0), (1920.0, 1080.0)] {
         let mut shell = Shell::with_size("gpui-kit", Seed::Campaign, size(px(w), px(h)));
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             root.gallery = Some(Gallery::default());
-            cx.notify();
         });
         shell.type_in("id:g-picker", "ambush");
         shell.capture(&format!("gpui-kit__07-picker-matches__{w}x{h}"));
@@ -816,12 +812,7 @@ fn the_picker_works(shell: &mut Shell) {
     shell.press("escape");
     // The cost of an open, typing, a redraw and an arrow does not grow with the rows: 5,000,
     // then 10,000, counted from before the open.
-    let count = || {
-        (
-            FIGHT_ROWS_ASKED.with(std::cell::Cell::get),
-            FIGHT_FINDS.with(std::cell::Cell::get),
-        )
-    };
+    let count = || (FIGHT_ROWS_ASKED.get(), FIGHT_FINDS.get());
     let mut costs = Vec::new();
     for fights in [5_000, 10_000] {
         shell.update(move |root, _, cx| {
@@ -1078,7 +1069,7 @@ fn a_menu_keeps_inside_its_pane() {
     use super::kit::{Button, MenuButton, MenuItem, Pane};
     use gpui::{IntoElement, ParentElement, Styled};
     let mut shell = Shell::new("gpui-menu-room", Seed::Campaign);
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.pages.reader.preview = Some(std::rc::Rc::new(|_, _, _| {
             let menu = MenuButton::new("room-menu", Button::secondary("room-more", "More"))
                 .item(MenuItem::new("Rename"))
@@ -1096,7 +1087,6 @@ fn a_menu_keeps_inside_its_pane() {
                 )
                 .into_any_element()
         }));
-        cx.notify();
     });
     shell.click("More");
     let trigger = shell.expect_bounds("More", "the trigger");
@@ -1294,7 +1284,7 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
 fn a_focused_field_shows_its_caret() {
     use gpui::{IntoElement, ParentElement, Styled};
     let mut shell = Shell::new("gpui-caret", Seed::Campaign);
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.pages.reader.preview = Some(std::rc::Rc::new(|_, _, _| {
             gpui::div()
                 .w(px(300.0))
@@ -1305,7 +1295,6 @@ fn a_focused_field_shows_its_caret() {
                 )
                 .into_any_element()
         }));
-        cx.notify();
     });
     let field = shell.expect_bounds("Caret field", "the field");
     let path = shell.capture("gpui-caret__01-focused-field__1200x800");
@@ -1690,7 +1679,7 @@ fn a_wrapped_link_gives_way_in_a_row() {
     use super::kit::{Button, Link};
     use gpui::{IntoElement, ParentElement, Styled};
     let mut shell = Shell::new("gpui-link-wrap", Seed::Campaign);
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.pages.reader.preview = Some(std::rc::Rc::new(|_, _, _| {
             gpui::div()
                 .w(px(320.0))
@@ -1710,7 +1699,6 @@ fn a_wrapped_link_gives_way_in_a_row() {
                 .child(Button::quiet("beside", "Add rewards"))
                 .into_any_element()
         }));
-        cx.notify();
     });
     let link = shell.expect_bounds(
         "Wolves at the Ford Below the Burning Shrine Road",

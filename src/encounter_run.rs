@@ -245,12 +245,7 @@ pub struct StepOwner {
     step: u64,
 }
 
-impl crate::design::results::Owner for StepOwner {
-    type Scope = Uuid;
-    fn scope(&self) -> &Uuid {
-        &self.run
-    }
-}
+crate::design::results::result_scope!(StepOwner, run: Uuid);
 
 /// The footer result of one step (the saved HP's use and its Undo, a recharge roll, an
 /// arrival). Its words are worked out from the run's state while it is the newest step's.

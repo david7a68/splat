@@ -10,6 +10,7 @@ use crate::encounter_run::effect::Time;
 use crate::encounter_run::rolling::RowChoice;
 use crate::encounter_run::view::{self, RowColumns};
 use crate::encounter_run::{Command, Condition, Participant, Phase, Run};
+use crate::gui::kit::WithTooltip;
 use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -281,7 +282,7 @@ fn half_mark(
                         cx.notify();
                     }),
                 )
-                .with_tooltip_words("This target saved, so it takes half, rounded down."),
+                .with_tooltip("This target saved, so it takes half, rounded down."),
             format!("Half damage for {}", p.name),
         )
         .into_any_element(),
@@ -463,21 +464,7 @@ fn columns(run: &Run, scale: RunScale, fit: Fit, width: f32, window: &Window) ->
             + f32::from(theme::S)
     })
     .fold((scale.mark * 8.5).clamp(84.0, 118.0), f32::max);
-    view::row_columns(to_design(scale), narrow, width, longest, state_width)
-}
-
-/// The theme's run scale as the design's.
-fn to_design(scale: RunScale) -> crate::design::RunScale {
-    crate::design::RunScale {
-        row: scale.row,
-        name: scale.name,
-        hp: scale.hp,
-        hp_max: scale.hp_max,
-        stat: scale.stat,
-        condition: scale.condition,
-        mark: scale.mark,
-        max_width: scale.max_width,
-    }
+    view::row_columns(scale, narrow, width, longest, state_width)
 }
 
 /// The name line's height.
@@ -1132,7 +1119,7 @@ fn second_line(
             ));
             let name = act_name(p, &part.act, &part.words);
             let element = if matches!(part.act, Act::Rule(_) | Act::Effect(..) | Act::ConcSave(_)) {
-                element.with_tooltip_words(name.clone())
+                element.with_tooltip(name.clone())
             } else {
                 element
             };
@@ -1683,13 +1670,13 @@ pub(super) fn row(
         format!("{}\n{}", p.side, effects.join(" · "))
     };
     let row = if live {
-        row.with_tooltip_words(format!(
+        row.with_tooltip(format!(
             "{}\n{side}\n{}",
             p.name,
             run.row_click_words(index)
         ))
     } else {
-        row.with_tooltip_words(format!("{}\n{side}", p.name))
+        row.with_tooltip(format!("{}\n{side}", p.name))
     };
     let name_words = row_name(p, turn, sync);
     if live {
@@ -1844,11 +1831,3 @@ fn row_menu(
     }
     Some(menu.into_any_element())
 }
-
-/// Hover words on an element with an id.
-trait TooltipWords: kit::WithTooltip {
-    fn with_tooltip_words(self, words: impl Into<SharedString>) -> Self {
-        self.with_tooltip(words)
-    }
-}
-impl<T: kit::WithTooltip> TooltipWords for T {}

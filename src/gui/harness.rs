@@ -599,6 +599,14 @@ impl Shell {
         self.update(|root, _, _| update(&mut root.app))
     }
 
+    /// Change the root, notify its observers, then settle the window.
+    pub(crate) fn update_and_notify<R>(&mut self, change: impl FnOnce(&mut SplatRoot) -> R) {
+        self.update(|root, _, cx| {
+            change(root);
+            cx.notify();
+        });
+    }
+
     /// Change the root's state (a test's setup), then settle.
     pub(crate) fn update<R>(
         &mut self,

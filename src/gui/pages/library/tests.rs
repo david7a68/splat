@@ -744,7 +744,7 @@ fn package_manifest_broken() {
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     shell.capture("package-manifest-broken__01-manifest-invalid-library-keeps-entries__1200x800");
     // The closed menu's rows are not made: frames (`settle` draws several) draw the count only.
-    let drawn = || super::header::ISSUE_ROWS_DRAWN.with(std::cell::Cell::get);
+    let drawn = || super::header::ISSUE_ROWS_DRAWN.get();
     let before = drawn();
     shell.settle();
     assert_eq!(drawn(), before, "a closed issues menu makes no row");
@@ -869,7 +869,7 @@ fn remove_package_in_use() {
     library(&mut shell);
     shell.click_through(&["Packages", "Manage packages…"]);
     shell.click(&more);
-    let reads = || crate::library::model::UNREGISTER_READS.with(std::cell::Cell::get);
+    let reads = || crate::library::model::UNREGISTER_READS.get();
     let before = reads();
     shell.click("Unregister…");
     assert!(shell.read_app(|app| app.library.unregister_open()));
@@ -928,10 +928,9 @@ fn library_keys() {
     shell.press("alt-left");
     assert_eq!(open(&mut shell), Some(second.clone()));
     let third = name(&mut shell, 2);
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let row = root.app.library.entry_row(2, None).expect("a third row");
         root.app.library.press_entry(row.note);
-        cx.notify();
     });
     shell.settle();
     assert_eq!(
@@ -1018,10 +1017,9 @@ fn library_keys() {
     );
     // A draft on an open entry: Back from another page to it only shows it, and keeps the draft.
     scope(&mut shell, "Ashen Marches");
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let row = root.app.library.entry_row(2, None).expect("a third row");
         root.app.library.press_entry(row.note);
-        cx.notify();
     });
     shell.settle();
     assert_eq!(open(&mut shell), Some(third.clone()));
@@ -1523,7 +1521,7 @@ fn creature_filter() {
         "48 classes, and only the rows in view are built: {built}"
     );
     campaign.capture("creature-filter__04-long-classes__1200x800");
-    let sorted = || crate::library::index::CHOICES_SORTED.with(std::cell::Cell::get);
+    let sorted = || crate::library::index::CHOICES_SORTED.get();
     let before = sorted();
     campaign.update(|_, _, cx| cx.notify());
     campaign.settle();
@@ -4582,9 +4580,8 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     // The copy with the same id, opened in the reader's place by the Library's one way to open a
     // file (a search would close the reader, which ends the request for another cause): the
     // request is not its own.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         assert!(root.app.library.open_link_to(id, copy_path, None));
-        cx.notify();
     });
     shell.settle();
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure copy"));

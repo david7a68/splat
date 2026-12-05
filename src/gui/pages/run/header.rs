@@ -4,6 +4,7 @@
 use super::measure;
 use super::{on_command, on_run};
 use crate::encounter_run::{Command, NOBODY_PRESENT, Panel, Run};
+use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
@@ -333,7 +334,7 @@ pub(super) fn live(
         .line_height(turn_size * 1.25)
         .text_color(c.text)
         .child(format!("Round {}", run.state.round));
-    let add_words = f32::from(width) >= design_add_words_from();
+    let add_words = f32::from(width) >= crate::design::turn_heading::ADD_WORDS_FROM;
     let fitted = current
         .as_ref()
         .map(|name| fit_turn(run, name, width, scale, add_words, window));
@@ -350,7 +351,7 @@ pub(super) fn live(
             .text_size(fitted.size)
             .text_color(c.turn.current)
             .child(fitted.name)
-            .with_tooltip_words(whole)
+            .with_tooltip(whole)
     });
     let add = kit::Button::secondary(
         "run-add-to-fight",
@@ -386,19 +387,6 @@ pub(super) fn live(
         .child(kit::gap(px(2.0)))
         .child(kit::rule())
 }
-
-/// `ADD_WORDS_FROM`: under this width `Add to fight` says `Add`.
-fn design_add_words_from() -> f32 {
-    crate::design::turn_heading::ADD_WORDS_FROM
-}
-
-/// Hover words on an element with an id.
-trait TooltipWords: kit::WithTooltip {
-    fn with_tooltip_words(self, words: String) -> Self {
-        self.with_tooltip(words)
-    }
-}
-impl<T: kit::WithTooltip> TooltipWords for T {}
 
 /// The notice line: on the left the most pressing notice, the turn's reminders and a sheet's
 /// changes; on the right Undo.
@@ -459,7 +447,7 @@ fn notice_line(
                     "Recording silence",
                     c.result.warning,
                 )))
-                .with_tooltip_words(notice.to_owned()),
+                .with_tooltip(notice.to_owned()),
         );
         if alert.is_some() {
             left = left.child(kit::secondary_text("·"));
@@ -476,7 +464,7 @@ fn notice_line(
                     "No participants are present",
                     c.result.warning,
                 )))
-                .with_tooltip_words(NOBODY_PRESENT.to_owned()),
+                .with_tooltip(NOBODY_PRESENT.to_owned()),
         );
     } else if let Some(alert) = &alert {
         if strip.conflict.is_some() {
@@ -506,7 +494,7 @@ fn notice_line(
                         alert.words.clone(),
                         alert.color,
                     )))
-                    .with_tooltip_words(alert.full.clone()),
+                    .with_tooltip(alert.full.clone()),
                 alert.words.clone(),
             ));
         }
@@ -549,7 +537,7 @@ fn notice_line(
                 .min_w_0()
                 .child(kit::icon(icons::PIN, Type::Small, c.result.info))
                 .child(kit::text::one_line(Type::Small, c.text, words))
-                .with_tooltip_words(full.clone()),
+                .with_tooltip(full.clone()),
             full,
         ));
     }
@@ -740,7 +728,7 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
                     .min_w_0()
                     .max_w(room)
                     .child(kit::text::one_line(Type::Small, c.muted, words.clone()))
-                    .with_tooltip_words(full),
+                    .with_tooltip(full),
                 format!("Nothing to undo: {words}"),
             ))
             .child(

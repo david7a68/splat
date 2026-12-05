@@ -126,7 +126,7 @@ pub(super) fn render(
         .map(|&(top, bottom, _)| (top, bottom))
         .collect();
     #[cfg(test)]
-    ROWS_BUILT.with(|built| built.set(0));
+    ROWS_BUILT.set(0);
     let rows = kit::placed_rows(&places, &handle, list_height, |at| {
         #[cfg(test)]
         ROWS_BUILT.with(|built| built.set(built.get() + 1));

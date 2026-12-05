@@ -115,14 +115,14 @@ thread_local! {
 /// it, and a frame where nothing changed walks none.
 #[cfg(any(test, feature = "test-support"))]
 pub fn blocks_walked() -> usize {
-    WALKS.with(std::cell::Cell::get)
+    WALKS.get()
 }
 
 /// How many times a note's headings were read on this thread (`headings`): a test reads it,
 /// and a frame where nothing changed reads none.
 #[cfg(any(test, feature = "test-support"))]
 pub fn headings_read() -> usize {
-    READS.with(std::cell::Cell::get)
+    READS.get()
 }
 
 /// The headings of `body` (`Heading`). The one reading of a note's headings: every section,

@@ -721,7 +721,7 @@ fn world_text_is_written_where_it_is_read() {
     // 12. A quiet frame: the text area takes no words and the note is not split again.
     let counts = || {
         (
-            crate::gui::kit::note_editor::SET_VALUES.with(std::cell::Cell::get),
+            crate::gui::kit::note_editor::SET_VALUES.get(),
             splat_content_ui::note_editor::splits(),
         )
     };
@@ -3076,9 +3076,8 @@ fn a_missing_heading_ends_with_the_complete_frame() {
         .unwrap();
     shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
     assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(id));
-    shell.click_through(&["Session", "New session"]);
-    shell.type_text("Night crossing");
-    shell.click_through(&["Create session", "Timeline"]);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Night crossing");
+    shell.click("Timeline");
     shell.press("ctrl-j");
     assert!(shell.read_app(|app| app.sessions.notes_open));
     shell.click("Close notes");
@@ -3128,21 +3127,15 @@ fn a_request_for_an_unpainted_note_ends_with_another_view(host: &str) {
     reload(&mut shell, Some(from));
     let ledger = note_id(&mut shell, "Hollow ledger");
     if host == "Lookup" {
-        shell.click_through(&["Session", "New session"]);
-        shell.type_text("Amethyst chronicles");
-        shell.click("Create session");
-        shell.update(|root, _, cx| {
+        crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Amethyst chronicles");
+        shell.update_and_notify(|root| {
             root.app
                 .sessions
                 .gv_note_set("An amethyst watchtower marked the pass.");
             root.app.sessions.flush();
-            cx.notify();
         });
         shell.click_through(&["Timeline", "Lookup"]);
-        shell.update(|root, _, cx| {
-            root.app.lookup.open_id(from);
-            cx.notify();
-        });
+        shell.update_and_notify(|root| root.app.lookup.open_id(from));
     } else {
         shell.update_app(|app| app.world_page.press_note(from));
     }
@@ -3177,10 +3170,7 @@ fn a_request_for_an_unpainted_note_ends_with_another_view(host: &str) {
     );
     // Another view, which draws no Reader.
     if host == "Lookup" {
-        shell.update(|root, _, cx| {
-            root.app.lookup.set_query("amethyst watchtower");
-            cx.notify();
-        });
+        shell.update_and_notify(|root| root.app.lookup.set_query("amethyst watchtower"));
         assert!(shell.read_app(|app| matches!(
             app.lookup.showing(),
             crate::lookup::panel_view::Showing::Written(_)
@@ -3199,10 +3189,7 @@ fn a_request_for_an_unpainted_note_ends_with_another_view(host: &str) {
     reload(&mut shell, Some(ledger));
     // The ledger by its name alone: no link asks for a heading.
     if host == "Lookup" {
-        shell.update(|root, _, cx| {
-            root.app.lookup.set_query("Hollow ledger");
-            cx.notify();
-        });
+        shell.update_and_notify(|root| root.app.lookup.set_query("Hollow ledger"));
     } else {
         shell.update_app(|app| app.world_page.press_note(ledger));
     }
@@ -3356,9 +3343,9 @@ fn a_heading_under_the_selection_ends_the_request() {
             None,
             "{count} Camps: the request ended with the note's complete frame"
         );
-        crate::gui::kit::markdown::HEADING_VISITS.with(|v| v.set(0));
+        crate::gui::kit::markdown::HEADING_VISITS.set(0);
         shell.frame_cost(2);
-        totals.push(crate::gui::kit::markdown::HEADING_VISITS.with(|v| v.get()));
+        totals.push(crate::gui::kit::markdown::HEADING_VISITS.get());
     }
     assert_eq!(totals, [0, 0], "a quiet frame looks at no heading");
 }

@@ -169,13 +169,13 @@ fn a_note_link_opens_its_note_in_lookup() {
     // Unchanged frames find no link in the index and build no link target again.
     let work = || {
         (
-            kit::markdown::RESOLVES.with(std::cell::Cell::get),
-            kit::markdown::TARGET_BUILDS.with(std::cell::Cell::get),
-            kit::markdown::MEASURES.with(std::cell::Cell::get),
-            kit::markdown::PREPARES.with(std::cell::Cell::get),
+            kit::markdown::RESOLVES.get(),
+            kit::markdown::TARGET_BUILDS.get(),
+            kit::markdown::MEASURES.get(),
+            kit::markdown::PREPARES.get(),
             // Layout roots: the targets of an unchanged paragraph are laid out in the window's
             // one layout pass.
-            kit::markdown::ROOTS.with(std::cell::Cell::get),
+            kit::markdown::ROOTS.get(),
         )
     };
     let quiet = |shell: &mut Shell| {
@@ -424,7 +424,7 @@ fn a_note_link_opens_its_note_in_lookup() {
             ),
         ] {
             shell.press("escape");
-            let asks = crate::rolls::ASKS.with(std::cell::Cell::get);
+            let asks = crate::rolls::ASKS.get();
             shell.click_at(at);
             assert_eq!(
                 shell.read_app(|app| app.lookup.open),
@@ -432,7 +432,7 @@ fn a_note_link_opens_its_note_in_lookup() {
                 "{pair}: the note link at {at:?}"
             );
             assert_eq!(
-                crate::rolls::ASKS.with(std::cell::Cell::get) > asks,
+                crate::rolls::ASKS.get() > asks,
                 rolls,
                 "{pair}: the dice link at {at:?}"
             );
@@ -464,9 +464,8 @@ fn a_note_link_opens_its_note_in_lookup() {
         "the first glyph of a link's line is part of its target"
     );
     // A reader with no press handler and no written spacing.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.lookup.open = false;
-        cx.notify();
     });
     show_scrolled(&mut shell, f32::from(READER_MEASURE), |column| {
         kit::markdown("setting-plain", SOURCE)
@@ -516,12 +515,7 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
         );
         at
     };
-    let work = || {
-        (
-            kit::markdown::PREPARES.with(std::cell::Cell::get),
-            kit::markdown::MEASURES.with(std::cell::Cell::get),
-        )
-    };
+    let work = || (kit::markdown::PREPARES.get(), kit::markdown::MEASURES.get());
     // The campaign's index and Lookup's file check settle first: a load in flight prepares the
     // words again and would count in the work sampled below.
     with_index(&mut shell);
@@ -864,9 +858,8 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
             ] {
                 if case == "new art" {
                     // The paragraph above has no figure yet: its link is a link.
-                    shell.update(|root, _, cx| {
+                    shell.update_and_notify(|root| {
                         crate::art::use_index(&root.ctx, std::sync::Arc::default());
-                        cx.notify();
                     });
                     shell.settle();
                 }
@@ -880,9 +873,8 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
                     }
                     "new art" => {
                         let art = art.clone();
-                        shell.update(|root, _, cx| {
+                        shell.update_and_notify(|root| {
                             crate::art::use_index(&root.ctx, art);
-                            cx.notify();
                         });
                         shell.settle();
                     }
@@ -1345,7 +1337,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
         !heading_built(),
         "the heading's row is not built before the jump"
     );
-    let prepares = crate::gui::kit::markdown::PREPARES.with(std::cell::Cell::get);
+    let prepares = crate::gui::kit::markdown::PREPARES.get();
     shell.update(|_, _, cx| {
         // A request names the heading by the one rule that names a section
         // (`headings::HeadingKey`): a no-break space is a space, and case does not count.
@@ -1369,7 +1361,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
     );
     // The jump and the scroll draw the note again; its links are not resolved again.
     assert_eq!(
-        crate::gui::kit::markdown::PREPARES.with(std::cell::Cell::get),
+        crate::gui::kit::markdown::PREPARES.get(),
         prepares,
         "a repaint of an unchanged note prepares it again"
     );
@@ -1439,10 +1431,10 @@ fn a_typed_jump_scrolls_to_its_heading() {
     // The part drawn starts later (the window moved): the document's height is its drawn
     // rows' laid out afresh.
     start.set(source.rfind("## Camp").unwrap());
-    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+    kit::markdown::CHECK_EVERY_ROW.set(true);
     shell.settle();
     let placed = kit::markdown::LAST_PLACED.with(|last| last.borrow().clone().unwrap());
-    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(false));
+    kit::markdown::CHECK_EVERY_ROW.set(false);
     assert_eq!(
         placed.bounds.size.height,
         placed.fresh.unwrap(),
@@ -1821,9 +1813,8 @@ fn control_state_follows_its_control_through_a_change() {
     // block after it moves, and the typed roll keeps its words and the keyboard.
     shell.scroll_into_view("Your roll for Ferry toll");
     shell.type_in("Your roll for Ferry toll", "7");
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         crate::art::use_index(&root.ctx, art);
-        cx.notify();
     });
     shell.settle();
     shell.expect_no_target("image", "the new art drew a figure in the link's place");
@@ -1884,9 +1875,8 @@ fn control_state_follows_its_control_through_a_change() {
     );
     // New art turns the focused link into a figure: another control, so Enter opens nothing.
     tab_to(&mut shell, "plan");
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         crate::art::use_index(&root.ctx, more_art);
-        cx.notify();
     });
     shell.settle();
     shell.expect_no_target("plan", "the new art drew a figure");
@@ -1988,10 +1978,10 @@ fn an_open_figure_keeps_its_row_far_from_the_view() {
     let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
     let _art = map_figure(&mut shell, 300, 160);
     let scroll = add_far_figure(&mut shell);
-    CHECK_EVERY_ROW.with(|check| check.set(true));
+    CHECK_EVERY_ROW.set(true);
     shell.settle();
     let placed = LAST_PLACED.with(|last| last.borrow().clone().unwrap());
-    CHECK_EVERY_ROW.with(|check| check.set(false));
+    CHECK_EVERY_ROW.set(false);
     assert_eq!(
         placed.bounds.size.height,
         placed.fresh.unwrap(),
@@ -2036,7 +2026,6 @@ fn an_open_figure_keeps_its_row_far_from_the_view() {
 fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
     use super::entry::{EntryView, Source};
     use crate::library::view::NoLinks;
-    use std::cell::Cell;
     let mut shell = Shell::new("markdown-sectioned-cost", Seed::Empty);
     with_index(&mut shell);
     let mut samples = Vec::new();
@@ -2057,9 +2046,9 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
             .into_any_element()
         });
         let words = |shell: &mut Shell, frames| {
-            let before = kit::markdown::LAYOUTS.with(Cell::get);
+            let before = kit::markdown::LAYOUTS.get();
             shell.frame_cost(frames);
-            kit::markdown::LAYOUTS.with(Cell::get) - before
+            kit::markdown::LAYOUTS.get() - before
         };
         samples.push(words(&mut shell, 2) - words(&mut shell, 1));
     }
@@ -2104,7 +2093,7 @@ fn a_far_figure_is_measured_before_the_first_visit() {
     let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
     let _art = map_figure(&mut shell, 300, 160);
     let scroll = add_far_figure(&mut shell);
-    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+    kit::markdown::CHECK_EVERY_ROW.set(true);
     shell.settle();
     let initial = kit::markdown::LAST_PLACED.with(|report| report.borrow().clone().unwrap());
     let before = scroll.max_offset().y;
@@ -2116,10 +2105,10 @@ fn a_far_figure_is_measured_before_the_first_visit() {
     shell.settle();
     let after = scroll.max_offset().y;
     eprintln!("image scroll range before and after visiting: {before:?} and {after:?}");
-    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+    kit::markdown::CHECK_EVERY_ROW.set(true);
     shell.settle();
     let placed = kit::markdown::LAST_PLACED.with(|report| report.borrow().clone().unwrap());
-    kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(false));
+    kit::markdown::CHECK_EVERY_ROW.set(false);
     let fresh = placed.fresh.unwrap();
     assert_eq!(placed.bounds.size.height, fresh, "figure after visiting");
     assert_eq!(
@@ -2170,7 +2159,7 @@ fn the_heights_follow_the_display_scale() {
             .jump_in(handle)
             .into_any_element()
     });
-    CHECK_EVERY_ROW.with(|x| x.set(true));
+    CHECK_EVERY_ROW.set(true);
     for scale in [1.0_f32, 1.25, 1.5, 2.0] {
         shell.update(|_, window, _| window.set_scale_factor(scale));
         shell.settle();
@@ -2185,7 +2174,7 @@ fn the_heights_follow_the_display_scale() {
             "scale {scale} settled height"
         );
     }
-    CHECK_EVERY_ROW.with(|x| x.set(false));
+    CHECK_EVERY_ROW.set(false);
 }
 
 /// Rows carried over a change to one block (a list, a link reference, a quote, a table, a
@@ -2209,7 +2198,7 @@ fn kept_heights_carry_over_block_changes() {
             .on_task_press(|_, _, _| {})
             .into_any_element()
     });
-    CHECK_EVERY_ROW.with(|x| x.set(true));
+    CHECK_EVERY_ROW.set(true);
     for (old, new) in [
         ("1. **First**", "1. Inserted\n2. **First**"),
         (
@@ -2235,7 +2224,7 @@ fn kept_heights_carry_over_block_changes() {
         p.fresh.unwrap(),
         "changed window start"
     );
-    CHECK_EVERY_ROW.with(|x| x.set(false));
+    CHECK_EVERY_ROW.set(false);
 }
 
 /// A request whose heading the Reader does not draw ends with the note's complete frame, so a
@@ -2274,9 +2263,9 @@ fn an_ended_request_costs_a_quiet_frame_nothing() {
                 "{heading}: the request ended with the note's complete frame"
             );
             assert_eq!(scroll.offset().y, px(0.), "{heading}: nothing moved");
-            kit::markdown::HEADING_VISITS.with(|n| n.set(0));
+            kit::markdown::HEADING_VISITS.set(0);
             shell.frame_cost(2);
-            visits.push(kit::markdown::HEADING_VISITS.with(|n| n.get()));
+            visits.push(kit::markdown::HEADING_VISITS.get());
         }
     }
     assert_eq!(
@@ -2326,7 +2315,7 @@ fn a_shared_figure_and_a_table_keep_their_heights() {
                     .jump_in(handle)
                     .into_any_element()
             });
-            kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(true));
+            kit::markdown::CHECK_EVERY_ROW.set(true);
             for part in [0., 0.25, 0.5, 0.75, 1.] {
                 scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y * part));
                 shell.settle();
@@ -2341,7 +2330,7 @@ fn a_shared_figure_and_a_table_keep_their_heights() {
                     "a drawn figure stays focusable even after failure"
                 );
             }
-            kit::markdown::CHECK_EVERY_ROW.with(|check| check.set(false));
+            kit::markdown::CHECK_EVERY_ROW.set(false);
         }
     }
 }
@@ -2394,7 +2383,7 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
         );
         // A redraw while the image loads sums no rows: the image's row keeps the height it
         // has this frame, and the tops made with it stay until a height changes.
-        let summed = || kit::markdown::ROWS_SUMMED.with(std::cell::Cell::get);
+        let summed = || kit::markdown::ROWS_SUMMED.get();
         let before = summed();
         shell.draw_before_delivery(|_, cx| cx.notify());
         assert_eq!(
@@ -2516,9 +2505,9 @@ fn a_long_scaled_note_of_tables_keeps_its_height() {
         shell.update(|_, window, _| window.set_scale_factor(scale));
         for part in [0., 0.5, 1.] {
             scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y * part));
-            CHECK_EVERY_ROW.with(|v| v.set(true));
+            CHECK_EVERY_ROW.set(true);
             shell.settle();
-            CHECK_EVERY_ROW.with(|v| v.set(false));
+            CHECK_EVERY_ROW.set(false);
             let r = LAST_PLACED.with(|r| r.borrow().clone().unwrap());
             let fresh = r.fresh.unwrap();
             eprintln!(
@@ -2582,14 +2571,13 @@ fn a_request_lives_through_incomplete_frames() {
             )
             .into_any_element()
     });
-    kit::markdown::INCOMPLETE_PAINTS.with(|n| n.set(0));
-    shell.update(|root, _, cx| {
+    kit::markdown::INCOMPLETE_PAINTS.set(0);
+    shell.update_and_notify(|root| {
         pane_ask("Ford", &scroll);
         root.pages.reader.preview = Some(preview);
-        cx.notify();
     });
     shell.settle();
-    let incomplete = kit::markdown::INCOMPLETE_PAINTS.with(|n| n.get());
+    let incomplete = kit::markdown::INCOMPLETE_PAINTS.get();
     assert!(
         incomplete >= 2,
         "the request waited through incomplete frames: {incomplete}"

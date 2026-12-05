@@ -815,11 +815,10 @@ impl Library {
             let before = document.text.clone();
             document
                 .selections
-                .push(crate::content_workspace::PackageSelection {
-                    name: Some(copy.module.name.clone()),
-                    package: crate::content_workspace::EntryRef::id(copy.module.id),
-                    selection: crate::content_workspace::Selection::All,
-                });
+                .push(crate::content_workspace::PackageSelection::all(
+                    Some(copy.module.name.clone()),
+                    copy.module.id,
+                ));
             if let Err(error) = document.save() {
                 let unregister = campaigns.unregister_module(copy.module.id);
                 let restore = copy.undo();
@@ -1604,7 +1603,8 @@ impl Library {
     fn invalidate(&mut self) {
         self.matches = None;
     }
-    fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+    /// Read the Library again from disk.
+    pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
         self.load_key = Some(load_key(campaigns));
         let modules = campaigns.modules().to_vec();
@@ -1722,10 +1722,10 @@ impl Library {
         }
         let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
         if self.loaded.is_none() && self.pending.is_none() && self.error.is_none() {
-            self.start_load(ctx, campaigns);
+            self.reload(ctx, campaigns);
         } else if (changed || self.stale) && !self.dirty() && self.pending.is_none() {
             self.stale = false;
-            self.start_load(ctx, campaigns);
+            self.reload(ctx, campaigns);
         }
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
@@ -2928,7 +2928,7 @@ mod tests {
             Some("3 files need fixing".to_owned())
         );
         // A quiet frame makes no row: the header shares the rows kept for the generation.
-        let made = || crate::library::ISSUE_ROWS_MADE.with(std::cell::Cell::get);
+        let made = || crate::library::ISSUE_ROWS_MADE.get();
         let before = made();
         let frame = || {
             library
@@ -3425,7 +3425,7 @@ mod tests {
 
         // Round 24 FC4: the offer's count reads the notes once; an unchanged frame reads none,
         // and an edited note (`Loaded::apply`) is counted again.
-        let scans = || RENAME_LINK_SCANS.with(std::cell::Cell::get);
+        let scans = || RENAME_LINK_SCANS.get();
         let start = scans();
         let before = loaded.rename_link_count("Watch", "Ward");
         assert_eq!(scans(), start + 1);
@@ -3636,7 +3636,7 @@ mod tests {
         };
         library.open_new_entry();
         library.set_new_kind("spell");
-        let reads = || FOLDER_READS.with(std::cell::Cell::get);
+        let reads = || FOLDER_READS.get();
         let before = reads();
         let (root, folders) = library.new_folder_choices_if(&campaigns, None).unwrap();
         assert_eq!(root, module.path);
@@ -3798,11 +3798,10 @@ mod tests {
         let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
         assert!(!catalogue.entries.contains_key(&id));
         let closure = catalogue.closure(
-            &[crate::content_workspace::PackageSelection {
-                name: Some(module.name.clone()),
-                package: crate::content_workspace::EntryRef::id(module.id),
-                selection: crate::content_workspace::Selection::All,
-            }],
+            &[crate::content_workspace::PackageSelection::all(
+                Some(module.name.clone()),
+                module.id,
+            )],
             Uuid::new_v4(),
         );
         assert!(!closure.direct.contains(&id));
@@ -4691,10 +4690,10 @@ mod tests {
         let loaded = library.loaded.as_mut().unwrap();
         let druid = loaded.notes[8].entry.clone().unwrap();
         spells::resolve(&druid, &*loaded);
-        let looked = SPELL_LOOKUPS.with(std::cell::Cell::get);
+        let looked = SPELL_LOOKUPS.get();
         spells::resolve(&druid, &*loaded);
         assert_eq!(
-            SPELL_LOOKUPS.with(std::cell::Cell::get),
+            SPELL_LOOKUPS.get(),
             looked,
             "the Druid's spells are looked up once"
         );
@@ -4702,15 +4701,12 @@ mod tests {
         let loaded = library.loaded.as_mut().unwrap();
         let dragon = loaded.notes[0].entry.clone().unwrap();
         spells::resolve(&dragon, &*loaded);
-        let looked = SPELL_LOOKUPS.with(std::cell::Cell::get);
+        let looked = SPELL_LOOKUPS.get();
         spells::resolve(&dragon, &*loaded);
-        assert_eq!(SPELL_LOOKUPS.with(std::cell::Cell::get), looked);
+        assert_eq!(SPELL_LOOKUPS.get(), looked);
         loaded.fixture_changed();
         spells::resolve(&dragon, &*loaded);
-        assert!(
-            SPELL_LOOKUPS.with(std::cell::Cell::get) > looked,
-            "a change resolves again"
-        );
+        assert!(SPELL_LOOKUPS.get() > looked, "a change resolves again");
         // Conflicting identities must not choose an arbitrary destination.
         let duplicate = loaded.notes[2].clone();
         loaded.notes.fixture_mut().push(Note {
@@ -5935,8 +5931,8 @@ mod tests {
                 "the whole label: {whole}\n{words:#?}"
             );
         }
-        let scans = || DEPENDENT_SCANS.with(std::cell::Cell::get);
-        let copied = || DEPENDENT_NAMES.with(std::cell::Cell::get);
+        let scans = || DEPENDENT_SCANS.get();
+        let copied = || DEPENDENT_NAMES.get();
         assert!(
             scans() > 0 && copied() >= 4,
             "fixture: the Remove line found the four encounters that need its entry"
@@ -5993,7 +5989,7 @@ mod tests {
 
     #[test]
     fn a_reload_reselects_the_campaign_file_not_the_package_file() {
-        // M-L0.4a, proof 4: as above, through the real reload: `start_load` keeps the open
+        // M-L0.4a, proof 4: as above, through the real reload: `reload` keeps the open
         // file's identity, and `show` takes the new notes in.
         let temp = tempfile::tempdir().unwrap();
         let shared = Uuid::new_v4();
@@ -6028,19 +6024,19 @@ mod tests {
         };
         frame();
         frame();
-        let searched = ROW_SEARCHES.with(std::cell::Cell::get);
-        let read = index::NOTES_READ.with(std::cell::Cell::get);
+        let searched = ROW_SEARCHES.get();
+        let read = index::NOTES_READ.get();
         frame();
         frame();
         frame();
         assert!(
-            searched > 0 && ROW_SEARCHES.with(std::cell::Cell::get) == searched,
+            searched > 0 && ROW_SEARCHES.get() == searched,
             "#539: the selected row was found ({searched} searches) and then kept"
         );
         // #979: the list's counts and matches are the index's, kept: a quiet frame builds no
         // index and searches no note.
         assert!(
-            read > 0 && index::NOTES_READ.with(std::cell::Cell::get) == read,
+            read > 0 && index::NOTES_READ.get() == read,
             "a quiet frame reads no note of the list"
         );
     }

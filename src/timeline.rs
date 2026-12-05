@@ -52,12 +52,7 @@ pub fn fights_that_keep_hp(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimelineFile(pub PathBuf);
 
-impl crate::design::results::Owner for TimelineFile {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.0
-    }
-}
+crate::design::results::result_scope!(TimelineFile, 0: Path);
 
 /// `Reloaded. Your version, with <n> events, is gone unless you undo.`: the events a reload
 /// replaced, for `Undo reload`.
@@ -116,12 +111,7 @@ pub struct AddedEvent {
     id: String,
 }
 
-impl crate::design::results::Owner for AddedEvent {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.file.0
-    }
-}
+crate::design::results::result_scope!(AddedEvent, file.0: Path);
 
 /// `<event> added.`: one event the DM added, on Timeline or in a plan, with its Undo. The event
 /// owns it, so each added event has its own, and both pages show the same one. It stays until

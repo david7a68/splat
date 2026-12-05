@@ -372,19 +372,7 @@ fn links_no_entry(index: &ContentIndex, words: &str) -> bool {
 /// A scene's words that are outside its links, as `Add to Log` starts its field with them:
 /// `[[Captain Varra]]: the ropes` gives `the ropes`.
 pub(super) fn words_outside_links(words: &str) -> String {
-    let mut out = String::new();
-    let mut rest = words;
-    while let Some(start) = rest.find("[[") {
-        out.push_str(&rest[..start]);
-        match rest[start..].find("]]") {
-            Some(end) => rest = &rest[start + end + 2..],
-            None => {
-                rest = &rest[start..];
-                break;
-            }
-        }
-    }
-    out.push_str(rest);
+    let out = splat_content::content::uses::map_link_words(words, |_| "");
     out.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -1598,12 +1586,7 @@ struct PlanLineOwner {
     journey: String,
 }
 
-impl design::results::Owner for PlanLineOwner {
-    type Scope = Option<Uuid>;
-    fn scope(&self) -> &Option<Uuid> {
-        &self.campaign
-    }
-}
+design::results::result_scope!(PlanLineOwner, campaign: Option<Uuid>);
 
 impl design::results::Kept for PlannedLine {
     type Owner = PlanLineOwner;
@@ -1733,16 +1716,7 @@ enum NoteSource {
 fn plan_fight_stubs(names: &[String]) -> Vec<PlanFight> {
     names
         .iter()
-        .map(|name| PlanFight {
-            unsourced: None,
-            saved: None,
-            id: Uuid::nil(),
-            name: name.clone(),
-            path: String::new(),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        })
+        .map(|name| PlanFight::unprepared(Uuid::nil(), name.clone(), String::new()))
         .collect()
 }
 
@@ -1954,12 +1928,7 @@ struct RewardsOwner {
     event: String,
 }
 
-impl design::results::Owner for RewardsOwner {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(RewardsOwner, ());
 
 /// A rewards result in the plan's store: its owner only. Its words and its Undo come from
 /// `Rewards::done`, which ends it.
@@ -3320,7 +3289,7 @@ impl Sessions {
                 }
                 FooterAct::File(act) => file_act(book, act, press.ticket),
             },
-            _ => self.session_press(press, book, plan),
+            _ => self.gv_session_press(press, book, plan),
         }
         (scene_act, rewards)
     }
@@ -4161,16 +4130,7 @@ mod tests {
     }
 
     fn planned_fight(name: &str, path: &str) -> PlanFight {
-        PlanFight {
-            saved: None,
-            unsourced: None,
-            id: uuid::Uuid::nil(),
-            name: name.into(),
-            path: path.into(),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        }
+        PlanFight::unprepared(uuid::Uuid::nil(), name.into(), path.into())
     }
 
     /// A plan row holds its own link's place (`Planned::link`). A link in a heading of the plan
@@ -5388,7 +5348,7 @@ mod tests {
         assert!(sessions.plan_line_shown_in(Some(b)));
         b_file(1);
         // Final review point 4: a quiet frame checks no words.
-        let checks = || timeline::page::PLAN_LINE_CHECKS.with(std::cell::Cell::get);
+        let checks = || timeline::page::PLAN_LINE_CHECKS.get();
         sessions.plan_line_shown_in(Some(b));
         let before = checks();
         for _ in 0..3 {
@@ -5567,8 +5527,8 @@ mod tests {
         );
         // E5: with a refused answer kept, an unchanged frame looks up no owner and walks no
         // entry.
-        let scans = || PLAN_OWNER_SCANS.with(std::cell::Cell::get);
-        let walks = || PLAN_FOLLOW_WALKS.with(std::cell::Cell::get);
+        let scans = || PLAN_OWNER_SCANS.get();
+        let walks = || PLAN_FOLLOW_WALKS.get();
         sessions.follow_plan_line();
         sessions.end_plan_answers_of_lost_journeys(&book);
         let (still, walked) = (scans(), walks());
@@ -6574,7 +6534,7 @@ mod tests {
     #[test]
     fn add_menus_read_only_the_names_their_words_can_be_in() {
         use splat_content::matching::NAMES_TESTED;
-        let tested = || NAMES_TESTED.with(|tested| tested.replace(0));
+        let tested = || NAMES_TESTED.replace(0);
         let words = [
             "Bridge", "Ambush", "Mill", "Pond", "Wolves", "the", "Ash", "Road",
         ];

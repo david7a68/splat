@@ -4,6 +4,7 @@
 use super::{on_command, on_run};
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::{Command, MAX_FROM_SHEET, Panel, Participant, Phase, Run, view};
+use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rolls::{self, ArmedAction, Ask, Mode};
 use gpui::{
@@ -55,7 +56,7 @@ pub(super) fn render(
                 .text_color(c.text)
                 .truncate()
                 .child(shown)
-                .with_tooltip_words(title.clone()),
+                .with_tooltip(title.clone()),
         )
         .child(tabs(
             run,
@@ -1812,7 +1813,7 @@ fn group_row(
     let grip = kit::target(
         grip.role(gpui::Role::Label)
             .aria_label(grip_name.clone())
-            .with_tooltip_words(hover),
+            .with_tooltip(hover),
         grip_name,
     );
     let mut heading = kit::h_flex().w(block).child(grip);
@@ -1827,9 +1828,7 @@ fn group_row(
                     .id(ElementId::Name(format!("run-arrival-fight-{id}").into()))
                     .flex_none()
                     .child(answer)
-                    .when_some(described.clone(), |line, words| {
-                        line.with_tooltip_words(words)
-                    }),
+                    .when_some(described.clone(), |line, words| line.with_tooltip(words)),
                 line_words.clone().unwrap_or_default(),
             ));
         }
@@ -1881,7 +1880,7 @@ fn group_row(
                     }))
                     .on_enter(on_enter),
                 )
-                .with_tooltip_words("Blank rolls initiative"),
+                .with_tooltip("Blank rolls initiative"),
         )
         .child(
             kit::Button::secondary(
@@ -2161,11 +2160,3 @@ fn side_choice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             })),
         )
 }
-
-/// Hover words on an element with an id.
-trait TooltipWords: kit::WithTooltip {
-    fn with_tooltip_words(self, words: impl Into<SharedString>) -> Self {
-        self.with_tooltip(words)
-    }
-}
-impl<T: kit::WithTooltip> TooltipWords for T {}

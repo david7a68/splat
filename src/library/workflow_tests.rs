@@ -646,11 +646,10 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                 let mut document = CampaignDocument::load(&campaign).unwrap();
                 document
                     .selections
-                    .push(crate::content_workspace::PackageSelection {
-                        name: Some(module.name.clone()),
-                        package: crate::content_workspace::EntryRef::id(module.id),
-                        selection: crate::content_workspace::Selection::All,
-                    });
+                    .push(crate::content_workspace::PackageSelection::all(
+                        Some(module.name.clone()),
+                        module.id,
+                    ));
                 document.save().unwrap();
             }
             "outside edit" => {

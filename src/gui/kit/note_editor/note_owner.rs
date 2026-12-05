@@ -56,11 +56,7 @@ pub(super) fn painting<R>(paint: impl FnOnce() -> R) -> R {
 }
 
 fn not_painting() {
-    debug_assert_eq!(
-        PAINTING.with(std::cell::Cell::get),
-        0,
-        "a paint callback moved the note’s model"
-    );
+    debug_assert_eq!(PAINTING.get(), 0, "a paint callback moved the note’s model");
 }
 
 /// What the text area did that the model has not taken yet: the one state of the input

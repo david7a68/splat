@@ -17,7 +17,7 @@ pub fn tick(seconds: f64) {
 
 /// The frame clock, in seconds, as the pass's `tick` set it.
 pub fn now() -> f64 {
-    NOW.with(Cell::get)
+    NOW.get()
 }
 
 /// Has `duration` passed on the frame clock since `at` (a value of `now`)?

@@ -840,12 +840,7 @@ enum ActionNotice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncPanel;
 
-impl crate::design::results::Owner for SyncPanel {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(SyncPanel, ());
 
 impl crate::design::results::Kept for ActionNotice {
     type Owner = SyncPanel;

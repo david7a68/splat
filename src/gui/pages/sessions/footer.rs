@@ -1,12 +1,12 @@
 //! The Session page's pane footers: the page's own footer lines (`Messages::into_plain`)
 //! drawn by `kit::messages`, each press handed to the page's own press method
-//! (`session_press`, `draft_press`, …) with its ticket.
+//! (`gv_session_press`, `gv_draft_press`, …) with its ticket.
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::{FooterLine, FooterPress};
 use gpui::{AnyElement, Context, Div, ParentElement, Styled, Window};
 use std::rc::Rc;
 
-/// What a press in this footer does: the page's own `session_press`, `draft_press`, …
+/// What a press in this footer does: the page's own `gv_session_press`, `gv_draft_press`, …
 pub(super) type OnPress =
     Rc<dyn Fn(&mut SplatRoot, FooterPress, &mut Window, &mut Context<SplatRoot>)>;
 

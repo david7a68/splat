@@ -142,7 +142,7 @@ const SPEECH_CHOICES: [Preset; 3] = [
 ];
 const OTHER_SERVICE: &str = "Another service";
 
-#[derive(Default)]
+#[cfg_attr(any(test, feature = "test-support"), derive(Default))]
 struct Store {
     path: Option<PathBuf>,
     /// The file's bytes as Splat last read or wrote them (`None`: no file). A save replaces the
@@ -170,21 +170,18 @@ enum NotWritten {
     Failed(String),
 }
 
-impl Store {
-    #[cfg(not(any(test, feature = "test-support")))]
-    fn user() -> Self {
+#[cfg(not(any(test, feature = "test-support")))]
+impl Default for Store {
+    fn default() -> Self {
         Self {
             path: directories::ProjectDirs::from("", "", "splat")
                 .map(|dirs| dirs.config_dir().join("session-processing.json")),
             baseline: None,
         }
     }
+}
 
-    #[cfg(any(test, feature = "test-support"))]
-    fn user() -> Self {
-        Self::default()
-    }
-
+impl Store {
     /// The file's name, as the DM's messages say it: its name, never the computer's path.
     fn name(&self) -> String {
         self.path
@@ -290,9 +287,10 @@ fn write(
 /// settings apply): one state, and the reads, `save_settings`, `save_key` and the footer's
 /// choices are its moves (`ProcessingSettings::read_file`, `write_settings`, `file_choice`).
 /// A write happens only in `InStep`, so no Save writes over words that Splat did not show.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 enum FileState {
     /// The file holds what Splat last read or wrote (or there is none yet).
+    #[default]
     InStep,
     /// The file does not parse. It stays until a read works or the DM chooses to replace it.
     Unreadable,
@@ -348,6 +346,7 @@ enum Reply {
     Found(KeySlot, bool),
 }
 
+#[derive(Default)]
 pub struct ProcessingSettings {
     store: Store,
     /// The settings as saved: what recording and processing use (`in_use`). The Settings form
@@ -384,34 +383,6 @@ pub struct ProcessingSettings {
     /// `Discard` of the form: the draft it dropped, with Undo (`view::FormDiscard`). It ends at
     /// the form's next edit, Save, Discard, and any read of the file.
     discards: crate::design::Results<view::RecordingForm, view::FormDiscard>,
-}
-
-impl Default for ProcessingSettings {
-    fn default() -> Self {
-        Self {
-            store: Store::user(),
-            saved: Config::default(),
-            draft: Config::default(),
-            just_saved: false,
-            file: FileState::InStep,
-            recording_now: false,
-            focus_input: false,
-            focus_speech_key: false,
-            started: false,
-            save_error: None,
-            probe: None,
-            probing: None,
-            probed: None,
-            codex_found: false,
-            speech_key: KeyField::default(),
-            llm_key: KeyField::default(),
-            replies: None,
-            held_speech_key: None,
-            held_llm_key: None,
-            prompt_resets: Default::default(),
-            discards: Default::default(),
-        }
-    }
 }
 
 impl ProcessingSettings {

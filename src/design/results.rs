@@ -199,6 +199,29 @@ pub trait Owner: Clone + Eq {
     fn scope(&self) -> &Self::Scope;
 }
 
+/// Declare the scope of a result owner. The field names the campaign, folder, or run whose
+/// results are visible together. An owner with a single scope uses `()`.
+#[macro_export]
+macro_rules! result_scope {
+    ($owner:ty, ()) => {
+        impl $crate::design::results::Owner for $owner {
+            type Scope = ();
+            fn scope(&self) -> &() {
+                &()
+            }
+        }
+    };
+    ($owner:ty, $($field:tt).+ : $scope:ty) => {
+        impl $crate::design::results::Owner for $owner {
+            type Scope = $scope;
+            fn scope(&self) -> &Self::Scope {
+                &self.$($field).+
+            }
+        }
+    };
+}
+pub use crate::result_scope;
+
 /// One kind of kept result.
 pub trait Kept {
     type Owner: Owner;

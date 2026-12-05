@@ -373,7 +373,7 @@ fn nothing_found_offers_new_entries() {
     assert!(shell.has_target("New NPC “Zzyzx Qwerty”"));
     // #979: whether the name is new is worked out with the matches, once for the words; a quiet
     // frame asks no index for the name (counted where the indexes answer it).
-    let looked = || crate::lookup::NAMES_LOOKED_UP.with(std::cell::Cell::get);
+    let looked = || crate::lookup::NAMES_LOOKED_UP.get();
     let before = looked();
     assert!(before > 0, "the typed words were looked up");
     shell.frame_cost(3);

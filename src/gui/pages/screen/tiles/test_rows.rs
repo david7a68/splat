@@ -89,12 +89,7 @@ pub(super) fn view(
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Owner(String);
 
-impl crate::design::results::Owner for Owner {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(Owner, ());
 
 /// A result the kind's owner keeps: its tile, and the words of what was done.
 pub(crate) struct Did(String, String);

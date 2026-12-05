@@ -2060,12 +2060,7 @@ struct SeparationOwner {
     note: Uuid,
 }
 
-impl design::results::Owner for SeparationOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+design::results::result_scope!(SeparationOwner, root: std::path::Path);
 
 impl design::results::Kept for Separation {
     type Owner = SeparationOwner;
@@ -2754,12 +2749,7 @@ struct EditorOwner {
     slot: Option<String>,
 }
 
-impl design::results::Owner for EditorOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+design::results::result_scope!(EditorOwner, root: std::path::Path);
 
 /// An encounter draft's result in the page's store: its owner and what its Undo gives back. The
 /// data lives here, with the ticket, never beside the store in the draft: a result the body makes
@@ -2911,12 +2901,7 @@ struct KeptOwner {
     kind: KeptResult,
 }
 
-impl design::results::Owner for KeptOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+design::results::result_scope!(KeptOwner, root: std::path::Path);
 
 /// A kept result in the page's store: its owner, for the footer's order and the press's ticket.
 /// Its words come from the data its kind holds (`Encounters::kept_outcome`), which ends it.
@@ -3082,12 +3067,7 @@ struct MemberOwner {
     draft: Uuid,
 }
 
-impl design::results::Owner for MemberOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+design::results::result_scope!(MemberOwner, root: std::path::Path);
 
 /// A group draft's member result in the page's store: its owner and what its Undo gives back.
 /// The data lives here, with the ticket, never beside the store in the draft: a member removed
@@ -3888,21 +3868,13 @@ impl Encounters {
                 })
                 // Each file of an encounter whose id two files claim: the plan resolves a line
                 // that names them to both, and names the files (no row vanishes).
-                .chain(
-                    snapshot
-                        .catalogue
-                        .claimed(&["encounter"])
-                        .map(|duplicate| PlanFight {
-                            saved: None,
-                            unsourced: None,
-                            id: duplicate.entry.id,
-                            name: duplicate.entry.name.clone(),
-                            path: duplicate.entry.path.clone(),
-                            summary: Default::default(),
-                            revision: None,
-                            difficulty: Default::default(),
-                        }),
-                )
+                .chain(snapshot.catalogue.claimed(&["encounter"]).map(|duplicate| {
+                    PlanFight::unprepared(
+                        duplicate.entry.id,
+                        duplicate.entry.name.clone(),
+                        duplicate.entry.path.clone(),
+                    )
+                }))
                 .collect()
         });
         splat_session_records::encounters::resolve_unsourced(&mut fights, &runs);
@@ -4235,12 +4207,13 @@ impl Encounters {
         if let Some(reason) = self.replacement_held() {
             return PlanOpen::Refused(reason);
         }
-        self.start_new_draft();
+        self.new_encounter();
         self.from_session = session;
         self.plan_on_save = true;
         PlanOpen::Opened
     }
-    fn start_new_draft(&mut self) {
+    /// Start a fresh encounter draft from the list or the session plan.
+    pub fn new_encounter(&mut self) {
         self.clear_notice();
         self.search.clear();
         let mut draft = Draft::new();
@@ -4806,7 +4779,7 @@ impl Encounters {
     }
     /// Make the creature on this row the campaign's own: a copy, swapped in, and open beside
     /// the roster. A creature that is already its own only opens.
-    fn make_it_yours(&mut self, slot: usize, active: &Campaign, modules: &[Module]) {
+    pub fn make_yours(&mut self, slot: usize, active: &Campaign, modules: &[Module]) {
         if self.creature_dirty() {
             self.error = Some(BLOCKED_BY_CREATURE.to_owned());
             return;
@@ -5011,7 +4984,7 @@ impl Encounters {
             None => {}
         }
         if let Some(slot) = make_yours {
-            self.make_it_yours(slot, active, modules);
+            self.make_yours(slot, active, modules);
         }
     }
     fn start_run(
@@ -6971,7 +6944,7 @@ mod tests {
         // M-E0 (review of M-Q0.2): the encounter search keeps its ranking for its view
         // (`add_view`, as the GPUI page builds it). An unchanged frame ranks no creature; new
         // words and a change of the roster each rank again.
-        let ranked = || SEARCH_RANKED.with(std::cell::Cell::get);
+        let ranked = || SEARCH_RANKED.get();
         let first = snapshot.creatures[0].id;
         let mut page = Encounters {
             draft: Some(Draft::new()),
@@ -7913,7 +7886,7 @@ mod tests {
             snapshot: Some(both),
             ..Default::default()
         };
-        editor.start_new_draft();
+        editor.new_encounter();
         editor.draft.as_mut().unwrap().setup.combat_sync = true;
         let ctx = StateContext::new();
         let party = splat_party::party::Party::default();
@@ -8031,7 +8004,7 @@ mod tests {
             snapshot: Some(snapshot),
             ..Default::default()
         };
-        editor.start_new_draft();
+        editor.new_encounter();
         let draft = editor.draft.as_mut().unwrap();
         assert_eq!(
             draft.setup.roster.len(),
@@ -8944,14 +8917,14 @@ mod tests {
         );
         // Review F2 of PR 444: an unchanged poll copies no timeline fact (no run name).
         let open = editor.saved_runs_revision();
-        let made = crate::encounter_run::TIMELINE_FACTS.with(std::cell::Cell::get);
+        let made = crate::encounter_run::TIMELINE_FACTS.get();
         for _ in 0..3 {
             editor.note_run_facts();
         }
         assert_eq!(
             (
                 editor.saved_runs_revision(),
-                crate::encounter_run::TIMELINE_FACTS.with(std::cell::Cell::get)
+                crate::encounter_run::TIMELINE_FACTS.get()
             ),
             (open, made),
             "an unchanged poll keeps the revision and copies no fact of the run"

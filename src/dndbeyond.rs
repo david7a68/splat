@@ -129,12 +129,7 @@ pub struct SavedLink {
     saved: Option<String>,
 }
 
-impl crate::design::results::Owner for LinkSaved {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(LinkSaved, ());
 
 impl crate::design::results::Kept for SavedLink {
     type Owner = LinkSaved;

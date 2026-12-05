@@ -81,12 +81,7 @@ struct RepairOwner {
     path: String,
 }
 
-impl design::results::Owner for RepairOwner {
-    type Scope = Uuid;
-    fn scope(&self) -> &Uuid {
-        &self.campaign
-    }
-}
+design::results::result_scope!(RepairOwner, campaign: Uuid);
 
 /// A result of the repair's draft with a live Undo: the draft that Discard or Reload let go.
 /// One per draft: a Discard after a Reload replaces it (`Results::record`). It ends at an edit
