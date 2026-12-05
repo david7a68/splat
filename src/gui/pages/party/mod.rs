@@ -159,18 +159,19 @@ fn body(
                 cx.notify();
             }))
         };
-        return kit::empty_state(
+        return super::page_empty(
+            crate::Page::Party,
             icons::PARTY,
             if connected {
                 "Link this campaign to D&D Beyond to see its party"
             } else {
                 "Connect D&D Beyond to see the party"
             },
-            if connected {
+            Some(if connected {
                 "Choose its D&D Beyond campaign under Campaign → Link and folder."
             } else {
                 "First connect your D&D Beyond account. Then choose its campaign under Campaign → Link and folder."
-            },
+            }),
             Some(action.into_any_element()),
         )
         .into_any_element();
@@ -178,10 +179,11 @@ fn body(
     let reader = &root.app.party.reader;
     if reader.members.is_empty() {
         if reader.loaded {
-            return kit::empty_state(
+            return super::page_empty(
+                crate::Page::Party,
                 icons::PARTY,
                 "This campaign has no party members",
-                "Add characters in D&D Beyond, then refresh the party.",
+                Some("Add characters in D&D Beyond, then refresh the party."),
                 Some(
                     Link::new("party-empty-connect", "Connect D&D Beyond")
                         .on_click(cx.listener(|root, _, _, cx| {
@@ -194,10 +196,11 @@ fn body(
             .into_any_element();
         }
         if !reader.loading() {
-            return kit::empty_state(
+            return super::page_empty(
+                crate::Page::Party,
                 icons::PARTY,
                 "No characters yet",
-                "Connect to D&D Beyond in Settings to load this party.",
+                Some("Connect to D&D Beyond in Settings to load this party."),
                 Some(
                     button("party-none-connect", "Connect D&D Beyond")
                         .on_click(cx.listener(|root, _, _, cx| {
