@@ -969,7 +969,13 @@ pub fn link_over(
     let url = pasted.trim();
     let address = ["https://", "http://", "mailto:"]
         .iter()
-        .any(|scheme| url.len() > scheme.len() && url[..scheme.len()].eq_ignore_ascii_case(scheme));
+        .any(|scheme| {
+            url.len() > scheme.len()
+                && url
+                    .as_bytes()
+                    .get(..scheme.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(scheme.as_bytes()))
+        });
     let selected = &words[range.clone()];
     if range.is_empty()
         || !address

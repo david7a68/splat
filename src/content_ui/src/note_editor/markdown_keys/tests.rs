@@ -233,6 +233,11 @@ fn a_url_over_words_links_them() {
     assert_eq!(link("The gate.", "gate", "gate notes"), None);
     assert_eq!(link("The gate.", "gate", "see https://example.com"), None);
     assert!(link_over("The gate.", 4..4, false, url).is_none());
+    // Unicode text is pasted as text, with a selection or none (its ninth byte is inside a
+    // character).
+    assert_eq!(link("The gate.", "gate", "日本語"), None);
+    assert!(link_over("The gate.", 4..4, false, "日本語").is_none());
+    assert_eq!(link("Café 🐉 gate.", "Café 🐉", "日本語のurl"), None);
     assert_eq!(link("The\ngate.", "The\ngate", url), None);
     assert_eq!(link("```\nthe gate\n```", "the gate", url), None);
 }
