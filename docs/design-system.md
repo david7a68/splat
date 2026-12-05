@@ -4512,7 +4512,10 @@ label, as after any help. A key for another service says why it is not sent; the
 say what to do. The tab's notices (`You cannot process yet. …`, a
 settings file that cannot be read or saved, no recorder found, and `A new input applies to the next recording.`
 while one runs) sit in its message footer, `S` below the fields, so the form never moves when one comes or
-goes. When the DM chooses a service that leaves such a field empty, that reason scrolls into view, once; a key
+goes. Reset of an instruction leaves `First pass instructions are Splat’s own again.` (or Second) with its Undo,
+one for each instruction. The settings file is replaced only while it holds the bytes Splat last read or wrote: a
+file changed outside Splat keeps its words, Splat reads it again and says the change was not saved, and an Undo
+refused that way, or by a failed write, stays. When the DM chooses a service that leaves such a field empty, that reason scrolls into view, once; a key
 problem keeps its reason at the key row, so the view stays. A saved key says `Saved on this computer.`;
 `keyring` stays in warnings about the keyring itself.
 

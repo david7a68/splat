@@ -272,18 +272,37 @@ impl ProcessingSettings {
         }
     }
 
-    /// The one write of an instruction: true when its words changed.
-    fn write_prompt(&mut self, prompt: Prompt, words: &str) -> bool {
-        let value = match prompt {
+    fn prompt_mut(&mut self, prompt: Prompt) -> &mut String {
+        match prompt {
             Prompt::Clean => &mut self.config.clean_prompt,
             Prompt::Review => &mut self.config.review_prompt,
-        };
+        }
+    }
+
+    /// The one write of an instruction: true when its words changed and were saved.
+    fn write_prompt(&mut self, prompt: Prompt, words: &str) -> bool {
+        let value = self.prompt_mut(prompt);
         if value == words {
             return false;
         }
         *value = words.to_owned();
-        self.persist();
-        true
+        self.persist()
+    }
+
+    /// Undo of a Reset: the DM's words go back only with a save that worked. A failed save
+    /// puts the instruction as it was back on screen; a file changed outside Splat shows the
+    /// file's words.
+    fn put_prompt_back(&mut self, prompt: Prompt, words: &str) -> Result<(), ()> {
+        let before = self.prompt(prompt).to_owned();
+        *self.prompt_mut(prompt) = words.to_owned();
+        match self.saved() {
+            Ok(()) => Ok(()),
+            Err(super::Unsaved::Failed) => {
+                *self.prompt_mut(prompt) = before;
+                Err(())
+            }
+            Err(super::Unsaved::Outside) => Err(()),
+        }
     }
 
     /// `Reset`: Splat's own instruction comes back, and the DM's words wait in a result with
@@ -300,10 +319,11 @@ impl ProcessingSettings {
         let Some(ticket) = press.ticket else {
             return;
         };
+        // The Undo is used only by a write that worked; a refused one keeps it, and the words
+        // on screen stay the file's.
         let mut resets = std::mem::take(&mut self.prompt_resets);
         let _ = resets.undo_by(ticket, |reset| {
-            self.write_prompt(reset.prompt, &reset.words);
-            Ok::<_, ()>(())
+            self.put_prompt_back(reset.prompt, &reset.words)
         });
         self.prompt_resets = resets;
     }

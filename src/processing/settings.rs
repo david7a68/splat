@@ -130,6 +130,24 @@ const OTHER_SERVICE: &str = "Another service";
 #[derive(Default)]
 struct Store {
     path: Option<PathBuf>,
+    /// The file's bytes as Splat last read or wrote them (`None`: no file). A save replaces the
+    /// file only while it still holds them.
+    baseline: Option<Vec<u8>>,
+}
+
+/// Why a save did not happen, as the settings see it.
+enum Unsaved {
+    /// The file changed outside Splat; the settings now hold the file's words.
+    Outside,
+    /// The write failed; the settings hold the change that was not saved.
+    Failed,
+}
+
+/// Why a save of the processing settings did not happen.
+enum NotWritten {
+    /// The file holds bytes Splat did not write: they stay.
+    Outside,
+    Failed(String),
 }
 
 impl Store {
@@ -138,6 +156,7 @@ impl Store {
         Self {
             path: directories::ProjectDirs::from("", "", "splat")
                 .map(|dirs| dirs.config_dir().join("session-processing.json")),
+            baseline: None,
         }
     }
 
@@ -147,27 +166,44 @@ impl Store {
     }
 
     /// A bad file is reported, and left in place until the DM changes something.
-    fn load(&self) -> Result<Config, String> {
+    fn load(&mut self) -> Result<Config, String> {
         let Some(path) = &self.path else {
             return Ok(Config::default());
         };
         match fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
-                format!(
-                    "{} could not be read, so these are the defaults.",
-                    path.display()
-                )
-            }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+            Ok(bytes) => {
+                let config = serde_json::from_slice(&bytes).map_err(|_| {
+                    format!(
+                        "{} could not be read, so these are the defaults.",
+                        path.display()
+                    )
+                });
+                self.baseline = Some(bytes);
+                config
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.baseline = None;
+                Ok(Config::default())
+            }
             Err(e) => Err(e.to_string()),
         }
     }
 
-    fn save(&self, config: &Config) -> Result<(), String> {
+    /// The one write of the file: only while it still holds the bytes Splat last read or wrote.
+    fn save(&mut self, config: &Config) -> Result<(), NotWritten> {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        write(path, config)
+        let now = match fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(NotWritten::Failed(e.to_string())),
+        };
+        if now != self.baseline {
+            return Err(NotWritten::Outside);
+        }
+        self.baseline = Some(write(path, config).map_err(NotWritten::Failed)?);
+        Ok(())
     }
 }
 
@@ -175,14 +211,14 @@ impl Store {
     clippy::disallowed_methods,
     reason = "the processing settings are in the user config folder, outside every campaign"
 )]
-fn write(path: &Path, config: &Config) -> Result<(), String> {
+fn write(path: &Path, config: &Config) -> Result<Vec<u8>, String> {
     let parent = path.parent().ok_or("No parent folder")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     temp.write_all(&bytes).map_err(|e| e.to_string())?;
     temp.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(bytes)
 }
 
 /// A key the DM is typing, and whether one is saved.
@@ -420,12 +456,55 @@ impl ProcessingSettings {
         )
     }
 
-    fn persist(&mut self) {
-        self.save_error = self
-            .store
-            .save(&self.config)
-            .err()
-            .map(|error| error.to_string());
+    /// Save the configuration. `false`: not saved (`saved` says why).
+    fn persist(&mut self) -> bool {
+        self.saved().is_ok()
+    }
+
+    /// Save the configuration. A file changed outside Splat keeps its words: Splat reads it
+    /// again, so the screen shows them, and says the last change was not saved
+    /// (`Err(Unsaved::Outside)`).
+    fn saved(&mut self) -> Result<(), Unsaved> {
+        match self.store.save(&self.config) {
+            Ok(()) => {
+                self.save_error = None;
+                Ok(())
+            }
+            Err(NotWritten::Outside) => {
+                match self.store.load() {
+                    Ok(config) => {
+                        self.config = config;
+                        self.load_error = None;
+                    }
+                    Err(error) => self.load_error = Some(error),
+                }
+                self.save_error = Some(
+                    "The settings file changed outside Splat, so Splat kept its words and read it again."
+                        .into(),
+                );
+                Err(Unsaved::Outside)
+            }
+            Err(NotWritten::Failed(error)) => {
+                self.save_error = Some(error);
+                Err(Unsaved::Failed)
+            }
+        }
+    }
+
+    /// Settings kept in this file, for a test of the outside-change walk.
+    #[cfg(test)]
+    fn in_file(path: PathBuf) -> Self {
+        let mut settings = Self {
+            store: Store {
+                path: Some(path),
+                baseline: None,
+            },
+            ..Self::default()
+        };
+        if let Ok(config) = settings.store.load() {
+            settings.config = config;
+        }
+        settings
     }
 
     /// Round 27 FI7: the Recording tab's notices sit in its message footer, so the form never
@@ -506,5 +585,81 @@ fn key_service_name(saved_for: &str) -> &str {
             .next()
             .filter(|s| !s.is_empty())
             .unwrap_or("this service")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes the settings file and an outside edit in a temporary folder"
+    )]
+    use super::view::Prompt;
+    use super::*;
+
+    /// The Undo of the newest Reset, as its footer line gives it.
+    fn undo(settings: &mut ProcessingSettings, prompt: Prompt) {
+        let ticket = settings
+            .prompt_resets
+            .get(&prompt)
+            .expect("a Reset result")
+            .ticket_for_caller_test();
+        settings.footer_press(crate::design::outcome::Press {
+            id: prompt,
+            ticket: Some(ticket),
+        });
+    }
+
+    /// Review: an Undo of a Reset never writes over an outside edit of the file, and it is used
+    /// only by a save that worked.
+    #[test]
+    fn undo_of_a_reset_keeps_an_outside_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session-processing.json");
+        let mut settings = ProcessingSettings::in_file(path.clone());
+        settings.set_prompt(Prompt::Clean, "My first pass words.");
+        settings.reset_prompt(Prompt::Clean);
+        // The DM edits the second pass in the file with an editor.
+        let mut config: Config = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        config.review_prompt = "Edited in the file.".into();
+        fs::write(&path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+        undo(&mut settings, Prompt::Clean);
+        let on_disk: Config = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            on_disk.review_prompt, "Edited in the file.",
+            "the outside edit stays in the file"
+        );
+        assert_eq!(
+            settings.prompt(Prompt::Review),
+            "Edited in the file.",
+            "the screen shows the file's words"
+        );
+        assert!(settings.save_error.is_some(), "the refusal says why");
+        assert!(
+            settings.prompt_resets.get(&Prompt::Clean).is_some(),
+            "a refused Undo stays"
+        );
+        // Pressed again over the file as read now, it works and keeps the outside edit.
+        undo(&mut settings, Prompt::Clean);
+        let on_disk: Config = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(on_disk.clean_prompt, "My first pass words.");
+        assert_eq!(on_disk.review_prompt, "Edited in the file.");
+        assert!(settings.prompt_resets.get(&Prompt::Clean).is_none());
+
+        // A write that fails: the Undo stays, and the screen keeps Splat's own words.
+        settings.reset_prompt(Prompt::Clean);
+        let shown = settings.prompt(Prompt::Clean).to_owned();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        undo(&mut settings, Prompt::Clean);
+        assert_eq!(
+            settings.prompt(Prompt::Clean),
+            shown,
+            "a failed Undo changes nothing"
+        );
+        assert!(
+            settings.prompt_resets.get(&Prompt::Clean).is_some(),
+            "a failed Undo is not used"
+        );
     }
 }
