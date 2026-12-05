@@ -410,6 +410,9 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !keys::is(keys::AppKey::Undo, event, cx) {
+            return;
+        }
         let view = self.undo_view(cx);
         if let Some(press) = kit::undo_key::key_down(event, &self.focus, view, window, cx) {
             cx.stop_propagation();

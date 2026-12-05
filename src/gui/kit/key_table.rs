@@ -275,8 +275,8 @@ pub struct Section {
     lines: Vec<Line>,
     /// One line of words under the rows: when the keys work.
     note: Option<&'static str>,
-    /// Its Escape row says the order of every Escape (`orders_escape`).
-    orders_escape: bool,
+    /// The keys whose order its rows say (`orders`).
+    orders: &'static [Chord],
 }
 
 impl Section {
@@ -294,17 +294,26 @@ impl Section {
                 })
                 .collect(),
             note: None,
-            orders_escape: false,
+            orders: &[],
         }
     }
 
-    /// The app's table: its Escape row is the order of every Escape (`SplatRoot::take_escape`:
-    /// an open menu or dialog, then Notes, then Lookup, then the page's own step). A page's one
-    /// Escape row is its step in that order, so it is no clash with this row; two Escape rows
-    /// live together anywhere else are.
-    pub fn orders_escape(mut self) -> Self {
-        self.orders_escape = true;
+    /// The app's table: its rows of `chords` are the order of every press of them. Escape:
+    /// an open menu or dialog, then Notes, then Lookup, then the page's own step
+    /// (`SplatRoot::take_escape`). Ctrl+Z: a field's own, else the Undo of the place the
+    /// keyboard is, where a page that claims the key is that place (`kit::undo_key`). A page's
+    /// one row of such a key is its step in that order, so it is no clash with this row; two rows
+    /// of it live together anywhere else are.
+    pub fn orders(mut self, chords: &'static [Chord]) -> Self {
+        self.orders = chords;
         self
+    }
+
+    /// Whether its rows say the order of `stroke` (`orders`).
+    fn orders_stroke(&self, stroke: &Stroke) -> bool {
+        self.orders
+            .iter()
+            .any(|chord| chord.strokes().contains(stroke))
     }
 
     /// One line of words under the rows: when the keys work.
@@ -342,14 +351,13 @@ pub fn clashes(sections: &[Section]) -> Vec<String> {
             }
         }
     }
-    let escape = Stroke::new(false, false, false, "escape");
     let mut found = Vec::new();
     for (at, (section, line, stroke)) in rows.iter().enumerate() {
         for (other_section, other, other_stroke) in &rows[at + 1..] {
             let (mode, other_mode) = (section.mode, other_section.mode);
             let live_together = mode.is_none() || other_mode.is_none() || mode == other_mode;
-            // A page's Escape step under the app's order of Escapes.
-            let ordered = *stroke == escape && section.orders_escape != other_section.orders_escape;
+            // A page's step under the app's order of that key.
+            let ordered = section.orders_stroke(stroke) != other_section.orders_stroke(stroke);
             if live_together && !ordered && stroke == other_stroke && !std::ptr::eq(*line, *other) {
                 found.push(format!(
                     "{stroke:?}: \u{201c}{}\u{201d} and \u{201c}{}\u{201d}",
@@ -514,7 +522,7 @@ mod tests {
             words: "Remove",
         }];
         let modes = [
-            Section::new("App", APP).orders_escape(),
+            Section::new("App", APP).orders(&[Chord::Plain("escape")]),
             Section::in_mode("Play", "play", PLAY),
             Section::in_mode("Arrange", "arrange", ARRANGE),
         ];
@@ -534,7 +542,7 @@ mod tests {
             words: "Step back",
         }];
         let found = clashes(&[
-            Section::new("App", APP).orders_escape(),
+            Section::new("App", APP).orders(&[Chord::Plain("escape")]),
             Section::in_mode("Play", "play", PLAY),
             Section::new("Page", STEP),
         ]);

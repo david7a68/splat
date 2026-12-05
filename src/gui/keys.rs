@@ -44,6 +44,7 @@ pub(crate) enum AppKey {
     Back,
     Forward,
     Escape,
+    Undo,
     Settings,
     FullScreen,
     Quit,
@@ -104,6 +105,11 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
         &[Chord::Plain("escape")],
         "Close the open menu or dialog, then Notes, then Lookup; then the page\u{2019}s own step back",
     ),
+    row(
+        AppKey::Undo,
+        &[Chord::Ctrl("z")],
+        "Press the newest Undo of the pane, panel, tile or form where the keyboard is",
+    ),
     row(AppKey::Settings, &[Chord::Ctrl(",")], "Open Settings"),
     row(
         AppKey::FullScreen,
@@ -116,6 +122,18 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
         "Quit. Work that is not saved asks first, as the window\u{2019}s close button does",
     ),
 ];
+
+/// The keys whose order the app's rows say (`Section::orders`): a page's own row of one is its
+/// step in that order. Escape's is `SplatRoot::take_escape`; Ctrl+Z's is `kit::undo_key` (a page
+/// that claims the key, the live run, is the place its Undo is pressed).
+const ORDERED: &[Chord] = &[Chord::Plain("escape"), Chord::Ctrl("z")];
+
+/// Whether `event` is the app table's `key`, the one place that reads a listener's app key.
+pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
+    let keys = &event.keystroke;
+    let ctrl = keys.modifiers.secondary(cx);
+    key_table::find(APP_KEYS, &keys.key, keys.modifiers, ctrl) == Some(key)
+}
 
 /// The actions an app key's row binds, each in its key context. Back and Forward are Lookup's
 /// while the keyboard is inside it (its deeper context wins), else the window's.
@@ -137,6 +155,9 @@ fn bound(key: AppKey) -> Vec<Bound> {
             (Box::new(pages::lookup::Forward), Some("Lookup")),
         ],
         AppKey::Escape => one(Box::new(super::Dismiss), Some("SplatRoot")),
+        // A key listener, not an action (`SplatRoot::undo_key`): a field's own Ctrl+Z binding
+        // comes first, and the press needs the key's place.
+        AppKey::Undo => Vec::new(),
         AppKey::Settings => one(Box::new(OpenSettings), None),
         AppKey::FullScreen => one(Box::new(FullScreen), None),
         AppKey::Quit => one(Box::new(Quit), None),
@@ -178,7 +199,7 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
         "a tab has the keyboard",
         kit::tabs::KEYS,
     ));
-    all.push(Section::new("On every page", APP_KEYS).orders_escape());
+    all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
     all
 }
 
