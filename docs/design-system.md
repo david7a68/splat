@@ -870,7 +870,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. A find searches the
   words the document shows (`markdown::found`): each drawn block's words through its source map, so a match
   may cross a mark that is not drawn, and a link's target or a hidden comment is never found; the note
-  editor's open block shows its source, so there the source is searched. Each match keeps where it is
+  editor's open block shows its source, so there the source is searched. Field rows are searched in the
+  words they show (`markdown::field_row`: `hit points`, `Yes`), and what the layout adds with no source
+  (the blanks after a short link, a link's icon) is left out of the words searched. Each match keeps where it is
   drawn (`found::Match`: a paragraph's shown words, a table's cell, a block drawn whole) and a source byte
   for its reveal; the current match is kept by what it is, so matches found again before it (an opened
   block, an edit) do not move it. Matches are tinted
@@ -888,8 +890,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 
 The GPUI app does not yet meet these rules:
 
-- Find marks only what the Reader draws: the note editor's open block (its source) and an entry's
-  headings, stat block numbers and tiles show no mark. A DM screen tile has no find bar.
+- Find searches and marks only what the kit Markdown draws: the note editor's open block (its source)
+  counts its matches with no mark, and an entry's stat block, facts and related links, a session embed's
+  `From` label and DM screen tiles are not searched. A DM screen tile has no find bar.
 - Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
   (`Markdown::selection`), and a table's tint takes whole rows, not cells. A sheet's roll
   numbers and attack tiles (Party, the Run's linked sheet) are not Tab stops: no reader column there brings

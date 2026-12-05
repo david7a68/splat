@@ -50,6 +50,40 @@ pub(crate) enum Place {
     Source(Range<usize>),
 }
 
+/// The matches of `query` in a paragraph's drawn `text`, as shown bytes: what the layout adds
+/// with no source of its own (the blanks after a short link, a link's icon) is left out of the
+/// words searched, so a phrase is found across it. O(the text).
+fn searched(text: &str, map: &super::source::Map, query: &Needle) -> Vec<Range<usize>> {
+    let added = |stretch: &super::source::Stretch| {
+        !stretch.exact && stretch.source.start == stretch.source.end
+    };
+    if !map.stretches.iter().any(added) {
+        return query.matches(text, 0..text.len());
+    }
+    // The words without what was added, and for each of their bytes (and their end) its
+    // shown byte.
+    let mut words = String::with_capacity(text.len());
+    let mut shown = Vec::with_capacity(text.len() + 1);
+    let mut at = 0;
+    let keep = |range: Range<usize>, words: &mut String, shown: &mut Vec<usize>| {
+        if let Some(part) = text.get(range.clone()) {
+            words.push_str(part);
+            shown.extend(range);
+        }
+    };
+    for stretch in map.stretches.iter().filter(|stretch| added(stretch)) {
+        keep(at..stretch.shown.start, &mut words, &mut shown);
+        at = stretch.shown.end;
+    }
+    keep(at..text.len(), &mut words, &mut shown);
+    shown.push(text.len());
+    query
+        .matches(&words, 0..words.len())
+        .into_iter()
+        .map(|range| shown[range.start]..shown[range.end - 1] + 1)
+        .collect()
+}
+
 /// The matches of `query` in the words `shown` draws within source bytes `within`, in draw
 /// order (by block). It costs O(length of the words + matches), once for each change of the
 /// words, the query or the open block: never on a frame that changes nothing.
@@ -105,8 +139,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                 let Some(map) = &paragraph.words.source else {
                     continue;
                 };
-                let text = &paragraph.words.text;
-                for shown_range in query.matches(text, 0..text.len()) {
+                for shown_range in searched(&paragraph.words.text, map, query) {
                     let Some(SourceByte(anchor)) = map.at(ShownByte(shown_range.start), false)
                     else {
                         continue;
@@ -145,8 +178,8 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                 }
                 let count: usize = rows
                     .iter()
-                    .flatten()
-                    .map(|cell| query.matches(cell, 0..cell.len()).len())
+                    .flat_map(|row| super::field_row(row))
+                    .map(|cell| query.matches(&cell, 0..cell.len()).len())
                     .sum();
                 found.extend(std::iter::repeat_n(
                     Match {
@@ -291,5 +324,68 @@ mod tests {
             found(note, true, Some(first), "gate-notes"),
             ["source gate-notes"]
         );
+    }
+
+    /// Through the Reader as it draws: a phrase after a short link (the layout puts blanks
+    /// after it) is found, and field rows are searched in the words they show (`hit points`,
+    /// `Yes`), not their source (`hit_points`, `true`). Each count stands beside one that
+    /// differs in the same words.
+    #[test]
+    fn a_find_in_a_reader_searches_what_it_draws() {
+        use crate::fixtures::Seed;
+        use crate::gui::harness::Shell;
+        use crate::gui::kit::find::{FindBar, FindHandle};
+        use gpui::{IntoElement as _, ParentElement as _, Styled as _, div};
+        let mut shell = Shell::new("markdown-find", Seed::Empty);
+        let find = FindHandle::default();
+        let draw = find.clone();
+        shell.update(move |root, _, cx| {
+            let find = draw.clone();
+            root.pages.reader.preview = Some(std::rc::Rc::new(move |_, _, _| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(gpui::px(600.0))
+                    .child(FindBar::new("find", &find))
+                    .child(
+                        super::super::Markdown::new(
+                            "prose",
+                            "See [A](https://example.org) gate, and Café 🐉 東京.\n",
+                        )
+                        .find(&find),
+                    )
+                    .child(
+                        super::super::Markdown::new(
+                            "fields",
+                            "| Field | Value |\n| --- | --- |\n| hit_points | 22 |\n| flying | true |\n",
+                        )
+                        .fields()
+                        .find(&find),
+                    )
+                    .into_any_element()
+            }));
+            cx.notify();
+        });
+        let opened = find.clone();
+        shell.update(move |_, window, cx| opened.open(window, cx));
+        let count = |shell: &mut Shell, words: &str| {
+            shell.press("ctrl-a");
+            shell.type_text(words);
+            shell
+                .texts()
+                .into_iter()
+                .map(|(text, _)| text)
+                .find(|text| text.contains(" of ") || text == "No matches")
+        };
+        assert_eq!(count(&mut shell, "A gate").as_deref(), Some("1 of 1"));
+        assert_eq!(count(&mut shell, "A  gate").as_deref(), Some("No matches"));
+        assert_eq!(count(&mut shell, "東京").as_deref(), Some("1 of 1"));
+        assert_eq!(count(&mut shell, "hit points").as_deref(), Some("1 of 1"));
+        assert_eq!(
+            count(&mut shell, "hit_points").as_deref(),
+            Some("No matches")
+        );
+        assert_eq!(count(&mut shell, "yes").as_deref(), Some("1 of 1"));
+        assert_eq!(count(&mut shell, "true").as_deref(), Some("No matches"));
     }
 }

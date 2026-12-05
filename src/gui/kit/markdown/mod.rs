@@ -3054,6 +3054,19 @@ fn accessible_name(
 }
 
 /// A compact reader's `Field`/`Value` rows: the field's name in `StatLabel`, its value in `Stat`.
+/// A field row's words as the document draws them: the field's name with blanks for `_`, and
+/// its value as a reader reads it (`true` is `Yes`). The one place, for the draw and for a find
+/// (`found::matches`).
+pub(super) fn field_row(row: &[String]) -> [String; 2] {
+    let field = row
+        .first()
+        .map_or("", String::as_str)
+        .trim()
+        .replace('_', " ");
+    let value = parse::display_field_value(row.get(1).map_or("", String::as_str).trim());
+    [field, value]
+}
+
 fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyElement {
     let c = colors();
     let available = width.unwrap_or(READER_MEASURE);
@@ -3064,12 +3077,7 @@ fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyEl
         .flex_col()
         .gap(spacing)
         .children(rows.iter().map(|row| {
-            let field = row
-                .first()
-                .map_or("", String::as_str)
-                .trim()
-                .replace('_', " ");
-            let shown = parse::display_field_value(row.get(1).map_or("", String::as_str).trim());
+            let [field, shown] = field_row(row);
             div()
                 .flex()
                 .flex_row()
