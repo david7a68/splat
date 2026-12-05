@@ -3903,13 +3903,16 @@ mod tests {
             .into_iter()
             .filter(|p| p.change == Move::Forget)
             .collect();
-        assert!(rows.iter().all(|p| p.name != "Wand"), "{rows:?}");
+        assert!(
+            rows.iter().all(|p| p.name != "Wand"),
+            "the broken note still requires Wand: {rows:?}"
+        );
         assert_eq!(
             rows.iter()
                 .find(|p| p.name == "Orb")
                 .map(|p| p.blocked.as_deref()),
             Some(None),
-            "{rows:?}"
+            "nothing requires Orb: its removal is free: {rows:?}"
         );
 
         // R3, at the clean-up itself: a note that parses but whose references cannot all be
@@ -4042,7 +4045,7 @@ mod tests {
                 .map(|p| (&p.change, p.blocked.as_deref()))
                 .collect::<Vec<_>>(),
             [(&Move::Unknown, Some(unreadable_words(&relative).as_str()))],
-            "{rows:?}"
+            "the copy never stands for the broken holder: {rows:?}"
         );
     }
 
@@ -4253,7 +4256,11 @@ mod tests {
                 )
                 .unwrap();
                 let now = check(campaign.path(), &none(), &records).unwrap();
-                assert_eq!(now[0].blocked.as_deref(), Some(unknown));
+                assert_eq!(
+                    now[0].blocked.as_deref(),
+                    Some(unknown),
+                    "a broken file with the sheet's id blocks its Finish"
+                );
                 assert_eq!(
                     finish(campaign.path(), &none(), &records, &keys)[IDENTITY],
                     Outcome::Unfinished {
