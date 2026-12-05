@@ -200,8 +200,8 @@ fn check_cover(source: &str) {
             start == 0 || source.as_bytes()[start - 1] == b'\n',
             "{segment:?} starts at a line start in {source:?}"
         );
-        // A mark is an item's, on its first line, after its indentation and quote marks, and
-        // ends after a space or a tab.
+        // A mark is an item's, on its first line, after its indentation and quote marks. It
+        // ends after a separator or at the end of an empty first line.
         if let Some(mark) = &segment.mark {
             let first_line = source[segment.text.clone()]
                 .find('\n')
@@ -215,8 +215,8 @@ fn check_cover(source: &str) {
                 source[start..mark.start]
                     .chars()
                     .all(|c| matches!(c, ' ' | '\t' | '>'))
-                    && source[..mark.end].ends_with([' ', '\t']),
-                "{segment:?}: only indentation before the mark, a space at its end, in {source:?}"
+                    && (source[..mark.end].ends_with([' ', '\t']) || mark.end == first_line),
+                "{segment:?}: indentation before the mark, then a separator or line end, in {source:?}"
             );
         }
         if segment.kind == BlockKind::Blank {
@@ -299,7 +299,8 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
         .filter_map(|segment| segment.mark.clone().map(|mark| &source[mark]))
         .collect();
     assert_eq!(marks, ["- ", "- [ ] ", "- ", "- "], "each item's mark");
-    // An item with no words after a space on its first line has none: it opens as source.
+    // An empty item has a mark even without a separator. A different block on the first
+    // line can still need to open as raw source.
     let source = "-\n- # h\n- > q\n- \\*x\n- [ ]\n- - a\n> - q\n1.  one\n- [x] \n- ";
     let marks: Vec<_> = segments(source)
         .iter()
@@ -308,18 +309,18 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
     assert_eq!(
         marks,
         [
+            Some("-"),
             None,
             None,
             None,
-            None,
-            None,
+            Some("- [ ]"),
             None,
             Some("- "),
             Some("1.  "),
             Some("- [x] "),
             Some("- ")
         ],
-        "an item with no words after a space has no mark"
+        "empty items keep their marks, and structural items open as source"
     );
     // A block the caller manages is one segment, whatever it holds: a Splat data call-out
     // (its lines, a list and a blank quote line inside) and a Splat comment.
@@ -1074,18 +1075,21 @@ fn every_move_from_a_hold() {
             open(selection)
         );
     }
-    // Track: the held seat, to its new end; Widen: the held seat, one segment wider.
-    let end = NoteByte::new(one.end().get() + 1);
+    // Track takes the input's seat as the edit left it. Widen grows the held seat.
+    let edited = Seat {
+        start: NoteByte::new(one.start().get() + 1),
+        end: NoteByte::new(one.end().get() + 1),
+    };
     assert_eq!(
         held.next(
-            ModeMove::Track(other, end),
+            ModeMove::Track(other, edited),
             &segments,
             (0, segments.len() - 1),
             None,
         ),
         Mode::Open {
             selection: other,
-            seat: Seat { end, ..one }
+            seat: edited
         }
     );
     assert_eq!(
