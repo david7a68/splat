@@ -850,12 +850,19 @@ fn session_recording_states() {
         .file_name()
         .unwrap()
         .to_string_lossy();
-    let kept = format!(
-        "Moved {audio} and the files made from it to the Trash. {name} changed on disk after you chose Delete, so Splat kept it."
+    // The words name what moved (the audio first) and the kept summary, and only once.
+    let (moved, kept) = (
+        format!("Moved {audio}"),
+        format!("to the Trash. Splat kept {name}: it changed on disk after you chose Delete."),
     );
     assert!(
-        shell.texts().iter().any(|(text, _)| *text == kept),
-        "the result names the kept summary: {:?}",
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with(&moved)
+                && text.ends_with(&kept)
+                && text.matches(&*name).count() == 1),
+        "the result names what moved and the kept summary: {:?}",
         shell.texts()
     );
     assert_eq!(
