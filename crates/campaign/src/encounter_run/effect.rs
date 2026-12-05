@@ -610,6 +610,54 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
             time: time.1,
         }));
     }
+    // A spell list's day uses: `2/Day Each: Detect Thoughts, Hold Person (level 3 version)`
+    // gives each spell its own counter, as `each` says; `1/Day: Fly, Levitate` gives the list
+    // one counter, which any of its spells spends.
+    for line in body.lines() {
+        let plain = line
+            .trim_start_matches(['>', ' ', '-', '*', '_'])
+            .trim_end_matches(['\\', ' '])
+            .replace(['*', '_'], "");
+        let Some((head, spells)) = plain.split_once(':') else {
+            continue;
+        };
+        let head = head.trim().to_lowercase();
+        let Some((uses, rest)) = head.split_once("/day") else {
+            continue;
+        };
+        let Some(uses) = uses.trim().parse::<u32>().ok().filter(|n| (1..=9).contains(n)) else {
+            continue;
+        };
+        let each = match rest.trim() {
+            "each" => true,
+            "" => false,
+            _ => continue,
+        };
+        let names: Vec<&str> = spells
+            .split(',')
+            .map(|spell| {
+                let spell = spell.trim();
+                let spell = spell.strip_prefix("and ").unwrap_or(spell);
+                spell.split(" (").next().unwrap_or(spell).trim()
+            })
+            .filter(|spell| !spell.is_empty())
+            .collect();
+        let counters = if each {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        } else {
+            vec![names.join(" or ")]
+        };
+        for name in counters {
+            if name.is_empty() || name.len() > 60 || found.iter().any(|c| c.same(&name)) {
+                continue;
+            }
+            found.push(Condition::Effect(Effect {
+                name,
+                clock: None,
+                time: Time::Uses { uses, left: uses },
+            }));
+        }
+    }
     found
 }
 
@@ -981,6 +1029,16 @@ mod tests {
         let old_words = "The drake can take 2 legendary actions, choosing from the options below.";
         assert_eq!(from_stat_block(old_words), vec!["Legendary actions 2 of 2"]);
         assert!(from_stat_block("Bite. Melee Attack Roll: +5.").is_empty());
+        // A spell list's day uses: one counter per spell for `Each`, one for the list without.
+        let spells = "Spellcasting. The naga casts one of the following spells (spell save DC 14):\n\nAt Will: Mage Hand, Minor Illusion\\\n2/Day Each: Detect Thoughts, *Hold Person* (level 3 version)\\\n1/Day: Fly, Levitate";
+        assert_eq!(
+            from_stat_block(spells),
+            vec![
+                "Detect Thoughts 2 of 2",
+                "Hold Person 2 of 2",
+                "Fly or Levitate 1 of 1"
+            ]
+        );
 
         let mut random = Random::seeded(7);
         let Condition::Effect(mut legendary) = counters[0].clone() else {
