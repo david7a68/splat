@@ -61,43 +61,59 @@ pub fn bar_has_keyboard(window: &Window) -> bool {
 }
 
 /// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case (each
-/// character compared in lower case). Empty for an empty query. It costs O(length of `within`
-/// × length of `query`): the DM's words are short, so it is linear in the text.
+/// character compared in lower case, whole: a character whose lower case is two letters matches
+/// only both). Empty for an empty query.
+///
+/// It costs O(length of `within` + length of `query`): the text is put in lower case once, with
+/// each lower-case byte's source character, and `memchr::memmem` (Two-Way: linear time for any
+/// text and query, a pasted query that nearly matches a long run too) finds the query in it. A
+/// find that lands inside one character's lower case is not a match, and the next search starts
+/// one byte on.
 pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
-    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let needle: String = query.chars().flat_map(char::to_lowercase).collect();
     let mut found = Vec::new();
     let (Some(hay), false) = (text.get(within.clone()), needle.is_empty()) else {
         return found;
     };
+    let (folded, source) = folded(hay);
+    let finder = memchr::memmem::Finder::new(needle.as_bytes());
     let mut from = 0;
-    for (start, _) in hay.char_indices() {
-        if start < from {
-            continue;
-        }
-        if let Some(end) = match_at(hay, start, &needle) {
-            found.push(within.start + start..within.start + end);
-            from = end;
+    while let Some(at) = finder.find(&folded.as_bytes()[from..]) {
+        #[cfg(test)]
+        TRIED.with(|tried| tried.set(tried.get() + 1));
+        let (start, end) = (from + at, from + at + needle.len());
+        match (source[start], source[end]) {
+            (Some(first), Some(last)) => {
+                found.push(within.start + first..within.start + last);
+                from = end;
+            }
+            _ => from = start + 1,
         }
     }
     found
 }
 
-/// The end of a match of `needle` (lower case) at byte `start` of `hay`: each character of the
-/// text in lower case, whole (a character whose lower case is longer than the rest of the needle
-/// does not match).
-fn match_at(hay: &str, start: usize, needle: &[char]) -> Option<usize> {
-    let mut wanted = needle.iter();
-    for (at, letter) in hay[start..].char_indices() {
-        for lower in letter.to_lowercase() {
-            if wanted.next() != Some(&lower) {
-                return None;
-            }
-        }
-        if wanted.len() == 0 {
-            return Some(start + at + letter.len_utf8());
-        }
+/// `hay` in lower case, and for each of its bytes (and its end) the byte of `hay` whose
+/// character's lower case starts there; `None` inside one character's lower case.
+fn folded(hay: &str) -> (String, Vec<Option<usize>>) {
+    let mut folded = String::with_capacity(hay.len());
+    let mut source = Vec::with_capacity(hay.len() + 1);
+    for (at, letter) in hay.char_indices() {
+        folded.extend(letter.to_lowercase());
+        source.push(Some(at));
+        source.resize(folded.len(), None);
     }
-    None
+    source.push(Some(hay.len()));
+    (folded, source)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The places `matches` tried a match at, for the near-miss bound.
+    pub(crate) static TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The documents a find's reports and frame ends looked at, for the cost bound of a text
+    /// of many documents.
+    pub(crate) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// One document's matches, as one version: a document makes them again when its words, the
@@ -689,6 +705,25 @@ mod tests {
         assert_eq!(words(text, &found), ["Café", "CAFÉ", "café"]);
         // A character whose lower case is two (İ: i and a dot) matches only whole.
         assert!(matches("İ", 0..2, "i").is_empty());
+        // A capital whose lower case has fewer bytes (ẞ, three; ß, two): the match ends on the
+        // source's boundary.
+        let street = "STRAẞE straße";
+        assert_eq!(
+            words(street, &matches(street, 0..street.len(), "Straße")),
+            ["STRAẞE", "straße"]
+        );
+        // A pasted query that nearly matches a long run: the search finds no place to try. The
+        // search is `memmem`'s Two-Way, linear in the text and query for any input; the count
+        // here shows the matcher adds no try per place on top of it.
+        let run = "a".repeat(20_000);
+        let query = format!("{}b", "a".repeat(10_000));
+        TRIED.with(|tried| tried.set(0));
+        assert!(matches(&run, 0..run.len(), &query).is_empty());
+        assert_eq!(
+            TRIED.with(std::cell::Cell::get),
+            0,
+            "the near miss tries nothing"
+        );
     }
 
     #[test]
