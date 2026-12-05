@@ -6111,6 +6111,7 @@ mod tests {
             format!("Undo: concentration save failed for {}", names[1])
         );
         run.undo();
+        let log = run.state.log.len();
         run.state.random = Random::controlled([17]);
         run.row_choice(1, rolling::RowChoice::ConcRoll);
         assert_eq!(
@@ -6118,11 +6119,11 @@ mod tests {
             format!("Undo: concentration save made for {}", names[1])
         );
         assert!(
-            run.state
-                .log
+            run.state.log[log..]
                 .iter()
                 .any(|line| line.contains("Constitution save")),
-            "the roll is in the Log"
+            "the second roll is in the Log: {:?}",
+            &run.state.log[log..]
         );
         assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (None, Some(30)));
         run.undo();
@@ -6172,13 +6173,15 @@ mod tests {
             "the stat block's counters"
         );
         begin(&mut run);
+        // Row 2 joined late and has no initiative yet: it acts last.
+        run.state.participants[2].initiative = None;
         let names: Vec<String> = run
             .state
             .participants
             .iter()
             .map(|p| p.name.clone())
             .collect();
-        // Row 2 (10) is held by row 1's spell (15): it goes down at the start of row 1's turn.
+        // Row 2 is held by row 1's spell (15): it goes down at the start of row 1's turn.
         run.apply(Command::Condition(
             2,
             format!("Hold Person 2 rounds, start of {}’s turn", names[1]),
@@ -6193,7 +6196,7 @@ mod tests {
         );
         run.apply(Command::Condition(0, "Lair action at 12".into()))
             .unwrap();
-        run.apply(Command::Condition(0, "Rally at 5".into()))
+        run.apply(Command::Condition(0, "Rally at 25".into()))
             .unwrap();
         run.apply(Command::Spend(0, 1)).unwrap();
         run.apply(Command::Recharge(0, 2)).unwrap();
@@ -6218,7 +6221,7 @@ mod tests {
             Some(format!("{}: Hold Person · last round", names[2]).as_str()),
             "the caster's turn reminds of the count it moves"
         );
-        // From 15 to 10 the turn passes 12.
+        // From 15 to the row with no initiative, at the end of the order, the turn passes 12.
         run.apply(Command::Next).unwrap();
         assert!(
             last(&run).ends_with("’s turn. Lair action at 12."),
@@ -6238,8 +6241,8 @@ mod tests {
         );
         assert!(!last(&run).contains("Lair action"), "20 does not pass 12");
         assert!(
-            last(&run).contains("’s turn. Rally at 5."),
-            "a new round passes 5: {}",
+            last(&run).contains("’s turn. Rally at 25."),
+            "a new round passes 25: {}",
             last(&run)
         );
         assert_eq!(
@@ -6251,14 +6254,17 @@ mod tests {
             counters(&run),
             vec!["Legendary actions 1 of 2", "Fire Breath spent"]
         );
-        // The next start of row 1's turn ends the hold's time; the drake's end does not move it.
-        run.state.random = Random::controlled([1]);
+        // Undo puts back the dice with the state: the same turn again rolls the same number.
         run.apply(Command::Next).unwrap();
-        assert_eq!(
-            counters(&run)[1],
-            "Fire Breath spent",
-            "a roll of 1 keeps it spent"
+        assert!(
+            last(&run).ends_with(&format!(
+                "{}: Fire Breath: Rolled 6 · ready again.",
+                names[0]
+            )),
+            "{}",
+            last(&run)
         );
+        // The next start of row 1's turn ends the hold's time; the drake's end does not move it.
         assert_eq!(
             run.state.participants[2].conditions[1],
             "Hold Person · last round"
@@ -6267,6 +6273,18 @@ mod tests {
         assert_eq!(
             run.state.participants[2].conditions[1],
             "Hold Person · time is up"
+        );
+        run.apply(Command::Recharge(0, 2)).unwrap();
+        run.state.random = Random::controlled([1]);
+        run.apply(Command::Next).unwrap();
+        run.apply(Command::Next).unwrap();
+        assert!(
+            last(&run).ends_with(&format!(
+                "{}: Fire Breath: Rolled 1 · still spent.",
+                names[0]
+            )),
+            "a roll of 1 keeps it spent: {}",
+            last(&run)
         );
     }
 

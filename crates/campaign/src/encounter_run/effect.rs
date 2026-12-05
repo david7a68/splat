@@ -476,17 +476,22 @@ pub fn turn<C>(
 
 /// The reminders at an initiative count that the turn passed, going from a turn on `from` to
 /// the turn at `to`, through the end of a round when `wrapped`: a count is passed when the
-/// rows on it have had their turn and the next row is below it. `Lair action at 20.`
+/// rows on it have had their turn and the next row is below it. `Lair action at 20.` A row
+/// with no initiative stands at the end of the order, below every count, so each count is
+/// passed once a round.
 pub fn passed<C>(
     state: &super::State<C>,
     from: Option<i64>,
     wrapped: bool,
     to: usize,
 ) -> Vec<String> {
-    let (Some(from), Some(to)) = (from, state.participants.get(to).and_then(|p| p.initiative))
-    else {
+    let Some(to) = state.participants.get(to) else {
         return Vec::new();
     };
+    let (from, to) = (
+        from.unwrap_or(i64::MIN),
+        to.initiative.unwrap_or(i64::MIN),
+    );
     let crossed = |count: i64| {
         if wrapped {
             from >= count || to < count
