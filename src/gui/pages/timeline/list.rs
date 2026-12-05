@@ -159,19 +159,27 @@ fn commands(root: &mut SplatRoot, row: usize) -> Vec<kit::RowCommand<SplatRoot>>
     let open_run = event.run.is_some() && event.run == root.app.timeline_page.open_run;
     let (copied, removed) = (event.id.clone(), event.id.clone());
     vec![
-        kit::RowCommand::keyed(kit::RowKey::CopyLink, "Copy link", move |root: &mut SplatRoot, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
-            root.app.timeline_page.copied = Some((copied.clone(), std::time::Instant::now()));
-            root.ctx.request_repaint_after(super::detail::COPIED_FOR);
-            cx.notify();
-        }),
-        kit::RowCommand::keyed(kit::RowKey::Delete, "Remove", move |root: &mut SplatRoot, _, cx| {
-            let acts = crate::timeline::page::DetailActs {
-                removed: true,
-                ..crate::timeline::page::DetailActs::default()
-            };
-            super::detail::apply(root, &removed, acts, cx);
-        })
+        kit::RowCommand::keyed(
+            kit::RowKey::CopyLink,
+            "Copy link",
+            move |root: &mut SplatRoot, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+                root.app.timeline_page.copied = Some((copied.clone(), std::time::Instant::now()));
+                root.ctx.request_repaint_after(super::detail::COPIED_FOR);
+                cx.notify();
+            },
+        ),
+        kit::RowCommand::keyed(
+            kit::RowKey::Delete,
+            "Remove",
+            move |root: &mut SplatRoot, _, cx| {
+                let acts = crate::timeline::page::DetailActs {
+                    removed: true,
+                    ..crate::timeline::page::DetailActs::default()
+                };
+                super::detail::apply(root, &removed, acts, cx);
+            },
+        )
         .blocked(open_run.then_some("This run is open. Close it first."))
         .destructive(),
     ]

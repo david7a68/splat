@@ -143,7 +143,8 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
         rows.push(data);
     }
     let open = rows.iter().position(|data| data.selected);
-    let ids: std::rc::Rc<Vec<String>> = std::rc::Rc::new(rows.iter().map(|d| d.id.clone()).collect());
+    let ids: std::rc::Rc<Vec<String>> =
+        std::rc::Rc::new(rows.iter().map(|d| d.id.clone()).collect());
     let rows = std::rc::Rc::new(rows);
     let (opened, named, placed) = (ids.clone(), ids.clone(), ids);
     // The members as a key list (`kit::Keys`): Up and Down move, Enter opens the sheet. A
@@ -187,12 +188,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
         .pr(crate::gui::theme::M)
         .child(header)
         .child(kit::rule())
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(list),
-        )
+        .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
 }
 

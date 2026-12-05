@@ -25,10 +25,17 @@ pub struct KeyList {
     scroll: UniformListScrollHandle,
     active: Option<usize>,
     focus: Option<FocusHandle>,
-    /// The active row's object (`Keys::rows`): when the rows change under it (a sync edit, a
-    /// new note), the active row follows its object, or goes when the object went.
+    /// A page list's objects (`Keys::rows`), kept apart so a list stays small in a page's state.
+    objects: Box<Objects>,
+}
+
+/// What a page list (`Keys::rows`) keeps beside its active row.
+#[derive(Default)]
+struct Objects {
+    /// The active row's object: when the rows change under it (a sync edit, a new note), the
+    /// active row follows its object, or goes when the object went.
     active_id: Option<SharedString>,
-    /// The object whose row menu this list opened (`Keys::rows`).
+    /// The object whose row menu this list opened.
     menu: Option<SharedString>,
     /// The list's element id, as it last drew: its rows' menus are named from it.
     id: Option<ElementId>,
@@ -54,7 +61,7 @@ impl KeyList {
     /// No row is active: the rows changed (a new search, the list opened again).
     pub fn reset(&mut self) {
         self.active = None;
-        self.active_id = None;
+        self.objects.active_id = None;
     }
 
     /// What `keystroke` does to a list of `count` rows with `page` rows in view, typed in the
@@ -107,7 +114,7 @@ impl KeyList {
     /// Open a list on this row and bring it into view.
     pub fn select(&mut self, row: usize) {
         self.active = Some(row);
-        match &self.measured {
+        match &self.objects.measured {
             Some(state) => state.scroll_to_reveal_item(row),
             None => self
                 .scroll
@@ -286,8 +293,11 @@ pub struct RowCommand<V> {
     words: SharedString,
     blocked: Option<SharedString>,
     destructive: bool,
-    act: Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>,
+    act: CommandAct<V>,
 }
+
+/// What a row command does.
+type CommandAct<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 
 impl<V: 'static> RowCommand<V> {
     /// A command that `key` does from the list, and that the row's menu lists with its key.
@@ -354,10 +364,17 @@ pub fn take_visits() -> usize {
 /// A page list's rows by their objects: each row's id, where an id's row is now, and what each
 /// row's object can do.
 struct Rows<V> {
-    id: Box<dyn Fn(&mut V, usize) -> Option<SharedString>>,
-    position: Box<dyn Fn(&mut V, &str) -> Option<usize>>,
-    commands: Box<dyn Fn(&mut V, usize) -> Vec<RowCommand<V>>>,
+    id: RowId<V>,
+    position: RowOf<V>,
+    commands: RowCommands<V>,
 }
+
+/// A row's object id (`Keys::rows`).
+type RowId<V> = Box<dyn Fn(&mut V, usize) -> Option<SharedString>>;
+/// An object's row now (`Keys::rows`).
+type RowOf<V> = Box<dyn Fn(&mut V, &str) -> Option<usize>>;
+/// A row's commands (`Keys::rows`).
+type RowCommands<V> = Box<dyn Fn(&mut V, usize) -> Vec<RowCommand<V>>>;
 
 /// Where a view keeps a key list, and what its rows do: the keys' one way in.
 pub struct Keys<V> {
@@ -458,7 +475,7 @@ impl<V: 'static> Keys<V> {
         let id = self.rows.as_ref().and_then(|rows| (rows.id)(view, row));
         let list = (self.owner)(view);
         list.select(row);
-        list.active_id = id;
+        list.objects.active_id = id;
     }
 
     /// The active row's object, after the rows changed: it keeps its object's row, or there is
@@ -468,7 +485,7 @@ impl<V: 'static> Keys<V> {
             return;
         };
         let list = (self.owner)(view);
-        let (row, Some(id)) = (list.active, list.active_id.clone()) else {
+        let (row, Some(id)) = (list.active, list.objects.active_id.clone()) else {
             return;
         };
         if row.is_some_and(|row| (rows.id)(view, row).as_deref() == Some(id.as_str())) {
@@ -533,10 +550,10 @@ impl<V: 'static> Keys<V> {
             };
             self.choose(view, row);
             let list = (self.owner)(view);
-            let Some(list_id) = list.id.clone() else {
+            let Some(list_id) = list.objects.id.clone() else {
                 return false;
             };
-            list.menu = Some(id.clone());
+            list.objects.menu = Some(id.clone());
             super::menu::open_popup(menu_id(&list_id, &id), window, cx);
             return true;
         }
@@ -560,10 +577,10 @@ impl<V: 'static> Keys<V> {
         cx: &mut Context<V>,
     ) -> Option<AnyElement> {
         let rows = self.rows.clone()?;
-        let open = (self.owner)(view).menu.clone()?;
+        let open = (self.owner)(view).objects.menu.clone()?;
         let id = menu_id(list_id, &open);
         if !super::menu::is_open(&id, cx) {
-            (self.owner)(view).menu = None;
+            (self.owner)(view).objects.menu = None;
             return None;
         }
         if (rows.id)(view, row).as_deref() != Some(open.as_str()) {
@@ -572,12 +589,10 @@ impl<V: 'static> Keys<V> {
         let mut menu = super::LayerMenu::new(id);
         for command in (rows.commands)(view, row) {
             let act = Rc::clone(&command.act);
-            let mut item = super::MenuItem::keyed(
-                format!("{open}:{}", command.words),
-                command.words.clone(),
-            )
-            .blocked(command.blocked.clone())
-            .on_click(cx.listener(move |view, _, window, cx| act(view, window, cx)));
+            let mut item =
+                super::MenuItem::keyed(format!("{open}:{}", command.words), command.words.clone())
+                    .blocked(command.blocked.clone())
+                    .on_click(cx.listener(move |view, _, window, cx| act(view, window, cx)));
             if let Some(keys) = command.key.and_then(keys_of) {
                 item = item.key(keys);
             }
@@ -707,8 +722,11 @@ impl<V: 'static> Keys<V> {
                             });
                         }
                     };
-                    let (menu, beside, held) =
-                        (gesture(RowKey::Menu), gesture(RowKey::Beside), gesture(RowKey::Beside));
+                    let (menu, beside, held) = (
+                        gesture(RowKey::Menu),
+                        gesture(RowKey::Beside),
+                        gesture(RowKey::Beside),
+                    );
                     frame = frame
                         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
                             menu(window, cx);
@@ -750,7 +768,7 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         self.follow(view);
-        (self.owner)(view).id = Some(id.clone());
+        (self.owner)(view).objects.id = Some(id.clone());
         let rows = self.framed(&id, view, rows, cx);
         let handler = self.handler(false, cx);
         (self.owner)(view).draw(id, name, row_height, (self.count, self.page), rows, handler)
@@ -768,7 +786,7 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         self.follow(view);
-        (self.owner)(view).id = Some(id.clone());
+        (self.owner)(view).objects.id = Some(id.clone());
         let rows = self.framed(&id, view, rows, cx);
         let handler = self.handler(false, cx);
         (self.owner)(view).fill(id, name, self.count, rows, handler)
@@ -789,8 +807,8 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         let name = name.into();
         let list = (self.owner)(view);
-        list.measured = Some(state.clone());
-        list.id = Some(id.clone());
+        list.objects.measured = Some(state.clone());
+        list.objects.id = Some(id.clone());
         self.follow(view);
         let rows = self.framed(
             &id,
@@ -810,7 +828,9 @@ impl<V: 'static> Keys<V> {
             ))
             .focusable()
             .tab_stop(true)
-            .when_some(list.focus.as_ref(), |element, focus| element.track_focus(focus))
+            .when_some(list.focus.as_ref(), |element, focus| {
+                element.track_focus(focus)
+            })
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)

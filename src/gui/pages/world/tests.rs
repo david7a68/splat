@@ -1385,7 +1385,10 @@ fn world_at_960() {
         "Down skipped the heading to the other note"
     );
     shell.press("shift-f10");
-    assert!(shell.bounds("Open in Lookup").is_some(), "the row’s menu is open");
+    assert!(
+        shell.bounds("Open in Lookup").is_some(),
+        "the row’s menu is open"
+    );
     shell.press("enter");
     let link = shell.read(move |root| {
         let index = root.app.lookup.index().expect("the notes");
@@ -1395,7 +1398,10 @@ fn world_at_960() {
     assert_eq!(clipboard, Some(link), "Copy link had the keyboard");
     let row = |note: uuid::Uuid| format!("id:world-note-{}", note.as_u128() as u64);
     shell.right_click(&row(first));
-    assert!(shell.bounds("Open in Lookup").is_some(), "a right-click opens it");
+    assert!(
+        shell.bounds("Open in Lookup").is_some(),
+        "a right-click opens it"
+    );
     shell.press("escape");
     let at = shell.scroll_into_view(&row(first));
     shell.button_at(at, gpui::MouseButton::Middle, gpui::Modifiers::default());
@@ -1405,7 +1411,11 @@ fn world_at_960() {
         matches!(root.app.lookup.showing(), crate::lookup::panel_view::Showing::Entry(shown) if shown == at)
     });
     assert!(beside, "a middle click opens the note in Lookup");
-    assert_eq!(selected(&mut shell), Some(second), "and the open note stays");
+    assert_eq!(
+        selected(&mut shell),
+        Some(second),
+        "and the open note stays"
+    );
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__960x640");
     shell.click("Edit Rook Ambry");

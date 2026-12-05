@@ -1696,12 +1696,42 @@ fn the_lint_finds_what_it_should() {
     // A page's pressed kit row that is not a key list's row is a list row built by hand.
     let rows = |key: &str, code: &str| list_row_rules(key, code, code.lines().count()).len();
     let page = "src/gui/pages/a.rs";
-    assert_eq!(rows(page, "fn f() { kit::Row::new(\"r\", \"R\").selected(x).on_click(g); }"), 1);
-    assert_eq!(rows(page, "fn f() { two_line_row(\"r\", t, d, x).on_click(g); }"), 1);
-    assert_eq!(rows(page, "fn f() { Row::new(\"r\", \"R\").on_click(g).listed(); }"), 0);
-    assert_eq!(rows(page, "fn f() { Row::new(\"r\", \"R\").selected(x); }"), 0);
-    assert_eq!(rows(page, "fn f() { a(Row::new(\"r\", \"R\").on_click(g)).child(b); }"), 1);
-    assert_eq!(rows("src/gui/kit/a.rs", "fn f() { Row::new(\"r\", \"R\").on_click(g); }"), 0);
+    assert_eq!(
+        rows(
+            page,
+            "fn f() { kit::Row::new(\"r\", \"R\").selected(x).on_click(g); }"
+        ),
+        1
+    );
+    assert_eq!(
+        rows(page, "fn f() { two_line_row(\"r\", t, d, x).on_click(g); }"),
+        1
+    );
+    assert_eq!(
+        rows(
+            page,
+            "fn f() { Row::new(\"r\", \"R\").on_click(g).listed(); }"
+        ),
+        0
+    );
+    assert_eq!(
+        rows(page, "fn f() { Row::new(\"r\", \"R\").selected(x); }"),
+        0
+    );
+    assert_eq!(
+        rows(
+            page,
+            "fn f() { a(Row::new(\"r\", \"R\").on_click(g)).child(b); }"
+        ),
+        1
+    );
+    assert_eq!(
+        rows(
+            "src/gui/kit/a.rs",
+            "fn f() { Row::new(\"r\", \"R\").on_click(g); }"
+        ),
+        0
+    );
 
     // A raw file write counts by its spelling, under any `allow`.
     let raw = |code: &str| raw_write_rules(code, code.lines().count()).len();

@@ -334,15 +334,29 @@ fn add_name_rule_remove_and_save() {
     });
     shell.settle();
     shell.press("down down enter");
-    assert_eq!(selected(&mut shell), Some(rows[1].0.clone()), "Enter opened row 2");
+    assert_eq!(
+        selected(&mut shell),
+        Some(rows[1].0.clone()),
+        "Enter opened row 2"
+    );
     shell.press("shift-f10");
     assert!(shell.bounds("Remove").is_some(), "the row’s menu is open");
     shell.press("enter");
     let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    assert_eq!(clipboard, Some(rows[1].1.clone()), "Copy link had the keyboard");
-    assert!(shell.bounds("Remove").is_none(), "the choice closed the menu");
+    assert_eq!(
+        clipboard,
+        Some(rows[1].1.clone()),
+        "Copy link had the keyboard"
+    );
+    assert!(
+        shell.bounds("Remove").is_none(),
+        "the choice closed the menu"
+    );
     shell.right_click(&format!("id:timeline-row-{}", rows[0].0));
-    assert!(shell.bounds("Remove").is_some(), "a right-click opens the row’s menu");
+    assert!(
+        shell.bounds("Remove").is_some(),
+        "a right-click opens the row’s menu"
+    );
     shell.press("escape");
     assert!(shell.bounds("Remove").is_none(), "Escape closed it");
     let first = rows[0].0.clone();
@@ -356,7 +370,11 @@ fn add_name_rule_remove_and_save() {
     });
     shell.press("delete");
     assert!(gone(&mut shell), "Delete removed the active row’s event");
-    assert_eq!(selected(&mut shell), Some(rows[1].0.clone()), "the open event stays open");
+    assert_eq!(
+        selected(&mut shell),
+        Some(rows[1].0.clone()),
+        "the open event stays open"
+    );
     shell.click(&format!("Undo remove {}", rows[0].2));
     shell.settle();
     assert!(!gone(&mut shell), "its Undo puts it back");
@@ -886,8 +904,11 @@ fn long_timeline_of(
 #[test]
 fn a_key_in_a_long_list_costs_the_rows_on_screen() {
     let visits = |count: usize| {
-        let (mut shell, _) =
-            long_timeline_of(&format!("timeline-keys-{count}"), size(px(1200.0), px(800.0)), count);
+        let (mut shell, _) = long_timeline_of(
+            &format!("timeline-keys-{count}"),
+            size(px(1200.0), px(800.0)),
+            count,
+        );
         shell.update(|root, window, cx| {
             let list = root.pages.timeline.list.focus_handle(cx);
             window.focus(&list, cx);
