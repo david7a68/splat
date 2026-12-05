@@ -765,6 +765,18 @@ wherever it fits, and else gives up its whole object. An Undo with no object (`U
 for each file. A result whose object comes first (`“…” ticked in Horn Rings.`) is
 `Done::new(Verb::Tick, …).object_first().within(name)`.
 
+**Ctrl+Z.** With no text field on the keyboard, Ctrl+Z presses the newest kept result's Undo that is drawn
+where the keyboard is, as a press on it does: the same press, so the same refusal and its reason when a file
+changed since (`kit::undo_key`). Where the keyboard is: in a `kit::Pane`, that pane's lines only, never
+another pane's; on the page itself (no control has it) or a control of the page outside every pane, the
+page's lines; anywhere else (the rail), none. A text field or a note editor keeps Ctrl+Z for its own edits;
+an open menu, dialog or other layer takes none; the Run page keeps its own Ctrl+Z (the run's one Undo)
+while the run runs, so no result line on it takes the key. A line out of view (scrolled away) is never
+pressed, and a waiting Undo takes the key and does nothing, as its button does. The line the key presses
+shows `Ctrl+Z` after its Undo's words. A page gets this by drawing its results with `kit::messages` in a
+`kit::Pane`: it adds no key handler. One function (`undo_key::target`) chooses the line, for the key and for
+the label, from the lines the last frame painted. Ctrl+Shift+Z does nothing here: no Undo leaves a Redo.
+
 **Choices and locks.** Choices follow `L` after the Undo on its line when all fit, else on the lines under
 it from the words. A `Choice` is bordered, a `Primary` filled, a `Lose` red with exactly `L` before it, a
 `Link` a link. A message may hold one primary choice, the act the DM most likely takes next, where nothing
