@@ -2476,7 +2476,10 @@ fn session_delete_and_undo() {
         shell.update(|root, _, _| {
             let before = crate::design::results::projection_work().looked;
             let lines = root.app.sessions.gv_deleted_footer().len();
-            (crate::design::results::projection_work().looked - before, lines)
+            (
+                crate::design::results::projection_work().looked - before,
+                lines,
+            )
         })
     };
     open(&mut shell, mill);
@@ -2534,7 +2537,11 @@ fn session_delete_and_undo() {
         );
     }
     capture(&mut shell, "session-delete__02-deleted__1200x800");
-    assert_eq!(looked(&mut shell), (1, 1), "one kept delete: one visit, one line");
+    assert_eq!(
+        looked(&mut shell),
+        (1, 1),
+        "one kept delete: one visit, one line"
+    );
     // A sync changed Mill's file after the read that listed it: Delete keeps the synced words.
     open(&mut shell, mill);
     shell.click("Details");
@@ -4595,15 +4602,28 @@ fn travel_checks_in_the_plan() {
                     crate::sessions::page::gpui_facade::PlanRow::Fight(fight)
                         if fight.name == "Shrine of Cinders" =>
                     {
-                        Some(fight.day)
+                        let second = match fight.second(false) {
+                            crate::sessions::page::gpui_facade::SecondLine::Words {
+                                words, ..
+                            } => words,
+                            crate::sessions::page::gpui_facade::SecondLine::State(state) => {
+                                state.to_owned()
+                            }
+                        };
+                        Some((fight.day, second))
                     }
                     _ => None,
                 })
         })
         .flatten()
-        .flatten()
     });
+    let (day, second) = day.expect("the fight's row");
     assert_eq!(day.as_deref(), Some("Day 2 of Travel"));
+    // The plan rows' one order: the day first, then the fight's own facts.
+    assert!(
+        second.starts_with("Day 2 of Travel · "),
+        "the day starts the second line: {second:?}"
+    );
     capture(
         &mut shell,
         "travel-checks-plan__04-plan-answer-in-session-plan__1200x800",

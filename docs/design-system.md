@@ -3618,6 +3618,8 @@ facts in the same places on every row: the day (`Day 3`; a Day row's name alread
 facts (its kind when it has a title of its own, its length, its place, a length the clock cannot count in the
 warning colour), then its state (the open run's, as a link back to it; a paused run's; a played fight's; else the
 event's result), then a long rest's ruling as a status. Its actions stand at the right: one action, then its menu.
+A planned fight's row (`FightRow::second`, the encounter tile's too) keeps that order: the day it is played on
+(`Day 2 of Road to the ford`) first, then its roster and difficulty; a paused run's state takes the whole line.
 
 A task line in the `Plan for tonight` section (`sessions::section`) that links no encounter and no group is a **scene**: a plan row in the
 note's order among the fights still to come, also a line that the DM typed before scenes existed. A nested or

@@ -1985,15 +1985,21 @@ pub struct SceneRow {
 
 impl FightRow {
     /// The row's second line (the plan's and the encounter tile's): a paused run's state, or
-    /// the roster (with the party's size first when `with_party` and the fight has a party),
-    /// the difficulty and the day it is played on, with the ranges of the difficulty's word.
+    /// the facts in the plan rows' order, the day first (`Day 2 of Road to the ford`), then the
+    /// roster (with the party's size first when `with_party` and the fight has a party) and the
+    /// difficulty, with the ranges of the difficulty's word.
     pub fn second(&self, with_party: bool) -> SecondLine {
         if let Some(saved) = self.saved.as_ref().filter(|_| !self.running) {
             return SecondLine::State(crate::encounters::run_state_word(saved, true));
         }
-        let mut words = match (&self.roster_with_party, with_party) {
-            (Some(with_party), true) => with_party.clone(),
-            _ => self.roster.clone(),
+        let roster = match (&self.roster_with_party, with_party) {
+            (Some(with_party), true) => with_party.as_str(),
+            _ => self.roster.as_str(),
+        };
+        let mut words = match &self.day {
+            Some(day) if roster.is_empty() => day.clone(),
+            Some(day) => format!("{day} · {roster}"),
+            None => roster.to_owned(),
         };
         let mut strong = Vec::new();
         for (at, (part, is_word)) in self.difficulty.iter().enumerate() {
@@ -2009,12 +2015,6 @@ impl FightRow {
             }
             words.push_str(&part);
         }
-        if let Some(day) = &self.day {
-            if !words.is_empty() {
-                words.push_str(" · ");
-            }
-            words.push_str(day);
-        }
         SecondLine::Words { words, strong }
     }
 }
@@ -2023,7 +2023,7 @@ impl FightRow {
 pub enum SecondLine {
     /// A paused run of the fight: its state, in place of the roster.
     State(String),
-    /// The roster, the difficulty and the day, with the difficulty's word's ranges.
+    /// The day, the roster and the difficulty, with the difficulty's word's ranges.
     Words {
         words: String,
         strong: Vec<std::ops::Range<usize>>,
