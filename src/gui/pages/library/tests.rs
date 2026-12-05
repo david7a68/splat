@@ -114,6 +114,44 @@ fn library_browse() {
     search(&mut shell, "dragon");
     open_row(&mut shell, "Adult Black Dragon · ");
     shell.capture("library-browse__03-creature-stat-block__960x640");
+    // F6 goes round the page's panes and back to the list, where the search field gets the
+    // keyboard again (a pane keeps its place); Shift+F6 goes the other way.
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    let typing =
+        |shell: &mut Shell| shell.update(|_, window, _| crate::gui::kit::field::typing(window));
+    shell.click("id:library-search");
+    let list = pane(&mut shell);
+    assert!(
+        list.is_some() && typing(&mut shell),
+        "the search field is in the list's pane"
+    );
+    let mut round = Vec::new();
+    for _ in 0..8 {
+        shell.press("f6");
+        let now = pane(&mut shell);
+        if now == list {
+            break;
+        }
+        round.push(now);
+    }
+    assert!(
+        round.contains(&Some("library-reader".to_owned())),
+        "F6 reaches the reader: {round:?}"
+    );
+    assert_eq!(
+        pane(&mut shell),
+        list,
+        "F6 comes round to the list: {round:?}"
+    );
+    assert!(typing(&mut shell), "and to the search field it left");
+    shell.press("shift-f6");
+    assert_eq!(
+        pane(&mut shell),
+        round.last().cloned().flatten(),
+        "Shift+F6 goes back"
+    );
     // Round 25 FF5: a duplicate row's folder ends its second line, whole; the words before it
     // shorten (`list::folder_last`). A line with no folder is one part.
     assert_eq!(

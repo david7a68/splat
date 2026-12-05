@@ -343,6 +343,12 @@ impl RenderOnce for Columns {
                 .into_any_element(),
                 None => column.content,
             };
+            // Each column is a pane for F6 (`kit::pane_step`); a pane inside it is a pane of its
+            // own, taken first.
+            let content =
+                super::pane_step::stop(format!("{}-column-{at}", self.id), div().size_full())
+                    .child(content)
+                    .into_any_element();
             let content = match splitter {
                 Some(splitter) => {
                     let key = splitter.key;
