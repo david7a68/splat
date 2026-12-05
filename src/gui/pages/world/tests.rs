@@ -1733,29 +1733,47 @@ fn headings_the_reader_draws_anywhere() {
         ),
         // A block id is a landing too (`[[Block Note#^ford-1]]`).
         ("Block Note", "The ford is deep. ^ford-1", "^ford-1"),
-        // A relative Markdown link to a note and its heading opens it there.
+        // A relative Markdown link to a note and its heading opens it there: the path is read
+        // from the linking note's folder (`NPCs`), and of two notes with one file name the one
+        // in that folder opens.
         (
             "Path Note",
             "## Over the hill\n\nThe road.",
             "Over the hill",
         ),
+        (
+            "Twin Note",
+            "## By the ford\n\nThe near twin.",
+            "By the ford",
+        ),
     ];
+    // Each note's file, from the campaign's root.
+    let file_of = |name: &str| match name {
+        "Twin Note" => format!("NPCs/{name}.md"),
+        _ => format!("{name}.md"),
+    };
+    std::fs::create_dir_all(root(&mut shell).join("Places")).unwrap();
+    std::fs::create_dir_all(root(&mut shell).join("NPCs")).unwrap();
+    std::fs::write(
+        root(&mut shell).join("Places/Twin Note.md"),
+        format!("# Twin Note\n\nThe far twin.\n\n## By the ford\n\n{filler}"),
+    )
+    .unwrap();
     let mut links = String::from("\n# Linker\n\n");
     for (name, heading, words) in cases {
         std::fs::write(
-            root(&mut shell).join(format!("{name}.md")),
+            root(&mut shell).join(file_of(name)),
             format!("# {name}\n\n{filler}{heading}\n\n{filler}"),
         )
         .unwrap();
-        if name == "Path Note" {
-            links.push_str(&format!("[To {name}](<./{name}.md#{words}>)\n\n"));
-        } else {
-            links.push_str(&format!("[[{name}#{words}|To {name}]]\n\n"));
+        match name {
+            "Path Note" => links.push_str(&format!("[To {name}](<../{name}.md#{words}>)\n\n")),
+            "Twin Note" => links.push_str(&format!("[To {name}](<{name}.md#{words}>)\n\n")),
+            _ => links.push_str(&format!("[[{name}#{words}|To {name}]]\n\n")),
         }
     }
     let linker = splat::character::stable_id("NPCs/Linker.md");
     let file = root(&mut shell).join("NPCs/Linker.md");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
         splat::content::formats::fixture(
@@ -1770,7 +1788,12 @@ fn headings_the_reader_draws_anywhere() {
     .unwrap();
     reload(&mut shell, Some(linker));
     for (name, _, words) in cases {
-        let note = note_id(&mut shell, name);
+        let path = file_of(name);
+        let note = shell.read(|root| {
+            let index = root.app.lookup.index().expect("the index");
+            let found = index.items.iter().find(|item| item.entry.path == path);
+            found.unwrap_or_else(|| panic!("the note {path}")).entry.id
+        });
         shell.update(move |root, _, _| root.app.world_page.press_note(linker));
         shell.settle();
         let link = crate::gui::kit::probe::names()
@@ -1785,8 +1808,8 @@ fn headings_the_reader_draws_anywhere() {
             world < px(-200.0),
             "World opens {name} at {words}: {world:?}"
         );
-        if words.starts_with('^') {
-            // A search finds words, not a block's id.
+        if words.starts_with('^') || name == "Twin Note" {
+            // A search finds words, not a block's id; the two twins share a heading's words.
             continue;
         }
         shell.click("Timeline");

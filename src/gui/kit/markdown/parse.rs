@@ -783,10 +783,11 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
                 }) => {
                     // A relative link to a note (`[Gate](Gate.md)`) is a note link, as Obsidian
                     // follows it.
-                    let dest_url = match self.index.and(relative_note(&dest_url)) {
-                        Some(note) => {
-                            CowStr::from(format!("{}{note}", crate::markdown_view::NOTE_LINK))
-                        }
+                    let dest_url = match self
+                        .index
+                        .and_then(|index| relative_note(&dest_url, index, self.from))
+                    {
+                        Some(note) => CowStr::from(note),
                         None => dest_url,
                     };
                     let dest_url = match self.index {
@@ -1036,11 +1037,19 @@ impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Iterator for Uncommented
     }
 }
 
-/// The note a relative Markdown link names (`Gate.md`, `Places/Gate%20House.md#Door`,
-/// `../Gate`), as a note link's target: the path without `./`, `../` and `.md`, its `%` escapes
-/// read, and its heading. None for a link with a scheme (`https:`, `splat-note:`), one to a place
-/// in the same note (`#Door`), and one to a file that is not a note (`map.png`).
-fn relative_note(destination: &str) -> Option<String> {
+/// The destination a relative Markdown link to a note (`Gate.md`, `Places/Gate%20House.md#Door`,
+/// `../Gate`) draws, as Obsidian follows it: its `%` escapes read, its path taken from the folder
+/// of the note it is in (`from`; the campaign's root without one). A note at that path is a note
+/// link to its path, with the heading. A path that starts with `./` or `../` names only that
+/// place: none there, or a path that leaves the campaign's folder, is a missing link. Any other
+/// path that names no note there is then read from the campaign's root, and then as a name, as
+/// a `[[link]]` is. None for a link with a scheme (`https:`, `splat-note:`), one to a place in
+/// the same note (`#Door`), and one to a file that is not a note (`map.png`).
+fn relative_note(
+    destination: &str,
+    index: &crate::lookup::ContentIndex,
+    from: Option<uuid::Uuid>,
+) -> Option<String> {
     let destination = destination.trim();
     if destination.is_empty() || destination.starts_with(['#', '/']) {
         return None;
@@ -1055,10 +1064,6 @@ fn relative_note(destination: &str) -> Option<String> {
         Some((path, heading)) => (path, Some(heading)),
         None => (decoded.as_str(), None),
     };
-    let mut path = path;
-    while let Some(rest) = path.strip_prefix("./").or_else(|| path.strip_prefix("../")) {
-        path = rest;
-    }
     let file = path.rsplit('/').next().unwrap_or(path);
     let path = match file.rsplit_once('.') {
         Some((_, extension)) if extension.eq_ignore_ascii_case("md") => {
@@ -1067,13 +1072,49 @@ fn relative_note(destination: &str) -> Option<String> {
         Some(_) => return None,
         None => path,
     };
-    if path.is_empty() {
+    if file.is_empty() || path.is_empty() {
         return None;
     }
-    Some(match heading {
-        Some(heading) => format!("{path}#{heading}"),
-        None => path.to_owned(),
+    let section = heading.map_or_else(String::new, |heading| format!("#{heading}"));
+    let note = |at: usize| {
+        let found = index.items[at].entry.path.as_str();
+        let found = found.strip_suffix(".md").unwrap_or(found);
+        format!("{}{found}{section}", crate::markdown_view::NOTE_LINK)
+    };
+    // The folder of the note the link is in, from the campaign's root.
+    let folder = from
+        .and_then(|id| index.position(id))
+        .map(|at| index.items[at].entry.path.as_str())
+        .and_then(|path| path.rsplit_once('/'))
+        .map_or("", |(folder, _)| folder);
+    let placed = in_folder(folder, path);
+    if let Some(at) = placed.as_deref().and_then(|placed| index.at_path(placed)) {
+        return Some(note(at));
+    }
+    if path.starts_with("./") || path.starts_with("../") {
+        let shown = placed.as_deref().unwrap_or(path);
+        return Some(format!("{}{shown}{section}", crate::lookup::MISSING_LINK));
+    }
+    Some(match index.at_path(path) {
+        Some(at) => note(at),
+        None => format!("{}{path}{section}", crate::markdown_view::NOTE_LINK),
     })
+}
+
+/// `path` read from `folder` (both from the campaign's root), each `.` and `..` taken away:
+/// none when it leaves the campaign's folder.
+fn in_folder(folder: &str, path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 /// `text` with each `%XX` escape read as its byte; none when the bytes are not UTF-8.
@@ -2848,7 +2889,7 @@ mod tests {
                 ("it".into(), LinkTarget::Note("Fireball".into())),
                 (
                     "this".into(),
-                    LinkTarget::Missing("spells/Fire Wall#Damage".into())
+                    LinkTarget::Missing("../spells/Fire Wall#Damage".into())
                 ),
                 ("web".into(), LinkTarget::Url("https://a.example".into())),
             ]
