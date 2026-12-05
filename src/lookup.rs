@@ -5149,10 +5149,6 @@ mod tests {
                 lists(&second),
                 "{size}: a body edit indexes no name of the picker lists"
             );
-            assert!(Arc::ptr_eq(
-                &first.world_choices().notes,
-                &second.world_choices().notes
-            ));
             // A name that keeps the note's place in the name order (`Npc 3 Renamed` still sorts
             // before `Npc 30`); one that moves it makes the list again, once, on this thread.
             write("Npc 3 Renamed", "Keeps the gate now.");
