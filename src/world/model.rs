@@ -802,7 +802,12 @@ impl Reader {
                         && !(key == "part_of" && joined.contains(at))
                         && i.entry.name.to_lowercase().contains(&wanted)
                 })
-                .map(|(at, i)| (key == "in" && world_type(&i.entry) != "location", at))
+                .map(|(at, i)| {
+                    (
+                        key == "in" && world_type(&i.entry) != crate::world::WorldType::LOCATION,
+                        at,
+                    )
+                })
                 .collect();
             found.sort_by_key(|&(later, _)| later);
             found.into_iter().map(|(_, at)| at).take(5).collect()

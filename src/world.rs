@@ -335,9 +335,7 @@ pub fn fingerprint(root: &Path) -> u64 {
                 || e == "json"
                 || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
         });
-        if counted
-            && let Ok(meta) = fs::metadata(&path)
-        {
+        if counted && let Ok(meta) = fs::metadata(&path) {
             path.hash(&mut hasher);
             meta.len().hash(&mut hasher);
             if let Ok(modified) = meta.modified() {
@@ -826,10 +824,14 @@ fn reference(value: &Value) -> Option<Reference> {
         .ok()
 }
 
-pub fn world_type(entry: &Entry) -> &str {
-    world_field(entry, "type")
-        .and_then(Value::as_str)
-        .unwrap_or("")
+/// The entry's type, read through `WorldType`: `NPC` and `npc` in two files are one type.
+/// The only reader of the type field; the file keeps its words as the DM wrote them.
+pub fn world_type(entry: &Entry) -> WorldType {
+    WorldType::from_words(
+        world_field(entry, "type")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    )
 }
 
 pub fn status(entry: &Entry) -> &str {
@@ -893,7 +895,8 @@ pub fn date_words(entry: &Entry) -> Option<String> {
 
 /// Any entry with a stat block can join a fight. An NPC can choose one when it does.
 pub fn fights(entry: &Entry) -> bool {
-    world_type(entry) == "npc" || world_field(entry, "creature").is_some_and(|v| !v.is_null())
+    world_type(entry) == WorldType::NPC
+        || world_field(entry, "creature").is_some_and(|v| !v.is_null())
 }
 
 /// A fight that nobody planned: what a reader's or a scene's `Start fight` asks the app for.
@@ -967,7 +970,7 @@ fn creature(entry: &Entry) -> Option<Reference> {
 /// The type a new or changed World note is written with. Only `from_words` and the named types
 /// make one, so the words the DM types (`NPC`, ` Faction `) become the stored form (`npc`,
 /// `faction`) on every path that writes a type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorldType(std::borrow::Cow<'static, str>);
 
 impl WorldType {
@@ -989,17 +992,22 @@ impl WorldType {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// A plain note's: no type.
+    pub fn is_none(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 /// A world entry's type, as a heading and a list say it.
-pub fn type_group(kind: &str) -> String {
-    match kind {
+pub fn type_group(kind: &WorldType) -> String {
+    match kind.as_str() {
         "npc" => "NPCs".into(),
         "location" => "Locations".into(),
         // These have no plural.
         "lore" | "history" | "news" | "equipment" | "gear" => type_label(kind),
-        other => {
-            let label = type_label(other);
+        _ => {
+            let label = type_label(kind);
             if label.ends_with('y')
                 && !label
                     .chars()
@@ -1017,8 +1025,8 @@ pub fn type_group(kind: &str) -> String {
     }
 }
 
-pub fn type_label(kind: &str) -> String {
-    match kind {
+pub fn type_label(kind: &WorldType) -> String {
+    match kind.as_str() {
         "npc" => "NPC".to_owned(),
         "" => "World note".to_owned(),
         other => style::human_label(other),
@@ -1026,21 +1034,21 @@ pub fn type_label(kind: &str) -> String {
 }
 
 /// The fields every new world entry starts with.
-fn entry_fields(id: Uuid, name: &str, kind: &str) -> Vec<(&'static str, Value)> {
+fn entry_fields(id: Uuid, name: &str, kind: &WorldType) -> Vec<(&'static str, Value)> {
     let mut fields = vec![
         ("splat_schema", 2.into()),
         ("splat_id", id.to_string().into()),
         ("splat_kind", "world".into()),
         ("splat_name", name.into()),
-        ("splat_type", kind.into()),
+        ("splat_type", kind.as_str().into()),
     ];
-    if kind == "npc" {
+    if *kind == WorldType::NPC {
         fields.push(("splat_status", "alive".into()));
     }
     fields
 }
 
-fn frontmatter(id: Uuid, name: &str, kind: &str) -> Result<String, String> {
+fn frontmatter(id: Uuid, name: &str, kind: &WorldType) -> Result<String, String> {
     let fields: Mapping = entry_fields(id, name, kind)
         .into_iter()
         .map(|(key, value)| (key.into(), value))
@@ -1051,7 +1059,7 @@ fn frontmatter(id: Uuid, name: &str, kind: &str) -> Result<String, String> {
 
 /// A new NPC or location from a name typed at the table. Nothing else is required.
 pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result<Uuid, String> {
-    create_with_details(campaign, name, kind.as_str(), "")
+    create_with_details(campaign, name, kind, "")
 }
 
 /// A link on a world note that the DM must fix: its note is missing, or it waits for a choice.
@@ -1265,17 +1273,17 @@ pub fn create_generated(
     campaign: &Campaign,
     npc: &crate::npc_generator::Generated,
 ) -> Result<Uuid, String> {
-    create_with_details(campaign, &npc.name, WorldType::NPC.as_str(), &npc.details())
+    create_with_details(campaign, &npc.name, &WorldType::NPC, &npc.details())
 }
 
 /// The folder that holds most entries of this type, from each entry's path and type. Folders
 /// belong to the DM, so a new entry goes where its kind already is.
 pub fn common_folder<'a>(
-    entries: impl Iterator<Item = (&'a str, &'a str)>,
-    kind: &str,
+    entries: impl Iterator<Item = (&'a str, WorldType)>,
+    kind: &WorldType,
 ) -> Option<String> {
     let mut folders: std::collections::BTreeMap<&str, usize> = Default::default();
-    for (path, _) in entries.filter(|(_, other)| !kind.is_empty() && *other == kind) {
+    for (path, _) in entries.filter(|(_, other)| !kind.is_none() && other == kind) {
         *folders
             .entry(path.rsplit_once('/').map_or("", |(folder, _)| folder))
             .or_default() += 1;
@@ -1301,7 +1309,6 @@ fn path_in(folder: &str, name: &str) -> String {
 /// Where a new entry of this kind and name will be written, from the campaign's notes as the
 /// index read them. It uses the folder rule of the write, so a card can promise the real path.
 pub fn new_entry_path(index: Option<&ContentIndex>, name: &str, kind: &WorldType) -> String {
-    let kind = kind.as_str();
     let folder = index
         .and_then(|index| index.type_folder(kind))
         .unwrap_or_else(|| default_folder(kind));
@@ -1309,15 +1316,15 @@ pub fn new_entry_path(index: Option<&ContentIndex>, name: &str, kind: &WorldType
 }
 
 /// Where a new entry of this kind is written when the campaign has none yet.
-fn default_folder(kind: &str) -> String {
-    match kind {
+fn default_folder(kind: &WorldType) -> String {
+    match kind.as_str() {
         "" => "Notes".into(),
-        kind => sessions::file_safe(&type_group(kind)),
+        _ => sessions::file_safe(&type_group(kind)),
     }
 }
 
 /// Where a new entry of this kind is written, from the files as they are now.
-fn folder_for(campaign: &Campaign, kind: &str) -> String {
+fn folder_for(campaign: &Campaign, kind: &WorldType) -> String {
     let entries = splat::content::read_directory(&campaign.path)
         .map(|(entries, _)| entries)
         .unwrap_or_default();
@@ -1334,7 +1341,6 @@ fn folder_for(campaign: &Campaign, kind: &str) -> String {
 /// The link to an entry just made by `create_entry` or `create_generated`, before the index
 /// reads it. Its bare name serves when that is the file's name and nothing else has it.
 pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType) -> String {
-    let kind = kind.as_str();
     let name = name.trim();
     let stem = sessions::file_safe(name);
     let taken = index.is_some_and(|index| {
@@ -1361,7 +1367,7 @@ pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType
 fn create_with_details(
     campaign: &Campaign,
     name: &str,
-    kind: &str,
+    kind: &WorldType,
     details: &str,
 ) -> Result<Uuid, String> {
     create_at(campaign, name, kind, details).map(|(id, _)| id)
@@ -1371,7 +1377,7 @@ fn create_with_details(
 fn create_at(
     campaign: &Campaign,
     name: &str,
-    kind: &str,
+    kind: &WorldType,
     details: &str,
 ) -> Result<(Uuid, String), String> {
     let name = name.trim();
@@ -1388,7 +1394,7 @@ fn create_at(
         ));
     }
     let id = crate::hermetic::new_uuid();
-    let mut text = if kind.is_empty() {
+    let mut text = if kind.is_none() {
         format!("# {name}\n")
     } else {
         format!("{}\n# {name}\n", frontmatter(id, name, kind)?)
@@ -1399,7 +1405,7 @@ fn create_at(
     }
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(campaign.path.join(&folder)).map_err(&failed)?;
-    if kind.is_empty() {
+    if kind.is_none() {
         batch::create(&path, text.as_bytes()).map_err(&failed)?;
     } else {
         #[allow(
@@ -1409,7 +1415,7 @@ fn create_at(
         write_note(&campaign.path, &relative, None, &text)?;
     }
     drop(failed);
-    let id = if kind.is_empty() {
+    let id = if kind.is_none() {
         note_id(&relative)
     } else {
         id
@@ -1431,7 +1437,6 @@ pub fn make_entry(
     item: &Item,
     kind: &WorldType,
 ) -> Result<Uuid, String> {
-    let kind = kind.as_str();
     let relative = &item.entry.path;
     let id = crate::hermetic::new_uuid();
     let name = &item.entry.name;
@@ -1672,7 +1677,7 @@ pub fn make_npc_note(
     campaign: &Campaign,
     entry: &Entry,
 ) -> Result<Uuid, String> {
-    let (id, path) = create_at(campaign, &entry.name, WorldType::NPC.as_str(), "")?;
+    let (id, path) = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
     let text = file_fault::read_note(&campaign.path, &path)?;
     let npc = Entry::parse(&path, &text)?;
     set_world_field(
@@ -2210,7 +2215,7 @@ impl ReaderStatus {
     /// takes the plain kind and status (`subtitle`), not its row's words.
     pub(crate) fn kind_words(self, item: &Item, duplicate: bool) -> String {
         match self {
-            Self::Row => type_label(world_type(&item.entry)),
+            Self::Row => type_label(&world_type(&item.entry)),
             Self::KindLine if duplicate => crate::library::presentation::subtitle(&item.entry),
             Self::KindLine => item.subtitle.clone(),
         }
@@ -4473,8 +4478,14 @@ mod tests {
                 "(Two images are named map\\.png. Write the folder in the link.)",
             ),
             ("![[Attic/map.png]]", "(Image not found: Attic\\/map\\.png)"),
-            ("![[Tower/Gate.png]]", "[image](<splat-file:/c/Tower/Gate.png>)"),
-            ("![[Tower/gate.png]]", "[image](<splat-file:/c/Tower/gate.png>)"),
+            (
+                "![[Tower/Gate.png]]",
+                "[image](<splat-file:/c/Tower/Gate.png>)",
+            ),
+            (
+                "![[Tower/gate.png]]",
+                "[image](<splat-file:/c/Tower/gate.png>)",
+            ),
             (
                 "![[gate.png]]",
                 "(Two images are named gate\\.png. Write the folder in the link.)",
@@ -4544,7 +4555,7 @@ mod tests {
         let entry = Entry::parse(path, &text).unwrap();
         assert_eq!(entry.id, id);
         assert_eq!(entry.name, "Ashori: Deepcut");
-        assert_eq!(world_type(&entry), "npc");
+        assert_eq!(world_type(&entry), WorldType::NPC);
         assert_eq!(status(&entry), "alive");
         assert!(create_entry(&campaign, "Ashori: Deepcut", &WorldType::NPC).is_err());
         assert!(create_entry(&campaign, " :: ", &WorldType::NPC).is_err());
@@ -4559,7 +4570,11 @@ mod tests {
         let text = fs::read_to_string(dir.path().join(path)).unwrap();
         let entry = Entry::parse(path, &text).unwrap();
         assert_eq!(status(&entry), "dead");
-        assert_eq!(world_type(&entry), "npc", "the rest of the entry stays");
+        assert_eq!(
+            world_type(&entry),
+            WorldType::NPC,
+            "the rest of the entry stays"
+        );
         assert!(text.ends_with("# Ashori: Deepcut\n"), "the body stays");
     }
 
@@ -4582,7 +4597,7 @@ mod tests {
         let text = fs::read_to_string(dir.path().join(path)).unwrap();
         let entry = Entry::parse(path, &text).unwrap();
         assert_eq!(entry.id, id);
-        assert_eq!(world_type(&entry), "npc");
+        assert_eq!(world_type(&entry), WorldType::NPC);
         assert_eq!(status(&entry), "alive");
         assert!(text.ends_with(
             "# Tally\n\n- **Look:** Ink\n- **Manner:** Bored\n- **Want:** A clean writ\n"
@@ -5089,7 +5104,7 @@ mod tests {
         let item = |id: Uuid| &index.items[index.position(id).unwrap()];
         let file = |id: Uuid| campaign.path.join(&item(id).entry.path);
         let stranger = |name: &str| {
-            frontmatter(Uuid::new_v4(), name, "npc").unwrap()
+            frontmatter(Uuid::new_v4(), name, &WorldType::NPC).unwrap()
                 + &format!("\n# {name}\nA copper bell.\n")
         };
         let world = Place::World;
@@ -6223,13 +6238,20 @@ mod tests {
             ("Alpha/E.md", "team"),
             ("F.md", "lore"),
         ];
-        let folder = |kind| common_folder(entries.iter().copied(), kind);
+        let folder = |kind| {
+            common_folder(
+                entries
+                    .iter()
+                    .map(|&(path, kind)| (path, WorldType::from_words(kind))),
+                &WorldType::from_words(kind),
+            )
+        };
         assert_eq!(folder("location").as_deref(), Some("Places"));
         assert_eq!(folder("team").as_deref(), Some("Alpha"));
         assert_eq!(folder("lore").as_deref(), Some(""));
         assert_eq!(folder("npc"), None);
-        assert_eq!(type_group("lore"), "Lore");
-        assert_eq!(type_group("company"), "Companies");
+        assert_eq!(type_group(&WorldType::from_words("lore")), "Lore");
+        assert_eq!(type_group(&WorldType::from_words("company")), "Companies");
     }
 
     #[test]

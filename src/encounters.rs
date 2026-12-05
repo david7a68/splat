@@ -2524,7 +2524,9 @@ impl Snapshot {
                     return None;
                 }
                 let world = npc.fields.get("splat_world")?;
-                if world.get("type")?.as_str()? != "npc" {
+                if crate::world::WorldType::from_words(world.get("type")?.as_str()?)
+                    != crate::world::WorldType::NPC
+                {
                     return None;
                 }
                 let reference: EntryRef =

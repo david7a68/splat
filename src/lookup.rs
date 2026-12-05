@@ -1331,7 +1331,7 @@ impl ContentIndex {
     }
 
     /// The folder that holds most of the campaign's entries of this type.
-    pub(crate) fn type_folder(&self, kind: &str) -> Option<String> {
+    pub(crate) fn type_folder(&self, kind: &world::WorldType) -> Option<String> {
         world::common_folder(
             self.world
                 .iter()
@@ -1861,7 +1861,9 @@ impl ContentIndex {
         self.world
             .iter()
             .map(|&at| &self.items[at].entry)
-            .filter(|entry| entry.kind == "world" && world::world_type(entry) == "location")
+            .filter(|entry| {
+                entry.kind == "world" && world::world_type(entry) == world::WorldType::LOCATION
+            })
             .map(|entry| {
                 let mut names = vec![entry.name.clone()];
                 names.extend(world::aliases(entry).into_iter().map(str::to_owned));
@@ -1972,15 +1974,17 @@ impl ContentIndex {
                 let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
                 (3, folder.to_owned())
             } else {
-                match world::world_type(entry) {
-                    // Whatever its type, a dated entry is history, and reads in date order.
-                    _ if world::when(entry).is_some() => (2, HISTORY.to_owned()),
-                    "npc" => (0, world::type_group("npc")),
-                    "location" => {
-                        locations.push(at);
-                        continue;
-                    }
-                    other => (2, world::type_group(other)),
+                let kind = world::world_type(entry);
+                // Whatever its type, a dated entry is history, and reads in date order.
+                if world::when(entry).is_some() {
+                    (2, HISTORY.to_owned())
+                } else if kind == world::WorldType::NPC {
+                    (0, world::type_group(&kind))
+                } else if kind == world::WorldType::LOCATION {
+                    locations.push(at);
+                    continue;
+                } else {
+                    (2, world::type_group(&kind))
                 }
             };
             groups.entry(group).or_default().push((at, 0));
@@ -1990,7 +1994,7 @@ impl ContentIndex {
         }
         if !locations.is_empty() {
             groups.insert(
-                (1, world::type_group("location")),
+                (1, world::type_group(&world::WorldType::LOCATION)),
                 self.location_tree(&locations),
             );
         }
@@ -3977,8 +3981,15 @@ mod tests {
             "The Arena fell.\n",
         );
         let undated = flat_note("The Feast", "splat_type: event", "At the Arena.\n");
+        // The DM wrote these types by hand, in other cases: they are the types above.
+        let rook = flat_note("Rook", "splat_type: NPC", "Keeps the gate.\n");
+        let watch = flat_note("Night Watch", "splat_type: City Guard", "Lamps.\n");
+        let bells = flat_note("Bell Watch", "splat_type: city  guard", "Bells.\n");
         let (_dir, campaign) = campaign_with(&[
             ("NPCs/Zarel.md", zarel.as_str()),
+            ("NPCs/Rook.md", rook.as_str()),
+            ("Watches/Night Watch.md", watch.as_str()),
+            ("Watches/Bell Watch.md", bells.as_str()),
             ("Lore/Horn Rings.md", rings.as_str()),
             ("Factions/Arena Guild.md", guild.as_str()),
             ("Places/The Arena.md", arena.as_str()),
@@ -4067,10 +4078,37 @@ mod tests {
         assert_eq!(names(&history), ["The Massacre", "The Revolt"]);
         assert!(groups.contains_key(&(2, "Lore".to_owned())));
         assert!(groups.contains_key(&(2, "Events".to_owned())));
+        // `NPC` and `npc` are one type: one group, and both NPCs can join a fight. A type
+        // written with two spaces is the type with one.
+        let npcs: Vec<usize> = groups[&(0, "NPCs".to_owned())]
+            .iter()
+            .map(|&(at, _)| at)
+            .collect();
+        assert_eq!(names(&npcs), ["Rook", "Zarel"], "{groups:?}");
+        for npc in ["Rook", "Zarel"] {
+            let entry = &index.items[named(npc)].entry;
+            assert!(world::fights(entry), "{npc} can join a fight");
+            assert_eq!(world::type_label(&world::world_type(entry)), "NPC");
+        }
+        let watches: Vec<usize> = groups[&(2, "City guards".to_owned())]
+            .iter()
+            .map(|&(at, _)| at)
+            .collect();
+        assert_eq!(
+            names(&watches),
+            ["Bell Watch", "Night Watch"],
+            "one group for one type: {groups:?}"
+        );
 
         // Folders belong to the DM: a new entry goes where its type already is.
-        assert_eq!(index.type_folder("location").as_deref(), Some("Places"));
-        assert_eq!(index.type_folder("quest"), None);
+        assert_eq!(
+            index.type_folder(&world::WorldType::LOCATION).as_deref(),
+            Some("Places")
+        );
+        assert_eq!(
+            index.type_folder(&world::WorldType::from_words("quest")),
+            None
+        );
         world::create_entry(&campaign, "Watch House", &crate::world::WorldType::LOCATION).unwrap();
         assert!(campaign.path.join("Places/Watch House.md").exists());
         world::create_entry(
