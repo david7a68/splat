@@ -394,16 +394,13 @@ impl Splat {
         self.sessions.list_hidden = saved.session_list_hidden;
         self.screen_kept = saved.dm_screen.clone();
         let active = self.campaigns.active_campaign();
-        self.page =
-            saved
-                .page
-                .as_deref()
-                .and_then(Page::from_name)
-                .unwrap_or(if active.is_some() {
-                    Page::Encounters
-                } else {
-                    Page::Library
-                });
+        // With no page kept (a first launch), the app opens on Encounters, which with no
+        // campaign is the no-campaign state and its Add campaign.
+        self.page = saved
+            .page
+            .as_deref()
+            .and_then(Page::from_name)
+            .unwrap_or_default();
         if let (Some(open), Some(active)) = (&saved.open_run, &active)
             && open.campaign == active.id
         {

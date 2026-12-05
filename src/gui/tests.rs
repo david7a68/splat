@@ -24,16 +24,71 @@ fn the_shell_at_its_sizes() {
     shell.capture("gpui-shell__01-encounters__960x640");
 }
 
-/// With no campaign, a page that needs one says so and offers Add campaign, which opens
-/// Settings on its account tab.
+/// A first launch (no campaign, no page kept) opens on the no-campaign state: the page's purpose
+/// line, what a campaign is, then Add campaign with the Library beside it. Every page that needs
+/// a campaign starts with its own line (`Page::purpose`), and so does each empty page of a
+/// campaign, with its first step. Add campaign opens Settings on its account tab.
 #[test]
-fn no_campaign_leads_to_settings() {
-    let mut shell = Shell::new("gpui-empty", Seed::Empty);
-    shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
-    shell.capture("gpui-empty__01-encounters-no-campaign__1200x800");
-    shell.click("Add campaign");
-    assert_eq!(shell.read(|root| root.app.page), Page::Settings);
-    assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Account));
+fn each_page_says_what_it_is_for() {
+    let shows = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with(words))
+    };
+    let slug = |page: Page| page.name().to_lowercase().replace(' ', "-");
+    for (w, h) in [(960.0, 1080.0), (1920.0, 1080.0)] {
+        let mut shell = Shell::with_size("gpui-empty", Seed::Empty, size(px(w), px(h)));
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Encounters,
+            "a first launch opens on the no-campaign state"
+        );
+        for page in [
+            Page::Encounters,
+            Page::Screen,
+            Page::Sessions,
+            Page::Timeline,
+            Page::World,
+            Page::Party,
+            Page::Campaign,
+        ] {
+            assert!(page.needs_campaign(), "{page:?}");
+            shell.update(|root, _, cx| root.show_page(page, cx));
+            assert!(
+                shows(&mut shell, page.purpose()),
+                "{page:?} says what it is for"
+            );
+            shell.capture(&format!(
+                "gpui-empty__01-{}-no-campaign__{w}x{h}",
+                slug(page)
+            ));
+        }
+        shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
+        shell.click("Open the Library");
+        assert_eq!(shell.read(|root| root.app.page), Page::Library);
+        shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
+        shell.click("Add campaign");
+        assert_eq!(shell.read(|root| root.app.page), Page::Settings);
+        assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Account));
+        // A campaign with no sessions, events or World notes: each page's empty state starts
+        // with the same line, and its first step is a control.
+        let mut shell = Shell::with_size("gpui-empty-pages", Seed::Campaign, size(px(w), px(h)));
+        shell.wait_for_index();
+        for (page, first) in [
+            (Page::Sessions, "id:session-empty-new"),
+            (Page::Timeline, "id:timeline-start"),
+            (Page::World, "New ▾"),
+        ] {
+            shell.update(|root, _, cx| root.show_page(page, cx));
+            assert!(
+                shows(&mut shell, page.purpose()),
+                "{page:?} says what it is for"
+            );
+            assert!(shell.bounds(first).is_some(), "{page:?} offers {first}");
+            shell.capture(&format!("gpui-empty-pages__01-{}__{w}x{h}", slug(page)));
+        }
+    }
 }
 
 /// The rail switches pages, and the Settings tabs switch tabs.
