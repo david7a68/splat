@@ -769,11 +769,17 @@ pub(super) struct Carries {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) read_counts: crate::test_support::Counts,
     /// `preparing`'s answer, for the session, the current session, the open run's and the live
-    /// recording's sessions, and the number of the Timeline's events it was worked out for.
+    /// recording's sessions, and the Timeline's revision it was worked out for.
     preparing: Option<(PreparingKey, bool)>,
 }
 
-type PreparingKey = (Uuid, Option<Uuid>, Option<Uuid>, Option<Uuid>, usize);
+type PreparingKey = (
+    Uuid,
+    Option<Uuid>,
+    Option<Uuid>,
+    Option<Uuid>,
+    crate::design::memo::Revision,
+);
 
 impl Carries {
     /// The act on `session` made `outcome`: it replaces that session's earlier result, and the
@@ -839,15 +845,16 @@ impl Sessions {
     /// Whether this session is being prepared: it is the session that new events go to, and it
     /// has no played fight, no open run and no live recording. Carry-over is a prep act, and so
     /// is a Day, Travel or rest that the DM plans: those do not end it.
-    /// The events are looked through only when their number changes, at a folder scan, or when
-    /// another of these inputs changes; not on a quiet frame.
+    /// The events are looked through only when the Timeline changes (its revision: an edit, a
+    /// read of the file, a fight moved into this session), or when another of these inputs
+    /// changes; not on a quiet frame.
     pub(super) fn preparing(&mut self, session: Uuid, book: &Book) -> bool {
         let key = (
             session,
             self.current(),
             self.open_run.as_ref().map(|(_, run)| *run),
             self.live.as_ref().map(|live| live.session),
-            book.events().len(),
+            book.revision(),
         );
         if let Some((seen, answer)) = self.carries.preparing
             && seen == key
@@ -919,6 +926,11 @@ impl Sessions {
         plan: &Plan<'_>,
         book: &Book,
     ) {
+        // The line can be a frame old: a fight that came into this session since ends prep, and
+        // the press writes nothing (the line no longer offers it).
+        if !self.preparing(session, book) {
+            return;
+        }
         let Some(previous) = self.notes.iter().find(|note| note.id == previous) else {
             return;
         };
@@ -2279,6 +2291,20 @@ mod tests {
         assert!(
             view.unwrap().carry.is_some(),
             "a planned Travel or rest keeps Carry over"
+        );
+        // A sync moves the last session's played fight into tonight: as many events as before.
+        // The press, from a line one frame old, writes nothing; the next frame offers none.
+        let count = book.events().len();
+        book.events_mut()[0].set_own_session(Some(tonight.id));
+        book.touch();
+        assert_eq!(book.events().len(), count, "no event was added");
+        let before_move = read();
+        carry_over(&mut prepared, &book);
+        assert_eq!(read(), before_move, "a press after the move writes nothing");
+        let (view, _) = carry_frame(&mut prepared, &book, &fights);
+        assert!(
+            view.unwrap().carry.is_none(),
+            "a fight moved into tonight ends Carry over"
         );
 
         let book = played(last.id);
