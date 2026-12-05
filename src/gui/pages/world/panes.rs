@@ -304,6 +304,7 @@ fn card_view(
             on_words(cx, |root, words| {
                 root.app.world_page.set_generated_name(words)
             }),
+            None,
             |part| act_on(cx, CardAct::Reroll(part)),
         ));
     if card.sources.is_empty() && card.problems.is_empty() {
@@ -399,6 +400,7 @@ pub(crate) fn npc_parts(
     (name_id, reroll_id): (&'static str, &'static str),
     npc: &splat_content_ui::npc_generator::Generated,
     on_name: impl Fn(&str, &mut Window, &mut gpui::App) + 'static,
+    on_enter: Option<super::KeyHandler>,
     mut on_reroll: impl FnMut(
         splat_content_ui::npc_generator::Part,
     )
@@ -427,7 +429,10 @@ pub(crate) fn npc_parts(
                     div().flex_1().min_w_0().max_w(theme::FORM_WIDTH).child(
                         kit::TextField::new(name_id, npc.name.clone())
                             .name("NPC name")
-                            .on_change(on_name),
+                            .on_change(on_name)
+                            .when_some(on_enter, |field, on_enter| {
+                                field.on_enter(move |window, cx| on_enter(window, cx))
+                            }),
                     ),
                 )
                 .child(reroll(Part::Name, 0)),

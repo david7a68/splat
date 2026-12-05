@@ -629,6 +629,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 root.app.lookup.set_generated_name(words);
                 cx.notify();
             }),
+            None,
             |part| {
                 Box::new(cx.listener(move |root, _: &gpui::ClickEvent, _, cx| {
                     root.app.lookup.reroll_generated(part);

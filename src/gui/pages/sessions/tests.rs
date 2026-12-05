@@ -3678,7 +3678,15 @@ fn slash_menu_in_the_note() {
     shell.click("NPC name");
     shell.press("ctrl-a");
     shell.type_text("Pell Marrow");
-    shell.click("Reroll look");
+    // Tab from the name reaches Reroll name, then Reroll look. Enter on a focused Reroll rolls
+    // that part again; it saves nothing and keeps the card.
+    shell.press("tab");
+    shell.press("tab");
+    shell.press("enter");
+    assert!(
+        shell.bounds("Save to World").is_some() && count() == made,
+        "Enter on Reroll look keeps the card and writes nothing"
+    );
     capture(&mut shell, "session-notes__54-slash-npc-parts__1200x800");
     shell.click("NPC name");
     shell.press("enter");

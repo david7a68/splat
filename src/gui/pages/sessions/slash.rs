@@ -276,7 +276,16 @@ fn keys(
                 let (highlight, query) = (*highlight, query.clone());
                 choose_result(root, &view, &query, highlight, window, cx);
             }
-            Stage::Npc { .. } => save_npc(root, &view, window, cx),
+            // Enter saves from the note or the card's own background; a focused control of
+            // the card (a Reroll, the name field) takes its own Enter.
+            Stage::Npc { .. } => {
+                if !note::menu_background_has_keyboard(root, window)
+                    && !note::has_keyboard(root, &view, window, cx)
+                {
+                    return false;
+                }
+                save_npc(root, &view, window, cx);
+            }
         },
         _ => return false,
     }
@@ -650,6 +659,16 @@ pub(crate) fn render(
                             }
                             cx.notify();
                         }),
+                        // Enter in the name field saves, as Enter in the note does.
+                        Some(Box::new({
+                            let (saves, owner) = (view.clone(), cx.entity().downgrade());
+                            move |window: &mut Window, cx: &mut gpui::App| {
+                                let _ = owner.update(cx, |root, cx| {
+                                    save_npc(root, &saves, window, cx);
+                                    cx.notify();
+                                });
+                            }
+                        })),
                         |part| {
                             Box::new(cx.listener(move |root, _: &gpui::ClickEvent, _, cx| {
                                 reroll_part(root, part);
@@ -671,7 +690,7 @@ pub(crate) fn render(
                                     })),
                             )
                             .child(
-                                kit::Button::secondary("slash-npc-again", "Roll again")
+                                kit::Button::secondary("slash-npc-again", "Reroll all")
                                     .density(theme::Density::Read)
                                     .on_click(cx.listener(move |root, _, window, cx| {
                                         reroll(root);

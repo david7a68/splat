@@ -252,6 +252,16 @@ pub(super) fn menu_has_keyboard(root: &SplatRoot, window: &Window, cx: &App) -> 
         .is_some_and(|focus| focus.contains_focused(window, cx))
 }
 
+/// Whether the open menu's own background has the keyboard, not a control inside it.
+pub(super) fn menu_background_has_keyboard(root: &SplatRoot, window: &Window) -> bool {
+    root.pages
+        .sessions
+        .note
+        .slash_focus
+        .as_ref()
+        .is_some_and(|focus| focus.is_focused(window))
+}
+
 /// Whether the note's editor in this view has the keyboard and was drawn in the last frame (a
 /// focus kept by an editor that is no longer drawn is not the note's).
 pub(super) fn has_keyboard(root: &SplatRoot, view: &NoteView, window: &Window, cx: &App) -> bool {
