@@ -305,7 +305,19 @@ fn the_switcher_changes_the_campaign() {
         root.app.campaigns.choose(Some(active.id));
         cx.notify();
     });
-    assert_eq!(shell.read(|root| root.app.campaigns.all().len()), 12);
+    let all: Vec<String> = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.name.clone())
+            .collect()
+    });
+    assert_eq!(all.len(), 12);
+    // The room the menu has: the rail's column, up to its splitter, and the window's height.
+    let splitter = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
     shell.click("id:active-campaign");
     shell.capture("gpui-switcher__01-menu__960x1080");
     let row = |shell: &mut Shell, name: &str| {
@@ -313,31 +325,26 @@ fn the_switcher_changes_the_campaign() {
             .bounds(name)
             .unwrap_or_else(|| panic!("the menu row {name}"))
     };
+    // One line of a menu row: the token's height, not another row's.
+    let one_line = super::theme::Density::Read.control();
     let none = row(&mut shell, "No campaign");
     let add = row(&mut shell, "Add campaign");
     assert!(none.bottom() <= add.top(), "Add campaign is the last item");
-    let short = row(&mut shell, "Quiet Harbor");
-    assert_eq!(
-        add.size.height, short.size.height,
-        "Add campaign keeps one line"
-    );
-    for name in names
+    for (name, bounds) in all
         .iter()
-        .map(String::as_str)
-        .chain(["The Emberfall Marches", "Quiet Harbor"])
+        .map(|name| (name.as_str(), row(&mut shell, name)))
+        .chain([("No campaign", none), ("Add campaign", add)])
     {
-        let campaign = row(&mut shell, name);
+        if name != "No campaign" && name != "Add campaign" {
+            assert!(
+                bounds.bottom() <= none.top(),
+                "{name} comes before No campaign"
+            );
+        }
+        assert_eq!(bounds.size.height, one_line, "{name} keeps one line");
         assert!(
-            campaign.bottom() <= none.top(),
-            "{name} comes before No campaign"
-        );
-        assert_eq!(
-            campaign.size.height, short.size.height,
-            "{name} keeps one line"
-        );
-        assert!(
-            campaign.right() <= px(960.0),
-            "{name} stays inside the window: {campaign:?}"
+            bounds.right() <= splitter.left() && bounds.bottom() <= px(1080.0),
+            "{name} stays inside the rail's room {splitter:?} and the window: {bounds:?}"
         );
     }
     shell.click("Quiet Harbor");

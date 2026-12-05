@@ -159,6 +159,11 @@ fn packages_choose_and_discard() {
         &mut shell,
         crate::library::presentation::PACKAGE_MEANS
     ));
+    // A selection draft waits while the DM adds a package, and is there on the way back.
+    let first =
+        shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns)[0].id);
+    shell.click(&format!("id:content-use-{first}"));
+    assert!(shell.read(|root| root.app.campaign_content.dirty()));
     shell.click("Add package…");
     assert_eq!(shell.read(|root| root.app.page), Page::Library);
     assert!(
@@ -167,6 +172,12 @@ fn packages_choose_and_discard() {
     );
     shell.click("Campaign");
     assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Packages));
+    assert!(
+        shell.read(|root| root.app.campaign_content.dirty()),
+        "the selection draft is still there"
+    );
+    shell.click("id:content-discard");
+    assert!(shell.read(|root| !root.app.campaign_content.dirty()));
     // The package list's splitter (`kit::EdgeColumn`): a drag moves its edge and the width is saved
     // under its id; a new start draws it there; Home gives the natural width back.
     let saved = |shell: &mut Shell| {
