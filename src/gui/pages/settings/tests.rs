@@ -478,11 +478,24 @@ fn recording_tab() {
         "the wheel took the field out of view, and it stays out"
     );
     for _ in 0..3 {
+        let (_, before) = crate::gui::kit::probe::reveals();
         shell.press("tab");
         assert!(
             whole(&mut shell),
             "the control with the keyboard is whole in view: {:?}",
             crate::gui::kit::probe::focused()
+        );
+        // A reveal costs one canvas, in the one frame the keyboard moved, and none after (a
+        // text field asks through gpui-base, with no canvas).
+        let (last, all) = crate::gui::kit::probe::reveals();
+        assert!(
+            all - before <= 1,
+            "at most one reveal for one Tab: {}",
+            all - before
+        );
+        assert_eq!(
+            last, 0,
+            "a frame where the keyboard stayed builds no reveal"
         );
     }
     shell.click("First pass: clean and mark");

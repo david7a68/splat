@@ -404,10 +404,7 @@ impl RenderOnce for TextField {
         // One line, one control high (the button beside it is too); the words start where a
         // drop-down's do, `S` in, or `XS` in a narrow field.
         let inset = if self.tight { XS } else { S };
-        let keyboard = input.read(cx).focus_handle(cx);
         let mut frame = frame(focused, CONTROL_HEIGHT)
-            .relative()
-            .child(super::reveal::on_focus(&self.id, &keyboard))
             .h(CONTROL_HEIGHT)
             .px(inset)
             .ty(ty)
@@ -827,10 +824,7 @@ impl RenderOnce for TextEditor {
             .name
             .clone()
             .unwrap_or_else(|| self.placeholder.clone());
-        let keyboard = input.read(cx).focus_handle(cx);
         let mut frame = frame(focused, ty.line() * self.rows as f32)
-            .relative()
-            .child(super::reveal::on_focus(&self.id, &keyboard))
             .ty(ty)
             .text_color(colors().text)
             .items_start()
@@ -1202,7 +1196,12 @@ pub fn typing(window: &Window) -> bool {
 /// held pointer moves when a press gives it the keyboard.
 pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
     let c = colors();
+    #[cfg(test)]
+    let probe = focused.then(super::focus::probe_focused);
+    #[cfg(not(test))]
+    let probe: Option<gpui::Empty> = None;
     div()
+        .children(probe)
         .key_context(TYPING)
         .relative()
         .flex()

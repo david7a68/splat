@@ -2154,13 +2154,17 @@ impl Draw {
             .size(MIN_TARGET)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
-            .track_focus(&focus)
-            .focusable()
             .role(gpui::Role::CheckBox)
             .aria_label(name.clone())
             .aria_toggled(gpui::accesskit::Toggled::from(done))
-            .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
             .map(|control| source::control(control, self.presses.as_ref()));
+        let control = crate::gui::kit::focus::tab_stop(
+            control,
+            &focus,
+            crate::gui::kit::focus::Ring::Border,
+            window,
+            cx,
+        );
         // At the release, as a link acts: a press that becomes a drag over the note selects, and
         // the box does not change. The press is the box as painted (its identity and state);
         // the next draw acts on it only if both still hold (`Controls::task`).

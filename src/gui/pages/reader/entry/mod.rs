@@ -408,13 +408,15 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    /// Put it on `element`: the element tracks the focus handle, carries the reveal, and in
-    /// tests is named `Focus: <name>` while it shows the ring.
+    /// Put it on `element`: a Tab stop with the ring (`kit::focus`), carrying the reader's own
+    /// reveal, and in tests named `Focus: <name>` while it shows the ring.
     pub fn on<E>(self, element: E, name: &str) -> E
     where
-        E: InteractiveElement + ParentElement,
+        E: InteractiveElement + ParentElement + gpui::Styled,
     {
-        let element = element.track_focus(&self.focus).children(self.reveal);
+        let element =
+            kit::focus::tab_stop_due(element, &self.focus, kit::focus::Ring::Border, false)
+                .children(self.reveal);
         if self.ring {
             kit::target(element, format!("{}{name}", kit::markdown::FOCUSED))
         } else {

@@ -420,8 +420,15 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
 - Every focusable kit control is a Tab stop with an accessibility role and name (`role` and
   `aria_label`; a button's hover words or blocked reason is its description): Button, Link, CheckBox,
   Tab, MenuItem, ComboBox, Dialog, Menu, Splitter. A blocked button or menu item is not a Tab stop. A
-  page element that the DM can press needs the same: `.focusable().tab_stop(true).role(..).aria_label(..)`,
-  or a kit part.
+  page element that the DM can press needs the same: a kit part, or `kit::focus::tab_stop` (`focus::stop`
+  where no window is at hand) with `.role(..).aria_label(..)`. `tab_stop` is the one place a Tab stop is
+  made: it tracks the handle, draws the ring (`Ring::Border`, or `Ring::Edge` for a part whose own border
+  turns the focus colour) and brings the control into view. The design lint counts a ring or a
+  `.focusable()` written anywhere else (`ring-by-hand`).
+- Tab and Shift+Tab move the keyboard out of a `TextEditor` and type nothing, so the keyboard is never
+  caught in a field of several lines. A caller whose words need a tab sets `indent(true)`: then Tab and
+  Shift+Tab indent and outdent, and Escape, then Tab or Shift+Tab, moves the keyboard on. The note editor
+  has its own keys.
 - A link has the `Link` role and is at least 24 px high. A word narrower than 24 px keeps 24 px of width
   from the link's own minimum size, never from spaces in the text: the word starts at the text edge, the
   underline covers only the word, and the next item starts after the whole target. So two short links

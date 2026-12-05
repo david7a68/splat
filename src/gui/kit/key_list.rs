@@ -8,7 +8,7 @@
 //! - Enter acts on the active row, from the field and from the list; Space from the list.
 //! - Tab leaves the list. The active row always comes into view.
 use super::virtual_list::uniform_column;
-use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
+use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
@@ -117,27 +117,22 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let c = colors();
         let id = id.into();
         let name = name.into();
+        let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
+            .id(keys.clone())
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .focus_visible(|style| style.border_color(c.focus))
             .capture_key_down(handler)
             .h(row_height * count.min(page) as f32 + FOCUS_WIDTH * 2.0)
             .child(uniform_column(id, &self.scroll, count, rows));
-        super::target(list, name).into_any_element()
+        let list = super::target(list, name);
+        super::focus::stop(list, keys, self.focus.clone(), super::focus::Ring::Edge)
+            .into_any_element()
     }
 }
 

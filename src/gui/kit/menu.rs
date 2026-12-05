@@ -729,9 +729,7 @@ impl MenuItem {
             .px(S)
             .rounded(RADIUS_CONTROL)
             .text_color(words_color)
-            .track_focus(&focus)
             .role(gpui::Role::MenuItem)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .when(note.is_some(), |row| row.py(XS))
             .aria_label(spoken)
             // A checked item says so to assistive technology, as its painted mark does.
@@ -810,8 +808,10 @@ impl MenuItem {
                 },
             ) as OnClick
         });
+        row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
         if enabled {
-            row = row.cursor_pointer().hover(|s| s.bg(c.raised_hover));
+            let hover = super::surface::row_hover(super::surface::current(cx));
+            row = row.cursor_pointer().hover(move |s| s.bg(hover));
             if let Some(act) = act.clone() {
                 row = row.on_click(move |event, window, cx| act(event, window, cx));
             }
@@ -1227,11 +1227,12 @@ impl ChoiceFrame {
             None => (self.placeholder.clone(), c.faint),
         };
         let toggle_id = self.id.clone();
-        let mut trigger = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(self.id.clone()),
-                SharedString::new_static("trigger"),
-            ))
+        let trigger_id = ElementId::NamedChild(
+            std::sync::Arc::new(self.id.clone()),
+            SharedString::new_static("trigger"),
+        );
+        let trigger = div()
+            .id(trigger_id.clone())
             .flex()
             .flex_row()
             .items_center()
@@ -1242,11 +1243,7 @@ impl ChoiceFrame {
             .rounded(RADIUS_CONTROL)
             .border(HAIRLINE_WIDTH)
             .border_color(c.field_border)
-            .track_focus(&keyboard)
-            .relative()
-            .child(super::reveal::on_focus(&self.id, &keyboard))
             .role(gpui::Role::ComboBox)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.name.clone())
             .aria_expanded(open)
             .child(target(
@@ -1270,6 +1267,8 @@ impl ChoiceFrame {
                         icons::DOWN
                     }))
             });
+        let mut trigger =
+            super::focus::tab_stop(trigger, &keyboard, super::focus::Ring::Border, window, cx);
         trigger = match self.width {
             Some(width) => trigger.w(width),
             None => trigger.w_full(),

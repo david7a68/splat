@@ -182,18 +182,8 @@ fn line(
 ) -> impl IntoElement {
     let c = colors();
     let enabled = blocked.is_none();
-    // Its own handle, kept under its id: a line that gains the keyboard comes into view
-    // (`reveal::on_focus`).
-    let keyboard = window
-        .use_keyed_state(
-            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
-            cx,
-            |_, cx| cx.focus_handle(),
-        )
-        .read(cx)
-        .clone()
-        .tab_stop(enabled);
-    let mut line = div()
+    let keyboard = super::focus::own_handle(&id, window, cx).tab_stop(enabled);
+    let line = div()
         .id(id.clone())
         .flex()
         .flex_row()
@@ -202,15 +192,12 @@ fn line(
         .min_h(MIN_TARGET)
         .pr(XS)
         .rounded(RADIUS_CONTROL)
-        .relative()
-        .track_focus(&keyboard)
-        .child(super::reveal::on_focus(&id, &keyboard))
         .role(gpui::Role::CheckBox)
-        .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .aria_label(name.clone().unwrap_or_else(|| label.clone()))
         .aria_toggled(toggled)
         .child(mark)
         .child(div().ty(Type::Body).text_color(c.text).child(label.clone()));
+    let mut line = super::focus::tab_stop(line, &keyboard, super::focus::Ring::Border, window, cx);
     if let Some(reason) = blocked {
         line = line
             .opacity(super::button::DISABLED_OPACITY)

@@ -405,8 +405,6 @@ pub(super) fn strip(
                 .cursor_pointer()
                 .rounded(crate::gui::theme::RADIUS_CONTROL)
                 .hover(|s| s.bg(c.hover))
-                .focusable()
-                .tab_stop(true)
                 .on_click(cx.listener(move |root, _, window, cx| {
                     let allowed = if arrange {
                         super::arrange::acts_on(root, window, cx, item.grid())
@@ -419,7 +417,19 @@ pub(super) fn strip(
                     cx.notify();
                 }));
         }
-        row = row.child(kit::target(tab, format!("tab {name}")));
+        // An unchosen tab is a Tab stop; the chosen one's actions are its own.
+        let tab = kit::target(tab, format!("tab {name}"));
+        row = if chosen {
+            row.child(tab)
+        } else {
+            let tab_id = id(key, item.id().as_str());
+            row.child(kit::focus::stop(
+                tab,
+                tab_id,
+                None,
+                kit::focus::Ring::Border,
+            ))
+        };
     }
     let offset = handle.offset().x;
     let most = handle.max_offset().x;

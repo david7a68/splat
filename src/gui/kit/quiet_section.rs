@@ -86,10 +86,7 @@ impl RenderOnce for QuietSection {
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Button)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.title.clone())
             .on_click(move |_, window, cx| {
                 match (&kept, &on_toggle) {
@@ -107,6 +104,9 @@ impl RenderOnce for QuietSection {
                 }),
             ))
             .child(super::text::text(Type::Small, c.muted, self.title.clone()));
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
+        let header =
+            super::focus::tab_stop(header, &keyboard, super::focus::Ring::Border, window, cx);
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
         div()
