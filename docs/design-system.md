@@ -1966,7 +1966,8 @@ package Splat cannot find, it answers from what the package held when the page l
 it, the words say Splat cannot tell which notes use it, never that none do. A note whose requirements Splat
 cannot read, or a Splat note that does not parse, may use any entry: the words name its file (`Splat cannot
 read what Ledger.md needs, so it may use them.`). A link leads where Lookup follows it (`content::links`): a
-name that a campaign copy shares with its original opens the copy, so it is no use of the original. After `Remove from this
+name that a campaign copy (the campaign's own, not a package's) shares with its original opens the copy, so it
+is no use of the original. After `Remove from this
 campaign`, the result says what was done first, a success with its Undo (`Ashen Marches removed from this
 campaign.` with `Undo remove Ashen Marches`); the warning about the notes that still use its entries
 follows it (`Bridge Ambush and Shrine of Cinders now use entries Splat cannot find.`), with one `Open <name>`
