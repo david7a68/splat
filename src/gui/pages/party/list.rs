@@ -76,7 +76,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     // One member is open: a member made by hand, else a linked member's sheet.
     let hand_selected = party.by_hand.selected;
     let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
-    let mut rows = div().flex().flex_col();
+    let mut rows: Vec<(kit::RowKey, AnyElement)> = Vec::new();
     for member in &reader.members {
         let record = reader.sheets.get(&member.id);
         let from_fights = record.and_then(|record| party.tonight_values(record));
@@ -112,7 +112,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             guest: false,
             selected: selected.as_deref() == Some(member.id.as_str()),
         };
-        rows = rows.child(row(data, wide, cx));
+        rows.push((kit::RowKey::of(&data.id), row(data, wide, cx)));
     }
     for member in party.by_hand.members() {
         let facts = &member.facts;
@@ -140,8 +140,9 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             guest: member.guest,
             selected: hand_selected == Some(member.id),
         };
-        rows = rows.child(row(data, wide, cx));
+        rows.push((kit::RowKey::of(&data.id), row(data, wide, cx)));
     }
+    let key = kit::PlaceKey::new("party_members_list", root.app.campaigns.active_id());
     div()
         .flex()
         .flex_col()
@@ -149,12 +150,12 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
         .pr(crate::gui::theme::M)
         .child(header)
         .child(kit::rule())
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(kit::scroll_column("party_members_list", rows)),
-        )
+        .child(div().flex_1().min_h_0().child(kit::kept_column(
+            &mut root.pages.lists,
+            &key,
+            px(0.0),
+            rows,
+        )))
         .into_any_element()
 }
 

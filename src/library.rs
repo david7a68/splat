@@ -191,8 +191,6 @@ pub struct Library {
     /// How the list moves on its next draw: to the selected entry (it arrived by a link), or
     /// back to the place Back or Forward left (`ListMove`). Taken by the list view.
     list_move: Option<model::ListMove>,
-    /// The list's scroll offset as it was last drawn (`note_list_top`), for the trail's places.
-    list_top: f32,
     /// The selected entry's row in the matches when last found (issue #539): checked in one
     /// step on a quiet frame (`matches[row]` is still the entry), searched again only when not.
     selected_row: Option<usize>,
@@ -373,8 +371,6 @@ pub struct Place {
     scope: Scope,
     section: Section,
     search: String,
-    /// The list's scroll offset when the DM left it: Back and Forward show the list there.
-    list_top: f32,
 }
 impl Place {
     fn find(&self, loaded: &Loaded) -> Option<usize> {
@@ -2107,7 +2103,6 @@ impl Library {
             scope: self.scope,
             section: self.section,
             search: self.search.clone(),
-            list_top: self.list_top,
         })
     }
 
@@ -2132,7 +2127,6 @@ impl Library {
             && self.scope == place.scope
             && self.section == place.section
             && self.search == place.search
-            && self.list_top == place.list_top
             && self.loaded.as_ref().is_some_and(|loaded| {
                 self.selected()
                     .and_then(|at| loaded.notes.get(at))
@@ -2157,8 +2151,8 @@ impl Library {
             return false;
         }
         self.set_open(Some(index));
-        // The list shows the place the DM left, not the entry centred.
-        self.list_move = Some(model::ListMove::Restore(target.list_top));
+        // The list shows the place the window kept for its view, not the entry centred.
+        self.list_move = Some(model::ListMove::Restore);
         let _ = self
             .draft
             .replace(self.loaded.as_ref().unwrap().notes[index].text.as_str());

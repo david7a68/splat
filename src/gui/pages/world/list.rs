@@ -39,6 +39,22 @@ enum Flat {
     Draft(String),
 }
 
+impl Flat {
+    /// The row's id in the list, for the place the window keeps (`kit::list_place`).
+    fn key(&self) -> kit::RowKey {
+        match self {
+            Self::Nothing => kit::RowKey::of(&"nothing"),
+            Self::Check(_, label, _) => kit::RowKey::of(&("check", label)),
+            Self::Heading { title, folder, .. } => kit::RowKey::of(&("heading", title, folder)),
+            Self::Note(row) => kit::RowKey::of(&row.id),
+            Self::BrokenHeading(_) => kit::RowKey::of(&"broken"),
+            Self::Broken { path, .. } => kit::RowKey::of(&("broken", path)),
+            Self::DraftHeading(_) => kit::RowKey::of(&"drafts"),
+            Self::Draft(path) => kit::RowKey::of(&("draft", path)),
+        }
+    }
+}
+
 /// A note's row words.
 #[derive(Clone, PartialEq)]
 struct ListRowData {
@@ -124,8 +140,12 @@ pub(super) fn render(
         search: root.app.world_page.search().to_owned(),
         small: before.iter().chain(&after).cloned().collect(),
     };
+    let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
+        .view(&root.app.world_page.search());
     let cache = &mut root.pages.world.list;
     if cache.key.as_ref() != Some(&key) {
+        // The splice below moves the list to its top: its kept place comes back.
+        root.pages.lists.rebuilt(&place);
         let groups = root.app.world_page.list_groups(index);
         let mut rows = before;
         if groups.is_empty() && index.broken_world.is_empty() {
@@ -153,6 +173,10 @@ pub(super) fn render(
     }
     let rows = cache.rows.clone();
     let state = cache.state.clone();
+    // The list's place in the window, by the row at its top: a change to the notes keeps it.
+    root.pages
+        .lists
+        .keep(&place, &state, rows.len(), |at| rows.get(at).map(Flat::key));
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
     div()

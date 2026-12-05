@@ -266,8 +266,9 @@ pub const OPEN_NEEDS_ONE_FILE: &str =
 pub enum ListMove {
     /// The selected row comes into view, centred: it arrived by a link, a search or a create.
     Reveal,
-    /// The list goes back to this scroll offset (Back or Forward): where the DM left it.
-    Restore(f32),
+    /// Back or Forward: the list shows the place the window kept for its view
+    /// (`kit::list_place`), and the selected row only comes into view.
+    Restore,
 }
 
 /// A reader toolbar extra.
@@ -533,10 +534,18 @@ impl Library {
         &self.search
     }
 
-    /// The list's scroll offset as the list drew it: the place a trail step records, so Back
-    /// shows the list where the DM left it.
-    pub fn note_list_top(&mut self, top: f32) {
-        self.list_top = top;
+    /// The list's view: its scope, section and search. Each view keeps its own place in the
+    /// window (`kit::PlaceKey::view`).
+    pub fn list_view_key(&self) -> (Scope, Section, &str) {
+        (self.scope, self.section, &self.search)
+    }
+
+    /// The file of row `row` of the list's matches, in one step: the row's id for the place the
+    /// window keeps.
+    pub fn row_file(&self, row: usize) -> Option<(OwnerKey, &str)> {
+        let loaded = self.loaded.as_ref()?;
+        let note = &loaded.notes[self.matches.as_ref()?.2.note(row)?];
+        Some((note.owner.key(), note.path.as_str()))
     }
 
     /// The creature filter. The list shows its bar while it shows creatures or search results
@@ -794,9 +803,7 @@ impl Library {
             self.matched_filter = self.filter.clone();
             // A new scope shows the selected row, unless Back or Forward already asked for the
             // place the DM left (`ListMove::Restore`).
-            if self.matches_scope != Some(scope)
-                && !matches!(self.list_move, Some(ListMove::Restore(_)))
-            {
+            if self.matches_scope != Some(scope) && self.list_move != Some(ListMove::Restore) {
                 self.list_move = Some(ListMove::Reveal);
             }
             self.matches_scope = Some(scope);
@@ -951,7 +958,7 @@ impl Library {
         });
         let list_move = self.list_move.take().filter(|step| match step {
             ListMove::Reveal => selected_row.is_some(),
-            ListMove::Restore(_) => true,
+            ListMove::Restore => true,
         });
         self.list_hidden = list_hidden;
         let _ = index;

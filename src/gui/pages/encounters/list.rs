@@ -61,6 +61,9 @@ pub(super) fn render(
             }))
             .into_any_element(),
     );
+    // The ledger scrolls in its own column, whose place the window keeps; the pane does not
+    // scroll around it.
+    let ledger = matches!(*body, Body::Ledger(_));
     let content: AnyElement = match &*body {
         Body::Reading => div()
             .flex()
@@ -111,6 +114,9 @@ pub(super) fn render(
         Body::Ledger(ledger) => ledger_body(root, ledger, window, cx),
     };
     let mut pane = kit::Pane::new("encounters-list").flush().child(content);
+    if ledger {
+        pane = pane.fixed();
+    }
     for line in footer("encounters-list-footer", lines, cx) {
         pane = pane.footer(line);
     }
@@ -276,50 +282,82 @@ fn ledger_body(
     let state = &root.pages.encounters;
     let (groups_open, history_open) = (state.groups_open, state.history_open);
     let c = colors();
-    let mut body = div().flex().flex_col().w_full().children(issues_block(
-        &ledger.issues,
-        state.issues_open,
-        cx,
-    ));
+    // Each block of the ledger is a row of the column, by its id: the window keeps the row at
+    // the top (`kit::list_place`).
+    let mut body: Vec<(kit::RowKey, AnyElement)> = Vec::new();
+    let mut put = |key: kit::RowKey, block: AnyElement| body.push((key, block));
+    if let Some(issues) = issues_block(&ledger.issues, state.issues_open, cx) {
+        put(kit::RowKey::of(&"issues"), issues.into_any_element());
+    }
 
     // In progress.
     let mut heading = kit::label("In progress", ledger.in_progress.len());
     if let Some(order) = ledger.in_progress_order {
         heading = heading.child(kit::text(Type::Label, c.muted, format!("· {order}")));
     }
-    body = body.child(div().pb(XS).child(heading));
+    put(
+        kit::RowKey::of(&"in-progress"),
+        div().pb(XS).child(heading).into_any_element(),
+    );
     if let Some(words) = &ledger.in_progress_reason {
-        body = body.child(reason(words.clone()));
+        put(
+            kit::RowKey::of(&"in-progress-reason"),
+            reason(words.clone()).into_any_element(),
+        );
     }
     for row in &ledger.in_progress {
-        body = body.child(run_row(row, &columns, cx));
+        put(
+            kit::RowKey::of(&("run", &row.path)),
+            run_row(row, &columns, cx).into_any_element(),
+        );
     }
-    body = body.child(kit::gap(L));
+    put(
+        kit::RowKey::of(&"in-progress-end"),
+        kit::gap(L).into_any_element(),
+    );
 
     // Ready to run.
-    body = body.child(
+    put(
+        kit::RowKey::of(&"ready"),
         div()
             .pb(XS)
-            .child(kit::label("Ready to run", ledger.ready.len())),
+            .child(kit::label("Ready to run", ledger.ready.len()))
+            .into_any_element(),
     );
     if let Some(blocked) = ledger.ready_blocked {
-        body = body.child(reason(blocked));
+        put(
+            kit::RowKey::of(&"ready-blocked"),
+            reason(blocked).into_any_element(),
+        );
     }
     if ledger.ready.is_empty() {
-        body = body.child(reason("None ready. Select New encounter."));
+        put(
+            kit::RowKey::of(&"ready-none"),
+            reason("None ready. Select New encounter.").into_any_element(),
+        );
     }
     for row in &ledger.ready {
-        body = body.child(ready_row(row, &columns, cx));
+        put(
+            kit::RowKey::of(&("ready", &row.path)),
+            ready_row(row, &columns, cx).into_any_element(),
+        );
     }
-    body = body.child(kit::gap(L));
+    put(
+        kit::RowKey::of(&"ready-end"),
+        kit::gap(L).into_any_element(),
+    );
 
     // Groups.
     if ledger.groups.is_empty() {
-        body = body
-            .child(div().pb(XS).child(kit::label("Groups", 0)))
-            .child(reason("No groups yet. Select New group."));
+        put(
+            kit::RowKey::of(&"groups"),
+            div()
+                .child(div().pb(XS).child(kit::label("Groups", 0)))
+                .child(reason("No groups yet. Select New group."))
+                .into_any_element(),
+        );
     } else {
-        body = body.child(section_heading(
+        let heading = section_heading(
             "encounters-groups-section",
             "Groups",
             ledger.group_count,
@@ -328,25 +366,39 @@ fn ledger_body(
                 root.pages.encounters.groups_open ^= true;
                 cx.notify();
             }),
-        ));
+        );
+        put(kit::RowKey::of(&"groups"), heading.into_any_element());
         if groups_open {
-            let mut sets = div().flex().flex_col().pl(L);
             for (index, set) in ledger.groups.iter().enumerate() {
-                sets = sets.child(kit::heading(
-                    kit::Heading::Group {
-                        title: &set.title,
-                        count: set.rows.len(),
-                    },
-                    index == 0,
-                ));
+                put(
+                    kit::RowKey::of(&("set", &set.title)),
+                    div()
+                        .pl(L)
+                        .child(kit::heading(
+                            kit::Heading::Group {
+                                title: &set.title,
+                                count: set.rows.len(),
+                            },
+                            index == 0,
+                        ))
+                        .into_any_element(),
+                );
                 for row in &set.rows {
-                    sets = sets.child(group_row(row, &columns, cx));
+                    put(
+                        kit::RowKey::of(&("group", &row.path)),
+                        div()
+                            .pl(L)
+                            .child(group_row(row, &columns, cx))
+                            .into_any_element(),
+                    );
                 }
             }
-            body = body.child(sets);
         }
     }
-    body = body.child(kit::gap(L));
+    put(
+        kit::RowKey::of(&"groups-end"),
+        kit::gap(L).into_any_element(),
+    );
 
     // History.
     let names = ledger
@@ -360,14 +412,12 @@ fn ledger_body(
         .fold(px(0.0), Pixels::max)
         .ceil();
     let names = names.min((columns.facts - L * 2.0).max(px(80.0)));
-    body = body.child(history_block(
-        &ledger.history,
-        &columns,
-        history_open,
-        names,
-        cx,
-    ));
-    kit::scroll_column("encounters-ledger", body).into_any_element()
+    put(
+        kit::RowKey::of(&"history"),
+        history_block(&ledger.history, &columns, history_open, names, cx).into_any_element(),
+    );
+    let key = kit::PlaceKey::new("encounters-ledger", root.app.campaigns.active_id());
+    kit::kept_column(&mut root.pages.lists, &key, px(0.0), body)
 }
 
 /// A section heading that opens and closes (`design::section_opened`): a caret, then the words.
