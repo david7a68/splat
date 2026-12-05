@@ -31,7 +31,7 @@ pub(crate) use parse::PREPARES;
 pub(crate) use parse::heading_type;
 #[cfg(test)]
 pub(crate) use placed::{
-    CHECK_EVERY_ROW, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED,
+    CHECK_EVERY_ROW, FOUND, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED, VISITED,
 };
 mod controls;
 mod words;
@@ -152,6 +152,8 @@ pub struct Markdown {
     entry: Option<SharedString>,
     /// The blocks the caller manages (`managed`).
     managed: Option<splat_content_ui::note_editor::Managed>,
+    /// The find whose matches the document marks (`find`).
+    find: Option<super::find::FindHandle>,
 }
 
 struct Hole {
@@ -366,6 +368,7 @@ impl Markdown {
             jump: None,
             landing: None,
             entry: None,
+            find: None,
         }
     }
 
@@ -595,6 +598,25 @@ impl Markdown {
         self.landing = Some(landing.clone());
         self
     }
+
+    /// While `find`'s bar is open, mark the matches of its words in the drawn part of the words
+    /// (`find::matches`), behind them as a selection is shown, the current one stronger; and
+    /// bring the current one into the view of the column the document is in (`jump_in`). The
+    /// documents of one text share one handle: the matches count over them in draw order.
+    pub fn find(mut self, find: &super::find::FindHandle) -> Self {
+        self.find = Some(find.clone());
+        self
+    }
+}
+
+/// A document's matches of the find's words (`Markdown::find`): made from its words of one
+/// generation, for those find words and the part of the words drawn. They are made again when
+/// any of the three changes, and dropped when the find's bar closes.
+struct KeptFound {
+    generation: generation::WordsGeneration,
+    words: String,
+    within: Range<usize>,
+    found: super::find::Found,
 }
 
 /// The words a document's blocks were made from, and how they were read: a change starts a new
@@ -722,7 +744,7 @@ thread_local! {
 #[derive(Clone, Copy, Debug)]
 struct Held {
     control: Control,
-    generation: WordsGeneration,
+    generation: generation::WordsGeneration,
     origin: gpui::Point<Pixels>,
 }
 
@@ -857,6 +879,8 @@ struct Prepared {
     /// Each linked paragraph's pressable links (their places and ranges) and their words, kept
     /// with the blocks: an unchanged redraw builds none of it again.
     targets: HashMap<usize, Rc<Targets>>,
+    /// The matches of the find's words, while its bar is open (`KeptFound`).
+    found: Option<KeptFound>,
 }
 
 /// A linked paragraph's pressable links, as kept with its blocks.
@@ -898,8 +922,11 @@ impl RenderOnce for Markdown {
         let on_press_source = self
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
+        // The find's words, while its bar is open: the document marks their matches.
+        let find_words = self.find.as_ref().and_then(super::find::FindHandle::words);
         let track_source = on_press_source.is_some()
             || !self.selection.is_empty()
+            || find_words.is_some()
             || self.on_task_press.is_some()
             || self.hole.is_some()
             || self.written
@@ -1007,8 +1034,43 @@ impl RenderOnce for Markdown {
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
-        // The drawn rows' geometry: for presses, and for a selection to show on them.
-        let presses = (on_press_source.is_some() || !self.selection.is_empty())
+        let marks = match (&self.find, find_words) {
+            (Some(find), Some(words)) => {
+                let generation = kept.read(cx).words_from.generation();
+                let end = self.end.unwrap_or(self.source.len()).min(self.source.len());
+                let within = self.start.min(end)..end;
+                let found = kept.update(cx, |kept, _| match &kept.found {
+                    Some(found)
+                        if found.generation == generation
+                            && found.words == words
+                            && found.within == within =>
+                    {
+                        found.found.clone()
+                    }
+                    _ => {
+                        let found = Rc::new(crate::design::memo::Revised::new(
+                            super::find::matches(&self.source, within.clone(), &words),
+                        ));
+                        kept.found = Some(KeptFound {
+                            generation,
+                            words,
+                            within,
+                            found: found.clone(),
+                        });
+                        found
+                    }
+                });
+                Some(find.report(&self.id, found, window, cx))
+            }
+            _ => {
+                if kept.read(cx).found.is_some() {
+                    kept.update(cx, |kept, _| kept.found = None);
+                }
+                None
+            }
+        };
+        // The drawn rows' geometry: for presses, and for a selection or matches to show on them.
+        let presses = (on_press_source.is_some() || !self.selection.is_empty() || marks.is_some())
             .then(|| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
@@ -1205,6 +1267,11 @@ impl RenderOnce for Markdown {
             presses: presses.clone(),
             selection: (!self.selection.is_empty())
                 .then(|| (self.selection.clone(), self.source.clone())),
+            found: marks.map(|marks| placed::Found {
+                marks,
+                source: self.source.clone(),
+                find: self.find.clone().unwrap_or_default(),
+            }),
             jump,
             tab_rows: placed::TabRows(tab_rows),
             focused,

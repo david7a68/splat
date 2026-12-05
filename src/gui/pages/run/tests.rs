@@ -1353,6 +1353,28 @@ fn run_keys_after_lookup_and_notes() {
             .is_some_and(|words| words.contains("What happened\n\nn\n")),
         "the keyboard went back to the note: {words:?}"
     );
+    // The note's `/` menu open beside the run: a press on Next turn only closes the menu; the
+    // next press moves the turn.
+    shell.press("enter");
+    shell.type_text("/");
+    assert!(shell.bounds("Generate NPC").is_some(), "the / menu is open");
+    let turn = current_name(&mut shell);
+    shell.click("Next turn");
+    assert!(
+        shell.bounds("Generate NPC").is_none(),
+        "the press closed the / menu"
+    );
+    assert_eq!(
+        turn,
+        current_name(&mut shell),
+        "the press that closed the / menu did not move the turn"
+    );
+    shell.click("Next turn");
+    assert_ne!(
+        turn,
+        current_name(&mut shell),
+        "the next press moves the turn"
+    );
     shell.press("escape");
     assert!(
         !shell.read(|root| root.app.sessions.notes_open),

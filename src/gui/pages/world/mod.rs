@@ -251,10 +251,11 @@ fn header(
         for &at in index.note_faults().listed().iter().filter(|_| open) {
             let id = index.items[at].entry.id;
             menu = menu.item(
-                kit::MenuItem::new(index.items[at].entry.name.clone())
-                    .on_click(act(cx, move |root, _, _, _, _| {
+                kit::MenuItem::keyed(id.to_string(), index.items[at].entry.name.clone()).on_click(
+                    act(cx, move |root, _, _, _, _| {
                         root.app.world_page.press_note(id)
-                    })),
+                    }),
+                ),
             );
         }
         line = line.child(menu);

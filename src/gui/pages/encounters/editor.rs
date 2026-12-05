@@ -673,11 +673,8 @@ fn owned_groups(
         let mut move_to = Vec::new();
         for (id, name) in &card.move_to {
             move_to.push(
-                kit::MenuItem::new(format!("Move to {name}")).on_click(owned_act(
-                    cx,
-                    index,
-                    OwnedAct::MoveTo(*id),
-                )),
+                kit::MenuItem::keyed(format!("move-to-{id}"), format!("Move to {name}"))
+                    .on_click(owned_act(cx, index, OwnedAct::MoveTo(*id))),
             );
         }
         let mut items = move_to;
