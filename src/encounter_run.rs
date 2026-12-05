@@ -560,6 +560,11 @@ pub struct Run {
     /// The Undo steps that were arrivals, by step: a step that leaves the stack leaves here
     /// (`end_step_result`). Arrivals' footer reads the newest step's (`arrival_now`).
     pub arrival_steps: BTreeMap<u64, Arrival>,
+    /// The Undo steps that added a planned group, by step: they changed another file too, so
+    /// their Undo leaves nothing to redo. What the step is, apart from its ticket
+    /// (`plan_join`), which a later save ends; a step that leaves the stack leaves here
+    /// (`end_step_result`).
+    plan_steps: BTreeSet<u64>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Panel {
@@ -1062,6 +1067,7 @@ impl Run {
             party: None,
             member_totals: BTreeMap::new(),
             arrival_steps: BTreeMap::new(),
+            plan_steps: BTreeSet::new(),
         })
     }
     /// Opened for this fight and closed again with nothing done.
@@ -1216,6 +1222,7 @@ impl Run {
     /// update): its result ends.
     pub fn end_step_result(&mut self, step: u64) {
         self.arrival_steps.remove(&step);
+        self.plan_steps.remove(&step);
         self.step_results.owner_changed(&StepOwner {
             run: self.results_scope,
             step,
@@ -1725,6 +1732,7 @@ impl Run {
                 run.reroll = None;
             })
             .map_err(JoinRefused::Typed)?;
+        self.plan_steps.extend(self.history_steps.last());
         let (Some(&step), Some((path, before))) = (self.history_steps.last(), file) else {
             return Ok(());
         };
@@ -2757,13 +2765,13 @@ impl Run {
                 let Some(label) = self.history_labels.last().cloned() else {
                     return;
                 };
-                let newest = self.history_steps.last().copied();
-                // An ending and a planned group's add also changed another file: no Redo.
+                // An ending and a planned group's add also changed another file: no Redo, also
+                // after a save ended the add's ticket.
                 let other_file = label == END_STEP
                     || self
-                        .plan_join
-                        .as_ref()
-                        .is_some_and(|join| Some(join.step) == newest);
+                        .history_steps
+                        .last()
+                        .is_some_and(|step| self.plan_steps.contains(step));
                 let undone = Undone {
                     after: self.state.clone(),
                     label,
@@ -4980,6 +4988,7 @@ impl Run {
             party: None,
             member_totals: BTreeMap::new(),
             arrival_steps: BTreeMap::new(),
+            plan_steps: BTreeSet::new(),
         };
         Ok((run, saved_undo))
     }
@@ -7572,6 +7581,21 @@ mod tests {
         run.autosave();
         assert!(
             String::from_utf8_lossy(&fs::read(&new_path).unwrap()).contains("The ford is low now.")
+        );
+
+        // (d) A later step and a save end the add's ticket, not what the step is: the Undo of
+        // the add leaves nothing to redo, not even the step undone before it.
+        run.join_from_plan(guard_group("Reserve", 1)).unwrap();
+        run.apply(Command::Damage(0, 1)).unwrap();
+        run.save().unwrap();
+        assert!(run.plan_join_result().is_none(), "the save ends the ticket");
+        run.undo();
+        assert!(run.redo_label().is_some());
+        run.undo();
+        assert_eq!(
+            run.redo_label(),
+            None,
+            "the Undo of a planned group's add gives no Redo"
         );
     }
     #[test]
