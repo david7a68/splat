@@ -293,6 +293,22 @@ fn run_copy_word(label: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The page's one writer of a note it owns (an encounter, a group, a campaign creature): the
+/// file whole, and only while it holds `seen` (`None`: a new file). These are not world notes,
+/// which `world::texts::Texts::write` writes.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "an encounter, group or campaign creature note, not a world note"
+)]
+fn write_page_note(
+    root: &std::path::Path,
+    relative: &str,
+    seen: Option<&str>,
+    text: &str,
+) -> Result<(), String> {
+    write_note(root, relative, seen, text).map(|_| ())
+}
+
 fn named_note_path(root: &std::path::Path, folder: &str, name: &str) -> Result<String, String> {
     let stem: String = name
         .trim()
@@ -1810,11 +1826,7 @@ impl CreatureEditor {
             // Its first Save: a free file name from its name, in the made-up folder.
             let path = named_note_path(root, MADE_UP_FOLDER, &self.fields.name)?;
             Entry::parse(&path, &text)?;
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "a creature note of the campaign, not a world note"
-            )]
-            write_note(root, &path, None, &text)?;
+            write_page_note(root, &path, None, &text)?;
             self.path = path;
             self.origin = design::save_row::DraftOrigin::Saved;
             self.baseline = text;
@@ -1829,11 +1841,7 @@ impl CreatureEditor {
         )?;
         let text = self.text()?;
         Entry::parse(&self.path, &text)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "an encounter or group note, not a world note"
-        )]
-        write_note(root, &self.path, Some(&self.baseline), &text)?;
+        write_page_note(root, &self.path, Some(&self.baseline), &text)?;
         let body = Entry::parse(&self.path, &text)?.body.trim().to_owned();
         let _ = self.fields.body.replace(body);
         self.baseline = text;
@@ -6402,11 +6410,7 @@ impl Encounters {
                 return Err("Splat could not give the copy its own id and name.".into());
             }
             let new_path = named_note_path(&active.path, "Encounters", &name)?;
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "an encounter note, not a world note"
-            )]
-            write_note(&active.path, &new_path, None, &copy)?;
+            write_page_note(&active.path, &new_path, None, &copy)?;
             Ok(Duplicated {
                 path: new_path,
                 bytes: copy.into_bytes(),
