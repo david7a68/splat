@@ -2036,6 +2036,20 @@ fn the_lookup_tile_is_the_windows_lookup() {
             Some(wolf.as_str()),
             "Alt+Left is Lookup's Back in the tile"
         );
+        // The mouse's Forward over the tile's title line is Lookup's too; the window stays.
+        let page = shell.read(|root| root.app.page);
+        shell.button_at(
+            gpui::point(look.left() + gpui::px(40.0), look.top() + gpui::px(12.0)),
+            gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+            gpui::Modifiers::default(),
+        );
+        assert_eq!(
+            lookup_entry(&mut shell).as_deref(),
+            Some("Ashfall"),
+            "the side button over the tile steps Lookup"
+        );
+        assert_eq!(shell.read(|root| root.app.page), page, "not the window");
+        shell.press("alt-left");
         // Ctrl+T shows Trackers in the tile, and again goes back; no panel opens.
         shell.press("ctrl-t");
         assert!(

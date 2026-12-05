@@ -197,7 +197,7 @@ pub(crate) fn render_panel(
     } else {
         panel::render(root, window, cx)
     };
-    frame(root, body, cx)
+    frame(root, body, false, cx)
 }
 
 /// Lookup in the DM screen's Lookup tile, `width` wide: Trackers while it is the view (`host`
@@ -213,19 +213,18 @@ pub(crate) fn in_tile(
         None => super::trackers::render_view(root, Some(width), window, cx),
         Some(host) => panel::view(root, host, width, window, cx),
     };
-    frame(root, body, cx)
+    frame(root, body, true, cx)
 }
 
-/// Lookup's frame in either place: it tracks Lookup's keyboard place, and the mouse's side
-/// buttons over it are Lookup's.
-fn frame(root: &SplatRoot, body: AnyElement, cx: &mut Context<SplatRoot>) -> AnyElement {
-    // A press in the panel gives it the keyboard, so Alt+Left goes to Lookup; the mouse's side
-    // buttons over the panel are Lookup's, and go no further.
-    let mut panel = div().id("lookup-panel").key_context("Lookup").size_full();
-    if let Some(focus) = &root.pages.lookup.panel_focus {
-        panel = panel.track_focus(focus);
-    }
-    panel
+/// Where Lookup takes its input, on `area`, the outermost element of its place: the side
+/// panel's frame, or the DM screen's whole Lookup tile, title included. Its keys' context and
+/// the mouse's side buttons go on together, by this one function, so over the same area the keys
+/// (while the keyboard is inside) and the buttons step Lookup, and go no further.
+pub(crate) fn takes_input(
+    area: gpui::Stateful<gpui::Div>,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Stateful<gpui::Div> {
+    area.key_context("Lookup")
         .on_mouse_down(
             MouseButton::Navigate(NavigationDirection::Back),
             cx.listener(|root, _, _, cx| press_step(root, Step::Back, cx)),
@@ -234,6 +233,22 @@ fn frame(root: &SplatRoot, body: AnyElement, cx: &mut Context<SplatRoot>) -> Any
             MouseButton::Navigate(NavigationDirection::Forward),
             cx.listener(|root, _, _, cx| press_step(root, Step::Forward, cx)),
         )
-        .child(body)
-        .into_any_element()
+}
+
+/// Lookup's frame in either place: it tracks Lookup's keyboard place, so a press in it gives it
+/// the keyboard. In the side panel it is where Lookup takes its input; in the tile the tile is.
+fn frame(
+    root: &SplatRoot,
+    body: AnyElement,
+    in_tile: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let mut panel = div().id("lookup-panel").size_full();
+    if let Some(focus) = &root.pages.lookup.panel_focus {
+        panel = panel.track_focus(focus);
+    }
+    if !in_tile {
+        panel = takes_input(panel, cx);
+    }
+    panel.child(body).into_any_element()
 }
