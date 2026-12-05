@@ -75,6 +75,47 @@ fn each_page_says_what_it_is_for() {
         shell.click("Add campaign");
         assert_eq!(shell.read(|root| root.app.page), Page::Settings);
         assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Account));
+        // Campaigns exist, but none is open (the DM closed it, or its folder went): each page
+        // that needs one says what it is for and offers a choice of campaign; the Library says
+        // what it is for and works on.
+        let mut shell = Shell::with_size("gpui-none-open", Seed::Campaign, size(px(w), px(h)));
+        shell.update(|root, _, _| root.app.campaigns.choose(None));
+        shell.settle();
+        assert!(
+            shell.read(|root| root.app.campaigns.active_campaign().is_none()
+                && !root.app.campaigns.all().is_empty()),
+            "a campaign exists and none is open"
+        );
+        for page in [
+            Page::Encounters,
+            Page::Screen,
+            Page::Sessions,
+            Page::Timeline,
+            Page::World,
+            Page::Party,
+            Page::Campaign,
+            Page::Library,
+        ] {
+            shell.update(|root, _, cx| root.show_page(page, cx));
+            assert!(
+                shows(&mut shell, page.purpose()),
+                "{page:?} says what it is for: {:?}",
+                shell.texts()
+            );
+            let choose = if page == Page::Library {
+                "id:library-no-campaign"
+            } else {
+                "id:no-campaign-action"
+            };
+            assert!(
+                shell.bounds(choose).is_some(),
+                "{page:?} offers a choice of campaign"
+            );
+            shell.capture(&format!(
+                "gpui-none-open__01-{}-none-open__{w}x{h}",
+                slug(page)
+            ));
+        }
         // A campaign with no sessions, events or World notes: each page's empty state starts
         // with the same line, and its first step is a control.
         let mut shell = Shell::with_size("gpui-empty-pages", Seed::Campaign, size(px(w), px(h)));
@@ -1581,6 +1622,24 @@ fn ctrl_s_saves_only_the_page_shown() {
         "the switcher is locked: {:?}",
         crate::gui::kit::probe::names()
     );
+    // It still opens, by a press and by a key, and says why at the top of its list; its
+    // choices are blocked: a press on one changes nothing.
+    let reason = "Save or discard your changes to change campaigns.";
+    let says = |shell: &mut Shell| shell.texts().iter().any(|(text, _)| text == reason);
+    assert!(!says(&mut shell), "no reason before it opens");
+    let active = |shell: &mut Shell| shell.read(|root| root.app.campaigns.active_id());
+    let was = active(&mut shell);
+    shell.click("Active campaign: The Emberfall Marches");
+    assert!(says(&mut shell), "the reason heads the list");
+    shell.click("No campaign");
+    assert_eq!(active(&mut shell), was, "a blocked choice changes nothing");
+    assert!(says(&mut shell), "and the list stays open");
+    shell.press("escape");
+    assert!(!says(&mut shell), "Escape closed it");
+    // The keyboard is back on the switcher: Enter opens it with its reason.
+    shell.press("enter");
+    assert!(says(&mut shell), "a key opens it with its reason");
+    shell.press("escape");
     // A menu over the page: Ctrl+S waits.
     shell.click(&first("id:roster-menu:"));
     shell.press("ctrl-s");

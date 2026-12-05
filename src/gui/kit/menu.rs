@@ -553,6 +553,8 @@ pub struct MenuItem {
     icon: Option<&'static str>,
     checked: Option<bool>,
     blocked: Option<SharedString>,
+    /// Blocked by its menu, whose reason heads the layer (`blocked_reason`): no note of its own.
+    held: bool,
     /// One muted line under its words that says what the choice is.
     detail: Option<SharedString>,
     destructive: bool,
@@ -585,6 +587,7 @@ impl MenuItem {
             icon: None,
             checked: None,
             blocked: None,
+            held: false,
             detail: None,
             destructive: false,
             rule_before: false,
@@ -640,6 +643,11 @@ impl MenuItem {
         self
     }
 
+    /// It takes a press and the keyboard: not blocked, by its own reason or by its menu's.
+    fn enabled(&self) -> bool {
+        self.blocked.is_none() && !self.held
+    }
+
     /// Red words (Remove, Delete).
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
@@ -673,7 +681,7 @@ impl MenuItem {
         cx: &mut App,
     ) -> (AnyElement, Option<MenuRow>) {
         let c = colors();
-        let enabled = self.blocked.is_none();
+        let enabled = self.enabled();
         let key = ElementId::NamedChild(std::sync::Arc::new(menu.clone()), self.id.clone());
         let id = match &self.element {
             Some(element) => {
@@ -803,7 +811,7 @@ impl MenuItem {
             ) as OnClick
         });
         if enabled {
-            row = row.cursor_pointer().hover(|s| s.bg(c.hover));
+            row = row.cursor_pointer().hover(|s| s.bg(c.raised_hover));
             if let Some(act) = act.clone() {
                 row = row.on_click(move |event, window, cx| act(event, window, cx));
             }
@@ -860,7 +868,7 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
     // The item that takes the keyboard as the menu opens: the chosen one, else the first enabled.
     let target = take
         .then(|| {
-            let enabled = |item: &&MenuItem| item.blocked.is_none();
+            let enabled = |item: &&MenuItem| item.enabled();
             items
                 .iter()
                 .filter(enabled)
@@ -1119,7 +1127,8 @@ impl Dropdown {
         self
     }
 
-    /// Disabled with a reason on hover.
+    /// Its choices cannot be chosen now: it still opens, by a press or a key, with `reason` at
+    /// the top of its list and every choice blocked (`blocked_reason`).
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.blocked = reason.map(Into::into);
         self
@@ -1133,7 +1142,7 @@ impl Dropdown {
 
     /// While blocked, it shows a lock in place of its caret and keeps its words in the text
     /// colour, so the DM reads the value and sees that it cannot change now (the campaign
-    /// switcher during a run or a draft). The reason stays on hover.
+    /// switcher during a run or a draft). The reason heads its list, and shows on hover.
     pub fn lock_when_blocked(mut self) -> Self {
         self.locked_look = true;
         self
@@ -1162,6 +1171,16 @@ impl Dropdown {
         self.on_select = Some(Rc::new(handler));
         self
     }
+}
+
+/// The top of a blocked trigger's layer (`Dropdown::blocked`, `Picker::blocked`): why nothing
+/// in it can be chosen now, in the place a blocked choice's note takes, as a choice's note reads.
+pub(super) fn blocked_reason(reason: SharedString) -> AnyElement {
+    div()
+        .px(S)
+        .py(XS)
+        .child(super::text::text(Type::Small, colors().muted, reason))
+        .into_any_element()
 }
 
 /// What a choice's field-like trigger shows (`Dropdown`, `kit::picker::Picker`).
@@ -1199,7 +1218,7 @@ impl ChoiceFrame {
             )
             .read(cx)
             .clone()
-            .tab_stop(enabled);
+            .tab_stop(true);
         if self.focus && enabled {
             window.focus(&keyboard, cx);
         }
@@ -1224,6 +1243,8 @@ impl ChoiceFrame {
             .border(HAIRLINE_WIDTH)
             .border_color(c.field_border)
             .track_focus(&keyboard)
+            .relative()
+            .child(super::reveal::on_focus(&self.id, &keyboard))
             .role(gpui::Role::ComboBox)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.name.clone())
@@ -1253,17 +1274,22 @@ impl ChoiceFrame {
             Some(width) => trigger.w(width),
             None => trigger.w_full(),
         };
+        // A blocked trigger still opens, by a press or a key: its layer says why at its top
+        // and its choices are blocked (`blocked_reason`), so the DM on the keyboard reads the
+        // reason too. Its accessible description is the reason.
         if let Some(reason) = self.blocked.clone() {
             if !self.locked_look {
                 trigger = trigger.opacity(super::button::DISABLED_OPACITY);
             }
-            trigger = trigger.tooltip(tip(reason));
-        } else {
             trigger = trigger
-                .cursor_pointer()
-                .hover(|s| s.bg(c.hover))
-                .on_click(move |_, window, cx| toggle(&toggle_id, window, cx));
+                .aria_description(reason.clone())
+                .tooltip(tip(reason));
+        } else {
+            trigger = trigger.hover(|s| s.bg(c.hover));
         }
+        trigger = trigger
+            .cursor_pointer()
+            .on_click(move |_, window, cx| toggle(&toggle_id, window, cx));
         let trigger = target(trigger, self.name.clone());
         let trigger = target(trigger, element_name(&self.id));
         // The harness finds a locked drop-down by its name and `(locked)`.
@@ -1284,7 +1310,6 @@ impl ChoiceFrame {
 impl RenderOnce for Dropdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
-        let enabled = self.blocked.is_none();
         let column = ChoiceFrame {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -1330,12 +1355,21 @@ impl RenderOnce for Dropdown {
             item.small = small;
             item
         }));
-        if open && enabled {
-            let choices = items(&self.id, choices, window, cx);
-            open_from(column, &self.id, true, choices, window, cx)
-        } else {
-            column
+        if !open {
+            return column;
         }
+        // Blocked: the reason at the top, and every choice and command held under it.
+        if self.blocked.is_some() {
+            for item in &mut choices {
+                item.held = true;
+            }
+        }
+        let list = div()
+            .flex()
+            .flex_col()
+            .children(self.blocked.clone().map(blocked_reason))
+            .child(items(&self.id, choices, window, cx));
+        open_from(column, &self.id, true, list, window, cx)
     }
 }
 

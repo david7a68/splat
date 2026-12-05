@@ -222,7 +222,8 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    /// Disabled with a reason on hover.
+    /// Nothing can be picked now: it still opens, by a press or a key, and its layer holds only
+    /// `reason` (`menu::blocked_reason`).
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.blocked = reason.map(Into::into);
         self
@@ -499,7 +500,10 @@ enum Outcome<K> {
 
 impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, cx) && self.blocked.is_none();
+        let open = is_open(&self.id, cx);
+        // Blocked: its layer holds only the reason (`menu::blocked_reason`).
+        let held = self.blocked.clone().filter(|_| open);
+        let open = open && held.is_none();
         let chosen_set = self.chosen.is_some();
         let (words, key) = self
             .chosen
@@ -517,6 +521,13 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             small: false,
         }
         .column(window, cx);
+        let column = match held {
+            Some(reason) => {
+                let reason = super::menu::blocked_reason(reason);
+                open_from(column, &self.id, true, reason, window, cx)
+            }
+            None => column,
+        };
         let state = window.use_keyed_state(child(&self.id, "picker"), cx, |_, _| {
             PickerState::<S::Key, S::Matches, S::Revision>::default()
         });
@@ -778,6 +789,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         let press = self.clone();
         let item = Row::new(child(&self.id, &id), name.clone())
             .listed()
+            .raised()
             .height(self.row_height)
             .selected(active)
             .on_click(move |_, window, cx| press.press(&drawn, window, cx))
