@@ -715,6 +715,15 @@ fn encounter_run_setup() {
     );
     // A tag to match a miniature: the row menu's Tag… puts the keyboard in Correct's Tag, and
     // Enter sets it by one step. The row shows it, the log says it, and Undo takes it away.
+    // A DM note typed for another row and not added stays that row's own: it neither moves
+    // to the tagged row nor ends with the tag's step.
+    shell.click(&a);
+    shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().panel = Panel::Record);
+    shell.settle();
+    shell.click("DM note");
+    shell.type_text("Watch the door");
+    let first = a.clone();
+    let a = b.clone();
     shell.click(&format!("More actions for {a}"));
     shell.click("Tag…");
     shell.type_text("Red base");
@@ -729,6 +738,12 @@ fn encounter_run_setup() {
         ),
         ("Red base".to_owned(), true, format!("Undo: tag on {a}")),
         "Tag… tags {a}, and the row shows it"
+    );
+    let first_key = participant(&mut shell, &first).key;
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().note_fields.clone()),
+        [(first_key, "Watch the door".to_owned())].into(),
+        "{first}'s unsent note stays {first}'s, and {a}'s note field is empty"
     );
     assert!(
         shell

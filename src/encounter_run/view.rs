@@ -404,10 +404,17 @@ impl Run {
                 | Command::Bonus(..)
                 | Command::RollNpcs(_)
         );
+        // An added note ends its own row's words, and nothing else does.
+        let noted = match &command {
+            Command::Note(index, _) => self.state.participants.get(*index).map(|p| p.key.clone()),
+            _ => None,
+        };
         match self.apply(command) {
             Err(error) => self.error = Some(error),
             Ok(()) => {
-                self.note.clear();
+                if let Some(key) = noted {
+                    self.note_fields.remove(&key);
+                }
                 // Beside a panel, every step gives the keyboard back, or words typed next
                 // would go nowhere.
                 if follow || (self.lookup_open && !keeps_keyboard) {
@@ -645,7 +652,6 @@ impl Run {
         self.clear_targets();
         if self.selected != index {
             self.selected = index;
-            self.note.clear();
             self.amount.clear();
             self.scroll_to_selected = true;
             if self.panel == Panel::Conditions {

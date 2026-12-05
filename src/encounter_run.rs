@@ -429,7 +429,10 @@ pub struct Run {
     pub recharged: Option<Recharged>,
     /// Digits typed so far. Empty after each use, so a wrong number cannot repeat.
     pub amount: String,
-    pub note: String,
+    /// Correct's DM note typed and not added yet, by the key of the row it is for. Only
+    /// adding that note (`Command::Note`) ends its words; another row's step, a selection
+    /// or a roll keeps them.
+    pub note_fields: BTreeMap<String, String>,
     pub dice: String,
     pub outcome: String,
     pub error: Option<String>,
@@ -970,7 +973,7 @@ impl Run {
             dock_roll: None,
             recharged: None,
             amount: String::new(),
-            note: String::new(),
+            note_fields: BTreeMap::new(),
             dice: String::new(),
             outcome: String::new(),
             error: None,
@@ -2809,6 +2812,8 @@ impl Run {
         self.heal_fields
             .retain(|key, _| keys.contains(key.as_str()));
         self.tag_fields.retain(|key, _| keys.contains(key.as_str()));
+        self.note_fields
+            .retain(|key, _| keys.contains(key.as_str()));
         if self
             .effect_open
             .as_deref()
@@ -4793,7 +4798,7 @@ impl Run {
             dock_roll: None,
             recharged: None,
             amount: String::new(),
-            note: String::new(),
+            note_fields: BTreeMap::new(),
             dice: String::new(),
             outcome: String::new(),
             error: None,

@@ -220,7 +220,7 @@ fn dice(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl IntoElemen
             };
             match run.roll_dice(&expression) {
                 Err(error) => run.error = Some(error),
-                Ok(()) => run.note.clear(),
+                Ok(()) => {}
             }
             run.follow_with_keyboard();
         }

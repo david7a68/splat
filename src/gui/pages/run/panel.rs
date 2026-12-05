@@ -1287,8 +1287,10 @@ fn record(
         ))
         .child(tag_row(run, index, cx));
     // The DM's notes on this participant.
-    let empty = run.note.trim().is_empty();
-    let note_text = run.note.clone();
+    let note_text = run.note_fields.get(&p.key).cloned().unwrap_or_default();
+    let empty = note_text.trim().is_empty();
+    let note_key = p.key.clone();
+    let add_key = p.key.clone();
     column = column
         .child(kit::heading(
             kit::Heading::Group {
@@ -1317,9 +1319,9 @@ fn record(
                         .placeholder("What happened")
                         .name("DM note")
                         .on_change(cx.listener(
-                            |root: &mut SplatRoot, words: &str, _, cx| {
+                            move |root: &mut SplatRoot, words: &str, _, cx| {
                                 if let Some(run) = root.app.encounters.run_mut() {
-                                    run.note = words.to_owned();
+                                    run.note_fields.insert(note_key.clone(), words.to_owned());
                                 }
                                 cx.notify();
                             },
@@ -1333,7 +1335,7 @@ fn record(
                     .density(Density::Read)
                     .blocked(empty.then_some("Type a note first."))
                     .on_click(on_run(cx, move |run| {
-                        let note = run.note.clone();
+                        let note = run.note_fields.get(&add_key).cloned().unwrap_or_default();
                         run.run_command(Command::Note(index, note));
                     })),
             ),
