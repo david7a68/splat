@@ -11,7 +11,10 @@ use std::{
 
 pub const SOURCE_URL: &str =
     "https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf";
-const PDF_HASH: &str = "8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87";
+/// The official PDF that `source.txt` was extracted from, relative to the repository root. The app
+/// does not embed it: provenance that names it is checked against `PDF_HASH`.
+pub const SOURCE_PDF: &str = "builtin/srd-5.2.1.pdf";
+pub const PDF_HASH: &str = "8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87";
 const TEXT_HASH: &str = "4456eaa81743ed341c13f19d1d7ced344a6adcbb15367941875ee45cd3f2e562";
 const COUNTS: [(&str, usize); 6] = [
     ("spell", 339),
@@ -156,10 +159,12 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
             "Source identity, page count, or category counts differ from pinned SRD 5.2.1",
         );
     }
-    for (path, expected) in [("source.pdf", PDF_HASH), ("source.txt", TEXT_HASH)] {
-        if files.get(path).is_none_or(|bytes| hash(bytes) != expected) {
-            error(path, "Missing or changed pinned source");
-        }
+    // The PDF stays in the repository (`SOURCE_PDF`), not in the app: nothing in the app reads it.
+    if files
+        .get("source.txt")
+        .is_none_or(|bytes| hash(bytes) != TEXT_HASH)
+    {
+        error("source.txt", "Missing or changed pinned source");
     }
     for path in ["LICENSE.txt", "Package.md"] {
         if files
@@ -171,7 +176,6 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
         }
     }
     let mut expected_files: BTreeSet<String> = [
-        "source.pdf",
         "source.txt",
         "LICENSE.txt",
         "inventory.json",
@@ -304,6 +308,18 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test reads the repository's copy of the pinned source PDF"
+    )]
+    fn repository_keeps_the_pinned_source_pdf_outside_the_app() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pdf = std::fs::read(root.join(SOURCE_PDF)).expect("the repository keeps the SRD PDF");
+        assert_eq!(hash(&pdf), PDF_HASH);
+        assert!(splat_assets::SRD.get_file("source.pdf").is_none());
+    }
+
+    #[test]
     fn complete_embedded_source_loads_without_network() {
         let package = load();
         assert!(
@@ -350,11 +366,11 @@ mod tests {
             }
         }
         collect(&splat_assets::SRD, &mut files);
-        files.insert("source.pdf".into(), b"changed");
+        files.insert("source.txt".into(), b"changed");
         files.insert("pages/001.md".into(), b"changed");
         files.remove("spell/acid_arrow.md");
         let report = verify(&files).report;
-        for path in ["source.pdf", "pages/001.md", "spell/acid_arrow.md"] {
+        for path in ["source.txt", "pages/001.md", "spell/acid_arrow.md"] {
             assert!(
                 report.errors.iter().any(|e| e.path == path),
                 "Missing diagnostic for {path}"

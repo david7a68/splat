@@ -607,6 +607,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--pdf',type=Path,help='Use a local copy of the pinned official PDF')
     ap.add_argument('--output',type=Path,default=Path('builtin/srd-5.2.1'))
+    ap.add_argument('--pdf-output',type=Path,default=Path('builtin/srd-5.2.1.pdf'),help='Where to keep the PDF, outside the package the app embeds')
     ap.add_argument('--check',action='store_true',help='Regenerate in memory/temp and compare without edits')
     args=ap.parse_args()
     with tempfile.TemporaryDirectory(prefix='splat-srd-') as scratch:
@@ -624,7 +625,7 @@ def main():
         lines=positioned_lines((temp/'source.xml').read_text())
         for patch in PATCHES:
             if patch['find'] not in pages[patch['page']-1]:raise ValueError('Transcription patch not found: '+patch['entry'])
-        files={'source.pdf':pdf.read_bytes(),'source.txt':text.encode(),'transcription_patches.json':PATCH_FILE.read_bytes(),
+        files={'source.txt':text.encode(),'transcription_patches.json':PATCH_FILE.read_bytes(),
                'LICENSE.txt':(ATTRIBUTION+'\n\nExtracted and reformatted as Markdown by Splat. Source PDF is unmodified.'+CHANGES+'\n').encode()}
         records=[]
         def add(path,content,category,page_numbers):
@@ -670,6 +671,7 @@ def main():
         if args.check:
             actual={str(p.relative_to(args.output)):p.read_bytes() for p in args.output.rglob('*') if p.is_file()}
             changed=sorted(k for k in set(actual)|set(files) if actual.get(k)!=files.get(k))
+            if not args.pdf_output.is_file() or args.pdf_output.read_bytes()!=pdf.read_bytes():changed.append(str(args.pdf_output))
             if changed:raise ValueError('Regeneration differs: '+', '.join(changed[:20]))
         else:
             args.output.mkdir(parents=True,exist_ok=True)
@@ -678,6 +680,7 @@ def main():
             if stale:raise ValueError('Unexpected files in output: '+', '.join(sorted(stale)))
             for name,data in files.items():
                 dest=args.output/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(data)
+            args.pdf_output.write_bytes(pdf.read_bytes())
         print(json.dumps({'pages':364,'entries':counts,'markdown_notes':len(records),'source_sha256':PDF_SHA256,'checked':args.check}))
 
 if __name__=='__main__':main()
