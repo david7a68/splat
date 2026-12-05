@@ -17,10 +17,13 @@ use std::sync::Arc;
 fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let (choices, chosen, group) = root.app.library.scope_choices(&root.app.campaigns);
     let scopes: Vec<_> = choices.iter().map(|(scope, _)| *scope).collect();
-    kit::Dropdown::new(
+    // Each choice is its scope (a package's id), so two packages of one name stay two.
+    kit::Dropdown::keyed(
         "library-scope",
         "What the Library shows",
-        choices.into_iter().map(|(_, words)| words),
+        choices
+            .into_iter()
+            .map(|(scope, words)| (format!("{scope:?}"), words)),
         Some(chosen),
     )
     .group_at(group)

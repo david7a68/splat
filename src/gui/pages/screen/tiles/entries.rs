@@ -723,6 +723,7 @@ fn reader(
                 on_named: Some(bold),
                 // A tile does not navigate by heading: no jump lands in it.
                 landing: None,
+                find: None,
                 at_top: true,
             },
         )

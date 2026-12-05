@@ -61,6 +61,8 @@ pub struct State {
     /// it ends as `kit::markdown::jump` says, or when the reader no longer shows that file
     /// (`pages::end_heading_asks`).
     pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
+    /// The reader's find in the entry it shows, in Read (`kit::find`).
+    pub(crate) find: kit::FindHandle,
     /// The focus of the row that holds the keyboard (`keys`' active row).
     pub(super) row_focus: Option<FocusHandle>,
     /// The entry list's row count and the open entry's row, as the list drew them.

@@ -148,10 +148,12 @@ pub(super) fn render(
         "Destination",
         None,
         None,
-        kit::Dropdown::new(
+        kit::Dropdown::keyed(
             "copy-destination",
             "Destination",
-            destinations.iter().map(|d| d.2.clone()),
+            destinations
+                .iter()
+                .map(|d| (format!("{:?}/{:?}", d.0, d.1), d.2.clone())),
             chosen,
         )
         .on_select(cx.listener(move |root, at: &usize, _, cx| {
