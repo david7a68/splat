@@ -40,4 +40,4 @@ pub(crate) fn render_preview(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

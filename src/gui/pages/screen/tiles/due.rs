@@ -168,6 +168,7 @@ fn row(
     };
     let read = controls.link(
         "Read notice",
+        None,
         Rc::new(move |root, window, cx| {
             if root.app.trackers.revision() == detail.revision {
                 super::super::mode(root, window, cx).open(super::super::Form::Due(detail.clone()));

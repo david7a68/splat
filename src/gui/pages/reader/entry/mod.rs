@@ -70,6 +70,16 @@ impl EntryLink {
 /// A pressed note link in the entry's words, with the note it names.
 pub type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
+/// Where a note link or a bold name in the entry's words goes, as its host finds it
+/// (`EntryView::destinations`).
+pub type Written = Rc<
+    dyn Fn(
+        &crate::markdown_view::LinkTarget,
+        Option<uuid::Uuid>,
+        &App,
+    ) -> Option<crate::lookup::card::Destination>,
+>;
+
 /// Where an entry comes from, owned.
 #[derive(Clone, Debug, Default)]
 pub struct Source {
@@ -146,6 +156,7 @@ pub struct EntryView {
     on_open: Option<OnOpen>,
     on_note: Option<OnNote>,
     on_named: Option<OnNote>,
+    destinations: Option<Written>,
     jump: Option<ScrollHandle>,
     landing: Option<kit::markdown::Landing>,
     /// The pane's find: the entry's prose marks its matches (`find`).
@@ -178,6 +189,7 @@ impl EntryView {
             on_open: None,
             on_note: None,
             on_named: None,
+            destinations: None,
             jump: None,
             landing: None,
             find: None,
@@ -270,6 +282,23 @@ impl EntryView {
     /// the links this view was drawn with. The host finds the entry by that id in its own
     /// entries at the press, as a reload between the draw and the press moves every place
     /// (and a gone entry opens nothing).
+    /// Where the note links and bold names in the entry's words go, for a host that follows
+    /// them by its own rule (the Library's): their cards show that value. The default is the
+    /// link index's (`ContentIndex::note_link`, `bold_name`), where Lookup opens them. An entry
+    /// link's is its links' (`Links::destination`).
+    pub fn destinations(
+        mut self,
+        resolve: impl Fn(
+            &crate::markdown_view::LinkTarget,
+            Option<uuid::Uuid>,
+            &App,
+        ) -> Option<crate::lookup::card::Destination>
+        + 'static,
+    ) -> Self {
+        self.destinations = Some(Rc::new(resolve));
+        self
+    }
+
     pub fn on_open(
         mut self,
         handler: impl Fn(&EntryLink, &mut Window, &mut App) + 'static,
@@ -344,6 +373,8 @@ pub(super) struct Out<'w> {
     pub on_open: Option<OnOpen>,
     pub on_note: Option<OnNote>,
     pub on_named: Option<OnNote>,
+    /// Where the words' note links and bold names go (`EntryView::destinations`).
+    pub destinations: Option<Written>,
     pub jump: Option<ScrollHandle>,
     /// The pane's side of its typed jump to a heading (`EntryView::lands`).
     pub landing: Option<kit::markdown::Landing>,
@@ -510,6 +541,12 @@ impl Out<'_> {
 
     /// The caller's note links, when it takes them.
     fn notes_to_caller(&self, markdown: kit::Markdown) -> kit::Markdown {
+        let markdown = match self.destinations.clone() {
+            Some(written) => {
+                markdown.destinations(move |target, from, cx| written(target, from, cx))
+            }
+            None => markdown,
+        };
         let markdown = match self.on_note.clone() {
             Some(on_note) => markdown.on_note(move |note, window, cx| on_note(note, window, cx)),
             None => markdown,
@@ -531,7 +568,8 @@ impl Out<'_> {
         })
     }
 
-    /// A link that opens the entry at `target` in the links (by its id, at the press).
+    /// A link that opens the entry at `target` in the links (by its id, at the press). Its card
+    /// shows where its host finds it goes (`destinations`).
     pub fn link(&self, name: String, words: String, target: usize) -> kit::Link {
         let on_open = self.on_open.clone();
         let id = self.entry_id(target);
@@ -540,8 +578,15 @@ impl Out<'_> {
         let ring = keys
             .ring
             .then(|| SharedString::from(format!("{}{words}", kit::markdown::FOCUSED)));
-        kit::Link::new(parts::child(&self.id, name), words)
-            .keyboard(keys.focus, keys.reveal, ring)
+        let to = id
+            .as_ref()
+            .filter(|_| self.links.has_card(target))
+            .and_then(|entry| {
+                let index = self.ctx.as_ref()?.get(crate::requests::LINK_INDEX)?;
+                Some(index.entry_link(entry.id, &entry.path))
+            });
+        let link = kit::Link::object(parts::child(&self.id, name), words, to);
+        link.keyboard(keys.focus, keys.reveal, ring)
             .on_click(move |_, window, cx| {
                 if let (Some(on_open), Some(id)) = (&on_open, &id) {
                     on_open(id, window, cx);
@@ -628,6 +673,7 @@ impl EntryView {
             on_open: self.on_open.clone(),
             on_note: self.on_note.clone(),
             on_named: self.on_named.clone(),
+            destinations: self.destinations.clone(),
             jump: self.jump.clone(),
             landing: self.landing.clone(),
             find: self.find.clone(),
