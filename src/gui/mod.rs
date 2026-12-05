@@ -695,9 +695,21 @@ impl SplatRoot {
     fn no_campaign(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let page = self.app.page;
         let no_campaigns = self.app.campaigns.all().is_empty();
+        let library = kit::Button::quiet("no-campaign-library", "Open the Library")
+            .icon(icons::LIBRARY)
+            .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Library, cx)));
         let action = if page == Page::Campaign && no_campaigns {
-            // The Campaign page's own add form is the Settings page area's part.
-            pages::settings::render_add_campaign_form(self, cx)
+            // The Campaign page's own add form is the Settings page area's part; the Library
+            // starts the line below it. Not `line_start`: the line starts at the rail's edge,
+            // and a hanging icon would touch it.
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(theme::L)
+                .child(pages::settings::render_add_campaign_form(self, cx))
+                .child(library)
+                .into_any_element()
         } else {
             let first = kit::Button::primary(
                 "no-campaign-action",
@@ -714,9 +726,6 @@ impl SplatRoot {
                 root.app.settings_tab = SettingsTab::Account;
                 root.show_page(Page::Settings, cx);
             }));
-            let library = kit::Button::quiet("no-campaign-library", "Open the Library")
-                .icon(icons::LIBRARY)
-                .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Library, cx)));
             div()
                 .flex()
                 .flex_row()

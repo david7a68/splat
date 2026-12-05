@@ -59,6 +59,10 @@ fn each_page_says_what_it_is_for() {
                 shows(&mut shell, page.purpose()),
                 "{page:?} says what it is for"
             );
+            assert!(
+                shell.bounds("id:no-campaign-library").is_some(),
+                "{page:?} offers the Library"
+            );
             shell.capture(&format!(
                 "gpui-empty__01-{}-no-campaign__{w}x{h}",
                 slug(page)
@@ -78,7 +82,7 @@ fn each_page_says_what_it_is_for() {
         for (page, first) in [
             (Page::Sessions, "id:session-empty-new"),
             (Page::Timeline, "id:timeline-start"),
-            (Page::World, "New ▾"),
+            (Page::World, "id:world-empty-new-0"),
         ] {
             shell.update(|root, _, cx| root.show_page(page, cx));
             assert!(

@@ -146,7 +146,7 @@ pub(crate) fn render(
                 crate::Page::World,
                 icons::WORLD,
                 "No world notes yet",
-                Some("Each one is a Markdown file in this campaign’s folder."),
+                Some("World notes are Markdown files."),
                 Some(new_menu("world-empty-new", false, cx)),
             ))
             .into_any_element();
