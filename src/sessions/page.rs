@@ -701,6 +701,16 @@ pub struct Sessions {
     /// The listed notes. Every change gives a new revision, so what is worked out from them
     /// (the session being played) is kept until they change.
     notes: crate::design::memo::Revised<Vec<Note>>,
+    /// The words of the session list's search.
+    pub(super) list_search: String,
+    /// The session list as rows, kept for the notes, their words and the search it was made
+    /// for (`gv_list`): a frame with no change makes nothing.
+    pub(super) list_model: Option<(gpui_facade::ListKey, std::rc::Rc<gpui_facade::ListModel>)>,
+    /// The notes that share their label and date with another note, by the notes' revision.
+    pub(super) list_twins: crate::design::memo::Memo<
+        crate::design::memo::Revision,
+        std::sync::Arc<std::collections::HashSet<Uuid>>,
+    >,
     /// Where each note's id is in `notes`, made once per change of them: a frame finds a note
     /// by its id without a scan of the list (`gv_note_of`).
     ids: crate::design::memo::Memo<

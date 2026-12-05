@@ -3079,6 +3079,13 @@ chosen, or its file went), and the narrow page keeps its own `All sessions` link
 stays for when it shows again. Nothing is only in the list: another session's recording, processing and
 failures are also in the rail and the bottom banner.
 
+The list starts with a search (`Find a session`, with `Clear` beside it while it holds words). It shows the
+sessions whose label, date or note words hold every word typed, each as part of one word; a search with no
+match says `No session holds these words.` It reads the folder's word index, which follows each read of a
+note, never the notes. The list is a key list (Lists and rows): Down, Up, Page Down and Page Up in the search
+move the keyboard into the list (from the open session's row when it is shown), Enter or Space opens the
+active row's session, and Escape in the search clears its words. Only the rows in view are drawn.
+
 ### Notes and templates
 
 Notes are Markdown in the campaign folder. Store exactly what was typed so Obsidian reads the same text.
@@ -4530,9 +4537,10 @@ input when the input is missing, otherwise Record again. A blocked action never 
 stays visible in results after WAV deletion. A recording row's sentences (stop, failure, cancel and result
 warnings) keep READER_MEASURE; its rule, menu and events keep LIST_MEASURE; result readers
 keep READER_MEASURE for prose and its rules. The session list keeps the date on line two during recording, jobs or a processed result, with the state
-after it (`2026-11-01 · Processed`); the line wraps when the row is narrow. State and Playing
-share line two when they fit; otherwise Playing starts a line without a separator. Equal titles and dates show
-each note's file name on line two (it wraps at a space, and each of its lines starts at the first line's x) and in its accessible name. The rail says Processing cancelled; the list
+after it (`2026-11-01 · Processed`). Each row is two lines high, the title over line two, and both end in an
+ellipsis when the row is narrow; the row's hover and accessible name hold them whole. Line two holds the
+date, then each of these after a ` · `: a twin's file name, the state, Playing. Equal titles and dates show
+each note's file name on line two and in its accessible name. The rail says Processing cancelled; the list
 keeps Cancelled.
 
 ### Processing and results

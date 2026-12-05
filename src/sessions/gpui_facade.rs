@@ -66,7 +66,168 @@ pub struct ListRow {
     pub spoken: Option<String>,
 }
 
+/// What the session list was made for: the notes, their searched words and the search.
+#[derive(Clone, PartialEq)]
+pub struct ListKey {
+    notes: crate::design::memo::Revision,
+    words: u64,
+    search: String,
+}
+
+/// The session list as rows (#1092): the shown notes in the list's order, and the notes that
+/// share their label and date with another. Made once per change of the notes, their words or
+/// the search (`Sessions::gv_list`); a frame makes only the rows in view from it
+/// (`Sessions::gv_list_row`).
+pub struct ListModel {
+    /// The shown notes' places in the notes, rising.
+    rows: Vec<usize>,
+    /// The notes whose label and date another note has too: each one's file name shows.
+    twins: std::sync::Arc<std::collections::HashSet<Uuid>>,
+    /// The search has words and no note holds them.
+    pub nothing_found: bool,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times this thread made the session list's model or its rows (tests).
+    pub static LIST_MADE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+impl ListModel {
+    /// How many rows the list shows.
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
 impl Sessions {
+    // The session list.
+
+    /// The session list's search words.
+    pub fn gv_list_search(&self) -> &str {
+        &self.list_search
+    }
+
+    /// The DM typed in the session list's search.
+    pub fn gv_set_list_search(&mut self, words: &str) {
+        words.clone_into(&mut self.list_search);
+    }
+
+    /// The session list as rows, made again only when the notes, their words or the search
+    /// changed. The search reads the folder's word index (`SessionFolder::search`), never a
+    /// note.
+    pub fn gv_list(&mut self) -> std::rc::Rc<ListModel> {
+        let key = ListKey {
+            notes: self.notes.revision(),
+            words: self.folder_read.words_revision(),
+            search: self.list_search.trim().to_lowercase(),
+        };
+        if let Some((kept, model)) = &self.list_model
+            && *kept == key
+        {
+            return std::rc::Rc::clone(model);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        LIST_MADE.with(|made| {
+            let (models, rows) = made.get();
+            made.set((models + 1, rows));
+        });
+        let notes = &self.notes;
+        let twins = std::sync::Arc::clone(self.list_twins.get_or(notes.revision(), || {
+            let mut count: std::collections::HashMap<(String, &str), usize> =
+                std::collections::HashMap::with_capacity(notes.len());
+            for note in notes.iter() {
+                *count.entry((note.label(), note.date.as_str())).or_default() += 1;
+            }
+            std::sync::Arc::new(
+                notes
+                    .iter()
+                    .filter(|note| count[&(note.label(), note.date.as_str())] > 1)
+                    .map(|note| note.id)
+                    .collect(),
+            )
+        }));
+        let found = self.folder_read.search(&key.search);
+        let rows: Vec<usize> = match &found {
+            None => (0..self.notes.len()).collect(),
+            Some(ids) => {
+                let places = self.note_places();
+                let mut rows: Vec<usize> = ids
+                    .iter()
+                    .filter_map(|id| places.get(id).copied())
+                    .collect();
+                rows.sort_unstable();
+                rows
+            }
+        };
+        let model = std::rc::Rc::new(ListModel {
+            nothing_found: found.is_some() && rows.is_empty(),
+            rows,
+            twins,
+        });
+        self.list_model = Some((key, std::rc::Rc::clone(&model)));
+        model
+    }
+
+    /// Where each note's id is in the notes, made once per change of them.
+    fn note_places(&mut self) -> &std::collections::HashMap<Uuid, usize> {
+        let notes = &self.notes;
+        self.ids.get_or(notes.revision(), || {
+            #[cfg(any(test, feature = "test-support"))]
+            super::NOTE_SCANS.with(|scans| scans.set(scans.get() + 1));
+            notes
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(at, note)| (note.id, at))
+                .collect()
+        })
+    }
+
+    /// The session being played (`current`), by the map of ids: O(1) on a frame.
+    pub fn gv_list_playing(&mut self) -> Option<Uuid> {
+        let to = self.events_to;
+        match to {
+            Some(None) => return None,
+            Some(Some(id)) if self.note_places().contains_key(&id) => return Some(id),
+            _ => {}
+        }
+        self.notes.first().map(|note| note.id)
+    }
+
+    /// The row of the list `model` at `row` (from `gv_list`), as `list_pane` words it;
+    /// `playing` from `gv_list_playing`.
+    pub fn gv_list_row(
+        &self,
+        model: &ListModel,
+        row: usize,
+        playing: Option<Uuid>,
+    ) -> Option<ListRow> {
+        let note = self.notes.get(*model.rows.get(row)?)?;
+        #[cfg(any(test, feature = "test-support"))]
+        LIST_MADE.with(|made| {
+            let (models, rows) = made.get();
+            made.set((models, rows + 1));
+        });
+        Some(self.list_row(note, model.twins.contains(&note.id), playing))
+    }
+
+    /// The list's row of the open session, if the list shows it.
+    pub fn gv_list_selected(&mut self, model: &ListModel) -> Option<usize> {
+        let selected = self.selected?;
+        let place = *self.note_places().get(&selected)?;
+        model.rows.binary_search(&place).ok()
+    }
+
+    /// The session of the list's row `row`.
+    pub fn gv_list_id(&self, model: &ListModel, row: usize) -> Option<Uuid> {
+        Some(self.notes.get(*model.rows.get(row)?)?.id)
+    }
+
     // The page and its header.
 
     pub fn gv_templates_shown(&self) -> bool {
@@ -105,21 +266,8 @@ impl Sessions {
     /// The note of session `id`, by the map of ids made once per change of the notes: O(1) on a
     /// frame with no change. The first note with the id wins, as in `gv_selected_note`.
     pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {
-        let notes = &self.notes;
-        let at = *self
-            .ids
-            .get_or(notes.revision(), || {
-                #[cfg(any(test, feature = "test-support"))]
-                super::NOTE_SCANS.with(|scans| scans.set(scans.get() + 1));
-                notes
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .map(|(at, note)| (note.id, at))
-                    .collect()
-            })
-            .get(&id)?;
-        notes.get(at)
+        let at = *self.note_places().get(&id)?;
+        self.notes.get(at)
     }
 
     pub fn gv_form_open(&self) -> bool {
@@ -267,86 +415,77 @@ impl Sessions {
 
     // The list.
 
-    /// The session list's rows, as `list_pane` words them.
-    pub fn gv_list_rows(&self) -> Vec<ListRow> {
+    /// One note's row of the list; `twin`: another note has its label and date.
+    fn list_row(&self, note: &Note, twin: bool, current: Option<Uuid>) -> ListRow {
         let live = self.live.as_ref().map(|live| live.session);
         let job = self.job.as_ref().map(|(_, session)| *session);
         let result = self.processed_session;
-        let current = self.current();
-        self.notes
-            .iter()
-            .map(|note| {
-                let state = if live == Some(note.id) || job == Some(note.id) {
-                    self.rail_recording_status()
-                } else {
-                    self.alerts
-                        .iter()
-                        .rev()
-                        .find(|alert| alert.session == note.id)
-                        .map(|alert| {
-                            let cancelled = alert.word == super::PROCESSING_CANCELLED;
-                            let c = crate::design::colors();
-                            super::RecordingStatus::one(crate::design::Status {
-                                icon: if cancelled {
-                                    crate::design::icons::WARN
-                                } else {
-                                    crate::design::icons::ERROR
-                                },
-                                word: if cancelled {
-                                    "Cancelled"
-                                } else if alert.can_record {
-                                    "Stopped"
-                                } else {
-                                    "Failed"
-                                },
-                                color: if cancelled {
-                                    c.result.warning
-                                } else {
-                                    c.result.error
-                                },
-                            })
-                        })
-                };
-                let warned = state.is_none() && result == Some(note.id) && self.job_warned;
-                let clean = state.is_none() && result == Some(note.id) && !warned;
-                let state = if warned {
-                    Some(super::RecordingStatus::one(crate::design::Status {
-                        word: "Processed",
-                        ..super::processed_warning()
-                    }))
-                } else if clean {
-                    Some(super::RecordingStatus::one(super::processed_clean()))
-                } else {
-                    state
-                };
-                let spoken = if warned {
-                    Some(super::processed_warning().word.to_owned())
-                } else if clean {
-                    Some(super::processed_clean().word.to_owned())
-                } else {
-                    None
-                };
-                let duplicate = self.notes.iter().any(|other| {
-                    other.id != note.id && other.label() == note.label() && other.date == note.date
-                });
-                ListRow {
-                    id: note.id,
-                    title: note.label(),
-                    file: duplicate.then(|| {
-                        note.path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned()
-                    }),
-                    detail: note.date.clone(),
-                    state,
-                    playing: current == Some(note.id),
-                    selected: self.selected == Some(note.id),
-                    spoken,
-                }
-            })
-            .collect()
+        let state = if live == Some(note.id) || job == Some(note.id) {
+            self.rail_recording_status()
+        } else {
+            self.alerts
+                .iter()
+                .rev()
+                .find(|alert| alert.session == note.id)
+                .map(|alert| {
+                    let cancelled = alert.word == super::PROCESSING_CANCELLED;
+                    let c = crate::design::colors();
+                    super::RecordingStatus::one(crate::design::Status {
+                        icon: if cancelled {
+                            crate::design::icons::WARN
+                        } else {
+                            crate::design::icons::ERROR
+                        },
+                        word: if cancelled {
+                            "Cancelled"
+                        } else if alert.can_record {
+                            "Stopped"
+                        } else {
+                            "Failed"
+                        },
+                        color: if cancelled {
+                            c.result.warning
+                        } else {
+                            c.result.error
+                        },
+                    })
+                })
+        };
+        let warned = state.is_none() && result == Some(note.id) && self.job_warned;
+        let clean = state.is_none() && result == Some(note.id) && !warned;
+        let state = if warned {
+            Some(super::RecordingStatus::one(crate::design::Status {
+                word: "Processed",
+                ..super::processed_warning()
+            }))
+        } else if clean {
+            Some(super::RecordingStatus::one(super::processed_clean()))
+        } else {
+            state
+        };
+        let spoken = if warned {
+            Some(super::processed_warning().word.to_owned())
+        } else if clean {
+            Some(super::processed_clean().word.to_owned())
+        } else {
+            None
+        };
+        ListRow {
+            id: note.id,
+            title: note.label(),
+            file: twin.then(|| {
+                note.path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            }),
+            detail: note.date.clone(),
+            state,
+            playing: current == Some(note.id),
+            selected: self.selected == Some(note.id),
+            spoken,
+        }
     }
 
     /// A press on a row of the list.

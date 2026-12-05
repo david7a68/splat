@@ -1896,6 +1896,129 @@ fn list_toggle_key_and_button() {
         shell.bounds("id:session-tabs-Plan").is_some(),
         "the saved list width leaves the pane its tabs"
     );
+    shell.update(|_, _, cx| {
+        crate::gui::kit::edge::set_column_width("session_list_panel", None, cx);
+    });
+
+    // A longer list: sixty sessions, and two notes with one label and one date (a sync's copy
+    // with a new id), one of them with the ferryman in its words.
+    let folder = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .and_then(|note| note.path.parent().map(std::path::Path::to_path_buf))
+        })
+        .expect("the session folder");
+    let note = |id: u128, number: usize, title: &str, words: &str| {
+        format!(
+            "---\nsession_id: {}\nsession_number: {number}\nsession_title: {title}\n\
+             session_date: 2026-02-01\n---\n\n## What happened\n\n{words}\n",
+            uuid::Uuid::from_u128(id)
+        )
+    };
+    for number in 2..62 {
+        std::fs::write(
+            folder.join(format!("Session {number}.md")),
+            note(1_000 + number as u128, number, "Watch", "Lantern light."),
+        )
+        .unwrap();
+    }
+    let (ford, copy) = (uuid::Uuid::from_u128(70), uuid::Uuid::from_u128(71));
+    std::fs::write(
+        folder.join("Session 70.md"),
+        note(70, 70, "Mill", "The ferryman waits."),
+    )
+    .unwrap();
+    let copy_file = folder.join("Session 70 (copy).md");
+    std::fs::write(&copy_file, note(71, 70, "Mill", "Gulls.")).unwrap();
+    shell.update(|root, _, cx| {
+        root.app.sessions.refresh();
+        cx.notify();
+    });
+    let twin = |file: &str| format!("Session 70: Mill · 2026-02-01 · {file}");
+    // A row by its name; the newest session's row ends with ` · Playing`.
+    let shows = |shell: &mut Shell, name: &str| {
+        shell.bounds(name).is_some() || shell.bounds(&format!("{name} · Playing")).is_some()
+    };
+    assert!(
+        shows(&mut shell, &twin("Session 70.md"))
+            && shows(&mut shell, &twin("Session 70 (copy).md")),
+        "#1092: two notes with one label and date each show their file"
+    );
+    // #1092: a frame where nothing changed makes no list, and makes only the rows in view: the
+    // rows of ten more frames, over a settled run of the same frames.
+    let made = |shell: &mut Shell, frames: u32| {
+        crate::sessions::page::gpui_facade::LIST_MADE.with(|made| made.set((0, 0)));
+        shell.frame_cost(frames);
+        crate::sessions::page::gpui_facade::LIST_MADE.with(std::cell::Cell::get)
+    };
+    let (one, eleven) = (made(&mut shell, 1), made(&mut shell, 11));
+    let list = shell.bounds("id:session-list-keys").expect("the list");
+    let in_view = (f32::from(list.size.height) / 44.0).ceil() as usize + 1;
+    assert_eq!((one.0, eleven.0), (0, 0), "a quiet frame makes no list model");
+    let per_frame = (eleven.1 - one.1) / 10;
+    assert!(
+        per_frame > 0 && per_frame <= in_view && in_view < 30,
+        "a quiet frame makes the rows in view ({per_frame} rows, {in_view} fit), not all 63"
+    );
+
+    // The search: by the words of a note, by name, and by date.
+    shell.click("Search the sessions");
+    shell.type_text("ferryman");
+    assert!(shows(&mut shell, &twin("Session 70.md")));
+    assert!(
+        !shows(&mut shell, &twin("Session 70 (copy).md")),
+        "the search shows only the note whose words hold it"
+    );
+    assert!(
+        !shows(&mut shell, "Session 61: Watch · 2026-02-01"),
+        "a note without the words is not listed"
+    );
+    capture(&mut shell, "session-list-toggle__01-search__1200x800");
+    // Down goes from the search into the list; Enter opens its row's session.
+    shell.press("down");
+    capture(&mut shell, "session-list-toggle__02-search-keys__1200x800");
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_selected()),
+        Some(ford),
+        "Down, then Enter, opens the found session"
+    );
+    // The index follows an outside change of one note: the copy now holds the words too.
+    std::fs::write(&copy_file, note(71, 70, "Mill", "The ferryman rows back.")).unwrap();
+    shell.update(|root, _, cx| {
+        root.app.sessions.refresh();
+        cx.notify();
+    });
+    assert!(
+        shows(&mut shell, &twin("Session 70 (copy).md")),
+        "the copy's new words are found"
+    );
+    // Escape in the search clears it: the whole list again.
+    shell.click("Search the sessions");
+    shell.press("escape");
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_list_search().to_owned()),
+        "",
+        "Escape clears the search"
+    );
+    assert!(
+        shows(&mut shell, &twin("Session 70 (copy).md"))
+            && shows(&mut shell, "Session 61: Watch · 2026-02-01"),
+        "the whole list shows again"
+    );
+    shell.click("Search the sessions");
+    shell.type_text("nothing here");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "No session holds these words."),
+        "a search that finds nothing says so"
+    );
+    capture(&mut shell, "session-list-toggle__03-nothing-found__1200x800");
+    let _ = copy;
 }
 
 /// The plan's Add strip adds an event, and the footer's Undo takes it back.

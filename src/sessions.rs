@@ -3934,6 +3934,24 @@ mod tests {
                     .clone()
             };
             assert_eq!(title(&folder, ids[7]), "Ford at night", "the changed note");
+            // The list's search follows the read: by a note's words, name and date.
+            let found = |folder: &folder_read::SessionFolder, words: &str| {
+                let mut found: Vec<Uuid> = folder
+                    .search(words)
+                    .expect("words to look for")
+                    .into_iter()
+                    .collect();
+                found.sort();
+                found
+            };
+            assert_eq!(found(&folder, "night"), [ids[7]], "the changed name");
+            assert_eq!(
+                found(&folder, "what happened").len(),
+                size,
+                "every note's words"
+            );
+            assert_eq!(found(&folder, "2026-11").len(), size, "every date");
+            assert_eq!(folder.search("  -- "), None, "no letters or digits: no search");
             fs::write(
                 dir.path().join("Session new.md"),
                 note_text(Uuid::new_v4(), size, "Ford"),
@@ -3944,6 +3962,13 @@ mod tests {
             fs::remove_file(dir.path().join("Session 3.md")).unwrap();
             scan(&mut folder);
             assert_eq!(folder.notes().len(), size, "the removed note left");
+            assert!(
+                !folder
+                    .search("ford")
+                    .expect("words")
+                    .contains(&ids[3]),
+                "the removed note's words left the search"
+            );
             let saved = folder
                 .notes()
                 .iter()
