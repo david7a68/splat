@@ -61,11 +61,14 @@ pub(super) fn render(
         false,
     ));
     column = column.child(llm_section(root, cx));
+    let scope = kit::UndoScope::new("recording-settings");
     let mut pane = Pane::new("recording-settings")
         .flush()
+        .scope(&scope)
         .child(div().pt(L).child(column));
     for line in kit::messages::lines(
         "recording-settings-footer",
+        &scope,
         lines,
         super::on_press(cx, |root, press, cx| {
             root.app.processing.footer_press(press);

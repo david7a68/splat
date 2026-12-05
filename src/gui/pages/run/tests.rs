@@ -760,6 +760,11 @@ fn run_strip_on_another_page() {
     let before = current_name(&mut shell);
     shell.click("id:run-strip-next-turn");
     assert_ne!(before, current_name(&mut shell));
+    // The strip is its Undo's scope: Ctrl+Z with the keyboard on Next turn presses it.
+    shell.press("ctrl-z");
+    assert_eq!(before, current_name(&mut shell), "Ctrl+Z in the strip");
+    shell.click("id:run-strip-next-turn");
+    assert_ne!(before, current_name(&mut shell));
     // The strip's Undo is the run's: it takes back that Next turn, and the Bless set before it
     // (another step of the DM's) stays.
     shell.click("id:run-strip-undo");

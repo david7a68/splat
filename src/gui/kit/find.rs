@@ -627,6 +627,16 @@ fn layer_open(window: &Window, cx: &mut App) -> bool {
     drawn(window, cx, |drawn| drawn.layer.is_some())
 }
 
+/// Whether a raised layer was drawn in the window's last frame (`kit::undo_key`).
+pub(super) fn layer_drawn(window: &Window, cx: &mut App) -> bool {
+    layer_open(window, cx)
+}
+
+/// The page's place in the window's last frame (`page_region`).
+pub(super) fn page_bounds(window: &Window, cx: &mut App) -> Option<Bounds<Pixels>> {
+    drawn(window, cx, |drawn| drawn.page)
+}
+
 /// Tell the window where `target` was painted, at each paint, over its parent's bounds (the
 /// parent is `relative`).
 pub(super) fn register(target: Target) -> impl IntoElement {

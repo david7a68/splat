@@ -800,6 +800,18 @@ fn page_focus(path: &str, line: &str) -> usize {
         .sum()
 }
 
+/// The Undo icon on one line of code outside the one Undo control (`undo-by-hand`): an Undo
+/// button built by hand is not in any scope, so Ctrl+Z never presses it and its label never
+/// shows (`gui::kit::undo_key`). Every Undo is a `kit::Undo`, or a kept result's line drawn by
+/// `kit::messages`, which makes one.
+fn undo_by_hand(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/") || path == "src/gui/kit/undo_key.rs" {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    code.matches("icons::UNDO").count()
+}
+
 /// The selected fill written by hand on one line of code (`selected-fill`). A selected list row
 /// takes its look from the kit (`kit::Row`, `kit::selected_look`: the fill and its mark), so no
 /// page can draw the fill and leave the mark out. The kit's parts are outside the rule; a page's
@@ -1278,6 +1290,10 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
             if focus > 0 {
                 *counts.entry(format!("{key} page-focus")).or_default() += focus;
             }
+            let undo: usize = code.lines().map(|line| undo_by_hand(key, line)).sum();
+            if undo > 0 {
+                *counts.entry(format!("{key} undo-by-hand")).or_default() += undo;
+            }
             for rule in message_rules(key, &text, code.lines().count()) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
             }
@@ -1348,6 +1364,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 "arrow-label" => "Give the control its word: a back control says where it goes",
                 "page-focus" => {
                     "A page draws only its content: the shell's page area holds the keyboard while no control has it, and a page's keys go in `pages::keys`. A field, a list or a menu takes its focus from its kit part. A new focus place inside a page is a decision: raise the file's count with the reason in the PR"
+                }
+                "undo-by-hand" => {
+                    "Draw an Undo with `kit::Undo` in its scope (`kit::UndoScope`), or a kept result with `kit::messages`: an Undo built by hand gets no Ctrl+Z and no label"
                 }
                 "ban-allow" => {
                     "Call the part that clippy.toml names in the ban's reason. A new suppression of a ban is a decision: raise the file's count with the reason in the PR"
@@ -1553,6 +1572,28 @@ fn the_lint_finds_what_it_should() {
         page_focus("src/gui/mod.rs", "div().track_focus(&self.focus)"),
         0
     );
+    // An Undo icon by hand, anywhere in the GPUI code but the one Undo control.
+    for (path, line, count) in [
+        ("src/gui/pages/encounters/loot.rs", ".icon(icons::UNDO)", 1),
+        (
+            "src/gui/kit/messages.rs",
+            ".icon(crate::gui::icons::UNDO)",
+            1,
+        ),
+        ("src/gui/pages/run/mod.rs", "// no icons::UNDO here", 0),
+        (
+            "src/gui/kit/undo_key.rs",
+            "button.icon(crate::gui::icons::UNDO)",
+            0,
+        ),
+        (
+            "src/design/icons.rs",
+            "pub const UNDO: &str = \"\\u{E038}\";",
+            0,
+        ),
+    ] {
+        assert_eq!(undo_by_hand(path, line), count, "{path}: {line}");
+    }
     // A selected fill by hand on a page; the kit's look, another name ending in it, the kit.
     let page = "src/gui/pages/run/roster.rs";
     assert_eq!(

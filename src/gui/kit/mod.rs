@@ -49,6 +49,7 @@ pub mod tabs;
 pub mod text;
 pub mod title;
 pub mod tooltip;
+pub mod undo_key;
 pub mod value_block;
 pub mod virtual_list;
 
@@ -84,6 +85,7 @@ pub use tabs::Segmented;
 pub use text::{Heading, gap, heading, icon, label, rule, ruled_heading, text};
 pub use title::{page_header, page_header_with};
 pub use tooltip::WithTooltip;
+pub use undo_key::{Undo, UndoScope};
 pub use value_block::{HeadingNote, HeadingRow, ValueBlock};
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
 
