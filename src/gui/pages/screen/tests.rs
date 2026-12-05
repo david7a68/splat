@@ -3122,7 +3122,10 @@ fn entry_tile_search() {
     shell.press("alt-n");
     shell.type_text("wolf");
     shell.press("enter");
-    let pinned = fs::read(&path).unwrap();
+    // A write of the parsed screen would lose this prefix.
+    let mut pinned = b" \n".to_vec();
+    pinned.extend(fs::read(&path).unwrap());
+    shell.outside_change(&pinned);
     shell.press("alt-1");
     shell.press("ctrl-w");
     assert_eq!(
@@ -3145,7 +3148,7 @@ fn entry_tile_search() {
     assert_eq!(
         fs::read(&path).unwrap(),
         pinned,
-        "the close's Undo: the bytes before it"
+        "Undo close restores the hand-formatted bytes"
     );
     assert_eq!(
         tab_shown(&mut shell).as_deref(),
@@ -7283,12 +7286,6 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
         pin(&mut shell);
         shell.capture(&format!("screen-tile-tabs__02-entry__{}", dims(window)));
 
-        let path = shell.read(|root| root.app.screen.path().expect("the file"));
-        // Make the bytes distinguishable from the writer's normal pretty form.
-        let raw = fs::read(&path).expect("adding a tab writes the screen");
-        let mut before = b" \n".to_vec();
-        before.extend(raw);
-        shell.outside_change(&before);
         shell.click("Close Gate Mechanics");
         shell.click("tab Due");
         shell.click("Undo close “Gate Mechanics”");
@@ -7299,11 +7296,6 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
         assert!(
             shell.bounds("Close Due").is_some(),
             "Undo leaves the other tile on the tab it chose"
-        );
-        assert_eq!(
-            fs::read(&path).expect("the file after Undo"),
-            before,
-            "tab Undo restores the exact hand-formatted bytes"
         );
         write_screen(
             &mut shell,
