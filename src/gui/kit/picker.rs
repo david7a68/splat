@@ -363,8 +363,20 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         // As it opens, the chosen row is active (and in view); when the rows change under the
         // words, the active object keeps the keyboard where it now is; gone, no row is active.
         let keep = if opened { start } else { self.active.as_ref() };
+        // New words make their first match active (else `Create`); so do words a host opens
+        // the list with (`Hosted`: Ctrl+K on selected words).
+        let first = || {
+            if words.is_empty() {
+                None
+            } else if layout.matches > 0 {
+                layout.row(Slot::Match(0))
+            } else {
+                layout.row(Slot::Create)
+            }
+        };
         let row = if same_words || opened {
             match keep {
+                None if opened => first(),
                 None => None,
                 Some(Active::Clear) => layout.row(Slot::Clear),
                 Some(Active::Create) => layout.row(Slot::Create),
@@ -372,12 +384,8 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
                     .position(view, &matches, key)
                     .and_then(|at| layout.row(Slot::Match(at))),
             }
-        } else if words.is_empty() {
-            None
-        } else if layout.matches > 0 {
-            layout.row(Slot::Match(0))
         } else {
-            layout.row(Slot::Create)
+            first()
         };
         self.found = Some(Found {
             revision,
