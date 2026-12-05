@@ -480,10 +480,11 @@ fn party_bar_holds_through_a_fight() {
             .find(|glance| glance.hp_from != HpFrom::Fight)
             .expect("the member out of the fight");
         assert!(
-            !apart.facts()[0].contains("open fight"),
+            apart.facts()[0].ends_with(&format!(" · {}", apart.hp_from.words())),
             "its hover names its own source: {}",
             apart.facts()[0]
         );
+        assert!(!apart.facts()[0].contains(HpFrom::Fight.words()));
         assert_eq!(
             party.glance_source(&glances).word,
             "From the open fight, else as each sheet says"
