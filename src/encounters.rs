@@ -1703,6 +1703,17 @@ struct Creature {
     facets: Option<Facets>,
 }
 
+impl Creature {
+    /// A copy of a D&D Beyond sheet: in a fight with combat sync on, the sheet decides its HP.
+    /// The one test of Begin combat (`start_run`) and the roster editor.
+    pub(crate) fn synced_sheet(&self) -> bool {
+        matches!(
+            self.member,
+            Some(splat_party::members::Source::Linked { .. })
+        )
+    }
+}
+
 const STILL_READING: &str = "Still reading this campaign.";
 const ADD_PARTICIPANTS_FIRST: &str = "Add participants first.";
 
@@ -5024,7 +5035,7 @@ impl Encounters {
                 && snapshot
                     .creatures
                     .iter()
-                    .any(|c| c.id == id && c.party && c.character.is_some());
+                    .any(|c| c.id == id && c.synced_sheet());
             let starting = if synced {
                 Mapping::new()
             } else {
@@ -7794,7 +7805,7 @@ mod tests {
         // Both kinds: a member made by hand joins the linked copies. Three at level 3 give
         // 450 / 675 / 1200.
         fs::write(&path, text).unwrap();
-        hand_member(dir.path(), "Mira", "3");
+        let mira = hand_member(dir.path(), "Mira", "3");
         let both = Snapshot::load(&campaign, &[]).unwrap();
         let kinds: Vec<_> = both
             .creatures
@@ -7812,6 +7823,50 @@ mod tests {
             weigh().rating.unwrap().budgets,
             [450, 675, 1200],
             "both kinds weigh the difficulty"
+        );
+        // Finding 9 of the review of PR 1110: with combat sync on, the linked copy's roster row
+        // leaves its HP to D&D Beyond, and the member made by hand keeps Starting HP and Temp
+        // HP: the roster asks the test Begin combat asks (`Creature::synced_sheet`).
+        let mut editor = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: Some(both),
+            ..Default::default()
+        };
+        editor.start_new_draft();
+        editor.draft.as_mut().unwrap().setup.combat_sync = true;
+        let ctx = StateContext::new();
+        let party = splat_party::party::Party::default();
+        let mut values = |id: Uuid| {
+            let snapshot = editor.snapshot.as_ref().unwrap();
+            let key = editor
+                .draft
+                .as_ref()
+                .unwrap()
+                .setup
+                .roster
+                .iter()
+                .find(|slot| {
+                    slot.creature
+                        .as_ref()
+                        .and_then(|r| snapshot.catalogue.resolve_ref(r).ok())
+                        == Some(id)
+                })
+                .map(|slot| slot.key.clone())
+                .unwrap();
+            editor.expanded = Some(key.clone());
+            editor
+                .roster_view(&ctx, &party, true)
+                .unwrap()
+                .rows
+                .into_iter()
+                .find(|row| row.key == key)
+                .and_then(|row| row.form)
+                .map(|form| form.values.len())
+        };
+        assert_eq!(
+            (values(pc), values(mira)),
+            (Some(0), Some(2)),
+            "only the linked copy's HP waits for D&D Beyond"
         );
     }
 
