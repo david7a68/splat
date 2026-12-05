@@ -827,6 +827,10 @@ impl PackageSelection {
             .unwrap_or("A package that is no longer on this computer")
     }
 
+    /// The campaign's notes that use this package's entries: through a reference field, a body
+    /// link or an embed (`Catalogue::campaign_uses`). The one answer for the Remove question, its
+    /// result and the package list. It reads the index for the package's entries only, never
+    /// every note. A note does not count as its own user.
     pub fn campaign_users(&self, catalogue: &Catalogue) -> Vec<(Uuid, String)> {
         let references: Vec<_> = match &self.selection {
             Selection::Selected { entries } => entries
@@ -840,22 +844,29 @@ impl PackageSelection {
                 .map(|module| module.entries.iter().map(|id| Reference::Id(*id)).collect())
                 .unwrap_or_default(),
         };
-        catalogue
-            .entries
-            .values()
-            .filter(|entry| entry.private)
-            .filter(|entry| {
-                content::required_references(&entry.entry).is_ok_and(|required| {
-                    required.iter().any(|reference| {
-                        references.contains(reference)
-                            || catalogue.resolve(reference).is_ok_and(|id| {
-                                references.iter().any(|r| catalogue.resolve(r) == Ok(id))
-                            })
-                    })
-                })
-            })
-            .map(|entry| (entry.entry.id, entry.entry.name.clone()))
-            .collect()
+        let uses = catalogue.campaign_uses();
+        let mut users = BTreeSet::new();
+        let mut used = BTreeSet::new();
+        for reference in &references {
+            let mut targets = vec![UseTarget::of(reference)];
+            if let Ok(id) = catalogue.resolve(reference) {
+                used.insert(id);
+                targets.push(UseTarget::Id(id));
+                if let Some(entry) = catalogue.entries.get(&id) {
+                    targets.extend(UseTarget::links_to(&entry.entry));
+                }
+            }
+            for target in &targets {
+                users.extend(uses.0.get(target).into_iter().flatten().copied());
+            }
+        }
+        let mut users: Vec<(Uuid, String)> = users
+            .difference(&used)
+            .filter_map(|id| Some((*id, catalogue.entries.get(id)?.entry.name.clone())))
+            .collect();
+        // By name, as the words list them.
+        users.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        users
     }
 
     pub fn unavailable_message(&self) -> String {
@@ -910,6 +921,47 @@ pub struct Catalogue {
     /// package, so Save selections is locked while it stands. `CampaignDocument::save` asks the
     /// files again at the write.
     pub unknown_note: Option<String>,
+    /// What the campaign's notes use (`campaign_uses`).
+    campaign_uses: std::sync::OnceLock<CampaignUses>,
+}
+
+/// What a campaign note may point at: an entry's id or key as a field names it, or a link's
+/// words in lower case (`world::links_in`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum UseTarget {
+    Id(Uuid),
+    Key(String),
+    Link(String),
+}
+
+impl UseTarget {
+    fn of(reference: &Reference) -> Self {
+        match reference {
+            Reference::Id(id) => Self::Id(*id),
+            Reference::Key(key) => Self::Key(key.clone()),
+        }
+    }
+
+    /// The words a link to `entry` can use: its name, its file name, its path.
+    fn links_to(entry: &Entry) -> impl Iterator<Item = Self> {
+        let path = entry.path.trim_end_matches(".md").to_lowercase();
+        let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        [entry.name.to_lowercase(), stem, path]
+            .into_iter()
+            .map(Self::Link)
+    }
+}
+
+/// The campaign's notes by what they use: each campaign entry's reference fields (as written and
+/// as they resolve) and the links and embeds in its body. Made once for a catalogue, the first time
+/// a page asks (`Catalogue::campaign_uses`); a new catalogue (a load after a change) makes it again.
+#[derive(Clone, Default)]
+pub struct CampaignUses(std::collections::HashMap<UseTarget, BTreeSet<Uuid>>);
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many times the campaign's uses were indexed (tests): once per catalogue.
+    pub static CAMPAIGN_USES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone)]
@@ -1096,6 +1148,33 @@ fn missing_reference_context(
 }
 
 impl Catalogue {
+    /// What the campaign's notes use, indexed the first time a page asks.
+    fn campaign_uses(&self) -> &CampaignUses {
+        self.campaign_uses.get_or_init(|| {
+            #[cfg(any(test, feature = "test-support"))]
+            CAMPAIGN_USES_MADE.with(|made| made.set(made.get() + 1));
+            let mut uses = CampaignUses::default();
+            for indexed in self.entries.values().filter(|entry| entry.private) {
+                let user = indexed.entry.id;
+                let mut add = |target| {
+                    uses.0.entry(target).or_default().insert(user);
+                };
+                if let Ok(references) = content::required_references(&indexed.entry) {
+                    for reference in &references {
+                        if let Ok(id) = self.resolve(reference) {
+                            add(UseTarget::Id(id));
+                        }
+                        add(UseTarget::of(reference));
+                    }
+                }
+                for link in crate::world::links_in(&indexed.entry.body) {
+                    add(UseTarget::Link(link));
+                }
+            }
+            uses
+        })
+    }
+
     /// Each file of a campaign entry of one of `kinds` whose id two files claim (`claimed`).
     pub fn claimed<'a>(
         &'a self,
@@ -4094,6 +4173,59 @@ mod tests {
                 .errors
                 .iter()
                 .all(|error| !error.contains(&package.to_string()))
+        );
+
+        // #1117: a body link (by name or by path) and an embed use a package's entry as a
+        // reference field does; a link to another name does not, and the entry is not its own
+        // user. One index for the catalogue answers every question.
+        let mut linked = Catalogue::default();
+        let wolf = Entry::parse(
+            "creatures/Cinder Wolf.md",
+            &note_text("Cinder Wolf", "creature", None),
+        )
+        .unwrap();
+        let wolf_id = wolf.id;
+        linked.insert(wolf, package, false).unwrap();
+        linked.modules.push(ModuleIndex {
+            id: package,
+            name: "Ashen Marches".into(),
+            entries: vec![wolf_id],
+            private: false,
+        });
+        for (name, body) in [
+            ("Ambush", "Two [[Cinder Wolf]] wait."),
+            ("Den", "![[cinder wolf#Stat block]]"),
+            ("Path", "See [[creatures/Cinder Wolf|the wolf]]."),
+            ("Shrine", "A nest of [[Cinder Wolves]]."),
+        ] {
+            let text = format!("{}\n{body}\n", note_text(name, "world", None));
+            linked
+                .insert(
+                    Entry::parse(&format!("{name}.md"), &text).unwrap(),
+                    Uuid::nil(),
+                    true,
+                )
+                .unwrap();
+        }
+        let whole = PackageSelection {
+            name: Some("Ashen Marches".into()),
+            package: EntryRef::id(package),
+            selection: Selection::All,
+        };
+        let made = CAMPAIGN_USES_MADE.with(std::cell::Cell::get);
+        let names = |users: Vec<(Uuid, String)>| -> Vec<String> {
+            users.into_iter().map(|(_, name)| name).collect()
+        };
+        assert_eq!(
+            names(whole.campaign_users(&linked)),
+            ["Ambush", "Den", "Path"],
+            "a link, an embed and a path link count; another name does not"
+        );
+        assert_eq!(names(whole.campaign_users(&linked)).len(), 3);
+        assert_eq!(
+            CAMPAIGN_USES_MADE.with(std::cell::Cell::get) - made,
+            1,
+            "two questions read one index"
         );
     }
 }

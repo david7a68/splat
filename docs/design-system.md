@@ -1319,9 +1319,10 @@ found.
 Readers hide reserved Splat data and any heading or rule whose filtered body is empty. Hidden source headings
 and comments take no space. A stat block ends with its own gap: after it, the reader adds no lead gap, so a
 creature with no source text to style (a converted or hand-written one) starts its first heading as far below the
-closing rule as a styled creature does. Collapsed Source and identifiers and Technical details follow the body in its
-scroll area, with one leading `M` gap. What Splat applies stays inside Source and identifiers. Source text and
-structured item fields stay in this end group. Unreadable files omit empty end sections. Related entries, Here
+closing rule as a styled creature does. Collapsed Source text, What Splat applies, and Source and identifiers follow
+the body in its scroll area, with one leading `M` gap. What Splat applies is the one name for what Splat reads from
+an entry: whether it applies it, its gaps, an item's structured fields and the data sections. Source and identifiers
+holds only where the entry comes from. Unreadable files omit empty end sections. Related entries, Here
 and Mentioned in stay above them at reader measure. In narrow creature readers, each vital keeps its label and
 value together when wrapping. Pictures are 64 px thumbnails beside the title and meta line. Use one `L` gap
 after the kind line, also before a warning or error that follows it, and one `M` gap after a spell's fact table. A standalone bold caption above a table is
@@ -1763,7 +1764,7 @@ open Lookup. Short package lists fit their rows. A package row's count has one f
 the entries other choices need (ticked and locked) together, as the page header counts them (`2,070 entries
 chosen`). Every needed entry is ticked, so no count says `still needed`; the list `Needed by your entries` says which
 they are. A box that is not fully ticked never says `All chosen` (`6 of 6 chosen`). An off package with required
-entries shows `3 of 6 chosen`, an indeterminate checkbox and encounters that use its creatures. A package whose manifest
+entries shows `3 of 6 chosen`, an indeterminate checkbox and the campaign notes that use its entries. A package whose manifest
 has a fault leads its count with the fault's icon in its tone (amber warning for a deleted manifest, red error for
 one that cannot be read), as the About row does; the message above names the fault, and the row's accessible name
 says it in words (`Manifest deleted · 5 of 6 chosen`). A package's heading shares the
@@ -1820,12 +1821,15 @@ this folder before Find the folder…; these repairs are bordered secondary. Rem
 choice that loses something: it comes last (ruling R21), exactly `L` after the choice before it when it shares
 their line, or on a line of its own `M` below them when it wraps. Each package fault is one typed message in the page's footer (`FaultMessage`), so the package
 list keeps one place. Show one warning naming the old and new folders, `It was in <folder>/.`, and the
-encounters that use its creatures in its words (`Bridge Ambush and Shrine of Cinders use its creatures.`); each
-encounter is a safe choice of the message, `Open <name>`, which opens it in Lookup. After `Remove from this
+campaign notes that use its entries in its words (`Bridge Ambush and Shrine of Cinders use its entries.`); each
+note is a safe choice of the message, `Open <name>`, which opens it in Lookup. A note uses an entry through a
+reference field, a body link or an embed; one function answers which notes use a package
+(`PackageSelection::campaign_users`, from an index of the campaign's uses) for this message, the package list and
+the removal's warning. After `Remove from this
 campaign`, the result says what was done first, a success with its Undo (`Ashen Marches removed from this
-campaign.` with `Undo remove Ashen Marches`); the warning about the encounters it leaves without creatures
-follows it (`Bridge Ambush and Shrine of Cinders now have creatures Splat cannot find.`), with one `Open <name>`
-choice per encounter. A recovery's result names the folder (`Ashen Marches found in <folder>/.` with
+campaign.` with `Undo remove Ashen Marches`); the warning about the notes that still use its entries
+follows it (`Bridge Ambush and Shrine of Cinders now use entries Splat cannot find.`), with one `Open <name>`
+choice per note. A recovery's result names the folder (`Ashen Marches found in <folder>/.` with
 `Undo recover <folder>`). The choices start at the warning text, below its words, in this order: the repairs
 (Use this folder, Find the folder…), the `Open <name>` choices, Technical details, then Remove from this campaign.
 A refused folder pick is the answer to the DM's last act, so it comes first in the footer, above the package
