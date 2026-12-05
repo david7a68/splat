@@ -775,7 +775,12 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             error(&e.path, format!("Duplicate key {key}"))
         }
         if ["package", "campaign"].contains(&e.kind.as_str()) {
-            match string(&e.fields, "splat_namespace") {
+            match e
+                .fields
+                .get("splat_namespace")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "splat_namespace must be a string".to_owned())
+            {
                 Ok(ns) => {
                     if !namespaces.insert(ns) {
                         error(&e.path, format!("Duplicate namespace {ns}"))
@@ -1008,7 +1013,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             error(&entry.path, "Container setup reference cycle".into());
         }
         let mut underlying = Vec::new();
-        if let Some(value) = field(&entry.fields, "splat_item")
+        if let Some(value) = entry.fields.get("splat_item")
             && let Err(message) = references(value, &mut underlying)
         {
             error(&entry.path, message);

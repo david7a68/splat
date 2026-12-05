@@ -1571,10 +1571,7 @@ impl CreatureEditor {
         let stat = |name: &str| {
             entry
                 .fields
-                .get("splat_stats")
-                .and_then(|stats| stats.get(name))
-                .and_then(|stat| stat.get("value"))
-                .and_then(Value::as_i64)
+                .stat(name)
                 .map_or_else(String::new, |n| n.to_string())
         };
         let fields = CreatureFields {

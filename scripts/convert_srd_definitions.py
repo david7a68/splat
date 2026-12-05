@@ -16,8 +16,8 @@ import uuid
 from pathlib import Path
 
 import yaml
-from convert_srd import SOURCE, SOURCE_PDF, MANUAL, NAMESPACE, ABILITIES, load_note, clean, slug
-from import_srd import positioned_lines, render, PDF_SHA256, ATTRIBUTION, SECTIONS
+from convert_srd import SOURCE, MANUAL, NAMESPACE, ABILITIES, load_note, clean, slug
+from import_srd import positioned_lines, render, PDF_SHA256, SOURCE_PDF, ATTRIBUTION, SECTIONS
 from srd_contracts import read_research, merge_fields, contract_record, fingerprint
 from markdown_content import render_note
 from mapped_tables import plan as table_plan
@@ -501,7 +501,7 @@ def generate(lines, require_complete=True):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--check',action='store_true');ap.add_argument('--allow-partial',action='store_true',help='Development only: permit missing research specifications');args=ap.parse_args()
-    if digest((SOURCE_PDF).read_bytes())!=PDF_SHA256:raise ValueError('SRD PDF hash mismatch')
+    if digest(SOURCE_PDF.read_bytes())!=PDF_SHA256:raise ValueError('SRD PDF hash mismatch')
     with tempfile.TemporaryDirectory(prefix='splat-definitions-') as scratch:
         xml=Path(scratch)/'source.xml'
         subprocess.run(['pdftohtml','-xml','-hidden','-i',str(SOURCE_PDF),str(xml)],check=True,stdout=subprocess.DEVNULL)

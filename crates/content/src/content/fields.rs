@@ -318,7 +318,7 @@ impl Fields {
     }
 }
 
-fn stat(stats: &Value, name: &str) -> Option<i64> {
+pub(super) fn stat(stats: &Value, name: &str) -> Option<i64> {
     stats.get(name)?.get("value")?.as_i64()
 }
 

@@ -4,15 +4,17 @@ use std::path::Path;
 fn main() {
     // include_dir embeds files at compile time. Track directory membership too,
     // so a newly converted note is included without requiring a clean build.
-    println!("cargo:rerun-if-changed=../../builtin");
+    for (folder, _) in APP_FOLDERS {
+        println!("cargo:rerun-if-changed=../../builtin/{folder}");
+    }
     println!("cargo:rerun-if-changed=../../assets/fonts");
     compact_json(
         "../../builtin/dnd2024-definitions/contracts.json",
-        "contracts.json",
+        "contracts.deflate",
     );
     compact_json(
         "../../builtin/dnd2024-definitions/coverage.json",
-        "coverage.json",
+        "coverage.deflate",
     );
     for (folder, left_out) in APP_FOLDERS {
         mirror(folder, left_out);
@@ -87,8 +89,7 @@ fn compact_json(source: &str, name: &str) {
     }
     let target =
         std::path::Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join(name);
-    let file =
-        std::fs::File::create(target.with_extension("deflate")).expect("OUT_DIR is writable");
+    let file = std::fs::File::create(target).expect("OUT_DIR is writable");
     let mut compressed = flate2::write::DeflateEncoder::new(file, flate2::Compression::best());
     compressed.write_all(&out).expect("write bundled report");
     compressed.finish().expect("finish bundled report");

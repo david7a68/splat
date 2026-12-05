@@ -12,9 +12,10 @@ use std::{
 pub const SOURCE_URL: &str =
     "https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf";
 /// The official PDF that `source.txt` was extracted from, relative to the repository root. The app
-/// does not embed it: provenance that names it is checked against `PDF_HASH`.
-pub const SOURCE_PDF: &str = "builtin/srd-5.2.1.pdf";
-pub const PDF_HASH: &str = "8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87";
+/// does not embed it.
+const SOURCE_PDF: &str = "builtin/srd-5.2.1.pdf";
+const SOURCE_TEXT: &str = "builtin/srd-5.2.1/source.txt";
+const PDF_HASH: &str = "8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87";
 const TEXT_HASH: &str = "4456eaa81743ed341c13f19d1d7ced344a6adcbb15367941875ee45cd3f2e562";
 const COUNTS: [(&str, usize); 6] = [
     ("spell", 339),
@@ -55,14 +56,14 @@ pub fn source_file(path: &str) -> Option<&'static [u8]> {
     splat_assets::SRD.get_file(path).map(|file| file.contents())
 }
 
-/// A source file for a check: an embedded note or a file only the checks read
-/// (`splat_assets::SRD_CHECK_FILES`). Only checks call this, so the app does not link those files.
-pub fn check_file(path: &str) -> Option<&'static [u8]> {
-    splat_assets::SRD_CHECK_FILES
-        .iter()
-        .find(|(name, _)| *name == path)
-        .map(|(_, bytes)| *bytes)
-        .or_else(|| source_file(path))
+/// The SHA-256 of a source a definition cites, by its path from the repository root: pinned for
+/// the PDF and `source.txt`, which the app does not embed, and computed for an embedded note.
+pub fn source_hash(path: &str) -> Option<String> {
+    match path {
+        SOURCE_PDF => Some(PDF_HASH.to_owned()),
+        SOURCE_TEXT => Some(TEXT_HASH.to_owned()),
+        _ => source_file(path.strip_prefix("builtin/srd-5.2.1/")?).map(hash),
+    }
 }
 
 fn embedded_files() -> BTreeMap<String, &'static [u8]> {
@@ -106,18 +107,12 @@ pub fn entries() -> &'static [Entry] {
         inventory
             .files
             .par_iter()
-            .map(|record| {
-                files
-                    .get(&record.path)
-                    .and_then(|bytes| parse_note(record, bytes, Entry::parse_embedded).ok())
-                    .map(|mut entry| {
-                        entry.fields.pack(&fields, false);
-                        entry
-                    })
+            .filter_map(|record| {
+                let bytes = files.get(&record.path)?;
+                let mut entry = parse_note(record, bytes, Entry::parse_embedded).ok()?;
+                entry.fields.pack(&fields, false);
+                Some(entry)
             })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flatten()
             .collect()
     })
 }

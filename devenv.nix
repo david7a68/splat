@@ -42,17 +42,13 @@ in {
   # in their place. The tests always list it (`withSoftwareVulkan`).
   enterShell = ''
     drivers=
-    for vendor in /sys/class/drm/card*/device/vendor; do
-      case "$(cat "$vendor" 2>/dev/null)" in
+    for vendor in $(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u); do
+      case "$vendor" in
         0x8086) driver=intel ;;
         0x1002) driver=radeon ;;
         *) continue ;;
       esac
-      file="${pkgs.mesa}/share/vulkan/icd.d/''${driver}_icd.x86_64.json"
-      case ":$drivers:" in
-        *":$file:"*) ;;
-        *) drivers="''${drivers:+$drivers:}$file" ;;
-      esac
+      drivers="''${drivers:+$drivers:}${pkgs.mesa}/share/vulkan/icd.d/''${driver}_icd.x86_64.json"
     done
     export VK_DRIVER_FILES="''${drivers:-${lavapipe}}"
   '';

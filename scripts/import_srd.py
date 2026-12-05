@@ -15,6 +15,8 @@ from schema2_notes import write
 
 URL = 'https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf'
 PDF_SHA256 = '8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87'
+# The official PDF stays in the repository, outside the package the app embeds.
+SOURCE_PDF = Path('builtin/srd-5.2.1.pdf')
 PACKAGE_ID = uuid.uuid5(uuid.NAMESPACE_URL, URL)
 ATTRIBUTION = ('This work includes material from the System Reference Document 5.2.1 '
  '(“SRD 5.2.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. '
@@ -607,7 +609,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--pdf',type=Path,help='Use a local copy of the pinned official PDF')
     ap.add_argument('--output',type=Path,default=Path('builtin/srd-5.2.1'))
-    ap.add_argument('--pdf-output',type=Path,default=Path('builtin/srd-5.2.1.pdf'),help='Where to keep the PDF, outside the package the app embeds')
+    ap.add_argument('--pdf-output',type=Path,default=SOURCE_PDF,help='Where to keep the PDF, outside the package the app embeds')
     ap.add_argument('--check',action='store_true',help='Regenerate in memory/temp and compare without edits')
     args=ap.parse_args()
     with tempfile.TemporaryDirectory(prefix='splat-srd-') as scratch:

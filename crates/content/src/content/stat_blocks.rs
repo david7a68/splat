@@ -159,7 +159,7 @@ fn string(fields: &Mapping, root: &str, key: &str) -> String {
         .into()
 }
 fn numeric(fields: &Mapping, key: &str) -> Option<i64> {
-    val(fields, "splat_stats", key)?.get("value")?.as_i64()
+    super::fields::stat(fields.get("splat_stats")?, key)
 }
 
 /// Remove marked data blocks for the stat roots, and the headings they leave empty.

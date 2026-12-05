@@ -71,7 +71,9 @@ impl Party {
     fn tick_combat(&mut self, ctx: &StateContext, session: Option<Session>, visible: bool) {
         self.combat.keep_all_unsent();
         let Some((id, campaign)) = self.reader.selected.clone().and_then(|id| {
-            self.reader.sheets.get(&id)?;
+            if !self.reader.sheets.contains_key(&id) {
+                return None;
+            }
             let campaign = self.reader.remote_campaign()?.to_owned();
             Some((id, campaign))
         }) else {

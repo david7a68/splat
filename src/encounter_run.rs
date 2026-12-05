@@ -114,10 +114,6 @@ impl OfferedGroups {
         offered
     }
 }
-#[cfg(test)]
-fn stat(entry: &Entry, name: &str) -> Option<i64> {
-    entry.fields.stat(name)
-}
 /// One creature of an encounter group: at full HP, on the group's side unless it says
 /// otherwise. A run needs known HP once combat begins, so a creature with none is refused.
 fn group_member(
@@ -5529,7 +5525,7 @@ mod tests {
         assert_eq!(p.conditions, vec!["Poisoned"]);
         assert_eq!(p.successes, 1);
         entry.fields.insert("splat_stats".into(), Value::Null);
-        assert_eq!(stat(&p.definition, "max_hp"), Some(20));
+        assert_eq!(p.definition.fields.stat("max_hp"), Some(20));
         let mut run = run();
         let before = run.state.participants[1].hp;
         run.apply(Command::Damage(0, 8)).unwrap();
@@ -11162,7 +11158,7 @@ mod tests {
         assert_eq!(p.initiative_bonus, Some(5));
         assert_eq!(p.side, "rivals");
         assert_eq!(p.conditions, vec!["Poisoned", "Prone"], "added to its own");
-        assert_eq!(stat(&p.definition, "max_hp"), Some(20));
+        assert_eq!(p.definition.fields.stat("max_hp"), Some(20));
         let changes = p.changes.as_ref().unwrap();
         assert_eq!(
             changes.base.max_hp,

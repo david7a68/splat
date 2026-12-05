@@ -103,21 +103,12 @@ pub fn verify() -> CatalogueReport {
                 return Err(format!("Definition file fingerprint mismatch: {key}"));
             }
             let meta = conversion(entry)?.ok_or("Missing conversion metadata")?;
-            let source_hash = if meta.source_path == builtin::SOURCE_PDF {
-                builtin::PDF_HASH
-            } else {
-                let source_path = meta
-                    .source_path
-                    .strip_prefix("builtin/srd-5.2.1/")
+            if !source_hashes.contains_key(&meta.source_path) {
+                let hash = builtin::source_hash(&meta.source_path)
                     .ok_or("Definition provenance must name the bundled SRD")?;
-                let source_bytes =
-                    builtin::check_file(source_path).ok_or("Definition source file missing")?;
-                source_hashes
-                    .entry(source_path.to_owned())
-                    .or_insert_with(|| format!("{:x}", Sha256::digest(source_bytes)))
-                    .as_str()
-            };
-            if source_hash != meta.source_sha256 {
+                source_hashes.insert(meta.source_path.clone(), hash);
+            }
+            if source_hashes[&meta.source_path] != meta.source_sha256 {
                 return Err(format!("Source fingerprint mismatch: {key}"));
             }
             if let Some(profile) = profiles.iter().find(|p| p.key == entry.key)

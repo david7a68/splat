@@ -477,6 +477,22 @@ fn rules_in_use<'a>(
     })
 }
 
+/// The rules in use whose implementation is one of `contracts`, each with its `splat_rule` value.
+/// The implementation is read first, so a packed rule of another contract stays packed.
+fn contract_rules<'a>(
+    campaign: &'a Campaign,
+    catalogue: &'a Catalogue,
+    document: &CampaignDocument,
+    contracts: &'a [&str],
+) -> impl Iterator<Item = (Uuid, bool, &'a Entry, &'a Value)> {
+    rules_in_use(campaign, catalogue, document).filter_map(|(id, own, entry)| {
+        if !contracts.contains(&entry.fields.rule_implementation()?.trim()) {
+            return None;
+        }
+        Some((id, own, entry, entry.fields.get("splat_rule")?))
+    })
+}
+
 /// The XP budget per character from the rules the campaign uses: its only table or, of several,
 /// the only one in the campaign's own notes. `None` when no one table is that.
 pub fn xp_budgets(
@@ -484,15 +500,14 @@ pub fn xp_budgets(
     catalogue: &Catalogue,
     document: &CampaignDocument,
 ) -> Option<crate::difficulty::Budgets> {
-    let tables: Vec<_> = rules_in_use(campaign, catalogue, document)
-        .filter_map(|(_, own, entry)| {
-            if entry.fields.rule_implementation()?.trim() != crate::difficulty::CONTRACT {
-                return None;
-            }
-            let rule = entry.fields.get("splat_rule")?;
-            Some((own, crate::difficulty::Budgets::of_rule(rule)?))
-        })
-        .collect();
+    let tables: Vec<_> = contract_rules(
+        campaign,
+        catalogue,
+        document,
+        &[crate::difficulty::CONTRACT],
+    )
+    .filter_map(|(_, own, _, rule)| Some((own, crate::difficulty::Budgets::of_rule(rule)?)))
+    .collect();
     let only = |own_only: bool| {
         let mut found = tables.iter().filter(|(own, _)| *own || !own_only);
         match (found.next(), found.next()) {
@@ -509,15 +524,12 @@ fn inspiration_rules(
     catalogue: &Catalogue,
     document: &CampaignDocument,
 ) -> Vec<InspirationRule> {
-    let mut rules: Vec<_> = rules_in_use(campaign, catalogue, document)
-        .filter_map(|(id, _, entry)| {
-            if !matches!(
-                entry.fields.rule_implementation()?.trim(),
-                inspiration::REROLL_CONTRACT | inspiration::ADVANTAGE_CONTRACT
-            ) {
-                return None;
-            }
-            let rule = entry.fields.get("splat_rule")?;
+    let contracts = [
+        inspiration::REROLL_CONTRACT,
+        inspiration::ADVANTAGE_CONTRACT,
+    ];
+    let mut rules: Vec<_> = contract_rules(campaign, catalogue, document, &contracts)
+        .filter_map(|(id, _, entry, rule)| {
             let effect = Inspiration::from_rule(rule)?.ok()?;
             Some(InspirationRule {
                 id,

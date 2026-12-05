@@ -3248,6 +3248,17 @@ pub fn write_note_bytes(
 /// A note that the folder reading reported a problem with. A file the system will not read keeps
 /// its fault, from the error's kind, so the reader names the real cause and never offers a
 /// repair of text it does not have. Nothing here changes the file.
+/// A loaded note's text: the bytes the folder load kept, or the file read again.
+fn loaded_text(root: &Path, folder: &content::Folder, path: &str) -> Result<SharedText, String> {
+    let full = note_path(root, path)?;
+    match folder.shared_text(path) {
+        Some(text) => Ok(text.into()),
+        None => fs::read_to_string(full)
+            .map(SharedText::from)
+            .map_err(|e| FileFault::read(path, &e).message()),
+    }
+}
+
 fn problem_note(
     root: &Path,
     folder: &content::Folder,
@@ -3294,15 +3305,7 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
         let missing_manifest = !has_manifest
             && !crate::content_workspace::manifest_file_exists(module, &manifest_path);
         // The folder was just read; its texts are the ones these entries came from.
-        let text_of = |path: &str| -> Result<SharedText, String> {
-            let full = note_path(&module.path, path)?;
-            match folder.shared_text(path) {
-                Some(text) => Ok(text.into()),
-                None => fs::read_to_string(full)
-                    .map(SharedText::from)
-                    .map_err(|e| FileFault::read(path, &e).message()),
-            }
-        };
+        let text_of = |path: &str| loaded_text(&module.path, &folder, path);
         if !has_manifest
             && !missing_manifest
             && !errors.iter().any(|error| error.path == manifest_path)
@@ -3405,15 +3408,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         match content::read_folder(&campaign.path) {
             Ok(folder) => {
                 let (entries, errors) = (folder.entries.clone(), folder.errors.clone());
-                let text_of = |path: &str| -> Result<SharedText, String> {
-                    let full = note_path(&campaign.path, path)?;
-                    match folder.shared_text(path) {
-                        Some(text) => Ok(text.into()),
-                        None => fs::read_to_string(full)
-                            .map(SharedText::from)
-                            .map_err(|e| FileFault::read(path, &e).message()),
-                    }
-                };
+                let text_of = |path: &str| loaded_text(&campaign.path, &folder, path);
                 for entry in entries.into_iter().filter(|e| {
                     e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)
                 }) {

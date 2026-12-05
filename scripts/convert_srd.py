@@ -11,8 +11,6 @@ import yaml
 from schema2_notes import read, write
 
 SOURCE=Path('builtin/srd-5.2.1')
-# The official PDF stays in the repository, outside the package the app embeds.
-SOURCE_PDF=Path('builtin/srd-5.2.1.pdf')
 MANUAL=Path('builtin/dnd2024-mechanics')
 OUTPUT=MANUAL/'generated'
 NAMESPACE=uuid.UUID('71871979-b5d2-59a8-81c8-2081b92bb2fe')
