@@ -912,6 +912,23 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         redraw_rows > 0 && redraw_rows <= 6 * (crate::gui::kit::picker::PAGE + 1),
         "a redraw asks only for the rows in view: {costs:?}"
     );
+    // Each picker open, at the smallest window: its layer stays clear of the window's edge.
+    let (mut shell, ids) = long_timeline("timeline-pickers", size(px(960.0), px(1080.0)));
+    shell.click(&format!("id:timeline-row-{}", ids[57]));
+    for (name, capture) in [
+        ("Place this event after", "01-place-after"),
+        ("Session of this event", "02-session-of-the-event"),
+        ("Show one session", "03-show-one-session"),
+        ("Session for new events", "04-session-for-new-events"),
+    ] {
+        shell.click(name);
+        assert!(
+            shell.bounds(&format!("{name} choices")).is_some(),
+            "{name} opened"
+        );
+        shell.capture(&format!("timeline-pickers__{capture}__960x1080"));
+        shell.press("escape");
+    }
 }
 
 /// A Timeline of 60 events, `Stop 00` to `Stop 59`, in a `window` of its own, on its page.

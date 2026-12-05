@@ -1551,6 +1551,26 @@ fn an_encounters_own_groups() {
         saved.contains(&second.to_string()),
         "the group belongs to the second Watch Post by its id: {saved}"
     );
+    // Move to's picker at the smallest window: its layer stays clear of the window's edge.
+    let mut shell = Shell::with_size(
+        "encounter-owned-groups",
+        Seed::OwnedGroups,
+        size(px(960.0), px(1080.0)),
+    );
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let first = shell.update(|root, _, _| {
+        let ctx = root.ctx.clone();
+        root.app
+            .encounters
+            .owned_groups(&ctx)
+            .and_then(|owned| owned.cards.first().map(|card| card.name.clone()))
+            .expect("the encounter's first group")
+    });
+    shell.click(&format!("More actions for {first}"));
+    shell.click("Move to another encounter…");
+    assert!(shell.bounds(search).is_some(), "Move to opens the picker");
+    shell.capture("encounter-owned-groups__09-move-to-picker__960x1080");
 }
 
 /// The encounter's loot: Enter adds typed words; `roll` offers the campaign's tables, and a
