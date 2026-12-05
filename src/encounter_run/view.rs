@@ -423,8 +423,19 @@ impl Run {
     /// row.
     pub fn key_row(&self) -> usize {
         self.keyboard_row
-            .filter(|row| *row < self.state.participants.len())
+            .as_ref()
+            .and_then(|key| self.state.participants.iter().position(|p| &p.key == key))
             .unwrap_or(self.selected)
+    }
+
+    /// The row Ctrl+Up or Ctrl+Down moved the keyboard to, when it is not the selected row:
+    /// the roster marks it.
+    pub fn keyboard_mark(&self) -> Option<usize> {
+        Some(self.key_row()).filter(|row| *row != self.selected)
+    }
+
+    fn set_key_row(&mut self, row: usize) {
+        self.keyboard_row = self.state.participants.get(row).map(|p| p.key.clone());
     }
 
     /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
@@ -437,7 +448,7 @@ impl Run {
         let next = position
             .saturating_add_signed(delta)
             .min(order.len().saturating_sub(1));
-        self.keyboard_row = Some(order[next]);
+        self.set_key_row(order[next]);
         self.scroll_to_selected = true;
     }
 
@@ -449,7 +460,7 @@ impl Run {
             return;
         }
         self.toggle_target(row);
-        self.keyboard_row = Some(row);
+        self.set_key_row(row);
     }
 
     /// H: the keyboard's row takes half or full damage again, while several rows are targets

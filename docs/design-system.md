@@ -2850,7 +2850,9 @@ Every such menu opens from the keyboard as well: Shift+F10 on the focused tile, 
 `show context menu`, opens it with the focus on its first choice, and the focus goes back to its owner when it
 closes. The Menu key does the same where the toolkit passes it on. Hover on a roll says
 `Right-click or Shift+F10 for more`. On the run page, Shift+F10 or the Menu key opens the menu of the keyboard’s
-row (the selected row, or the row Ctrl+Up and Ctrl+Down moved to). Tiles and numbers have no such menu yet (see
+row (the selected row, or the row Ctrl+Up and Ctrl+Down moved to). A row the keyboard moved to without selecting
+it shows the focus ring inside its edge, with no fill and no bar, apart from the turn (fill, bar and border) and the
+targets (fill). Tiles and numbers have no such menu yet (see
 Known gaps).
 
 Numbers in tables that roll (attribute Mod and Save cells, skills, a sheet's abilities, saves and skills, a death

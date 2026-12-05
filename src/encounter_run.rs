@@ -308,8 +308,9 @@ pub struct Run {
     /// `Run::move_offer` changes it.
     pub hit_offer: Option<rolling::HitOffer>,
     /// The row the keyboard reached with Ctrl+Up or Ctrl+Down, without selecting it: Space,
-    /// H, Enter and the row menu act on it (`Run::key_row`). Any selection ends it.
-    pub keyboard_row: Option<usize>,
+    /// H, Enter and the row menu act on it (`Run::key_row`). By the participant's key, so a
+    /// row that goes (Undo of an arrival) takes it away. Any selection ends it.
+    pub keyboard_row: Option<String>,
     /// The next frame puts the keyboard on the Conditions tab's first control (`C`).
     pub focus_conditions: bool,
     /// The next frame puts the keyboard on Begin combat (Enter after the last initiative).

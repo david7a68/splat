@@ -1563,7 +1563,21 @@ pub(super) fn row(
         )
         .child(first)
         .children(second)
-        .children(badge);
+        .children(badge)
+        // The keyboard's row, when Ctrl+Up or Ctrl+Down moved it off the selected row: the
+        // focus ring inside the row's edge, with no fill and no bar, so it reads apart from the
+        // turn (fill, bar and border) and from the targets (fill).
+        .when(run.keyboard_mark() == Some(index), |row| {
+            row.child(kit::target(
+                div()
+                    .absolute()
+                    .inset(theme::XS / 2.0)
+                    .border(theme::FOCUS_WIDTH)
+                    .border_color(c.focus)
+                    .rounded(theme::RADIUS_CONTROL),
+                format!("Keyboard on {}", p.name),
+            ))
+        });
     if selected && !run.also.is_empty() {
         let half = run.halved.contains(&index);
         let key = p.key.clone();

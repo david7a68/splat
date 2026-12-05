@@ -210,6 +210,16 @@ fn encounter_run_live() {
     shell.press("ctrl-up");
     let row = key_row(&mut shell);
     assert_ne!(row, selected, "Ctrl+Up moves the keyboard's row");
+    let row_name = shell.read(|root| {
+        root.app.encounters.run().unwrap().state.participants[row]
+            .name
+            .clone()
+    });
+    assert!(
+        shell.bounds(&format!("Keyboard on {row_name}")).is_some(),
+        "the roster marks the keyboard's row"
+    );
+    shell.capture("encounter-run__04b-keyboard-row__1200x800");
     assert_eq!(
         targets(&mut shell),
         (Default::default(), Default::default(), selected)
