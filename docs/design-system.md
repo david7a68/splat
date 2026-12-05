@@ -160,8 +160,8 @@ window again. The chosen width is saved after a drag or key press. Each handle h
 key help. At the table, the rail uses its natural width; a wider desk width stays saved.
 
 Lookup, Notes, Settings and the account line keep fixed places at the rail's bottom edge. `Keys` (an icon
-button, F1) sits at the end of the Settings row on every page, so it adds no height; it opens the Keys panel, a
-raised layer from the rail's bottom edge into the page, with the shown page's key tables first and the app's
+button, F1) sits at the end of the rail's first row, after the app's name, on every page, so it adds no height;
+it opens the Keys panel, a raised layer from the rail's top edge into the page, with the shown page's key tables first and the app's
 (`On every page`) after them, then `Report a problem`. Escape, F1 or a press outside closes it. The account line
 has a slot of two `Small` lines below Settings; a one-line status leaves the second line empty, so an account
 status that wraps never moves Lookup, Notes or Settings. Rail statuses (recording, processing, unsaved words,

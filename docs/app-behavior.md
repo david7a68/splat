@@ -17,7 +17,7 @@ This reference describes how Splat behaves across pages. The
   and Settings shows it under About, with **Keys** and **Report a problem**
   (it opens the project's issue page and copies the version and system to
   paste; Splat sends nothing itself).
-- **Keys** (F1, or the key icon at the end of the rail's Settings row) lists
+- **Keys** (F1, or the key icon after the app's name in the rail) lists
   the shown page's keys and the keys of every page; Escape closes it. On every
   page Ctrl+Q quits (unsaved work asks first, as the close button does),
   Ctrl+, opens Settings and F11 switches full screen. In a row of tabs,

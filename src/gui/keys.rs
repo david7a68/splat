@@ -6,8 +6,8 @@
 //! ([`panel`]) shows the app's table and the shown page's, so the list cannot be wrong. A test
 //! refuses one keystroke in two rows that are live together on a page (`key_table::clashes`).
 //!
-//! The Keys panel is a layer from `Keys` in the rail (`rail::lower_group`), the same place on
-//! every page; F1 opens and closes it, and Escape closes it.
+//! The Keys panel is a layer from `Keys` at the end of the rail's first row (the app's name), the
+//! same place on every page; F1 opens and closes it, and Escape closes it.
 use crate::gui::kit::key_table::{self, Bound, Section};
 use crate::gui::kit::{self, Chord, KeyRow};
 use crate::gui::theme::{Density, S, Type, XS, colors};
@@ -254,8 +254,8 @@ pub(crate) fn full_screen(
     window.toggle_fullscreen();
 }
 
-/// The Keys panel's layer while it is open: drawn by the root at the rail's bottom edge, beside
-/// `Keys`, so its room is the window and not the rail's narrow column. It opens upward from there.
+/// The Keys panel's layer while it is open: drawn by the root at the rail's top edge, beside
+/// `Keys`, so its room is the window and not the rail's narrow column. It opens downward from there.
 pub(crate) fn layer(
     root: &SplatRoot,
     window: &Window,
@@ -272,7 +272,7 @@ pub(crate) fn layer(
             .absolute()
             .left(left)
             // Inside the window's room (one `S` in from its edges), so the anchor is in view.
-            .bottom(S * 2.0)
+            .top(S * 2.0)
             .w(px(0.0))
             .child(kit::menu::layer_for(&id, panel, cx))
             .into_any_element(),
