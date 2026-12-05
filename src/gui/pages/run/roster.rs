@@ -234,6 +234,56 @@ pub(super) enum Spare {
 #[derive(Default)]
 pub(super) struct PlanCache(Option<(u64, Plan)>);
 
+/// A target row's ½ mark while several rows are targets: a check, or `½` once the target
+/// saved. It acts on the mark only: the row under it must not also take the click, which would
+/// select the row and clear every target and half. It takes the side mark's and the picture's
+/// slot in the row (`row`), never a place over the initiative.
+fn half_mark(
+    run: &Run,
+    index: usize,
+    selected: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    if !selected || run.also.is_empty() {
+        return None;
+    }
+    let c = colors();
+    let p = &run.state.participants[index];
+    let half = run.halved.contains(&index);
+    let key = p.key.clone();
+    Some(
+        kit::target(
+            div()
+                .id(ElementId::Name(format!("run-row-{}-half", p.key).into()))
+                .size(px(24.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .ty(Type::Heading)
+                .text_color(c.accent)
+                .child(if half {
+                    div().child("½")
+                } else {
+                    kit::icon(icons::OK, Type::Heading, c.accent)
+                })
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.toggle_half(&key);
+                        }
+                        cx.notify();
+                    }),
+                )
+                .with_tooltip_words("This target saved, so it takes half, rounded down."),
+            format!("Half damage for {}", p.name),
+        )
+        .into_any_element(),
+    )
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many plans were fitted, counted in `plan` itself (a test of the cache).
@@ -1303,6 +1353,8 @@ pub(super) fn row(
                     .child(word)
             }))
         };
+        // The whole column, number and turn word, is the initiative's place in the row.
+        let column = kit::target(column, format!("Initiative of {}", p.name));
         if live && run.state.phase == Phase::Running && (!selected || run.also.is_empty()) {
             let key = p.key.clone();
             // The number's own press: the row under it does not also select, so the keyboard goes to the field, not to Amount.
@@ -1341,7 +1393,7 @@ pub(super) fn row(
         .min_h(name_line)
         .flex()
         .items_center()
-        .child(
+        .child(kit::target(
             div()
                 .w_full()
                 .ty(Type::Name)
@@ -1351,7 +1403,8 @@ pub(super) fn row(
                 .when(layout.name_wraps, |name| name.line_clamp(2))
                 .when(!layout.name_wraps, |name| name.truncate())
                 .child(p.name.clone()),
-        );
+            format!("Name of {}", p.name),
+        ));
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let save = live.then(|| run.save_on_row(index)).flatten();
     let (value, label, strong) = match &save {
@@ -1430,6 +1483,50 @@ pub(super) fn row(
         }
         words
     });
+    // The slot between the initiative and the name: the side's mark and the picture, or, while
+    // this row is one of several targets, its ½ mark in their place, so the mark never covers
+    // the initiative or the name at any width (`half_mark`).
+    let identity = match half_mark(run, index, selected, cx) {
+        Some(mark) => div()
+            .w(px(scale.name * 0.7 + columns.picture))
+            .h(name_line)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(mark)
+            .into_any_element(),
+        None => div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .child(kit::target(
+                div()
+                    .w(px(scale.name * 0.7))
+                    .h(name_line)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(side_mark(&p.side, scale.name * 0.55)),
+                format!("Side mark of {}", p.name),
+            ))
+            .child(
+                div()
+                    .w(px(columns.picture))
+                    .h(name_line)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(super::portrait(
+                        art,
+                        &p.name,
+                        picture.min(px(columns.picture)),
+                        !p.present,
+                    )),
+            )
+            .into_any_element(),
+    };
     let first = div()
         .absolute()
         .left_0()
@@ -1441,31 +1538,7 @@ pub(super) fn row(
         .child(div().w(px(6.0) + theme::XS).flex_none())
         .child(initiative)
         .child(div().w(px(columns.gap)).flex_none())
-        .child(kit::target(
-            div()
-                .w(px(scale.name * 0.7))
-                .h(name_line)
-                .flex_none()
-                .flex()
-                .items_center()
-                .child(side_mark(&p.side, scale.name * 0.55)),
-            format!("Side mark of {}", p.name),
-        ))
-        .child(
-            div()
-                .w(px(columns.picture))
-                .h(name_line)
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(super::portrait(
-                    art,
-                    &p.name,
-                    picture.min(px(columns.picture)),
-                    !p.present,
-                )),
-        )
+        .child(identity)
         .child(div().w(px(view::PICTURE_GAP)).flex_none())
         .child(name)
         .child(ac)
@@ -1536,7 +1609,7 @@ pub(super) fn row(
             .items_center()
             .child(words)
     });
-    let mut row = div()
+    let row = div()
         .id(ElementId::Name(format!("run-row-{}", p.key).into()))
         .relative()
         .w_full()
@@ -1585,43 +1658,6 @@ pub(super) fn row(
                 format!("Keyboard on {}", p.name),
             ))
         });
-    if selected && !run.also.is_empty() {
-        let half = run.halved.contains(&index);
-        let key = p.key.clone();
-        let mark_name = format!("Half damage for {}", p.name);
-        row = row.child(kit::target(
-            div()
-                .id(ElementId::Name(format!("run-row-{}-half", p.key).into()))
-                .absolute()
-                .left(px(10.0))
-                .top(height / 2.0 - px(12.0))
-                .size(px(24.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .ty(Type::Heading)
-                .text_color(c.accent)
-                .child(if half {
-                    div().child("½")
-                } else {
-                    kit::icon(icons::OK, Type::Heading, c.accent)
-                })
-                // The mark acts on the mark only: the row under it must not also take the
-                // click, which would select the row and clear every target and half.
-                .on_click(
-                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.toggle_half(&key);
-                        }
-                        cx.notify();
-                    }),
-                )
-                .with_tooltip_words("This target saved, so it takes half, rounded down."),
-            mark_name,
-        ));
-    }
     // A name cut short is whole in hover; the effects' whole words and the save's DC too.
     let effects: Vec<String> = p
         .conditions
