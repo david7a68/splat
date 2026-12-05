@@ -262,19 +262,19 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Field block | `field(caption, Option<help>, Option<error>, control) -> Div`, `help(words) -> Div` | Caption, control, help, error, then `L`. See [Fields and help](#fields-and-help) |
 | Value block (`value_block`) | `ValueBlock::new(HeadingRow::new(title).note(HeadingNote::..).action(Button), first).field(..).save_row(..).messages(Vec<Message>)` or `.end()` | One settings value: heading row, field, save row, its messages. Its stages are typed: a field comes before its save row |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, link)` | `Label: a · b` on its own line (no line ends at a dot). A stat tile whose value rolls. A label that holds its own number says `Str: 8` |
-| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink).entry(name).roller(Option<row>)` | A number that rolls (a sheet's modifier, save, skill). It asks through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
-| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words) |
+| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words). With the keyboard on a segment, Left and Right choose the one before or after it and wrap; a field in the page keeps its own Left and Right |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws the partly-chosen dash. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().on_click(f))` | A row's `⋯`, `New ▾`. `MenuItem::detail(words)`: one muted `Small` line under its words that says what the choice is (a tile kind's `about`); a blocked reason takes its place. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().key(words).detail(words).on_click(f))` | A row's `⋯`, `New ▾`. `MenuItem::detail(words)`: one muted `Small` line under its words that says what the choice is (a tile kind's `about`), inside the item's one target, read as part of its name; a blocked reason takes its place. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a page draws itself (the note's `/` menu) starts from it |
 | Creature filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open. The caller keeps the filter |
-| Menu layer | `menu::layer_for(&id, content)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
+| Menu layer | `menu::layer_for(&id, content, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open) |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).destructive(Button).action(safe).action(commit).on_escape(f)` | Modal tasks only. Draw it while it is open; it covers the window. One action line: red at the left, keep and commit at the right, commit last. When it opens, the first action at the right that is not the primary commit has the keyboard, so Enter keeps the DM's work. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
@@ -301,6 +301,26 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 Menus, drop-downs and popovers keep which one is open in a GPUI global (`kit::menu`), so there is no
 open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, cx)` and
 `close_open_popup` exist for keys.
+
+- A press outside an open layer closes it and does nothing else: it presses no control under it,
+  opens no other menu and gives no splitter the keyboard. There is one path for it: each open layer
+  marks the place it covers (`menu::dismiss_outside`, the kit's layers and the note's `/` menu), and the
+  root takes the press before any control hears it (`menu::press_outside`). A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back
+  to what had it when the layer opened; a close by the pointer leaves it where the pointer put it.
+- A menu's keys (`MenuButton`, `Dropdown`, `StatusMenu`): as it opens, its chosen item, else its first
+  enabled one, has the keyboard. Down and Up move over the enabled items and wrap at the ends; Home and
+  End go to the first and the last; a typed letter or digit goes to the next enabled item whose words
+  start with it. Enter or Space acts and closes the menu. These keys come before a page's own keys
+  (the Library's Up, Down and Space). A blocked item takes no keyboard. The row with the keyboard comes
+  into view as the menu opens and after each key.
+- A menu knows each choice by its identity, never by its place. A choice of the app's own words is
+  its words (`MenuItem::new`, `Dropdown::new`); a choice of the DM's data is its object's id
+  (`MenuItem::keyed(id, words)`, `Dropdown::keyed(id, name, [(value, words)], chosen)`), so two
+  encounters of one name stay two choices. Two choices of one menu with one identity stop a debug
+  build. When the choice with the keyboard leaves the list (a sync removed it), the menu closes before
+  a key can act on the choice in its place.
+- A menu item may show the key that does the same outside the menu (`MenuItem::key`, `F2`): faint
+  `Small` at the row's end, as a button's key.
 
 - A layer opens under its trigger, or above it when it does not fit below and there is more room above.
   It stays inside the pane body (above the footer, clear of the scroll bar's lane) or the side column that
@@ -348,7 +368,7 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   `Read` height and wrap their words inside the list. Groups of choices have a rule between them
   (`All`, then `D&D 2024` and the packages). One command may follow the choices below a rule
   (`Add campaign`).
-- With the keyboard: Enter or Space opens the list on the chosen row; the arrow keys and Tab move, and
+- With the keyboard: Enter or Space opens the list on the chosen row; the menu's keys above move, and
   the focused row is always in view; Enter or Space chooses; Escape closes. Focus then goes back to the
   control. A blocked drop-down closes its list, takes no choice or command, shows a lock and says why on
   hover and in its accessible description.

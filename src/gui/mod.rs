@@ -251,7 +251,9 @@ impl SplatRoot {
                 cx.notify();
             }
         });
-        vec![lost, escape, activation]
+        // An open menu's keys (`kit::menu::watch_keys`).
+        let menu = kit::menu::watch_keys(cx);
+        vec![lost, escape, activation, menu]
     }
 
     /// The timer task between frames: when background work reported a change through the
@@ -977,6 +979,13 @@ impl Render for SplatRoot {
             // A press that no control took (the rail's or a side panel's blank room) gives the
             // keyboard to the page area, as a press on the page's blank room does: the page area
             // is the one place of the keyboard with no control (`focus`).
+            // A press outside an open menu closes it and goes nowhere else: here, at the root,
+            // in the capture phase, before any control or splitter under it hears it.
+            .capture_any_mouse_down(|event, window, cx| {
+                if kit::menu::press_outside(event.position, window, cx) {
+                    cx.stop_propagation();
+                }
+            })
             .on_any_mouse_down(cx.listener(|root, _, window, cx| {
                 if !window.default_prevented() {
                     window.focus(&root.focus, cx);

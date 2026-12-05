@@ -358,6 +358,21 @@ fn no_session_played_is_the_empty_state() {
                 painted(&mut shell).contains("its note is dated today or later"),
                 "the empty state says when a session plays"
             );
+            // A room too narrow to arrange (Lookup beside the page): Arrange waits, and the
+            // line under the steps says why, as the band does.
+            shell.update(|root, _, _| root.app.toggle_lookup());
+            let words = painted(&mut shell);
+            assert!(
+                words.contains("Close Lookup to arrange tiles."),
+                "the empty state says why Arrange waits in a narrow room: {words}"
+            );
+            shell.capture(&format!("screen-empty__04-stacked__{}", dims(window)));
+            shell.click("Arrange the DM screen");
+            assert!(
+                !shell.read(|root| root.pages.screen.mode.last().holds_grid()),
+                "Arrange does not start in a narrow room"
+            );
+            shell.update(|root, _, _| root.app.toggle_lookup());
             // A file that does not parse is said here too, by file and line, and Arrange waits
             // for it with its reason in words.
             write_screen(
@@ -5385,7 +5400,15 @@ fn arrange_mode_grids_tiles_and_row_height() {
         assert!(words.contains(about), "`Add tile` says {about}: {words}");
     }
     shell.capture("screen-arrange-band__01b-add-tile-menu__1920x1080");
-    shell.click("Party");
+    // An item's two lines are one target: a press on the line under `Party` adds a Party tile.
+    let about = crate::screen::Kind::Party.spec().about;
+    let line = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == about)
+        .map(|(_, bounds)| bounds.center())
+        .expect("the Party item paints its detail line");
+    shell.click_at(line);
     // `Keys` lists every key of the page's one table, the one the keys dispatch by.
     shell.click("DM screen keys");
     let words = painted(&mut shell);
