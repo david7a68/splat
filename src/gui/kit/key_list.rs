@@ -405,8 +405,10 @@ enum Holder {
     Frame,
     /// A row in view (`Keys::fill`): so a press on the blank room under the rows is the page's.
     FirstInRange,
-    /// A row in view of a list of rows of their own heights (`Keys::measured`).
-    Top(gpui::ListState),
+    /// A row of a list of rows of their own heights (`Keys::measured`), chosen as the list is
+    /// built (its layout reads one row at a time): the active row at or under the top row, else
+    /// the top row.
+    Top(usize),
 }
 
 impl Holder {
@@ -718,11 +720,7 @@ impl<V: 'static> Keys<V> {
                         .filter(|row| range.contains(row))
                         .unwrap_or(range.start),
                 ),
-                Holder::Top(state) => Some(
-                    active
-                        .filter(|row| range.contains(row))
-                        .unwrap_or_else(|| state.logical_scroll_top().item_ix),
-                ),
+                Holder::Top(row) => Some(*row),
             };
             let drawn = rows(range.clone(), window, cx);
             range
@@ -885,10 +883,13 @@ impl<V: 'static> Keys<V> {
         list.objects.measured = Some(state.clone());
         list.objects.id = Some(id.clone());
         self.follow(view);
+        // Read before the list lays out: the active row at or under the top, else the top row.
+        let top = state.logical_scroll_top().item_ix;
+        let holder = Holder::Top(self.active(view).filter(|&row| row >= top).unwrap_or(top));
         let rows = self.framed(
             &id,
             view,
-            Holder::Top(state.clone()),
+            holder,
             move |range: Range<usize>, window: &mut Window, cx: &mut App| {
                 range.map(|at| row(at, window, cx)).collect::<Vec<_>>()
             },
