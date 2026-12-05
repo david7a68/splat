@@ -232,8 +232,8 @@ fn a_new_encounter_is_built_saved_and_removed() {
             })
     });
     assert!(
-        found.len() >= 2 && found[1].1,
-        "a second result to add: {found:?}"
+        found.len() >= 2 && found[0].1 && found[1].1 && found[0].0 != found[1].0,
+        "two results to add: {found:?}"
     );
     shell.press("down down");
     shell.press("shift-f10");
@@ -260,6 +260,19 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "a right-click opens the same menu"
     );
     shell.press("escape");
+    // A control inside a row keeps its own Enter: with the second result active, Shift+Tab
+    // from the list reaches the first result's Add, and Enter adds that one, not the active row.
+    shell.update(|root, window, cx| {
+        let list = root.pages.encounters.results.focus_handle(cx);
+        window.focus(&list, cx);
+    });
+    shell.press("down shift-tab enter");
+    let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    assert_eq!(
+        (names.len(), names.last()),
+        (before + 4, Some(&found[0].0)),
+        "Enter on the first result's Add adds the first, not the active row: {names:?}"
+    );
     // The search keeps the keyboard with its words selected: typing replaces them.
     shell.click("Find a creature or party member");
     shell.press("ctrl-a");
@@ -267,7 +280,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let add = first_target(&mut shell, "id:add:");
     shell.click(&add);
     let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
-    assert_eq!(names.len(), before + 4, "{names:?}");
+    assert_eq!(names.len(), before + 5, "{names:?}");
     assert_eq!(
         names.last().map(String::as_str),
         Some("Cultist"),

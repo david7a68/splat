@@ -702,6 +702,12 @@ impl<V: 'static> Keys<V> {
     ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
         let keys = self.clone();
         cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+            let list = (keys.owner)(view);
+            if !from_field && !list.focus_handle(cx).is_focused(window) {
+                // A control inside a row (a link, a button) has the keyboard: its Enter and
+                // Space are its own, and no row command acts.
+                return;
+            }
             // The active row is its object's row now, before any key reads it.
             keys.follow(view);
             let keystroke = &event.keystroke;
