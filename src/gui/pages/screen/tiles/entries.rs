@@ -358,17 +358,14 @@ fn results(
     if empty {
         return div().into_any_element();
     }
-    let layer = div()
+    // A raised layer (`kit::menu::raised`): F6 waits while it shows, so the keyboard stays in
+    // the search and its Escape still closes it.
+    let layer = kit::menu::raised()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
         .p(XS)
-        .bg(c.raised)
-        .border(crate::gui::theme::HAIRLINE_WIDTH)
-        .border_color(c.rule)
-        .rounded(crate::gui::theme::RADIUS_LAYER)
-        .shadow_lg()
         .occlude()
         .children(
             refused
@@ -376,13 +373,12 @@ fn results(
                 .map(|why| super::super::settings::refusal(why, "tab")),
         );
     if rows.is_empty() {
-        return layer
-            .child(kit::text(
-                Type::Body,
-                c.muted,
-                "Nothing found. Check the spelling, or try fewer words.",
-            ))
-            .into_any_element();
+        return kit::surface::raised(layer.child(kit::text(
+            Type::Body,
+            c.muted,
+            "Nothing found. Check the spelling, or try fewer words.",
+        )))
+        .into_any_element();
     }
     // What a press on each row does: pin it, show its tab, or nothing (the reason at its end).
     let states: Vec<Row> = rows
@@ -443,9 +439,8 @@ fn results(
         },
         cx,
     );
-    layer
-        .child(div().h(height * count as f32).child(list))
-        .into_any_element()
+    // Its rows lie on the raised surface (`kit::surface`).
+    kit::surface::raised(layer.child(div().h(height * count as f32).child(list))).into_any_element()
 }
 
 /// A result row's state: what a press on it does.

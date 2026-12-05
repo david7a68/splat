@@ -134,6 +134,46 @@ impl KeyList {
         super::focus::stop(list, keys, self.focus.clone(), super::focus::Ring::Edge)
             .into_any_element()
     }
+
+    /// `draw`, for a list that fills its parent's height (a page's list column) in place of a
+    /// height of its own rows. The list's ring shows while no row is active; then the page draws
+    /// the active row's ring.
+    pub fn fill<R: IntoElement + 'static>(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        count: usize,
+        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let id = id.into();
+        let name = name.into();
+        let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
+        let list = div()
+            .id(keys.clone())
+            .role(gpui::Role::ListBox)
+            .aria_label(name.clone())
+            .rounded(RADIUS_CONTROL)
+            .border(FOCUS_WIDTH)
+            .border_color(gpui::transparent_black())
+            .capture_key_down(handler)
+            .size_full()
+            .child(uniform_column(id, &self.scroll, count, rows));
+        // The list's ring shows while no row is active; then the active row shows it.
+        let ring = match self.active(count) {
+            None => super::focus::Ring::Edge,
+            Some(_) => super::focus::Ring::None,
+        };
+        let list = super::target(list, name);
+        super::focus::stop(list, keys, self.focus.clone(), ring).into_any_element()
+    }
+
+    /// Whether the list holds the keyboard now.
+    pub fn focused(&self, window: &Window) -> bool {
+        self.focus
+            .as_ref()
+            .is_some_and(|focus| focus.is_focused(window))
+    }
 }
 
 /// What a row of a view's key list does.

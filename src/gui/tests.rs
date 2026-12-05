@@ -260,11 +260,14 @@ fn the_global_keys_open_and_close_panels() {
     assert!(shell.read(|root| root.app.sessions.notes_open));
     shell.click("Note text");
     shell.type_text("Ash");
-    // The note's `/` menu takes its own Escape: the menu closes and the panel stays.
+    // The note's link picker takes its own Escape: the picker closes and the panel stays.
     shell.type_text(" /");
-    assert!(shell.bounds("Search").is_some(), "the / menu is open");
+    assert!(shell.bounds("Link picker").is_some(), "the picker is open");
     shell.press("escape");
-    assert!(shell.bounds("Search").is_none(), "Escape closed the / menu");
+    assert!(
+        shell.bounds("Link picker").is_none(),
+        "Escape closed the picker"
+    );
     assert!(
         shell.read(|root| root.app.sessions.notes_open),
         "and not the notes panel"
@@ -2244,10 +2247,25 @@ fn dialogs() {
     // open first, closes, so it never covers the prompt.
     shell.press("f1");
     assert!(shell.update(|_, _, cx| super::keys::open(cx)));
+    // F6 moves the keyboard nowhere over an open layer, nor under the close prompt.
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let in_panel = focused(&mut shell);
+    shell.press("f6");
+    assert!(
+        focused(&mut shell) == in_panel && shell.update(|_, _, cx| super::keys::open(cx)),
+        "F6 keeps the keyboard in the open Keys panel"
+    );
     shell.press("ctrl-q");
     assert!(
         shell.read(|root| root.app.confirm_close),
         "Ctrl+Q asks first"
+    );
+    let under = focused(&mut shell);
+    shell.press("f6");
+    shell.press("shift-f6");
+    assert!(
+        focused(&mut shell) == under && shell.read(|root| root.app.confirm_close),
+        "F6 moves nothing under the close prompt"
     );
     assert!(
         !shell.update(|_, _, cx| super::keys::open(cx)),
@@ -2591,8 +2609,9 @@ fn a_list_keeps_its_place_after_a_visit() {
     let first = |shell: &mut Shell, page: Page| -> String {
         shell.update(|root, _, _| match page {
             Page::Sessions => {
-                let rows = root.app.sessions.gv_list_rows();
-                format!("id:session-row-{}", rows.first().expect("a session").id)
+                let model = root.app.sessions.gv_list();
+                let id = root.app.sessions.gv_list_id(&model, 0).expect("a session");
+                format!("id:session-row-{id}")
             }
             Page::Party => {
                 let party = &root.app.party;
@@ -2754,7 +2773,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     }
     shell.update(|root, _, _| root.app.sessions.refresh());
     wait_for(&mut shell, "the sessions are read again", |root| {
-        root.app.sessions.gv_list_rows().len() == 22
+        root.app.sessions.gv_notes().len() == 22
     });
     shell.settle();
     assert_eq!(

@@ -79,6 +79,7 @@ use splat_library_page::library;
 mod load_bench;
 use splat_content_ui::lookup;
 use splat_content_ui::markdown_view;
+use splat_content_ui::matching;
 use splat_content_ui::persistence;
 use splat_content_ui::requests;
 use splat_content_ui::roll_table;
@@ -1872,6 +1873,7 @@ impl Splat {
                 .find(|e| e.run == Some(fact.id))?;
             Some((fact.name.clone(), event.own_session()?))
         });
+        self.sessions.open_run_id = self.run_fact.as_ref().map(|fact| fact.id);
         (epoch, session)
     }
 

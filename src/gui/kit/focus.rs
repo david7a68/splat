@@ -27,6 +27,9 @@ pub enum Ring {
     /// Its own border, which it keeps at rest, turns the focus colour (a key list's frame, a
     /// dot): the ring takes no room it does not already have.
     Edge,
+    /// No ring of its own: the part marks the keyboard otherwise (a key list whose active row
+    /// shows the ring).
+    None,
 }
 
 /// Each window's focus as its last frame saw it, and whether the control with the keyboard is
@@ -185,6 +188,7 @@ where
     match ring {
         Ring::Border => element.focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus)),
         Ring::Edge => element.focus_visible(|s| s.border_color(c.focus)),
+        Ring::None => element,
     }
 }
 

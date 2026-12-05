@@ -13,21 +13,13 @@ mod panel;
 mod plan;
 mod recordings;
 mod session;
-mod slash;
 mod templates;
 /// A view of the open session's note, in the GUI: the page, the Notes panel, or a DM screen
 /// tile by its key.
 pub(crate) type NoteView = crate::sessions::NoteView<crate::screen::TabKey>;
 // A DM screen section tile on this session's note is one more view of it (`NoteView::Tile`):
-// its edits and steps go through the note's own, and it draws the note's `/` menu.
+// its edits and steps go through the note's own.
 pub(crate) use note::{edited as note_edited, stepped as note_stepped};
-pub(crate) use slash::render as slash_menu;
-
-/// The DM screen's tiles left the screen: the `/` menu opened in a section tile ends
-/// (`screen::tiles_hidden`).
-pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &dyn Fn(&crate::screen::TabKey) -> bool) {
-    root.pages.sessions.note.slash.tiles_hidden(left);
-}
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -68,6 +60,10 @@ pub struct State {
     /// Each Add menu's list of names (Fight, Group): its scroll and its active row. A new
     /// search or a new opening clears the row.
     pub(super) add_menu: [crate::gui::kit::KeyList; 2],
+    /// The session list's scroll, its active row and its keyboard (`list::render`).
+    pub(super) list_keys: crate::gui::kit::KeyList,
+    /// The build of the list the active row is a place in (`ListModel::made`, `list::render`).
+    pub(super) list_seen: Option<u64>,
     /// The Add strip's Fight button: a new session's keyboard starts there.
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
@@ -259,7 +255,7 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    let dialog = recordings::delete_dialog(root, cx);
+    let dialog = recordings::delete_dialog(root, cx).or_else(|| form::delete_dialog(root, cx));
     div()
         .flex()
         .flex_col()
@@ -460,14 +456,32 @@ fn notes_view(
             root.app.sessions.gv_open_form();
             cx.notify();
         }));
-        return super::page_empty(
-            crate::Page::Sessions,
-            icons::SESSIONS,
-            "No session notes yet",
-            Some("Start the first one from a template."),
-            Some(button),
-        )
-        .into_any_element();
+        // The last session's delete keeps its result and Undo here: its place needs no other
+        // session.
+        // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
+        let scope = kit::UndoScope::new("session-empty");
+        let lines = root.app.sessions.gv_deleted_footer();
+        let footer = footer::lines(
+            "session-empty-footer",
+            &scope,
+            lines,
+            std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),
+            cx,
+        );
+        return scope
+            .surface(div())
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(super::page_empty(
+                crate::Page::Sessions,
+                icons::SESSIONS,
+                "No session notes yet",
+                Some("Start the first one from a template."),
+                Some(button),
+            )))
+            .children(footer)
+            .into_any_element();
     }
     if sessions.gv_notes().is_empty() && !holding {
         return form::render(root, window, cx);
@@ -528,13 +542,6 @@ fn notes_view(
         .saved("session_list_panel")
         .rest(div().size_full().pl(S).child(body))
         .into_any_element()
-}
-
-/// Whether the note's `/` menu has the keys now (`slash::has_keys`): its own key interceptor
-/// takes Escape (`slash::init`), so the root's Escape steps aside (`SplatRoot::watch_keys`). A
-/// menu left open while the keyboard is elsewhere takes no key, so the root's Escape goes on.
-pub(crate) fn takes_escape(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    slash::has_keys(root, window, cx)
 }
 
 /// Ctrl+S on the Session page (`pages::save_key`): the shown template's draft; a group open in

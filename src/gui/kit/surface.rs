@@ -3,7 +3,8 @@
 //! dialog takes `raised_hover`, and the same row on the page takes `hover`, with no call of its
 //! own.
 //!
-//! A raised layer's frame (`menu::frame`, the `/` menu, `Dialog`) wraps itself in [`raised`];
+//! A raised layer's frame (`menu::frame`, `Dialog`, the note editor's link picker, a DM screen
+//! tile's `+` results) wraps itself in [`raised`];
 //! while GPUI lays out, places and paints that frame's content, [`current`] is `Raised`. A
 //! virtual list draws its rows as it places them, so the frame sets the surface in each of the
 //! three passes.

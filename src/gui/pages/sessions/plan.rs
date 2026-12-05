@@ -434,7 +434,7 @@ fn body(
     });
     let scene = view
         .scene_field
-        .map(|words| scene_field(words, view.scene_focus, cx));
+        .map(|words| scene_field(words, view.scene_focus, view.scene_link_error, cx));
     let header = probed(
         div().flex().flex_col().child(heading).child(strip),
         probes,
@@ -917,6 +917,7 @@ fn event_row(
         id: event,
         icon: _,
         label,
+        facts,
         summary,
         warning,
         restores,
@@ -950,33 +951,39 @@ fn event_row(
             .flex_wrap()
             .items_baseline()
             .gap_x(XS);
+        // The facts first (the day, the kind, the length, the place), a warning in its tone.
+        match warning
+            .as_deref()
+            .and_then(|w| facts.find(w).map(|i| (i, w.len())))
+        {
+            Some((start, len)) => {
+                line = line
+                    .child(small(facts[..start].to_owned()))
+                    .child(kit::text(
+                        Type::Small,
+                        c.result.warning,
+                        facts[start..start + len].to_owned(),
+                    ))
+                    .child(small(facts[start + len..].to_owned()));
+            }
+            None if !facts.is_empty() => line = line.child(small(facts.clone())),
+            None => {}
+        }
+        // Then the state: an open run's leads back to it.
+        if !summary.is_empty() && !facts.is_empty() {
+            line = line.child(small("·"));
+        }
         if running {
             line = line.child(
                 kit::Button::quiet(id(format!("plan-back-{event}")), summary.clone())
                     .plain()
                     .on_click(on(cx, PlanAct::BackToRun)),
             );
-        } else {
-            match warning
-                .as_deref()
-                .and_then(|w| summary.find(w).map(|i| (i, w.len())))
-            {
-                Some((start, len)) => {
-                    line = line
-                        .child(small(summary[..start].to_owned()))
-                        .child(kit::text(
-                            Type::Small,
-                            c.result.warning,
-                            summary[start..start + len].to_owned(),
-                        ))
-                        .child(small(summary[start + len..].to_owned()));
-                }
-                None if !summary.is_empty() => line = line.child(small(summary.clone())),
-                None => {}
-            }
+        } else if !summary.is_empty() {
+            line = line.child(small(summary.clone()));
         }
         if let Some(status) = restores {
-            if !summary.is_empty() {
+            if !summary.is_empty() || !facts.is_empty() {
                 line = line.child(small("·"));
             }
             line = line.child(kit::status(&kit::Status::of(&status)));
@@ -1682,9 +1689,41 @@ fn log_keeps_rows(window: &Window, plain: &str, width: Option<Pixels>) -> bool {
     breaks(menu + S + log) == breaks(menu)
 }
 
-/// The Scene field: `Plan a scene`, with Add and Cancel.
-fn scene_field(words: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The Scene field: `Plan a scene`, with Add and Cancel; and `Link a person or a place`, the
+/// note editor's link picker over the same notes (`links::Notes`): a pick puts the note's link
+/// at the end of the scene's words, so the scene's row links it.
+fn scene_field(
+    words: String,
+    focus: bool,
+    link_error: Option<String>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let entity = cx.entity().downgrade();
+    let typed = words.clone();
+    let link = kit::Picker::new(
+        "plan-scene-link",
+        "Link a person or a place",
+        crate::gui::links::Notes,
+        cx,
+    )
+    .placeholder("Link a person or a place")
+    .search_name("Find a note")
+    .create("Create")
+    .on_pick(move |root, pick, _, cx| {
+        match crate::gui::links::picked(root, pick) {
+            Ok(link) => {
+                let words = match typed.trim_end() {
+                    "" => link,
+                    typed => format!("{typed} {link}"),
+                };
+                act(root, PlanAct::SceneWords(words));
+            }
+            // The typed words stay; the reason shows beside the field.
+            Err(error) if !error.is_empty() => act(root, PlanAct::SceneLinkFailed(error)),
+            Err(_) => {}
+        }
+        cx.notify();
+    });
     let field = kit::TextField::new("plan-scene-field", words)
         .focus(focus)
         .name("Plan a scene: words, a person or a place")
@@ -1705,6 +1744,8 @@ fn scene_field(words: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         .gap(XS)
         .pt(S)
         .child(field)
+        .child(link)
+        .children(link_error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
         .child(
             div()
                 .flex()

@@ -379,6 +379,29 @@ fn encounter_run_live() {
         "the toggle adds Frightened"
     );
     shell.capture("encounter-run__07-condition-added__1200x800");
+    // F6 on the live run: from a roster control to the Conditions panel beside it, and back to
+    // that same control.
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    shell.click("Ember Cultist");
+    let (roster, control) = (pane(&mut shell), focused(&mut shell));
+    assert!(
+        roster.is_some() && control.is_some(),
+        "a roster control has the keyboard: {roster:?}"
+    );
+    shell.press("f6");
+    assert_eq!(
+        pane(&mut shell).as_deref(),
+        Some("column-run_panel"),
+        "F6 goes from the roster to the Conditions panel"
+    );
+    shell.press("shift-f6");
+    assert!(
+        pane(&mut shell) == roster && focused(&mut shell) == control,
+        "Shift+F6 goes back to the roster control it left"
+    );
     let frightened = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
             .conditions
@@ -483,6 +506,19 @@ fn encounter_run_live() {
         (steps + 1, lines + 1),
         "one step and one Log line for the typed number"
     );
+    // A tag in combat: Correct's Tag sets it by one step, and the roster shows it with the
+    // name, clear of the initiative.
+    shell.click("Tag for Ember Cultist");
+    shell.type_text("Blue");
+    shell.press("enter");
+    assert_eq!(participant(&mut shell, "Ember Cultist").tag, "Blue");
+    let tagged = shell.bounds("Name of Ember Cultist · Blue");
+    let number = shell.bounds("Initiative of Ember Cultist").unwrap();
+    assert!(
+        tagged.is_some_and(|tagged| !tagged.intersects(&number)),
+        "the row shows the tag: {tagged:?}"
+    );
+    shell.capture("encounter-run__09c-tag-on-the-row__1200x800");
 }
 
 /// The live run at the smallest window.
@@ -737,6 +773,126 @@ fn encounter_run_setup() {
         Some(max - 3),
         "Undo takes it back"
     );
+    // A tag to match a miniature: the row menu's Tag… puts the keyboard in Correct's Tag, and
+    // Enter sets it by one step. The row shows it, the log says it, and Undo takes it away.
+    // A DM note typed for another row and not added stays that row's own: it neither moves
+    // to the tagged row nor ends with the tag's step.
+    shell.click(&a);
+    shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().panel = Panel::Record);
+    shell.settle();
+    shell.click("DM note");
+    shell.type_text("Watch the door");
+    let first = a.clone();
+    let a = b.clone();
+    shell.click(&format!("More actions for {a}"));
+    shell.click("Tag…");
+    shell.type_text("Red base");
+    shell.press("enter");
+    let shows =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text == words);
+    assert_eq!(
+        (
+            participant(&mut shell, &a).tag,
+            shows(&mut shell, "Tag: Red base"),
+            undo(&mut shell),
+        ),
+        ("Red base".to_owned(), true, format!("Undo: tag on {a}")),
+        "Tag… tags {a}, and the row shows it"
+    );
+    let first_key = participant(&mut shell, &first).key;
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().note_fields.clone()),
+        [(first_key, "Watch the door".to_owned())].into(),
+        "{first}'s unsent note stays {first}'s, and {a}'s note field is empty"
+    );
+    assert!(
+        shell
+            .read(|root| root.app.encounters.run().unwrap().state.log.last().cloned())
+            .is_some_and(|line| line.contains("Tagged “Red base”")),
+        "the log says it"
+    );
+    shell.click(&format!("Undo: tag on {a}"));
+    assert_eq!(
+        participant(&mut shell, &a).tag,
+        "",
+        "Undo takes the tag away"
+    );
+    // A creature group's start, from any of its rows' menu: its initiative score for every
+    // row of it, then HP rolled from the stat block's dice, each row its own roll.
+    let (npc, score, dice) = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        let p = run.state.participants.iter().find(|p| p.npc).unwrap();
+        (
+            p.name.clone(),
+            10 + p.initiative_bonus.unwrap(),
+            crate::encounter_run::start::hp_dice(p).unwrap(),
+        )
+    });
+    let group = |shell: &mut Shell| {
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            let at = run
+                .state
+                .participants
+                .iter()
+                .position(|p| p.name == npc)
+                .unwrap();
+            crate::encounter_run::start::creature_rows(&run.state, at)
+                .into_iter()
+                .map(|i| run.state.participants[i].clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(group(&mut shell).len() > 1, "{npc} has a group");
+    shell.click(&format!("More actions for {npc}"));
+    shell.capture("encounter-run__12d-setup-creature-menu__1200x800");
+    // The same menu in the narrowest window: whole inside it, and clear of the panel's
+    // splitter.
+    let mut small = Shell::with_size(
+        "encounter-run-narrow",
+        Seed::Campaign,
+        size(px(960.0), px(1080.0)),
+    );
+    start(&mut small, "Encounters/Shrine of Cinders.md");
+    small.click(&format!("More actions for {npc}"));
+    small.capture("encounter-run__12d-setup-creature-menu__960x1080");
+    let splitter = small.bounds("Resize fight panel column");
+    for item in [
+        format!("Initiative score ({score})"),
+        format!("Rolled HP ({dice})"),
+        "Change NPC and roll mode".to_owned(),
+    ] {
+        let at = small.bounds(&item).unwrap();
+        assert!(
+            at.right() <= px(960.0) && splitter.is_none_or(|bar| !at.intersects(&bar)),
+            "{item} is whole and clear of the splitter: {at:?} {splitter:?}"
+        );
+    }
+    drop(small);
+    shell.click(&format!("Initiative score ({score})"));
+    assert!(
+        group(&mut shell).iter().all(|p| p.initiative == Some(score)
+            && p.initiative_by == crate::encounter_run::start::InitiativeBy::Score),
+        "every row of {npc} takes the score {score}"
+    );
+    shell.click(&format!("More actions for {npc}"));
+    shell.click(&format!("Rolled HP ({dice})"));
+    let rolled = group(&mut shell);
+    let (low, high) = splat::execution::dice::Dice::parse(&dice).unwrap().range();
+    assert!(
+        rolled
+            .iter()
+            .all(|p| p.hp_by == crate::encounter_run::start::HpBy::Rolled
+                && p.hp() == p.max_hp
+                && p.max_hp.is_some_and(|hp| (low.max(1)..=high).contains(&hp))),
+        "each row of {npc} rolls {dice}"
+    );
+    assert!(
+        shows(&mut shell, "Rolled HP"),
+        "the row says its HP is rolled"
+    );
+    shell.click(&format!("Undo: rolled HP for {npc}"));
+    shell.click(&format!("Undo: initiative by score for {npc}"));
     shell.update(|root, _, _| {
         let run = root.app.encounters.run_mut().unwrap();
         run.heal_fields.clear();
@@ -2117,21 +2273,24 @@ fn run_keys_after_lookup_and_notes() {
             .is_some_and(|words| words.contains("What happened\n\nn\n")),
         "the keyboard went back to the note: {words:?}"
     );
-    // The note's `/` menu open beside the run: a press on Next turn only closes the menu; the
-    // next press moves the turn.
+    // The note's link picker open beside the run: a press on Next turn only closes the picker;
+    // the next press moves the turn.
     shell.press("enter");
     shell.type_text("/");
-    assert!(shell.bounds("Generate NPC").is_some(), "the / menu is open");
+    assert!(
+        shell.bounds("Link picker").is_some(),
+        "the link picker is open"
+    );
     let turn = current_name(&mut shell);
     shell.click("Next turn");
     assert!(
-        shell.bounds("Generate NPC").is_none(),
-        "the press closed the / menu"
+        shell.bounds("Link picker").is_none(),
+        "the press closed the link picker"
     );
     assert_eq!(
         turn,
         current_name(&mut shell),
-        "the press that closed the / menu did not move the turn"
+        "the press that closed the link picker did not move the turn"
     );
     shell.click("Next turn");
     assert_ne!(
