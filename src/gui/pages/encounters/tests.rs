@@ -275,7 +275,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         shown(&mut shell, "Removed encounter Ashfall Crossing."),
         "the first removal's result stays beside the second's"
     );
-    shell.capture("encounter-build__15-two-encounters-removed__1200x800");
+    shell.capture("encounter-build__14b-two-encounters-removed__1200x800");
     // A turn between the removal and its Undo stays.
     shell.update(|root, _, cx| root.show_page(Page::Run, cx));
     let turn = shell.read(|root| root.app.encounters.run().unwrap().strip().current);
