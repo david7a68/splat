@@ -214,6 +214,17 @@ fn a_party_made_by_hand() {
     });
     assert!(error.is_some(), "Save says why");
     assert_eq!(level, "4", "the DM's value stays");
+    // A new form waits for the unsaved one: the values stay, and the form says why.
+    shell.click("Add a character");
+    let (error, level) = shell.read(|root| {
+        let draft = root.app.party.by_hand.form.as_ref().unwrap();
+        (draft.error.clone(), draft.form.level.clone())
+    });
+    assert_eq!(
+        (error.as_deref(), level.as_str()),
+        (Some(splat_party::members::SAVE_OR_DISCARD), "4"),
+        "an unsaved form stays open"
+    );
     shell.capture("party__15-changed-on-disk__1200x800");
 
     // Discard reads the folder again. Then a note whose level is mistyped lands (a sync, found

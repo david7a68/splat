@@ -340,6 +340,10 @@ impl Party {
     /// Open this member the next time the page shows: a member made by hand by its id, a
     /// linked member's sheet by its D&D Beyond id.
     pub fn choose(&mut self, id: String) {
+        // Unsaved values in the form of a member made by hand stay until Save or Discard.
+        if !self.by_hand.may_leave() {
+            return;
+        }
         match id
             .parse::<uuid::Uuid>()
             .ok()

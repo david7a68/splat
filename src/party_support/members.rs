@@ -478,6 +478,9 @@ pub fn read(root: &Path) -> Read {
     read
 }
 
+/// Why another member or a new form waits for the open one.
+pub const SAVE_OR_DISCARD: &str = "Save or discard this character first.";
+
 /// The by-hand members of the active campaign, and the open form. The campaign's own: a new
 /// campaign reads its folder again and drops the form.
 #[derive(Default)]
@@ -556,8 +559,23 @@ impl ByHand {
         self.members().iter().find(|member| member.id == id)
     }
 
-    /// Open the form for a new member.
+    /// Whether the open form may give way to another: not while it holds unsaved values. Then
+    /// the form says so and stays, so no click loses what the DM typed.
+    pub fn may_leave(&mut self) -> bool {
+        match &mut self.form {
+            Some(draft) if draft.dirty() => {
+                draft.error = Some(SAVE_OR_DISCARD.into());
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// Open the form for a new member, unless the open form has unsaved values.
     pub fn add(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         let form = Form {
             level: "1".into(),
             ..Form::default()
