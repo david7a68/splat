@@ -48,6 +48,7 @@ pub mod scroll;
 pub mod section;
 pub mod status;
 pub mod stepper;
+pub mod surface;
 pub mod tabs;
 pub mod text;
 pub mod title;

@@ -23,7 +23,6 @@ pub struct Row {
     grows: bool,
     steady: bool,
     listed: bool,
-    raised: bool,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
     focus: Option<gpui::FocusHandle>,
@@ -43,19 +42,11 @@ impl Row {
             grows: false,
             steady: false,
             listed: false,
-            raised: false,
             children: Vec::new(),
             on_click: None,
             focus: None,
             object: None,
         }
-    }
-
-    /// It is on the raised surface (a picker's list in its layer): its hover is `raised_hover`,
-    /// which stands apart from `raised` as `hover` does from the page.
-    pub fn raised(mut self) -> Self {
-        self.raised = true;
-        self
     }
 
     /// Its keyboard focus is this handle, which the caller keeps: a list that moves the

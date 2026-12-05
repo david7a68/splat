@@ -789,7 +789,6 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         let press = self.clone();
         let item = Row::new(child(&self.id, &id), name.clone())
             .listed()
-            .raised()
             .height(self.row_height)
             .selected(active)
             .on_click(move |_, window, cx| press.press(&drawn, window, cx))

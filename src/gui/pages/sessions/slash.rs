@@ -716,11 +716,11 @@ pub(crate) fn render(
                 .offset(gpui::point(px(0.0), XS))
                 // Ctrl+F finds only in the open menu (`kit::find`).
                 .child(kit::find::layer_start())
-                .child(layer),
+                .child(kit::surface::raised(layer)),
         )
         .with_priority(1)
         .into_any_element(),
-        None => layer.absolute().top(L * 2.0).left(M).into_any_element(),
+        None => kit::surface::raised(layer.absolute().top(L * 2.0).left(M)).into_any_element(),
     })
 }
 
