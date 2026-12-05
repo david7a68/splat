@@ -5409,6 +5409,10 @@ fn arrange_mode_grids_tiles_and_row_height() {
         .map(|(_, bounds)| bounds.center())
         .expect("the Party item paints its detail line");
     shell.click_at(line);
+    assert!(
+        shell.bounds("tile Party").is_some(),
+        "a press on the line under `Party` adds a Party tile"
+    );
     // `Keys` lists every key of the page's one table, the one the keys dispatch by.
     shell.click("DM screen keys");
     let words = painted(&mut shell);
