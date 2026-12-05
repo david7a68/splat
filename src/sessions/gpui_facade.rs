@@ -1704,7 +1704,7 @@ impl Sessions {
     }
 
     pub fn gv_panel_press(&mut self, press: FooterPress) {
-        self.panel_press(press.id);
+        self.panel_press(press);
     }
 }
 

@@ -226,20 +226,22 @@ fn header(
             ))
             .child(super::undo_button(
                 run,
-                "run-undo",
-                "Undo".into(),
+                &super::page_scope(),
+                ("run-undo", "Undo".into()),
                 Density::Read,
+                super::on_run_plain(cx, |_| {}),
             ))
     } else {
-        div().child(
-            super::undo_button(run, "run-undo", run.undo_label(), Density::Read).on_click(on_run(
-                cx,
-                |run| {
-                    run.undo();
-                    run.return_focus = run.lookup_open;
-                },
-            )),
-        )
+        div().child(super::undo_button(
+            run,
+            &super::page_scope(),
+            ("run-undo", run.undo_label()),
+            Density::Read,
+            super::on_run_plain(cx, |run| {
+                run.undo();
+                run.return_focus = run.lookup_open;
+            }),
+        ))
     };
     let add = kit::Button::secondary("run-add-to-fight", "Add to fight")
         .icon(icons::ADD)

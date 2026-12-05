@@ -299,6 +299,8 @@ impl SplatRoot {
         // Coming back from Obsidian or a file manager: the files are checked again, so a file
         // deleted or written there shows at once (`requests::WINDOW_ACTIVATED`).
         let activation = cx.observe_window_activation(window, |root, window, cx| {
+            // A Ctrl+Z held as the window lost the keyboard ends.
+            kit::undo_key::activation(window, cx);
             if window.is_window_active() {
                 root.ctx
                     .set(splat_content_ui::requests::WINDOW_ACTIVATED, true);
@@ -381,6 +383,38 @@ impl SplatRoot {
             return false;
         }
         true
+    }
+
+    /// What the window shows, for Ctrl+Z (`kit::undo_key::begin_frame`): the page, its tab and
+    /// whether a modal is open. A key for another view than the one drawn presses no Undo of
+    /// the drawn one (a page changed by a key, with no frame between).
+    fn undo_view(&self, cx: &App) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut view = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(&self.app.page).hash(&mut view);
+        std::mem::discriminant(&self.app.settings_tab).hash(&mut view);
+        std::mem::discriminant(&self.app.campaign_tab()).hash(&mut view);
+        self.app.campaigns.active_id().hash(&mut view);
+        self.modal_open(cx).hash(&mut view);
+        view.finish()
+    }
+
+    /// Ctrl+Z that no field, page or part took (`kit::undo_key`): the newest Undo of the
+    /// keyboard's scope, pressed as its button is, after this listener (the press updates the
+    /// root).
+    fn undo_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.undo_view(cx);
+        if let Some(press) = kit::undo_key::key_down(event, &self.focus, view, window, cx) {
+            cx.stop_propagation();
+            if let Some(press) = press {
+                window.defer(cx, move |window, cx| press(window, cx));
+            }
+        }
     }
 
     /// Whether a modal is open: the close prompt or the copy dialog (`Splat::modal_open`).
@@ -752,7 +786,7 @@ impl SplatRoot {
             .px(M)
             .py(S);
         let area = if keyed {
-            pages::keys(self.app.page, area, cx)
+            pages::keys(self, area, cx)
         } else {
             area
         };
@@ -1015,6 +1049,7 @@ impl Render for SplatRoot {
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
         self.app.begin_draw();
         kit::find::begin_frame(window, cx);
+        kit::undo_key::begin_frame(self.undo_view(cx), window, cx);
         pages::screen::begin_results(self);
         let c = colors();
         let rail = rail::render(self, self.connection(), window, cx);
@@ -1153,6 +1188,9 @@ impl Render for SplatRoot {
             .on_key_down(cx.listener(pages::screen::key_down))
             // The run's letters while the keyboard is beside the run page (Lookup's entry).
             .on_key_down(pages::run::side_listener(cx))
+            // Ctrl+Z that no field, page or part took (`kit::undo_key`).
+            .on_key_down(cx.listener(Self::undo_key))
+            .on_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))
             .relative()
             .flex()
             .flex_row()
@@ -1178,6 +1216,7 @@ impl Render for SplatRoot {
             ))
             .child(main)
             .children(dialogs.into_iter().flatten())
+            .child(kit::undo_key::end_frame(self.focus.clone()))
     }
 }
 
