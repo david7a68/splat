@@ -1154,6 +1154,10 @@ impl ContentIndex {
             if item.searched() {
                 add(&item.lower);
                 add(item.lower_body.as_str());
+            } else if matches!(item.source, Source::Note(Role::Session)) {
+                // A session note by its name, for the link picker (`search_best`); Lookup's
+                // search leaves it out (`searched`) and finds past play its own way.
+                add(&item.lower);
             }
         });
         let world = &self.world;
@@ -4226,6 +4230,15 @@ mod tests {
         assert_eq!(names("reliability")[0], "Reliability");
         // A body match comes after every name match. A session note has its own results.
         assert_eq!(names("quartz"), ["Gate Mechanics"]);
+        // The link picker finds a session note by its name.
+        assert!(
+            index
+                .search_best("session 1", 8)
+                .0
+                .iter()
+                .any(|&at| index.items[at].note_role() == Some(Role::Session)),
+            "the link picker finds the session note"
+        );
         let hit = index.search("reliability")[0];
         let (note, heading) = index.target_of(hit);
         assert_eq!(index.items[note].entry.name, "Gate Mechanics");
@@ -5513,6 +5526,19 @@ mod tests {
         ));
         assert!(
             matches!(index.resolve_link(&rule.id.to_string(), None), Go::Item(position, _) if position == at)
+        );
+        // The link picker still finds such a Library entry (one the campaign does not use), and
+        // the link it writes reads back to it, by its key or id.
+        assert!(index.search_best("campaign rule", 8).0.contains(&at));
+        let link = index.link_to(at);
+        let target = link
+            .trim_start_matches("[[")
+            .split(['|', ']'])
+            .next()
+            .unwrap();
+        assert!(
+            matches!(index.resolve_link(target, None), Go::Item(position, _) if position == at),
+            "{link} reads back to the Library entry"
         );
         // A wiki link to nothing goes to `splat-missing:`, one to a note to the note.
         let destination = |target: &str| match index.wiki_link(target, false, None) {
