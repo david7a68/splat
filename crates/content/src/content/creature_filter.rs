@@ -1071,8 +1071,16 @@ mod tests {
             "Spell",
             "| Level | 3 |\n| School | Evocation |\n| Classes | Ranger, Wizard |",
         );
-        let cantrip = entry("spell", "Spell", "| Level | Cantrip |\n| School | Evocation |");
-        let item = entry("item", "Item", "| Type | Wondrous Item |\n| Rarity | Very Rare |");
+        let cantrip = entry(
+            "spell",
+            "Spell",
+            "| Level | Cantrip |\n| School | Evocation |",
+        );
+        let item = entry(
+            "item",
+            "Item",
+            "| Type | Wondrous Item |\n| Rarity | Very Rare |",
+        );
         fn values(facets: &Facets, facet: Facet) -> Vec<&str> {
             facets.values(facet).collect()
         }
@@ -1102,7 +1110,11 @@ mod tests {
         let spells = Filtered::Spell.facets();
         let part = filter.part(spells);
         assert!(part.matches(&spell) && !part.matches(&cantrip));
-        assert_eq!(part.count(), 1, "the creature facts are not in the spells' part");
+        assert_eq!(
+            part.count(),
+            1,
+            "the creature facts are not in the spells' part"
+        );
         // The spells' bar clears its part: the creature facts stay.
         filter.set_part(spells, Filter::default());
         assert!(!filter.is_chosen(Facet::SpellLevel, "3"));
@@ -1161,7 +1173,15 @@ mod tests {
                 .iter()
                 .map(|(rarity, _)| rarity.as_str())
                 .collect::<Vec<_>>(),
-            ["Common", "Uncommon", "Rare", "Very Rare", "Legendary", "Artifact", "Varies"],
+            [
+                "Common",
+                "Uncommon",
+                "Rare",
+                "Very Rare",
+                "Legendary",
+                "Artifact",
+                "Varies"
+            ],
         );
         for (facet, least) in [
             (Facet::Size, 336),

@@ -1384,7 +1384,10 @@ fn creature_filter() {
     // chosen facts neither show nor filter there, and stay for when the DM goes back.
     shell.click("Spells");
     let (heading, spells) = list_heading(&mut shell);
-    assert_eq!(heading, None, "the creatures' filter does not filter spells");
+    assert_eq!(
+        heading, None,
+        "the creatures' filter does not filter spells"
+    );
     assert!(shell.bounds("Remove filter Type: Dragon").is_none());
     shell.click("Filter spells");
     assert!(
@@ -1407,7 +1410,10 @@ fn creature_filter() {
     );
     shell.click("Remove filter Class: Ranger");
     let third = list_heading(&mut shell).1;
-    assert!(third > rangers, "more level 3 spells than ranger ones: {third}");
+    assert!(
+        third > rangers,
+        "more level 3 spells than ranger ones: {third}"
+    );
     shell.click("Items");
     let items = list_heading(&mut shell).1;
     shell.click("Filter items");
