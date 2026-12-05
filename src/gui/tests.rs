@@ -380,6 +380,26 @@ fn the_kit_parts_work() {
     assert_eq!(gallery(&mut shell, |g| g.remember.to_string()), "true");
     shell.click("Rules and runs");
     assert_eq!(gallery(&mut shell, |g| g.tab.to_string()), "1");
+    // With the keyboard on a tab, Right and Left choose the next and the one before, and wrap.
+    let tab = |shell: &mut Shell| gallery(shell, |g| g.tab.to_string());
+    shell.press("right");
+    assert_eq!(tab(&mut shell), "2", "Right chose the next tab");
+    shell.press("right");
+    assert_eq!(
+        tab(&mut shell),
+        "0",
+        "Right on the last tab wrapped to the first"
+    );
+    shell.press("left");
+    assert_eq!(
+        tab(&mut shell),
+        "2",
+        "Left on the first tab wrapped to the last"
+    );
+    // A text field keeps its own Left and Right.
+    shell.click("Campaign name");
+    shell.press("left");
+    assert_eq!(tab(&mut shell), "2", "Left in a field chose no tab");
     shell.click("Open dialog");
     shell.capture("gpui-kit__03-dialog__1200x800");
     // The safe action has the keyboard when the dialog opens: Enter keeps editing.
