@@ -150,7 +150,7 @@ through the header; a table that fits has no column rules. A rollable table keep
 before every row's range, and its first column is sized with the slot, so the rolled row's range stays at the
 others' x. The
 header stays at the reader’s top edge until the table leaves view. Ordinary wheel scrolling still moves down
-the note. Text is clipped at the side only where a real horizontal scroll bar can reveal it; ordinary readers
+the note, also with the pointer over the table; Shift+wheel and a sideways swipe scroll the table. Text is clipped at the side only where a real horizontal scroll bar can reveal it; ordinary readers
 never clip text or cut it to an ellipsis.
 
 A column's splitter is `SPLITTER_WIDTH` (10 px) wide and as tall as the column. Tab gives it focus, shown

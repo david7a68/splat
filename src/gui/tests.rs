@@ -107,6 +107,25 @@ fn the_rail_switches_pages() {
     shell.update(|root, _, _| root.app.touchpad_speed = crate::touchpad::TouchpadSpeed::One);
     assert_eq!(moved(&mut shell, wheel, none), fast_wheel, "a mouse wheel");
     assert_eq!(moved(&mut shell, touchpad, none), px(10.0), "1×");
+    // The column's bar stays in its view however far the column scrolled: at the end, a press
+    // on the bar's track at the top of the view moves the column back up.
+    moved(
+        &mut shell,
+        gpui::ScrollDelta::Lines(point(0.0, -1000.0)),
+        none,
+    );
+    let end = handle.offset().y;
+    assert_eq!(-end, handle.max_offset().y, "the column is at its end");
+    let column = shell.bounds("touchpad-column").expect("the column");
+    shell.click_at(point(
+        column.right() - crate::gui::theme::SCROLL_BAR_WIDTH / 2.0,
+        column.top() + px(10.0),
+    ));
+    assert!(
+        handle.offset().y > end / 2.0,
+        "a press at the top of the bar's track moves the column up: {:?} from {end:?}",
+        handle.offset().y
+    );
 }
 
 /// Ctrl+K opens Lookup beside the page, and Escape closes it; Ctrl+J opens the notes.
