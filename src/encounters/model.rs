@@ -1693,7 +1693,7 @@ fn roster_row(
         .as_ref()
         .and_then(|reference| snapshot.catalogue.unreadable_ref(reference));
     let creature = resolved.and_then(|id| snapshot.creatures.iter().find(|c| c.id == id));
-    let synced = live.is_some() && creature.is_some_and(|c| c.party);
+    let synced = live.is_some() && creature.is_some_and(|c| c.synced_sheet());
     let sheet = live
         .zip(creature)
         .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));

@@ -4452,7 +4452,23 @@ in the sheet's footer, below the sheet's scroll area, with its close icon, so th
 next read move no field. The sync panel's help keeps the reader measure. Sheet pages use Small tabs on one line, with later pages in More.
 
 Local-edit notices measure the full message inset, including its bar, icon and gaps. The Party header owns Connect to refresh, except while a signed-out local-edit notice shows: then the notice's secondary `Connect D&D Beyond`, before Show file, is the one way to connect, and the header shows only the state (`Not connected · Fetched 3 h ago`). One action has one control and one name on a screen. Signed-out notices say replacement keeps the DM’s version as a copy. Local-edit warnings name the character and say replacement keeps a copy. Keep each notice within `LIST_MEASURE`. Actions follow its text after an `L` gap, or wrap below, aligned with the text. The affected row says Local edits; replacement names the character, offers Show file for the kept
-version and Dismiss. Empty Party has one Connect D&D Beyond action. An offline Party now line offers Connect
+version and Dismiss. A campaign with no D&D Beyond link and no party says `This campaign has no party yet`, with
+`Add a character` (primary) and one Connect D&D Beyond (or Link this campaign) link after it. The
+header's quiet `Add a character` shows on every Party page. A member made by hand opens a form beside
+the list (`New character` or its name, `Made by hand`), with the save row of [The save row](#the-save-row):
+its reason on a line of its own under the row, `Ctrl+S` for Save, and the campaign switch locked
+while the form has changes; while it has changes, a press on another member or on `Add a character` leaves
+it open with its values and says `Save or discard this character first.` A note with two
+classes shows its class and level read-only, with `<name> has two classes. Edit them in the note.`
+under them. While two notes hold the character (a sync conflict), Save refuses with `Two notes hold
+<name>. Keep one and delete the other, then save.`, and the values and both files stay. Discard puts the saved values back and says `Draft discarded.` with
+`Undo discard of <name>` (`new character` for a new one) under the save row, until the next edit, Save or Discard
+of that form or a change of its note; a Discard of another member leaves it. A new character's Discard empties the
+form, and Cancel closes it. Where less than 320 px would stay for the form beside the list (Lookup open in a
+small window), the open form, or the sheet of a member chosen in the list or the party bar, takes the list's place,
+with the quiet `Back to the party` above it, its arrow inside the pane's text edge, which waits like
+`Add a character` for unsaved values; with no pane open, the list then takes the page's width. Its row in the list has no portrait and says `Guest` for a guest. A note in
+`Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party
 and encounter rosters use the run's Bloodied heart, word and colour. Closed Technical details uses plain words
