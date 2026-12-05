@@ -320,6 +320,97 @@ fn arrow_labels(text: &str, last_line: usize) -> usize {
     labels.bad
 }
 
+/// Whether a drop-down's choices are a fixed set: an array literal, a constant (a path whose
+/// last segment is in capitals: `KINDS`, `Kind::ALL`), or one of those through methods that keep
+/// its size (`.map(…)`, `.iter()`, `.collect()`: `SIZE_KEEPING`), also behind a reference or
+/// parentheses. Any other method counts, even on a fixed set: `["All"].into_iter().chain(labels)`
+/// and `KINDS.iter().filter(…)` are not known to stay small.
+fn fixed_choices(choices: &syn::Expr) -> bool {
+    /// The methods that give as many items as they take.
+    const SIZE_KEEPING: [&str; 10] = [
+        "map",
+        "iter",
+        "into_iter",
+        "cloned",
+        "copied",
+        "collect",
+        "to_vec",
+        "to_owned",
+        "clone",
+        "into",
+    ];
+    match choices {
+        syn::Expr::Array(_) => true,
+        syn::Expr::Path(path) => path.path.segments.last().is_some_and(|segment| {
+            let name = segment.ident.to_string();
+            name.chars().any(char::is_alphabetic)
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        }),
+        syn::Expr::MethodCall(call) => {
+            SIZE_KEEPING.contains(&call.method.to_string().as_str())
+                && fixed_choices(&call.receiver)
+        }
+        syn::Expr::Reference(inner) => fixed_choices(&inner.expr),
+        syn::Expr::Paren(inner) => fixed_choices(&inner.expr),
+        syn::Expr::Group(inner) => fixed_choices(&inner.expr),
+        _ => false,
+    }
+}
+
+/// Drop-downs whose choices are not a fixed set, read by `syn`, on lines up to `last_line`:
+/// `Dropdown::new(id, name, choices, chosen)` and `Dropdown::keyed(…)` whose `choices` (the third
+/// argument) is not [`fixed_choices`]. A list that grows with the campaign is a `kit::Picker`;
+/// a list built from data that stays small (a campaign's settings, a recording's parts, the
+/// machine's devices) is a count in the allowlist, which a reviewer reads. Limit: a fixed set
+/// behind a local binding counts, and a growing list behind a constant's name passes.
+fn dropdowns_from_data(text: &str, last_line: usize) -> usize {
+    use syn::{
+        spanned::Spanned,
+        visit::{self, Visit},
+    };
+    struct Dropdowns {
+        last_line: usize,
+        found: usize,
+    }
+    impl<'ast> Visit<'ast> for Dropdowns {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(path) = &*call.func {
+                let names: Vec<String> = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                let dropdown = names.len() >= 2
+                    && names[names.len() - 2] == "Dropdown"
+                    && ["new", "keyed"].contains(&names[names.len() - 1].as_str());
+                if dropdown
+                    && call.span().start().line <= self.last_line
+                    && call
+                        .args
+                        .iter()
+                        .nth(2)
+                        .is_some_and(|choices| !fixed_choices(choices))
+                {
+                    self.found += 1;
+                }
+            }
+            visit::visit_expr_call(self, call);
+        }
+    }
+    let Ok(file) = syn::parse_file(text) else {
+        return 0;
+    };
+    let mut dropdowns = Dropdowns {
+        last_line,
+        found: 0,
+    };
+    dropdowns.visit_file(&file);
+    dropdowns.found
+}
+
 /// Phrases with one owner file: the one function that writes that form. A literal outside its
 /// owner fails (round 27 family F4: one fact in two forms).
 fn phrase_owner(path: &str, words: &str) -> bool {
@@ -355,6 +446,8 @@ fn phrase_owner(path: &str, words: &str) -> bool {
 /// - `arrow-label`: a control whose label is only an arrow, as a literal or by the glyph's name
 ///   (`Button::quiet(id, "←")`, `IconButton::new(id, icons::phosphor::ARROW_LEFT, name)`; see
 ///   `arrow_labels`). A back control always shows its word (K4b, R38).
+/// - `dropdown-from-data`: a `Dropdown` whose choices are not a fixed set (`dropdowns_from_data`).
+///   A list that grows with the campaign is a `kit::Picker` (audit T3).
 fn message_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> {
     let mut found = Vec::new();
     for line in text.lines().take(last_line) {
@@ -368,6 +461,7 @@ fn message_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> 
     }
     found.extend((0..reasons_without_end_mark(text, last_line)).map(|_| "reason-end-mark"));
     found.extend((0..arrow_labels(text, last_line)).map(|_| "arrow-label"));
+    found.extend((0..dropdowns_from_data(text, last_line)).map(|_| "dropdown-from-data"));
     found
 }
 
@@ -1362,6 +1456,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                     "Make a sheet's fact with `design::fact::line` and a tile label that holds its number with `fact::tile_label` (M5)"
                 }
                 "arrow-label" => "Give the control its word: a back control says where it goes",
+                "dropdown-from-data" => {
+                    "A list that grows with the campaign is a `kit::Picker` with a source that reads an index. A list from data that stays small is a decision: raise the file's count with the reason in the PR"
+                }
                 "page-focus" => {
                     "A page draws only its content: the shell's page area holds the keyboard while no control has it, and a page's keys go in `pages::keys`. A field, a list or a menu takes its focus from its kit part. A new focus place inside a page is a decision: raise the file's count with the reason in the PR"
                 }
@@ -1465,6 +1562,25 @@ fn the_message_rules_find_what_they_should() {
         rules("src/a.rs", "fn f() { Button::secondary(\"next\", \"→\"); }"),
         ["arrow-label"]
     );
+    // Audit T3: a drop-down's choices are a fixed set, or the call is counted.
+    for code in [
+        "fn f() { Dropdown::new(\"k\", \"Kind\", [\"A\", \"B\"], None); }",
+        "fn f() { kit::Dropdown::new(\"k\", \"Kind\", KINDS, None); }",
+        "fn f() { kit::Dropdown::keyed(\"k\", \"Kind\", Kind::ALL.map(|k| k.word()), None); }",
+        "fn f() { Dropdown::new(\"k\", \"Kind\", &FILTERS.iter().map(|f| f.1).collect::<Vec<_>>(), None); }",
+    ] {
+        assert!(rules("src/a.rs", code).is_empty(), "{code}");
+    }
+    for code in [
+        "fn f() { Dropdown::new(\"s\", \"Session\", labels, None); }",
+        "fn f() { kit::Dropdown::keyed(\"s\", \"Session\", sessions.iter().map(|s| s.label.clone()), None); }",
+        "fn f() { kit::Dropdown::new(\"s\", \"Session\", labels.clone(), Some(0)); }",
+        // A fixed head on a list from data, or a fixed set cut by data, is not a fixed set.
+        "fn f() { Dropdown::new(\"s\", \"Show\", [\"All sessions\".to_owned()].into_iter().chain(session_labels).collect::<Vec<_>>(), None); }",
+        "fn f() { Dropdown::new(\"k\", \"Kind\", KINDS.iter().filter(|k| used(k)).collect::<Vec<_>>(), None); }",
+    ] {
+        assert_eq!(rules("src/a.rs", code), ["dropdown-from-data"], "{code}");
+    }
     // R38: a bare back arrow by name, and the other controls that take a label.
     for code in [
         "fn f() { kit::Button::quiet(\"back\", icons::HISTORY_BACK).name(\"Back\"); }",
