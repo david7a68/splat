@@ -652,7 +652,7 @@ impl Transcript {
             Written::Done(()) | Written::Unsynced((), _) => Ok(text.into_bytes()),
             Written::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
                 "{} changed on disk. Processing stopped and kept your edit.",
-                path.display()
+                splat_content::file_fault::shown(path)
             )),
             outcome => Err(outcome.words(path).unwrap_or_default()),
         }
@@ -1065,9 +1065,12 @@ fn ask_codex(
     cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<Stream, String> {
-    let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+    use splat_content::file_fault::FileFault;
+    let folder = tempfile::tempdir()
+        .map_err(|e| FileFault::make_folder("a temporary folder for Codex", &e).message())?;
     let answer = folder.path().join("answer.md");
-    let errors = tempfile::NamedTempFile::new_in(folder.path()).map_err(|e| e.to_string())?;
+    let errors = tempfile::NamedTempFile::new_in(folder.path())
+        .map_err(|e| FileFault::write("a temporary file for Codex", &e).message())?;
     let mut child = Command::new(&request.codex_program)
         .env_remove("LD_LIBRARY_PATH")
         .args(["exec", "--sandbox", "read-only", "--skip-git-repo-check"])
@@ -1083,7 +1086,7 @@ fn ask_codex(
         .stderr(
             errors
                 .reopen()
-                .map_err(|e| splat_content::file_fault::program_fault("Codex did not start", &e))?,
+                .map_err(|e| FileFault::read("a temporary file for Codex", &e).message())?,
         )
         .spawn()
         .map_err(|e| match e.kind() {

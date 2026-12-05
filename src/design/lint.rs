@@ -934,20 +934,20 @@ fn allow_rules(text: &str, last_line: usize) -> Vec<&'static str> {
 /// (`AGENTS.md`, Data integrity), so only its files and the writers outside every campaign folder
 /// have an allowance. The rule does not look at an `allow` of the Clippy bans: a raw write under
 /// a function's `allow` for another ban counts here all the same.
-/// A system error turned straight into words (`raw-io-error`): a `map_err` on a file or process
-/// call whose closure formats the error (`|e| e.to_string()`, `|e| format!("… {e}")`), so the DM
-/// would read `Permission denied (os error 13)`. Its words come from
-/// `splat_content::file_fault` (`on_read`, `on_write`, `on_make_folder`, `FileFault`,
-/// `program_fault`, `cause`). The lint sees only this one form: an error formatted in a `match`
-/// arm, or after it left its call, is not found, and `Sentence::outside` turns any error number
-/// that still comes through into plain words.
+/// A system error turned straight into words (`raw-io-error`), so the DM would read `Permission
+/// denied (os error 13)`: a `map_err` on a file, folder, temporary-file or process call whose
+/// closure formats the error (`|e| e.to_string()`, `|e| format!("… {e}")`), or a `match` on such
+/// a call whose `Err(e)` arm formats it. Its words come from `splat_content::file_fault`
+/// (`on_read`, `on_write`, `on_make_folder`, `FileFault`, `Failed`, `program_fault`, `cause`).
+/// The lint reads the syntax only: an error that left its call (a returned `io::Error` formatted
+/// by a caller) is not found.
 fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
     use quote::ToTokens;
     use syn::spanned::Spanned;
     use syn::visit::Visit;
 
     /// Methods of a file, a folder or a child process whose error is a system error.
-    const METHODS: [&str; 9] = [
+    const METHODS: [&str; 20] = [
         "read_dir",
         "metadata",
         "canonicalize",
@@ -957,6 +957,17 @@ fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
         "reopen",
         "try_clone",
         "symlink_metadata",
+        "open",
+        "seek",
+        "read_exact",
+        "read_to_end",
+        "read_to_string",
+        "write_all",
+        "sync_all",
+        "sync_data",
+        "flush",
+        "file_type",
+        "tempfile_in",
     ];
     /// Whether the chain under a `map_err` holds a file or process call.
     fn system_call(expr: &syn::Expr) -> bool {
@@ -966,7 +977,9 @@ fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
                     let names: Vec<String> =
                         path.path.segments.iter().map(|s| s.ident.to_string()).collect();
                     let before = names.len().checked_sub(2).map(|at| names[at].as_str());
-                    before == Some("fs") || (before == Some("File") && names.len() >= 2)
+                    before == Some("fs")
+                        || before == Some("File")
+                        || names.iter().any(|n| n == "tempfile" || n == "NamedTempFile")
                 });
                 named || call.args.iter().any(system_call)
             }
@@ -991,15 +1004,31 @@ fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
                 let Some(syn::Pat::Ident(name)) = closure.inputs.first() else {
                     return false;
                 };
-                let name = name.ident.to_string();
-                let body = closure.body.to_token_stream().to_string();
-                body.contains(&format!("{name} . to_string ()"))
-                    || body.contains(&format!("{{{name}}}"))
-                    || body.contains(&format!("{{{name}:"))
-                    || body.contains(&format!(", {name})"))
-                    || body.contains(&format!(", {name} )"))
+                formats(&closure.body, &name.ident.to_string())
             }
             _ => false,
+        }
+    }
+    /// Whether `body` writes the value named `name` into words.
+    fn formats(body: &syn::Expr, name: &str) -> bool {
+        let body = body.to_token_stream().to_string();
+        body.contains(&format!("{name} . to_string ()"))
+            || body.contains(&format!("{{{name}}}"))
+            || body.contains(&format!("{{{name}:"))
+            || body.contains(&format!(", {name})"))
+            || body.contains(&format!(", {name} )"))
+    }
+    /// The name an `Err(name)` arm binds.
+    fn err_binding(pattern: &syn::Pat) -> Option<String> {
+        let syn::Pat::TupleStruct(pattern) = pattern else {
+            return None;
+        };
+        if !pattern.path.is_ident("Err") {
+            return None;
+        }
+        match pattern.elems.first() {
+            Some(syn::Pat::Ident(name)) => Some(name.ident.to_string()),
+            _ => None,
         }
     }
     struct Raw {
@@ -1016,6 +1045,18 @@ fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
                 self.found += 1;
             }
             syn::visit::visit_expr_method_call(self, call);
+        }
+        fn visit_expr_match(&mut self, matched: &'ast syn::ExprMatch) {
+            if matched.span().start().line <= self.last_line && system_call(&matched.expr) {
+                self.found += matched
+                    .arms
+                    .iter()
+                    .filter(|arm| {
+                        err_binding(&arm.pat).is_some_and(|name| formats(&arm.body, &name))
+                    })
+                    .count();
+            }
+            syn::visit::visit_expr_match(self, matched);
         }
     }
     let mut raw = Raw {
@@ -1590,6 +1631,13 @@ fn the_lint_finds_what_it_should() {
         "fn f() { root.canonicalize().map_err(|e| e.to_string())?; }",
         "fn f() { command.spawn().map_err(|e| format!(\"{} did not start. {}\", n, e))?; }",
         "fn f() { fs::read_dir(p).map_err(|e| e.to_string())?.count(); }",
+        "fn f() { file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?; }",
+        "fn f() { file.read_exact(&mut b).map_err(|e| e.to_string())?; }",
+        "fn f() { tempfile::tempdir().map_err(|e| e.to_string())?; }",
+        "fn f() { tempfile::NamedTempFile::new_in(d).map_err(|e| e.to_string())?; }",
+        "fn f() { options.open(p).map_err(|e| e.to_string())?; }",
+        "fn f() { match fs::read(p) { Ok(b) => b, Err(e) => return Err(e.to_string()) }; }",
+        "fn f() { match fs::read(p) { Ok(b) => b, Err(error) => return Err(format!(\"{error}\")) }; }",
     ] {
         assert_eq!(io(one), 1, "{one}");
     }
@@ -1598,6 +1646,8 @@ fn the_lint_finds_what_it_should() {
         "fn f() { fs::read(p).map_err(|e| FileFault::read(n, &e).message())?; }",
         "fn f() { parse(t).map_err(|e| e.to_string())?; }",
         "fn f() { fs::read(p).map_err(|_| \"Not read.\".to_owned())?; }",
+        "fn f() { match fs::read(p) { Ok(b) => b, Err(e) => return Err(cause(&e)) }; }",
+        "fn f() { match parse(t) { Ok(b) => b, Err(e) => return Err(e.to_string()) }; }",
     ] {
         assert_eq!(io(none), 0, "{none}");
     }

@@ -133,7 +133,10 @@ pub fn check(root: &Path) -> Result<(Vec<String>, usize), String> {
             .display()
             .to_string();
         match fs::read_to_string(&path) {
-            Err(error) => problems.push(format!("{name}:1: {error}")),
+            Err(error) => problems.push(format!(
+                "{name}:1: {}",
+                splat_content::file_fault::cause(&error)
+            )),
             Ok(text) => match crate::timeline::parse(&text) {
                 Err(error) => problems.push(format!("{name}:2: {error}")),
                 Ok(_) => {

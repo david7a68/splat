@@ -179,9 +179,10 @@ fn write(path: &Path, config: &Config) -> Result<(), String> {
     let parent = path.parent().ok_or("No parent folder")?;
     fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
     let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temp.write_all(&bytes).map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
+    let saving = splat_content::file_fault::on_write(path);
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(&saving)?;
+    temp.write_all(&bytes).map_err(&saving)?;
+    temp.persist(path).map_err(|e| saving(e.error))?;
     Ok(())
 }
 

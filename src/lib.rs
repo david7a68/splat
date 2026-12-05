@@ -129,7 +129,7 @@ fn start_process() -> Option<Option<ui_state::InstanceLock>> {
         Ok(lock) => Some(Some(lock)),
         Err(error) => {
             rfd::MessageDialog::new()
-                .set_title("Splat is already open")
+                .set_title("Splat did not start")
                 .set_description(error)
                 .show();
             None
