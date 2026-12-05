@@ -3135,6 +3135,8 @@ fn outcome_words(words: &str) -> design::outcome::Sentence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterPress {
     Undo,
+    /// The Undo of a removed group or encounter (`removals`).
+    UndoRemoval,
     /// The Undo of the encounter draft's own result (`editor_results`).
     UndoEditor,
     ChooseFolder,
@@ -3397,9 +3399,16 @@ pub struct Encounters {
     /// Each group and encounter `Remove` took away this visit, by the note's id, with its own
     /// Undo (`Undo remove encounter <name>`). An entry leaves when its Undo works, at a reload,
     /// and when its note's id or path is in the campaign again (`end_reused_removals`). Only a
-    /// removal of the same note replaces one. Its result in `kept` ends with it
+    /// removal of the same note replaces one. Its result in `removals` ends with it
     /// (`end_gone_removals`).
     removed: std::collections::BTreeMap<Removal, groups::RemovedNote>,
+    /// The removals' results, newest first, apart from `kept`: there can be one per removed
+    /// note, so only the list walks them, once per frame, a line each; the editors and the
+    /// other kinds' ends never do.
+    removals: design::Results<KeptOwner, KeptMark>,
+    /// The store's revision, the held data of each other kind and the campaign at the last end
+    /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
+    kept_seen: Option<(design::memo::Revision, [bool; 5], std::path::PathBuf)>,
     /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
     /// footers show them newest first. The store itself lives as long as the page; a result
     /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
@@ -5361,20 +5370,44 @@ impl Encounters {
         let Some(root) = self.active.as_ref().map(|active| active.path.clone()) else {
             return Vec::new();
         };
-        for (kind, held, _) in alive {
-            if !held {
-                self.kept.owner_changed(&KeptOwner {
-                    root: root.clone(),
-                    kind,
-                });
+        // A result ends when its data went. That can only change with the store or the data
+        // held, so a frame where neither changed ends nothing.
+        let held = alive.map(|(_, held, _)| held);
+        if self.kept_seen.as_ref().is_none_or(|(revision, seen, at)| {
+            *revision != self.kept.revision() || *seen != held || *at != root
+        }) {
+            for (kind, held, _) in alive {
+                if !held {
+                    self.kept.owner_changed(&KeptOwner {
+                        root: root.clone(),
+                        kind,
+                    });
+                }
             }
+            self.kept_seen = Some((self.kept.revision(), held, root.clone()));
         }
+        // Removals are in their own store (`removals`), which only the list walks.
         self.kept
             .newest_first(root.as_path())
             .map(|shown| shown.value().0.kind)
-            .filter(|kind| match kind {
-                KeptResult::Removed(_) => page,
-                kind => alive.iter().any(|(k, _, here)| k == kind && *here),
+            .filter(|kind| alive.iter().any(|(k, _, here)| k == kind && *here))
+            .collect()
+    }
+
+    /// The removals' results as footer lines for this frame, newest first: one pass, a visit
+    /// and a line each. Only the list shows them.
+    fn removal_lines<'f>(
+        &self,
+        frame: &'f design::outcome::PaneFrame,
+    ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
+        let Some(root) = self.active.as_ref() else {
+            return Vec::new();
+        };
+        self.removals
+            .newest_first(root.path.as_path())
+            .map(|shown| {
+                let kind = shown.value().0.kind;
+                shown.outcome(frame, |_| self.kept_outcome(kind))
             })
             .collect()
     }
@@ -5427,7 +5460,7 @@ impl Encounters {
                     .undo(
                         UndoStep::of(Verb::Remove, noun)
                             .tell_apart(name)
-                            .pressed_as(FooterPress::Undo),
+                            .pressed_as(FooterPress::UndoRemoval),
                     )
                     .into()
             }
@@ -5475,6 +5508,9 @@ impl Encounters {
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
+        for line in self.removal_lines(frame) {
+            messages.kept(line);
+        }
         if let Some(error) = &self.error {
             let fault = design::outcome::FaultMessage::new(&EncounterFault::Failed(error.clone()));
             messages.outcome(fault);
@@ -5512,7 +5548,24 @@ impl Encounters {
             }
         });
         self.kept = kept;
-        // An Undo of a removal reads the campaign again, which can end other removals.
+    }
+
+    /// The Undo of a removal its line names by its ticket (`removals`).
+    fn undo_removal(
+        &mut self,
+        ticket: design::results::Ticket,
+        campaign: Option<(&Campaign, &[Module])>,
+    ) {
+        let mut removals = std::mem::take(&mut self.removals);
+        let _ = removals.undo_by(ticket, |mark| {
+            if self.undo_kept(mark.0.kind, campaign) {
+                Ok(())
+            } else {
+                Err(())
+            }
+        });
+        self.removals = removals;
+        // The Undo reads the campaign again, which can end other removals.
         self.end_gone_removals();
     }
 
@@ -5549,7 +5602,7 @@ impl Encounters {
     /// changes, never on a frame.
     fn end_gone_removals(&mut self) {
         let removed = &self.removed;
-        self.kept.end_unreachable(|mark| match mark.0.kind {
+        self.removals.end_unreachable(|mark| match mark.0.kind {
             KeptResult::Removed(id) => removed.contains_key(&id),
             _ => true,
         });
@@ -5711,6 +5764,7 @@ impl Encounters {
         };
         match press.id {
             FooterPress::Undo => self.undo_by_ticket(ticket, Some((active, modules))),
+            FooterPress::UndoRemoval => self.undo_removal(ticket, Some((active, modules))),
             FooterPress::UndoSeparation => self.undo_separation(ctx, ticket, active),
             FooterPress::UndoMember => self.undo_member(ticket),
             FooterPress::UndoEditor => self.undo_editor(ticket),
@@ -5994,7 +6048,11 @@ impl Encounters {
                 // The note owns its result: a new removal of it replaces the old one.
                 let id = Removal(removed.id);
                 self.removed.insert(id, removed);
-                self.stamp_kept(KeptResult::Removed(id));
+                Self::record_kept(
+                    &mut self.removals,
+                    self.active.as_ref(),
+                    KeptResult::Removed(id),
+                );
                 self.reload_snapshot(active, campaigns.modules());
                 self.saved = true;
                 if unsynced.is_some() {

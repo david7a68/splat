@@ -263,6 +263,16 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert_eq!(after.len() + 1, saved.len(), "only that encounter goes");
     shell.capture("encounter-build__14-encounter-removed__1200x800");
+    // Review of PR 1080: a quiet frame visits each removal's result once for each footer it
+    // draws, for its line, and no more: two removals cost twice what one does, never a search
+    // of the others for each.
+    let looked = |shell: &mut Shell| {
+        shell.settle();
+        let before = crate::design::results::projection_work().looked;
+        shell.frame_cost(5);
+        crate::design::results::projection_work().looked - before
+    };
+    let one = looked(&mut shell);
     // R5: removing another encounter, an unrelated object, keeps the first one's Undo: each
     // removal has its own result and its own Undo (a group's removal is the same act).
     let menu = first_target(&mut shell, "id:menu:Encounters/Shrine of Cinders");
@@ -276,6 +286,13 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "the first removal's result stays beside the second's"
     );
     shell.capture("encounter-build__14b-two-encounters-removed__1200x800");
+    let two = looked(&mut shell);
+    assert!(one > 0, "a quiet frame draws the removal's line");
+    assert_eq!(
+        two,
+        2 * one,
+        "quiet frames visit each removal's result once a footer: {one} then {two}"
+    );
     // A turn between the removal and its Undo stays.
     shell.update(|root, _, cx| root.show_page(Page::Run, cx));
     let turn = shell.read(|root| root.app.encounters.run().unwrap().strip().current);
