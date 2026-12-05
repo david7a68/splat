@@ -3595,6 +3595,14 @@ impl Sessions {
             .map(|shown| crate::sessions::recording_title(&shown.path))
     }
 
+    /// Whether the delete dialog's recording goes to the system Trash (else its disk has no
+    /// Trash, and the delete is for good).
+    pub fn gv_delete_to_trash(&self) -> bool {
+        self.confirm_delete
+            .as_ref()
+            .is_some_and(|shown| shown.bin.is_trash())
+    }
+
     /// `Keep the recording`.
     pub fn gv_keep_recording(&mut self) {
         self.confirm_delete = None;

@@ -78,6 +78,11 @@ This reference describes how Splat behaves across pages. The
   remaining parts. Replacing a processed result requires confirmation.
 - The sidebar keeps **Processed** and any warning until a later job replaces the
   result. Opening the session clears the unread notice.
+- **Delete…** asks first. It moves the recording and the files made from it to
+  the system Trash, and the result says so. Splat has no Undo for it: put the
+  files back from the Trash. When the disk has no Trash, the dialog says that
+  the delete is for good and cannot be undone, and its button is **Delete for
+  good**.
 - The run notice leaves room for Undo. The short label keeps the action, amount
   and copy number. Hover for the full text. Sync conflicts appear before
   recording silence, which appears before connection notices.
