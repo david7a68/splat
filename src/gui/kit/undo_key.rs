@@ -138,9 +138,9 @@ struct Drawn {
     labelled: Option<ElementId>,
     /// Whether the window has a drawn frame: before it, where the keyboard is cannot be asked.
     rendered: bool,
-    /// The scopes of the surfaces the DM's last press landed in, innermost first (`end_frame`),
-    /// for the page's keyboard.
-    pressed: Vec<UndoScope>,
+    /// The scope of the innermost surface the DM's last press landed in (`end_frame`), for the
+    /// page's keyboard.
+    pressed: Option<UndoScope>,
     /// Ctrl+Z is down and was heard: a held key acts once.
     held: bool,
     /// The view the frame was drawn for (`begin_frame`).
@@ -198,16 +198,8 @@ fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Keyboard {
         .and_then(|context| context.get(SCOPE_ID).cloned());
     match scope {
         Some(scope) => Keyboard::Scope(UndoScope(scope)),
-        // The innermost surface the last press landed in that this frame still draws: the press
-        // may have closed the inner one (a form's Discard).
-        None if page.is_focused(window) => drawn(window, cx, |drawn| {
-            drawn
-                .pressed
-                .iter()
-                .find(|scope| drawn.regions.iter().any(|(drawn, _)| drawn == *scope))
-                .cloned()
-        })
-        .map_or(Keyboard::Nowhere, Keyboard::Scope),
+        None if page.is_focused(window) => drawn(window, cx, |drawn| drawn.pressed.clone())
+            .map_or(Keyboard::Nowhere, Keyboard::Scope),
         None => Keyboard::Nowhere,
     }
 }
@@ -277,14 +269,12 @@ pub fn end_frame(page: FocusHandle) -> impl IntoElement {
                 // that of the last press there (the row whose menu it was).
                 if phase.capture() && !layer_open(window, cx) {
                     drawn(window, cx, |drawn| {
-                        let mut landed: Vec<_> = drawn
+                        drawn.pressed = drawn
                             .regions
                             .iter()
                             .filter(|(_, at)| at.contains(&event.position))
-                            .collect();
-                        landed.sort_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)));
-                        drawn.pressed =
-                            landed.into_iter().map(|(scope, _)| scope.clone()).collect();
+                            .min_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)))
+                            .map(|(scope, _)| scope.clone());
                     });
                 }
             });

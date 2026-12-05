@@ -291,11 +291,21 @@ fn remove_asks_first() {
     std::fs::write(&manifest, &renamed).unwrap();
     // Ctrl+Z that comes after a change of page, before a frame shows it: the Undo drawn is of
     // the page gone, so nothing is undone.
-    shell.update_then_press(|root, _, cx| root.show_page(Page::World, cx), "ctrl-z");
-    assert!(
-        active(&mut shell).is_some_and(|id| id != first.id),
-        "no Undo of a page gone"
-    );
+    // The key comes in the same turn as the change, before any frame draws it.
+    let pressed = shell.update(|root, window, cx| {
+        root.show_page(Page::World, cx);
+        let keystroke = gpui::Keystroke::parse("ctrl-z").expect("a keystroke");
+        let down = gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let view = root.undo_view(cx);
+        let pressed = crate::gui::kit::undo_key::key_down(&down, &root.focus, view, window, cx);
+        crate::gui::kit::undo_key::key_up(&gpui::KeyUpEvent { keystroke }, window, cx);
+        pressed.flatten().is_some()
+    });
+    assert!(!pressed, "no Undo of a page gone");
     shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
     // Undo of A by Ctrl+Z, which presses the newest Undo of the campaigns pane (A's, the newer
     // of the two): its registration comes back at its place, open again; B stays removed. The

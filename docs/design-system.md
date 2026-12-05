@@ -790,7 +790,7 @@ lines the same way, so a result drawn away from its surface (a DM screen tile's 
 keeps its surface's scope. Nothing is derived from the nearest pane or the page. The key presses the
 newest Undo of the keyboard's scope, as a press on it does: the same press, so the same refusal and its
 reason when a file changed since. Where the keyboard is: a control inside a surface, that surface's scope
-(the innermost); the page itself (no control has it), the innermost surface still drawn that the last press
+(the innermost); the page itself (no control has it), the innermost surface that the last press
 on the page landed in (a press on a menu or a dialog does not count); else none. A text field, a note editor
 or an open find bar keeps Ctrl+Z for its own edits; an open menu, dialog or other layer takes none; the Run
 page claims the key while the run runs (`UndoScope::surface_claimed`): the run's one Undo, and no other

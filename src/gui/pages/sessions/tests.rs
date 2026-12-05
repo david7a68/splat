@@ -4477,8 +4477,7 @@ fn plan_group_assembly() {
         shell.bounds("Back to the plan").is_none(),
         "the plan is back"
     );
-    // The press closed the editor it landed in; the plan around it is still drawn, and the
-    // Undo is the plan's: Ctrl+Z presses it.
+    // The Undo is the plan's, and the keyboard is in the plan: Ctrl+Z presses it.
     shell.press("ctrl-z");
     assert!(shell.read(|root| root.app.encounters.group_open_in_plan()));
 

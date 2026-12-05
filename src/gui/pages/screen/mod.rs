@@ -612,14 +612,23 @@ pub(crate) fn render(
             (area, Some(band), tiles)
         }
     };
-    let mut lines = std::mem::take(&mut root.pages.screen.embedded_results);
-    lines.extend(encounter_result(root, window, cx));
-    lines.extend(tiles);
+    // A result a tile asked for is in that tile's scope: Lookup's copy of it (Trackers beside the
+    // grid shows the same result) gives way, so Ctrl+Z in the tile reaches it.
+    let mut asked = tiles;
     if let Some(from @ crate::trackers::view::AskedIn::Tile { .. }) =
         root.app.trackers.result_origin().cloned()
     {
-        lines.extend(tracker_result(root, from, window, cx));
+        asked.extend(tracker_result(root, from, window, cx));
     }
+    let mut lines: Vec<_> = std::mem::take(&mut root.pages.screen.embedded_results)
+        .into_iter()
+        .filter(|line| {
+            line.order
+                .is_none_or(|order| asked.iter().all(|tile| tile.order != Some(order)))
+        })
+        .collect();
+    lines.extend(encounter_result(root, window, cx));
+    lines.extend(asked);
     let results = footer(root, lines, window, cx);
     let dialog = settings::dialog(root, window, cx)
         .or_else(|| arrange::rename_dialog(root, cx))

@@ -6469,6 +6469,16 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.press("alt-1 1");
         assert_eq!(race_clock(&mut shell), 20, "1 is Enter room");
         assert_eq!(newest_change(&mut shell), from_tile, "the same change");
+        // Trackers beside the grid shows the same result; it stays the tile's: Ctrl+Z in the
+        // tile presses its Undo.
+        shell.press("ctrl-z");
+        assert_eq!(
+            race_clock(&mut shell),
+            10,
+            "beside Trackers, the tile's Undo"
+        );
+        shell.press("1");
+        assert_eq!(race_clock(&mut shell), 20);
         // Tab reaches the first button, which draws the focus ring; the digits stay the tile's.
         shell.press("tab");
         assert!(
