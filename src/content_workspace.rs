@@ -2379,14 +2379,18 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
             ("splat_origin", Some(entry.id.to_string().into())),
         ],
     )?;
-    // An encounter's own setting: the copy starts as any new encounter does.
-    if let Some(mut setup) = entry.fields.get("splat_encounter").cloned()
+    // An encounter's own setting: the copy starts as any new encounter does. The setup is
+    // written where the note keeps it (`patch_model`: its table and its data block).
+    if let Some(mut setup) = Entry::parse(&entry.path, &text)?
+        .fields
+        .get("splat_encounter")
+        .cloned()
         && setup
             .as_mapping_mut()
             .and_then(|setup| setup.remove("repeatable"))
             .is_some()
     {
-        text = patch_fields(&text, &[("splat_encounter", Some(setup))])?;
+        text = content::formats::patch_model(&text, &[("splat_encounter", Some(setup))])?;
     }
     // Rename only the first matching H1. Keep all other prose and citations.
     let body_start = text.find("\n---").map(|at| at + "\n---".len()).unwrap_or(0);

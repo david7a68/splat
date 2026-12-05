@@ -4085,28 +4085,37 @@ impl Encounters {
         ids
     }
 
-    /// An ended saved run of the encounter `name`, as if the last read found it.
+    /// An ended saved run of the encounter `name`, as if the last read found it; with `ended`
+    /// false, that run is gone again.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn simulate_ended_run(&mut self, name: &str) {
+    pub fn simulate_ended_run(&mut self, name: &str, ended: bool) {
+        const PATH: &str = "simulated.json";
         let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
         let source = snapshot
             .templates
             .iter()
             .find(|template| template.name == name)
             .map(|template| template.id);
-        let mut rows: Vec<_> = snapshot.runs.iter().cloned().collect();
-        rows.push(crate::encounter_run::SavedRunInfo {
-            path: "simulated.json".into(),
-            id: Some(Uuid::new_v4()),
-            source,
-            encounter: name.to_owned(),
-            label: "Round 2".into(),
-            standing: crate::encounter_run::Standing::Ended,
-            setup: false,
-            saved_at: Some(crate::hermetic::now()),
-            unsent: Vec::new(),
-            seen: None,
-        });
+        let mut rows: Vec<_> = snapshot
+            .runs
+            .iter()
+            .filter(|row| row.path != std::path::Path::new(PATH))
+            .cloned()
+            .collect();
+        if ended {
+            rows.push(crate::encounter_run::SavedRunInfo {
+                path: PATH.into(),
+                id: Some(Uuid::new_v4()),
+                source,
+                encounter: name.to_owned(),
+                label: "Round 2".into(),
+                standing: crate::encounter_run::Standing::Ended,
+                setup: false,
+                saved_at: Some(crate::hermetic::now()),
+                unsent: Vec::new(),
+                seen: None,
+            });
+        }
         snapshot.take_run_list(Ok(rows), false);
     }
 

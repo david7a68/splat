@@ -540,12 +540,17 @@ fn a_new_encounter_is_built_saved_and_removed() {
     // The source holds what a copy keeps (its roster, notes and loot) and what it does not: a
     // key (a key names one entry), `Keep in Ready when played`, and `\r\n` line endings.
     let shrine = encounters.join("Shrine of Cinders.md");
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click("Keep in Ready when played");
+    shell.click("Save encounter");
+    shell.click("id:encounter-back");
+    ready(&mut shell);
     let plain = std::fs::read_to_string(&shrine).unwrap();
-    assert!(plain.contains("\nsplat_encounter:\n"), "{plain}");
+    assert!(plain.contains("repeatable"), "{plain}");
     let marked = plain
         .replacen(
-            "\nsplat_encounter:\n",
-            "\nsplat_key: visual:encounters/shrine\nsplat_encounter:\n  repeatable: true\n",
+            "\nsplat_name: Shrine of Cinders\n",
+            "\nsplat_key: visual:encounters/shrine\nsplat_name: Shrine of Cinders\n",
             1,
         )
         .trim_end()
@@ -589,7 +594,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "the source has a key and Keep in Ready when played"
     );
     assert_eq!(
-        (made.key, made_repeat),
+        (made.key.clone(), made_repeat),
         (None, None),
         "the copy has no key, and is not kept in Ready when played"
     );
@@ -597,20 +602,22 @@ fn a_new_encounter_is_built_saved_and_removed() {
         made_setup, from_setup,
         "the copy has the same roster and sides"
     );
-    assert_eq!(made.body, from.body, "the copy has the same notes and loot");
-    assert!(made.body.contains("- Iron key"), "{}", made.body);
+    let prose = splat_content::content::list_formats::prose;
     assert_eq!(
-        made.fields
-            .get("splat_origin")
-            .and_then(|origin| origin.as_str()),
-        Some(from.id.to_string().as_str()),
-        "the copy names its source"
+        prose(&made),
+        prose(&from),
+        "the copy has the same notes and loot"
+    );
+    assert!(prose(&made).contains("- Iron key"), "{}", prose(&made));
+    assert!(
+        copy.contains(&format!("\nsplat_origin: {}\n", from.id)),
+        "the copy names its source: {copy}"
     );
     // A saved run of the copy keeps its file: its Undo refuses, as Remove does.
     shell.update(|root, _, _| {
         root.app
             .encounters
-            .simulate_ended_run("Shrine of Cinders copy");
+            .simulate_ended_run("Shrine of Cinders copy", true);
     });
     shell.click("Undo copy encounter Shrine of Cinders copy");
     assert!(
@@ -621,7 +628,11 @@ fn a_new_encounter_is_built_saved_and_removed() {
         &mut shell,
         "Shrine of Cinders copy stays. Its saved runs keep it. Delete them first."
     ));
-    reload(&mut shell);
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .simulate_ended_run("Shrine of Cinders copy", false);
+    });
     shell.click("id:encounter-back");
     ready(&mut shell);
     duplicate(&mut shell);
