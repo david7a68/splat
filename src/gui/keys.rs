@@ -270,17 +270,15 @@ pub(crate) fn quit(
     }
 }
 
-/// F6 and Shift+F6 (`kit::pane_step`): over the page, never under a modal.
+/// F6 and Shift+F6 (`kit::pane_step`, which waits under any raised layer, the close prompt too).
 fn step_pane(
     root: &mut SplatRoot,
     forward: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if !root.modal_open(cx) {
-        kit::pane_step::step(forward, &root.focus, window, cx);
-        cx.notify();
-    }
+    kit::pane_step::step(forward, &root.focus, window, cx);
+    cx.notify();
 }
 
 pub(crate) fn next_pane(

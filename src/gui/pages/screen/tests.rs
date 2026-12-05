@@ -3129,6 +3129,26 @@ fn entry_tile_search() {
         Some("pins"),
         "choosing Entry gives its tile the keyboard"
     );
+    // With its results showing (a raised layer), F6 and Shift+F6 leave the keyboard in the
+    // search, so its Escape still closes it.
+    shell.type_text("gob");
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let in_search = focused(&mut shell);
+    assert!(
+        in_search.is_some()
+            && shell.update(|_, window, cx| crate::gui::kit::layer::raised_drawn(window, cx)),
+        "the search has the keyboard and its results show"
+    );
+    shell.press("f6");
+    assert!(
+        focused(&mut shell) == in_search,
+        "F6 leaves the keyboard in the search"
+    );
+    shell.press("shift-f6");
+    assert!(
+        focused(&mut shell) == in_search,
+        "Shift+F6 leaves the keyboard in the search"
+    );
     shell.press("escape");
     assert!(
         shell.bounds("Search entries to pin").is_none(),
