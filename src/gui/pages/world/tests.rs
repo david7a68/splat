@@ -1201,7 +1201,13 @@ fn world_broken_note_repair() {
 #[test]
 fn world_escape_closes_a_picker() {
     let mut shell = world("world-escape", default_size());
-    entry(&mut shell, "Locations/Old Yard.md", "Old Yard", "location", "");
+    entry(
+        &mut shell,
+        "Locations/Old Yard.md",
+        "Old Yard",
+        "location",
+        "",
+    );
     let rook = flat_entry(
         &mut shell,
         "NPCs/Rook.md",
@@ -1209,8 +1215,20 @@ fn world_escape_closes_a_picker() {
         "splat_type: npc\nsplat_in: '[[Old Yard]]'",
         "Keeps the yard.\n",
     );
-    let north = entry(&mut shell, "Locations/North/Gate House.md", "Gate House", "location", "");
-    let south = entry(&mut shell, "Locations/South/Gate House.md", "Gate House", "location", "");
+    let north = entry(
+        &mut shell,
+        "Locations/North/Gate House.md",
+        "Gate House",
+        "location",
+        "",
+    );
+    let south = entry(
+        &mut shell,
+        "Locations/South/Gate House.md",
+        "Gate House",
+        "location",
+        "",
+    );
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.click("Change Place");
@@ -1244,14 +1262,42 @@ fn world_escape_closes_a_picker() {
     );
     reload(&mut shell, None);
     shell.click("Change Stat block");
-    assert!(shell.bounds("Find a stat block").is_some(), "its search is open");
+    assert!(
+        shell.bounds("Find a stat block").is_some(),
+        "its search is open"
+    );
     shell.press("escape");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_none()));
-    assert!(shell.bounds("Find a stat block").is_none(), "and its search");
+    assert!(
+        shell.bounds("Find a stat block").is_none(),
+        "and its search"
+    );
     assert_eq!(
         shell.read(|root| root.app.world_page.selected()),
         Some(rook)
     );
+    // The picker at the smallest window: its layer stays clear of the window's edge.
+    let mut shell = world("world-escape", size(px(960.0), px(1080.0)));
+    entry(
+        &mut shell,
+        "Locations/Old Yard.md",
+        "Old Yard",
+        "location",
+        "",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_in: '[[Old Yard]]'",
+        "Keeps the yard.\n",
+    );
+    reload(&mut shell, Some(rook));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    shell.click("Change Place");
+    shell.type_text("old");
+    assert!(shell.bounds("Create location “old”").is_some());
+    shell.capture("world-escape__02-picker-open__960x1080");
 }
 
 /// A file renamed outside Splat: the note offers both renames; `Rename the note` writes the

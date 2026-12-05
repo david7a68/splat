@@ -1558,7 +1558,9 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
                 key: row.key,
                 words: row.words.into(),
                 detail: row.detail.map(|detail| match detail {
-                    ChoiceDetail::File(owner) if creature => kit::picker::Detail::Words(owner.into()),
+                    ChoiceDetail::File(owner) if creature => {
+                        kit::picker::Detail::Words(owner.into())
+                    }
                     ChoiceDetail::File(path) => kit::picker::Detail::Path(path.into()),
                     ChoiceDetail::Place(place) => {
                         kit::picker::Detail::Words(format!("Note {place}").into())

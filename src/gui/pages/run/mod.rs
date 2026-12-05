@@ -275,6 +275,7 @@ fn arrivals_prepare(
         return Vec::new();
     };
     run.keep_offered_lines();
+    run.keep_arrival_offer();
     let _ = run.arrival_words();
     let frame = design::outcome::PaneFrame::new();
     let mut messages = design::outcome::Messages::new();

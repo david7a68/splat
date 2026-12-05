@@ -1464,6 +1464,14 @@ impl Run {
         Some(format!("{who} joined at\u{a0}{totals}."))
     }
 
+    /// Arrivals' rows and Find a group's list (`ArrivalOffer::keep`), made again only when the
+    /// groups, the encounter or the plan changed.
+    pub fn keep_arrival_offer(&mut self) {
+        let revision = self.groups_revision();
+        self.arrival_offer
+            .keep(self.groups.as_ref(), revision, self.source, &self.planned);
+    }
+
     /// Point 1 of the fourth review: a group that is no longer offered here
     /// (`OfferedGroups::of`, as this list shows them) drops its kept Arrivals line. It runs where
     /// the list is built, also when the list is empty, once for each read of the groups.

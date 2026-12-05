@@ -10,9 +10,11 @@ use gpui::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     Pixels, SharedString, Styled, Window, div, prelude::*, px,
 };
+use splat_content::matching::choices::{ChoiceDetail, Found};
 use splat_party::combat_sync::SyncState;
 use std::rc::Rc;
 use theme::{Density, Type, TypeExt, colors};
+use uuid::Uuid;
 
 /// The panel, `width` wide, with its gutter and hairline on the left.
 pub(super) fn render(
@@ -1654,8 +1656,9 @@ pub(super) fn prep(
     column.into_any_element()
 }
 
-/// Arrivals (`groups_tab`): a creature to find or make up, then the campaign's encounter groups
-/// with their Add.
+/// Arrivals (`groups_tab`): a creature to find or make up, then the campaign's encounter groups:
+/// Find a group over every one, and a row with its Add for this encounter's, the plan's and the
+/// chosen ones.
 fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     // One block for every group, no wider than a list, so the controls keep one column.
@@ -1665,7 +1668,8 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
         .flex_col()
         .gap(theme::XS)
         .max_w(theme::LIST_MEASURE);
-    if run.groups.as_ref().is_some_and(|groups| !groups.is_empty()) {
+    let offer = &run.arrival_offer;
+    if !offer.own.is_empty() || !offer.planned.is_empty() || offer.picks().next().is_some() {
         column = column.child(kit::help("Drag a group name to the list, or use Add."));
     }
     column = column
@@ -1706,35 +1710,45 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
             )
             .into_any_element();
     }
-    let offered = crate::encounter_run::OfferedGroups::of(&groups, run.source);
-    let in_plan = |group: &std::sync::Arc<crate::encounter_run::RunGroup>| {
-        run.planned
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(&group.name))
-    };
-    let (planned, any): (Vec<_>, Vec<_>) = offered.any.iter().cloned().partition(in_plan);
-    let labelled = !offered.own.is_empty() || !planned.is_empty() || !offered.other.is_empty();
-    if !labelled {
-        column = column.child(kit::label("Encounter groups", offered.any.len()));
-    }
+    // The rows: this encounter's groups, the plan's, then the ones chosen in Find a group, all a
+    // few; every other group is found there (`ArrivalOffer`).
+    let offer = &run.arrival_offer;
+    let picks: Vec<_> = offer.picks().cloned().collect();
+    column = column
+        .child(kit::label("Encounter groups", offer.len()))
+        .child(
+            kit::Picker::new(
+                "run-arrival-find-group",
+                "Find a group",
+                GroupChoices {
+                    leave_out: offer.shown(),
+                },
+                cx,
+            )
+            .search_name("Search groups")
+            .placeholder("Find a group")
+            .width(block)
+            .on_pick(|root, pick, _, cx| {
+                if let kit::picker::Pick::Row(id) = pick
+                    && let Some(run) = root.app.encounters.run_mut()
+                {
+                    run.arrival_offer.pick(id);
+                }
+                cx.notify();
+            }),
+        );
     for (heading, list) in [
-        ("For this encounter", offered.own.as_slice()),
-        ("In tonight’s plan", planned.as_slice()),
-        ("For any encounter", any.as_slice()),
-        ("For one encounter", offered.other.as_slice()),
+        ("For this encounter", offer.own.as_slice()),
+        ("In tonight’s plan", offer.planned.as_slice()),
+        ("Chosen", picks.as_slice()),
     ] {
-        if labelled && !list.is_empty() {
+        if !list.is_empty() {
             column = column.child(kit::heading(
                 kit::Heading::Group {
                     title: heading,
                     count: list.len(),
                 },
                 false,
-            ));
-        }
-        if heading == "For one encounter" && !list.is_empty() {
-            column = column.child(kit::help(
-                "This run does not say which encounter it came from, so the groups of every encounter show.",
             ));
         }
         for group in list {
@@ -1744,6 +1758,65 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
         }
     }
     column.into_any_element()
+}
+
+/// Find a group's rows: every offered group by its name index (`ArrivalOffer::choices`), less
+/// the ones that show as rows.
+struct GroupChoices {
+    leave_out: Vec<Uuid>,
+}
+
+impl kit::PickerSource<SplatRoot> for GroupChoices {
+    type Key = Uuid;
+    type Matches = Option<Found>;
+    type Revision = Option<u64>;
+
+    fn revision(&self, root: &SplatRoot) -> Option<u64> {
+        root.app
+            .encounters
+            .run()
+            .map(|run| run.arrival_offer.serial)
+    }
+
+    fn find(&self, root: &SplatRoot, words: &str) -> Option<Found> {
+        let run = root.app.encounters.run()?;
+        Some(run.arrival_offer.choices.find(words, &self.leave_out))
+    }
+
+    fn count(&self, found: &Option<Found>) -> usize {
+        found.as_ref().map_or(0, Found::len)
+    }
+
+    fn rows(
+        &self,
+        root: &SplatRoot,
+        found: &Option<Found>,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<Uuid>> {
+        let (Some(run), Some(found)) = (root.app.encounters.run(), found) else {
+            return Vec::new();
+        };
+        run.arrival_offer
+            .choices
+            .rows(found, range)
+            .into_iter()
+            .map(|row| kit::PickerRow {
+                key: row.key,
+                words: row.words.into(),
+                detail: row.detail.map(|detail| match detail {
+                    ChoiceDetail::File(path) => kit::picker::Detail::Path(path.into()),
+                    ChoiceDetail::Place(place) => {
+                        kit::picker::Detail::Words(format!("Group {place}").into())
+                    }
+                }),
+            })
+            .collect()
+    }
+
+    fn position(&self, root: &SplatRoot, found: &Option<Found>, key: &Uuid) -> Option<usize> {
+        let run = root.app.encounters.run()?;
+        run.arrival_offer.choices.position(found.as_ref()?, key)
+    }
 }
 
 /// Arrivals' party members who are not present in the fight (`members_to_join`), under their
@@ -1912,6 +1985,11 @@ fn group_row(
     let status = run.group_status(group, run.group_joined(group));
     let blocked = run.add_waits_words(group);
     let total = run.group_totals.get(&id).cloned().unwrap_or_default();
+    // A group just chosen in Find a group: its total takes the keyboard, for one frame.
+    let focus = run.arrival_offer.focus.get() == Some(id);
+    if focus {
+        run.arrival_offer.focus.set(None);
+    }
     let small = |words: &str| super::measure::width(window, Type::Small, words);
     // A title leads with the drag glyph, drawn as its own icon before the name (`grip`): it is
     // measured as it is drawn, the icon, the gap, then the name.
@@ -2090,6 +2168,7 @@ fn group_row(
                     )
                     .placeholder("Roll")
                     .name(format!("Initiative total for {name}"))
+                    .focus(focus)
                     .disabled(group.problem.is_some())
                     .on_change(
                         cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {

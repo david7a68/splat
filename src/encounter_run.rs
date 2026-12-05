@@ -99,6 +99,115 @@ pub struct OfferedGroups {
     /// Groups for an encounter, when the run cannot say which encounter it is.
     pub other: Vec<Arc<RunGroup>>,
 }
+/// Arrivals' groups (`keep_arrival_offer`): the groups for this encounter and tonight's plan's
+/// as rows, every offered group in Find a group's list (`kit::Picker`), and the groups the DM
+/// chose there, each a row until the run closes. Made once for each read of the groups or change
+/// of the plan, never at a frame: a campaign's groups can be thousands.
+#[derive(Default)]
+pub struct ArrivalOffer {
+    /// What the rows and the list were made from: the groups' read, the run's encounter and the
+    /// plan's names.
+    made: Option<(crate::design::memo::Revision, Option<Uuid>, Vec<String>)>,
+    /// The groups for this encounter: a few.
+    pub own: Vec<Arc<RunGroup>>,
+    /// The groups for any encounter that tonight's plan names: a few.
+    pub planned: Vec<Arc<RunGroup>>,
+    /// Every offered group, in the read's order, with its name index: Find a group's list.
+    pub choices: Arc<splat_content::matching::choices::ChoiceList<Uuid>>,
+    by_id: std::collections::HashMap<Uuid, Arc<RunGroup>>,
+    /// The groups the DM chose in Find a group, newest first.
+    picks: Vec<Uuid>,
+    /// Moves on with each change of the list or of what it leaves out: the picker's revision.
+    pub serial: u64,
+    /// The group whose total takes the keyboard in the next frame: the one just chosen.
+    pub focus: std::cell::Cell<Option<Uuid>>,
+}
+
+impl ArrivalOffer {
+    /// Make the rows and the list again when the groups, the encounter or the plan changed.
+    /// A chosen group that is no longer offered goes.
+    pub fn keep(
+        &mut self,
+        groups: Option<&Arc<Vec<Arc<RunGroup>>>>,
+        revision: crate::design::memo::Revision,
+        source: Option<Uuid>,
+        planned: &[String],
+    ) {
+        if self
+            .made
+            .as_ref()
+            .is_some_and(|(at, from, plan)| *at == revision && *from == source && plan == planned)
+        {
+            return;
+        }
+        self.made = Some((revision, source, planned.to_vec()));
+        let offered = groups.map_or_else(OfferedGroups::default, |groups| {
+            OfferedGroups::of(groups, source)
+        });
+        let in_plan = |group: &Arc<RunGroup>| {
+            planned
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&group.name))
+        };
+        self.planned = offered
+            .any
+            .iter()
+            .filter(|group| in_plan(group))
+            .cloned()
+            .collect();
+        let all: Vec<Arc<RunGroup>> = offered
+            .own
+            .iter()
+            .chain(&offered.any)
+            .chain(&offered.other)
+            .cloned()
+            .collect();
+        self.own = offered.own;
+        self.choices = Arc::new(splat_content::matching::choices::ChoiceList::new(
+            all.iter()
+                .map(|group| (group.id, group.name.clone(), Some(group.path.clone()))),
+        ));
+        self.by_id = all.into_iter().map(|group| (group.id, group)).collect();
+        self.picks.retain(|id| self.by_id.contains_key(id));
+        self.serial += 1;
+    }
+
+    /// The groups the DM chose, newest first.
+    pub fn picks(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
+        self.picks.iter().filter_map(|id| self.by_id.get(id))
+    }
+
+    /// Every offered group.
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+
+    /// The groups that already show as rows: Find a group leaves them out.
+    pub fn shown(&self) -> Vec<Uuid> {
+        self.own
+            .iter()
+            .chain(&self.planned)
+            .map(|group| group.id)
+            .chain(self.picks.iter().copied())
+            .collect()
+    }
+
+    /// The DM chose `id` in Find a group: its row comes first, and its total takes the keyboard.
+    pub fn pick(&mut self, id: Uuid) {
+        if !self.by_id.contains_key(&id) {
+            return;
+        }
+        self.picks.retain(|pick| *pick != id);
+        self.picks.insert(0, id);
+        self.focus.set(Some(id));
+        self.serial += 1;
+    }
+}
+
 impl OfferedGroups {
     pub fn of(groups: &[Arc<RunGroup>], encounter: Option<Uuid>) -> Self {
         let mut offered = Self::default();
@@ -384,6 +493,8 @@ pub struct Run {
         crate::difficulty::Kept<Uuid, Option<crate::difficulty::Fitted>, ArrivalLineKey>,
     /// The groups' revision that `arrival_lines` was last trimmed to.
     pub arrival_lines_seen: Option<crate::design::memo::Revision>,
+    /// Arrivals' rows and its Find a group list (`keep_arrival_offer`).
+    pub arrival_offer: ArrivalOffer,
     /// How often frames asked for the Arrivals words, and how often they were worked out.
     #[cfg(any(test, feature = "test-support"))]
     pub arrival_counts: (usize, usize),
@@ -937,6 +1048,7 @@ impl Run {
             #[cfg(any(test, feature = "test-support"))]
             arrival_counts: (0, 0),
             arrival_summaries: None,
+            arrival_offer: ArrivalOffer::default(),
             totals_revision: 0,
             reads_from: None,
             groups_read: crate::design::memo::Revised::new(()),
@@ -4714,6 +4826,7 @@ impl Run {
             #[cfg(any(test, feature = "test-support"))]
             arrival_counts: (0, 0),
             arrival_summaries: None,
+            arrival_offer: ArrivalOffer::default(),
             totals_revision: 0,
             reads_from: None,
             groups_read: crate::design::memo::Revised::new(()),

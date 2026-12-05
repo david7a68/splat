@@ -1102,7 +1102,9 @@ pub(super) fn edit_form(
             );
         }
         if picker_key == Some(key) {
-            form = form.child(super::reader::picker(root, host, item, index, true, window, cx));
+            form = form.child(super::reader::picker(
+                root, host, item, index, true, window, cx,
+            ));
         }
     }
     form = form.child(kit::field(

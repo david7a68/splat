@@ -13,11 +13,11 @@ use crate::{
     world::{self, Go, Nav, Reader, Role, lines::Line},
 };
 use splat::content::{Entry, Reference};
+use splat_content::matching::choices::ChoiceList;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, mpsc},
 };
-use splat_content::matching::choices::ChoiceList;
 use uuid::Uuid;
 
 use crate::matching::{self, Rank, TextWords, Typed, names_lower_word};
@@ -1637,7 +1637,11 @@ impl ContentIndex {
                 places: ChoiceList::new(places.map(|&at| row(at))),
                 creatures: ChoiceList::new(self.creatures.iter().map(|&at| {
                     let item = &self.items[at];
-                    (item.entry.id, item.entry.name.clone(), Some(item.owner.clone()))
+                    (
+                        item.entry.id,
+                        item.entry.name.clone(),
+                        Some(item.owner.clone()),
+                    )
                 })),
             }
         })

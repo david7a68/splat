@@ -799,7 +799,11 @@ impl Reader {
         draft_groups: Option<&[Value]>,
     ) -> Vec<Uuid> {
         let mut out = vec![item.entry.id];
-        if self.picker.as_ref().is_some_and(|picker| picker.key == "part_of") {
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.key == "part_of")
+        {
             out.extend(
                 Self::picker_groups(item, draft_groups)
                     .iter()
@@ -812,7 +816,11 @@ impl Reader {
 
     /// Part of's `Remove <group>` names, one for each group, while its picker is open.
     pub fn picker_removes(&self, item: &Item, draft_groups: Option<&[Value]>) -> Vec<String> {
-        if self.picker.as_ref().is_none_or(|picker| picker.key != "part_of") {
+        if self
+            .picker
+            .as_ref()
+            .is_none_or(|picker| picker.key != "part_of")
+        {
             return Vec::new();
         }
         Self::picker_groups(item, draft_groups)
