@@ -1379,15 +1379,69 @@ fn creature_filter() {
     shell.click("Filter Type: Dragon");
     shell.click("Filter creatures");
     assert!(shell.bounds("Remove filter Type: Dragon").is_some());
+
+    // Spells filter by level and class, items by rarity, each from its own facts. Another kind's
+    // chosen facts neither show nor filter there, and stay for when the DM goes back.
+    shell.click("Spells");
+    let (heading, spells) = list_heading(&mut shell);
+    assert_eq!(heading, None, "the creatures' filter does not filter spells");
+    assert!(shell.bounds("Remove filter Type: Dragon").is_none());
+    shell.click("Filter spells");
+    assert!(
+        shell.bounds("Habitat").is_none() && shell.bounds("Rarity").is_none(),
+        "the spells' menu has only spell facts: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.click("Level");
+    shell.click("Filter Level: 3");
+    shell.click("Level (1)");
+    shell.click("Class");
+    shell.click("Filter Class: Ranger");
+    shell.capture("creature-filter__03-spells__1200x800");
+    shell.click("Filter spells");
+    let (heading, rangers) = list_heading(&mut shell);
+    assert_eq!(heading, Some("Matches"));
+    assert!(
+        rangers > 0 && rangers < spells,
+        "level 3 ranger spells: {rangers} of {spells}"
+    );
+    shell.click("Remove filter Class: Ranger");
+    let third = list_heading(&mut shell).1;
+    assert!(third > rangers, "more level 3 spells than ranger ones: {third}");
+    shell.click("Items");
+    let items = list_heading(&mut shell).1;
+    shell.click("Filter items");
+    shell.click("Rarity");
+    shell.click("Filter Rarity: Legendary");
+    shell.click("Filter items");
+    let legendary = list_heading(&mut shell).1;
+    assert!(
+        legendary > 0 && legendary < items,
+        "legendary items: {legendary} of {items}"
+    );
+    shell.click("Creatures");
+    assert!(shell.bounds("Remove filter Type: Dragon").is_some());
+    assert!(shell.bounds("Remove filter Level: 3").is_none());
     shell.click("Clear filters");
     assert!(shell.read(|root| root.app.library.filter().is_empty()));
     assert_eq!(list_heading(&mut shell), (None, 336));
 
-    // Search terms find by facts; the bar stays under the search.
+    // Search terms find by facts; the bar stays under the search, with every kind's facts: the
+    // spells' and items' chosen values are in force there, as chips.
     shell.click("id:library-search");
     shell.type_text("immune:fire cr:17+");
+    assert!(shell.bounds("Filter entries").is_some());
+    assert!(shell.bounds("Remove filter Rarity: Legendary").is_some());
+    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with("No entries match these filters")),
+        "the empty list names the filters"
+    );
+    shell.click("Clear filters");
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
-    assert!(shell.bounds("Filter creatures").is_some());
     shell.capture("creature-filter__02-search-terms__1200x800");
 
     // A fact the scope's creatures lack is not in the menu, and Escape does not close it: the

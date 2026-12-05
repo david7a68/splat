@@ -53,6 +53,25 @@ impl Section {
         }
     }
 
+    /// The kind whose facts this section filters by, or None for a section with no filter.
+    pub fn filtered(self) -> Option<splat::content::creature_filter::Filtered> {
+        use splat::content::creature_filter::Filtered;
+        match self {
+            Self::Creatures => Some(Filtered::Creature),
+            Self::Spells => Some(Filtered::Spell),
+            Self::Items => Some(Filtered::Item),
+            Self::All
+            | Self::Characters
+            | Self::Rules
+            | Self::Glossary
+            | Self::Encounters
+            | Self::World
+            | Self::Other
+            | Self::Unreadable
+            | Self::PackageDetails => None,
+        }
+    }
+
     pub fn for_entry(entry: &Entry) -> Self {
         Self::for_kind(category(entry))
     }

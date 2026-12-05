@@ -503,8 +503,8 @@ impl LibraryIndex {
         self.scope(scope).map_or(&[], |notes| &notes.unreadable)
     }
 
-    /// The filter menu's choices: each fact's values among the creatures in `scope`, with how
-    /// many have each. Worked out the first time a menu asks for them on this scope.
+    /// The filter menu's choices: each fact's values among the entries in `scope` that have
+    /// facts (creatures, spells, items), with how many have each. Worked out the first time a menu asks for them on this scope.
     pub fn choices(&self, loaded: &Loaded, scope: Scope) -> Choices {
         self.scope(scope).map_or_else(Choices::default, |notes| {
             notes
@@ -542,7 +542,8 @@ impl LibraryIndex {
         query: &str,
         filter: &Filter,
     ) -> Found {
-        let filtering = (section == Section::Creatures || !query.is_empty()) && !filter.is_empty();
+        // The caller gives the filter in force (`Library::filter`): empty where the list has none.
+        let filtering = !filter.is_empty();
         let parsed = Query::parse(query);
         let typed = Typed::new(&parsed.words);
         // With no words and no facts, the rule keeps the section's notes (an unreadable kind's,
@@ -681,7 +682,8 @@ mod tests {
         query: &str,
         filter: &Filter,
     ) -> (Vec<usize>, usize) {
-        let filtering = (section == Section::Creatures || !query.is_empty()) && !filter.is_empty();
+        // The caller gives the filter in force (`Library::filter`): empty where the list has none.
+        let filtering = !filter.is_empty();
         let parsed = Query::parse(query);
         let typed = Typed::new(&parsed.words);
         let facets = loaded.facets();

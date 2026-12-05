@@ -60,12 +60,15 @@ This reference describes how Splat behaves across pages. The
   Home, End, Page Up and Page Down, and Escape clears the search's words. Back
   shows the list where you left it. A World note or an encounter of the open
   campaign has **Open in World** or **Open in Encounters**.
-- Creature filters are available in Library browsing, Library search and
-  encounter search. Filter by habitat, type, size, alignment, challenge, movement,
-  senses, languages, resistances, immunities or vulnerabilities. Remove a filter
-  by selecting its chip. Search also accepts terms such as `darkvision`,
-  `habitat:forest`, `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire` and
-  `lang:"deep speech"`. Habitat `Any` matches every habitat.
+- Filters are available in the Library's Creatures, Spells and Items, in Library
+  search and in encounter search. Filter creatures by habitat, type, size,
+  alignment, challenge, movement, senses, languages, resistances, immunities or
+  vulnerabilities; spells by level and class; items by rarity. Each kind keeps
+  its own filters; a search applies all of them. Remove a filter by selecting
+  its chip. Search also accepts terms such as `darkvision`, `habitat:forest`,
+  `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire`, `lang:"deep speech"`,
+  `level:3`, `class:ranger` and `rarity:rare`. Habitat `Any` matches every
+  habitat.
 - Stat block readers show each set value once. A creature's CR supplies missing
   XP and proficiency bonus. Mismatches get a warning unless they describe a
   lair. Built-in creatures get habitat data from `scripts/srd_inputs/habitats.yaml`.

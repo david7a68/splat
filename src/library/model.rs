@@ -7,6 +7,7 @@ use crate::design::outcome::Fault as _;
 pub use crate::design::outcome::plain::PlainLine as FooterLine;
 pub use crate::matching::CLOSE_NAMES;
 use crate::state_context::StateContext;
+use splat::content::creature_filter::Facet;
 use std::sync::Arc;
 
 // ---------------------------------------------------------------------------------------------
@@ -66,20 +67,23 @@ pub fn row_subtitle(
 
 /// The empty list's sentence, and whether `Search Everything` follows it (a wider scope can find
 /// more).
+/// `filtered`: the entries a filter in force finds (`creatures`, `entries`), or None.
 pub fn list_empty_words(
     campaigns: &Campaigns,
     scope: Scope,
-    filtered: bool,
+    filtered: Option<&str>,
     searching: bool,
 ) -> (String, bool) {
-    let wider = (filtered || searching) && scope != Scope::All;
-    let text = if filtered && wider {
+    let wider = (filtered.is_some() || searching) && scope != Scope::All;
+    let text = if let Some(entries) = filtered
+        && wider
+    {
         format!(
-            "No creatures match these filters in {}. Remove a filter, or search Everything.",
+            "No {entries} match these filters in {}. Remove a filter, or search Everything.",
             scope_name(campaigns, scope)
         )
-    } else if filtered {
-        "No creatures match these filters. Remove a filter.".to_owned()
+    } else if let Some(entries) = filtered {
+        format!("No {entries} match these filters. Remove a filter.")
     } else if scope == Scope::Campaign && !searching {
         "No campaign entries yet. Copy an entry here with Copy to…, or create one with New entry."
             .to_owned()
@@ -195,7 +199,9 @@ pub struct ListView {
     pub selected_row: Option<usize>,
     /// How the list moves on this draw, once (`ListMove`).
     pub list_move: Option<ListMove>,
-    pub creatures_or_search: bool,
+    /// The filter bar's facts and the entries they find (`creatures`, `entries`): a search's
+    /// every fact, or the section's kind's. None: the list shows no bar.
+    pub filter_bar: Option<(&'static [Facet], &'static str)>,
     /// The list is hidden: a changed file or a narrow draft needs the room.
     pub list_hidden: bool,
 }
@@ -540,29 +546,48 @@ impl Library {
         self.list_top = top;
     }
 
-    /// The creature filter. The list shows its bar while it shows creatures or search results
-    /// (`ListView::creatures_or_search`), and filters by it then.
-    pub fn filter(&self) -> &Filter {
-        &self.filter
+    /// The facts the list filters by now, and the entries they find: in a search every fact
+    /// (`entries`); in Creatures, Spells or Items that kind's facts. None elsewhere: the list
+    /// shows no bar and filters by nothing. The one rule for the bar, the list and its words.
+    fn filter_facts(&self) -> Option<(&'static [Facet], &'static str)> {
+        if !self.search.trim().is_empty() {
+            return Some((&Facet::ALL, "entries"));
+        }
+        self.section
+            .filtered()
+            .map(|filtered| (filtered.facets(), filtered.plural()))
     }
 
-    /// The creature filter after a change in its bar.
-    pub fn set_filter(&mut self, filter: Filter) {
-        self.filter = filter;
+    /// The filter in force: the part of the kept filter that the list's facts name
+    /// (`filter_facts`). The bar shows it and the list filters by it.
+    pub fn filter(&self) -> Filter {
+        self.filter_facts()
+            .map_or_else(Filter::default, |(facts, _)| self.filter.part(facts))
     }
 
-    /// The filter menu's choices: each fact's values among the creatures in scope, with how
-    /// many have each. Asked only while the menu is open; the index works them out once for
-    /// each scope (`LibraryIndex::choices`).
-    pub fn filter_choices(
-        &self,
-    ) -> std::collections::BTreeMap<splat::content::creature_filter::Facet, Vec<(String, usize)>>
-    {
-        self.loaded
+    /// The bar changed the filter in force to `part`. Another kind's chosen facts stay, for
+    /// when the DM goes back to that kind.
+    pub fn set_filter(&mut self, part: Filter) {
+        if let Some((facts, _)) = self.filter_facts() {
+            self.filter.set_part(facts, part);
+        }
+    }
+
+    /// The filter menu's choices: each of the list's facts' values among the entries in scope,
+    /// with how many have each. Asked only while the menu is open; the index works them out
+    /// once for each scope (`LibraryIndex::choices`).
+    pub fn filter_choices(&self) -> std::collections::BTreeMap<Facet, Vec<(String, usize)>> {
+        let Some((facts, _)) = self.filter_facts() else {
+            return Default::default();
+        };
+        let mut choices = self
+            .loaded
             .as_ref()
             .map_or_else(Default::default, |loaded| {
                 loaded.index().choices(loaded, self.scope)
-            })
+            });
+        choices.retain(|facet, _| facts.contains(facet));
+        choices
     }
 
     pub fn scope(&self) -> Scope {
@@ -781,8 +806,8 @@ impl Library {
         // The matches, kept by what they were found for: the index, the scope, the section,
         // the words and the filter.
         let query = self.search.trim().to_lowercase();
-        let filtering =
-            (self.section == Section::Creatures || searching) && !self.filter.is_empty();
+        let filter = self.filter();
+        let filtering = !filter.is_empty();
         if self.matches_scope != Some(scope)
             || self
                 .matches
@@ -790,9 +815,9 @@ impl Library {
                 .is_none_or(|(section, cached_query, found)| {
                     *section != self.section || *cached_query != query || !found.of(notes)
                 })
-            || self.matched_filter != self.filter
+            || self.matched_filter != filter
         {
-            self.matched_filter = self.filter.clone();
+            self.matched_filter = filter.clone();
             // A new scope shows the selected row, unless Back or Forward already asked for the
             // place the DM left (`ListMove::Restore`).
             if self.matches_scope != Some(scope)
@@ -805,7 +830,7 @@ impl Library {
                 loaded,
                 (scope, self.section, self.unreadable_kind),
                 &query,
-                &self.filter,
+                &filter,
             );
             self.matches = Some((self.section, query.clone(), found));
         }
@@ -919,15 +944,17 @@ impl Library {
                 form: self.new_form,
             },
             _ => {
-                let filtered =
-                    !self.filter.is_empty() && (searching || self.section == Section::Creatures);
+                let filtered = self
+                    .filter_facts()
+                    .map(|(_, entries)| entries)
+                    .filter(|_| filtering);
                 let (words, wider) = list_empty_words(campaigns, scope, filtered, searching);
                 EmptyList::Words { words, wider }
             }
         });
         let rows = matches.len();
         let close_names = searching && !matches.is_empty() && matches.typo_from() == 0;
-        let creatures_or_search = self.section == Section::Creatures || searching;
+        let filter_bar = self.filter_facts();
         if let Some(i) = select {
             self.select(i);
             // The list opened it by itself: no act of the DM's (`end_remove_on_selection`).
@@ -967,7 +994,7 @@ impl Library {
             rows,
             selected_row,
             list_move,
-            creatures_or_search,
+            filter_bar,
             list_hidden,
         })
     }
