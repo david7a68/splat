@@ -1704,9 +1704,43 @@ impl NoteModel {
             return None;
         }
         let edit = proposal.edit;
+        self.apply(&edit)?;
+        Some(edit)
+    }
+
+    /// The bytes `range` become `text`, as one step of its own (`Joining::Alone`) with the caret
+    /// after it: the link the DM chose in the note editor's link picker. Its one edit is made here
+    /// and comes back for the draft. `None`, and nothing changes, when nothing is open, when
+    /// `range` is not of the words, or when it touches a block the caller manages.
+    pub fn replace(&mut self, range: Range<usize>, text: &str) -> Option<Edit> {
+        let before = self.selection()?;
+        let fits = |at: usize| at <= self.source.len() && self.source.is_char_boundary(at);
+        if range.start > range.end || !fits(range.start) || !fits(range.end) {
+            return None;
+        }
+        let managed =
+            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
+        if managed(range.start) || managed(range.end) {
+            return None;
+        }
+        let end = range.start + text.len();
+        let edit = Edit::Replace {
+            range,
+            text: text.to_owned(),
+            before,
+            after: Selection::of(end..end, false),
+            joining: Joining::Alone,
+        };
+        self.apply(&edit)?;
+        Some(edit)
+    }
+
+    /// A replace the model makes itself (`markdown_key`, `replace`): the words, their change for
+    /// `carry`, and the selection it leaves.
+    fn apply(&mut self, edit: &Edit) -> Option<()> {
         let Edit::Replace {
             range, text, after, ..
-        } = &edit
+        } = edit
         else {
             return None;
         };
@@ -1725,7 +1759,7 @@ impl NoteModel {
             head: self.in_words(after.head.0),
         };
         self.go(ModeMove::Place(after));
-        Some(edit)
+        Some(())
     }
 
     /// The seat takes its first item's mark when it starts at the item's words, so a key that

@@ -29,8 +29,8 @@ use super::{Row, TextField, target};
 use crate::gui::icons;
 use crate::gui::theme::{Density, ICON_SLOT, S, Type, XS, colors};
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -363,8 +363,20 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         // As it opens, the chosen row is active (and in view); when the rows change under the
         // words, the active object keeps the keyboard where it now is; gone, no row is active.
         let keep = if opened { start } else { self.active.as_ref() };
+        // New words make their first match active (else `Create`); so do words a host opens
+        // the list with (`Hosted`: Ctrl+K on selected words).
+        let first = || {
+            if words.is_empty() {
+                None
+            } else if layout.matches > 0 {
+                layout.row(Slot::Match(0))
+            } else {
+                layout.row(Slot::Create)
+            }
+        };
         let row = if same_words || opened {
             match keep {
+                None if opened => first(),
                 None => None,
                 Some(Active::Clear) => layout.row(Slot::Clear),
                 Some(Active::Create) => layout.row(Slot::Create),
@@ -372,12 +384,8 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
                     .position(view, &matches, key)
                     .and_then(|at| layout.row(Slot::Match(at))),
             }
-        } else if words.is_empty() {
-            None
-        } else if layout.matches > 0 {
-            layout.row(Slot::Match(0))
         } else {
-            layout.row(Slot::Create)
+            first()
         };
         self.found = Some(Found {
             revision,
@@ -539,6 +547,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             },
             on_pick: self.on_pick,
             row_height: self.density.control(),
+            popup: true,
         };
         let first = part.state.update(cx, |state, cx| {
             let view = part.view.read(cx);
@@ -604,6 +613,8 @@ struct Part<V: 'static, S: PickerSource<V>> {
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
     row_height: Pixels,
+    /// The list is in the picker's own layer, which a pick closes (`Hosted`: the host's).
+    popup: bool,
 }
 
 impl<V: 'static, S: PickerSource<V>> Clone for Part<V, S> {
@@ -617,6 +628,7 @@ impl<V: 'static, S: PickerSource<V>> Clone for Part<V, S> {
             start: self.start.clone(),
             on_pick: self.on_pick.clone(),
             row_height: self.row_height,
+            popup: self.popup,
         }
     }
 }
@@ -632,13 +644,26 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
 
     /// A key in the search (`from_field`) or in the list.
     fn key(&self, event: &KeyDownEvent, from_field: bool, window: &mut Window, cx: &mut App) {
+        if self.keystroke(&event.keystroke, from_field, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// A key in the search (`from_field`) or in the list: true when the picker took it.
+    fn keystroke(
+        &self,
+        keystroke: &gpui::Keystroke,
+        from_field: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let (outcome, changed) = self.state.update(cx, |state, cx| {
             let view = self.view.read(cx);
             state.key(
                 &*self.source,
                 view,
                 (self.rows, self.start.as_ref()),
-                &event.keystroke,
+                keystroke,
                 from_field,
             )
         });
@@ -649,12 +674,17 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                 if changed {
                     self.view.update(cx, |_, cx| cx.notify());
                 }
-                return;
+                false
             }
-            Outcome::Moved => self.view.update(cx, |_, cx| cx.notify()),
-            Outcome::Pick(pick) => self.choose(pick, window, cx),
+            Outcome::Moved => {
+                self.view.update(cx, |_, cx| cx.notify());
+                true
+            }
+            Outcome::Pick(pick) => {
+                self.choose(pick, window, cx);
+                true
+            }
         }
-        cx.stop_propagation();
     }
 
     /// A press on a drawn row.
@@ -672,7 +702,9 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
 
     /// The one way a pick ends: the layer closes, then the caller's act runs.
     fn choose(&self, pick: Pick<S::Key>, window: &mut Window, cx: &mut App) {
-        close_open_popup(window, cx);
+        if self.popup {
+            close_open_popup(window, cx);
+        }
         self.state.update(cx, |state, _| {
             state.was_open = false;
             state.close();
@@ -812,6 +844,102 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
             item
         };
         item.into_any_element()
+    }
+}
+
+/// A picker's list for a host that keeps the words and the keys itself: the note editor's link
+/// picker, whose words are those typed after `[[` in the note. No trigger and no search field:
+/// the host gives the words (`set_words`), passes its keys (`key`) and draws the list in its own
+/// layer (`list`). The same state, rows and identity rules as a [`Picker`]'s.
+pub struct Hosted<V: 'static, S: PickerSource<V>> {
+    part: Part<V, S>,
+    name: SharedString,
+    create: Option<SharedString>,
+}
+
+impl<V: 'static, S: PickerSource<V>> Clone for Hosted<V, S> {
+    fn clone(&self) -> Self {
+        Self {
+            part: self.part.clone(),
+            name: self.name.clone(),
+            create: self.create.clone(),
+        }
+    }
+}
+
+impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
+    /// A list named `name` over `source`, read from `view`. `create`: the verb of a row that makes
+    /// a new object of the words (`Create`).
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        (source, view): (S, Entity<V>),
+        create: Option<SharedString>,
+        on_pick: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) + 'static,
+        cx: &mut App,
+    ) -> Self {
+        Self {
+            part: Part {
+                id: id.into(),
+                source: Rc::new(source),
+                view,
+                state: cx.new(|_| PickerState::default()),
+                rows: Rows {
+                    clear: false,
+                    create: create.is_some(),
+                },
+                start: None,
+                on_pick: Some(Rc::new(on_pick)),
+                row_height: Density::Read.control(),
+                popup: false,
+            },
+            name: name.into(),
+            create,
+        }
+    }
+
+    /// The words the rows hold, as the host has them now. The matches follow at the next key or
+    /// draw, once for each change.
+    pub fn set_words(&self, words: &str, cx: &mut App) {
+        self.part.state.update(cx, |state, _| {
+            if state.words != words {
+                words.clone_into(&mut state.words);
+            }
+        });
+    }
+
+    /// A key the host passes (Up, Down, Page Up, Page Down, Enter): true when the list took it.
+    /// Enter picks the active row.
+    pub fn key(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut App) -> bool {
+        self.part.keystroke(keystroke, true, window, cx)
+    }
+
+    /// The rows the words match now (tests, and the host's empty state).
+    pub fn count(&self, cx: &mut App) -> usize {
+        self.part.state.update(cx, |state, cx| {
+            let view = self.part.view.read(cx);
+            self.part.refresh_in(state, view);
+            state.layout.count()
+        })
+    }
+
+    /// The list, as the words find it now: the rows in view, or `None` when no row shows.
+    pub fn list(&self, cx: &mut App) -> Option<AnyElement> {
+        let count = self.count(cx);
+        if count == 0 {
+            return None;
+        }
+        let rows = self.part.clone();
+        let keys = self.part.clone();
+        let create = self.create.clone();
+        Some(self.part.state.read(cx).list.draw(
+            child(&self.part.id, "list"),
+            format!("{} choices", self.name),
+            self.part.row_height,
+            (count, PAGE),
+            move |range, _, cx| rows.rows(range, (&None, &create, &None), cx),
+            move |event, window, cx| keys.key(event, false, window, cx),
+        ))
     }
 }
 

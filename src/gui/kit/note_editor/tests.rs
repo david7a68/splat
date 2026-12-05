@@ -95,6 +95,82 @@ thread_local! {
     static PLAIN_WIDTH: Cell<f32> = const { Cell::new(520.0) };
     /// The blocks the note editor in `show` manages (`NoteEditor::managed`).
     static MANAGED: Cell<Option<splat_content_ui::note_editor::Managed>> = const { Cell::new(None) };
+    /// The notes the note editor in `show` links (`NoteEditor::new`).
+    static LINKS: RefCell<Rc<TestLinks>> = RefCell::new(Rc::new(TestLinks::of(&[])));
+}
+
+/// Notes by name and path, as the link picker reads them: invented, in a list (a test's own
+/// index); the rows asked are counted (`ROWS_ASKED`).
+struct TestLinks {
+    notes: Vec<(uuid::Uuid, String, String)>,
+    created: RefCell<Vec<String>>,
+}
+
+impl TestLinks {
+    fn of(notes: &[(&str, &str)]) -> Self {
+        Self {
+            notes: notes
+                .iter()
+                .enumerate()
+                .map(|(at, (name, path))| {
+                    (
+                        uuid::Uuid::from_u128(at as u128 + 1),
+                        (*name).to_owned(),
+                        (*path).to_owned(),
+                    )
+                })
+                .collect(),
+            created: RefCell::default(),
+        }
+    }
+}
+
+impl super::LinkSource for TestLinks {
+    fn revision(&self) -> u64 {
+        self.notes.len() as u64
+    }
+
+    fn find(&self, words: &str) -> Vec<usize> {
+        (0..self.notes.len())
+            .filter(|&at| self.notes[at].1.to_lowercase().contains(words))
+            .collect()
+    }
+
+    fn row(&self, at: usize) -> Option<crate::gui::kit::PickerRow<uuid::Uuid>> {
+        let (id, name, path) = self.notes.get(at)?;
+        Some(crate::gui::kit::PickerRow {
+            key: *id,
+            words: name.clone().into(),
+            detail: Some(crate::gui::kit::picker::Detail::Path(path.clone().into())),
+        })
+    }
+
+    fn place(&self, id: uuid::Uuid) -> Option<usize> {
+        self.notes.iter().position(|(other, ..)| *other == id)
+    }
+
+    fn link(&self, id: uuid::Uuid, shown: Option<&str>) -> Option<String> {
+        let (_, name, path) = &self.notes[self.place(id)?];
+        let target = path.trim_end_matches(".md");
+        Some(format!("[[{target}|{}]]", shown.unwrap_or(name)))
+    }
+
+    fn create(&self, name: &str, _: &mut gpui::App) -> Result<String, String> {
+        self.created.borrow_mut().push(name.to_owned());
+        Ok(format!("[[{name}]]"))
+    }
+
+    fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
+        Err("No tables in a test.".to_owned())
+    }
+
+    fn save_npc(
+        &self,
+        _: &splat_content_ui::npc_generator::Generated,
+        _: &mut gpui::App,
+    ) -> Result<String, String> {
+        Err("No World in a test.".to_owned())
+    }
 }
 
 /// The managed blocks of the checks: a Splat data call-out and a Splat comment.
@@ -282,7 +358,9 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                         .h(px(NOTE_HEIGHT.with(Cell::get)))
                         .child(
                             {
-                                let editor = NoteEditor::new("note-editor", snapshot);
+                                let links: super::NoteLinks =
+                                    LINKS.with(|links| links.borrow().clone());
+                                let editor = NoteEditor::new("note-editor", snapshot, links);
                                 match MANAGED.with(Cell::get) {
                                     Some(managed) => editor.managed(managed),
                                     None => editor,
@@ -705,9 +783,11 @@ fn the_block_with_the_caret_shows_its_source() {
 #[test]
 fn a_note_at_rest_opens_on_focus_or_a_press() {
     let mut shell = Shell::new("gpui-note-editor-rest", Seed::Campaign);
-    // A8: an empty note at rest shows one muted line; a press opens it at 0, and typing starts.
+    // A8: an empty note at rest shows one muted line, which names the marks that link; a press
+    // opens it at 0, and typing starts.
     let pair = show(&mut shell, "");
-    let line = drawn(&mut shell, "Nothing written yet.");
+    let line = drawn(&mut shell, super::EMPTY_HINT);
+    assert!(super::EMPTY_HINT.contains("[[") && super::EMPTY_HINT.contains(" / "));
     shell.click_at(line.center());
     shell.type_text("Hi");
     assert_eq!(
@@ -10570,4 +10650,134 @@ fn a_double_press_is_the_platforms_count() {
             "{name}: a double press selects the word"
         );
     }
+}
+
+/// The link picker (`moves::links`): `[[` opens it at the marks, the words typed after them find
+/// notes, and Enter writes the chosen note's link in place of the marks and the words, as one
+/// step that one Ctrl+Z takes back. Two notes of one name are two rows, and the link names the
+/// one chosen. `Create` makes a note of the words. Escape and a new line close it and leave the
+/// words. `/` lists the commands, and `Link a note` turns it into `[[`. Ctrl+K on selected words
+/// links them. A key asks the source for the same rows at 5,000 notes and at 20,000.
+#[test]
+fn the_link_picker() {
+    let mut shell = Shell::new("gpui-note-editor-links", Seed::Campaign);
+    let links = Rc::new(TestLinks::of(&[
+        ("Bran", "NPCs/Bran.md"),
+        ("Bran", "Places/Bran.md"),
+        ("Cinder Wolf", "Creatures/Cinder Wolf.md"),
+    ]));
+    LINKS.with(|kept| *kept.borrow_mut() = links.clone());
+    let pair = show(&mut shell, "");
+    let words = |pair: &Pair| pair.note_words.borrow().clone();
+    let rows = |shell: &mut Shell, pair: &Pair| {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| note.link_rows(cx))
+    };
+    pair.reset(&mut shell, Which::Note, "Met ", 4..4, false);
+    shell.type_text("[[bra");
+    shell.settle();
+    assert_eq!(
+        rows(&mut shell, &pair),
+        Some(3),
+        "two notes of one name are two rows, after Create"
+    );
+    let names = crate::gui::kit::probe::names();
+    let bran = |folder: &str| {
+        names
+            .iter()
+            .any(|name| name.starts_with("Bran · ") && name.ends_with(folder))
+    };
+    assert!(
+        bran("NPCs") && bran("Places"),
+        "each row says its folder: {names:?}"
+    );
+    shell.capture("note-editor-link-picker__01-two-of-one-name__1200x800");
+    // Down to the second Bran, Enter: its link, in place of the marks and the words.
+    shell.press("down enter");
+    assert_eq!(words(&pair), "Met [[Places/Bran|Bran]]");
+    assert_eq!(rows(&mut shell, &pair), None, "the pick closed the picker");
+    shell.type_text(" today");
+    assert_eq!(
+        words(&pair),
+        "Met [[Places/Bran|Bran]] today",
+        "the note goes on"
+    );
+    shell.press("ctrl-z");
+    shell.press("ctrl-z");
+    assert_eq!(
+        words(&pair),
+        "Met [[bra",
+        "one Ctrl+Z took the link back whole"
+    );
+    // Escape leaves the words as typed; so does a new line.
+    pair.reset(&mut shell, Which::Note, "Met ", 4..4, false);
+    shell.type_text("[[ci");
+    assert_eq!(rows(&mut shell, &pair), Some(2));
+    shell.press("escape");
+    assert_eq!(rows(&mut shell, &pair), None, "Escape closed it");
+    assert_eq!(words(&pair), "Met [[ci", "Escape left the words");
+    // Create: no note has the words; Enter makes one and links it.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[Ash Tower");
+    assert_eq!(rows(&mut shell, &pair), Some(1), "only Create");
+    shell.press("enter");
+    assert_eq!(words(&pair), "[[Ash Tower]]");
+    assert_eq!(links.created.borrow().as_slice(), ["Ash Tower"]);
+    // `/` where a word starts lists the commands; `Link a note` turns it into `[[`.
+    pair.reset(&mut shell, Which::Note, "Met ", 4..4, false);
+    shell.type_text("and/");
+    assert_eq!(
+        rows(&mut shell, &pair),
+        None,
+        "a slash in a word is a slash"
+    );
+    shell.type_text(" /");
+    assert_eq!(rows(&mut shell, &pair), Some(2), "both commands");
+    shell.type_text("lin");
+    assert_eq!(rows(&mut shell, &pair), Some(1), "the letters narrow them");
+    shell.press("enter");
+    assert_eq!(words(&pair), "Met and/ [[");
+    shell.type_text("wolf");
+    shell.press("enter");
+    assert_eq!(
+        words(&pair),
+        "Met and/ [[Creatures/Cinder Wolf|Cinder Wolf]]"
+    );
+    // Ctrl+K on selected words: the link shows them.
+    pair.reset(&mut shell, Which::Note, "We saw the wolf.", 11..15, false);
+    shell.press("ctrl-k");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K on a selection is the note's"
+    );
+    assert_eq!(rows(&mut shell, &pair), Some(2), "Cinder Wolf and Create");
+    shell.press("enter");
+    assert_eq!(words(&pair), "We saw the [[Creatures/Cinder Wolf|wolf]].");
+    // Cost: a key asks the source for the rows in view only, at any size.
+    let mut asked = Vec::new();
+    for count in [5_000, 20_000] {
+        let notes: Vec<(String, String)> = (0..count)
+            .map(|at| (format!("Name {at}"), format!("Notes/Name {at}.md")))
+            .collect();
+        let notes: Vec<(&str, &str)> = notes
+            .iter()
+            .map(|(name, path)| (name.as_str(), path.as_str()))
+            .collect();
+        LINKS.with(|kept| *kept.borrow_mut() = Rc::new(TestLinks::of(&notes)));
+        let pair = show(&mut shell, "");
+        pair.reset(&mut shell, Which::Note, "", 0..0, false);
+        shell.type_text("[[nam");
+        shell.settle();
+        super::ROWS_ASKED.with(|rows| rows.set(0));
+        shell.type_text("e");
+        shell.press("down");
+        shell.settle();
+        asked.push(super::ROWS_ASKED.with(Cell::get));
+    }
+    assert!(asked[0] > 0, "the rows in view were asked: {asked:?}");
+    assert_eq!(
+        asked[0], asked[1],
+        "a key asks for the same rows at 5,000 notes and at 20,000"
+    );
+    LINKS.with(|kept| *kept.borrow_mut() = Rc::new(TestLinks::of(&[])));
 }

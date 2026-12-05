@@ -254,8 +254,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)`, then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row) |
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
-| Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a menu at a character (the note's `/` menu) |
-| Note editor | `NoteEditor::new(id, NoteSnapshot).handle(&NoteHandle).name(..).fill().on_note_link(f).document(id).on_edit(f).on_step(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | A note as one document (the session note): every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. The caller's draft owns the words, their revision and their one typing history (`NoteBody`); the editor keeps a copy at a revision and follows the draft's `NoteSnapshot` by its logged changes. `on_edit` takes each of the DM's edits to the draft and answers in the same call; `on_step` is Ctrl+Z and Ctrl+Y on the draft's history. A `NoteRead` gives the words shown, the selection and the draft revision they are of; a place kept past one event is the draft's (`Place`). Templates and other source keep `TextEditor::markdown_source`. See [Notes and templates](#notes-and-templates) `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment, which the caret opens whole, drawn as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
+| Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a layer at a character |
+| Note editor | `NoteEditor::new(id, NoteSnapshot, NoteLinks).handle(&NoteHandle).name(..).fill().on_note_link(f).document(id).on_edit(f).on_step(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | A note as one document (the session note): every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. The caller's draft owns the words, their revision and their one typing history (`NoteBody`); the editor keeps a copy at a revision and follows the draft's `NoteSnapshot` by its logged changes. `on_edit` takes each of the DM's edits to the draft and answers in the same call; `on_step` is Ctrl+Z and Ctrl+Y on the draft's history. A `NoteRead` gives the words shown, the selection and the draft revision they are of; a place kept past one event is the draft's (`Place`). Every editor has the link picker ([Links in a note](#links-in-a-note)): `NoteLinks` is the campaign's notes (`gui::links::note_links`), a required argument, so no host can leave it out. Templates and other source keep `TextEditor::markdown_source`. See [Notes and templates](#notes-and-templates) `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment, which the caret opens whole, drawn as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, in bytes of the words it shows: `.read(cx)` (a `NoteRead`: words and selection from one revision of the model, with the draft revision they are of and where they start in the note), `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.select_with_direction(range, reversed, window, cx)`, `.follow(&NoteSnapshot, window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)`, `.focus(window, cx)`, `.focused(window, cx)` | A note editor's state that the page keeps, one per note and place. A new handle is at rest: nothing is open and the whole note is drawn. Every read comes from the model, never from the text area; `follow` is the catch-up the editor makes when it is drawn with that snapshot, made now. The page writes words only to its draft; an edit the editor finds during a handle call goes to the draft at the end of the event |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().headings(draft, disk)` | A draft beside its changed file (`design::grouped_draft_comparison`): the count and heading, `Next difference`, aligned rows with the changed ones marked and a missing line hatched. See [Keeping a draft](#keeping-a-draft) |
 | Reveal (`reveal`) | `reveal::revealed(element, &ScrollHandle, Option<Align::{Least, Top}>)`, `reveal::reveal(&handle, align)` | Bring a row into view, for one frame, in a column that the page scrolls (`scroll_column_with`): a plan row after an add, a check's result after a roll. See [Motion and scrolling](#motion-and-scrolling) |
@@ -273,7 +273,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings); a list that grows with the campaign uses `Picker`. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes): use it in place of a `Dropdown` for any such list. A trigger like a drop-down's opens a search over a key list. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's; Escape closes and gives the keyboard back to the trigger. `clear` is a first row for no choice; `create` adds `Create “words”` while words are typed. No match says `Nothing matches “words”.`; more matches than fit scroll. When the active object leaves the source, no row is active |
-| Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a page draws itself (the note's `/` menu) starts from it |
+| Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a part draws itself (the note editor's link picker) starts from it |
 | Creature filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Layer menu | `LayerMenu::new(id).top(element).item(MenuItem::keyed(id, words).heading_before(words))` | A menu of choices that code opens (a row's right-click or Shift+F10, a question after a roll): draw it while `is_open(&id)`. It has the kit's keys, outside press and Escape. `top` is a line over the choices; `heading_before` starts a section with a muted heading |
@@ -308,7 +308,7 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
 
 - A press outside an open layer closes it and does nothing else: it presses no control under it,
   opens no other menu and gives no splitter the keyboard. There is one path for it: each open layer
-  marks the place it covers (`menu::dismiss_outside`, the kit's layers and the note's `/` menu), and the
+  marks the place it covers (`menu::dismiss_outside`, the kit's layers and the note editor's link picker), and the
   root takes the press before any control hears it (`menu::press_outside`). A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back
   to what had it when the layer opened; a close by the pointer leaves it where the pointer put it.
 - A menu's keys (`MenuButton`, `Dropdown`, `StatusMenu`): as it opens, its chosen item, else its first
@@ -330,9 +330,9 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   It stays inside the pane body (above the footer, clear of the scroll bar's lane) or the side column that
   holds the trigger, else inside the window. It never lies over a splitter or a scroll bar. A long layer
   scrolls inside itself, and in narrow room its words wrap.
-- A menu is never wider than its room. A menu that opens at a place rather than a control (Sessions' `/`
-  menu at the note's caret) keeps the same room, side, width, keys and close rules. Its caller opens and
-  closes it, and it opens above the place when there is no room below.
+- A menu is never wider than its room. A menu that opens at a place rather than a control (the note
+  editor's link picker at `[[` or `/`) keeps the same room, side, width, keys and close rules. Its owner
+  opens and closes it, and it opens above the place when there is no room below.
 - A menu of several submenus (the creature Filter's facts, M0051) shows each submenu as a row of the menu
   with its word and caret. Its choices open under the row, inside the menu, so none lies over the next row
   at any width. Each row opens and closes on its own, so a press moves no row above it and the pressed row
@@ -465,7 +465,7 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   first key typed is at the end of a line that has words, the page puts a blank line before it. That break
   is part of the DM's typing: it is in the same Undo step as the words typed with it, and Undo removes it
   with them. A key that is itself a line break needs none; a caret the DM moves (a key or a press), a load,
-  any other write or another session ends the pending break; a `/` typed as that first key opens its menu.
+  any other write or another session ends the pending break; a `/` typed as that first key opens the link picker.
 - The search field: while it holds text, a quiet `Clear` shows inside the field's right end. `Clear`
   empties it and gives it the focus back. Its frame is exactly the width given, and `Clear`'s place is
   kept inside the frame from the first frame. So nothing moves or narrows while the DM types or deletes,
@@ -927,7 +927,7 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   Ctrl+F opens the bar of the text the DM last pressed in (while no control holds the keyboard); else a kit
   search field (`TextField::search`) in the keyboard's part of the window (the page, or the side panel)
   takes the keyboard with its words selected; else the first text's bar opens. While a raised layer is drawn
-  (a `Dialog`, a `kit::layer` menu, the full-size figure, the slash menu), Ctrl+F chooses only from the
+  (a `Dialog`, a `kit::layer` menu, the full-size figure, the note editor's link picker), Ctrl+F chooses only from the
   targets in the top layer and does nothing under it: a new raised layer starts with `find::layer_start`.
 
 ### Known gaps
@@ -1607,7 +1607,7 @@ card the view again. Lookup's place and its NPC are not kept across a restart.
 
 **Trackers** is a view of Lookup, never a third panel (F4). Ctrl+T shows it in the Lookup panel and Ctrl+T again
 shows what Lookup showed before: its entry, its found note or its results; when Ctrl+T opened Lookup, the second
-press closes it. Ctrl+K opens Lookup on what it showed last, also on Trackers. While the panel is open and the keyboard is outside it, Ctrl+K gives it the keyboard with its search selected; from inside, Ctrl+K closes it. The rail's `Lookup` opens and closes it. `Back` (and Alt+Left) returns to
+press closes it. Ctrl+K opens Lookup on what it showed last, also on Trackers; in a note editor with words selected on one line, Ctrl+K links them instead ([Links in a note](#links-in-a-note)). While the panel is open and the keyboard is outside it, Ctrl+K gives it the keyboard with its search selected; from inside, Ctrl+K closes it. The rail's `Lookup` opens and closes it. `Back` (and Alt+Left) returns to
 the entry that Lookup held. While Trackers is the view, the search field is empty with its placeholder and no
 `Clear`, so it never reads as a filter of the trackers; Lookup keeps its words for its own view, and words typed in
 the field are a new search that leaves Trackers for its results. An entry that opens from elsewhere takes the panel. The title line says `Trackers` in `Heading`, then `Back` when Lookup holds an entry, and the
@@ -3193,7 +3193,8 @@ area, and the mark is drawn again when the caret goes back to the words. Up, Dow
 empty item put the caret after its mark and any spaces. If a click or plain Up or Down places the caret
 after a bare mark, the first text typed there adds a space if needed. A block such as `- # heading`
 opens with its mark as source. The frame's focus colour is the only sign of the keyboard. A new note is
-fully drawn at rest. An empty note says `Nothing written yet.` in Small muted words.
+fully drawn at rest. An empty note says `Nothing written yet. Type [[ to link a note, or / for commands.` in
+Small muted words: the one quiet line that names the marks that link.
 Once open, a block stays open while the keyboard is
 elsewhere. Line endings are not words: the note reads a file's `\r\n` as `\n`, and so does text from outside
 where it enters (a paste, clipboard words typed beside the Notes panel,
@@ -3507,6 +3508,31 @@ A template's title line is the shared part: a template file has its quiet `More`
 “<name>”.` with `Undo delete <name>` is a result in the template editor's message footer (in a narrow window with the
 list alone, in the list's footer), never under the list. A campaign change or an edit to a template ends it.
 
+
+### Links in a note
+
+Every note editor (`NoteEditor`: the session note, World's and Lookup's notes, a DM screen tile) has one
+link picker, owned by the editor part (`moves::links`). It reads the campaign's notes from the content
+index (`LinkSource`), never every note: a key asks for the rows in view only.
+
+- `[[` opens it under the marks. The words typed after them find notes, World notes, creatures, sessions,
+  encounters and book entries by name, best first. Up and Down choose, Enter writes the link in place of
+  the marks and the words. The link is `ContentIndex::link_to`'s, the form the Reader reads back to the
+  note chosen: a bare name when it names that note only, else its path or key with the name shown. Two
+  notes of one name are two rows, each with its folder. `Create “words”` makes a World note of the words
+  (the World's create path; it never writes over a file) and links it.
+- `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
+  `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
+  The letters typed after the `/` narrow the list; with only the `/`, Enter ends the line. Both commands
+  work in every editor, so no host gives commands of its own.
+- Ctrl+K with words selected on one line opens the picker for those words; the link shows them. With
+  no selection Ctrl+K opens Lookup.
+- Escape, a press outside, a new line, a caret moved away or a change the DM did not type (a sync, an
+  outside edit) closes it and leaves the words as they are. An input method's keys stay the
+  composition's.
+- The written link is one step of its own: one Ctrl+Z takes it back, and leaves the marks and the
+  words as typed.
+
 ### The session's plan
 
 The plan takes 40% of page width beside notes, between 330 and 480 px. Below 720 px, plan and note have
@@ -3719,7 +3745,9 @@ message footer. Words never go to a place that is not drawn.
 `Scene` (`icons::CHECK_SQUARE`, named `Add a scene`) is a quiet button of the Add strip, after Group, so the
 DM sees that a plan holds scenes. The empty plan says so too: `A plan holds tonight’s fights, groups, scenes and
 events. Use Add to plan one.` It opens one `add_field` at
-the end of the plan, `Plan a scene: words, a person or a place`, with `Add` and quiet `Cancel` placed as every
+the end of the plan, `Plan a scene: words, a person or a place`, with a `Link a person or a place` picker under it
+(a `Picker` over the note editor's link source, `gui::links::Notes`: a pick puts the note's link after the words,
+and `Create “words”` makes the note), with `Add` and quiet `Cancel` placed as every
 `add_field` places them, and at most four World entries as suggestions under its action line. Enter or `Add` adds `- [ ] <words>` at the end of the plan (a note with no plan gets the heading at its
 end), keeps the field open, and shows `Scene added to tonight.` with `Undo add scene` directly under the field's action line, so
 the field does not move for it; once the field closes, the result is in the plan's message footer. Escape or
@@ -3993,6 +4021,7 @@ takes the DM's next words away from the note. Typed keys, a paste and an input m
 go into the note's editor, which then holds the keyboard. With no session, or a note that cannot save, those
 words go nowhere: they never land in a note made later. Mark automatically written words as a draft, make second-pass changes
 readable, and offer Add for transcript markers rather than placing them automatically.
+
 
 ## The DM screen
 
@@ -4302,16 +4331,13 @@ Each kind has a least span, below which a resize stops, and a default span for a
   - It is one more view of the note's one draft. The draft owns the words, their autosave and their one
     typing history: Ctrl+Z in the tile takes back the note's last text step, wherever it is, and a tile
     whose window does not hold that step shows no change. Ctrl+S saves the note.
-  - On this session's note, the note's `/` menu works in the tile as on Sessions: it opens at the `/` in
-    the tile, stays inside the window, and its link goes into the note's one draft. Escape after a command
-    puts the caret back in the window. The menu belongs to the editor it opened in: once that editor is
-    not shown, or shows another session or heading, the menu reads as closed, and its link goes in only
-    at a place inside that editor's window. A tile on a note of the campaign has no `/` menu: World's
-    editor has none.
+  - The note editor's link picker works in the tile as in every editor: it opens at the `[[` or `/` in
+    the tile, stays inside the window, and its link goes into the note's one draft. It belongs to the
+    editor it opened in, and closes with it.
 - The body has one state at a time, moved by one function: no note (a stop), no such heading, nothing
   under it, the editor, or a read note. What the heading finds in the words is read once per change of
   the words or the heading. While the DM writes in the tile (the keyboard in its editor or in the editor's
-  `/` menu), the editor stays, whatever the words now give the heading, until the keyboard leaves the tile
+  link picker), the editor stays, whatever the words now give the heading, until the keyboard leaves the tile
   or the heading is gone. An input method's composition open in the editor keeps it until the
   composition ends, whatever event would replace the editor or its draft: a sync that takes the heading
   away, a change of the session being played, an outside edit of the tile's note or heading in

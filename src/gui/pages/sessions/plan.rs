@@ -1677,9 +1677,31 @@ fn log_keeps_rows(window: &Window, plain: &str, width: Option<Pixels>) -> bool {
     breaks(menu + S + log) == breaks(menu)
 }
 
-/// The Scene field: `Plan a scene`, with Add and Cancel.
+/// The Scene field: `Plan a scene`, with Add and Cancel; and `Link a person or a place`, the
+/// note editor's link picker over the same notes (`links::Notes`): a pick puts the note's link
+/// at the end of the scene's words, so the scene's row links it.
 fn scene_field(words: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let entity = cx.entity().downgrade();
+    let typed = words.clone();
+    let link = kit::Picker::new(
+        "plan-scene-link",
+        "Link a person or a place",
+        crate::gui::links::Notes,
+        cx,
+    )
+    .placeholder("Link a person or a place")
+    .search_name("Find a note")
+    .create("Create")
+    .on_pick(move |root, pick, _, cx| {
+        if let Ok(link) = crate::gui::links::picked(root, pick) {
+            let words = match typed.trim_end() {
+                "" => link,
+                typed => format!("{typed} {link}"),
+            };
+            act(root, PlanAct::SceneWords(words));
+        }
+        cx.notify();
+    });
     let field = kit::TextField::new("plan-scene-field", words)
         .focus(focus)
         .name("Plan a scene: words, a person or a place")
@@ -1700,6 +1722,7 @@ fn scene_field(words: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         .gap(XS)
         .pt(S)
         .child(field)
+        .child(link)
         .child(
             div()
                 .flex()

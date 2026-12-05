@@ -1704,21 +1704,21 @@ fn run_keys_after_lookup_and_notes() {
             .is_some_and(|words| words.contains("What happened\n\nn\n")),
         "the keyboard went back to the note: {words:?}"
     );
-    // The note's `/` menu open beside the run: a press on Next turn only closes the menu; the
-    // next press moves the turn.
+    // The note's link picker open beside the run: a press on Next turn only closes the picker;
+    // the next press moves the turn.
     shell.press("enter");
     shell.type_text("/");
-    assert!(shell.bounds("Generate NPC").is_some(), "the / menu is open");
+    assert!(shell.bounds("Link picker").is_some(), "the link picker is open");
     let turn = current_name(&mut shell);
     shell.click("Next turn");
     assert!(
-        shell.bounds("Generate NPC").is_none(),
-        "the press closed the / menu"
+        shell.bounds("Link picker").is_none(),
+        "the press closed the link picker"
     );
     assert_eq!(
         turn,
         current_name(&mut shell),
-        "the press that closed the / menu did not move the turn"
+        "the press that closed the link picker did not move the turn"
     );
     shell.click("Next turn");
     assert_ne!(
