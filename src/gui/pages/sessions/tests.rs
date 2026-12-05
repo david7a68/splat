@@ -315,31 +315,53 @@ fn read_draws_obsidian_constructs() {
             &mut shell,
             &format!("session-notes__obsidian-read__{width}x{height}"),
         );
-        // The campaign's own note shows, whole and by its heading; `Gate` is a Library entry
-        // (a spell), so its embed stays a link to it.
-        let embeds = shell.update(|root, _, _| {
+        // The campaign's own note shows, whole and by its heading, with its file's words;
+        // `Gate` is a Library entry (a spell), so its embed stays a link to it. No comment's
+        // words reach Read.
+        let parts = shell.update(|root, _, _| {
             let index = root.app.lookup.index();
             super::with_plan(root, |sessions, _, book, plan| {
                 sessions.gv_read(index.as_deref(), plan, false, book)
             })
             .flatten()
-            .map(|read| {
-                read.before
-                    .into_iter()
-                    .chain(read.after)
-                    .filter_map(|part| match part {
-                        crate::sessions::page::gpui_facade::ReadPart::Embed { label, .. } => {
-                            Some(label)
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            })
+            .map(|read| read.before.into_iter().chain(read.after).collect::<Vec<_>>())
+            .expect("the Read view")
         });
+        use crate::sessions::page::gpui_facade::ReadPart;
+        let embeds: Vec<(&str, &str)> = parts
+            .iter()
+            .filter_map(|part| match part {
+                ReadPart::Embed { label, words, .. } => Some((label.as_str(), words.as_str())),
+                _ => None,
+            })
+            .collect();
         assert_eq!(
-            embeds.as_deref(),
-            Some(&["Ferry Landing".to_owned(), "Ferry Landing".to_owned()][..]),
+            embeds.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+            ["Ferry Landing", "Ferry Landing"],
             "only the campaign's own note is embedded"
+        );
+        let (whole, guards) = (embeds[0].1, embeds[1].1);
+        assert!(
+            whole.contains("An iron gate on the north road.")
+                && whole.contains("Two guards stand watch at night."),
+            "the whole note: {whole:?}"
+        );
+        assert!(
+            guards.contains("Two guards stand watch at night.") && !guards.contains("iron gate"),
+            "the heading's words only: {guards:?}"
+        );
+        let shown: String = parts
+            .iter()
+            .map(|part| match part {
+                ReadPart::Words(words) | ReadPart::Gone(words) => words.as_str(),
+                ReadPart::Embed { words, .. } => words.as_str(),
+            })
+            .collect();
+        assert!(
+            shown.contains("The party paid the toll.")
+                && !shown.contains("ferryman lies")
+                && !shown.contains("must not see"),
+            "Read hides comments: {shown:?}"
         );
     }
 }
