@@ -13,6 +13,10 @@ use splat::content::{Entry, Reference};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Why Setup's `Heal` did nothing.
+pub const HEAL_AMOUNT: &str = "Type a whole number above 0 to heal.";
+/// Why Setup's `Heal` does nothing at full HP.
+pub const HEAL_FULL: &str = "Already at full HP.";
 pub const READ_ALOUD: &str = "Read-aloud and notes";
 /// FI10: Arrivals says what the fight becomes when a group joins.
 pub const FIGHT_AFTER: &str = "Fight after: ";
@@ -32,7 +36,7 @@ const NAME_ROOM: f32 = 8.0;
 /// X8: the Conditions field's words while the dock has no room for `Effect`.
 pub const OTHER_EFFECT_TIMED: &str = "Other effect, such as Bless 10 rounds";
 /// X7: what the Conditions tab records, and what Splat does with a time the DM types.
-pub const CONDITIONS_HELP: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Other effects stay local and do not sync.";
+pub const CONDITIONS_HELP: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -74,7 +78,13 @@ pub fn condition_press(p: &Participant, index: usize, name: &str) -> Command {
 
 /// The effects and unofficial conditions the Conditions tab lists under `Other effects`, by
 /// their place: an effect whose count the toggles show (`counts`) stays on its toggle.
-pub fn other_effects(p: &Participant, counts: bool) -> Vec<(usize, String)> {
+/// An effect moved by a turn says which (`Condition::clock_words`), with `name_of` giving a
+/// participant's name by its key: `Hold Person 9 · goes down at the end of Mara’s turn`.
+pub fn other_effects(
+    p: &Participant,
+    counts: bool,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> Vec<(usize, String)> {
     p.conditions
         .iter()
         .enumerate()
@@ -82,7 +92,10 @@ pub fn other_effects(p: &Participant, counts: bool) -> Vec<(usize, String)> {
             super::recognized_condition(c.name()).is_none()
                 || (c.is_effect() && !(counts && c.count().is_some()))
         })
-        .map(|(at, c)| (at, c.words()))
+        .map(|(at, c)| match c.clock_words(&name_of) {
+            Some(clock) => (at, format!("{} · {clock}", c.words())),
+            None => (at, c.words()),
+        })
         .collect()
 }
 
@@ -101,7 +114,7 @@ pub fn other_effect_command(p: &Participant, index: usize, typed: String) -> Com
 }
 
 /// Blank means roll; invalid text must never silently request a roll.
-fn arrival_total(text: &str) -> Result<Option<i64>, &'static str> {
+pub(super) fn arrival_total(text: &str) -> Result<Option<i64>, &'static str> {
     let text = text.trim();
     if text.is_empty() {
         Ok(None)
@@ -1328,12 +1341,7 @@ impl Run {
     /// Whether `arrival_result` has a result to show: the newest step added an arrival, or it
     /// settled a tie.
     pub fn arrival_result_shown(&self) -> bool {
-        let last = self.state.log.last();
-        (!self.history.is_empty()
-            && last.is_some_and(|line| {
-                line.starts_with(super::GROUP_ADDED) || line.starts_with(super::ONE_ADDED)
-            }))
-            || last.is_some_and(|line| line.contains(" moved before "))
+        self.arrival_now().is_some()
     }
 
     /// The newest arrival's result, as data: who joined and at what total, with
@@ -1343,11 +1351,11 @@ impl Run {
     /// `arrival_result_shown` says when it shows.
     fn arrival_said(&mut self) -> Option<design::outcome::Said<ArrivalPress>> {
         use design::outcome::{Choice, Said};
-        if let Some(previous) = self.history.last().filter(|_| {
-            self.state.log.last().is_some_and(|line| {
-                line.starts_with(super::GROUP_ADDED) || line.starts_with(super::ONE_ADDED)
-            })
-        }) {
+        if let Some(previous) = self
+            .history
+            .last()
+            .filter(|_| self.arrival_now() == Some(super::Arrival::Joined))
+        {
             let start = previous.participants.len();
             let tied = self
                 .state
@@ -1420,10 +1428,11 @@ impl Run {
                 Said::new(line).choice(Choice::named(words, ArrivalPress::Move(first, before)))
             });
         }
+        // A move's own log line is its result.
         self.state
             .log
             .last()
-            .filter(|line| line.contains(" moved before "))
+            .filter(|_| self.arrival_now() == Some(super::Arrival::Moved))
             .and_then(|line| outside_words(line.clone()))
             .map(Said::new)
     }
@@ -1678,7 +1687,47 @@ impl Run {
         }
     }
 
-    /// The same step for the button and for a drop: the total typed beside it, or a roll.
+    /// What Setup's `Heal` would do for the row with this key: its row and the amount to heal,
+    /// or why it heals nothing. The ONE check for the button and for Enter. The words are read
+    /// by Amount's reader (`dock::Amount::read`) as a heal, so `1.5` or `7a` is refused, never
+    /// read as another number.
+    pub fn setup_heal(&self, key: &str) -> Result<(usize, i64), String> {
+        let index = self
+            .state
+            .participants
+            .iter()
+            .position(|p| p.key == key)
+            .ok_or("This participant is no longer here.")?;
+        let p = &self.state.participants[index];
+        if p.hp().is_some() && p.hp() == p.max_hp {
+            return Err(HEAL_FULL.to_owned());
+        }
+        let words = self.heal_fields.get(key).map_or("", String::as_str);
+        match super::dock::Amount::read(words)?.act(super::dock::Press::Heal)? {
+            (super::dock::Act::Heal, amount) if amount > 0 => Ok((index, amount)),
+            _ => Err(HEAL_AMOUNT.to_owned()),
+        }
+    }
+
+    /// A heal before combat (a short rest) for the row with this key, by the one heal step
+    /// (`Command::Heal`, which sets HP through `set_hp` and stops at the maximum), when
+    /// `setup_heal` allows it; else the footer says why, and nothing changes. The run's Undo
+    /// takes a heal back.
+    pub fn heal_in_setup(&mut self, key: &str) {
+        match self.setup_heal(key) {
+            Ok((index, amount)) => {
+                self.run_command(Command::Heal(index, amount));
+                if self.error.is_none() {
+                    self.heal_fields.remove(key);
+                    self.return_focus = self.lookup_open;
+                }
+            }
+            Err(reason) => self.error = Some(reason),
+        }
+    }
+
+    /// The one step for the button, a drop and Enter in the total: the total typed beside it,
+    /// or a roll. A group whose Add waits (`add_waits`) does not join, and the footer says why.
     pub fn add_group_from_panel(&mut self, id: Uuid) {
         let Some(group) = self
             .groups
@@ -1689,6 +1738,10 @@ impl Run {
         else {
             return;
         };
+        if let Some(waits) = self.add_waits_words(&group) {
+            self.error = Some(waits);
+            return;
+        }
         let total = match arrival_total(self.group_totals.get(&id).map_or("", String::as_str)) {
             Ok(total) => total,
             Err(reason) => {

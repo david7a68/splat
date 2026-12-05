@@ -237,6 +237,79 @@ fn the_global_keys_open_and_close_panels() {
     );
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
+    // F1 opens the Keys panel and closes it; Escape closes it too. It lists the app's keys.
+    let keys_open = |shell: &mut Shell| shell.update(|_, _, cx| super::keys::open(cx));
+    shell.press("f1");
+    assert!(keys_open(&mut shell), "F1 opens the Keys panel");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Show or hide these keys"),
+        "the panel lists the app's keys"
+    );
+    shell.press("f1");
+    assert!(!keys_open(&mut shell), "F1 closes it");
+    shell.press("f1");
+    shell.press("escape");
+    assert!(!keys_open(&mut shell), "Escape closes it");
+    // From a field with words: the panel takes the keyboard, so what is typed under it changes
+    // nothing behind it, and its close gives the keyboard back to the field.
+    let query = |shell: &mut Shell| shell.read(|root| root.app.lookup.query().to_owned());
+    shell.press("ctrl-k");
+    shell.type_text("Ash");
+    assert_eq!(
+        query(&mut shell),
+        "Ash",
+        "the keyboard is in Lookup's search"
+    );
+    shell.press("f1");
+    shell.type_text("zz");
+    assert_eq!(
+        query(&mut shell),
+        "Ash",
+        "typing under the Keys panel reaches no field"
+    );
+    shell.press("escape");
+    assert!(!keys_open(&mut shell));
+    shell.type_text("y");
+    assert_eq!(
+        query(&mut shell),
+        "Ashy",
+        "the close gave the keyboard back to the field"
+    );
+    shell.press("escape");
+    // Each page with keys shows its own rows in the panel, above the app's.
+    for (page, action) in [
+        ("Library", "Open the entry"),
+        ("Session", "Show or hide the session list"),
+    ] {
+        shell.click(page);
+        shell.press("f1");
+        assert!(
+            shell.texts().iter().any(|(text, _)| text == action),
+            "Keys on {page} names `{action}`"
+        );
+        shell.press("escape");
+    }
+    // Ctrl+, opens Settings.
+    shell.press("ctrl-,");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        crate::Page::Settings,
+        "Ctrl+, opens Settings"
+    );
+    // Report a problem says what it put on the clipboard, and the address for when no browser
+    // opened.
+    shell.click("id:settings-report-problem");
+    let page = super::keys::issue_page();
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains(page.as_str())),
+        "Report a problem shows the issue address"
+    );
 }
 
 /// Escape: the root's order (an open menu, then Lookup) runs before a page's own Escape binding.
@@ -266,20 +339,108 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
         "Escape closed Lookup"
     );
     assert!(form_open(&mut shell), "and not the form");
+    // The typed title is work a close would lose: the close button asks first, and so does
+    // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
+    let close = |shell: &mut Shell| shell.update(|root, window, cx| root.should_close(window, cx));
+    assert!(!close(&mut shell), "the typed title keeps the window open");
+    shell.press("escape");
+    assert!(form_open(&mut shell), "Keep editing keeps the form");
+    shell.click("Session title");
+    shell.press("ctrl-q");
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "Ctrl+Q asks first about the new session"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.confirm_close));
+    assert!(form_open(&mut shell), "Keep editing keeps the form");
+    assert!(
+        shell
+            .read(|root| root.app.sessions.form_not_saved())
+            .is_some_and(|item| item.contains("Bridge night")),
+        "and its title"
+    );
     // Nothing of the root's is open: the form's own Escape cancels it.
     shell.click("Session title");
     shell.press("escape");
     assert!(!form_open(&mut shell), "Escape cancels the form");
 }
 
-/// The campaign switcher's menu opens from the rail and changes the campaign.
+/// The campaign switcher's menu opens from the rail and changes the campaign. At the smallest
+/// window, with 12 campaigns and a long name: the campaigns come first, one line each and
+/// inside the window, then `No campaign` and `Add campaign` after them.
 #[test]
 fn the_switcher_changes_the_campaign() {
-    let mut shell = Shell::new("gpui-switcher", Seed::Campaign);
+    let mut shell = Shell::with_size("gpui-switcher", Seed::Campaign, size(px(960.0), px(1080.0)));
     let before = shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(before.as_deref(), Some("The Emberfall Marches"));
+    const LONG: &str = "The Lanterns Under the Ninefold Bridges of the Ashen Reach";
+    let names: Vec<String> = std::iter::once(LONG.to_owned())
+        .chain((1..=8).map(|n| format!("Campaign {n:02}")))
+        .collect();
+    shell.update(|root, _, cx| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        let parent = active.path.parent().expect("its parent folder").to_owned();
+        for (at, name) in names.iter().enumerate() {
+            let campaign = crate::persistence::Campaign {
+                id: uuid::Uuid::new_v4(),
+                name: name.clone(),
+                path: parent.join(format!("more-{at}")),
+                dndbeyond_campaign_id: None,
+                dndbeyond_campaign_name: None,
+            };
+            std::fs::create_dir_all(&campaign.path).expect("its folder");
+            crate::content_workspace::CampaignDocument::new(&campaign)
+                .expect("its manifest")
+                .save()
+                .expect("its Campaign.md");
+            root.app.campaigns.open_for_test(&campaign);
+        }
+        root.app.campaigns.choose(Some(active.id));
+        cx.notify();
+    });
+    let all: Vec<String> = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.name.clone())
+            .collect()
+    });
+    assert_eq!(all.len(), 12);
+    // The room the menu has: the rail's column, up to its splitter, and the window's height.
+    let splitter = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
     shell.click("id:active-campaign");
-    shell.capture("gpui-switcher__01-menu__1200x800");
+    shell.capture("gpui-switcher__01-menu__960x1080");
+    let row = |shell: &mut Shell, name: &str| {
+        shell
+            .bounds(name)
+            .unwrap_or_else(|| panic!("the menu row {name}"))
+    };
+    // One line of a menu row: the token's height, not another row's.
+    let one_line = super::theme::Density::Read.control();
+    let none = row(&mut shell, "No campaign");
+    let add = row(&mut shell, "Add campaign");
+    assert!(none.bottom() <= add.top(), "Add campaign is the last item");
+    for (name, bounds) in all
+        .iter()
+        .map(|name| (name.as_str(), row(&mut shell, name)))
+        .chain([("No campaign", none), ("Add campaign", add)])
+    {
+        if name != "No campaign" && name != "Add campaign" {
+            assert!(
+                bounds.bottom() <= none.top(),
+                "{name} comes before No campaign"
+            );
+        }
+        assert_eq!(bounds.size.height, one_line, "{name} keeps one line");
+        assert!(
+            bounds.right() <= splitter.left() && bounds.bottom() <= px(1080.0),
+            "{name} stays inside the rail's room {splitter:?} and the window: {bounds:?}"
+        );
+    }
     shell.click("Quiet Harbor");
     let after = shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(after.as_deref(), Some("Quiet Harbor"));
@@ -350,6 +511,76 @@ fn the_kit_parts_work() {
         undo.top() < text.bottom() && undo.left() - text.right() == super::theme::L,
         "the Undo after the words keeps its place: {text:?} {undo:?}"
     );
+    // Ctrl+Z presses the newest Undo of the scope the keyboard is in (`kit::undo_key`), as its
+    // button does. Each line is in a pane of its own, each pane its scope; Rook's is newer.
+    let undone = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let gallery = root.gallery.as_mut().expect("the gallery");
+            std::mem::take(&mut gallery.pressed).join(",")
+        })
+    };
+    // The label as it is drawn: `Ctrl+Z` laid out inside the Undo's button.
+    let labelled = |shell: &mut Shell, undo: &str| {
+        let at = shell.bounds(undo).expect("its Undo");
+        shell
+            .texts()
+            .iter()
+            .any(|(words, seen)| words == "Ctrl+Z" && at.contains(&seen.center()))
+    };
+    let (ash, rook) = ("Undo remove Ash", "Undo remove Rook");
+    // The keyboard in Rook's pane: Rook's Undo shows the key and takes it. An Undo out of view
+    // takes no key: the panes come into view first.
+    shell.scroll_into_view("Undo remove Rook");
+    shell.click("id:g-in-rook");
+    undone(&mut shell);
+    assert!(
+        labelled(&mut shell, rook) && !labelled(&mut shell, ash),
+        "Rook's line shows Ctrl+Z"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-rook", "the pane's own Undo");
+    // From there to blank room in Ash's pane: the page has the keyboard, and the press says
+    // whose scope it is. Ash's Undo, never Rook's newer one.
+    shell.scroll_into_view("Undo remove Ash");
+    let edit = shell.bounds("id:g-in-ash").expect("Ash's button");
+    shell.click_at(point(edit.left() + px(4.0), edit.bottom() + px(12.0)));
+    assert!(
+        labelled(&mut shell, ash) && !labelled(&mut shell, rook),
+        "Ash's line shows Ctrl+Z"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-ash", "the scope of the press");
+    // A control in Ash's pane has the keyboard: Ash's.
+    shell.click("id:g-in-ash");
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "undo-ash");
+    // A text field (in no pane) keeps Ctrl+Z for its own edits.
+    shell.click("Campaign name");
+    assert!(
+        !labelled(&mut shell, ash) && !labelled(&mut shell, rook),
+        "no line shows the key"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "", "a field's Ctrl+Z is its own");
+    // From there the keyboard to the page, whose last press was in no scope: no Undo shows the
+    // key or takes it.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.settle();
+    assert!(
+        !labelled(&mut shell, ash) && !labelled(&mut shell, rook),
+        "no scope, no key"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(undone(&mut shell), "", "no scope, no press");
+    // An open menu takes it from every result.
+    shell.click("Packages");
+    shell.press("ctrl-z");
+    assert_eq!(
+        undone(&mut shell),
+        "",
+        "an open menu takes no result's Undo"
+    );
+    shell.press("escape");
     let gallery = |shell: &mut Shell, read: fn(&Gallery) -> String| {
         shell.read(|root| read(root.gallery.as_ref().expect("the gallery")))
     };
@@ -488,6 +719,15 @@ fn the_kit_parts_work() {
         "2",
         "Left on the first tab wrapped to the last"
     );
+    // Ctrl+Tab and Ctrl+Shift+Tab do the same, from the same table.
+    shell.press("ctrl-tab");
+    assert_eq!(
+        tab(&mut shell),
+        "0",
+        "Ctrl+Tab on the last tab wrapped to the first"
+    );
+    shell.press("ctrl-shift-tab");
+    assert_eq!(tab(&mut shell), "2", "Ctrl+Shift+Tab chose the tab before");
     // A text field keeps its own Left and Right: Left moves its caret, and chooses no tab.
     shell.click("Campaign name");
     shell.press("end left");
@@ -786,7 +1026,7 @@ fn gallery_pressed(shell: &mut Shell) -> Vec<&'static str> {
 /// The rail, the side panel and a page's columns keep the widths the DM drags them to
 /// (`design::Column`): the side panel's natural width is the window's share (`side_panel_width`,
 /// 432 px at 1200), a drag stops at the column's range, the widths are saved for the next start
-/// under their column ids, and Home on a splitter gives the natural width back.
+/// under their column ids, and Home or a double-click on a splitter gives the natural width back.
 #[test]
 fn columns_keep_the_widths_the_dm_drags() {
     let mut shell = Shell::new("gpui-columns", Seed::Campaign);
@@ -841,8 +1081,50 @@ fn columns_keep_the_widths_the_dm_drags() {
         px(136.0)
     );
     assert_eq!(saved(&mut shell, "navigation"), None);
-    // Lookup beside the page at the window's share; dragged wider; Left on its splitter.
+    // A double-click on the splitter does what Home does.
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.drag(edge.center(), point(px(200.0), y));
+    assert_eq!(saved(&mut shell, "navigation"), Some(200.0));
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.click_at_count(edge.center(), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(
+        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        px(136.0),
+        "a double-click gives back the rail's natural width"
+    );
+    assert_eq!(saved(&mut shell, "navigation"), None);
+    // A press beside the splitter, then a quick one on it, is no double-click on it: the width
+    // the DM dragged stays.
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.drag(edge.center(), point(px(200.0), y));
+    let edge = shell
+        .bounds("Resize navigation column")
+        .expect("the rail's splitter");
+    shell.click_at_count(point(edge.right() + px(2.0), y), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(
+        saved(&mut shell, "navigation"),
+        Some(200.0),
+        "a press beside the splitter and one on it keep the width"
+    );
+    shell.click_at_count(edge.center(), 1);
+    shell.click_at_count(edge.center(), 2);
+    assert_eq!(saved(&mut shell, "navigation"), None);
+    // Lookup beside the page at the window's share; dragged wider; Left on its splitter. Its
+    // rail toggle gives its state apart from its name.
+    assert!(shell.bounds("Lookup (open)").is_none(), "Lookup is closed");
     shell.press("ctrl-k");
+    assert!(
+        shell.bounds("Lookup (open)").is_some(),
+        "the toggle's state is open"
+    );
     assert_eq!(
         shell.update(|root, window, cx| root.side_width(window, cx)),
         Some(px(432.0))
@@ -946,6 +1228,25 @@ fn columns_keep_the_widths_the_dm_drags() {
     assert!(
         (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
         "Home gives back the default width: {:?}",
+        list.size.width
+    );
+    // A double-click on the splitter does what Home does.
+    let splitter = point(list.right(), list.center().y);
+    shell.drag(splitter, point(splitter.x + px(50.0), splitter.y));
+    assert!(saved(&mut shell, "library_entries").is_some());
+    let list = shell.bounds("column library_entries").expect("the list");
+    let splitter = point(list.right(), list.center().y);
+    shell.click_at_count(splitter, 1);
+    shell.click_at_count(splitter, 2);
+    assert_eq!(
+        saved(&mut shell, "library_entries"),
+        None,
+        "a double-click forgets the dragged width"
+    );
+    let list = shell.bounds("column library_entries").expect("the list");
+    assert!(
+        (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
+        "a double-click gives back the default width: {:?}",
         list.size.width
     );
 }
@@ -1861,6 +2162,22 @@ fn dialogs() {
         "Enter keeps editing"
     );
     assert!(shell.read(|root| root.app.library.dirty()));
+    // Ctrl+Q takes the close button's path: the same prompt, and the draft stays. The Keys panel,
+    // open first, closes, so it never covers the prompt.
+    shell.press("f1");
+    assert!(shell.update(|_, _, cx| super::keys::open(cx)));
+    shell.press("ctrl-q");
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "Ctrl+Q asks first"
+    );
+    assert!(
+        !shell.update(|_, _, cx| super::keys::open(cx)),
+        "the Keys panel closed under the prompt"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.confirm_close));
+    assert!(shell.read(|root| root.app.library.dirty()));
     // Save and close writes the draft to its file and closes the window.
     let file = file_holding(shell.home(), "Ash Exposure");
     assert!(
@@ -2058,7 +2375,7 @@ fn nav_state() {
     );
     shell.click("Campaign");
     assert!(
-        shell.read(|root| root.app.campaign_tab == CampaignTab::RunSettings),
+        shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings),
         "the Campaign page reopens its last tab"
     );
     // A drop-down's value is in `Body`, as a text field's is.

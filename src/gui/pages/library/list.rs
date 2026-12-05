@@ -304,16 +304,18 @@ pub(super) fn entries_column(
     if compact && let Some((at, label, selected)) = &list.about {
         column = column.child(about_row(*at, label.clone(), *selected, cx));
     }
-    if list.creatures_or_search {
+    if let Some((facts, entries)) = list.filter_bar {
         let library = &root.app.library;
         column = column.child(
             div().pt(XS).child(
                 kit::FilterBar::new(
                     "library-filter",
-                    library.filter(),
+                    &library.filter(),
                     || library.filter_choices(),
                     cx,
                 )
+                .facts(facts)
+                .entries(entries)
                 .on_change(cx.listener(
                     |root, filter: &splat_content::content::creature_filter::Filter, _, cx| {
                         root.app.library.set_filter(filter.clone());
@@ -511,11 +513,18 @@ pub(super) fn key(
         .row_focus
         .as_ref()
         .is_some_and(|focus| focus.is_focused(window));
+    // The list's keys are the rows of its table (`super::KEYS`), which the Keys panel lists.
+    let ctrl = keystroke.modifiers.secondary(cx);
+    let Some(entry) = kit::key_table::find(super::KEYS, &keystroke.key, keystroke.modifiers, ctrl)
+    else {
+        return false;
+    };
+    use super::EntryKey;
     // In the field only the moves are the list's: Enter and the caret keys stay the field's.
     if from_field
         && !matches!(
-            keystroke.key.as_str(),
-            "down" | "up" | "pagedown" | "pageup"
+            entry,
+            EntryKey::Down | EntryKey::Up | EntryKey::PageDown | EntryKey::PageUp
         )
     {
         return false;
@@ -523,16 +532,16 @@ pub(super) fn key(
     let page = library.keys.page(px(crate::design::ENTRY_ROW_HEIGHT), 10);
     let moved = if held {
         library.keys.key(keystroke, count, page, false)
-    } else if count == 0 || keystroke.modifiers.modified() {
+    } else if count == 0 {
         None
     } else {
-        match keystroke.key.as_str() {
-            "home" | "end" => library.keys.key(keystroke, count, page, false),
-            "down" | "up" | "pagedown" | "pageup" => {
+        match entry {
+            EntryKey::First | EntryKey::Last => library.keys.key(keystroke, count, page, false),
+            EntryKey::Down | EntryKey::Up | EntryKey::PageDown | EntryKey::PageUp => {
                 library.keys.select(selected.unwrap_or(0).min(count - 1));
                 Some(kit::ListKey::Moved)
             }
-            _ => None,
+            EntryKey::Open => None,
         }
     };
     match moved {
@@ -601,8 +610,11 @@ pub(super) fn empty_scope(
                 .into_any_element()
         };
     let lines = root.app.library.form_footer(&root.app.campaigns);
-    let mut pane = kit::Pane::new("library-empty-scope").child(body);
-    for line in footer::render(lines, cx) {
+    let scope = kit::UndoScope::new("library-empty-scope");
+    let mut pane = kit::Pane::new("library-empty-scope")
+        .scope(&scope)
+        .child(body);
+    for line in footer::render(&scope, lines, cx) {
         pane = pane.footer(line);
     }
     div()

@@ -254,14 +254,18 @@ impl Sessions {
     /// `Details`: the same fields for this session.
     pub fn gv_edit_details(&mut self) {
         if let Some(note) = self.gv_selected_note().cloned() {
-            self.form = Some(Form {
-                editing: Some(note.id),
-                number: note.number.to_string(),
-                title: note.title.clone(),
-                date: note.date.clone(),
-                template: String::new(),
-                error: None,
-            });
+            self.form = Some(
+                Form {
+                    editing: Some(note.id),
+                    number: note.number.to_string(),
+                    title: note.title.clone(),
+                    date: note.date.clone(),
+                    template: String::new(),
+                    error: None,
+                    opened: Default::default(),
+                }
+                .opened(),
+            );
         }
     }
 
@@ -1704,7 +1708,7 @@ impl Sessions {
     }
 
     pub fn gv_panel_press(&mut self, press: FooterPress) {
-        self.panel_press(press.id);
+        self.panel_press(press);
     }
 }
 
@@ -3300,7 +3304,7 @@ impl Sessions {
                         act: RecordingAct::Process,
                     });
                     if let Some(reason) = reason.as_ref().filter(|_| !live && self.job.is_none()) {
-                        let speech = crate::processing::host(&settings.config.speech_url);
+                        let speech = crate::processing::host(&settings.in_use().speech_url);
                         let key = reason.starts_with("Save an API key for this speech service");
                         let named = if key {
                             format!(

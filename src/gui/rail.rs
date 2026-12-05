@@ -1,6 +1,6 @@
 //! The rail (`Splat::rail`): the app's name, the campaign switcher, the DM screen, the Run slot,
 //! the pages, then at the bottom edge the status slot (it grows upward), Lookup, Notes, Settings
-//! and the account line. No rail target moves when a state comes or goes: the Run slot keeps one height in every
+//! and the account line. `Keys` sits at the end of the app's name. No rail target moves when a state comes or goes: the Run slot keeps one height in every
 //! state, and the bottom group keeps its place whatever the statuses say
 //! (`docs/design-system.md`, Space, shape and density).
 use super::{SplatRoot, icons, kit, theme};
@@ -55,7 +55,25 @@ pub fn render(
         .flex()
         .flex_col()
         .gap(RAIL_ITEM_GAP)
-        .child(kit::text(Type::Title, c.text, "Splat"))
+        // The app's name, and at its end `Keys`: the Keys panel opens from here on every page
+        // (`gui::keys`), in a row that has the room, so the rail keeps its height.
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(XS)
+                .child(kit::text(Type::Title, c.text, "Splat"))
+                .child(
+                    kit::IconButton::new("nav-keys", icons::KEYS, "Keys")
+                        .hint("Keys of this page and of every page (F1)")
+                        .toggled(super::keys::open(cx))
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            super::keys::toggle(root, window, cx);
+                        })),
+                ),
+        )
         .child(kit::gap(XS))
         .child(switcher(root, cx))
         .child(kit::gap(S))
@@ -111,7 +129,8 @@ pub fn render(
 }
 
 /// The campaign switcher (`Campaigns::selector`): the active campaign's name, a lock while the
-/// campaign cannot change, and `Add campaign` as its last item.
+/// campaign cannot change. Its menu lists the campaigns, one line each, then after a rule
+/// `No campaign` and `Add campaign` (its last item).
 fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
@@ -123,15 +142,16 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         .map(|campaign| (campaign.id, campaign.name.clone()))
         .collect();
     let active = campaigns.active_id();
+    // The DM's campaigns first; `No campaign` and `Add campaign` last, after a rule.
     let mut options: Vec<SharedString> = Vec::new();
     let mut ids = Vec::new();
-    if !all.is_empty() {
-        options.push("No campaign".into());
-        ids.push(None);
-    }
     for (id, name) in &all {
         options.push(name.clone().into());
         ids.push(Some(*id));
+    }
+    if !all.is_empty() {
+        options.push("No campaign".into());
+        ids.push(None);
     }
     let chosen = ids
         .iter()
@@ -145,6 +165,8 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         keys.zip(options),
         chosen,
     )
+    .group_at(all.len())
+    .one_line()
     .placeholder(label)
     .small()
     .blocked(lock)
@@ -472,10 +494,7 @@ fn rail_status(
                     app.page = Page::Sessions;
                     app.sessions.show_group_plan();
                 } else {
-                    app.page = page;
-                    if let Some(tab) = tab {
-                        app.campaign_tab = tab;
-                    }
+                    app.go_to(page, tab);
                 }
             }
             cx.notify();

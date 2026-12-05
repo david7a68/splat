@@ -33,6 +33,9 @@ stay out of World. Unreadable notes appear under **Cannot be read**.
 - Select **New NPC** or **New location** in Lookup to use the search name.
   Splat saves the note in `NPCs/` or `Locations/`. To give a plain note a type,
   select **Make world entry**.
+- To start each new note of a type with your own headings, put a template
+  named for the type, such as `NPC.md`, in the session folder's `Templates`.
+  See [Templates](obsidian-file-layouts.md#templates).
 - Select **Generate NPC** to roll a name, look, manner and want. Select
   **Reroll** beside one part to roll only that part, or **Reroll all** to try
   again. Type your own name in **Name** if you like. Check the path and select

@@ -356,6 +356,58 @@ mod tests {
     use super::*;
     use serde_yaml_ng::Value;
 
+    /// The Library lists built-in entries by name: a numbered step of a section
+    /// (`1: Choose Abilities`) carries its section's name, so no bare number leads the list.
+    #[test]
+    fn every_builtin_name_starts_with_a_word() {
+        let numbered: Vec<&str> = entries()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            // A quoted title (`“The Next Dawn”`) starts with its first word.
+            .filter(|name| {
+                !name
+                    .chars()
+                    .find(|c| c.is_alphanumeric())
+                    .is_some_and(char::is_alphabetic)
+            })
+            .collect();
+        assert_eq!(numbered, Vec::<&str>::new());
+        // Each step keeps its printed name as an alias, on its own id, so a link by it opens it.
+        for (old, id) in [
+            (
+                "1: Choose Abilities",
+                "00f66409-316e-5ce6-805a-8f00df17b893",
+            ),
+            ("2: Choose a Feat", "a8237060-0ccc-59a5-8e75-f13f410956f1"),
+            (
+                "3: Choose Skill Proficiencies",
+                "cf3565a4-1d71-5569-b07d-9bc6b80a4329",
+            ),
+            (
+                "4: Choose a Tool Proficiency",
+                "7ee7b424-c870-5191-9014-f20da4182cf3",
+            ),
+            (
+                "5: Choose Equipment",
+                "26ea07ed-dd70-53d2-909f-323829f0c8fb",
+            ),
+        ] {
+            let named: Vec<_> = entries()
+                .unwrap()
+                .iter()
+                .filter(|entry| super::super::formats::aliases(entry).contains(&old))
+                .map(|entry| (entry.id.to_string(), entry.name.clone()))
+                .collect();
+            assert_eq!(named.len(), 1, "{old}: {named:?}");
+            assert_eq!(named[0].0, id, "{old}");
+            assert!(
+                named[0].1.starts_with("Creating a Background, Step "),
+                "{old}"
+            );
+        }
+    }
+
     #[test]
     fn cannot_hide_unconverted_clauses() {
         let mut entry = entries()

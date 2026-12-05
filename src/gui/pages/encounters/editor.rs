@@ -168,9 +168,12 @@ pub(super) fn render(
         }
         _ => reading(),
     };
-    let footer_lines = footer("encounter-editor-footer", lines, cx);
-    div()
-        .relative()
+    // The editor's head, both panes and its footer share one scope: its results are the
+    // whole editor's.
+    let scope = kit::UndoScope::new("encounter-editor");
+    let footer_lines = footer("encounter-editor-footer", &scope, lines, cx);
+    scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()
@@ -643,7 +646,7 @@ fn loot_block(
 }
 
 /// Groups for this encounter (`groups::of_encounter`): each in a card of its own with its name,
-/// `Add here` and its `⋯` (Move to, Make available to any encounter, Delete group), and its
+/// `Add here` and its `⋯` (Move to another encounter…, Make available to any encounter, Delete group), and its
 /// fields; then `New group for this encounter`.
 fn owned_groups(
     root: &SplatRoot,
@@ -670,14 +673,14 @@ fn owned_groups(
     for card in owned.cards {
         let index = card.index;
         let at = GroupAt::Owned(index);
-        let mut move_to = Vec::new();
-        for (id, name) in &card.move_to {
-            move_to.push(
-                kit::MenuItem::keyed(format!("move-to-{id}"), format!("Move to {name}"))
-                    .on_click(owned_act(cx, index, OwnedAct::MoveTo(*id))),
-            );
-        }
-        let mut items = move_to;
+        // Move to: the card's own Belongs to picker, which searches the campaign's encounters
+        // by their index; nothing is listed here.
+        let belongs = super::group::belongs_picker(at, card.fields.id);
+        let mut items = vec![kit::MenuItem::new("Move to another encounter…").on_click(
+            move |_, window, cx| {
+                kit::picker::open(belongs.clone(), window, cx);
+            },
+        )];
         items.push(
             kit::MenuItem::new("Make available to any encounter").on_click(owned_act(
                 cx,

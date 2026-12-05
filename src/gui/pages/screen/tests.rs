@@ -5435,19 +5435,19 @@ fn arrange_mode_grids_tiles_and_row_height() {
         shell.bounds("tile Party").is_some(),
         "a press on the line under `Party` adds a Party tile"
     );
-    // `Keys` lists every key of the page's one table, the one the keys dispatch by.
-    shell.click("DM screen keys");
+    // `Keys` lists every key of the page's tables, the ones the keys dispatch by, and the app's.
+    shell.click("Keys");
     let words = painted(&mut shell);
-    for row in super::keys::KEYS {
-        assert!(
-            words.contains(row.keys) && words.contains(row.words),
-            "`Keys` lists {} ({}): {words}",
-            row.keys,
-            row.words
-        );
+    for section in crate::gui::keys::sections(crate::Page::Screen) {
+        for (keys, row) in section.lines() {
+            assert!(
+                words.contains(keys) && words.contains(row),
+                "`Keys` lists {keys} ({row}): {words}"
+            );
+        }
     }
     shell.capture("screen-arrange-band__01c-keys__1920x1080");
-    shell.click("DM screen keys");
+    shell.click("Keys");
     let added = shell.read(|root| {
         root.app.screen.screen().unwrap().grids()[1]
             .tiles()
@@ -6412,9 +6412,35 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.click("id:screen-quick-table-5:quick-view-0");
         assert_eq!(race_clock(&mut shell), 10);
         let from_tile = newest_change(&mut shell);
-        let undo = result_at_footer(&mut shell, "Undo: Enter room");
-        shell.click_at(undo.center());
-        assert_eq!(race_clock(&mut shell), 0, "the tile's Undo");
+        // The result is in the page's shared footer, outside the tile, and it is the tile's
+        // (`kit::undo_key`). F6 gives the next tile the keyboard, on its box: Ctrl+Z there
+        // presses no Undo of this tile, and its line shows no key.
+        let labelled = |shell: &mut Shell| {
+            let undo = result_at_footer(shell, "Undo: Enter room");
+            shell
+                .texts()
+                .iter()
+                .any(|(words, seen)| words == "Ctrl+Z" && undo.contains(&seen.center()))
+        };
+        shell.press("f6");
+        assert!(
+            focused_tile(&mut shell).is_some_and(|tile| tile != "quick"),
+            "another tile has the keyboard"
+        );
+        assert!(!labelled(&mut shell), "no key on another tile's line");
+        shell.press("ctrl-z");
+        assert_eq!(race_clock(&mut shell), 10, "another tile's Ctrl+Z");
+        // The tile's own box has the keyboard (Alt+1): its line shows the key, and Ctrl+Z
+        // presses its Undo.
+        shell.press("alt-1");
+        assert!(tile_has_keyboard(&mut shell, "quick"), "the box has it");
+        assert!(labelled(&mut shell), "the tile's line shows Ctrl+Z");
+        shell.press("ctrl-z");
+        assert_eq!(
+            race_clock(&mut shell),
+            0,
+            "Ctrl+Z in the tile: the tile's Undo"
+        );
         // At the least span (2 × 1, one grid row) the buttons wrap and scroll, and the body keeps
         // its row while the result shows in the shared footer.
         shell.click("id:screen-quick-table-6:narrow-view-0");
@@ -6443,6 +6469,16 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.press("alt-1 1");
         assert_eq!(race_clock(&mut shell), 20, "1 is Enter room");
         assert_eq!(newest_change(&mut shell), from_tile, "the same change");
+        // Trackers beside the grid shows the same result; it stays the tile's: Ctrl+Z in the
+        // tile presses its Undo.
+        shell.press("ctrl-z");
+        assert_eq!(
+            race_clock(&mut shell),
+            10,
+            "beside Trackers, the tile's Undo"
+        );
+        shell.press("1");
+        assert_eq!(race_clock(&mut shell), 20);
         // Tab reaches the first button, which draws the focus ring; the digits stay the tile's.
         shell.press("tab");
         assert!(

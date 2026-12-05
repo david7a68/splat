@@ -320,6 +320,97 @@ fn arrow_labels(text: &str, last_line: usize) -> usize {
     labels.bad
 }
 
+/// Whether a drop-down's choices are a fixed set: an array literal, a constant (a path whose
+/// last segment is in capitals: `KINDS`, `Kind::ALL`), or one of those through methods that keep
+/// its size (`.map(…)`, `.iter()`, `.collect()`: `SIZE_KEEPING`), also behind a reference or
+/// parentheses. Any other method counts, even on a fixed set: `["All"].into_iter().chain(labels)`
+/// and `KINDS.iter().filter(…)` are not known to stay small.
+fn fixed_choices(choices: &syn::Expr) -> bool {
+    /// The methods that give as many items as they take.
+    const SIZE_KEEPING: [&str; 10] = [
+        "map",
+        "iter",
+        "into_iter",
+        "cloned",
+        "copied",
+        "collect",
+        "to_vec",
+        "to_owned",
+        "clone",
+        "into",
+    ];
+    match choices {
+        syn::Expr::Array(_) => true,
+        syn::Expr::Path(path) => path.path.segments.last().is_some_and(|segment| {
+            let name = segment.ident.to_string();
+            name.chars().any(char::is_alphabetic)
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        }),
+        syn::Expr::MethodCall(call) => {
+            SIZE_KEEPING.contains(&call.method.to_string().as_str())
+                && fixed_choices(&call.receiver)
+        }
+        syn::Expr::Reference(inner) => fixed_choices(&inner.expr),
+        syn::Expr::Paren(inner) => fixed_choices(&inner.expr),
+        syn::Expr::Group(inner) => fixed_choices(&inner.expr),
+        _ => false,
+    }
+}
+
+/// Drop-downs whose choices are not a fixed set, read by `syn`, on lines up to `last_line`:
+/// `Dropdown::new(id, name, choices, chosen)` and `Dropdown::keyed(…)` whose `choices` (the third
+/// argument) is not [`fixed_choices`]. A list that grows with the campaign is a `kit::Picker`;
+/// a list built from data that stays small (a campaign's settings, a recording's parts, the
+/// machine's devices) is a count in the allowlist, which a reviewer reads. Limit: a fixed set
+/// behind a local binding counts, and a growing list behind a constant's name passes.
+fn dropdowns_from_data(text: &str, last_line: usize) -> usize {
+    use syn::{
+        spanned::Spanned,
+        visit::{self, Visit},
+    };
+    struct Dropdowns {
+        last_line: usize,
+        found: usize,
+    }
+    impl<'ast> Visit<'ast> for Dropdowns {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(path) = &*call.func {
+                let names: Vec<String> = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                let dropdown = names.len() >= 2
+                    && names[names.len() - 2] == "Dropdown"
+                    && ["new", "keyed"].contains(&names[names.len() - 1].as_str());
+                if dropdown
+                    && call.span().start().line <= self.last_line
+                    && call
+                        .args
+                        .iter()
+                        .nth(2)
+                        .is_some_and(|choices| !fixed_choices(choices))
+                {
+                    self.found += 1;
+                }
+            }
+            visit::visit_expr_call(self, call);
+        }
+    }
+    let Ok(file) = syn::parse_file(text) else {
+        return 0;
+    };
+    let mut dropdowns = Dropdowns {
+        last_line,
+        found: 0,
+    };
+    dropdowns.visit_file(&file);
+    dropdowns.found
+}
+
 /// Phrases with one owner file: the one function that writes that form. A literal outside its
 /// owner fails (round 27 family F4: one fact in two forms).
 fn phrase_owner(path: &str, words: &str) -> bool {
@@ -355,6 +446,8 @@ fn phrase_owner(path: &str, words: &str) -> bool {
 /// - `arrow-label`: a control whose label is only an arrow, as a literal or by the glyph's name
 ///   (`Button::quiet(id, "←")`, `IconButton::new(id, icons::phosphor::ARROW_LEFT, name)`; see
 ///   `arrow_labels`). A back control always shows its word (K4b, R38).
+/// - `dropdown-from-data`: a `Dropdown` whose choices are not a fixed set (`dropdowns_from_data`).
+///   A list that grows with the campaign is a `kit::Picker` (audit T3).
 fn message_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> {
     let mut found = Vec::new();
     for line in text.lines().take(last_line) {
@@ -368,6 +461,7 @@ fn message_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> 
     }
     found.extend((0..reasons_without_end_mark(text, last_line)).map(|_| "reason-end-mark"));
     found.extend((0..arrow_labels(text, last_line)).map(|_| "arrow-label"));
+    found.extend((0..dropdowns_from_data(text, last_line)).map(|_| "dropdown-from-data"));
     found
 }
 
@@ -797,6 +891,37 @@ fn page_focus(path: &str, line: &str) -> usize {
     FOCUS_MAKERS
         .iter()
         .map(|maker| code.matches(maker).count())
+        .sum()
+}
+
+/// The Undo icon on one line of code outside the one Undo control (`undo-by-hand`): an Undo
+/// button built by hand is not in any scope, so Ctrl+Z never presses it and its label never
+/// shows (`gui::kit::undo_key`). Every Undo is a `kit::Undo`, or a kept result's line drawn by
+/// `kit::messages`, which makes one.
+fn undo_by_hand(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/") || path == "src/gui/kit/undo_key.rs" {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    code.matches("icons::UNDO").count()
+}
+
+/// The selected fill written by hand on one line of code (`selected-fill`). A selected list row
+/// takes its look from the kit (`kit::Row`, `kit::selected_look`: the fill and its mark), so no
+/// page can draw the fill and leave the mark out. The kit's parts are outside the rule; a page's
+/// fill that is not a row's selection (an open row with its chevron, a panel) is in the allowlist.
+fn selected_fill(path: &str, line: &str) -> usize {
+    if path.starts_with("src/gui/kit/") {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    ["c.selected)", "colors().selected)"]
+        .iter()
+        .map(|pattern| {
+            code.match_indices(pattern)
+                .filter(|(at, _)| !code[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+                .count()
+        })
         .sum()
 }
 
@@ -1251,9 +1376,17 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
                     .entry(format!("{key} font-without-fallbacks"))
                     .or_default() += by_hand;
             }
+            let fills: usize = code.lines().map(|line| selected_fill(key, line)).sum();
+            if fills > 0 && !theme {
+                *counts.entry(format!("{key} selected-fill")).or_default() += fills;
+            }
             let focus: usize = code.lines().map(|line| page_focus(key, line)).sum();
             if focus > 0 {
                 *counts.entry(format!("{key} page-focus")).or_default() += focus;
+            }
+            let undo: usize = code.lines().map(|line| undo_by_hand(key, line)).sum();
+            if undo > 0 {
+                *counts.entry(format!("{key} undo-by-hand")).or_default() += undo;
             }
             for rule in message_rules(key, &text, code.lines().count()) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
@@ -1323,8 +1456,14 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                     "Make a sheet's fact with `design::fact::line` and a tile label that holds its number with `fact::tile_label` (M5)"
                 }
                 "arrow-label" => "Give the control its word: a back control says where it goes",
+                "dropdown-from-data" => {
+                    "A list that grows with the campaign is a `kit::Picker` with a source that reads an index. A list from data that stays small is a decision: raise the file's count with the reason in the PR"
+                }
                 "page-focus" => {
                     "A page draws only its content: the shell's page area holds the keyboard while no control has it, and a page's keys go in `pages::keys`. A field, a list or a menu takes its focus from its kit part. A new focus place inside a page is a decision: raise the file's count with the reason in the PR"
+                }
+                "undo-by-hand" => {
+                    "Draw an Undo with `kit::Undo` in its scope (`kit::UndoScope`), or a kept result with `kit::messages`: an Undo built by hand gets no Ctrl+Z and no label"
                 }
                 "ban-allow" => {
                     "Call the part that clippy.toml names in the ban's reason. A new suppression of a ban is a decision: raise the file's count with the reason in the PR"
@@ -1423,6 +1562,25 @@ fn the_message_rules_find_what_they_should() {
         rules("src/a.rs", "fn f() { Button::secondary(\"next\", \"→\"); }"),
         ["arrow-label"]
     );
+    // Audit T3: a drop-down's choices are a fixed set, or the call is counted.
+    for code in [
+        "fn f() { Dropdown::new(\"k\", \"Kind\", [\"A\", \"B\"], None); }",
+        "fn f() { kit::Dropdown::new(\"k\", \"Kind\", KINDS, None); }",
+        "fn f() { kit::Dropdown::keyed(\"k\", \"Kind\", Kind::ALL.map(|k| k.word()), None); }",
+        "fn f() { Dropdown::new(\"k\", \"Kind\", &FILTERS.iter().map(|f| f.1).collect::<Vec<_>>(), None); }",
+    ] {
+        assert!(rules("src/a.rs", code).is_empty(), "{code}");
+    }
+    for code in [
+        "fn f() { Dropdown::new(\"s\", \"Session\", labels, None); }",
+        "fn f() { kit::Dropdown::keyed(\"s\", \"Session\", sessions.iter().map(|s| s.label.clone()), None); }",
+        "fn f() { kit::Dropdown::new(\"s\", \"Session\", labels.clone(), Some(0)); }",
+        // A fixed head on a list from data, or a fixed set cut by data, is not a fixed set.
+        "fn f() { Dropdown::new(\"s\", \"Show\", [\"All sessions\".to_owned()].into_iter().chain(session_labels).collect::<Vec<_>>(), None); }",
+        "fn f() { Dropdown::new(\"k\", \"Kind\", KINDS.iter().filter(|k| used(k)).collect::<Vec<_>>(), None); }",
+    ] {
+        assert_eq!(rules("src/a.rs", code), ["dropdown-from-data"], "{code}");
+    }
     // R38: a bare back arrow by name, and the other controls that take a label.
     for code in [
         "fn f() { kit::Button::quiet(\"back\", icons::HISTORY_BACK).name(\"Back\"); }",
@@ -1528,6 +1686,41 @@ fn the_lint_finds_what_it_should() {
     );
     assert_eq!(
         page_focus("src/gui/mod.rs", "div().track_focus(&self.focus)"),
+        0
+    );
+    // An Undo icon by hand, anywhere in the GPUI code but the one Undo control.
+    for (path, line, count) in [
+        ("src/gui/pages/encounters/loot.rs", ".icon(icons::UNDO)", 1),
+        (
+            "src/gui/kit/messages.rs",
+            ".icon(crate::gui::icons::UNDO)",
+            1,
+        ),
+        ("src/gui/pages/run/mod.rs", "// no icons::UNDO here", 0),
+        (
+            "src/gui/kit/undo_key.rs",
+            "button.icon(crate::gui::icons::UNDO)",
+            0,
+        ),
+        (
+            "src/design/icons.rs",
+            "pub const UNDO: &str = \"\\u{E038}\";",
+            0,
+        ),
+    ] {
+        assert_eq!(undo_by_hand(path, line), count, "{path}: {line}");
+    }
+    // A selected fill by hand on a page; the kit's look, another name ending in it, the kit.
+    let page = "src/gui/pages/run/roster.rs";
+    assert_eq!(
+        selected_fill(page, ".when(on, |row| row.bg(c.selected))"),
+        1
+    );
+    assert_eq!(selected_fill(page, "div().bg(colors().selected)"), 1);
+    assert_eq!(selected_fill(page, ".when(on, kit::selected_look)"), 0);
+    assert_eq!(selected_fill(page, ".when(spec.selected)"), 0);
+    assert_eq!(
+        selected_fill("src/gui/kit/list.rs", "row.bg(colors().selected)"),
         0
     );
     assert_eq!(

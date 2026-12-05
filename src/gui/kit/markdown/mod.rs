@@ -34,6 +34,8 @@ pub(crate) use placed::{
     CHECK_EVERY_ROW, FOUND, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED, VISITED,
 };
 mod controls;
+pub(crate) mod found;
+pub(crate) use found::Match;
 mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES, ROOTS};
@@ -620,7 +622,7 @@ impl Markdown {
     }
 
     /// While `find`'s bar is open, mark the matches of its words in the drawn part of the words
-    /// (`find::matches`), behind them as a selection is shown, the current one stronger; and
+    /// (`found::matches`: the words it shows), behind them as a selection is shown, the current one stronger; and
     /// bring the current one into the view of the column the document is in (`jump_in`). The
     /// documents of one text share one handle: the matches count over them in draw order.
     pub fn find(mut self, find: &super::find::FindHandle) -> Self {
@@ -633,9 +635,14 @@ impl Markdown {
 /// generation, for those find words and the part of the words drawn. They are made again when
 /// any of the three changes, and dropped when the find's bar closes.
 struct KeptFound {
-    generation: generation::WordsGeneration,
-    words: String,
+    /// The version of the blocks the matches were found in: they are made again with the words
+    /// or their context.
+    blocks: Option<crate::design::memo::Revision>,
+    /// The version of the find's words (`find::Query`).
+    query: crate::design::memo::Revision,
     within: Range<usize>,
+    /// The note editor's open block, which shows its source (`found::Shown::hole`).
+    hole: Option<Range<usize>>,
     found: super::find::Found,
 }
 
@@ -861,6 +868,9 @@ struct Prepared {
     /// What the words were resolved against.
     context: Option<ContextKey>,
     blocks: Rc<Vec<Block>>,
+    /// The version of `blocks`: a new one each time they are made (a find's kept matches are
+    /// keyed by it, `KeptFound`).
+    blocks_made: Option<crate::design::memo::Revision>,
     source: Option<Rc<Vec<Option<source::BlockSource>>>>,
     /// The blocks by segment (`rows::Row`): the document places them (`placed`).
     rows: Rc<Vec<Row>>,
@@ -943,7 +953,7 @@ impl RenderOnce for Markdown {
             .on_press_source
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
         // The find's words, while its bar is open: the document marks their matches.
-        let find_words = self.find.as_ref().and_then(super::find::FindHandle::words);
+        let find_words = self.find.as_ref().and_then(super::find::FindHandle::query);
         let track_source = on_press_source.is_some()
             || !self.selection.is_empty()
             || find_words.is_some()
@@ -1036,6 +1046,7 @@ impl RenderOnce for Markdown {
                 kept.tab_rows = None;
                 kept.context = Some(context);
                 kept.blocks = Rc::new(prepared.blocks);
+                kept.blocks_made = Some(crate::design::memo::Revised::new(()).revision());
                 kept.source = prepared.source.map(Rc::new);
                 kept.rows = Rc::new(prepared.rows);
                 kept.tables.clear();
@@ -1056,25 +1067,35 @@ impl RenderOnce for Markdown {
         let rows = kept.read(cx).rows.clone();
         let marks = match (&self.find, find_words) {
             (Some(find), Some(words)) => {
-                let generation = kept.read(cx).words_from.generation();
                 let end = self.end.unwrap_or(self.source.len()).min(self.source.len());
                 let within = self.start.min(end)..end;
+                let hole = self.hole.as_ref().map(|hole| hole.range.clone());
                 let found = kept.update(cx, |kept, _| match &kept.found {
                     Some(found)
-                        if found.generation == generation
-                            && found.words == words
-                            && found.within == within =>
+                        if found.blocks == kept.blocks_made
+                            && found.query == words.revision()
+                            && found.within == within
+                            && found.hole == hole =>
                     {
                         found.found.clone()
                     }
                     _ => {
-                        let found = Rc::new(crate::design::memo::Revised::new(
-                            super::find::matches(&self.source, within.clone(), &words),
-                        ));
+                        let shown = found::Shown {
+                            blocks: &kept.blocks,
+                            sources: kept.source.as_deref().map(Vec::as_slice),
+                            source: &self.source,
+                            hole: hole.clone(),
+                        };
+                        let found = Rc::new(crate::design::memo::Revised::new(found::matches(
+                            &shown,
+                            within.clone(),
+                            &words,
+                        )));
                         kept.found = Some(KeptFound {
-                            generation,
-                            words,
+                            blocks: kept.blocks_made,
+                            query: words.revision(),
                             within,
+                            hole,
                             found: found.clone(),
                         });
                         found
@@ -1290,7 +1311,6 @@ impl RenderOnce for Markdown {
                 .then(|| (self.selection.clone(), self.source.clone())),
             found: marks.map(|marks| placed::Found {
                 marks,
-                source: self.source.clone(),
                 find: self.find.clone().unwrap_or_default(),
             }),
             jump,
@@ -2061,7 +2081,11 @@ impl Draw {
     /// Where block `at` leaves its drawn geometry: under its row.
     fn recorder(&self, at: usize) -> Option<source::Recorder> {
         let presses = self.presses.clone()?;
-        Some(source::Recorder::new(presses, rows::row_of(&self.rows, at)))
+        Some(source::Recorder::new(
+            presses,
+            rows::row_of(&self.rows, at),
+            at,
+        ))
     }
 
     fn source_block(&self, at: usize, kind: &Block, element: AnyElement) -> AnyElement {
@@ -3188,6 +3212,19 @@ fn accessible_name(
 }
 
 /// A compact reader's `Field`/`Value` rows: the field's name in `StatLabel`, its value in `Stat`.
+/// A field row's words as the document draws them: the field's name with blanks for `_`, and
+/// its value as a reader reads it (`true` is `Yes`). The one place, for the draw and for a find
+/// (`found::matches`).
+pub(super) fn field_row(row: &[String]) -> [String; 2] {
+    let field = row
+        .first()
+        .map_or("", String::as_str)
+        .trim()
+        .replace('_', " ");
+    let value = parse::display_field_value(row.get(1).map_or("", String::as_str).trim());
+    [field, value]
+}
+
 fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyElement {
     let c = colors();
     let available = width.unwrap_or(READER_MEASURE);
@@ -3198,12 +3235,7 @@ fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyEl
         .flex_col()
         .gap(spacing)
         .children(rows.iter().map(|row| {
-            let field = row
-                .first()
-                .map_or("", String::as_str)
-                .trim()
-                .replace('_', " ");
-            let shown = parse::display_field_value(row.get(1).map_or("", String::as_str).trim());
+            let [field, shown] = field_row(row);
             div()
                 .flex()
                 .flex_row()

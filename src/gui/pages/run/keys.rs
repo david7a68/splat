@@ -38,11 +38,6 @@ pub(super) enum RunKey {
     ArmedClick,
     AddToFight,
     RollNpcs,
-    /// The app's own keys (`gui/mod.rs`), listed here so the panel names them.
-    Lookup,
-    BackForward,
-    Notes,
-    Trackers,
 }
 
 /// The run's keys, in the order the Keys panel lists them.
@@ -157,27 +152,14 @@ pub(super) const KEYS: &[KeyRow<RunKey>] = &[
         chords: &[Chord::Ctrl("r")],
         words: "Before combat: roll NPC initiative",
     },
-    KeyRow {
-        action: RunKey::Lookup,
-        chords: &[Chord::Ctrl("k")],
-        words: "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it",
-    },
-    KeyRow {
-        action: RunKey::BackForward,
-        chords: &[Chord::Alt("left"), Chord::Alt("right")],
-        words: "Back and Forward: in Lookup while you are in it, else between pages",
-    },
-    KeyRow {
-        action: RunKey::Notes,
-        chords: &[Chord::Ctrl("j")],
-        words: "Open or close Notes. Escape also closes them",
-    },
-    KeyRow {
-        action: RunKey::Trackers,
-        chords: &[Chord::Ctrl("t")],
-        words: "Open or close Trackers",
-    },
 ];
+
+/// The run's keys as the Keys panel shows them (`gui::keys`), with the app's keys above them.
+pub(crate) fn sections() -> Vec<kit::key_table::Section> {
+    vec![kit::key_table::Section::new("On the run", KEYS).note(
+        "Letters work while no field but the amount has the keyboard, beside Lookup too. With Notes open, words typed with nothing focused go to Notes.",
+    )]
+}
 
 /// Where the keyboard is, for the run's keys.
 #[derive(Clone, Copy)]
@@ -274,6 +256,9 @@ fn take_key(
         Took::Menu(key) => {
             kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
         }
+        Took::SetupMenu(key) => {
+            kit::menu::open_popup(super::setup::row_menu_id(&key), window, cx);
+        }
     }
     cx.stop_propagation();
     cx.notify();
@@ -286,6 +271,8 @@ enum Took {
     Yes,
     /// Open the menu of the row with this key.
     Menu(String),
+    /// Open the Setup menu of the row with this key.
+    SetupMenu(String),
 }
 
 /// What the run does with a key of its table.
@@ -311,6 +298,11 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     if place.typing {
         return Took::No;
     }
+    // Ctrl+Z is the run's only on its page, which claims it while the run runs (`page_keys`).
+    // Beside it (Lookup), the key is the Undo of the scope the keyboard is in (`kit::undo_key`).
+    if place.beside && action == RunKey::Undo && key == "z" {
+        return Took::No;
+    }
     // Outside the page area only letters and Ctrl keys: arrows, Enter, Space, Escape and digits
     // are the panel's own there.
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
@@ -326,6 +318,14 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         run.ending = false;
         run.return_focus = run.lookup_open;
         return Took::Yes;
+    }
+    // In setup, the row menu key opens the keyboard's row's Setup menu (`Correct…`, `Heal…`).
+    if setup && action == RunKey::RowMenu {
+        return run
+            .state
+            .participants
+            .get(run.key_row())
+            .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
     }
     if run.state.phase != Phase::Running {
         return Took::No;
@@ -399,31 +399,4 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         _ => return Took::No,
     }
     Took::Yes
-}
-
-/// The run's key table holds no chord twice, and every key action but the app's own and the
-/// pointer's is dispatched here.
-#[cfg(test)]
-mod tests {
-    use super::{KEYS, RunKey};
-
-    #[test]
-    fn no_chord_is_in_two_rows() {
-        let mut seen = Vec::new();
-        for row in KEYS {
-            for chord in row.chords {
-                assert!(!seen.contains(chord), "{chord:?} is in two rows");
-                seen.push(*chord);
-            }
-        }
-        // The panel lists the app's keys too, so the DM finds them here.
-        for action in [
-            RunKey::Lookup,
-            RunKey::BackForward,
-            RunKey::Notes,
-            RunKey::Trackers,
-        ] {
-            assert!(KEYS.iter().any(|row| row.action == action));
-        }
-    }
 }

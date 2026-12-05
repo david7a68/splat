@@ -10,6 +10,7 @@
 pub(crate) mod checks;
 pub(crate) mod detail;
 pub(crate) mod list;
+mod pickers;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -158,6 +159,13 @@ pub(crate) fn render(
         {
             page.reveal_checks = None;
         }
+        // The pickers' sessions and events, made again only where what they list changed.
+        let sessions = &app.sessions;
+        app.timeline_page.follow_choices(
+            sessions.notes_revision(),
+            || sessions.note_choices(),
+            &app.timeline,
+        );
     }
     let context = root.app.timeline_page.header_context(&root.app.timeline);
     let header = kit::page_header(
@@ -185,6 +193,7 @@ pub(crate) fn render(
             .choice(Choice::new(MessageChoice::Choice("Play this one"), ()));
         page = page.child(div().pb(S).children(kit::messages::lines(
             "timeline-dated",
+            &notices_scope(),
             vec![notice.into_plain()],
             cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
                 if pressed.take().is_some() {
@@ -220,9 +229,15 @@ pub(crate) fn render(
             ),
             Some(start),
         );
-        let footer = list_footer(root, None, cx);
+        let scope = list_scope();
+        let footer = list_footer(root, None, &scope, cx);
         return page
-            .child(pane("timeline-empty", body.into_any_element(), footer))
+            .child(pane(
+                "timeline-empty",
+                &scope,
+                body.into_any_element(),
+                footer,
+            ))
             .into_any_element();
     }
     {
@@ -259,24 +274,29 @@ pub(crate) fn render(
                     cx.notify();
                 }));
             let form = detail::render(root, &id, page_width, window, cx);
-            let footer = list_footer(root, Some(&id), cx);
+            // Narrow, the open event's pane holds the list's footer: one scope.
+            let scope = detail_scope();
+            let footer = list_footer(root, Some(&id), &scope, cx);
             return page
                 .child(back)
-                .child(pane("timeline-detail-pane", form, footer))
+                .child(pane("timeline-detail-pane", &scope, form, footer))
                 .into_any_element();
         }
         let list = list::render(root, window, cx);
-        let footer = list_footer(root, None, cx);
+        let scope = list_scope();
+        let footer = list_footer(root, None, &scope, cx);
         return page
-            .child(pane("timeline-list-pane", list, footer))
+            .child(pane("timeline-list-pane", &scope, list, footer))
             .into_any_element();
     }
     let Some(id) = open else {
         let list = list::render(root, window, cx);
-        let footer = list_footer(root, None, cx);
+        let scope = list_scope();
+        let footer = list_footer(root, None, &scope, cx);
         return page
             .child(div().flex_1().min_h_0().max_w(LIST_MEASURE).child(pane(
                 "timeline-list-pane",
+                &scope,
                 list,
                 footer,
             )))
@@ -288,9 +308,12 @@ pub(crate) fn render(
     let content = page_width.min(LIST_MEASURE + detail_width(page_width));
     let width = column.width(content, cx);
     let list = list::render(root, window, cx);
-    let footer = list_footer(root, Some(&id), cx);
+    let scope = list_scope();
+    let footer = list_footer(root, Some(&id), &scope, cx);
     let form = detail::render(root, &id, width - S, window, cx);
-    let detail = div()
+    // The open event is a scope of its own: Ctrl+Z there never presses the list's Undo.
+    let detail = detail_scope()
+        .surface(div())
         .size_full()
         .pl(S)
         .border_l(HAIRLINE_WIDTH)
@@ -305,6 +328,7 @@ pub(crate) fn render(
             .w(content)
             .child(div().flex_1().min_w_0().h_full().pr(S).child(pane(
                 "timeline-list-pane",
+                &scope,
                 list,
                 footer,
             )))
@@ -313,10 +337,30 @@ pub(crate) fn render(
     .into_any_element()
 }
 
-/// A column with its body and its message footer under it.
-fn pane(id: &'static str, body: AnyElement, footer: Vec<AnyElement>) -> impl IntoElement {
-    div()
-        .id(id)
+/// The scope of the page's notices above the panes: they have no Undo, and no surface.
+fn notices_scope() -> kit::UndoScope {
+    kit::UndoScope::new("timeline-notices")
+}
+
+/// The Undo scope of the event list (`kit::undo_key`).
+fn list_scope() -> kit::UndoScope {
+    kit::UndoScope::new("timeline-list")
+}
+
+/// The Undo scope of the open event's column (`kit::undo_key`).
+pub(super) fn detail_scope() -> kit::UndoScope {
+    kit::UndoScope::new("timeline-detail")
+}
+
+/// A column with its body and its message footer under it, the surface of `scope`.
+fn pane(
+    id: &'static str,
+    scope: &kit::UndoScope,
+    body: AnyElement,
+    footer: Vec<AnyElement>,
+) -> impl IntoElement {
+    scope
+        .surface(div().id(id))
         .flex()
         .flex_col()
         .flex_1()
@@ -343,6 +387,7 @@ fn pane(id: &'static str, body: AnyElement, footer: Vec<AnyElement>) -> impl Int
 fn list_footer(
     root: &mut SplatRoot,
     open: Option<&str>,
+    scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let app = &mut root.app;
@@ -361,6 +406,7 @@ fn list_footer(
     let open = open.map(str::to_owned);
     kit::messages::lines(
         "timeline-footer",
+        scope,
         lines,
         cx.listener(
             move |root, pressed: &kit::messages::Pressed<ListAct>, _, cx| {
@@ -421,6 +467,7 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
             .pb(L)
             .children(kit::messages::lines(
                 "timeline-problem",
+                &notices_scope(),
                 vec![message.into_plain()],
                 cx.listener(|root, pressed: &kit::messages::Pressed<Repair>, _, cx| {
                     let Some(press) = pressed.take() else {
@@ -621,7 +668,6 @@ fn add_strip(
 fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let page = &root.app.timeline_page;
-    let sessions = root.app.sessions.links();
     let current = root.app.sessions.current();
     let chosen = FILTERS
         .iter()
@@ -644,59 +690,60 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
             root.app.timeline_page.search = words.to_owned();
             cx.notify();
         }));
-    let mut shown: Vec<String> = vec!["All sessions".to_owned()];
-    shown.extend(sessions.iter().map(|session| session.label.clone()));
-    let ids: Vec<uuid::Uuid> = sessions.iter().map(|session| session.id).collect();
-    let session_at = page
-        .session
-        .and_then(|id| ids.iter().position(|known| *known == id))
-        .map_or(0, |at| at + 1);
-    let session_ids = ids.clone();
-    let session = kit::Dropdown::keyed(
+    let mut session = kit::Picker::new(
         "timeline-session-filter",
         "Show one session",
-        session_keys(&ids).zip(shown),
-        Some(session_at),
+        pickers::Sessions,
+        cx,
     )
-    .width(px(150.0))
-    .on_select(cx.listener(move |root, index: &usize, _, cx| {
-        root.app.timeline_page.session = index
-            .checked_sub(1)
-            .and_then(|at| session_ids.get(at).copied());
+    .search_name("Find a session")
+    .clear("All sessions")
+    .width(px(150.0));
+    session = match page.session {
+        None => session.chosen("All sessions", None),
+        Some(id) => match pickers::session_words(root, id) {
+            Some(words) => session.chosen(words, Some(id)),
+            None => session.chosen("All sessions", None),
+        },
+    };
+    let session = session.on_pick(|root, pick, _, cx| {
+        root.app.timeline_page.session = match pick {
+            kit::Pick::Row(id) => Some(id),
+            kit::Pick::Clear | kit::Pick::Create(_) => None,
+        };
         cx.notify();
-    }));
-    let mut new_shown: Vec<String> = vec!["No session".to_owned()];
-    new_shown.extend(
-        sessions
-            .iter()
-            .map(|session| timeline::page::short_session(&session.label).to_owned()),
-    );
-    let new_at = current
-        .and_then(|id| ids.iter().position(|known| *known == id))
-        .map_or(0, |at| at + 1);
-    let new_ids = ids;
+    });
+    let mut new_events = kit::Picker::new(
+        "timeline-new-events-session",
+        "Session for new events",
+        pickers::Sessions,
+        cx,
+    )
+    .search_name("Find a session")
+    .clear("No session")
+    .width(READER_MEASURE / 4.0);
+    new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
+        Some((id, words)) => {
+            new_events.chosen(timeline::page::short_session(&words).to_owned(), Some(id))
+        }
+        None => new_events.chosen("No session", None),
+    };
     let adds_to = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(S)
         .child(kit::text(Type::Small, c.muted, "Adds to"))
-        .child(
-            kit::Dropdown::keyed(
-                "timeline-new-events-session",
-                "Session for new events",
-                session_keys(&new_ids).zip(new_shown),
-                Some(new_at),
-            )
-            .width(READER_MEASURE / 4.0)
-            .on_select(cx.listener(move |root, index: &usize, _, cx| {
-                let chosen = index.checked_sub(1).and_then(|at| new_ids.get(at).copied());
-                if chosen != root.app.sessions.current() {
-                    root.app.timeline_page.new_events_to = Some(chosen);
-                }
-                cx.notify();
-            })),
-        );
+        .child(new_events.on_pick(|root, pick, _, cx| {
+            let chosen = match pick {
+                kit::Pick::Row(id) => Some(id),
+                kit::Pick::Clear | kit::Pick::Create(_) => None,
+            };
+            if chosen != root.app.sessions.current() {
+                root.app.timeline_page.new_events_to = Some(chosen);
+            }
+            cx.notify();
+        }));
     let wide = page_width >= LIST_MEASURE;
     let row = div()
         .flex()
@@ -730,10 +777,4 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
 
 fn tabs_box(tabs: AnyElement) -> impl IntoElement {
     div().flex_none().mr(M).child(tabs)
-}
-
-/// Each choice of a session drop-down by its value: `none`, then each session's id, so two
-/// sessions of one label stay two choices.
-pub(super) fn session_keys(ids: &[uuid::Uuid]) -> impl Iterator<Item = String> + '_ {
-    std::iter::once("none".to_owned()).chain(ids.iter().map(uuid::Uuid::to_string))
 }

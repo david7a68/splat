@@ -8,10 +8,10 @@ pub(crate) mod panel;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::gui::SplatRoot;
+use crate::gui::{SplatRoot, kit};
 use crate::history::Step;
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, MouseButton,
+    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, MouseButton,
     NavigationDirection, ParentElement, Styled, Window, actions, div,
 };
 
@@ -45,6 +45,21 @@ pub struct State {
     measured: usize,
     /// The found note on show (`panel::written`), kept by the note.
     pub(crate) written: Option<WrittenView>,
+    /// The Undo scope of the place Lookup is drawn in this frame: its tile's, or the side
+    /// panel's (`render_panel`, `in_tile`). Lookup's and Trackers' results are in it.
+    undo_scope: Option<kit::UndoScope>,
+}
+
+impl State {
+    /// The Undo scope of the place Lookup was last drawn in (the side panel's before any).
+    pub(crate) fn undo_scope(&self) -> kit::UndoScope {
+        self.undo_scope.clone().unwrap_or_else(panel_scope)
+    }
+}
+
+/// The Undo scope of the side panel.
+fn panel_scope() -> kit::UndoScope {
+    kit::UndoScope::new("lookup-panel")
 }
 
 /// The found note on show, by where it lives (`WrittenIn`), not by its place in the found
@@ -127,14 +142,10 @@ impl State {
 }
 
 /// Once, when the root is built. Alt+Left and Alt+Right are Lookup's only while the keyboard is
-/// inside it: the panel's frame and the DM screen's Lookup tile hold the `Lookup` context, and
-/// the root takes the action (`back`). Elsewhere the keys reach the window's history
-/// (`gui::places`).
+/// inside it: the app's key table binds them to `Back` and `Forward` in the `Lookup` context,
+/// which the panel's frame and the DM screen's Lookup tile hold, and the root takes the action
+/// (`back`). Elsewhere the keys reach the window's history (`gui::places`).
 pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    cx.bind_keys([
-        KeyBinding::new("alt-left", Back, Some("Lookup")),
-        KeyBinding::new("alt-right", Forward, Some("Lookup")),
-    ]);
     root.pages.lookup.panel_focus = Some(cx.focus_handle());
 }
 
@@ -204,6 +215,7 @@ pub(crate) fn render_panel(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    root.pages.lookup.undo_scope = Some(panel_scope());
     let body = if root.app.lookup.on_trackers() {
         super::trackers::render_view(root, None, window, cx)
     } else {
@@ -217,10 +229,11 @@ pub(crate) fn render_panel(
 pub(crate) fn in_tile(
     root: &mut SplatRoot,
     host: Option<panel::Host>,
-    width: gpui::Pixels,
+    (width, scope): (gpui::Pixels, kit::UndoScope),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    root.pages.lookup.undo_scope = Some(scope);
     let body = match host {
         None => super::trackers::render_view(root, Some(width), window, cx),
         Some(host) => panel::view(root, host, width, window, cx),
@@ -232,11 +245,15 @@ pub(crate) fn in_tile(
 /// panel's frame, or the DM screen's whole Lookup tile, title included. Its keys' context and
 /// the mouse's side buttons go on together, by this one function, so over the same area the keys
 /// (while the keyboard is inside) and the buttons step Lookup, and go no further.
+///
+/// The area is also the Undo surface of `scope`, the place's (`kit::UndoScope::surface_in`).
 pub(crate) fn takes_input(
     area: gpui::Stateful<gpui::Div>,
+    scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
-    area.key_context("Lookup")
+    scope
+        .surface_in(area, "Lookup")
         .on_mouse_down(
             MouseButton::Navigate(NavigationDirection::Back),
             cx.listener(|root, _, _, cx| press_step(root, Step::Back, cx)),
@@ -260,7 +277,7 @@ fn frame(
         panel = panel.track_focus(focus);
     }
     if !in_tile {
-        panel = takes_input(panel, cx);
+        panel = takes_input(panel, &panel_scope(), cx);
     }
     panel.child(body).into_any_element()
 }

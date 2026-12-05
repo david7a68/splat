@@ -328,6 +328,26 @@ struct Form {
     date: String,
     template: String,
     error: Option<String>,
+    /// Its words as it opened (`words`): a close asks first when they changed.
+    opened: [String; 4],
+}
+
+impl Form {
+    /// What the DM types or chooses in it: number, title, date and template.
+    fn words(&self) -> [String; 4] {
+        [
+            self.number.clone(),
+            self.title.clone(),
+            self.date.clone(),
+            self.template.clone(),
+        ]
+    }
+
+    /// A form whose words are as it opened.
+    fn opened(mut self) -> Self {
+        self.opened = self.words();
+        self
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -973,7 +993,7 @@ fn keep_dropped(
 }
 
 fn processing_llm(settings: &ProcessingSettings) -> String {
-    let config = &settings.config;
+    let config = settings.in_use();
     if config.provider == processing::Provider::CodexCli {
         format!("Codex ({})", config.llm_model.trim())
     } else {
@@ -982,7 +1002,7 @@ fn processing_llm(settings: &ProcessingSettings) -> String {
 }
 
 fn processing_destination(settings: &ProcessingSettings) -> String {
-    let config = &settings.config;
+    let config = settings.in_use();
     let llm = processing_llm(settings);
     format!(
         "Process sends the audio and the session and campaign names to {} for a transcript. Then the transcript, this session’s name, notes and events go to {llm} twice: once to clean them, and once to check that work against the raw words.",
@@ -2608,6 +2628,22 @@ impl Sessions {
         }
     }
 
+    /// Each listed note's id, file (from the session folder, so two notes of one name in two
+    /// folders differ) and label, in the list's order: what the Timeline's session pickers offer
+    /// (`timeline::choices::sessions`), read once for each `notes_revision`.
+    pub fn note_choices(&self) -> Vec<(Uuid, &std::path::Path, String)> {
+        let folder = self.folder.as_deref();
+        self.notes
+            .iter()
+            .map(|note| {
+                let file = folder
+                    .and_then(|folder| note.path.strip_prefix(folder).ok())
+                    .unwrap_or(note.path.as_path());
+                (note.id, file, note.label())
+            })
+            .collect()
+    }
+
     pub fn links(&self) -> Vec<SessionLink> {
         self.notes
             .iter()
@@ -3282,6 +3318,25 @@ impl Sessions {
         items
     }
 
+    /// The session form, while its words changed since it opened: what a close would lose
+    /// (`Splat::unsaved_items`, and the close guard through `Splat::form_not_saved`).
+    pub fn form_not_saved(&self) -> Option<String> {
+        let form = self
+            .form
+            .as_ref()
+            .filter(|form| form.words() != form.opened)?;
+        Some(match form.editing {
+            None if !form.title.trim().is_empty() => {
+                format!(
+                    "The new session \u{201c}{}\u{201d} is not made yet.",
+                    form.title.trim()
+                )
+            }
+            None => "A new session is not made yet.".to_owned(),
+            Some(_) => "Changes to a session\u{2019}s details are not saved.".to_owned(),
+        })
+    }
+
     pub fn notes_changed_on_disk(&self) -> bool {
         self.draft
             .as_ref()
@@ -3452,7 +3507,7 @@ impl Sessions {
             ctx,
             Request {
                 recording: recording.to_owned(),
-                config: settings.config.clone(),
+                config: settings.in_use().clone(),
                 context,
                 speech_hint: format!(
                     "A Dungeons & Dragons session at the table. {note}, in the campaign {}.",
@@ -3651,14 +3706,18 @@ impl Sessions {
             })
             .or(self.templates.first())
             .map_or_else(String::new, |template| template.name.clone());
-        self.form = Some(Form {
-            editing: None,
-            number: number.to_string(),
-            title: String::new(),
-            date: crate::hermetic::today(),
-            template,
-            error: None,
-        });
+        self.form = Some(
+            Form {
+                editing: None,
+                number: number.to_string(),
+                title: String::new(),
+                date: crate::hermetic::today(),
+                template,
+                error: None,
+                opened: Default::default(),
+            }
+            .opened(),
+        );
     }
 
     /// The form's Create (or Save details): made when nothing blocks it, else the form stays
@@ -4044,13 +4103,11 @@ impl Sessions {
     }
 
     /// A press in the Notes panel's footer (both UIs).
-    fn panel_press(&mut self, act: SessionAct) {
-        match act {
-            SessionAct::UndoDrop => {
-                if let Some(draft) = &mut self.draft {
-                    draft.undo_dropped();
-                }
-            }
+    /// A press in the Notes panel's footer. Its Undo acts by the line's ticket, as the page's
+    /// does: a press of a line whose result was replaced does nothing.
+    fn panel_press(&mut self, press: Press<SessionAct>) {
+        match press.id {
+            SessionAct::UndoDrop => self.draft_press(press, false),
             SessionAct::PlayTonight => self.play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             _ => {}
