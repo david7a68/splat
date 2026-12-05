@@ -1412,6 +1412,8 @@ pub(super) fn row(
     };
     let picture = px(columns.picture.min(layout.height - 4.0).max(16.0));
     let art = run.row_art(&root.ctx, p);
+    // The name with its tag (`shown_name`), as the plan measured it.
+    let shown = crate::encounter_run::start::shown_name(p);
     let name = div()
         .w(px(columns.name_width))
         .flex_none()
@@ -1427,9 +1429,8 @@ pub(super) fn row(
                 .text_color(text)
                 .when(layout.name_wraps, |name| name.line_clamp(2))
                 .when(!layout.name_wraps, |name| name.truncate())
-                // The name with its tag (`shown_name`), as the plan measured it.
-                .child(crate::encounter_run::start::shown_name(p)),
-            format!("Name of {}", crate::encounter_run::start::shown_name(p)),
+                .child(shown.clone()),
+            format!("Name of {shown}"),
         ));
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let save = live.then(|| run.save_on_row(index)).flatten();

@@ -9067,7 +9067,8 @@ mod tests {
         strip(&mut older);
         let older_path = path.with_file_name("Older.json");
         fs::write(&older_path, serde_json::to_vec_pretty(&older).unwrap()).unwrap();
-        let old = Run::open(&older_path, campaign).unwrap();
+        let old =
+            Run::open(&older_path, campaign).expect("a run file without the fields opens as today");
         let p = &old.state.participants[1];
         assert_eq!(
             (p.tag.as_str(), p.hp_by, p.initiative_by),
