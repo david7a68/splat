@@ -275,11 +275,11 @@ pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
     }
 }
 
-/// Puts `after` at `path` (`None`: removes the file) only while the file holds the words `seen`
-/// was made from (what a dialog showed the DM before the DM agreed to replace it). It never reads
-/// the file to make its own baseline.
-pub fn replace_seen(path: &Path, seen: &Print, after: Option<&[u8]>) -> Written {
-    match write_seen(path, Some(Seen::Print(seen)), after) {
+/// Puts `after` at `path` only while the file holds the words `seen` was made from (what a dialog
+/// showed the DM before the DM agreed to replace it). It never reads the file to make its own
+/// baseline. It never removes the file: a file the DM agreed to lose goes by [`discard_seen`].
+pub fn replace_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
+    match write_seen(path, Some(Seen::Print(seen)), Some(after)) {
         Written::Done(_) => Written::Done(()),
         Written::Unsynced(_, error) => Written::Unsynced((), error),
         Written::Refused(refusal) => Written::Refused(refusal),
@@ -301,13 +301,19 @@ pub fn discard_identified(path: &Path, seen: &Identity, bin: &trash::Bin) -> Wri
     discard(path, Seen::Identity(seen), bin)
 }
 
-/// A move to the Trash is the remove's own move: the file goes into its place in the Trash
-/// (no-clobber, on one disk), and the check runs on the moved file there. A file that holds
-/// other bytes comes back, as a remove's does, and its record in the Trash goes.
+/// A move to the Trash is the remove's own move: the file goes into its place in the Trash with
+/// the no-clobber rename (the probe of [`trash::Bin::of`] proved it works there), and the check
+/// runs on the moved file. A file that holds other bytes comes back, as a remove's does, and its
+/// record in the Trash goes; a file that cannot come back stays in the Trash with its record.
+/// The bin refuses a file outside its folder.
 fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
-    let into = match bin {
-        trash::Bin::ForGood(_) => None,
-        trash::Bin::Trash(trash) => {
+    let trash = match bin.for_file(path) {
+        Ok(trash) => trash,
+        Err(error) => return Written::Refused(Refusal::Io(error)),
+    };
+    let into = match trash {
+        None => None,
+        Some(trash) => {
             if let Err(refusal) = holds(path, Some(seen)) {
                 return Written::Refused(refusal);
             }
@@ -330,6 +336,9 @@ fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
                     let _ = synced(files);
                 }
             }
+            // The file stayed in its place in the Trash: it keeps its record, so the
+            // desktop can put it back.
+            Written::NotRestored { kept, .. } if *kept == slot.file => {}
             Written::Refused(_) | Written::NotRestored { .. } => slot.forget(),
         }
     }
@@ -723,7 +732,8 @@ fn commit_once(pending: Pending<'_>) -> Committed {
         Taken::Displaced(displaced) => displaced.settle(expected),
         Taken::Gone => Committed::Refused(Refusal::Changed),
         Taken::Failed(error) => Committed::Refused(Refusal::Io(error)),
-        Taken::Unsupported(staged) => compare_then_move(path, expected, staged, into),
+        // A move to the Trash is never the compare-then-rename: `take` refuses it there.
+        Taken::Unsupported(staged) => compare_then_move(path, expected, staged),
     }
 }
 
@@ -764,7 +774,6 @@ fn compare_then_move(
     path: &Path,
     expected: Seen<'_>,
     staged: Option<(tempfile::NamedTempFile, &[u8])>,
-    into: Option<&Path>,
 ) -> Committed {
     let held = match expected.found(path) {
         Ok(Found::Holds(held)) => held,
@@ -776,10 +785,9 @@ fn compare_then_move(
     };
     #[cfg(test)]
     tests::at(tests::Moment::BeforeMove, path);
-    let moved = match (staged, into) {
-        (Some((temp, _)), _) => temp.persist(path).map(drop).map_err(|e| e.error),
-        (None, Some(into)) => fs::rename(path, into),
-        (None, None) => fs::remove_file(path),
+    let moved = match staged {
+        Some((temp, _)) => temp.persist(path).map(drop).map_err(|e| e.error),
+        None => fs::remove_file(path),
     };
     match moved {
         Ok(()) => Committed::Done(held),
@@ -817,14 +825,8 @@ mod swap {
                     trashed: true,
                 }),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Taken::Gone,
-                Err(error)
-                    if error
-                        .raw_os_error()
-                        .map(Errno::from_raw_os_error)
-                        .is_some_and(unsupported) =>
-                {
-                    Taken::Unsupported(None)
-                }
+                // Without the no-clobber rename (or across disks) the move is refused: a plain
+                // rename could move a file nobody checked, over a file in the Trash.
                 Err(error) => Taken::Failed(error),
             };
         }
@@ -1011,8 +1013,12 @@ mod swap {
     pub(super) fn take<'a>(
         _path: &'a Path,
         staged: Option<(tempfile::NamedTempFile, &'a [u8])>,
-        _into: Option<&Path>,
+        into: Option<&Path>,
     ) -> Taken<'a> {
+        // No Trash here (`trash::Bin::of`), so no move to one.
+        if into.is_some() {
+            return Taken::Failed(std::io::ErrorKind::Unsupported.into());
+        }
         Taken::Unsupported(staged)
     }
 
@@ -1171,9 +1177,9 @@ mod tests {
         // installs another file at that moment keeps its words. The same for a delete for good
         // and a move to the Trash; a refused move leaves nothing in the Trash.
         let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
+        // The data folder is not there yet: the home Trash is made in it.
+        let data = dir.path().join("home/share");
         let folder = dir.path().join("Recordings");
-        fs::create_dir_all(&data).unwrap();
         fs::create_dir_all(&folder).unwrap();
         let audio = folder.join("night.wav");
         let in_trash = |inner: &str| {
@@ -1187,7 +1193,8 @@ mod tests {
             });
             let bin = trash::Bin::of(&folder);
             assert_eq!(bin.is_trash(), trash);
-            assert_eq!(bin == trash::Bin::for_good(), !trash);
+            assert_eq!(bin == trash::Bin::for_good(&folder), !trash);
+            assert!(names(&folder).is_empty(), "the probe leaves no file");
             fs::write(&audio, "the recording").unwrap();
             let seen = Identity::of(&audio).unwrap();
             let refusal = refused(with_hook(
@@ -1216,7 +1223,7 @@ mod tests {
             done(discard_identified(&audio, &seen, &bin));
             assert!(names(&folder).is_empty());
         }
-        // In the Trash: the file whole, and its record names where it was.
+        // In the Trash: the file whole, and its record names where it was and when.
         assert_eq!(in_trash("files"), ["night.wav"]);
         assert_eq!(
             fs::read_to_string(data.join("Trash/files/night.wav")).unwrap(),
@@ -1224,28 +1231,73 @@ mod tests {
         );
         let record = fs::read_to_string(data.join("Trash/info/night.wav.trashinfo")).unwrap();
         let original = fs::canonicalize(&folder).unwrap().join("night.wav");
-        assert!(
-            record.starts_with(&format!(
-                "[Trash Info]\nPath={}\nDeletionDate=",
-                original.display()
-            )),
-            "{record}"
-        );
-        // A second file of that name takes the next free place; a file seen by its words goes
-        // too.
+        let head = format!("[Trash Info]\nPath={}\nDeletionDate=", original.display());
+        let date = record
+            .strip_prefix(&head)
+            .unwrap_or_else(|| panic!("{record}"));
+        let shape: String = date
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '0' } else { c })
+            .collect();
+        assert_eq!(shape, "0000-00-00T00:00:00\n", "{record}");
+        // A second file of that name takes the next free place, and so does a file that is in
+        // the Trash with no record; a file seen by its words goes too.
+        fs::write(data.join("Trash/files/night.2.wav"), "another program's").unwrap();
         fs::write(&audio, "the next recording").unwrap();
         let print = Print::of(b"the next recording");
         done(discard_seen(&audio, &print, &trash::Bin::of(&folder)));
-        assert_eq!(in_trash("files"), ["night.2.wav", "night.wav"]);
+        assert_eq!(
+            in_trash("files"),
+            ["night.2.wav", "night.3.wav", "night.wav"]
+        );
         assert_eq!(
             in_trash("info"),
-            ["night.2.wav.trashinfo", "night.wav.trashinfo"]
+            ["night.3.wav.trashinfo", "night.wav.trashinfo"]
         );
+        assert_eq!(
+            fs::read_to_string(data.join("Trash/files/night.3.wav")).unwrap(),
+            "the next recording"
+        );
+        // A bin deletes only in the folder it was made for.
+        let elsewhere = dir.path().join("night.wav");
+        fs::write(&elsewhere, "a file in another folder").unwrap();
+        let print = Print::of(b"a file in another folder");
+        assert!(matches!(
+            refused(discard_seen(&elsewhere, &print, &trash::Bin::of(&folder))),
+            Refusal::Io(_)
+        ));
+        assert!(elsewhere.exists());
+        fs::remove_file(&elsewhere).unwrap();
+        // A file that a sync put there comes back; when it cannot (the folder went read-only),
+        // it stays in the Trash with its record, and the result names it there.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(&audio, "the recording").unwrap();
+            let seen = Identity::of(&audio).unwrap();
+            let bin = trash::Bin::of(&folder);
+            let locked = folder.clone();
+            let outcome = with_hook(
+                move |moment, path| match moment {
+                    Moment::BeforeMove => sync_installs(path, "a synced take"),
+                    Moment::Displaced => {
+                        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap()
+                    }
+                },
+                || discard_identified(&audio, &seen, &bin),
+            );
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+            let Written::NotRestored { kept, .. } = outcome else {
+                panic!("not stranded: {outcome:?}");
+            };
+            assert_eq!(kept, data.join("Trash/files/night.4.wav"));
+            assert_eq!(fs::read_to_string(&kept).unwrap(), "a synced take");
+            assert!(data.join("Trash/info/night.4.wav.trashinfo").exists());
+        }
         // A file on another disk goes to the Trash at the top of that disk, which Splat makes.
         let uid = rustix::process::getuid().as_raw();
         trash::set_test_trash(trash::TestTrash {
             data: None,
-            top: Some(dir.path().to_owned()),
+            top: Some(fs::canonicalize(dir.path()).unwrap()),
         });
         fs::write(&audio, "on a second drive").unwrap();
         let seen = Identity::of(&audio).unwrap();
@@ -1254,6 +1306,31 @@ mod tests {
         assert_eq!(names(&top.join("files")), ["night.wav"]);
         let record = fs::read_to_string(top.join("info/night.wav.trashinfo")).unwrap();
         assert!(record.contains("\nPath=Recordings/night.wav\n"), "{record}");
+        // A Trash that a rename from the folder cannot reach (another file system) fails the
+        // probe, and so does one that cannot be made: no Trash, and the ask says "for good".
+        let shm = tempfile::tempdir_in("/dev/shm").expect("/dev/shm on this Linux");
+        assert_ne!(
+            {
+                use std::os::unix::fs::MetadataExt;
+                fs::metadata(shm.path()).unwrap().dev()
+            },
+            {
+                use std::os::unix::fs::MetadataExt;
+                fs::metadata(&folder).unwrap().dev()
+            },
+            "the test needs /dev/shm on another file system than the temp folder"
+        );
+        let blocked = dir.path().join("blocked");
+        fs::write(&blocked, "a file where the data folder would be").unwrap();
+        for data in [shm.path().to_owned(), blocked] {
+            trash::set_test_trash(trash::TestTrash {
+                data: Some(data.clone()),
+                top: None,
+            });
+            assert!(!trash::Bin::of(&folder).is_trash(), "{}", data.display());
+            assert!(names(&folder).is_empty(), "the probe leaves no file");
+        }
+        assert!(names(&shm.path().join("Trash/files")).is_empty());
         // No Trash a test gives: none, and never the Trash of this computer.
         trash::set_test_trash(trash::TestTrash::default());
         assert!(!trash::Bin::of(&folder).is_trash());
