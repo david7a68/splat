@@ -2545,31 +2545,20 @@ impl Lookup {
 
     /// An entry named in a note's link, if there is one by that name.
     pub fn open_name(&mut self, name: &str) -> bool {
-        let found = self.index.as_ref().and_then(|index| {
-            let wanted = name.to_lowercase();
-            index
-                .search(&wanted)
-                .into_iter()
-                .find(|at| index.items[*at].lower == wanted)
-        });
-        if let Some(position) = found {
-            self.open_position(position);
-        }
-        found.is_some()
+        self.follow_link(name, None)
     }
 
     /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup.
-    pub fn open_words(&mut self, words: &str) {
-        let found = self.index.as_ref().and_then(|index| {
-            let wanted = words.to_lowercase();
-            let mut matches = index
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.lower == wanted);
-            let (position, _) = matches.next()?;
-            matches.next().is_none().then_some(position)
-        });
+    pub fn open_words(&mut self, words: &str, from: Option<Uuid>) {
+        // The one resolver a link's card also asks (`card::Subject::Written`), so a press opens
+        // the entry its card named.
+        let found = self
+            .index
+            .as_ref()
+            .and_then(|index| match index.resolve_link(words, from) {
+                Go::Item(position, _) => Some(position),
+                _ => None,
+            });
         if let Some(position) = found {
             self.open_position(position);
         } else {
@@ -2747,8 +2736,15 @@ impl Lookup {
 
     /// Open one entry from a link somewhere else in the app.
     pub fn open_note_link(&mut self, target: &str, from: Option<Uuid>, ctx: &StateContext) {
+        self.follow_link(target, from);
+        ctx.request_repaint();
+    }
+
+    /// Open what a link names, found by the one resolver a link's card also asks
+    /// (`card::Subject::Written`); whether it named anything.
+    fn follow_link(&mut self, target: &str, from: Option<Uuid>) -> bool {
         let Some(index) = &self.index else {
-            return;
+            return false;
         };
         match index.resolve_link(target, from) {
             Go::Item(at, heading) => {
@@ -2762,9 +2758,9 @@ impl Lookup {
                 self.reader.choose_link(positions, target);
             }
             Go::Timeline(id) => self.reader.open_timeline = Some(id),
-            _ => {}
+            Go::Missing(_) | Go::Reload(_) | Go::Join(_) => return false,
         }
-        ctx.request_repaint();
+        true
     }
 
     pub fn open_position(&mut self, position: usize) {
@@ -3049,6 +3045,8 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
     }
 }
 
+#[path = "lookup/card.rs"]
+pub mod card;
 #[path = "lookup/held.rs"]
 mod held;
 pub use held::{HeldEnd, HeldNpc};
@@ -3433,7 +3431,7 @@ mod tests {
             ..Default::default()
         };
         lookup.set_query("old search");
-        lookup.open_words("docket");
+        lookup.open_words("docket", None);
         assert!(lookup.open);
         assert!(lookup.query.is_empty());
         assert!(!lookup.results_open);
@@ -3442,7 +3440,7 @@ mod tests {
             index.position(world::note_id("NPCs/Docket.md"))
         );
         for words in ["Twin", "Unknown name"] {
-            lookup.open_words(words);
+            lookup.open_words(words, None);
             assert!(lookup.open && lookup.results_open);
             assert_eq!(lookup.query(), words);
         }
@@ -3460,7 +3458,7 @@ mod tests {
             "Back after a search that found nothing returns to the entry it left"
         );
         // Words typed in Trackers' field are the same search.
-        lookup.open_words("docket");
+        lookup.open_words("docket", None);
         lookup.toggle_trackers();
         assert!(lookup.trackers_shown);
         lookup.search_from_trackers("Unknown name");
@@ -3478,7 +3476,7 @@ mod tests {
                 index: Some(index.clone()),
                 ..Default::default()
             };
-            fresh.open_words(words);
+            fresh.open_words(words, None);
             assert_eq!(fresh.refresh_matches(), words.to_lowercase());
             assert!(
                 fresh.match_count() >= least,
