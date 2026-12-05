@@ -294,7 +294,8 @@ fn play_shows_the_party_and_the_fight() {
     }
 }
 
-/// With no session being played the page is its empty state, and `Go to Sessions` goes there.
+/// With no session being played the page is its empty state: it says when a session plays, and
+/// offers `Arrange` (which needs no session) and `New session`, which goes to Sessions.
 #[test]
 fn no_session_played_is_the_empty_state() {
     for window in SIZES {
@@ -324,7 +325,24 @@ fn no_session_played_is_the_empty_state() {
                 None,
                 "F6 gives no tile the keyboard while the empty state shows"
             );
-            shell.click("Go to Sessions");
+            assert!(
+                painted(&mut shell).contains("its note is dated today or later"),
+                "the empty state says when a session plays"
+            );
+            // Arrange needs no session: the grid shows its stand-ins, and Done goes back.
+            shell.click("Arrange the DM screen");
+            assert!(
+                shell.read(|root| root.pages.screen.mode.last().arranging()),
+                "Arrange starts with no session played"
+            );
+            assert!(shell.bounds("tile Party").is_some(), "the grid shows");
+            shell.capture(&format!("screen-empty__02-arrange-not-played__{}", dims(window)));
+            shell.click("Done");
+            assert!(
+                painted(&mut shell).contains("No session is being played"),
+                "Done shows the empty state again"
+            );
+            shell.click("New session");
             assert_eq!(shell.read(|root| root.app.page), Page::Sessions);
         }
     }
@@ -988,9 +1006,11 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         for name in [SHRINE, RUN, GROUP_GOBLINS, GROUP_RIVALS] {
             assert!(words.contains(name), "{name} shows in the tile: {words}");
         }
+        // A fight that ended offers its result first: `Continue fight` shows its icon only (its
+        // words are in its row's name above) until its row has the keyboard.
         assert!(
-            words.contains("Continue fight") && words.contains("Start fight"),
-            "each fight's row says its act: {words}"
+            !words.contains("Continue fight") && words.contains("Start fight"),
+            "a planned fight's row says its act, a finished one its result: {words}"
         );
         shell.capture(&format!("screen-encounters__01-rows__{suffix}"));
         if window == SIZES[1] {
@@ -1018,6 +1038,15 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("up");
         assert_eq!(row_with_keyboard(&mut shell), Some(2), "Up moves back");
         shell.capture(&format!("screen-encounters__02-chosen-row__{suffix}"));
+        shell.press("up up");
+        assert_eq!(row_with_keyboard(&mut shell), Some(0));
+        if window != SIZES[0] {
+            assert!(
+                painted(&mut shell).contains("Continue fight"),
+                "the finished fight's row with the keyboard says its act"
+            );
+        }
+        shell.press("down down");
         // The fight that may continue has its encounter's name as a link too: one click reads
         // the encounter in Lookup, here, and continues nothing.
         assert_eq!(lookup_entry(&mut shell), None, "Lookup reads nothing yet");
@@ -5275,7 +5304,27 @@ fn arrange_mode_grids_tiles_and_row_height() {
     shell.click("Add grid");
     assert_eq!(grid_shown(&mut shell), "Grid 2", "a new grid is shown");
     shell.click("Add tile");
+    // Each kind says what it shows, from its own row of the kinds.
+    let words = painted(&mut shell);
+    for make in super::arrange::ADDABLE {
+        let about = make().spec().about;
+        assert!(words.contains(about), "`Add tile` says {about}: {words}");
+    }
+    shell.capture("screen-arrange-band__01b-add-tile-menu__1920x1080");
     shell.click("Party");
+    // `Keys` lists every key of the page's one table, the one the keys dispatch by.
+    shell.click("DM screen keys");
+    let words = painted(&mut shell);
+    for row in super::keys::KEYS {
+        assert!(
+            words.contains(row.keys) && words.contains(row.words),
+            "`Keys` lists {} ({}): {words}",
+            row.keys,
+            row.words
+        );
+    }
+    shell.capture("screen-arrange-band__01c-keys__1920x1080");
+    shell.click("DM screen keys");
     let added = shell.read(|root| {
         root.app.screen.screen().unwrap().grids()[1]
             .tiles()
