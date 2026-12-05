@@ -1,6 +1,6 @@
 //! The shared tab strip, selection controls and presentation of a tile's active body.
 use super::{tile, tiles::entries};
-use crate::design::memo::Revision;
+use crate::design::memo::{Revised, Revision};
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, OnTab, OnTile, TabId, TabKey, Tabs, Tile, TileKey};
@@ -34,7 +34,7 @@ impl State {
 pub(super) struct Presentation {
     key: TabKey,
     revision: Revision,
-    token: Rc<()>,
+    token: Revision,
 }
 
 impl Presentation {
@@ -42,7 +42,7 @@ impl Presentation {
         Self {
             key,
             revision,
-            token: Rc::new(()),
+            token: Revised::new(()).revision(),
         }
     }
 
@@ -61,7 +61,7 @@ impl Presentation {
                 .screen
                 .tile_if(self.key.tile_key())
                 .and_then(|state| state.presented.as_ref())
-                .is_some_and(|now| Rc::ptr_eq(&now.token, &self.token))
+                .is_some_and(|now| now.token == self.token)
     }
 }
 

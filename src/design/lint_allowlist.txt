@@ -82,11 +82,11 @@ src/gui/pages/party/bar.rs page-focus 3
 # Reader: each control in an entry (a link, a dice number) is a Tab stop with its own handle.
 src/gui/pages/reader/entry/mod.rs page-focus 3
 # DM screen: the band's grid dots (Tab stops), each tile's box and its rows' parts (the tile
-# contract's focus rule), and an entries tile's tab.
+# contract's focus rule), and the shared strip's unselected tabs (Tab stops).
 src/gui/pages/screen/band.rs page-focus 3
 src/gui/pages/screen/mod.rs page-focus 1
 src/gui/pages/screen/tile.rs page-focus 10
-src/gui/pages/screen/tiles/entries.rs page-focus 2
+src/gui/pages/screen/tabs.rs page-focus 2
 # Session page: the `/` menu's search and the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
 src/gui/pages/sessions/note.rs page-focus 2

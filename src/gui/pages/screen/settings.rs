@@ -9,11 +9,11 @@
 //! so its words stay unsaved until its own `Save` (AGENTS.md, Saved work stays saved). The
 //! dialog is Arrange mode's (`super::Form`): when Arrange ends, it goes with its words.
 use super::{Form, arrange, tiles};
+use crate::design::memo::{Revised, Revision};
 use crate::gui::theme::{Type, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{Kind, QuickActions, Reason, Section, SettingsDraft, TabKey, Why};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, div};
-use std::rc::Rc;
 
 /// The settings dialog open, as the mode holds it now (for drawing).
 fn shown(root: &SplatRoot) -> Option<&Open> {
@@ -95,14 +95,14 @@ pub(super) fn draft(root: &SplatRoot) -> Option<DraftRef<'_>> {
 
 fn draft_mut<'r>(
     root: &'r mut SplatRoot,
-    owner: &Rc<()>,
+    owner: Revision,
     window: &Window,
     cx: &gpui::App,
 ) -> Option<DraftMut<'r>> {
     let Form::Settings(open) = super::mode(root, window, cx).form_mut()? else {
         return None;
     };
-    if !Rc::ptr_eq(owner, &open.owner) {
+    if owner != open.owner {
         return None;
     }
     open.refused = None;
@@ -120,9 +120,9 @@ pub(super) fn on_draft<E: ?Sized + 'static>(
     cx: &Context<SplatRoot>,
     change: impl Fn(DraftMut<'_>, &E) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
-    let owner = shown(root).expect("the form's draft").owner.clone();
+    let owner = shown(root).expect("the open draft").owner;
     cx.listener(move |root, event: &E, window, cx| {
-        if let Some(draft) = draft_mut(root, &owner, window, cx) {
+        if let Some(draft) = draft_mut(root, owner, window, cx) {
             change(draft, event);
         }
         cx.notify();
@@ -133,7 +133,7 @@ pub(super) fn on_draft<E: ?Sized + 'static>(
 /// while that is said.
 pub(crate) struct Open {
     title: String,
-    owner: Rc<()>,
+    owner: Revision,
     draft: Draft,
     refused: Option<Reason>,
 }
@@ -181,7 +181,7 @@ pub(super) fn open(
     };
     super::mode(root, window, cx).open(Form::Settings(Open {
         title,
-        owner: Rc::new(()),
+        owner: Revised::new(()).revision(),
         draft,
         refused: None,
     }))
@@ -225,7 +225,7 @@ pub(super) fn dialog(
     let title = format!("{} settings", open.title);
     let waits = open.draft.waits();
     let refused = open.refused.clone();
-    let owner = open.owner.clone();
+    let owner = open.owner;
     let form = tiles::settings_form(root, window, cx)?;
     let entity = cx.entity().downgrade();
     let c = colors();
@@ -281,10 +281,9 @@ pub(super) fn dialog(
                 .action(
                     kit::Button::primary("screen-settings-save", "Save")
                         .blocked(waits)
-                        .on_click(cx.listener({
-                            let owner = owner.clone();
-                            move |root, _, window, cx| save(root, &owner, window, cx)
-                        })),
+                        .on_click(
+                            cx.listener(move |root, _, window, cx| save(root, owner, window, cx)),
+                        ),
                 );
         }
     }
@@ -299,13 +298,13 @@ pub(super) fn dialog(
 
 /// Commit the draft: the dialog closes when it was written (or changed nothing), and stays open
 /// with why when it was refused. With Arrange ended there is no dialog and nothing to write.
-fn save(root: &mut SplatRoot, owner: &Rc<()>, window: &Window, cx: &mut Context<SplatRoot>) {
+fn save(root: &mut SplatRoot, owner: Revision, window: &Window, cx: &mut Context<SplatRoot>) {
     let ground = super::ground(root, window, cx);
     let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
     let Some(Form::Settings(open)) = mode.form_mut() else {
         return;
     };
-    if !Rc::ptr_eq(owner, &open.owner) {
+    if owner != open.owner {
         return;
     }
     let Some(result) = open.draft.save(&mut root.app.screen) else {
