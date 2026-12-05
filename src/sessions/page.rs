@@ -4721,8 +4721,8 @@ impl Sessions {
                     "Not deleted. “{name}” changed on disk. Look at it again, then delete it."
                 ));
             }
-            Written::Refused(Refusal::Io(error) | Refusal::Unreadable(error)) => {
-                self.template_error = Some(super::not_deleted(&path, &error));
+            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                self.template_error = Some(super::not_deleted_by(&path, &refusal));
             }
             outcome @ Written::NotRestored { .. } => {
                 self.template_error = outcome.words(&path);

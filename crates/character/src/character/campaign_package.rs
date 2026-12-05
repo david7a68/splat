@@ -2773,8 +2773,8 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
         // A failed folder sync is not shown: the review's row has no notice for it (a gap the
         // PR names).
         Written::Done(()) | Written::Unsynced((), _) => Retired::Archived(archive),
-        Written::Refused(splat_campaign::file_batch::Refusal::Io(error)) => {
-            return Err(splat_content::file_fault::on_write(path)(error));
+        Written::Refused(refusal @ splat_campaign::file_batch::Refusal::Io(_)) => {
+            return Err(refusal.words(path));
         }
         Written::Refused(_) => Retired::Kept("It changed during the removal.".into()),
         outcome @ Written::NotRestored { .. } => {
@@ -2816,8 +2816,8 @@ pub(super) fn replace(
         Written::Refused(Refusal::Changed | Refusal::Exists) => {
             Err(format!("{} changed during the save.", path.display()))
         }
-        Written::Refused(Refusal::Unreadable(e) | Refusal::Io(e)) => {
-            Err(splat_content::file_fault::on_write(path)(e))
+        Written::Refused(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
+            Err(refusal.words(path))
         }
         outcome @ Written::NotRestored { .. } => Err(outcome.words(path).unwrap_or_default()),
     }

@@ -241,7 +241,7 @@ fn scan_fault(path: &Path, error: &std::io::Error) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     format!(
         "Not moved. {}",
-        crate::world::file_fault::FileFault::read(&name, error).message()
+        crate::world::file_fault::FileFault::read(&*name, error).message()
     )
 }
 
@@ -648,7 +648,9 @@ fn transfer_file(
     let removed = {
         #[cfg(test)]
         if let Some(error) = failing_transfer("remove") {
-            Written::Refused(Refusal::Io(error))
+            Written::Refused(Refusal::Io(file_batch::Failed::new(
+                file_batch::Act::Delete,
+            )(error)))
         } else {
             write(source, Some(&bytes), None)
         }
@@ -670,10 +672,12 @@ fn transfer_file(
                 target: target.to_owned(),
             });
         }
-        Written::Refused(Refusal::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+        Written::Refused(Refusal::Io(failed))
+            if failed.error.kind() == std::io::ErrorKind::NotFound =>
+        {
             return Err(gone_after_copy());
         }
-        Written::Refused(Refusal::Io(error)) => return Err(both(error)),
+        Written::Refused(Refusal::Io(failed)) => return Err(both(failed.error)),
         Written::NotRestored { kept, error } => {
             return Err(both(std::io::Error::other(
                 splat_campaign::file_batch::not_restored_words(source, &kept, &error),
@@ -795,7 +799,7 @@ fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option
         .map_err(|refusal| match refusal {
             Refusal::Changed | Refusal::Exists => None,
             Refusal::ReadOnly(reason) => Some(reason.to_owned()),
-            Refusal::Io(error) | Refusal::Unreadable(error) => Some(not_saved(&error)),
+            refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => refusal.not_saved(),
             Refusal::NotRestored(words) => Some(words),
         })
 }
@@ -1027,9 +1031,24 @@ pub fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
 /// A removal the system refused, in plain words from the error's kind (round 30 B7e): what was
 /// not deleted, and the recovery of the World page's file faults. Never the system's words.
 pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let fault = crate::world::file_fault::FileFault::delete(&name, error);
+    let fault = crate::world::file_fault::FileFault::delete(path_name(path), error);
     format!("Not deleted. {}", fault.message())
+}
+
+/// A removal the checked write refused, in the words of the act that failed (a read of the
+/// file before the removal, or the removal).
+pub(crate) fn not_deleted_by(path: &Path, refusal: &file_batch::Refusal) -> String {
+    match refusal.fault(path_name(path)) {
+        Some(fault) => format!("Not deleted. {}", fault.message()),
+        None => refusal.words(path),
+    }
+}
+
+fn path_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1139,8 +1158,8 @@ pub fn delete_recording(shown: &RecordingShown) -> Result<RecordingDeleted, Stri
             Written::Done(()) | Written::Unsynced((), _) => result.deleted += 1,
             // Changed since the ask, or gone: a file still there keeps its words.
             Written::Refused(Refusal::Changed | Refusal::Exists) => keep(path, &mut result),
-            Written::Refused(Refusal::Io(error) | Refusal::Unreadable(error)) => {
-                return Err(not_deleted(path, &error));
+            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                return Err(not_deleted_by(path, &refusal));
             }
             Written::NotRestored { kept, error } => {
                 return Err(file_batch::not_restored_words(path, &kept, &error));
@@ -1900,7 +1919,9 @@ impl Draft {
             }
             Err(refusal) => self.refuse_save_again(match refusal {
                 Refusal::ReadOnly(reason) => reason.to_owned(),
-                Refusal::Io(error) | Refusal::Unreadable(error) => not_saved(&error),
+                refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => {
+                    refusal.not_saved().unwrap_or_default()
+                }
                 Refusal::NotRestored(words) => words,
                 Refusal::Changed | Refusal::Exists => {
                     not_saved(&std::io::Error::from(std::io::ErrorKind::AlreadyExists))

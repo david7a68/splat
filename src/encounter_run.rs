@@ -4281,9 +4281,9 @@ impl Run {
             // On disk: the caller moves the baseline, then shows the folder's fault.
             outcome @ Written::Unsynced(..) => Ok(outcome.words(path)),
             Written::Refused(Refusal::Changed | Refusal::Exists) => Err(WriteFault::Changed),
-            Written::Refused(Refusal::Unreadable(error) | Refusal::Io(error)) => Err(
-                WriteFault::Failed(splat_content::file_fault::on_write(path)(error)),
-            ),
+            Written::Refused(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
+                Err(WriteFault::Failed(refusal.words(path)))
+            }
             // Another file is kept beside; the run meets the file as it is now.
             outcome @ Written::NotRestored { .. } => Err(WriteFault::NotRestored(
                 outcome.words(path).unwrap_or_default(),
@@ -5250,6 +5250,13 @@ mod tests {
                     .starts_with("Splat cannot read the run folder ")
             );
             assert!(!error.message().contains("os error"), "{}", error.message());
+            assert!(
+                error
+                    .message()
+                    .contains(": A folder in its path is a file."),
+                "folder-is-file: {}",
+                error.message()
+            );
             assert!(
                 error
                     .list_words(false)

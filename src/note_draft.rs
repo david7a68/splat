@@ -536,7 +536,11 @@ impl<F: NoteFile> FileDraft<F> {
     fn write_over(&mut self, expected: &Own, text: String, writer: Writer<F::Record>) {
         #[cfg(any(test, feature = "test-support"))]
         let written = match self.failing_write {
-            Some(code) => Err(Refusal::Io(std::io::Error::from_raw_os_error(code))),
+            Some(code) => Err(Refusal::Io(splat_campaign::file_batch::Failed::new(
+                splat_campaign::file_batch::Act::Save,
+            )(
+                std::io::Error::from_raw_os_error(code)
+            ))),
             None => write_guarded(self.root.as_deref(), &self.path, Some(&expected.0), &text),
         };
         #[cfg(not(any(test, feature = "test-support")))]
@@ -566,8 +570,8 @@ impl<F: NoteFile> FileDraft<F> {
                 self.meet_file();
             }
             Err(Refusal::ReadOnly(reason)) => self.state = DraftState::Failed(reason.to_owned()),
-            Err(Refusal::Io(error) | Refusal::Unreadable(error)) => {
-                self.state = DraftState::Failed(not_saved(&error));
+            Err(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                self.state = DraftState::Failed(refusal.not_saved().unwrap_or_default());
             }
             Err(Refusal::Exists) => self.state = DraftState::Conflict,
             // The next write meets the file as it is now (`Changed`) and shows it.
@@ -878,8 +882,9 @@ pub enum Refusal {
     Exists,
     /// The file is there and cannot be read: its error.
     Unreadable(std::io::Error),
-    /// The system refused: its error, for the DM's words (`not_saved`, `FileFault`).
-    Io(std::io::Error),
+    /// The system refused: its error and the act that failed, for the DM's words
+    /// (`Refusal::not_saved`).
+    Io(splat_campaign::file_batch::Failed),
     /// The file changed while Splat wrote it, and the other file could not go back: it is kept
     /// beside, and these words name both files. Read the file again before the next write.
     NotRestored(String),
@@ -898,7 +903,11 @@ pub fn write_guarded(
 ) -> Result<Wrote, Refusal> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
-        return Err(Refusal::Io(std::io::Error::from_raw_os_error(code)));
+        return Err(Refusal::Io(splat_campaign::file_batch::Failed::new(
+            splat_campaign::file_batch::Act::Save,
+        )(std::io::Error::from_raw_os_error(
+            code,
+        ))));
     }
     // A read-only file says so; a folder that refuses the write fails it, and its error names
     // the cause (`FileFault`).
@@ -972,6 +981,22 @@ pub fn not_saved_for_sure(error: &std::io::Error) -> String {
 /// value: the Sessions banner on every page, the Notes status, an act's `NotSaved` result, a
 /// world entry's text.
 pub fn not_saved(error: &std::io::Error) -> String {
-    let fault = crate::world::file_fault::FileFault::write("", error);
+    not_saved_because(&crate::world::file_fault::FileFault::write("", error))
+}
+
+/// The same words for a fault whose act is known (a read of the file before the write).
+pub fn not_saved_because(fault: &crate::world::file_fault::FileFault) -> String {
     format!("Not saved. {}. {}", fault.cause(), fault.recovery())
+}
+
+impl Refusal {
+    /// A system fault's words, with the act that failed; `None` for the other refusals.
+    pub fn not_saved(&self) -> Option<String> {
+        use crate::world::file_fault::FileFault;
+        match self {
+            Self::Unreadable(error) => Some(not_saved_because(&FileFault::read("", error))),
+            Self::Io(failed) => Some(not_saved_because(&failed.fault(""))),
+            Self::ReadOnly(_) | Self::Changed | Self::Exists | Self::NotRestored(_) => None,
+        }
+    }
 }

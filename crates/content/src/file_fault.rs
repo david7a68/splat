@@ -2,10 +2,13 @@
 //! words for every crate.
 //!
 //! The DM reads what Splat could not do, to which file, why in plain words, and how to recover.
-//! The kind of fault comes from the system error's KIND, never from its words. The system's own
-//! words (`Permission denied (os error 13)`, `stream did not contain valid UTF-8`) never stand
-//! alone: a kind that has plain words drops them, and an unknown kind adds them at the end, in
-//! brackets, without the error number. Nothing here changes a file.
+//! The kind of fault comes from the system error's KIND, never from its words, and every
+//! constructor takes the `io::Error` itself, so the words are made where its type is known. The
+//! system's own words (`Permission denied (os error 13)`, `stream did not contain valid UTF-8`)
+//! never stand alone: a kind that has plain words drops them, and an unknown kind adds them at the
+//! end, in brackets, without the error number. A file is named by [`shown`] only: never by an
+//! absolute path, so words that are saved in a campaign file (a recording's state) hold no path of
+//! this computer. Nothing here changes a file.
 use std::{borrow::Cow, io, path::Path};
 
 /// What went wrong, from the system error's kind. Never from its words.
@@ -18,15 +21,20 @@ pub enum Kind {
     /// The disk or file system takes no writes at all (mounted read-only).
     ReadOnly,
     Gone,
+    /// A folder in the file's path is a file.
+    FolderIsFile,
     Exists,
     DiskFull,
     /// Another program holds the file.
     Busy,
+    /// The file ends before its own length (cut off, or still syncing).
+    EndsEarly,
     CannotRead,
     CannotWrite,
 }
 
-/// What Splat tried to do with the file.
+/// What Splat tried to do with the file. It is set where the call fails and travels with the
+/// error ([`Failed`]) until the words are made, so the words name the act that failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     Read,
@@ -46,9 +54,42 @@ impl Act {
     }
 }
 
+/// A system error with the act that failed, kept together from the failed call to the words.
+#[derive(Debug)]
+pub struct Failed {
+    pub act: Act,
+    pub error: io::Error,
+}
+
+impl Failed {
+    /// `error` met while Splat did `act`.
+    pub fn new(act: Act) -> impl Fn(io::Error) -> Self {
+        move |error| Self { act, error }
+    }
+
+    /// The fault, naming the file at `path` as [`shown`] says.
+    pub fn fault(&self, path: impl AsRef<Path>) -> FileFault {
+        FileFault::of(self.act, path, &self.error)
+    }
+}
+
+/// How fault words name the file at `path`: a relative path (in the campaign) as given; an
+/// absolute one by its file name. The one rule for a path in fault words.
+pub fn shown(path: impl AsRef<Path>) -> String {
+    let path = path.as_ref();
+    if path.is_absolute() || path.has_root() {
+        return path.file_name().map_or_else(
+            || "the folder".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+    }
+    path.to_string_lossy().into_owned()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileFault {
-    /// The file as the DM knows it: a path relative to the campaign, or a folder.
+    /// The file as fault words name it ([`shown`]): a path relative to the campaign, or a bare
+    /// file name. Never absolute.
     pub path: String,
     pub kind: Kind,
     pub act: Act,
@@ -57,40 +98,48 @@ pub struct FileFault {
 }
 
 impl FileFault {
-    /// A failed read of `path`.
-    pub fn read(path: &str, error: &io::Error) -> Self {
-        let kind = match error.kind() {
-            io::ErrorKind::InvalidData => Kind::NotText,
-            io::ErrorKind::PermissionDenied => Kind::ReadDenied,
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Kind::Gone,
-            io::ErrorKind::ResourceBusy | io::ErrorKind::ExecutableFileBusy => Kind::Busy,
-            _ => Kind::CannotRead,
+    /// A failed `act` on `path`.
+    pub fn of(act: Act, path: impl AsRef<Path>, error: &io::Error) -> Self {
+        let kind = match (act, error.kind()) {
+            (_, io::ErrorKind::NotADirectory) => Kind::FolderIsFile,
+            (_, io::ErrorKind::NotFound) => Kind::Gone,
+            (_, io::ErrorKind::ResourceBusy | io::ErrorKind::ExecutableFileBusy) => Kind::Busy,
+            (_, io::ErrorKind::UnexpectedEof) => Kind::EndsEarly,
+            (Act::Read, io::ErrorKind::InvalidData) => Kind::NotText,
+            (Act::Read, io::ErrorKind::PermissionDenied) => Kind::ReadDenied,
+            (Act::Read, _) => Kind::CannotRead,
+            (_, io::ErrorKind::ReadOnlyFilesystem) => Kind::ReadOnly,
+            (_, io::ErrorKind::PermissionDenied) => Kind::WriteDenied,
+            (_, io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) => Kind::DiskFull,
+            (_, io::ErrorKind::AlreadyExists) => Kind::Exists,
+            _ => Kind::CannotWrite,
         };
-        Self::new(path, kind, Act::Read, error)
-    }
-
-    /// A failed write of `path`, or of the folder that holds it.
-    pub fn write(path: &str, error: &io::Error) -> Self {
-        Self::new(path, write_kind(error), Act::Save, error)
-    }
-
-    /// A failed removal of `path`.
-    pub fn delete(path: &str, error: &io::Error) -> Self {
-        Self::new(path, write_kind(error), Act::Delete, error)
-    }
-
-    /// A folder at `path` that the system did not make.
-    pub fn make_folder(path: &str, error: &io::Error) -> Self {
-        Self::new(path, write_kind(error), Act::MakeFolder, error)
-    }
-
-    fn new(path: &str, kind: Kind, act: Act, error: &io::Error) -> Self {
         Self {
-            path: path.to_owned(),
+            path: shown(path),
             kind,
             act,
             system: error.to_string(),
         }
+    }
+
+    /// A failed read of `path`.
+    pub fn read(path: impl AsRef<Path>, error: &io::Error) -> Self {
+        Self::of(Act::Read, path, error)
+    }
+
+    /// A failed write of `path`, or of the folder that holds it.
+    pub fn write(path: impl AsRef<Path>, error: &io::Error) -> Self {
+        Self::of(Act::Save, path, error)
+    }
+
+    /// A failed removal of `path`.
+    pub fn delete(path: impl AsRef<Path>, error: &io::Error) -> Self {
+        Self::of(Act::Delete, path, error)
+    }
+
+    /// A folder at `path` that the system did not make.
+    pub fn make_folder(path: impl AsRef<Path>, error: &io::Error) -> Self {
+        Self::of(Act::MakeFolder, path, error)
     }
 
     /// The first sentence: what happened to which file.
@@ -107,6 +156,11 @@ impl FileFault {
         }
     }
 
+    /// The first sentence, naming the file as `name` (`this file`, where a line above names it).
+    pub fn headline_naming(&self, name: &str) -> String {
+        self.headline_for(name)
+    }
+
     fn headline_for(&self, path: &str) -> String {
         let verb = self.act.verb();
         match self.kind {
@@ -115,9 +169,13 @@ impl FileFault {
             Kind::WriteDenied => format!("Splat has no permission to {verb} {path}."),
             Kind::ReadOnly => format!("The disk is read-only, so Splat cannot {verb} {path}."),
             Kind::Gone => format!("Splat cannot find {path}."),
+            Kind::FolderIsFile => {
+                format!("A folder in the path of {path} is a file, so Splat cannot {verb} it.")
+            }
             Kind::Exists => format!("{path} already exists."),
             Kind::DiskFull => format!("The disk is full, so Splat cannot {verb} {path}."),
             Kind::Busy => format!("Another program is using {path}, so Splat cannot {verb} it."),
+            Kind::EndsEarly => format!("{path} ends early, so Splat cannot {verb} it."),
             Kind::CannotRead => format!("Splat cannot open {path}."),
             Kind::CannotWrite => format!("Splat cannot {verb} {path}."),
         }
@@ -143,9 +201,17 @@ impl FileFault {
                 false,
             ),
             Kind::Gone => ("It was moved or deleted outside Splat.", false),
+            Kind::FolderIsFile => (
+                "Rename or move the file that stands where the folder should be",
+                true,
+            ),
             Kind::Exists => ("Choose another name.", false),
             Kind::DiskFull => ("Free some space on the disk", true),
             Kind::Busy => ("Close the other program", true),
+            Kind::EndsEarly => (
+                "It may still be syncing, or it was cut off. Wait for the sync",
+                true,
+            ),
             Kind::CannotRead | Kind::CannotWrite => {
                 ("Check that the disk that holds it is connected", true)
             }
@@ -195,9 +261,11 @@ impl FileFault {
             },
             Kind::ReadOnly => "Disk is read-only",
             Kind::Gone => "File not found",
+            Kind::FolderIsFile => "A folder in its path is a file",
             Kind::Exists => "File already exists",
             Kind::DiskFull => "Disk is full",
             Kind::Busy => "File is in use",
+            Kind::EndsEarly => "File ends early",
             Kind::CannotRead => "File cannot be opened",
             Kind::CannotWrite => match self.act {
                 Act::Read | Act::Save => "File cannot be saved",
@@ -215,33 +283,22 @@ impl FileFault {
 
 /// A failed read of the file at `path`, as one message that names it: for `map_err`.
 pub fn on_read(path: &Path) -> impl Fn(io::Error) -> String + '_ {
-    move |error| FileFault::read(&path.display().to_string(), &error).message()
+    move |error| FileFault::read(path, &error).message()
 }
 
 /// A failed write of the file at `path` (or of its folder), as one message that names it.
 pub fn on_write(path: &Path) -> impl Fn(io::Error) -> String + '_ {
-    move |error| FileFault::write(&path.display().to_string(), &error).message()
+    move |error| FileFault::write(path, &error).message()
 }
 
 /// A folder at `path` that the system did not make, as one message that names it.
 pub fn on_make_folder(path: &Path) -> impl Fn(io::Error) -> String + '_ {
-    move |error| FileFault::make_folder(&path.display().to_string(), &error).message()
-}
-
-fn write_kind(error: &io::Error) -> Kind {
-    match error.kind() {
-        io::ErrorKind::ReadOnlyFilesystem => Kind::ReadOnly,
-        io::ErrorKind::PermissionDenied => Kind::WriteDenied,
-        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Kind::DiskFull,
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Kind::Gone,
-        io::ErrorKind::AlreadyExists => Kind::Exists,
-        io::ErrorKind::ResourceBusy | io::ErrorKind::ExecutableFileBusy => Kind::Busy,
-        _ => Kind::CannotWrite,
-    }
+    move |error| FileFault::make_folder(path, &error).message()
 }
 
 /// A program (a recorder, a transcriber) that the system did not start, or that stopped with a
-/// system error: `Codex did not start. Splat cannot find the program.`
+/// system error: `Codex did not start. Splat cannot find the program.` Only for the start or
+/// the run of the program itself: a file it needs is a [`FileFault`].
 pub fn program_fault(what: &str, error: &io::Error) -> String {
     let cause = match error.kind() {
         io::ErrorKind::NotFound => "Splat cannot find the program. Check that it is installed.",
@@ -269,7 +326,8 @@ pub fn system_said(system: &str) -> Option<String> {
     Some(format!("(The system said: {first}{}.)", chars.as_str()))
 }
 
-/// `Permission denied (os error 13)` without ` (os error 13)`.
+/// `Permission denied (os error 13)` without ` (os error 13)`. Only the system's own words of an
+/// `io::Error` come here, never the DM's text.
 fn strip_error_number(words: &str) -> Cow<'_, str> {
     let mut out = String::new();
     let mut rest = words;
@@ -293,48 +351,18 @@ fn strip_error_number(words: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Words that will be shown to the DM, with each system error in them (`Permission denied (os
-/// error 13)`) turned into its plain cause. The words around it are kept. This is the net under
-/// every message made from outside words: a caller that forgot its `FileFault` still shows no
-/// error number.
-pub fn plain_system_words(words: &str) -> Cow<'_, str> {
-    let Some(at) = words.find(" (os error ") else {
-        return Cow::Borrowed(words);
-    };
-    let after = &words[at + " (os error ".len()..];
-    let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
-    let Ok(code) = digits.parse::<i32>() else {
-        return Cow::Borrowed(words);
-    };
-    if !after[digits.len()..].starts_with(')') {
-        return Cow::Borrowed(words);
-    }
-    // The system's words start after the last `: `, `. ` or `(` before the number.
-    let head = &words[..at];
-    let start = [": ", ". ", "("]
-        .iter()
-        .filter_map(|mark| head.rfind(mark).map(|found| found + mark.len()))
-        .max()
-        .unwrap_or(0);
-    let cause = cause(&io::Error::from_raw_os_error(code));
-    let tail = &after[digits.len() + 1..];
-    let tail = tail.strip_prefix('.').unwrap_or(tail);
-    let joined = format!("{}{cause}{tail}", &words[..start]);
-    Cow::Owned(plain_system_words(&joined).into_owned())
-}
-
 /// The plain cause of a system error, with no file: `Splat has no permission to do this.`
 pub fn cause(error: &io::Error) -> String {
     match error.kind() {
         io::ErrorKind::PermissionDenied => "Splat has no permission to do this.".to_owned(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
-            "The file or folder is not there.".to_owned()
-        }
+        io::ErrorKind::NotFound => "The file or folder is not there.".to_owned(),
+        io::ErrorKind::NotADirectory => "A folder in its path is a file.".to_owned(),
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "The disk is full.".to_owned(),
         io::ErrorKind::ReadOnlyFilesystem => "The disk is read-only.".to_owned(),
         io::ErrorKind::ResourceBusy | io::ErrorKind::ExecutableFileBusy => {
             "Another program is using the file.".to_owned()
         }
+        io::ErrorKind::UnexpectedEof => "The file ends early.".to_owned(),
         io::ErrorKind::InvalidData => "The file is not UTF-8 text.".to_owned(),
         io::ErrorKind::AlreadyExists => "The file already exists.".to_owned(),
         _ => match system_said(&error.to_string()) {
@@ -413,8 +441,20 @@ mod tests {
             (
                 io::ErrorKind::NotADirectory,
                 Act::Read,
-                Kind::Gone,
-                "cannot find",
+                Kind::FolderIsFile,
+                "A folder in the path of NPCs/Rook.md is a file, so Splat cannot read it.",
+            ),
+            (
+                io::ErrorKind::NotADirectory,
+                Act::Save,
+                Kind::FolderIsFile,
+                "is a file, so Splat cannot save it. Rename or move the file",
+            ),
+            (
+                io::ErrorKind::UnexpectedEof,
+                Act::Read,
+                Kind::EndsEarly,
+                "NPCs/Rook.md ends early",
             ),
             (
                 io::ErrorKind::ResourceBusy,
@@ -533,38 +573,39 @@ mod tests {
         }
     }
 
-    /// The net under outside words: an error number never shows, the words around it stay,
-    /// and a program's fault says what did not start.
+    /// A path in fault words is the campaign's relative path, or the bare file name: never an
+    /// absolute path of this computer, so words saved in a campaign file hold none. The act of a
+    /// failed call travels with its error. Causes with no file, and a program's own fault, say
+    /// what did not happen in plain words.
     #[test]
-    fn system_words_become_plain_words() {
-        let denied = io::Error::from_raw_os_error(13).to_string();
-        assert!(denied.contains("os error 13"), "{denied}");
-        let cases = [
-            (
-                format!("Could not create run folder: {denied}"),
-                "Could not create run folder: Splat has no permission to do this.".to_owned(),
-            ),
-            (
-                format!("Codex stopped. {denied}. Try again."),
-                "Codex stopped. Splat has no permission to do this. Try again.".to_owned(),
-            ),
-            (
-                format!("Notes/Rook.md: {}", io::Error::from_raw_os_error(2)),
-                "Notes/Rook.md: The file or folder is not there.".to_owned(),
-            ),
-            (
-                format!(
-                    "A: {} B: {}",
-                    io::Error::from_raw_os_error(28),
-                    io::Error::from_raw_os_error(30)
-                ),
-                "A: The disk is full. B: The disk is read-only.".to_owned(),
-            ),
-            ("No number here.".to_owned(), "No number here.".to_owned()),
-        ];
-        for (words, plain) in cases {
-            assert_eq!(plain_system_words(&words), plain, "{words}");
+    fn faults_name_the_file_not_the_computer_path() {
+        let denied = io::Error::from_raw_os_error(13);
+        let absolute = Path::new("/home/dm/Campaigns/Emberfall/Sessions/2026-11-01 21-00.wav");
+        for words in [
+            on_read(absolute)(io::Error::from_raw_os_error(13)),
+            on_write(absolute)(io::Error::from_raw_os_error(13)),
+            on_make_folder(absolute)(io::Error::from_raw_os_error(13)),
+            FileFault::read(absolute.display().to_string(), &denied).message(),
+            Failed::new(Act::Delete)(io::Error::from_raw_os_error(13))
+                .fault(absolute)
+                .message(),
+        ] {
+            assert!(
+                words.contains("2026-11-01 21-00.wav"),
+                "names-file: {words}"
+            );
+            assert!(!words.contains("/home/dm"), "no-computer-path: {words}");
+            assert!(!words.contains("os error"), "no-number: {words}");
         }
+        assert_eq!(shown("Sessions/Timeline.md"), "Sessions/Timeline.md");
+        assert_eq!(shown(absolute), "2026-11-01 21-00.wav");
+        let removed = Failed::new(Act::Delete)(denied).fault("Groups/Wolves.md");
+        assert_eq!(
+            removed.headline(),
+            "Splat has no permission to delete Groups/Wolves.md.",
+            "the-failed-act"
+        );
+
         let other = io::Error::from_raw_os_error(5);
         let cause = cause(&other);
         assert!(
@@ -572,6 +613,10 @@ mod tests {
             "{cause}"
         );
         assert!(!cause.contains("os error"), "{cause}");
+        assert_eq!(
+            super::cause(&io::Error::from_raw_os_error(20)),
+            "A folder in its path is a file."
+        );
 
         let missing = io::Error::new(io::ErrorKind::NotFound, "raw (os error 2)");
         assert_eq!(

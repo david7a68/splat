@@ -1819,11 +1819,12 @@ fn move_note_with(
                     batch::Written::Refused(batch::Refusal::Changed | batch::Refusal::Exists) => {
                         format!("{from} changed on disk. Nothing was renamed.")
                     }
-                    batch::Written::Refused(
-                        batch::Refusal::Io(error) | batch::Refusal::Unreadable(error),
-                    ) => format!(
+                    batch::Written::Refused(refusal) => format!(
                         "{} Nothing was renamed.",
-                        file_fault::FileFault::write(from, &error).headline()
+                        refusal
+                            .fault(from)
+                            .map(|fault| fault.headline())
+                            .unwrap_or_default()
                     ),
                     outcome @ batch::Written::NotRestored { .. } => {
                         outcome.words(&source).unwrap_or_default()
@@ -3529,8 +3530,10 @@ mod tests {
             link: |source, target| std::fs::hard_link(source, target),
             remove: |path, seen| {
                 if path.ends_with("Broken.md") {
-                    batch::Written::Refused(batch::Refusal::Io(std::io::Error::from(
-                        std::io::ErrorKind::PermissionDenied,
+                    batch::Written::Refused(batch::Refusal::Io(batch::Failed::new(
+                        batch::Act::Delete,
+                    )(
+                        std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                     )))
                 } else {
                     batch::remove_seen(path, seen)
@@ -3545,9 +3548,13 @@ mod tests {
             text,
             || {},
         );
+        // The failed act is the removal of the old name: the words say delete, not save.
         assert_eq!(
             refused,
-            Err("Splat has no permission to save Notes/Broken.md. Nothing was renamed.".to_owned()),
+            Err(
+                "Splat has no permission to delete Notes/Broken.md. Nothing was renamed."
+                    .to_owned()
+            ),
             "re-check-2-1-new-name-removed"
         );
         assert!(
@@ -3559,8 +3566,8 @@ mod tests {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
             remove: |_, _| {
-                batch::Written::Refused(batch::Refusal::Io(std::io::Error::from(
-                    std::io::ErrorKind::PermissionDenied,
+                batch::Written::Refused(batch::Refusal::Io(batch::Failed::new(batch::Act::Delete)(
+                    std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                 )))
             },
         };

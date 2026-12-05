@@ -1570,11 +1570,12 @@ fn a_write_keeps_a_change_from_outside() {
                     .any(|words| words.starts_with("Splat could not put DM screen.json back")),
                 "in its own words: {words:?}"
             );
-            // The cause in plain words, from the error's kind: never the system's number.
+            // The cause in plain words, from the error's kind: never the system's number. The
+            // rename made the file, so its Undo deletes it: the words name that act.
             assert!(
                 words
                     .iter()
-                    .any(|words| words.contains("Splat has no permission to save ")
+                    .any(|words| words.contains("Splat has no permission to delete ")
                         && words.contains("DM screen.json. Give your user account permission")),
                 "plain-cause: {words:?}"
             );

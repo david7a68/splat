@@ -294,12 +294,8 @@ impl Options {
         for (source, _, bytes) in copied {
             match write(&source, Some(&bytes), None) {
                 Written::Done(()) => {}
-                Written::Refused(Refusal::Io(e) | Refusal::Unreadable(e)) => {
-                    let fault = splat_content::file_fault::FileFault::delete(
-                        &source.display().to_string(),
-                        &e,
-                    );
-                    warnings.push(fault.message());
+                Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                    warnings.push(refusal.words(&source));
                 }
                 Written::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
                     "{} changed during the move and stays in the old folder.",
