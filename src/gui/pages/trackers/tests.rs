@@ -203,7 +203,7 @@ fn no_note_in_play_routes_to_the_rules() {
     shell.click(crate::trackers::view::RULES_ROUTE);
     shell.settle();
     assert_eq!(shell.read(|root| root.app.page), crate::Page::Campaign);
-    assert!(shell.read(|root| root.app.campaign_tab == crate::CampaignTab::RunSettings));
+    assert!(shell.read(|root| root.app.campaign_tab() == crate::CampaignTab::RunSettings));
 }
 
 /// T19.2: a quick action is one press and its result has `Undo: <label>`; a press that passes a

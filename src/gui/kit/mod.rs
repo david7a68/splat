@@ -41,6 +41,7 @@ pub mod portrait;
 pub mod quiet_section;
 pub mod reveal;
 pub mod roll_link;
+pub mod save_row;
 pub mod scroll;
 pub mod section;
 pub mod status;
@@ -64,7 +65,7 @@ pub use find::{FindBar, FindHandle};
 pub use key_list::{KeyList, Keys, ListKey};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
-pub use list::{Row, two_line_row, unsaved_mark};
+pub use list::{Row, selected_look, selected_mark, two_line_row, unsaved_mark};
 pub use list_place::{ListPlaces, PlaceKey, RowKey, kept_column};
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
@@ -76,6 +77,7 @@ pub use picker::{Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use quiet_section::QuietSection;
 pub use roll_link::RollNumber;
+pub use save_row::{APPLIES_AT_ONCE, SaveRow};
 pub use scroll::scroll_column;
 pub use section::Section;
 pub use status::{Status, status, status_link};
@@ -112,6 +114,23 @@ pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E 
     }
     #[cfg(not(test))]
     element
+}
+
+/// An element that opens a panel or a section: its expanded state for assistive technology and,
+/// for tests, the same state as the target `<name> (open)`. One function sets both from one
+/// value, so a test of the target reads the state assistive technology gets (the test platform
+/// builds no accessibility tree to read).
+pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
+    element: E,
+    name: &str,
+    open: bool,
+) -> E {
+    let element = element.aria_expanded(open);
+    if open {
+        target(element, format!("{name} (open)"))
+    } else {
+        element
+    }
 }
 
 /// Tests only: note that `element` lays out `words`, so a test can check that they are laid out
