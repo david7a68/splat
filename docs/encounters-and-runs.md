@@ -96,6 +96,10 @@ Moving the current participant takes effect after **Next turn**.
   at 0 stays at 0 until its turn gives the uses back or you select **Refill**
   in the row's menu (Shift+F10), which also spends, marks and rolls them. You
   can change each one as any other effect.
+- Each hit on a row marked Conc gives it one more save, and you make them in
+  order: the row shows the oldest DC, and its menu says how many more are due.
+  A failed save ends the rest. The saves stay when you close and reopen the
+  fight.
 - Damage to a row marked Conc gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
   menu (Shift+F10) to roll it or record it. A spell tile of a spell that needs
@@ -123,6 +127,7 @@ words typed with nothing focused go to the note.
 | T | Replace temporary HP with the amount |
 | A | Focus the amount |
 | U or Ctrl+Z | Undo |
+| Ctrl+Shift+Z | Redo the step Undo took back |
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
 | Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage |

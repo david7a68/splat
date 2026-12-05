@@ -121,6 +121,7 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         present,
         conditions,
         concentration,
+        conc_saves,
         successes,
         failures,
         notes,
@@ -139,6 +140,7 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         && initiative == &b.initiative
         && present == &b.present
         && concentration == &b.concentration
+        && conc_saves == &b.conc_saves
         && successes == &b.successes
         && failures == &b.failures
         && npc == &b.npc
@@ -217,7 +219,6 @@ impl Step {
             random,
             loot,
             roll_results: _,
-            conc_checks: _,
             cast: _,
         } = before;
         let rows = participants
@@ -332,7 +333,6 @@ impl Step {
             random: self.random,
             loot: self.loot,
             roll_results: BTreeMap::new(),
-            conc_checks: BTreeMap::new(),
             cast: None,
         };
         super::valid_state(&state).then_some(state)
@@ -487,6 +487,7 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         present: _,
         conditions,
         concentration: _,
+        conc_saves,
         successes: _,
         failures: _,
         notes,
@@ -507,6 +508,7 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         owned(initiative_group),
         owned(shared_roll),
         owned(conditions),
+        owned(conc_saves),
         owned(combat_values),
         owned(started),
     ]

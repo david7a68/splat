@@ -349,6 +349,8 @@ pub struct Run {
     pub history_steps: Vec<u64>,
     /// The next step's number.
     pub next_step: u64,
+    /// The steps Undo took back, for Redo (`Redo`, `Run::travel`). Never saved.
+    pub redo: Redo,
     /// The footer results of the steps, one per step, each owned by its step of this run. Ends:
     /// the step's Undo or its drop from the Undo stack (`owner_changed`), the run's close (the
     /// run goes). Only the newest step's result shows.
@@ -568,6 +570,11 @@ pub struct Run {
     /// The Undo steps that were arrivals, by step: a step that leaves the stack leaves here
     /// (`end_step_result`). Arrivals' footer reads the newest step's (`arrival_now`).
     pub arrival_steps: BTreeMap<u64, Arrival>,
+    /// The Undo steps that added a planned group, by step: they changed another file too, so
+    /// their Undo leaves nothing to redo. What the step is, apart from its ticket
+    /// (`plan_join`), which a later save ends; a step that leaves the stack leaves here
+    /// (`end_step_result`).
+    plan_steps: BTreeSet<u64>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Panel {
@@ -804,6 +811,41 @@ pub struct Recharged {
     step: usize,
 }
 
+/// A step that Undo took back, kept for its Redo: the run's state as Undo found it (the
+/// step's result with its dice, and any roll after it), the step's name, and the save its
+/// state before held.
+#[derive(Clone)]
+pub struct Undone {
+    after: State,
+    label: String,
+    target: Option<String>,
+    from_sheet: bool,
+    cast: Option<rolling::Cast>,
+}
+
+/// What Redo can put back. It is one state machine with the Undo steps, and one function
+/// moves both (`Run::travelled`): an Undo of a step makes it `Ready` with that step on top, a
+/// Redo takes the top step off. `at` is the run as the last move left it (its step count and
+/// its Log's length): a step, a roll or any new Log line since ends it. A new step
+/// (`keep_step`), a sheet's change of the steps, and an Undo that also touched another file
+/// (an ending, a planned group's add) make it `None`. Never saved: Redo lasts the session.
+#[derive(Clone, Default)]
+pub enum Redo {
+    #[default]
+    None,
+    Ready {
+        steps: Vec<Undone>,
+        at: (u64, usize),
+    },
+}
+
+/// A move through the run's steps (`Run::travel`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Travel {
+    Undo,
+    Redo,
+}
+
 /// The number in a name that is this base name, counting a plain name as the first.
 fn number_in_name(name: &str, base: &str) -> Option<u64> {
     if name == base {
@@ -927,7 +969,6 @@ impl Run {
                 last_change: None,
                 loot: BTreeMap::new(),
                 roll_results: BTreeMap::new(),
-                conc_checks: BTreeMap::new(),
                 cast: None,
                 random: Random::seeded(seed),
             },
@@ -936,6 +977,7 @@ impl Run {
             history_from_sheet: Vec::new(),
             history_targets: Vec::new(),
             history_steps: Vec::new(),
+            redo: Redo::None,
             next_step: 0,
             step_results: crate::design::Results::new(),
             results_scope: Uuid::new_v4(),
@@ -1043,6 +1085,7 @@ impl Run {
             party: None,
             member_totals: BTreeMap::new(),
             arrival_steps: BTreeMap::new(),
+            plan_steps: BTreeSet::new(),
         })
     }
     /// Opened for this fight and closed again with nothing done.
@@ -1146,7 +1189,13 @@ impl Run {
     }
     /// Keep one more Undo step: the state before it, its name, and whether a sheet made it.
     /// Every step enters here, so the stack never holds more than the limit: the oldest goes.
-    pub fn keep_step(&mut self, before: State, (label, target): Named, from_sheet: bool) {
+    pub fn keep_step(&mut self, before: State, named: Named, from_sheet: bool) {
+        // A new step ends what Redo held: its steps came before this one.
+        self.redo = Redo::None;
+        self.push_step(before, named, from_sheet);
+    }
+    /// The step joins the Undo steps (`keep_step`, and Redo's own put-back).
+    fn push_step(&mut self, before: State, (label, target): Named, from_sheet: bool) {
         let extra = (self.history.len() + 1).saturating_sub(undo::LIMIT);
         self.saved_steps = self.saved_steps.saturating_sub(extra);
         self.history.drain(..extra);
@@ -1191,6 +1240,7 @@ impl Run {
     /// update): its result ends.
     pub fn end_step_result(&mut self, step: u64) {
         self.arrival_steps.remove(&step);
+        self.plan_steps.remove(&step);
         self.step_results.owner_changed(&StepOwner {
             run: self.results_scope,
             step,
@@ -1700,6 +1750,7 @@ impl Run {
                 run.reroll = None;
             })
             .map_err(JoinRefused::Typed)?;
+        self.plan_steps.extend(self.history_steps.last());
         let (Some(&step), Some((path, before))) = (self.history_steps.last(), file) else {
             return Ok(());
         };
@@ -1715,18 +1766,32 @@ impl Run {
     /// The run file's bytes with `staged` as its newest step: the Undo stack as `keep_step`
     /// leaves it (its oldest step gone at the limit), and the staged state.
     fn with_step(&self, campaign: Uuid, staged: &Staged) -> Result<Vec<u8>, String> {
+        let before = self.before_step(staged);
+        self.with_newest(campaign, &staged.next, before, &staged.named.0, false)
+    }
+    /// The run file's bytes with `after` as the run and `before` as its newest Undo step, named
+    /// `label`: the Undo stack as `push_step` leaves it (its oldest step gone at the limit). A
+    /// staged step's file (`with_step`) and a Redo's.
+    fn with_newest(
+        &self,
+        campaign: Uuid,
+        after: &State,
+        before: State,
+        label: &str,
+        sheet: bool,
+    ) -> Result<Vec<u8>, String> {
         let extra = (self.history.len() + 1).saturating_sub(undo::LIMIT);
         let from = |len: usize| extra.min(len);
         let mut history = self.history[from(self.history.len())..].to_vec();
-        history.push(self.before_step(staged));
+        history.push(before);
         let mut labels = self.history_labels[from(self.history_labels.len())..].to_vec();
-        labels.push(staged.named.0.clone());
+        labels.push(label.to_owned());
         let mut from_sheet =
             self.history_from_sheet[from(self.history_from_sheet.len())..].to_vec();
-        from_sheet.push(false);
+        from_sheet.push(sheet);
         file_bytes(self.saved_form_of(
             campaign,
-            &staged.next,
+            after,
             Stack {
                 history: &history,
                 labels: &labels,
@@ -2710,9 +2775,128 @@ impl Run {
                 };
                 file_bytes(run.saved_form_of(campaign, &after, stack))
             },
-            |run, ()| run.take_back(),
+            |run, ()| run.travelled(Travel::Undo),
         )
         .map(|_| ())
+    }
+    /// The run's Redo: the header's Redo and Ctrl+Shift+Z. A refusal is said in the run's
+    /// footer, as Undo's is (`undo_refused`).
+    pub fn redo(&mut self) {
+        self.undo_refused = None;
+        if let Err(refusal) = self.travel(Travel::Redo) {
+            self.undo_refused = Some(refusal);
+        }
+    }
+    /// A move through the run's steps, the run file first (`on_disk_first`): Undo takes the
+    /// newest step back, Redo puts back the step Undo took last, with the exact state and dice
+    /// it left. A file that changed on disk refuses either, and nothing changes.
+    pub fn travel(&mut self, to: Travel) -> Result<(), crate::design::results::Refusal> {
+        use crate::design::results::{FailedAct, Fallback, Name};
+        if to == Travel::Undo {
+            return self.undo_newest();
+        }
+        let Some(step) = self.redo_step() else {
+            return Ok(());
+        };
+        let act = FailedAct::NotRedone {
+            act: Name::new(step.label.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
+        };
+        let (before, after) = self.redone(step);
+        let (label, from_sheet) = (step.label.clone(), step.from_sheet);
+        self.on_disk_first(
+            act,
+            (),
+            move |run, campaign, ()| run.with_newest(campaign, &after, before, &label, from_sheet),
+            |run, ()| run.travelled(Travel::Redo),
+        )
+        .map(|_| ())
+    }
+    /// The run as a Redo of `step` leaves it: the state before (the run now, with the save
+    /// the step held) and the state after, with what D&D Beyond last confirmed kept, as Undo
+    /// keeps it (`taken_back`).
+    fn redone(&self, step: &Undone) -> (State, State) {
+        let mut before = self.state.clone();
+        before.cast = step.cast.clone();
+        let mut after = step.after.clone();
+        for (p, now) in after.participants.iter_mut().zip(&self.state.participants) {
+            p.combat_values = now.combat_values.clone();
+        }
+        (before, after)
+    }
+    /// The step Redo puts back, while the run is as the last Undo or Redo left it.
+    pub fn redo_step(&self) -> Option<&Undone> {
+        match &self.redo {
+            Redo::Ready { steps, at } if *at == self.travel_mark() => steps.last(),
+            _ => None,
+        }
+    }
+    /// Redo's name, `Redo: 7 damage to Cinder Wolf`, while there is a step to put back.
+    pub fn redo_label(&self) -> Option<String> {
+        self.redo_step().map(|step| format!("Redo: {}", step.label))
+    }
+    /// The run as a move leaves it: its step count and its Log's length (`Redo::Ready`).
+    fn travel_mark(&self) -> (u64, usize) {
+        (*self.revision, self.state.log.len())
+    }
+    /// The one move of the Undo steps and Redo together, once the run file holds it.
+    fn travelled(&mut self, to: Travel) {
+        let mark = self.travel_mark();
+        let mut steps = match std::mem::take(&mut self.redo) {
+            Redo::Ready { steps, at } if at == mark => steps,
+            _ => Vec::new(),
+        };
+        match to {
+            Travel::Undo => {
+                let Some(label) = self.history_labels.last().cloned() else {
+                    return;
+                };
+                // An ending and a planned group's add also changed another file: no Redo, also
+                // after a save ended the add's ticket.
+                let other_file = label == END_STEP
+                    || self
+                        .history_steps
+                        .last()
+                        .is_some_and(|step| self.plan_steps.contains(step));
+                let undone = Undone {
+                    after: self.state.clone(),
+                    label,
+                    target: self.history_targets.last().cloned().flatten(),
+                    from_sheet: self.history_from_sheet.last().copied().unwrap_or(false),
+                    cast: self.history.last().and_then(|state| state.cast.clone()),
+                };
+                self.take_back();
+                if other_file {
+                    steps.clear();
+                } else {
+                    steps.push(undone);
+                }
+            }
+            Travel::Redo => {
+                let Some(step) = steps.pop() else {
+                    return;
+                };
+                let (before, after) = self.redone(&step);
+                self.state = after;
+                self.push_step(before, (step.label, step.target), step.from_sheet);
+                self.dm_steps += 1;
+                self.move_offer(rolling::OfferMove::Step);
+                self.forget_removed_participants();
+                // The step's save is done again: its tile disarms, as after the first time.
+                if step.cast.is_some() {
+                    self.end_cast();
+                }
+                self.notice = None;
+                self.dirty = true;
+                self.error = None;
+                self.last_initiative = None;
+            }
+        }
+        if !steps.is_empty() {
+            self.redo = Redo::Ready {
+                steps,
+                at: self.travel_mark(),
+            };
+        }
     }
     /// A change of the run that must be on disk before it shows (#1020, #1021 review): every
     /// Undo of a step (`undo_newest`) and the encounter tile's join of a planned group
@@ -3829,6 +4013,8 @@ impl Run {
     /// Snapshots include the whole run. Drop a step only if it changed this character,
     /// then carry the new sheet values through the snapshots that remain.
     pub fn reconcile_sync_history(&mut self, before: &State, indices: &[usize], choices: &[usize]) {
+        // The sheet's values change the steps; Redo's states would put the old values back.
+        self.redo = Redo::None;
         let mut kept = Vec::new();
         let mut labels = Vec::new();
         let mut from_sheet = Vec::new();
@@ -4795,6 +4981,7 @@ impl Run {
             history_from_sheet: Vec::new(),
             history_targets: Vec::new(),
             history_steps: Vec::new(),
+            redo: Redo::None,
             next_step: 0,
             step_results: crate::design::Results::new(),
             results_scope: Uuid::new_v4(),
@@ -4900,6 +5087,7 @@ impl Run {
             party: None,
             member_totals: BTreeMap::new(),
             arrival_steps: BTreeMap::new(),
+            plan_steps: BTreeSet::new(),
         };
         Ok((run, saved_undo))
     }
@@ -6261,15 +6449,40 @@ mod tests {
             run.undo_label(),
             format!("Undo: recharge roll for {}", names[1])
         );
-        // T17.6: damage to a row marked Conc gives its save's DC, read from the newest step:
-        // 10, or half the damage if that is more, and at most 30, until the next step.
+        // T17.6, #1138: each hit on a row marked Conc gives it one more save, its DC 10, or
+        // half the damage if that is more, and at most 30. The saves are made oldest first,
+        // and Undo of a hit takes its save back.
         run.apply(Command::Concentration(2, true)).unwrap();
         assert_eq!(run.conc_save_dc(2), None);
         run.apply(Command::TempHp(2, 100)).unwrap();
         for (damage, dc) in [(5, 10), (30, 15), (80, 30)] {
             run.apply(Command::Damage(2, damage)).unwrap();
-            assert_eq!(run.conc_save_dc(2), Some(dc), "{damage}");
+            assert_eq!(
+                run.state.participants[2].conc_saves.last(),
+                Some(&dc),
+                "{damage}"
+            );
             assert_eq!(run.conc_save_dc(1), None, "only the row that took it");
+        }
+        assert_eq!(run.state.participants[2].conc_saves, [10, 15, 30]);
+        assert_eq!(run.conc_save_dc(2), Some(10), "the oldest save first");
+        assert_eq!(run.state.conc_saves_after(2), 2);
+        assert!(
+            run.row_menu_sections(2)
+                .iter()
+                .any(|(heading, _)| heading == "Concentration save, DC 10, 2 more due after it"),
+            "the menu says how many more are due"
+        );
+        run.undo();
+        assert_eq!(
+            run.state.participants[2].conc_saves,
+            [10, 15],
+            "Undo of a hit"
+        );
+        run.apply(Command::Damage(2, 80)).unwrap();
+        for next in [15, 30] {
+            run.apply(Command::ConcSave(2, true)).unwrap();
+            assert_eq!(run.conc_save_dc(2), Some(next), "in order");
         }
         // The save belongs to its row: another row's step does not end it.
         run.apply(Command::Note(1, "Next step".into())).unwrap();
@@ -6351,12 +6564,24 @@ mod tests {
             (Some(20), Some(30))
         );
         run.apply(Command::Damage(2, 24)).unwrap();
-        assert_eq!(run.conc_save_dc(2), Some(12), "new damage, new DC");
+        assert_eq!(
+            (run.conc_save_dc(2), run.state.conc_saves_after(2)),
+            (Some(30), 1),
+            "new damage, a new save after the one owed"
+        );
         run.apply(Command::ConcSave(2, false)).unwrap();
         assert!(!run.state.participants[2].concentration);
+        assert!(
+            run.state.participants[2].conc_saves.is_empty(),
+            "a failed save ends the saves owed"
+        );
         assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (Some(20), None));
         run.apply(Command::Concentration(1, false)).unwrap();
         assert_eq!(run.conc_save_dc(1), None);
+        assert!(
+            run.state.participants[1].conc_saves.is_empty(),
+            "the end of concentration ends the saves owed"
+        );
         run.state.participants[0].name = "Guard damage bearer".into();
         run.apply(Command::Concentration(0, true)).unwrap();
         let max = run.state.participants[0].max_hp;
@@ -6650,6 +6875,27 @@ mod tests {
         assert!(problems[0].ends_with(why), "{problems:?}");
         assert_eq!(fs::read(&path).unwrap(), broken);
         assert!(Run::open(&path, Uuid::new_v4()).is_err());
+
+        // #1138: a row owes concentration saves only while it concentrates, each DC from 10 to
+        // 30 as the app writes them. A hand-edited queue outside that stops this file only.
+        for (concentration, saves, opens) in [
+            (true, serde_json::json!([20, 10]), true),
+            (false, serde_json::json!([20]), false),
+            (true, serde_json::json!([9]), false),
+            (true, serde_json::json!([4294967295u64]), false),
+        ] {
+            let mut owed: serde_json::Value = serde_json::from_slice(&external).unwrap();
+            owed["undo"] = serde_json::Value::Null;
+            owed["state"]["participants"][0]["concentration"] = concentration.into();
+            owed["state"]["participants"][0]["conc_saves"] = saves.clone();
+            fs::write(&path, serde_json::to_vec(&owed).unwrap()).unwrap();
+            let read = Run::open(&path, campaign).map(|_| ());
+            if opens {
+                assert_eq!(read, Ok(()), "{saves}");
+            } else {
+                assert_eq!(read.err().as_deref(), Some(why), "{concentration} {saves}");
+            }
+        }
     }
     /// 20 participants with a printed stat block each, and a full Undo of 100 steps of play:
     /// damage, conditions, a group that arrives, standalone rolls, initiative corrections,
@@ -7225,6 +7471,101 @@ mod tests {
         assert!(run.save().is_err());
         (dir, run, path, external, campaign)
     }
+    /// Redo is one state machine with Undo (`Run::travelled`): it puts back the step Undo took
+    /// last, with the exact state and dice, on disk first; steps come back in order; a roll or
+    /// a new step since the Undo ends it; a file that changed on disk refuses it.
+    #[test]
+    fn redo_puts_back_the_undone_step_on_disk_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Uuid::new_v4();
+        let mut run = run();
+        begin(&mut run);
+        run.configure_storage(campaign, dir.path(), Initiative::default())
+            .unwrap();
+        let path = run.path().unwrap().to_path_buf();
+        let state = |run: &Run| serde_json::to_value(&run.state).unwrap();
+        let on_disk = |path: &Path| state(&Run::open(path, campaign).unwrap());
+        // #1138: the concentration saves a row owes are saved with the run, oldest first.
+        run.apply(Command::Concentration(1, true)).unwrap();
+        run.apply(Command::Damage(1, 40)).unwrap();
+        run.apply(Command::Damage(1, 4)).unwrap();
+        run.save().unwrap();
+        let reopened = Run::open(&path, campaign).unwrap();
+        assert_eq!(reopened.state.participants[1].conc_saves, [20, 10]);
+        assert_eq!(
+            reopened.conc_save_dc(1),
+            Some(20),
+            "a reopened fight keeps its saves"
+        );
+        // A step that rolls: its dice are part of what Redo puts back.
+        run.apply(Command::Condition(0, "Fire Breath recharge 5-6".into()))
+            .unwrap();
+        run.apply(Command::Recharge(0, 1)).unwrap();
+        run.state.random = Random::controlled([5, 1]);
+        run.apply(Command::Recharge(0, 1)).unwrap();
+        let rolled = state(&run);
+        let label = run.undo_label();
+        assert_eq!(run.redo_label(), None, "nothing undone yet");
+        run.undo();
+        assert_eq!(run.state.participants[0].conditions[1], "Fire Breath spent");
+        let name = label.trim_start_matches("Undo: ");
+        assert_eq!(run.redo_label(), Some(format!("Redo: {name}")));
+        run.redo();
+        assert_eq!(state(&run), rolled, "the exact state, dice too");
+        assert_eq!(on_disk(&path), rolled, "the file holds it");
+        assert_eq!(run.undo_label(), label);
+        assert_eq!(run.redo_label(), None);
+        // Two steps come back in order.
+        run.apply(Command::Damage(1, 3)).unwrap();
+        let both = state(&run);
+        run.undo();
+        run.undo();
+        assert_eq!(run.redo_label(), Some(format!("Redo: {name}")));
+        run.redo();
+        assert_eq!(
+            run.redo_label()
+                .as_deref()
+                .map(|l| l.starts_with("Redo: 3 damage")),
+            Some(true)
+        );
+        run.redo();
+        assert_eq!(state(&run), both);
+        // A roll since the Undo ends Redo: putting back the older state would drop its line.
+        run.undo();
+        run.roll_dice("1d1+3").unwrap();
+        assert_eq!(run.redo_label(), None, "a roll ends Redo");
+        let kept = state(&run);
+        run.redo();
+        assert_eq!(state(&run), kept, "Redo does nothing");
+        // A new step ends it.
+        run.undo();
+        run.apply(Command::Damage(1, 1)).unwrap();
+        assert_eq!(run.redo_label(), None, "a new step ends Redo");
+        assert!(
+            matches!(run.redo, Redo::None),
+            "a new step drops what Redo held"
+        );
+        // A file that changed on disk refuses it, and nothing changes.
+        run.undo();
+        let mut other = Run::open(&path, campaign).unwrap();
+        other.apply(Command::Next).unwrap();
+        other.save().unwrap();
+        let external = fs::read(&path).unwrap();
+        let kept = state(&run);
+        run.redo();
+        assert_eq!(state(&run), kept);
+        assert_eq!(fs::read(&path).unwrap(), external);
+        assert_eq!(
+            run.undo_refused
+                .as_ref()
+                .map(|refusal| refusal.words().as_str().to_owned()),
+            Some(
+                "Nothing was redone for 1 damage to Guard 2. The run file changed on disk. \
+                 Choose how to keep this run first."
+                    .to_owned()
+            )
+        );
+    }
     /// A planned group's Undo puts back the file's own bytes from before the add, and only
     /// then the roster; a file that changed since refuses it and changes nothing; a later
     /// write of the run's file by Splat itself (Save as a new run, a revised Prep) ends the
@@ -7365,6 +7706,21 @@ mod tests {
         run.autosave();
         assert!(
             String::from_utf8_lossy(&fs::read(&new_path).unwrap()).contains("The ford is low now.")
+        );
+
+        // (d) A later step and a save end the add's ticket, not what the step is: the Undo of
+        // the add leaves nothing to redo, not even the step undone before it.
+        run.join_from_plan(guard_group("Reserve", 1)).unwrap();
+        run.apply(Command::Damage(0, 1)).unwrap();
+        run.save().unwrap();
+        assert!(run.plan_join_result().is_none(), "the save ends the ticket");
+        run.undo();
+        assert!(run.redo_label().is_some());
+        run.undo();
+        assert_eq!(
+            run.redo_label(),
+            None,
+            "the Undo of a planned group's add gives no Redo"
         );
     }
     #[test]

@@ -247,7 +247,9 @@ fn header(
                 run.return_focus = run.lookup_open;
             }),
         ))
-    };
+    }
+    // The header's one Redo, as in combat: the Undo of Begin combat leaves the fight to redo.
+    .children(super::header::redo(run, cx));
     let add = kit::Button::secondary("run-add-to-fight", "Add to fight")
         .icon(icons::ADD)
         .name("Add to fight")
