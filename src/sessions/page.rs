@@ -763,13 +763,11 @@ pub struct Sessions {
     /// The latest result has something the DM must look at.
     job_warned: bool,
     alerts: Vec<Alert>,
-    /// The plan's Add result (`kept::PlanAdded`), with one step of undo.
-    added: design::Results<kept::OfSession, kept::PlanAdded>,
-    /// Its footer line, kept as data across frames (ruling L9): made again only when the store,
-    /// the book or the saved-run facts changed.
-    added_view: design::results::Retained<kept::OfSession, SessionAct, plan::AddedInputs>,
-    /// The book's revision at the last check that the events hold what the Add left.
-    added_seen: Option<design::memo::Revision>,
+    /// The footer line of the book's newest Add result in the open session
+    /// (`Book::results.added`, owned by its event), kept as data across frames (ruling L9):
+    /// made again only when the store, the book or the saved-run facts changed.
+    added_view:
+        design::results::Retained<crate::timeline::AddedEvent, SessionAct, plan::AddedInputs>,
     /// A marker's `Add` result, by the session whose recording holds the marker.
     markers: design::Results<kept::OfSession, kept::MarkerAdd>,
     /// `Recording saved: …`, by the session whose recording it names.
@@ -1777,7 +1775,7 @@ impl Sessions {
         book.poll(ctx);
         // After the book's last update this frame, so the Add result is checked against the
         // book its footer will read.
-        self.settle_timed(ctx, book);
+        self.settle_timed(ctx);
     }
 
     fn recording_row_here(&self, session: Uuid) -> bool {
@@ -2341,8 +2339,6 @@ impl Sessions {
         if self.selected != session {
             self.scenes = plan::Scenes::default();
         }
-        // The plan's Add result is the session's open plan's: a select ends it.
-        self.end_plan_add();
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;
         self.selected = session;
@@ -2629,8 +2625,8 @@ impl Sessions {
     }
 
     /// The session an Add result names (`Session 2`), from the session's own note.
-    fn session_name(&self, session: Option<Uuid>) -> Option<String> {
-        self.notes
+    fn session_name(notes: &[Note], session: Option<Uuid>) -> Option<String> {
+        notes
             .iter()
             .find(|note| Some(note.id) == session)
             .map(|note| format!("Session {}", note.number))
@@ -3172,38 +3168,8 @@ impl Sessions {
     /// `poll`, after the book's last update and before any page or rail reads them: each ends
     /// here, by the frame clock, and asks for a repaint at its next end, so it ends with no
     /// input. No reader reads the clock.
-    fn settle_timed(&mut self, ctx: &StateContext, book: &Book) {
-        self.settle_plan_add(book);
+    fn settle_timed(&mut self, ctx: &StateContext) {
         self.settle_words(ctx);
-    }
-
-    /// The plan's Add result: a book whose events no longer hold what the add left (their count,
-    /// its label) ends it, checked only when the book's revision changed (a reload, a file event,
-    /// an edit), never on an unchanged frame.
-    fn settle_plan_add(&mut self, book: &Book) {
-        let revision = book.revision();
-        if self.added_seen == Some(revision) {
-            return;
-        }
-        self.added_seen = Some(revision);
-        if self.added.is_empty() {
-            return;
-        }
-        let days = crate::timeline::day_numbers(book.events());
-        self.added.disk_changed(|added| {
-            added.count == book.events().len()
-                && book
-                    .events()
-                    .iter()
-                    .position(|event| event.id == added.id)
-                    .is_some_and(|at| book.events()[at].label(days[at]) == added.label)
-        });
-    }
-
-    /// The plan's Add result ends: the DM's next act on the plan or its note, or another
-    /// session.
-    pub(super) fn end_plan_add(&mut self) {
-        self.added.owner_changed(&self.of_session(self.selected));
     }
 
     /// `Recording saved` ends `SAVED_WORD_FOR` after the stop, and `Hearing sound`
@@ -4509,7 +4475,7 @@ impl Sessions {
                 .iter()
                 .any(|event| event.id == shown.value().id)
         }) {
-            let session = self.session_name(self.selected);
+            let session = Self::session_name(&self.notes, self.selected);
             messages.kept(shown.outcome(frame, |added| {
                 let words = match &session {
                     Some(session) => crate::sentence!("{} added to {}.", added.title, session),
@@ -4960,7 +4926,6 @@ impl Sessions {
     }
 
     pub fn clear_notice(&mut self) {
-        self.end_plan_add();
         // Leaving the Recordings tab ends the marker's result (`MarkerAdd`'s owner event).
         self.markers.owner_changed(&self.of_session(self.selected));
     }

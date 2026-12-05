@@ -2775,8 +2775,8 @@ impl Sessions {
             }
             PlanAct::RemoveEvent(id) => self.remove_plan_event(&id, book),
             PlanAct::AddToNotes(link) => {
-                if session.is_some() && self.add_to_note(&link) {
-                    self.end_plan_add();
+                if session.is_some() {
+                    self.add_to_note(&link);
                 }
             }
             PlanAct::StartFight(path) => self.wants_fight = Some(path),
@@ -2861,7 +2861,6 @@ impl Sessions {
             }
             PlanAct::RestRuling(id, restores) => {
                 crate::timeline::page::RestRulingAction::Set(restores).apply(book, &id);
-                self.end_plan_add();
             }
             PlanAct::Travel(id, act) => {
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));

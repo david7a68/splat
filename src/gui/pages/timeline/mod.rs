@@ -150,7 +150,6 @@ pub(crate) fn render(
             };
         }
         page.campaign = Some(campaign);
-        page.settle_added(&app.timeline);
         // A pending reveal is its journey's: a changed selection drops it before any draw.
         if page
             .reveal_checks
@@ -209,7 +208,7 @@ pub(crate) fn render(
             let current = root.app.sessions.current();
             let id = root.app.timeline.add(Kind::Day, current);
             let app = &mut root.app;
-            app.timeline_page.record_added(id, &app.timeline);
+            app.timeline_page.record_added(id, &mut app.timeline);
             cx.notify();
         }));
         let body = super::page_empty(
@@ -513,7 +512,7 @@ fn add_kind(root: &mut SplatRoot, kind: Kind) {
         book.add(kind, current)
     };
     let app = &mut root.app;
-    app.timeline_page.record_added(id, &app.timeline);
+    app.timeline_page.record_added(id, &mut app.timeline);
 }
 
 /// A kind's word on the Add strip. A fight here is a Timeline event with no encounter, so its

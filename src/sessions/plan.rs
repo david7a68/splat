@@ -3245,22 +3245,12 @@ impl Sessions {
     }
 
     /// An event the plan's Add strip just added: its title is its kind's word, and its result
-    /// (`kept::PlanAdded`) keeps one step of Undo (both UIs).
+    /// (`timeline::Added`, the event's own, in the book) keeps its Undo (both UIs).
     pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book) {
-        let session = self.selected;
         if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == *id) {
             event.title = event.kind.word().to_owned();
         }
-        let days = timeline::day_numbers(book.events());
-        let index = book.events().iter().position(|event| event.id == *id);
-        let added = kept::PlanAdded {
-            owner: self.of_session(session),
-            id: id.to_owned(),
-            label: index.map_or_else(String::new, |at| book.events()[at].label(days[at])),
-            to: self.session_name(session),
-            count: book.events().len(),
-        };
-        self.added.record(added);
+        book.record_added(id);
         self.open_event = None;
     }
 
@@ -3291,10 +3281,8 @@ impl Sessions {
                     this.deleted_run.is_none()
                 }),
                 FooterAct::UndoAdd => {
-                    if let Some(ticket) = press.ticket
-                        && let Ok((added, ())) = self.added.undo_by(ticket, |_| Ok::<(), ()>(()))
-                    {
-                        book.undo_add(&added.id);
+                    if let Some(ticket) = press.ticket {
+                        book.undo_added(ticket);
                     }
                 }
                 FooterAct::UndoRemove => {
@@ -3307,7 +3295,6 @@ impl Sessions {
                 FooterAct::UndoRuling => {
                     if let Some(ticket) = press.ticket {
                         book.undo_restores(ticket);
-                        self.end_plan_add();
                     }
                 }
                 // A scene's footer Undo reaches only the result its line showed; the act
@@ -3899,26 +3886,32 @@ impl Sessions {
         planned: &[(String, bool)],
     ) {
         self.deleted_run_message(frame, messages);
-        // The Add result: its owner update (`settle_timed`) ended it if it is over (its life, the
-        // DM's next edit, another session), so this frame finds its kept line, made again only
-        // when the store, the book or the saved-run facts changed, and presents it.
-        let key = self.of_session(session);
+        // The newest Add result of an event of this session (the book ends one at the next act
+        // on its event, or when the file changes it): its kept line, made again only when the
+        // store, the book or the saved-run facts changed.
+        let added = book.added_shown(|event| event.is_in(session));
         let inputs = (book.revision(), plan.saved_runs_revision);
-        let projection = self.added_view.refresh(&self.added, &key, inputs, |shown| {
-            let just = shown.value();
-            let restores = book
-                .events()
-                .iter()
-                .any(|event| event.id == just.id && event.restores)
-                .then(|| timeline::fights_that_keep_hp(book.events(), session, plan.saved_runs));
-            let words = as_sentence(&added_message(&just.label, just.to.as_deref(), restores));
-            // M0529 waits for layout 11c: an Add Undo that names its event moves under its words
-            // and makes the footer a line taller, which shifts the plan under the DM.
-            Said::new(words)
-                .undo(UndoStep::verb(Verb::Add).pressed_as(pressed(FooterAct::UndoAdd)))
-                .into()
+        let notes = &self.notes;
+        let view = &mut self.added_view;
+        let projection = added.as_ref().map(|key| {
+            view.refresh(&book.results.added, key, inputs, |shown| {
+                let just = shown.value();
+                // The session it is in, named only when the line is made.
+                let to = Self::session_name(notes, session);
+                let restores = just.event().restores.then(|| {
+                    timeline::fights_that_keep_hp(book.events(), session, plan.saved_runs)
+                });
+                let words = as_sentence(&added_message(just.label(), to.as_deref(), restores));
+                // M0529 waits for layout 11c: an Add Undo that names its event moves under its words
+                // and makes the footer a line taller, which shifts the plan under the DM.
+                Said::new(words)
+                    .undo(UndoStep::verb(Verb::Add).pressed_as(pressed(FooterAct::UndoAdd)))
+                    .into()
+            })
         });
-        if let Ok(Some(line)) = self.added.present(frame, projection, &key, inputs) {
+        if let Some((key, projection)) = added.as_ref().zip(projection)
+            && let Ok(Some(line)) = book.results.added.present(frame, projection, key, inputs)
+        {
             messages.kept(line);
         } else if !self.removal_superseded(book)
             && let Some(shown) = book.results.removal.get(&book.file())
@@ -5915,7 +5908,7 @@ mod tests {
         let mut runs = Revised::new(vec![saved.clone()]);
         // The app's frame: the owner update, then the plan's footer.
         let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
-            page.settle_timed(&ctx, book);
+            page.settle_timed(&ctx);
             with_bare_plan(runs, runs.revision(), None, |plan| {
                 page.gv_plan_footer(&settings, book, plan, None, false)
             })
@@ -5977,6 +5970,36 @@ mod tests {
         assert!(
             keeps(&lines) && rest_stands(&lines),
             "Undo of the deletion brings the clause back"
+        );
+        // The result is the rest's, not the page's: leaving the page, or another session and
+        // back, keeps it.
+        page.clear_notice();
+        page.select(Some(Uuid::new_v4()));
+        page.select(Some(session));
+        assert!(
+            rest_stands(&footer(&mut page, &mut book, &runs)),
+            "a page change and another session keep the rest's Undo"
+        );
+        // The next act on the rest (its ruling) ends it.
+        let rest = book
+            .events()
+            .iter()
+            .find(|event| event.kind == Kind::LongRest)
+            .expect("the rest")
+            .id
+            .clone();
+        with_bare_plan(&runs, runs.revision(), None, |plan| {
+            page.gv_plan_act(
+                PlanAct::RestRuling(rest, false),
+                &mut book,
+                plan,
+                None,
+                &ctx,
+            );
+        });
+        assert!(
+            !rest_stands(&footer(&mut page, &mut book, &runs)),
+            "the next act on the rest ends its add's Undo"
         );
     }
 

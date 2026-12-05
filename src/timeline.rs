@@ -114,9 +114,68 @@ impl crate::design::results::Kept for Ruling {
     }
 }
 
+/// One event of one book's file: the owner of that event's Add result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddedEvent {
+    file: TimelineFile,
+    id: String,
+}
+
+impl crate::design::results::Owner for AddedEvent {
+    type Scope = Path;
+    fn scope(&self) -> &Path {
+        &self.file.0
+    }
+}
+
+/// `<event> added.`: one event the DM added, on Timeline or in a plan, with its Undo. The event
+/// owns it, so each added event has its own, and both pages show the same one. It stays until
+/// the next act on that event (an edit, a removal) or a change of the event in the file
+/// (`end_adds_that_changed`); another event's act, a selection, a page change and a clock leave
+/// it. Its Undo checks the event in the book and in the file at the press (`undo_added`).
+pub struct Added {
+    owner: AddedEvent,
+    /// The event as the add left it.
+    event: Event,
+    /// Its label as the add left it (`Day 2 · Long rest`).
+    label: String,
+}
+
+impl Added {
+    pub fn id(&self) -> &str {
+        &self.owner.id
+    }
+
+    /// The event as the add left it.
+    pub fn event(&self) -> &Event {
+        &self.event
+    }
+
+    /// Its label as the add left it.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+impl crate::design::results::Kept for Added {
+    type Owner = AddedEvent;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        // A newer add of the same event cannot happen (a new add is a new event).
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        // An edit or a read that changed or lost its event ends it (`end_adds_that_changed`).
+        disk_changed: crate::design::results::DiskChanged::Checked,
+        press: crate::design::results::Press::Undo,
+    };
+    fn owner(&self) -> AddedEvent {
+        self.owner.clone()
+    }
+}
+
 /// The Timeline's kept results, each kind in its own store, owned by the book's file.
 #[derive(Default)]
 pub struct BookResults {
+    /// Each added event's result, owned by the event.
+    pub added: crate::design::Results<AddedEvent, Added>,
     pub reloaded: crate::design::Results<TimelineFile, Reloaded>,
     pub removal: crate::design::Results<TimelineFile, Removal>,
     pub ruling: crate::design::Results<TimelineFile, Ruling>,
@@ -595,6 +654,12 @@ impl Book {
         let file = self.file();
         self.results.ruling.owner_changed(&file);
         self.end_removal_if_its_session_changed();
+        // The DM's next edit ends a refused Undo's answer, as any act does; the result itself
+        // then stays only while its event is as the add left it (`end_adds_that_changed`).
+        self.results
+            .added
+            .end_refusals(|added| added.owner.file == file, |_| true);
+        self.end_adds_that_changed();
         let days = day_numbers(&self.events);
         for (at, event) in self.events.iter().enumerate() {
             let label = reference_label(event, days[at]);
@@ -626,6 +691,93 @@ impl Book {
         self.revision.advance();
         self.events = events;
         self.end_removal_if_its_session_changed();
+        self.end_adds_that_changed();
+    }
+
+    /// An Add result belongs to its event: an edit of that event (in Splat or in the file) or
+    /// its removal ends it; another event's change leaves it. Another file's results stay.
+    /// One walk of the events, then one look-up for each result: never a walk for each.
+    fn end_adds_that_changed(&mut self) {
+        if self.results.added.is_empty() {
+            return;
+        }
+        let file = self.file();
+        let by_id: std::collections::HashMap<&str, &Event> = self
+            .events
+            .iter()
+            .map(|event| (event.id.as_str(), event))
+            .collect();
+        self.results.added.source_changed(|added| {
+            added.owner.file != file || by_id.get(added.id()) == Some(&&added.event)
+        });
+    }
+
+    /// Keep the add of `id`, as the event is now, with its Undo (`Added`).
+    pub fn record_added(&mut self, id: &str) {
+        let Some(at) = self.events.iter().position(|event| event.id == id) else {
+            return;
+        };
+        let event = self.events[at].clone();
+        let label = event.label(day_numbers(&self.events)[at]);
+        self.results.added.record(Added {
+            owner: AddedEvent {
+                file: self.file(),
+                id: id.to_owned(),
+            },
+            event,
+            label,
+        });
+    }
+
+    /// The newest Add result in this book's file whose event `wanted` takes, to show.
+    pub fn added_shown(&self, wanted: impl Fn(&Event) -> bool) -> Option<AddedEvent> {
+        let file = self.file();
+        self.results
+            .added
+            .newest_first(&file.0)
+            .map(|shown| shown.value())
+            .find(|added| wanted(&added.event))
+            .map(|added| added.owner.clone())
+    }
+
+    /// `Undo add`, pressed on the result its ticket names: the event goes while it is as the add
+    /// left it, in the book and in the file (an edit there that Splat has not read yet). Else
+    /// the result stays and opens with why. The event's id, when it went.
+    pub fn undo_added(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
+        use crate::design::results::{
+            Cause, FailedAct, Fallback, File, Kind, Name, Part, Recovery, Refusal, Step, Thing,
+        };
+        let on_disk = self.on_disk();
+        let events = &self.events;
+        let (_, id) = self
+            .results
+            .added
+            .undo_or_refuse(ticket, |added| {
+                let here = events.contains(&added.event);
+                let saved = on_disk.as_ref().is_none_or(|disk| {
+                    disk.iter()
+                        .find(|event| event.id == added.event.id)
+                        .is_none_or(|event| *event == added.event)
+                });
+                if here && saved {
+                    return Ok(added.event.id.clone());
+                }
+                Err(Refusal::new(
+                    FailedAct::NotRemoved {
+                        what: Thing::new(
+                            Kind::Event,
+                            Name::new(added.label.as_str())
+                                .unwrap_or(Name::fallback(Fallback::ThisEvent)),
+                        ),
+                        from: Name::new(FILE).expect("a file name"),
+                    },
+                    Cause::PartChanged(Part::Event),
+                    Recovery::First(Step::Check(File::Timeline)),
+                ))
+            })
+            .ok()?;
+        self.remove(&id);
+        Some(id)
     }
 
     /// A removal belongs to its event's session. An edit of that session's events ends its

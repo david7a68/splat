@@ -3565,7 +3565,13 @@ events, and when combat begins in that session (its event reaches Timeline; open
 session's edit, opening a note, a run's new round and a reload that leaves that session alone keep them. A
 newer removal replaces them. One step gives one result in the plan: after a removal, Delete the saved run
 replaces the removal's message there, and Timeline keeps its Undo remove until the book's removal changes.
-Undo puts the event back after the event that was before it. Plan additions offer Undo add. Every Add result
+Undo puts the event back after the event that was before it. Plan additions offer Undo add. An Add result
+belongs to its event, and the book keeps it (`Book::results.added`): the plan (for an event of its session) and
+Timeline show the same one, the newest that stands. It stays until the next act on that event in Splat (an
+edit, its ruling, a removal) or a change of the event in `Timeline.md`; another event's change, another
+selection, another session, a page change and the clock leave it. At the press, Undo add looks at the event in
+`Timeline.md`: when it changed there, it removes nothing and says `The event “<label>” was not removed from
+Timeline.md. That event changed on disk. Check Timeline.md first.` until the DM's next edit. Every Add result
 comes from one function: `<event> added to Session 2.` names the session it went to; a restoring long rest
 then says `Everyone starts the next fight at full.` Timeline lists every session, so its result names only
 the event. A Timeline event's link update uses the Library's words: `Links now say “<name>”.` with
