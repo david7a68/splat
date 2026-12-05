@@ -4482,7 +4482,9 @@ here: it belongs to Link and folder. The account's footer holds the account's er
 other column. The stacked narrow tab keeps one footer for all of them, in that order, then the account's errors:
 two footers in one scroll would leave one in the middle of the page. So no message moves the form, Connect or
 the campaign rows. Campaign → Link and folder has the same footer for the details form and the link's result. The D&D Beyond list's
-Add or Added sits in one column, `L` after the widest remote name. Import opens below its
+Add or Added sits in one column, `L` after the widest remote name. While the open campaign has no link, each row
+not yet added also offers `Link to <campaign>` before Add…: it links the open campaign and opens Link and folder,
+where the link's result and its Undo stand. Import opens below its
 chosen row with a new sibling folder filled in. Keep campaign name in its field; omit remote ID, repeated
 heading and the open row's Add action. Removal dialogs use the shared `dialog` and its top anchor, as every dialog does. Reload from disk names the local reload
 action.

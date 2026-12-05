@@ -270,7 +270,11 @@ impl Party {
                 } else {
                     "From the open fight".to_owned()
                 },
-                short: if mixed { "Fight and sheets" } else { "This fight" },
+                short: if mixed {
+                    "Fight and sheets"
+                } else {
+                    "This fight"
+                },
                 color: c.muted,
             };
         }

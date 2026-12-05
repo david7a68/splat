@@ -1037,7 +1037,9 @@ impl Campaigns {
                         at,
                         opened,
                     } => self.register_again(campaign, *at, *opened),
-                    FormKept::Discarded { .. } | FormKept::Added(_) => Err("Nothing to undo.".into()),
+                    FormKept::Discarded { .. } | FormKept::Added(_) => {
+                        Err("Nothing to undo.".into())
+                    }
                 });
                 self.results = results;
                 if let Err(design::results::ByTicket::Failed(error)) = undone {
@@ -1817,10 +1819,7 @@ mod tests {
         assert!(campaigns.save_form().is_err());
         assert!(!std::path::Path::new("Copper Coast").exists());
         campaigns.path = folder.to_string_lossy().into_owned();
-        assert_eq!(
-            campaigns.form_preview(),
-            Some(folder.display().to_string())
-        );
+        assert_eq!(campaigns.form_preview(), Some(folder.display().to_string()));
         campaigns.save_form().unwrap();
         assert!(folder.join("Campaign.md").is_file());
         assert_eq!(campaigns.active_campaign().unwrap().name, "Copper Coast");

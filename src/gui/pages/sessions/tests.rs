@@ -212,7 +212,9 @@ fn session_notes_main_states() {
     assert_eq!(
         shell.read(|root| {
             let party = &root.app.party;
-            party.glance_source(&party.glances(&Default::default())).word
+            party
+                .glance_source(&party.glances(&Default::default()))
+                .word
         }),
         "After the long rest",
         "the party strip keeps the planned rest"

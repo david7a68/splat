@@ -647,6 +647,13 @@ fn import(
         .iter()
         .map(|(_, name)| f32::from(kit::text::width(window, Type::Strong, name)))
         .fold(0.0, f32::max);
+    // The open campaign with no link yet: a remote campaign is offered to it as a link first,
+    // and Add… (a second, new campaign) comes after.
+    let unlinked = root
+        .app
+        .campaigns
+        .active_campaign()
+        .filter(|campaign| campaign.dndbeyond_campaign_id.is_none());
     for (at, (remote_id, name)) in remotes.into_iter().enumerate() {
         let added = root.app.campaigns.is_added(&remote_id);
         let importing = root.app.campaigns.importing(&remote_id);
@@ -668,6 +675,25 @@ fn import(
         if added {
             row = row.child(kit::status(&Status::new(icons::OK, "Added", c.muted)));
         } else if !importing {
+            if let Some(local) = &unlinked {
+                let remote = remote_id.clone();
+                row = row.child(
+                    Button::secondary(("ddb-link", at), format!("Link to {}", local.name))
+                        .name(format!("Link {name} to {}", local.name))
+                        .blocked(unwritable)
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            if list_lock(root).is_none() {
+                                let SplatRoot { app, .. } = root;
+                                app.dndbeyond
+                                    .choose_link(&mut app.campaigns, Some(remote.clone()));
+                                // The link's result, with its Undo, is Link and folder's.
+                                app.campaign_tab = crate::CampaignTab::Link;
+                                root.show_page(crate::Page::Campaign, cx);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
             let (remote, remote_name) = (remote_id.clone(), name.clone());
             row = row.child(
                 Button::secondary(("ddb-add", at), "Add…")

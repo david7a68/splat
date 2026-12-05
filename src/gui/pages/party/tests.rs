@@ -282,8 +282,14 @@ fn party_sync_editor() {
             .iter()
             .any(|(text, _)| text == "This campaign has no party members")
     );
-    assert!(shell.bounds("Connect D&D Beyond").is_none(), "connected: no Connect");
-    assert!(shell.bounds("Refresh party").is_some(), "Refresh reads it again");
+    assert!(
+        shell.bounds("Connect D&D Beyond").is_none(),
+        "connected: no Connect"
+    );
+    assert!(
+        shell.bounds("Refresh party").is_some(),
+        "Refresh reads it again"
+    );
     shell.capture("signed-in__08-party-empty__960x640");
 }
 

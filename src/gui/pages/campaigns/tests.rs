@@ -49,13 +49,13 @@ fn link_and_folder() {
     // A moved campaign folder: Packages offers to choose where it is now, first. The choice
     // opens the details form here with that folder, and Ctrl+S saves it (the tab's save while
     // the form is open).
-    let moved = active
-        .path
-        .with_file_name(format!("{} moved", active.name));
+    let moved = active.path.with_file_name(format!("{} moved", active.name));
     std::fs::rename(&active.path, &moved).unwrap();
     shell.click("Packages");
     assert!(shown(&mut shell, "The campaign folder is missing."));
-    let choose = shell.bounds("Choose its new folder…").expect("the first choice");
+    let choose = shell
+        .bounds("Choose its new folder…")
+        .expect("the first choice");
     let create = shell.bounds("Create campaign folder").expect("the second");
     assert!(choose.left() < create.left(), "{choose:?} {create:?}");
     shell.capture("campaign-link__03-folder-missing__1200x800");

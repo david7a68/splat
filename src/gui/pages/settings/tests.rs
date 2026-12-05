@@ -220,7 +220,10 @@ fn remove_asks_first() {
     shell.click(&switcher);
     shell.click("Add campaign");
     assert_eq!(shell.read(|root| root.app.page), Page::Settings);
-    assert!(shell.read(|root| root.pages.settings.add_open), "the add form opens");
+    assert!(
+        shell.read(|root| root.pages.settings.add_open),
+        "the add form opens"
+    );
     let second = shell.read(|root| root.app.campaigns.all()[1].clone());
     let count = shell.read(|root| root.app.campaigns.all().len());
     shell.click(&format!("id:campaign-more-{}", second.id));
@@ -254,14 +257,25 @@ fn remove_asks_first() {
     shell.click(&format!("id:campaign-more-{}", first.id));
     shell.click("Remove…");
     shell.click("Remove from Splat");
-    assert!(active(&mut shell).is_some_and(|id| id != first.id), "another opens");
-    assert!(shell.bounds(&format!("Undo remove {}", second.name)).is_none());
+    assert!(
+        active(&mut shell).is_some_and(|id| id != first.id),
+        "another opens"
+    );
+    assert!(
+        shell
+            .bounds(&format!("Undo remove {}", second.name))
+            .is_none()
+    );
     shell.capture("settings__15-campaign-removed__1200x800");
     // Undo of A: its registration comes back at its place, open again.
     shell.click(&format!("Undo remove {}", first.name));
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
-    assert!(shell.bounds(&format!("Undo remove {}", first.name)).is_none());
+    assert!(
+        shell
+            .bounds(&format!("Undo remove {}", first.name))
+            .is_none()
+    );
     // The window's title names the open campaign and the page.
     assert_eq!(
         shell.read(|root| root.title.clone()),
@@ -314,7 +328,10 @@ fn recording_tab() {
     let prompt = |shell: &mut Shell, which: Prompt| {
         shell.read(move |root| root.app.processing.prompt(which).to_owned())
     };
-    let defaults = (prompt(&mut shell, Prompt::Clean), prompt(&mut shell, Prompt::Review));
+    let defaults = (
+        prompt(&mut shell, Prompt::Clean),
+        prompt(&mut shell, Prompt::Review),
+    );
     shell.click("Transcript and summary instructions");
     shell.click("First pass: clean and mark");
     shell.type_text(" Keep the bard’s rhymes.");
@@ -332,11 +349,19 @@ fn recording_tab() {
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1, "B stays");
     // The editor follows the setting (`kit::field`'s `follow`): A's words are back on screen.
     shell.capture("settings-recording__03-reset-undone__1200x800");
-    assert!(shell.bounds("Undo change to first pass instructions").is_none());
+    assert!(
+        shell
+            .bounds("Undo change to first pass instructions")
+            .is_none()
+    );
     // An edit of the second pass ends its Reset's Undo: the Undo would write over the edit.
     shell.click("Second pass: check and summarize");
     shell.type_text("!");
-    assert!(shell.bounds("Undo change to second pass instructions").is_none());
+    assert!(
+        shell
+            .bounds("Undo change to second pass instructions")
+            .is_none()
+    );
     // `Choose input` on a session's recording opens this tab with the keyboard on the input
     // drop-down: a key opens its list.
     shell.click("Account and campaigns");
@@ -440,6 +465,36 @@ fn signed_in_remote_list_and_link() {
             .and_then(|campaign| campaign.dndbeyond_campaign_id)),
         current,
         "a blocked choice changes nothing"
+    );
+    // An open campaign with no link: each remote campaign is offered to it as a link (not only
+    // as a second, new campaign), and the press leads to the link's result on Link and folder.
+    let open = shell.read(|root| root.app.campaigns.active_campaign().expect("one is open"));
+    shell.update(|root, _, _| {
+        root.app.campaigns.cancel_import();
+        root.app.campaigns.link(None).unwrap();
+    });
+    shell.click("Settings");
+    shell.settle();
+    let salt = shell.read(|root| {
+        root.app
+            .dndbeyond
+            .remotes()
+            .find(|remote| remote.name == "Salt Road")
+            .map(|remote| remote.id.to_owned())
+            .expect("Salt Road")
+    });
+    shell.click(&format!("Link Salt Road to {}", open.name));
+    assert_eq!(
+        shell.read(|root| root
+            .app
+            .campaigns
+            .active_campaign()
+            .and_then(|campaign| campaign.dndbeyond_campaign_id)),
+        Some(salt)
+    );
+    assert!(
+        shell.read(|root| root.app.page == Page::Campaign
+            && root.app.campaign_tab == crate::CampaignTab::Link)
     );
     // In a short window the import form opens below the fold: Add… brings it into view whole,
     // down to its Cancel, once (R30).
