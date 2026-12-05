@@ -9,6 +9,8 @@
 pub const REFRESH: &str = "\u{E036}";
 /// Phosphor `ARROW_COUNTER_CLOCKWISE`.
 pub const UNDO: &str = "\u{E038}";
+/// Phosphor `ARROW_CLOCKWISE`: Redo, the way back of Undo's arrow.
+pub const REDO: &str = "\u{E036}";
 /// Phosphor `ARROW_DOWN`.
 pub const MOVE_DOWN: &str = "\u{E03E}";
 /// Phosphor `ARROW_SQUARE_OUT`.
