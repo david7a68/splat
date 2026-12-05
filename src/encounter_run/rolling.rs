@@ -76,59 +76,110 @@ impl From<String> for Badge {
 }
 
 /// What a target's defences make of typed damage: their words, `Resists fire`, and the
-/// damage after them. The DM decides whether it applies (`Run::defence`).
+/// damage after them. A defence with words that limit it (`from magic weapons`) may not hold,
+/// so the damage without it is `otherwise`: the row shows both, and the DM decides
+/// (`Run::defence`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Defended {
     pub words: String,
     pub damage: i64,
+    pub otherwise: Option<i64>,
+}
+
+impl Defended {
+    /// The damage the row shows: one number, or both when a limited defence may not hold.
+    pub fn amounts(&self) -> String {
+        match self.otherwise {
+            Some(otherwise) => format!("{} or {otherwise}", self.damage),
+            None => self.damage.to_string(),
+        }
+    }
+
+    /// The row menu's choices that put a number in Amount: one, or one for each case.
+    pub fn choices(&self) -> Vec<(String, RowChoice)> {
+        match self.otherwise {
+            Some(otherwise) => vec![
+                (
+                    format!("Use {} in Amount: it holds", self.damage),
+                    RowChoice::Defended(self.damage),
+                ),
+                (
+                    format!("Use {otherwise} in Amount: it does not"),
+                    RowChoice::Defended(otherwise),
+                ),
+            ],
+            None => vec![(
+                format!("Use {} in Amount", self.damage),
+                RowChoice::Defended(self.damage),
+            )],
+        }
+    }
 }
 
 /// What `entry`'s defences (`creature_filter::defences`, the one reader the filters use too)
 /// make of damage by type: immune gives 0, resistance halves, vulnerability doubles. None
 /// when no defence names a type of this damage.
 fn defended(entry: &Entry, kinds: &[(i64, Option<String>)]) -> Option<Defended> {
-    use splat::content::creature_filter::{Facet, defences};
+    use splat::content::creature_filter::{Defence, Facet, defences};
     let defences = defences(entry);
-    let mut words: Vec<String> = Vec::new();
-    let mut damage = 0;
-    for (amount, kind) in kinds {
-        let mut amount = (*amount).max(0);
-        if let Some(kind) = kind {
-            let has = |facet: Facet| {
-                defences.iter().any(|defence| {
-                    defence.facet == facet
-                        && defence.damage()
-                        && defence.kind.eq_ignore_ascii_case(kind)
-                })
-            };
-            let kind = kind.to_lowercase();
-            let mut say = |words_for: String| {
-                if !words.contains(&words_for) {
-                    words.push(words_for);
+    // The damage with the limited defences holding (`limited`) or not; the words name each
+    // defence that changed it.
+    let total = |limited: bool, words: &mut Vec<String>| -> i64 {
+        kinds
+            .iter()
+            .map(|(amount, kind)| {
+                let mut amount = (*amount).max(0);
+                let Some(kind) = kind else {
+                    return amount;
+                };
+                let find = |facet: Facet| {
+                    defences
+                        .iter()
+                        .filter(|defence| {
+                            defence.facet == facet
+                                && defence.damage()
+                                && defence.kind.eq_ignore_ascii_case(kind)
+                                && (limited || defence.limit.is_none())
+                        })
+                        .min_by_key(|defence| defence.limit.is_some())
+                };
+                let kind = kind.to_lowercase();
+                let mut say = |verb: &str, defence: &Defence| {
+                    let said = match &defence.limit {
+                        Some(limit) => format!("{verb} {kind} {limit}"),
+                        None => format!("{verb} {kind}"),
+                    };
+                    if !words.contains(&said) {
+                        words.push(said);
+                    }
+                };
+                if let Some(defence) = find(Facet::Immunities) {
+                    amount = 0;
+                    say("immune to", defence);
+                } else {
+                    if let Some(defence) = find(Facet::Resistances) {
+                        amount /= 2;
+                        say("resists", defence);
+                    }
+                    if let Some(defence) = find(Facet::Vulnerabilities) {
+                        amount *= 2;
+                        say("vulnerable to", defence);
+                    }
                 }
-            };
-            if has(Facet::Immunities) {
-                amount = 0;
-                say(format!("immune to {kind}"));
-            } else {
-                if has(Facet::Resistances) {
-                    amount /= 2;
-                    say(format!("resists {kind}"));
-                }
-                if has(Facet::Vulnerabilities) {
-                    amount *= 2;
-                    say(format!("vulnerable to {kind}"));
-                }
-            }
-        }
-        damage += amount;
-    }
+                amount
+            })
+            .sum()
+    };
+    let mut words = Vec::new();
+    let damage = total(true, &mut words);
+    let otherwise = total(false, &mut Vec::new());
     let words = words.join(", ");
     let mut letters = words.chars();
     let first = letters.next()?;
     Some(Defended {
         words: first.to_uppercase().chain(letters).collect(),
         damage,
+        otherwise: (otherwise != damage).then_some(otherwise),
     })
 }
 
@@ -835,13 +886,8 @@ impl Run {
             .defence(row)
             .filter(|_| self.also.is_empty() && self.selected == row)
         {
-            sections.push((
-                defended.words,
-                vec![(
-                    format!("Use {} in Amount", defended.damage),
-                    RowChoice::Defended(defended.damage),
-                )],
-            ));
+            let choices = defended.choices();
+            sections.push((defended.words, choices));
         }
         // A concentration save that is due: the DM records how it went.
         if let Some(dc) = self.conc_save_dc(row) {
@@ -1581,7 +1627,7 @@ impl Run {
             BadgeSource::Words(words) => words,
         })?;
         Some(match self.defence(row) {
-            Some(defended) => format!("{words} · {}: {}", defended.words, defended.damage),
+            Some(defended) => format!("{words} · {}: {}", defended.words, defended.amounts()),
             None => words,
         })
     }
@@ -2515,7 +2561,7 @@ mod tests {
             target,
             "splat_creature",
             "resistances_text",
-            text("Cold; Piercing damage from magic weapons"),
+            text("Cold; Piercing"),
         );
         assert_eq!(
             run.row_badge(target).unwrap(),
@@ -2524,6 +2570,33 @@ mod tests {
         assert!(run.row_menu_sections(target).contains(&(
             "Resists piercing".to_owned(),
             vec![("Use 10 in Amount".to_owned(), RowChoice::Defended(10))]
+        )));
+        // The same hit against a resistance with words that limit it: the row says them and
+        // both numbers, never one as fact.
+        super::super::tests::with_field(
+            &mut run,
+            target,
+            "splat_creature",
+            "resistances_text",
+            text("Cold; Piercing damage from magic weapons"),
+        );
+        let limited = "Resists piercing from magic weapons";
+        assert_eq!(
+            run.row_badge(target).unwrap(),
+            format!("Natural 20 · 24 vs AC {armor} · 20 damage · {limited}: 10 or 20")
+        );
+        assert!(run.row_menu_sections(target).contains(&(
+            limited.to_owned(),
+            vec![
+                (
+                    "Use 10 in Amount: it holds".to_owned(),
+                    RowChoice::Defended(10)
+                ),
+                (
+                    "Use 20 in Amount: it does not".to_owned(),
+                    RowChoice::Defended(20)
+                ),
+            ]
         )));
         run.row_choice(target, RowChoice::Defended(10));
         assert_eq!(run.amount, "10");
