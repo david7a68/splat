@@ -21,8 +21,10 @@ pub struct Party {
     connected: bool,
     /// The campaign that `sync_turned_off` is about.
     campaign: Option<uuid::Uuid>,
-    /// The DM turned combat sync off here. It stays off until they turn it on.
-    sync_turned_off: bool,
+    /// The characters whose sheet sync the DM turned off here, by D&D Beyond ID: each stays off
+    /// until they turn it on, and the others still sync, as the checkbox's words say (one
+    /// sheet). Another campaign starts with none.
+    sync_turned_off: std::collections::BTreeSet<String>,
     /// Sync was on when the connection ended, so it stopped. The rail says so.
     pub sync_stopped: bool,
     /// Open the combat sync control when the rail links here.
@@ -50,7 +52,7 @@ impl Party {
         let local = campaign.as_ref().map(|(id, _, _)| *id);
         if local != self.campaign {
             self.campaign = local;
-            self.sync_turned_off = false;
+            self.sync_turned_off.clear();
         }
         if !self.connected {
             if self.combat.enabled {
@@ -79,8 +81,12 @@ impl Party {
             self.combat.stop();
             return;
         };
-        if session.is_some() && !self.combat.enabled && !self.sync_turned_off {
+        // The selected sheet's own choice: a sync left on for another sheet stops here.
+        let wanted = !self.sync_turned_off.contains(&id);
+        if session.is_some() && !self.combat.enabled && wanted {
             self.combat.start();
+        } else if self.combat.enabled && !wanted {
+            self.combat.stop();
         }
         if self.combat.enabled {
             self.sync_stopped = false;
@@ -113,11 +119,19 @@ impl Party {
         }
     }
 
-    /// `Sync this sheet with D&D Beyond`, ticked or cleared by the DM (the sync panel): sync stays off here until they turn it on.
+    /// `Sync this sheet with D&D Beyond`, ticked or cleared by the DM (the sync panel): the
+    /// selected sheet's sync stays off until they turn it on; the other sheets keep theirs.
     pub fn set_combat_sync(&mut self, enabled: bool) {
+        let Some(id) = self.reader.selected.clone() else {
+            return;
+        };
+        if enabled {
+            self.sync_turned_off.remove(&id);
+        } else {
+            self.sync_turned_off.insert(id);
+        }
         if enabled != self.combat.enabled {
             self.combat.set_enabled(enabled);
-            self.sync_turned_off = !enabled;
         }
     }
 
@@ -210,17 +224,19 @@ impl Party {
             .iter()
             .map(|member| {
                 let record = self.reader.sheets.get(&member.id);
+                use crate::party_bar::HpFrom;
                 let in_run = record.and_then(|r| run.get(&r.definition.splat_id));
-                let (hp, temp) = in_run
-                    .map(|row| (row.hp, row.temporary_hp))
+                let (hp, temp, hp_from) = in_run
+                    .map(|row| (row.hp, row.temporary_hp, HpFrom::Fight))
                     .or_else(|| {
                         let (hp, temp) = self.tonight_values(record?)?;
-                        Some((Some(hp), temp))
+                        Some((Some(hp), temp, HpFrom::Tonight))
                     })
                     .unwrap_or_else(|| {
                         (
                             record.map(|r| r.initial.hp),
                             record.map_or(0, |r| r.initial.temporary_hp),
+                            HpFrom::Sheet,
                         )
                     });
                 let stat = |key| record.and_then(|r| r.stat(key));
@@ -242,6 +258,7 @@ impl Party {
                         || record.map_or_else(Vec::new, sheet_labels),
                         |row| row.conditions.clone(),
                     ),
+                    hp_from,
                 }
             })
             .chain(self.by_hand.members().iter().map(|member| {
@@ -249,14 +266,18 @@ impl Party {
                 let in_run = run.get(&member.id);
                 // A fight's values, then tonight's fights, then full HP: a member made by
                 // hand has no sheet that keeps its HP between fights.
-                let (hp, temp) = in_run.map_or_else(
+                // The note is a hand-made member's sheet: full HP comes from it.
+                use crate::party_bar::HpFrom;
+                let (hp, temp, hp_from) = in_run.map_or_else(
                     || {
                         self.tonight
                             .as_ref()
                             .and_then(|carry| carry.values.get(&member.id).copied())
-                            .map_or((facts.max_hp, 0), |(hp, temp)| (Some(hp), temp))
+                            .map_or((facts.max_hp, 0, HpFrom::Sheet), |(hp, temp)| {
+                                (Some(hp), temp, HpFrom::Tonight)
+                            })
                     },
-                    |row| (row.hp, row.temporary_hp),
+                    |row| (row.hp, row.temporary_hp, HpFrom::Fight),
                 );
                 crate::party_bar::Glance {
                     id: member.id.to_string(),
@@ -271,38 +292,57 @@ impl Party {
                     investigation: facts.investigation,
                     spell_dc: None,
                     conditions: in_run.map_or_else(Vec::new, |row| row.conditions.clone()),
+                    hp_from,
                 }
             }))
             .collect()
     }
 
     /// Where the bar's numbers come from, as a status.
-    pub fn glance_source(&self, from_run: bool) -> crate::party_bar::Source {
+    /// The strongest source any member's HP has (`Glance::hp_from`); when the members' sources
+    /// differ, the words say so, and each member's hover says its own.
+    pub fn glance_source(&self, glances: &[crate::party_bar::Glance]) -> crate::party_bar::Source {
+        use crate::party_bar::HpFrom;
         let c = colors();
-        if from_run {
+        let strongest = glances.iter().map(|glance| glance.hp_from).min();
+        let mixed = glances
+            .iter()
+            .any(|glance| Some(glance.hp_from) != strongest);
+        if strongest == Some(HpFrom::Fight) {
             return crate::party_bar::Source {
                 icon: icons::RUN,
-                word: "From the open fight".to_owned(),
-                short: "This fight",
+                word: if mixed {
+                    "From the open fight, else as each sheet says".to_owned()
+                } else {
+                    "From the open fight".to_owned()
+                },
+                short: if mixed {
+                    "Fight and sheets"
+                } else {
+                    "This fight"
+                },
                 color: c.muted,
             };
         }
-        if let Some(carry) = self
-            .tonight
-            .as_ref()
-            .filter(|carry| carry.full || !carry.values.is_empty())
+        if strongest == Some(HpFrom::Tonight)
+            && let Some(carry) = self.tonight.as_ref()
         {
+            let rest = carry.values.is_empty();
             return crate::party_bar::Source {
-                icon: if carry.values.is_empty() {
+                icon: if rest {
                     icons::LONG_REST
                 } else {
                     icons::ENCOUNTERS
                 },
-                word: format!("After {}", carry.from),
-                short: if carry.values.is_empty() {
-                    "Long rest"
+                word: if mixed {
+                    format!("After {}, else as each sheet says", carry.from)
                 } else {
-                    "Last fight"
+                    format!("After {}", carry.from)
+                },
+                short: match (rest, mixed) {
+                    (true, false) => "Long rest",
+                    (false, false) => "Last fight",
+                    (_, true) => "Fights and sheets",
                 },
                 color: c.muted,
             };
@@ -390,6 +430,12 @@ impl SyncStopped {
             design::Tone::Warning => design::outcome::Notice::warning(SYNC_STOPPED),
             _ => design::outcome::Notice::new(SYNC_STOPPED),
         }
+    }
+
+    /// The rail mark's hover: sync starts again by itself once the DM connects, so it asks for
+    /// that step only.
+    pub fn hover() -> &'static str {
+        "Party sync stopped when D&D Beyond disconnected. Connect, and it starts again."
     }
 
     /// The rail's mark, a link to Party, in its tone.

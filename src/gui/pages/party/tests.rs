@@ -421,6 +421,46 @@ fn party_sync_editor() {
         assert!(shell.bounds("Take short rest").is_some());
         shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
     }
+    // A member made by hand beside the linked ones (each row's HP source, sync per member).
+    // At 960 px with Lookup open, a chosen linked sheet takes the list's place, as the form
+    // does (finding 10 of the review of PR 1110).
+    for (w, h) in [(1920.0, 1080.0), (960.0, 1080.0)] {
+        let size = format!("{w}x{h}");
+        let mut shell = signed_in(
+            &format!("signed-in-hand-{w}"),
+            gpui::size(gpui::px(w), gpui::px(h)),
+        );
+        shell.click("Add a character");
+        for (field, words) in [
+            ("Name", "Bex Hand"),
+            ("Armor class", "15"),
+            ("Hit points", "22"),
+        ] {
+            shell.click(field);
+            shell.press("ctrl-a");
+            shell.type_text(words);
+        }
+        shell.press("ctrl-s");
+        assert_eq!(
+            shell.read(|root| root.app.party.by_hand.members().len()),
+            1,
+            "the member made by hand is saved"
+        );
+        shell.capture(&format!("signed-in__09-hand-beside-linked__{size}"));
+        if w < 1000.0 {
+            shell.press("ctrl-k");
+            shell.click("Back to the party");
+            let linked = shell.read(|root| root.app.party.reader.members[0].id.clone());
+            shell.click(&format!("id:party-member-{linked}"));
+            let overview = shell.bounds("Overview");
+            assert!(
+                shell.bounds("Back to the party").is_some()
+                    && overview.is_some_and(|tab| tab.left() < px(400.0)),
+                "the chosen sheet takes the list's place: {overview:?}"
+            );
+            shell.capture(&format!("signed-in__10-lookup-sheet__{size}"));
+        }
+    }
     // At 960 the sheet's pages do not all fit beside the list: the tabs that fit, then `More sheet
     // pages` on the same line with the rest.
     let mut shell = signed_in("signed-in", gpui::size(gpui::px(960.0), gpui::px(640.0)));
@@ -484,6 +524,29 @@ fn party_sync_editor() {
         more.size.width > before.size.width,
         "the menu shows the chosen page's longer name: {before:?} then {more:?}"
     );
+    // A linked party that was read and has no member yet: connected, the page offers no
+    // Connect, and the header's Refresh party reads it again.
+    shell.update(|root, _, cx| {
+        root.app.party.reader.members.clear();
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.party.reader.members.is_empty()),
+        "the party stays empty until a read"
+    );
+    assert!(shell.texts().iter().any(
+        |(text, _)| text == "No characters yet" || text == "This campaign has no party members"
+    ));
+    assert!(
+        shell.bounds("Connect D&D Beyond").is_none(),
+        "connected: no Connect"
+    );
+    assert!(
+        shell.bounds("Refresh party").is_some(),
+        "Refresh reads it again"
+    );
+    shell.capture("signed-in__08-party-empty__960x640");
 }
 
 /// Presses through the editor change the sync's values: HP, inspiration, a condition, a coin,
@@ -569,6 +632,30 @@ fn party_sync_editor_edits() {
     assert!(!shell.read(|root| root.app.party.combat.enabled));
     shell.wait(std::time::Duration::from_millis(100));
     assert!(!shell.read(|root| root.app.party.combat.enabled));
+    // Off is this sheet's choice: another member's sheet still syncs, and this one stays off.
+    let members = shell.read(|root| {
+        let reader = &root.app.party.reader;
+        let first = reader.selected.clone().expect("a selected character");
+        let other = reader
+            .members
+            .iter()
+            .map(|member| member.id.clone())
+            .find(|id| *id != first && reader.sheets.contains_key(id))
+            .expect("a second member with a sheet");
+        (first, other)
+    });
+    shell.click(&format!("id:party-member-{}", members.1));
+    shell.wait(std::time::Duration::from_millis(100));
+    assert!(
+        shell.read(|root| root.app.party.combat.enabled),
+        "another sheet keeps its sync"
+    );
+    shell.click(&format!("id:party-member-{}", members.0));
+    shell.wait(std::time::Duration::from_millis(100));
+    assert!(
+        !shell.read(|root| root.app.party.combat.enabled),
+        "the sheet the DM turned off stays off"
+    );
 }
 
 /// The sheet's numbers roll: an ability's modifier, a save and a skill ask for their roll,
@@ -651,6 +738,31 @@ fn party_bar_holds_through_a_fight() {
         shell.bounds("From the open fight").is_some(),
         "the source shows in full"
     );
+    // A member out of the fight: its own hover names its own source, and the bar's source
+    // says the members' sources differ.
+    shell.read(|root| {
+        use splat_party::party_bar::HpFrom;
+        let party = &root.app.party;
+        let mut run = root.app.encounters.run().expect("the run").party_now();
+        let out = *run.keys().next().expect("a member in the fight");
+        run.remove(&out);
+        let glances = party.glances(&run);
+        assert!(glances.iter().any(|glance| glance.hp_from == HpFrom::Fight));
+        let apart = glances
+            .iter()
+            .find(|glance| glance.hp_from != HpFrom::Fight)
+            .expect("the member out of the fight");
+        assert!(
+            apart.facts()[0].ends_with(&format!(" · {}", apart.hp_from.words())),
+            "its hover names its own source: {}",
+            apart.facts()[0]
+        );
+        assert!(!apart.facts()[0].contains(HpFrom::Fight.words()));
+        assert_eq!(
+            party.glance_source(&glances).word,
+            "From the open fight, else as each sheet says"
+        );
+    });
     let widths = |shell: &mut Shell| {
         shell.read(|root| {
             let hold = root.pages.party.bar_hold.as_ref().expect("a fight's hold");

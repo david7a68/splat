@@ -1,7 +1,7 @@
 //! D&D Beyond's remote list and the active campaign's link, free of any toolkit, for the GPUI
 //! pages (`src/gui/pages/settings/`, `src/gui/pages/campaigns/`).
 #![warn(deprecated)]
-use super::{DndBeyond, LinkSaved};
+use super::{DndBeyond, SavedLink};
 use crate::state_context::StateContext;
 use crate::{auth::Session, campaigns::Campaigns};
 
@@ -98,7 +98,8 @@ impl DndBeyond {
         {
             self.requested_visible_link = key.clone();
             self.pending_link = key;
-            self.refresh(session, ctx);
+            // Its own read for the linked campaign: the link's result and its Undo stay.
+            self.fetch(session, ctx);
         }
     }
 
@@ -143,7 +144,12 @@ impl DndBeyond {
         match local.link(selected.clone()) {
             Ok(()) => {
                 self.requested_visible_link = None;
-                self.message.record(LinkSaved(campaign.id));
+                self.message.record(SavedLink {
+                    campaign: campaign.id,
+                    before: campaign.dndbeyond_campaign_id.clone(),
+                    before_name: campaign.dndbeyond_campaign_name.clone(),
+                    saved: selected.clone(),
+                });
                 self.error = None;
                 if let Some(remote) = self
                     .campaigns
@@ -160,6 +166,24 @@ impl DndBeyond {
                 self.error = Some(error);
                 self.end_link_result();
             }
+        }
+    }
+
+    /// `Undo link campaign`, by the ticket of the line pressed: the campaign's earlier link
+    /// comes back while it still has the one saved. A refusal keeps the result, with its reason.
+    pub fn undo_link(&mut self, local: &mut Campaigns, ticket: crate::design::results::Ticket) {
+        let undone = self.message.undo_by(ticket, |saved| {
+            local.put_link_back(
+                saved.campaign,
+                saved.saved.as_deref(),
+                saved.before.clone(),
+                saved.before_name.clone(),
+            )
+        });
+        match undone {
+            Ok(_) => self.error = None,
+            Err(crate::design::results::ByTicket::Failed(error)) => self.error = Some(error),
+            Err(crate::design::results::ByTicket::Gone) => {}
         }
     }
 }

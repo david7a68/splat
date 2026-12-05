@@ -88,7 +88,7 @@ pub(super) fn render(
         .map(crate::encounter_run::Run::party_now)
         .unwrap_or_default();
     let glances = app.party.glances(&run);
-    let source = app.party.glance_source(!run.is_empty());
+    let source = app.party.glance_source(&glances);
     // While a fight is open, the bar holds its level until the fight ends.
     let fight = app
         .encounters
@@ -418,6 +418,7 @@ fn item(
         .tooltip(kit::tooltip::tip(SharedString::from(hover)))
         .on_click(cx.listener(move |root, _, _, cx| {
             root.app.party.choose(id.clone());
+            root.pages.party.sheet_open = true;
             root.show_page(crate::Page::Party, cx);
         }));
     kit::target(row, label).into_any_element()
