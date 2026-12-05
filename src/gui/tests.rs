@@ -2541,11 +2541,13 @@ fn a_list_keeps_its_place_after_a_visit() {
         });
         shell.settle();
         if campaign == Some(other) {
+            // Long titles wrap: the new rows are taller than the rest, so the rows' old bounds
+            // do not match the new layout.
             for (number, date) in [(0_u32, "2025-12-31"), (21, "2026-01-21")] {
                 std::fs::write(
                     sessions.join(format!("Session {number}.md")),
                     format!(
-                        "---\nsession_id: {}\nsession_number: {number}\nsession_title: Road {number}\nsession_date: {date}\n---\n\nNotes.\n",
+                        "---\nsession_id: {}\nsession_number: {number}\nsession_title: Road {number}, the long way round past the old mill and the ford where the ferryman sings\nsession_date: {date}\n---\n\nNotes.\n",
                         uuid::Uuid::from_u128(0x5e55_0000 + u128::from(number))
                     ),
                 )
