@@ -740,6 +740,38 @@ impl SpellLinks<'_> {
             out.on_open.clone(),
         );
         out.push(row);
+        // On the run, a concentration spell with no roll has Cast: its caster concentrates on
+        // it (`Run::concentrate_on`, as a tile that rolls does when it arms).
+        let casts: Vec<String> = out
+            .ctx
+            .as_ref()
+            .filter(|ctx| crate::rolls::roller(ctx).is_some())
+            .map(|_| {
+                line.tiles
+                    .iter()
+                    .filter(|spell| spell.chip.is_none() && spell.concentration)
+                    .map(|spell| spell.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let (false, Some(ctx)) = (casts.is_empty(), out.ctx.clone()) {
+            let buttons = casts.into_iter().enumerate().map(|(at, spell)| {
+                let ctx = ctx.clone();
+                kit::Button::quiet(
+                    parts::child(&id, format!("cast-{at}")),
+                    format!("Cast {spell}"),
+                )
+                .density(crate::gui::theme::Density::Read)
+                .hint(format!(
+                    "{spell} needs concentration: mark it on the caster"
+                ))
+                .on_click(move |_, window, _| {
+                    crate::rolls::ask_cast(&ctx, &spell);
+                    window.refresh();
+                })
+            });
+            out.push(item(kit::button::line(buttons)));
+        }
         self.shown.extend(line.tiles.iter().map(|spell| spell.open));
     }
 }

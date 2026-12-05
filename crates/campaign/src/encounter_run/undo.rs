@@ -122,6 +122,7 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         conditions,
         concentration,
         conc_saves,
+        conc_spell,
         successes,
         failures,
         notes,
@@ -138,6 +139,7 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         && present == &b.present
         && concentration == &b.concentration
         && conc_saves == &b.conc_saves
+        && conc_spell == &b.conc_spell
         && successes == &b.successes
         && failures == &b.failures
         && npc == &b.npc
@@ -482,6 +484,7 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         conditions,
         concentration: _,
         conc_saves,
+        conc_spell,
         successes: _,
         failures: _,
         notes,
@@ -500,6 +503,7 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         owned(shared_roll),
         owned(conditions),
         owned(conc_saves),
+        owned(conc_spell),
         owned(combat_values),
         owned(started),
     ]

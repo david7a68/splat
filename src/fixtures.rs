@@ -297,6 +297,15 @@ fn write_module(root: &Path) -> Result<Module, String> {
             format!("\n# {name}\n\n{body}\n"),
         )
     };
+    let concentrates = |(fields, body): (String, String)| {
+        (
+            fields.replace(
+                "splat_spell: {}",
+                "splat_spell: {duration: 'Concentration, up to 1 minute', concentration: true}",
+            ),
+            body,
+        )
+    };
     for (path, (fields, body)) in [
         (
             "Creatures/Cinder Wolf.md",
@@ -347,12 +356,13 @@ fn write_module(root: &Path) -> Result<Module, String> {
         ),
         (
             "Spells/Ashfall.md",
-            note(
+            // A spell that needs concentration and rolls nothing: the run's Cast marks it.
+            concentrates(note(
                 "ashfall",
                 "spell",
                 "Ashfall",
                 "Hot ash falls in a 20-foot-radius Sphere. Each creature there makes a Constitution saving throw or has the Blinded condition until the end of its next turn.",
-            ),
+            )),
         ),
         (
             "Items/Veilglass Lantern.md",

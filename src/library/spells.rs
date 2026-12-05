@@ -25,6 +25,9 @@ pub struct SpellTile {
     pub chip: Option<Chip>,
     /// Its place in the creature's complete action order, when it was resolved from the body.
     pub place: Option<usize>,
+    /// A spell that needs concentration, as its entry says and its list does not waive (a
+    /// tile that rolls says it on its chip too). On the run, a tile with no roll casts it.
+    pub concentration: bool,
     /// The printed item, including any preceding items that could not be resolved.
     item: usize,
 }
@@ -300,6 +303,7 @@ fn tile(
         text,
         chip,
         place: None,
+        concentration,
         item,
     }
 }
@@ -349,6 +353,7 @@ fn item_tile(
     // The list may waive it: `Shapechange (... no Concentration ... required)`.
     if item.to_lowercase().contains("no concentration") {
         spell.facts = without_concentration(&spell.facts);
+        spell.concentration = false;
         if let Some(chip) = &mut spell.chip {
             chip.facts = chip.facts.as_deref().map(without_concentration);
             chip.concentration = false;

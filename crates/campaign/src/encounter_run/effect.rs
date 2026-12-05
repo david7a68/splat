@@ -625,7 +625,12 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
         let Some((uses, rest)) = head.split_once("/day") else {
             continue;
         };
-        let Some(uses) = uses.trim().parse::<u32>().ok().filter(|n| (1..=9).contains(n)) else {
+        let Some(uses) = uses
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (1..=9).contains(n))
+        else {
             continue;
         };
         let each = match rest.trim() {

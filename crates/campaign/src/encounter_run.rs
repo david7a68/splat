@@ -94,6 +94,11 @@ pub struct Participant {
     /// without it has none pending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conc_saves: Vec<u32>,
+    /// The spell this participant concentrates on, when a spell tile named it
+    /// (`Run::concentrate_on`): a second spell ends the first. None for concentration marked
+    /// by hand. Saved with the run: a file without it names no spell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conc_spell: Option<String>,
     pub successes: u8,
     pub failures: u8,
     pub notes: String,
@@ -282,6 +287,7 @@ impl Participant {
             conditions: conditions.clone(),
             concentration: false,
             conc_saves: Vec::new(),
+            conc_spell: None,
             successes: counter("successes"),
             failures: counter("failures"),
             notes: String::new(),
@@ -480,8 +486,8 @@ impl<C> State<C> {
     /// A step dealt this damage to these rows, before temporary HP or 0 HP took any of it. A
     /// concentrating row owes one more save for each hit, at 10 or half the damage if that is
     /// more, and at most 30, after the saves it owes already (`Participant::conc_saves`). A
-    /// row no longer concentrating owes none: every step passes here, so this is the one rule
-    /// that ends them (a failed save, Concentration cleared).
+    /// row no longer concentrating owes none and names no spell: every step passes here, so
+    /// this is the one rule that ends them (a failed save, Concentration cleared).
     pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
         for (row, damage) in dealt {
             if let Some(p) = self.participants.get_mut(row).filter(|p| p.concentration)
@@ -493,6 +499,7 @@ impl<C> State<C> {
         for p in &mut self.participants {
             if !p.concentration {
                 p.conc_saves.clear();
+                p.conc_spell = None;
             }
         }
     }
@@ -880,7 +887,7 @@ fn valid_state<C>(state: &State<C>) -> bool {
                 && (-1..=1).contains(&p.initiative_mode)
                 // Concentration saves are owed only while the row concentrates, each DC as
                 // `take_damage` gives it.
-                && (p.concentration || p.conc_saves.is_empty())
+                && (p.concentration || (p.conc_saves.is_empty() && p.conc_spell.is_none()))
                 && p.conc_saves.iter().all(|dc| (10..=30).contains(dc))
         })
         && (state.phase == Phase::Setup || (state.unfit_for_combat().is_none() && state.round > 0))

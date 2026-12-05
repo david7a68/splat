@@ -1980,6 +1980,58 @@ fn run_effects_on_rows() {
         cx.notify();
     });
     assert_eq!(level(&mut shell), Some(6), "Undo takes back one level");
+
+    // A concentration spell with no roll (Ashfall) has Cast under its tile in the stat block:
+    // its caster concentrates on it, as one step with a Log line and Undo. An unrelated step
+    // after it is its own.
+    shell.update(|root, _, cx| {
+        root.app.encounters.run_mut().unwrap().panel = Panel::Reference;
+        cx.notify();
+    });
+    shell.settle();
+    let on = |shell: &mut Shell| {
+        let p = participant(shell, "Ember Cultist");
+        (p.concentration, p.conc_spell)
+    };
+    assert_eq!(on(&mut shell), (false, None));
+    shell.click("Cast Ashfall");
+    assert_eq!(
+        on(&mut shell),
+        (true, Some("Ashfall".to_owned())),
+        "Cast marks the caster"
+    );
+    let run = |shell: &mut Shell| {
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            (
+                run.undo_label(),
+                run.state.log.last().cloned().unwrap_or_default(),
+            )
+        })
+    };
+    let (label, line) = run(&mut shell);
+    assert_eq!(label, "Undo: concentration on Ashfall for Ember Cultist");
+    assert!(line.ends_with("Concentrating on Ashfall."), "{line}");
+    let at_cast = steps(&mut shell);
+    shell.click("Cast Ashfall");
+    assert_eq!(
+        steps(&mut shell),
+        at_cast,
+        "the same spell again is no step"
+    );
+    remove_last(&mut shell);
+    assert_eq!(
+        on(&mut shell).1.as_deref(),
+        Some("Ashfall"),
+        "an unrelated step keeps it"
+    );
+    shell.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.undo();
+        run.undo();
+        cx.notify();
+    });
+    assert_eq!(on(&mut shell), (false, None), "Undo takes the Cast back");
 }
 
 /// A creature the encounter changed: its card says what to add by hand

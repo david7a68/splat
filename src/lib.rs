@@ -1275,6 +1275,12 @@ impl Splat {
     /// A press on a dice link. Beside the run, the run rolls it on its own dice and keeps it in
     /// the Log; anywhere else it is a preview roll that changes nothing.
     fn route_rolls(&mut self, ctx: &StateContext) {
+        // A Cast on a spell tile with no roll: the caster concentrates on it.
+        if let Some((caster, spell)) = rolls::take_cast(ctx)
+            && let Some(run) = self.encounters.run_mut().filter(|_| self.page == Page::Run)
+        {
+            run.concentrate_on(caster, &spell);
+        }
         let Some(ask) = rolls::take_ask(ctx) else {
             return;
         };

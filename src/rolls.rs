@@ -51,6 +51,8 @@ pub struct Ask {
 const ASK: Slot<Ask> = Slot::new("roll_ask");
 /// The run row whose stat block or sheet is drawn now.
 const ROLLER: Slot<usize> = Slot::new("roll_roller");
+/// A Cast press on a spell tile with no roll: the run row and the spell, for the run.
+const CAST: Slot<(usize, String)> = Slot::new("roll_cast");
 /// The entry whose rolls are drawn now.
 const ENTRY: Slot<String> = Slot::new("roll_entry");
 /// Whether the roller drawn now has inspiration.
@@ -66,6 +68,19 @@ fn outcome_slot(entry: &str) -> Slot<Outcome> {
 /// The press of this frame, for the run or the preview stream.
 pub fn take_ask(ctx: &StateContext) -> Option<Ask> {
     ctx.take(ASK)
+}
+
+/// A Cast press on a spell tile with no roll, by the run row drawn now (`roller`); the run
+/// takes it ([`take_cast`]).
+pub fn ask_cast(ctx: &StateContext, spell: &str) {
+    if let Some(row) = ctx.get(ROLLER) {
+        ctx.set(CAST, (row, spell.to_owned()));
+    }
+}
+
+/// The Cast press of this frame, for the run.
+pub fn take_cast(ctx: &StateContext) -> Option<(usize, String)> {
+    ctx.take(CAST)
 }
 
 /// Who rolls from what is drawn next: a run row, or nobody. Set it around a run's reader.

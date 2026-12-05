@@ -762,6 +762,9 @@ pub enum Command {
     /// Give every use of the effect at this place back, or make its recharge ready.
     Refill(usize, usize),
     Concentration(usize, bool),
+    /// The participant concentrates on this spell (`Run::concentrate_on`): a spell it
+    /// concentrated on before ends, with the saves owed for it.
+    Concentrate(usize, String),
     DeathSaves(usize, u8, u8),
     Note(usize, String),
     /// Add every member of an encounter group, on this total, or by rolling.
@@ -2419,6 +2422,7 @@ impl Run {
             | Command::RemoveCondition(i, ..)
             | Command::Spend(i, ..)
             | Command::Concentration(i, ..)
+            | Command::Concentrate(i, ..)
             | Command::DeathSaves(i, ..)
             | Command::Note(i, ..) => *i,
             _ => return Err("Invalid participant command.".into()),
@@ -2583,6 +2587,24 @@ impl Run {
                     "Concentration {}.",
                     if value { "marked" } else { "cleared" }
                 )
+            }
+            Command::Concentrate(_, spell) => {
+                // A new spell ends the one before, and the saves owed for it.
+                let ended = p
+                    .conc_spell
+                    .take()
+                    .filter(|old| p.concentration && *old != spell);
+                if ended.is_some() {
+                    p.conc_saves.clear();
+                }
+                p.concentration = true;
+                p.conc_spell = Some(spell.clone());
+                match ended {
+                    Some(old) => {
+                        format!("Concentration on {old} ends. Concentrating on {spell}.")
+                    }
+                    None => format!("Concentrating on {spell}."),
+                }
             }
             Command::DeathSaves(_, successes, failures) => {
                 if successes > 3 || failures > 3 {
@@ -3115,6 +3137,7 @@ impl Run {
                 if *value { "start" } else { "stop" },
                 name(i)
             ),
+            Command::Concentrate(i, spell) => format!("concentration on {spell} for {}", name(i)),
             Command::ConcSave(i, made) => format!(
                 "concentration save {} for {}",
                 if *made { "made" } else { "failed" },
