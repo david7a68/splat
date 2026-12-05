@@ -68,7 +68,8 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
     row(
         AppKey::Lookup,
         &[Chord::Ctrl("k")],
-        "Open Lookup, or move into it when it is open. In it, Ctrl+K closes it",
+        "Open Lookup, or move into it when it is open. In it, Ctrl+K closes it. \
+         In a note with words selected, it links them",
     ),
     row(
         AppKey::Notes,

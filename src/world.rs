@@ -1486,6 +1486,22 @@ fn create_with_details(
     create_at(campaign, name, kind, details).map(|(id, _)| id)
 }
 
+/// Where a new entry named `name` of `kind` would go, from the campaign's root: the path
+/// `create_entry` writes, or why it would write none (no name, a file there). Writes nothing.
+pub fn planned_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result<String, String> {
+    let name = name.trim();
+    if sessions::file_safe(name).is_empty() {
+        return Err("Type a name first.".to_owned());
+    }
+    let relative = path_in(&folder_for(campaign, kind), name);
+    if note_path(&campaign.path, &relative)?.exists() {
+        return Err(format!(
+            "{relative} already exists. Change the name, then try again."
+        ));
+    }
+    Ok(relative)
+}
+
 /// The new entry's identity and its path in the campaign.
 fn create_at(
     campaign: &Campaign,
@@ -1493,19 +1509,10 @@ fn create_at(
     kind: &WorldType,
     details: &str,
 ) -> Result<(Uuid, String), String> {
+    let relative = planned_entry(campaign, name, kind)?;
     let name = name.trim();
-    let stem = sessions::file_safe(name);
-    if stem.is_empty() {
-        return Err("Type a name first.".to_owned());
-    }
     let folder = folder_for(campaign, kind);
-    let relative = path_in(&folder, name);
     let path = note_path(&campaign.path, &relative)?;
-    if path.exists() {
-        return Err(format!(
-            "{relative} already exists. Change the name, then try again."
-        ));
-    }
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
         new_body(name)
