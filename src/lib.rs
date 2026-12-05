@@ -319,7 +319,7 @@ impl Page {
                 "Keep what happened in the story in order: days, fights, rests and travel."
             }
             Self::World => "Keep notes on the people, places and things of your world.",
-            Self::Party => "See your players’ characters as D&D Beyond has them.",
+            Self::Party => "See your players’ characters, from D&D Beyond or made by hand.",
             Self::Library => {
                 "Read and edit the rules, creatures, spells and items your campaigns use."
             }
@@ -573,6 +573,7 @@ impl Splat {
             || self.campaign_content.dirty()
             || self.encounters.dirty()
             || self.library.campaign_draft()
+            || self.party.by_hand.dirty()
         {
             Some("Save or discard your changes to change campaigns.")
         } else {
@@ -666,6 +667,12 @@ impl Splat {
                     if self.encounters.run().is_some_and(|run| !run.unsent_only_here_names().is_empty()) { " Unsent spell slots and limited uses are lost." } else { "" }
                 ),
                 Page::Run,
+            ));
+        }
+        if self.party.by_hand.dirty() {
+            items.push((
+                "A character on the Party page has unsaved changes.".to_owned(),
+                Page::Party,
             ));
         }
         if self.party.unconfirmed() {
@@ -1585,6 +1592,7 @@ impl Splat {
     pub fn check_files(&mut self) {
         self.lookup.check_files();
         self.sessions.check_files();
+        self.party.by_hand.reload();
     }
 
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
@@ -1695,6 +1703,9 @@ impl Splat {
     /// Party sync and the run's D&D Beyond sync, for the account's session.
     fn sync_party(&mut self, ctx: &StateContext, epoch: u64, session: Option<auth::Session>) {
         let active = self.campaigns.active_campaign();
+        self.party
+            .by_hand
+            .sync(active.as_ref().map(|c| (c.id, c.path.clone())));
         self.party.sync(
             ctx,
             epoch,
