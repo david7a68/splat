@@ -399,6 +399,22 @@ impl<V> Clone for Keys<V> {
     }
 }
 
+/// What holds a key list's keyboard place (its focus handle).
+enum Holder {
+    /// The list's frame: a list as tall as its rows (`Keys::list`).
+    Frame,
+    /// A row in view (`Keys::fill`): so a press on the blank room under the rows is the page's.
+    FirstInRange,
+    /// A row in view of a list of rows of their own heights (`Keys::measured`).
+    Top(gpui::ListState),
+}
+
+impl Holder {
+    fn is_row(&self) -> bool {
+        !matches!(self, Self::Frame)
+    }
+}
+
 /// The id of the menu of the row of object `id` in the list `list`.
 fn menu_id(list: &ElementId, id: &str) -> ElementId {
     ElementId::NamedChild(
@@ -681,6 +697,7 @@ impl<V: 'static> Keys<V> {
         &self,
         list_id: &ElementId,
         view: &mut V,
+        holder: Holder,
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         cx: &mut Context<V>,
     ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static {
@@ -692,6 +709,21 @@ impl<V: 'static> Keys<V> {
         let gestures = self.rows.is_some();
         move |range, window, cx| {
             let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+            // The row that holds the list's keyboard place: the active row in view, else the
+            // first row in view.
+            let holds = match &holder {
+                Holder::Frame => None,
+                Holder::FirstInRange => Some(
+                    active
+                        .filter(|row| range.contains(row))
+                        .unwrap_or(range.start),
+                ),
+                Holder::Top(state) => Some(
+                    active
+                        .filter(|row| range.contains(row))
+                        .unwrap_or_else(|| state.logical_scroll_top().item_ix),
+                ),
+            };
             let drawn = rows(range.clone(), window, cx);
             range
                 .zip(drawn)
@@ -706,7 +738,11 @@ impl<V: 'static> Keys<V> {
                         .relative()
                         .w_full()
                         .child(row);
-                    if ring && active == Some(at) {
+                    if holds == Some(at) {
+                        frame = frame.track_focus(&focus);
+                    }
+                    let keyboard = active.or(holds.filter(|_| holder.is_row()));
+                    if ring && keyboard == Some(at) {
                         // The keyboard's row: the ring inside its edge, over its content.
                         frame = frame.child(
                             div()
@@ -777,7 +813,7 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         self.follow(view);
         (self.owner)(view).objects.id = Some(id.clone());
-        let rows = self.framed(&id, view, rows, cx);
+        let rows = self.framed(&id, view, Holder::Frame, rows, cx);
         let handler = self.handler(false, cx);
         (self.owner)(view).draw(id, name, row_height, (self.count, self.page), rows, handler)
     }
@@ -795,7 +831,7 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         self.follow(view);
         (self.owner)(view).objects.id = Some(id.clone());
-        let rows = self.framed(&id, view, rows, cx);
+        let rows = self.framed(&id, view, Holder::FirstInRange, rows, cx);
         let handler = self.handler(false, cx);
         let name = name.into();
         let element = self.frame(view, &id, &name, handler).child(uniform_column(
@@ -807,35 +843,26 @@ impl<V: 'static> Keys<V> {
         super::target(element, name).into_any_element()
     }
 
-    /// A page list's frame: one Tab stop with the list's keys, its ring while no row is active.
-    /// A press on its blank room does not take the keyboard (it goes to the page area, as a
-    /// press on any blank room does); a press on a row does (`act`).
+    /// A page list's frame: the list's keys and its accessible name. A row in view holds the
+    /// list's keyboard place (`Holder`), so a press on the blank room under the rows does not
+    /// take the keyboard: it goes to the page area, as a press on any blank room does. A press on
+    /// a row does take it (`act`), and the keyboard's row has the ring.
     fn frame(
         &self,
-        view: &mut V,
+        _view: &mut V,
         id: &ElementId,
         name: &SharedString,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> gpui::Stateful<Div> {
-        let c = colors();
-        let list = (self.owner)(view);
         div()
             .id(ElementId::NamedChild(
                 std::sync::Arc::new(id.clone()),
                 "keys".into(),
             ))
-            .tab_stop(true)
-            .when_some(list.focus.as_ref(), |element, focus| {
-                element.track_focus(focus)
-            })
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
-            .rounded(RADIUS_CONTROL)
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .when(list.active(self.count).is_none(), |element| {
-                element.focus_visible(|style| style.border_color(c.focus))
-            })
             .capture_key_down(handler)
             .size_full()
     }
@@ -861,6 +888,7 @@ impl<V: 'static> Keys<V> {
         let rows = self.framed(
             &id,
             view,
+            Holder::Top(state.clone()),
             move |range: Range<usize>, window: &mut Window, cx: &mut App| {
                 range.map(|at| row(at, window, cx)).collect::<Vec<_>>()
             },
