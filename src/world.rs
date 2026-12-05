@@ -84,11 +84,15 @@ pub struct Scan {
     pub images: Images,
 }
 
-/// The images under a campaign, by their path in it, in lower case.
-#[derive(Default)]
+/// The images under a campaign, read once per scan, so each embed is found by one look-up.
+#[derive(Clone, Debug, Default)]
 pub struct Images {
-    /// Lower-case path from the campaign's folder (`Maps/Cellar/map.png`), to the file.
-    by_path: std::collections::BTreeMap<String, PathBuf>,
+    /// Each image by its path from the campaign's folder, as the file system spells it
+    /// (`Maps/Cellar/map.png`). Two paths that differ only in case are two images.
+    exact: HashMap<String, PathBuf>,
+    /// Each image under every lower-case tail of its path that starts at a folder edge
+    /// (`maps/cellar/map.png`, `cellar/map.png`, `map.png`): a short link's matches.
+    tails: HashMap<String, Vec<PathBuf>>,
 }
 
 /// What an embed such as `![[Cellar/map.png]]` shows.
@@ -104,34 +108,32 @@ pub enum ImageFound<'a> {
 impl Images {
     /// `path` is the image's place under the campaign's folder, `file` the file itself.
     pub fn add(&mut self, path: &str, file: PathBuf) {
-        self.by_path
-            .insert(path.replace('\\', "/").to_lowercase(), file);
+        let path = path.replace('\\', "/");
+        let lower = path.to_lowercase();
+        let starts = std::iter::once(0).chain(lower.match_indices('/').map(|(at, _)| at + 1));
+        for start in starts {
+            self.tails
+                .entry(lower[start..].to_owned())
+                .or_default()
+                .push(file.clone());
+        }
+        self.exact.insert(path, file);
     }
 
-    /// The image an embed's target names, as Obsidian finds it: the written path from the
-    /// campaign's folder first, then the one image whose path ends with the written path. Two
-    /// or more such images are a named state, never a silent pick.
+    /// The image an embed's target names, as Obsidian finds it: the path as written from the
+    /// campaign's folder, else the one image whose path ends with the written words in any
+    /// case. Two or more such images are a named state, never a silent pick.
     pub fn find(&self, target: &str) -> ImageFound<'_> {
-        let wanted = target.trim().trim_start_matches('/').to_lowercase();
-        if let Some(file) = self.by_path.get(&wanted) {
+        let wanted = target.trim().trim_start_matches('/').replace('\\', "/");
+        if let Some(file) = self.exact.get(&wanted) {
             return ImageFound::Found(file);
         }
-        let tail = format!("/{wanted}");
-        let mut found = self
-            .by_path
-            .iter()
-            .filter(|(path, _)| path.ends_with(&tail));
-        match (found.next(), found.next()) {
-            (Some((_, file)), None) => ImageFound::Found(file),
-            (None, _) => ImageFound::Missing,
-            (Some(_), Some(_)) => {
-                let name = target
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(target)
-                    .trim()
-                    .to_owned();
-                ImageFound::Several(name, 2 + found.count())
+        match self.tails.get(&wanted.to_lowercase()).map(Vec::as_slice) {
+            None | Some([]) => ImageFound::Missing,
+            Some([file]) => ImageFound::Found(file),
+            Some(many) => {
+                let name = wanted.rsplit('/').next().unwrap_or(&wanted).to_owned();
+                ImageFound::Several(name, many.len())
             }
         }
     }
@@ -4425,6 +4427,9 @@ mod tests {
             ("Cellar/map.png", "/c/Cellar/map.png"),
             ("Castle/map.png", "/c/Castle/map.png"),
             ("Maps/Old/keep.png", "/c/Maps/Old/keep.png"),
+            // Two files whose paths differ only in case are two images.
+            ("Tower/Gate.png", "/c/Tower/Gate.png"),
+            ("Tower/gate.png", "/c/Tower/gate.png"),
         ]);
         for (embed, shows) in [
             (
@@ -4448,6 +4453,16 @@ mod tests {
                 "(Two images are named map\\.png. Write the folder in the link.)",
             ),
             ("![[Attic/map.png]]", "(Image not found: Attic\\/map\\.png)"),
+            ("![[Tower/Gate.png]]", "[image](<splat-file:/c/Tower/Gate.png>)"),
+            ("![[Tower/gate.png]]", "[image](<splat-file:/c/Tower/gate.png>)"),
+            (
+                "![[gate.png]]",
+                "(Two images are named gate\\.png. Write the folder in the link.)",
+            ),
+            (
+                "![[TOWER/GATE.png]]",
+                "(Two images are named GATE\\.png. Write the folder in the link.)",
+            ),
         ] {
             let text = with_links(&format!("{embed}\n"), &maps);
             assert!(text.contains(shows), "{embed} shows {shows}: {text}");
