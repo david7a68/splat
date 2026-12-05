@@ -392,6 +392,7 @@ fn closure_follows_a_selection_change() {
             mut catalogue,
             ..
         } = content.snapshot.take().unwrap();
+        let edited = Arc::make_mut(&mut catalogue);
         // Each entry has its own id, key, name and file, as in a converted book.
         let named = ["Smugglers Den", "Old Mill", "Mill Pond"]
             .into_iter()
@@ -405,10 +406,10 @@ fn closure_follows_a_selection_change() {
             entry.entry.key = Some(format!("entry-{at}"));
             entry.entry.path = format!("Entries/Entry {at}.md");
             entry.entry.name = name;
-            catalogue.entries.insert(id, entry);
+            edited.entries.insert(id, entry);
             ids.push(id);
         }
-        catalogue.modules[0].entries = ids;
+        edited.modules[0].entries = ids;
         // A reload: the snapshot, and its index of each package, made once in the load.
         content.snapshot = Some(Snapshot::new(document, catalogue));
         content.module = Some(package);

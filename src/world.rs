@@ -256,7 +256,7 @@ pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
         name: name.to_owned(),
         kind: NOTE_KIND.to_owned(),
         fields: Mapping::new().into(),
-        body,
+        body: body.into(),
         body_line: 1,
         inventory: Vec::new(),
         inventory_containers: Vec::new(),

@@ -2939,7 +2939,7 @@ mod tests {
         .unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let names: Vec<_> = snapshot
-            .run_creatures
+            .run_creatures()
             .iter()
             .map(|creature| creature.entry.name.as_str())
             .collect();

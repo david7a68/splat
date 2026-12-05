@@ -78,9 +78,8 @@ impl Section {
 pub(crate) fn category(entry: &Entry) -> &str {
     entry
         .fields
-        .get("splat_conversion")
-        .and_then(|meta| meta.get("category"))
-        .and_then(|value| value.as_str())
+        .conversion_heading()
+        .category
         .unwrap_or_else(|| entry.category())
 }
 
@@ -125,11 +124,7 @@ pub fn subtitle(entry: &Entry) -> String {
         category.push_str(" · ");
         category.push_str(&fact);
     }
-    let parent = entry
-        .fields
-        .get("splat_conversion")
-        .and_then(|meta| meta.get("parent_name"))
-        .and_then(|value| value.as_str());
+    let parent = entry.fields.conversion_heading().parent;
     // Only a real parent. A file's name is not a word for a reader.
     let line = match parent {
         Some(parent) if !parent.eq_ignore_ascii_case(&entry.name) => {
@@ -176,7 +171,7 @@ pub fn heading_fix(text: &str, entry: &Entry) -> Option<(String, String)> {
     if old == entry.name {
         return None;
     }
-    let body_at = text.rfind(&entry.body)?;
+    let body_at = text.rfind(entry.body.as_ref())?;
     let mut after = text.to_owned();
     let start = body_at + range.start + 2;
     after.replace_range(start..body_at + range.start + line.len(), &entry.name);

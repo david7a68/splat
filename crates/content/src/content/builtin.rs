@@ -52,7 +52,7 @@ pub fn source_file(path: &str) -> Option<&'static [u8]> {
     splat_assets::SRD.get_file(path).map(|file| file.contents())
 }
 
-pub fn load() -> Package {
+fn embedded_files() -> BTreeMap<String, &'static [u8]> {
     fn files<'a>(dir: &'a Dir<'a>, out: &mut BTreeMap<String, &'a [u8]>) {
         for file in dir.files() {
             out.insert(file.path().to_string_lossy().into_owned(), file.contents());
@@ -63,17 +63,54 @@ pub fn load() -> Package {
     }
     let mut contents = BTreeMap::new();
     files(&splat_assets::SRD, &mut contents);
-    verify(&contents)
+    contents
 }
 
-/// The SRD entries, verified once. They are embedded, so they cannot change while the app runs.
+pub fn load() -> Package {
+    verify(&embedded_files())
+}
+
+/// The SRD notes, parsed once for use in the app. `load` also audits their original sources.
 pub fn entries() -> &'static [Entry] {
     static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
-    ENTRIES.get_or_init(|| load().entries)
+    ENTRIES.get_or_init(|| {
+        let files = embedded_files();
+        let Ok(inventory) = read_inventory(&files) else {
+            return Vec::new();
+        };
+        inventory
+            .files
+            .par_iter()
+            .map(|record| {
+                files
+                    .get(&record.path)
+                    .and_then(|bytes| parse_note(record, bytes, Entry::parse_embedded).ok())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flatten()
+            .collect()
+    })
 }
 
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+fn read_inventory(files: &BTreeMap<String, &[u8]>) -> Result<Inventory, String> {
+    let bytes = files
+        .get("inventory.json")
+        .ok_or("Missing inventory.json")?;
+    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+}
+
+fn parse_note<'a>(
+    record: &Record,
+    bytes: &'a [u8],
+    parse: impl FnOnce(&str, &'a str) -> Result<Entry, String>,
+) -> Result<Entry, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    parse(&record.path, text)
 }
 
 fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
@@ -85,11 +122,7 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
             message: message.into(),
         })
     };
-    let inventory = files
-        .get("inventory.json")
-        .ok_or_else(|| "Missing inventory.json".to_string())
-        .and_then(|bytes| serde_json::from_slice::<Inventory>(bytes).map_err(|e| e.to_string()));
-    let inventory = match inventory {
+    let inventory = match read_inventory(files) {
         Ok(value) => value,
         Err(message) => {
             error("inventory.json", &message);
@@ -149,14 +182,9 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
         .files
         .par_iter()
         .map(|record| {
-            files.get(&record.path).map(|bytes| {
-                (
-                    hash(bytes),
-                    std::str::from_utf8(bytes)
-                        .map_err(|e| e.to_string())
-                        .and_then(|text| Entry::parse(&record.path, text)),
-                )
-            })
+            files
+                .get(&record.path)
+                .map(|bytes| (hash(bytes), parse_note(record, bytes, Entry::parse)))
         })
         .collect::<Vec<_>>()
         .into_iter();

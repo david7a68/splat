@@ -10324,6 +10324,7 @@ mod tests {
         entry.name = "Wolf".into();
         Arc::new(RunCreature {
             entry: Arc::new(entry),
+            source: None,
             lower: "wolf".into(),
             detail: "A wolf".into(),
             hp_missing: false,
@@ -10471,6 +10472,7 @@ mod tests {
         let named = |name: &str| {
             Arc::new(RunCreature {
                 entry: Arc::new(creature()),
+                source: None,
                 lower: name.into(),
                 detail: String::new(),
                 hp_missing: false,
@@ -10518,6 +10520,7 @@ mod tests {
         blank.fields.clear();
         let unknown = [Arc::new(RunCreature {
             entry: Arc::new(blank),
+            source: None,
             lower: "blank".into(),
             detail: String::new(),
             hp_missing: false,

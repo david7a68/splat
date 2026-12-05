@@ -195,7 +195,7 @@ pub(super) fn source_body(entry: &Entry) -> String {
     ) {
         crate::content::stat_blocks::reading_body(entry, &entry.body)
     } else {
-        entry.body.clone()
+        entry.body.to_string()
     };
     body.split("\n> [!note]- Splat data")
         .next()

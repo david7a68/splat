@@ -540,7 +540,7 @@ fn read_body(
         (parsed.revision(), parsed.revision()),
         move || {
             let entry = parsed.as_ref().as_ref().ok();
-            let body = entry.map_or("", |entry| entry.body.as_str());
+            let body = entry.map_or("", |entry| entry.body.as_ref());
             // The draft's parse read the reading once; the title above reads the same.
             EntryText::read(&name, entry, parsed.reading.clone(), body, source)
         },

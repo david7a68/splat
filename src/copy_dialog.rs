@@ -5,7 +5,10 @@ use crate::{
     content_workspace::{Catalogue, CopyPlan, CopySource, check_destination},
     persistence::Campaign,
 };
-use std::{path::PathBuf, sync::mpsc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+};
 use uuid::Uuid;
 
 pub struct CopyDialog {
@@ -14,8 +17,8 @@ pub struct CopyDialog {
     name: String,
     folder: String,
     plan: Option<CopyPlan>,
-    catalogue: Option<Catalogue>,
-    pending: Option<mpsc::Receiver<Result<Catalogue, String>>>,
+    catalogue: Option<Arc<Catalogue>>,
+    pending: Option<mpsc::Receiver<Result<Arc<Catalogue>, String>>>,
     error: Option<String>,
     completed: Option<String>,
     pub refresh: Option<PathBuf>,

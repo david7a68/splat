@@ -2009,7 +2009,7 @@ pub fn prose(entry: &Entry) -> String {
     if !["encounter_group", "encounter"].contains(&entry.kind.as_str()) {
         return entry.body.trim().into();
     }
-    let mut body = entry.body.clone();
+    let mut body = entry.body.to_string();
     for range in owned_ranges(&body, entry.kind == "encounter_group")
         .into_iter()
         .rev()

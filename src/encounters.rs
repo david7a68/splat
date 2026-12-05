@@ -23,7 +23,7 @@ use splat::content::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use uuid::Uuid;
 
@@ -2420,7 +2420,7 @@ thread_local! {
 
 struct Snapshot {
     revision: Uuid,
-    catalogue: Catalogue,
+    catalogue: Arc<Catalogue>,
     known_creature_names: BTreeMap<String, String>,
     creatures: Vec<Creature>,
     templates: Templates,
@@ -2452,7 +2452,7 @@ struct Snapshot {
     /// plan lists them, so a line names the files; nothing can add or edit one.
     /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
     plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
-    run_creatures: Arc<Vec<Arc<crate::encounter_run::RunCreature>>>,
+    run_creatures: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
 }
@@ -2532,6 +2532,30 @@ impl Snapshot {
                 (self.catalogue.resolve_ref(&reference).ok()? == entry.id).then(|| npc.name.clone())
             })
     }
+    /// The live run's creature menu. It shares each entry's fields until a creature joins.
+    fn run_creatures(&self) -> &Arc<Vec<Arc<crate::encounter_run::RunCreature>>> {
+        self.run_creatures.get_or_init(|| {
+            Arc::new(
+                self.creatures
+                    .iter()
+                    .filter(|creature| !creature.linked && creature.unavailable.is_none())
+                    .map(|creature| {
+                        Arc::new(crate::encounter_run::RunCreature {
+                            entry: Arc::new(self.catalogue.entries[&creature.id].entry.clone()),
+                            source: self.catalogue.run_source(creature.id),
+                            lower: creature.lower.clone(),
+                            detail: crate::library::presentation::list_subtitle(
+                                &creature.detail,
+                                creature.source.as_deref(),
+                            ),
+                            hp_missing: creature.hp_missing,
+                        })
+                    })
+                    .collect(),
+            )
+        })
+    }
+
     fn load(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
         let document = CampaignDocument::load_with_modules(campaign, modules)?;
         let catalogue = Catalogue::load(modules, Some(campaign))?;
@@ -2708,30 +2732,12 @@ impl Snapshot {
         let groups = groups::load(&catalogue, &creatures, campaign.id);
         let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
         let groups = groups::GroupList::new(groups);
-        let run_creatures = Arc::new(
-            creatures
-                .iter()
-                // An NPC whose stat block is gone stays out of the live run's Add creature.
-                .filter(|creature| !creature.linked && creature.unavailable.is_none())
-                .map(|creature| {
-                    Arc::new(crate::encounter_run::RunCreature {
-                        entry: Arc::new(catalogue.run_entry(creature.id)),
-                        lower: creature.lower.clone(),
-                        detail: crate::library::presentation::list_subtitle(
-                            &creature.detail,
-                            creature.source.as_deref(),
-                        ),
-                        hp_missing: creature.hp_missing,
-                    })
-                })
-                .collect(),
-        );
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
             groups,
             plan_groups,
             known_creature_names,
-            run_creatures,
+            run_creatures: OnceLock::new(),
             scale: Arc::new(scale),
             options: options.clone(),
             saved_options: options,
@@ -5126,7 +5132,7 @@ impl Encounters {
         if let Some(snapshot) = &self.snapshot {
             run.set_roster_names(snapshot.revision, &snapshot.known_creature_names);
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
-            run.creatures = Some(snapshot.run_creatures.clone());
+            run.creatures = Some(Arc::clone(snapshot.run_creatures()));
         }
         run.planned.clone_from(&self.planned_groups);
     }
@@ -6892,7 +6898,7 @@ mod tests {
         assert!(snapshot.creatures.iter().any(|c| c.name == "Watchkeeper"));
         assert!(
             !snapshot
-                .run_creatures
+                .run_creatures()
                 .iter()
                 .any(|creature| creature.entry.name == "Watchkeeper"),
             "the live run cannot add an NPC whose stat block is missing"

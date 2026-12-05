@@ -1985,7 +1985,7 @@ fn without_printed_record(body: &str) -> String {
 
 /// Compare the words and model, independent of the on-disk layout.
 pub fn comparison_body(entry: &Entry) -> String {
-    let mut body = entry.body.clone();
+    let mut body = entry.body.to_string();
     for root in roots(&entry.kind) {
         body = body.replace(&format!("path={root}_extras "), &format!("path={root} "));
     }

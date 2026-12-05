@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use splat_campaign::file_batch::Change;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::{fs, time::SystemTime};
 use uuid::Uuid;
 
@@ -241,17 +241,19 @@ fn selected(package: &EnabledPackage, entry: &SharedEntry) -> bool {
     })
 }
 
-/// Reading a package takes a noticeable time, and most saves find it unchanged.
+/// Share the match words between overlapping reads. Once they finish, the folder keeps the
+/// parsed notes and releases this extra copy of their text.
 fn indexed(root: &Path) -> Result<(Option<Uuid>, Arc<Vec<SharedEntry>>), String> {
-    type Indexed = (Option<Uuid>, Arc<Vec<SharedEntry>>);
-    type Memo = Mutex<HashMap<PathBuf, ((usize, SystemTime), Indexed)>>;
+    type Memo =
+        Mutex<HashMap<PathBuf, ((usize, SystemTime), Option<Uuid>, Weak<Vec<SharedEntry>>)>>;
     static MEMO: OnceLock<Memo> = OnceLock::new();
     let signature = signature(root)?;
     let memo = MEMO.get_or_init(Default::default);
-    if let Some((seen, indexed)) = memo.lock().map_err(|e| e.to_string())?.get(root)
+    if let Some((seen, manifest, indexed)) = memo.lock().map_err(|e| e.to_string())?.get(root)
         && *seen == signature
+        && let Some(entries) = indexed.upgrade()
     {
-        return Ok(indexed.clone());
+        return Ok((*manifest, entries));
     }
     // A package's own folder, not the campaign's notes: `Notes` is not for it.
     let (entries, _) = crate::content::read_directory(root)?;
@@ -273,11 +275,14 @@ fn indexed(root: &Path) -> Result<(Option<Uuid>, Arc<Vec<SharedEntry>>), String>
             path: root.join(entry.path),
         })
         .collect();
-    let indexed = (manifest, Arc::new(entries));
-    memo.lock()
-        .map_err(|e| e.to_string())?
-        .insert(root.to_owned(), (signature, indexed.clone()));
-    Ok(indexed)
+    let entries = Arc::new(entries);
+    let mut memo = memo.lock().map_err(|e| e.to_string())?;
+    memo.retain(|_, (_, _, entries)| entries.strong_count() > 0);
+    memo.insert(
+        root.to_owned(),
+        (signature, manifest, Arc::downgrade(&entries)),
+    );
+    Ok((manifest, entries))
 }
 fn signature(root: &Path) -> Result<(usize, SystemTime), String> {
     fn walk(path: &Path, count: &mut usize, newest: &mut SystemTime) -> std::io::Result<()> {

@@ -841,7 +841,7 @@ mod tests {
             };
             notes.push(Note {
                 path,
-                text: crate::design::memo::Revised::new(text),
+                text: crate::design::memo::Revised::new(text.into()),
                 entry,
                 error,
                 fault: None,
@@ -854,7 +854,7 @@ mod tests {
             let manifest = Entry::parse("Package.md", &text).expect("a manifest parses");
             notes.push(Note {
                 path: "Package.md".into(),
-                text: crate::design::memo::Revised::new(String::new()),
+                text: crate::design::memo::Revised::new(String::new().into()),
                 entry: Some(manifest),
                 error: None,
                 fault: None,
@@ -1211,10 +1211,13 @@ mod tests {
                 3 => {
                     note.entry = None;
                     note.error = Some("Cannot be read".into());
-                    note.text = crate::design::memo::Revised::new(format!(
-                        "splat_kind: {}\n",
-                        ["spell", "creature", "rule"][seed.next(3)]
-                    ));
+                    note.text = crate::design::memo::Revised::new(
+                        format!(
+                            "splat_kind: {}\n",
+                            ["spell", "creature", "rule"][seed.next(3)]
+                        )
+                        .into(),
+                    );
                 }
                 // A second file with another note's id (a sync conflict's copy), or another
                 // entry with another note's key; half the time the last note's.
@@ -1317,7 +1320,7 @@ mod tests {
                 entry.id = Uuid::new_v4();
                 loaded.notes.fixture_mut().push(Note {
                     path: format!("Creatures/Saltrunner {at}.md"),
-                    text: crate::design::memo::Revised::new(String::new()),
+                    text: crate::design::memo::Revised::new(String::new().into()),
                     entry: Some(entry),
                     error: None,
                     fault: None,

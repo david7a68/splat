@@ -82,7 +82,7 @@ static SAME_DEFINITION: LazyLock<Arc<Entry>> = LazyLock::new(|| {
         name: String::new(),
         kind: String::new(),
         fields: Fields::from(serde_yaml_ng::Mapping::new()),
-        body: String::new(),
+        body: Default::default(),
         body_line: 0,
         inventory: Vec::new(),
         inventory_containers: Vec::new(),

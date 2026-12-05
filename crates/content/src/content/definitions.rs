@@ -238,7 +238,7 @@ fn parse_entries() -> Result<Vec<Entry>, String> {
             files
                 .par_iter()
                 .map(|file| {
-                    Entry::parse(
+                    Entry::parse_embedded(
                         &format!("definitions/{}", file.path().display()),
                         file.contents_utf8().ok_or("Definition must be UTF-8")?,
                     )
@@ -347,6 +347,7 @@ fn attach_reports(
             contract.validate(entry)?;
         }
         conversion(entry)?;
+        entry.fields.pack();
         Ok(())
     })
 }

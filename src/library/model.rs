@@ -2192,7 +2192,7 @@ impl Library {
                     note.path = path;
                 }
                 if let Some(text) = change.text {
-                    note.text = crate::design::memo::Revised::new(text);
+                    note.text = crate::design::memo::Revised::new(text.into());
                 }
             });
         }
@@ -2868,7 +2868,7 @@ impl Library {
                 }
                 let at = l.apply(NoteChange::Add(Note {
                     path,
-                    text: crate::design::memo::Revised::new(text.clone()),
+                    text: crate::design::memo::Revised::new(text.clone().into()),
                     entry: Some(entry),
                     error: None,
                     fault: None,
