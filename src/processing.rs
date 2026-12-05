@@ -2038,8 +2038,11 @@ mod tests {
         assert!(go(&request).is_ok());
         assert!(!review.exists(), "the new result has no review");
         assert_eq!(
-            fs::read_to_string(data.join("Trash/files").join(review.file_name().unwrap())).unwrap(),
-            "My own review."
+            fs::read_to_string(data.join("Trash/files").join(review.file_name().unwrap()))
+                .ok()
+                .as_deref(),
+            Some("My own review."),
+            "the review the DM wrote is in the Trash"
         );
     }
 
