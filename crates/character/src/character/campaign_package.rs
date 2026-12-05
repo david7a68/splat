@@ -2218,7 +2218,7 @@ fn plan_moves(
             // 3. The dry run: each sheet once, against the planned manifest.
             let sheets: BTreeMap<Uuid, &EntitySnapshot> = moves
                 .iter()
-                .flat_map(|at| owing(at))
+                .flat_map(&owing)
                 .map(|record| (record.definition.splat_id, *record))
                 .collect();
             for (id, record) in sheets {
