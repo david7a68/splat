@@ -2,14 +2,17 @@
 //! no pill. Each segment is as wide as its words in their widest state (`Strong`), and its words
 //! start `S` from its left edge, so nothing moves when the choice changes. Use it for a page's
 //! tabs (Settings, Campaign) and for a small exclusive choice (Touchpad speed); `small` for sub-tabs
-//! in a narrow pane. The chosen segment shows no hover fill.
+//! in a narrow pane. The chosen segment shows no hover fill. With the keyboard on a segment, Left
+//! and Right choose the one before or after it (wrapping at the ends), and the keyboard goes with
+//! the choice. A field inside the chosen page keeps its own Left and Right: the keys belong to the
+//! row of segments.
 use super::{button::element_name, target};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors,
 };
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -86,8 +89,49 @@ impl Segmented {
 }
 
 impl RenderOnce for Segmented {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
+        // Each segment's own keyboard focus, kept under its key, so Left and Right can move it.
+        let focus: Vec<FocusHandle> = self
+            .options
+            .iter()
+            .map(|(key, _)| {
+                let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), key.clone());
+                window
+                    .use_keyed_state(
+                        ElementId::NamedChild(std::sync::Arc::new(id), "focus".into()),
+                        cx,
+                        |_, cx| cx.focus_handle().tab_stop(true),
+                    )
+                    .read(cx)
+                    .clone()
+            })
+            .collect();
+        let keys = {
+            let (focus, on_select, chosen) = (focus.clone(), self.on_select.clone(), self.chosen);
+            move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let count = focus.len();
+                let Some(at) = focus.iter().position(|handle| handle.is_focused(window)) else {
+                    return;
+                };
+                let to = match event.keystroke.key.as_str() {
+                    "right" => (at + 1) % count,
+                    "left" => (at + count - 1) % count,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                window.focus(&focus[to], cx);
+                if to != chosen
+                    && let Some(on_select) = &on_select
+                {
+                    on_select(to, window, cx);
+                }
+                window.refresh();
+            }
+        };
         let segments = self
             .options
             .iter()
@@ -122,8 +166,7 @@ impl RenderOnce for Segmented {
                     .when(!chosen, |segment| {
                         segment.cursor_pointer().hover(|s| s.bg(c.hover))
                     })
-                    .focusable()
-                    .tab_stop(true)
+                    .track_focus(&focus[index])
                     .role(gpui::Role::Tab)
                     .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
                     .aria_label(words.clone())
@@ -158,6 +201,7 @@ impl RenderOnce for Segmented {
             .flex()
             .flex_row()
             .flex_wrap()
+            .on_key_down(keys)
             .children(segments)
     }
 }

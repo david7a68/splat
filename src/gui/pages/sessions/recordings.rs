@@ -489,18 +489,28 @@ pub(super) fn delete_dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let title = root.app.sessions.gv_confirm_delete()?;
+    // The words come from where the files go, as the delete does (`RecordingShown::bin`).
+    let (words, confirm) = if root.app.sessions.gv_delete_to_trash() {
+        (
+            format!(
+                "This moves the recording of {title}, its transcripts and its summary to the Trash. The timeline stays as it is."
+            ),
+            "Delete recording",
+        )
+    } else {
+        (
+            format!(
+                "This disk has no Trash, so this deletes the recording of {title}, its transcripts and its summary for good. You cannot undo this. The timeline stays as it is."
+            ),
+            "Delete for good",
+        )
+    };
     let entity = cx.entity().downgrade();
     Some(
         kit::Dialog::new("delete-recording", "Delete this recording?")
-            .child(kit::text(
-                Type::Body,
-                colors().text,
-                format!(
-                    "This deletes the recording of {title}, its transcripts and its summary. You cannot undo this. The timeline stays as it is."
-                ),
-            ))
+            .child(kit::text(Type::Body, colors().text, words))
             .destructive(
-                kit::Button::destructive("delete-recording-confirm", "Delete recording").on_click(
+                kit::Button::destructive("delete-recording-confirm", confirm).on_click(
                     cx.listener(|root, _, _, cx| {
                         root.app.sessions.gv_delete_recording();
                         cx.notify();

@@ -78,6 +78,21 @@ impl KeyList {
         Some(ListKey::Moved)
     }
 
+    /// The list's scroll, for a page that moves it itself (a reveal, a restored place).
+    pub fn scroll(&self) -> &UniformListScrollHandle {
+        &self.scroll
+    }
+
+    /// The rows in view, from the list's last layout; `fallback` before it has one.
+    pub fn page(&self, row_height: Pixels, fallback: usize) -> usize {
+        let height = self.scroll.0.borrow().base_handle.bounds().size.height;
+        if height > Pixels::ZERO {
+            ((height / row_height).floor() as usize).max(1)
+        } else {
+            fallback
+        }
+    }
+
     /// Open a list on this row and bring it into view.
     pub fn select(&mut self, row: usize) {
         self.active = Some(row);
