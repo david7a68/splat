@@ -136,6 +136,7 @@ impl<S: PartialEq, T> Stamped<S, T> {
     }
 
     /// The value to change, while `now` is what it was made from.
+    #[cfg(test)]
     pub fn get_mut(&mut self, now: &S) -> Option<&mut T> {
         (self.stamp == *now).then_some(&mut self.value)
     }

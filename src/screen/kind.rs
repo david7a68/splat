@@ -100,6 +100,7 @@ impl Unknown {
     }
 
     /// The whole tile as the file holds it.
+    #[cfg(test)]
     pub fn raw(&self) -> &Map<String, Value> {
         &self.raw
     }
