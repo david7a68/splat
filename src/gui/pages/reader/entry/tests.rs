@@ -422,17 +422,26 @@ fn the_end_sections_open_on_a_press() {
     assert!(!support(&mut shell), "the section starts closed");
     // One name for what Splat reads from the entry, as the docs name it: an end section of its
     // own, not inside Source and identifiers, and no second "Technical details".
+    let key = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("dnd2024:spells/fireball"))
+    };
+    assert!(shell.bounds("Technical details").is_none());
+    scroll_to(&mut shell, &scroll, "What Splat applies");
+    shell.click("What Splat applies");
+    assert!(
+        support(&mut shell) && !key(&mut shell),
+        "What Splat applies opens on its own, with Source and identifiers closed"
+    );
+    shell.click("What Splat applies");
+    assert!(!support(&mut shell), "a second press closes it");
     scroll_to(&mut shell, &scroll, "Source and identifiers");
     shell.click("Source and identifiers");
     assert!(
-        shell.bounds("What Splat applies").is_some() && !support(&mut shell),
+        key(&mut shell) && !support(&mut shell),
         "where the entry comes from does not hold what Splat applies"
-    );
-    assert!(shell.bounds("Technical details").is_none());
-    shell.click("What Splat applies");
-    assert!(
-        support(&mut shell),
-        "the open section shows what is inside it"
     );
 }
 
