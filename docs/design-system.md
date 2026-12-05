@@ -2722,7 +2722,14 @@ button heals by the run's one heal step (`Run::heal_in_setup`), up to the maximu
 (`Run::setup_heal`) decides for both: it reads the words with Amount's reader as a heal, so words it cannot read
 (`1.5`), a number that is not above 0, or a row at full HP heal nothing, the button says why, and Enter puts the reason
 in the footer. The field keeps the words as typed. The amount belongs to its row, by its key. Shift+F10 or Menu
-opens the keyboard's row's Setup menu, as it opens the row menu in combat. Unread-row notices use compact message type and the unused ready-line space
+opens the keyboard's row's Setup menu, as it opens the row menu in combat. `Tag…` opens Correct with the keyboard
+in its `Tag` field (in setup and in combat): Enter or `Set tag` sets a short tag (at most 16 characters) by one step,
+and empty words take it away. The roster shows the tag after the name (`start::shown_name`, which the plan measures),
+and a setup row's detail line says `Tag: …`. An NPC row's menu then has `Every row of this creature`: `Roll
+initiative` or `Initiative score (11)`, and `Average HP (33)` or `Rolled HP (4d8 + 4)`, each checked when it is the
+row's choice. A choice is one step for every row that rolls as one with it (`start::group_rows`); one check gives a
+blocked choice its reason (no bonus, no HP dice, an encounter that sets the maximum HP). The detail line says
+`Initiative score` or `Rolled HP` when the row is not on the default. Unread-row notices use compact message type and the unused ready-line space
 so the roster keeps its height. Overflow uses the live list's band and counts hidden missing initiatives and ties.
 
 A made-up creature shows current and maximum HP and typed initiative as a total, without printed values, in the
