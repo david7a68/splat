@@ -202,9 +202,16 @@ pub(crate) const KEYS: &[Key] = &[
     key(
         Act::Arrange,
         When::Arrange,
-        Chord::Any(&["enter", "escape"], false),
-        "Enter, Escape",
+        Chord::Key("enter", false, false, false),
+        "Enter",
         "Done",
+    ),
+    key(
+        Act::Arrange,
+        When::Arrange,
+        Chord::Key("escape", false, false, false),
+        "Escape",
+        "Drop the drag; with none, Done",
     ),
 ];
 

@@ -272,7 +272,10 @@ fn item(
         };
     };
     let parts = bar::parts(glance, projection.step, &projection.source.word, window);
-    let conditions = conditions(glance).filter(|_| !wide || projection.conditions_fit);
+    // The room first: words that would not be shown are not made.
+    let conditions = (!wide || projection.conditions_fit)
+        .then(|| conditions(glance))
+        .flatten();
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let content = if wide {
         table_row(
