@@ -345,8 +345,12 @@ impl NoteState {
             name,
             (Rows, view),
             (mode == Mode::Notes).then(|| "Create".into()),
+            // The pick acts once the list's own update ends: it reads the list's view.
             move |_, pick, window, cx| {
-                let _ = state.update(cx, |state, cx| state.links_pick(pick, window, cx));
+                let state = state.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = state.update(cx, |state, cx| state.links_pick(pick, window, cx));
+                });
             },
             cx,
         ))
