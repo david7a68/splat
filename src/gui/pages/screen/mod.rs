@@ -72,8 +72,6 @@ pub struct State {
     /// Lines that Lookup contributes from its tile or side panel this frame.
     embedded_results: Vec<tile::PageLine>,
     undo_widths: kit::messages::UndoWidths,
-    /// The tab that added the run's most recent planned group.
-    plan_join_from: Option<TabKey>,
     /// The page's mode in this window, with its open form or Arrange drag.
     /// It is read through `PageMode::at` ([`ground`]).
     pub(crate) mode: screen::PageMode<Form>,
@@ -598,18 +596,7 @@ pub(crate) fn render(
         }
     };
     let mut lines = std::mem::take(&mut root.pages.screen.embedded_results);
-    if let Some(from) = root.pages.screen.plan_join_from.clone()
-        && root.app.screen.path().as_deref() == Some(from.file())
-    {
-        lines.extend(tile::result_lines_at(
-            root,
-            &from,
-            &screen::Kind::Encounters,
-            false,
-            window,
-            cx,
-        ));
-    }
+    lines.extend(tiles::encounter_result(root, window, cx));
     lines.extend(tiles);
     if let Some(from @ crate::trackers::view::AskedIn::Tile { .. }) =
         root.app.trackers.result_origin().cloned()
@@ -895,7 +882,6 @@ fn grid(
                 root,
                 &key.tab_key(tab),
                 tab.kind(),
-                true,
                 window,
                 cx,
             ));

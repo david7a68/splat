@@ -23,11 +23,9 @@
 //! - **Cost.** The rows are worked out once per change of what they read (`gv_coming`); a frame
 //!   with no change compares one revision, and only the rows in view are built. With no plan,
 //!   the empty state makes nothing.
-use super::super::tile::{
-    self, Body, Room, RowContent, RowControls, RowList, RowParts, TileAct, TileMessages, View,
-};
+use super::super::tile::{self, Body, Room, RowContent, RowControls, RowList, RowParts, View};
 use crate::design::memo::{Memo, Revised, Revision};
-use crate::design::outcome::{PaneFrame, Press, Said, UndoStep};
+use crate::design::outcome::{Messages, PaneFrame, Said, UndoStep};
 use crate::encounter_run::JoinRefused;
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
@@ -228,9 +226,6 @@ enum Outcome {
 fn run_act(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) {
     root.app.screen.end_refusal();
     match outcome(root, key, act, held) {
-        Outcome::Here if matches!(act, Act::Join(_)) => {
-            root.pages.screen.plan_join_from = Some(key.clone());
-        }
         Outcome::Here | Outcome::Asked => {}
         Outcome::Shows(page) => root.app.page = page,
         Outcome::NotDone(words) => root.app.screen.refused(key, words),
@@ -525,34 +520,45 @@ fn one_line(words: gpui::Div) -> AnyElement {
         .into_any_element()
 }
 
-/// The run's result of the step that joined a planned group from an
-/// encounter tile, with its Undo, while that step is the run's newest. (A refusal is the DM
-/// screen's answer for the pressed tile, which the contract's footer says.)
-pub(super) fn footer<'f>(root: &SplatRoot, frame: &'f PaneFrame, lines: &mut TileMessages<'f>) {
-    let Some(run) = root.app.encounters.run() else {
-        return;
+/// The run owns this result and its ticket even after the originating tab leaves the grid.
+pub(in crate::gui::pages::screen) fn result(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<tile::PageLine> {
+    let Some((shown, name)) = root
+        .app
+        .encounters
+        .run()
+        .and_then(|run| run.plan_join_result())
+    else {
+        return Vec::new();
     };
-    let Some((shown, name)) = run.plan_join_result() else {
-        return;
-    };
+    let frame = PaneFrame::new();
+    let mut messages = Messages::new();
     let words = crate::sentence!("Added “{}” to the fight.", name);
     let step = UndoStep::act(format!("add {name}"));
-    lines.kept(shown.outcome(frame, |_| {
-        Said::new(words).undo(step.pressed_as(TileAct::Undo)).into()
+    messages.kept(shown.outcome(&frame, |_| {
+        Said::new(words).undo(step.pressed_as(())).into()
     }));
-}
-
-/// A press of the footer's `Undo`: back to the run, by its ticket. A refusal (the run file
-/// changed since) is said in this tile.
-pub(super) fn press(root: &mut SplatRoot, press: Press<TileAct>) {
-    if press.id == TileAct::Undo
-        && let Some(ticket) = press.ticket
-        && let Some(run) = root.app.encounters.run_mut()
-    {
-        let refused = run.undo_plan_join(ticket).err();
-        root.app.screen.end_refusal();
-        if let Some(refusal) = refused {
-            root.app.screen.refused_result(refusal);
-        }
-    }
+    super::super::result_elements(
+        root,
+        window,
+        cx,
+        "screen-encounter-result",
+        messages.into_plain(),
+        cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
+            if root.app.page == crate::Page::Screen
+                && let Some(ticket) = pressed.take().and_then(|press| press.ticket)
+                && let Some(run) = root.app.encounters.run_mut()
+            {
+                let refused = run.undo_plan_join(ticket).err();
+                root.app.screen.end_refusal();
+                if let Some(refusal) = refused {
+                    root.app.screen.refused_result(refusal);
+                }
+                cx.notify();
+            }
+        }),
+    )
 }

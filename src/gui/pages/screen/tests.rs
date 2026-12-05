@@ -1147,6 +1147,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .into_iter()
             .find(|name| name.starts_with("Undo") && name.contains(GROUP_GOBLINS))
             .unwrap_or_else(|| panic!("the add's Undo: {:?}", crate::gui::kit::probe::names()));
+        result_at_footer(&mut shell, &undo);
         shell.capture(&format!("screen-encounters__04-added__{suffix}"));
         let in_fight = |shell: &mut Shell| {
             shell.read(|root| {
@@ -1156,8 +1157,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                     .map_or(0, |run| run.state.participants.len())
             })
         };
-        // A sync changes the run's file: the tile's Undo writes first, so the file refuses
-        // it, the group stays in the fight, and the run's typed refusal is said in this tile.
+        // A sync changes the run's file before Undo. The group stays in the fight and the
+        // run's typed refusal appears in the shared footer.
         let run_file = shell
             .read(|root| {
                 root.app
@@ -1178,7 +1179,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         assert!(
             painted(&mut shell)
                 .contains("The run file changed on disk. Choose how to keep this run first."),
-            "the tile says why the Undo did not happen, typed"
+            "the shared footer says why the Undo did not happen"
         );
         assert_eq!(
             fs::read(&run_file).expect("the run's file reads"),

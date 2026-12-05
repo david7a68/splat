@@ -73,11 +73,8 @@ impl View {
 
 /// An action on a result line issued by a tab's data owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "the first kind whose owner keeps results presses Undo and choices"
-)]
 pub(crate) enum TileAct {
+    #[cfg(test)]
     Undo,
     Tracker(crate::trackers::view::TrackerPress),
 }
@@ -1550,7 +1547,6 @@ pub(super) fn result_lines_at(
     root: &mut SplatRoot,
     key: &TabKey,
     kind: &Kind,
-    visible: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<PageLine> {
@@ -1560,12 +1556,8 @@ pub(super) fn result_lines_at(
     let mut lines = TileMessages {
         messages: Messages::new(),
     };
-    if visible {
-        root.app.screen.tab_refusal(key, &mut lines.messages);
-    }
-    if !matches!(kind, Kind::Encounters) || !visible || root.pages.screen.plan_join_from.is_none() {
-        tiles::footer(root, key, kind, &frame, &mut lines, cx);
-    }
+    root.app.screen.tab_refusal(key, &mut lines.messages);
+    tiles::footer(root, key, kind, &frame, &mut lines, cx);
     let lines = lines.messages.into_plain();
     let (target, owner) = (key.clone(), kind.clone());
     let id = format!("screen-result-{}", key.element_name());

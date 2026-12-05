@@ -9,6 +9,7 @@ use gpui::{Context, Window};
 
 mod due;
 mod encounters;
+pub(super) use encounters::result as encounter_result;
 pub(super) mod entries;
 pub(super) mod lookup;
 mod party;
@@ -71,7 +72,6 @@ pub(super) fn footer<'f>(
     cx: &mut Context<SplatRoot>,
 ) {
     match kind {
-        Kind::Encounters => encounters::footer(root, frame, lines),
         Kind::QuickActions(quick) if !quick.is_empty() => {
             let owns = quick::owns_newest(root, quick, key, cx);
             trackers_footer(root, key, frame, lines, owns);
@@ -87,6 +87,7 @@ pub(super) fn footer<'f>(
         // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
         Kind::QuickActions(_)
         | Kind::Party
+        | Kind::Encounters
         | Kind::Run
         | Kind::Section(_)
         | Kind::Lookup
@@ -152,7 +153,6 @@ pub(super) fn press(
     _cx: &mut Context<SplatRoot>,
 ) {
     match kind {
-        Kind::Encounters => encounters::press(root, press),
         Kind::QuickActions(_) | Kind::Due => {
             if let (super::tile::TileAct::Tracker(action), Some(ticket)) = (press.id, &press.ticket)
             {
@@ -166,6 +166,7 @@ pub(super) fn press(
         }
         // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
         Kind::Party
+        | Kind::Encounters
         | Kind::Run
         | Kind::Section(_)
         | Kind::Lookup
