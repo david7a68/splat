@@ -45,10 +45,7 @@ pub(super) fn form(
 ) -> Div {
     let c = colors();
     let key = form.key.clone();
-    let heading = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let heading = kit::h_flex()
         .min_h(Density::Read.control())
         .child(div().flex_1().child(kit::label(form.title.clone(), 0)))
         .child(
@@ -58,12 +55,11 @@ pub(super) fn form(
             )
             .name("Done with changes")
             .density(Density::Read)
-            .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.encounters.close_form();
-                cx.notify();
             })),
         );
-    let mut column = div().flex().flex_col().gap(XS).pt(XS).pb(S).child(heading);
+    let mut column = kit::v_flex().gap(XS).pt(XS).pb(S).child(heading);
     if let Some(words) = form.unreadable {
         return column.child(kit::Message::new(kit::Tone::Error, words).small());
     }
@@ -88,10 +84,7 @@ pub(super) fn form(
         SideView::Hidden => {}
         SideView::Row { side, sides } => {
             column = column.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(S)
                     .child(label("Side"))
                     .child(super::common::side_choice(
@@ -120,27 +113,25 @@ pub(super) fn form(
             );
         }
         SideView::Group { side, changed } => {
-            let mut row = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(S)
-                .child(label("Side"))
-                .child(super::common::side_choice(
-                    root,
-                    (format!("changes-side:{key}"), "Changed side"),
-                    side,
-                    &[],
-                    {
-                        let of = of.clone();
-                        move |root: &mut SplatRoot, side: &str| {
-                            root.app
-                                .encounters
-                                .edit_changes(&of, ChangeEdit::Side(Some(side.to_owned())));
-                        }
-                    },
-                    cx,
-                ));
+            let mut row =
+                kit::h_flex()
+                    .gap(S)
+                    .child(label("Side"))
+                    .child(super::common::side_choice(
+                        root,
+                        (format!("changes-side:{key}"), "Changed side"),
+                        side,
+                        &[],
+                        {
+                            let of = of.clone();
+                            move |root: &mut SplatRoot, side: &str| {
+                                root.app
+                                    .encounters
+                                    .edit_changes(&of, ChangeEdit::Side(Some(side.to_owned())));
+                            }
+                        },
+                        cx,
+                    ));
             if *changed {
                 row = row.child(
                     kit::Button::quiet(
@@ -194,30 +185,21 @@ fn text_row(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let of = of.clone();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .child(label(label_words))
-        .child(
-            div().w(px(320.0)).min_w(px(120.0)).child(
-                kit::TextField::new(
-                    ElementId::Name(format!("changes-{label_words}:{key}").into()),
-                    value,
-                )
-                .name(label_words)
-                .placeholder(hint)
-                .on_change(cx.listener(
-                    move |root: &mut SplatRoot, words: &str, _, cx| {
-                        root.app
-                            .encounters
-                            .edit_changes(&of, make(words.to_owned()));
-                        cx.notify();
-                    },
-                )),
-            ),
-        )
+    kit::h_flex().gap(S).child(label(label_words)).child(
+        div().w(px(320.0)).min_w(px(120.0)).child(
+            kit::TextField::new(
+                ElementId::Name(format!("changes-{label_words}:{key}").into()),
+                value,
+            )
+            .name(label_words)
+            .placeholder(hint)
+            .on_change(kit::on_edit(cx, move |root, words: &str| {
+                root.app
+                    .encounters
+                    .edit_changes(&of, make(words.to_owned()));
+            })),
+        ),
+    )
 }
 
 /// One number: its label, how it changes, its value or amount, its preview, and its fault
@@ -233,9 +215,7 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
     let chosen = hows.iter().position(|(how, _)| *how == row.how);
     let picked: Vec<ChangeHow> = hows.iter().map(|(how, _)| *how).collect();
     let how_of = of.clone();
-    let mut line = div()
-        .flex()
-        .flex_row()
+    let mut line = kit::flex_row()
         .flex_wrap()
         .items_center()
         .gap(S)
@@ -249,13 +229,12 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
             )
             .width(px(86.0))
             .density(Density::Read)
-            .on_select(cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
+            .on_select(kit::on_edit(cx, move |root, at: &usize| {
                 if let Some(how) = picked.get(*at) {
                     root.app
                         .encounters
                         .edit_changes(&how_of, ChangeEdit::How(label_words, *how));
                 }
-                cx.notify();
             })),
         );
     if row.how != ChangeHow::Same {
@@ -272,14 +251,11 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
             row.range.clone(),
         )
         .well(NUMBER_WELL)
-        .on_change(
-            cx.listener(move |root: &mut SplatRoot, number: &i64, _, cx| {
-                root.app
-                    .encounters
-                    .edit_changes(&number_of, ChangeEdit::Number(label_words, *number));
-                cx.notify();
-            }),
-        );
+        .on_change(kit::on_edit(cx, move |root, number: &i64| {
+            root.app
+                .encounters
+                .edit_changes(&number_of, ChangeEdit::Number(label_words, *number));
+        }));
         if row.how == ChangeHow::Add {
             // Zero changes nothing: an amount's steps go over it (`change_stepper`).
             stepper = stepper.change();
@@ -297,7 +273,7 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
             None => kit::text(Type::Small, c.muted, preview.clone()),
         });
     }
-    let mut block = div().flex().flex_col().gap(XS).child(line);
+    let mut block = kit::v_flex().gap(XS).child(line);
     if let Some(fault) = &row.fault {
         // The reason sits under its own field, at the field's left edge.
         block = block.child(
@@ -320,12 +296,7 @@ fn conditions_block(
 ) -> Div {
     let c = colors();
     let same = splat_content::content::overrides::same_condition;
-    let mut grid = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap(XS)
-        .max_w(FORM_WIDTH);
+    let mut grid = kit::flex_row().flex_wrap().gap(XS).max_w(FORM_WIDTH);
     for (_, name) in splat_party::combat_sync::CONDITIONS.iter() {
         let selected = conditions.iter().any(|c| same(c, name));
         let name = *name;
@@ -347,7 +318,7 @@ fn conditions_block(
             .iter()
             .any(|(_, name)| same(c, name))
     };
-    let mut column = div().flex().flex_col().gap(XS).child(grid);
+    let mut column = kit::v_flex().gap(XS).child(grid);
     let customs: Vec<&String> = conditions.iter().filter(|c| !official(c)).collect();
     if !customs.is_empty() {
         column = column
@@ -357,10 +328,7 @@ fn conditions_block(
     for custom in customs {
         let gone = custom.clone();
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .max_w(FORM_WIDTH)
                 .min_h(Density::Read.control())
@@ -408,10 +376,7 @@ fn conditions_block(
     let typing = key.to_owned();
     let click = add.clone();
     column.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(XS)
             .max_w(FORM_WIDTH)
             .child(
@@ -422,15 +387,12 @@ fn conditions_block(
                     )
                     .name("Other effect")
                     .placeholder("Other effect…")
-                    .on_change(
-                        cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                            root.pages
-                                .encounters
-                                .other_effects
-                                .insert(typing.clone(), words.to_owned());
-                            cx.notify();
-                        }),
-                    )
+                    .on_change(kit::on_edit(cx, move |root, words: &str| {
+                        root.pages
+                            .encounters
+                            .other_effects
+                            .insert(typing.clone(), words.to_owned());
+                    }))
                     .on_enter(super::editor::on_key(cx, add)),
                 ),
             )
@@ -441,9 +403,8 @@ fn conditions_block(
                 )
                 .density(Density::Read)
                 .blocked(typed.trim().is_empty().then_some("Type an effect first."))
-                .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     click(root);
-                    cx.notify();
                 })),
             ),
     )
@@ -469,7 +430,7 @@ pub(super) fn replacement(
         .unwrap_or_else(|| (String::new(), true));
     let rows = root.app.encounters.replacement_rows(&query);
     let typing = key.to_owned();
-    let mut block = div().flex().flex_col().gap(XS).pb(S).child(
+    let mut block = kit::v_flex().gap(XS).pb(S).child(
         kit::TextField::new(
             ElementId::Name(format!("replacement-search:{key}").into()),
             query,
@@ -477,17 +438,14 @@ pub(super) fn replacement(
         .search()
         .name("Replacement creature")
         .placeholder("Choose another creature…")
-        .on_change(
-            cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                root.pages
-                    .encounters
-                    .replacing
-                    .entry(typing.clone())
-                    .or_insert_with(|| (String::new(), true))
-                    .0 = words.to_owned();
-                cx.notify();
-            }),
-        ),
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            root.pages
+                .encounters
+                .replacing
+                .entry(typing.clone())
+                .or_insert_with(|| (String::new(), true))
+                .0 = words.to_owned();
+        })),
     );
     if count > 1 {
         let toggling = key.to_owned();
@@ -497,7 +455,7 @@ pub(super) fn replacement(
                 format!("Replace all {count} {name} rows"),
                 all,
             )
-            .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 let entry = root
                     .pages
                     .encounters
@@ -505,7 +463,6 @@ pub(super) fn replacement(
                     .entry(toggling.clone())
                     .or_insert_with(|| (String::new(), true));
                 entry.1 ^= true;
-                cx.notify();
             })),
         );
     }
@@ -514,23 +471,16 @@ pub(super) fn replacement(
         let use_it = on_use.clone();
         let detail = super::editor::stat_cells(&row.detail, row.hp_missing);
         block = block.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(L)
                 .min_h(Density::Scan.row())
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    kit::v_flex()
                         .flex_1()
                         .min_w_0()
                         .child(kit::text(Type::Body, c.text, row.name.clone()))
                         .child(
-                            div()
-                                .flex()
-                                .flex_row()
+                            kit::flex_row()
                                 .ty_small_muted()
                                 .children(detail)
                                 .children(row.source.clone().map(|s| div().ml(XS).child(s))),
@@ -544,12 +494,9 @@ pub(super) fn replacement(
                     .name(format!("Use {}", row.name))
                     .density(Density::Read)
                     .blocked(row.unavailable.clone())
-                    .on_click(cx.listener(
-                        move |root: &mut SplatRoot, _, _, cx| {
-                            use_it(root, id, all);
-                            cx.notify();
-                        },
-                    )),
+                    .on_click(kit::clicked(cx, move |root| {
+                        use_it(root, id, all);
+                    })),
                 ),
         );
     }
@@ -577,7 +524,7 @@ pub(super) fn change_rows(rows: &[(String, String, bool)]) -> Div {
     let c = colors();
     let (by_hand, applied): (Vec<_>, Vec<_>) = rows.iter().partition(|row| row.2);
     let separate = !by_hand.is_empty() && !applied.is_empty();
-    let mut block = div().flex().flex_col();
+    let mut block = kit::v_flex();
     for (at, (label, preview, by_hand_row)) in by_hand.iter().chain(&applied).enumerate() {
         if separate && at == by_hand.len() {
             block = block.child(kit::gap(S));
@@ -588,9 +535,7 @@ pub(super) fn change_rows(rows: &[(String, String, bool)]) -> Div {
             Type::Small
         };
         block = block.child(kit::target(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .child(kit::text(ty, c.muted, format!("{label}: ")))
                 .child(kit::text(ty, c.participant.changed, preview.clone())),

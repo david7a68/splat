@@ -1792,20 +1792,7 @@ mod tests {
             fights,
             fight_of_run: &crate::encounters::fight_of_run(fights),
             saved_runs,
-            saved_runs_revision: still,
-            fights_revision: still,
-            groups: &[],
-            group_blocked: None,
-            group_open: false,
-            group_discard: &|_| None,
-            arrivals_open: false,
-            blocked: None,
-            run_directory: None,
-            open_run: None,
-            open_state: String::new(),
-            open_encounter: None,
-            party: &[],
-            tables: &[],
+            ..Plan::empty(still)
         };
         add(&plan)
     }
@@ -1823,13 +1810,7 @@ mod tests {
     fn read_draws_a_session_embed_by_its_target() {
         use super::super::gpui_facade::ReadPart;
         let root = tempfile::tempdir().unwrap();
-        let campaign = crate::persistence::Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: root.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = crate::persistence::Campaign::local(Uuid::new_v4(), "Sample", root.path());
         let dir = root.path().join(crate::sessions::DEFAULT_FOLDER);
         fs::create_dir_all(&dir).unwrap();
         let last = note(&dir, 1, "The Road", LAST);

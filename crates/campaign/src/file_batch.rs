@@ -243,6 +243,16 @@ pub enum Written<T = ()> {
 }
 
 impl<T> Written<T> {
+    /// Change the returned value of a completed write, including one whose folder sync failed.
+    fn map<U>(self, change: impl FnOnce(T) -> U) -> Written<U> {
+        match self {
+            Self::Done(value) => Written::Done(change(value)),
+            Self::Unsynced(value, error) => Written::Unsynced(change(value), error),
+            Self::Refused(refusal) => Written::Refused(refusal),
+            Self::NotRestored { kept, error } => Written::NotRestored { kept, error },
+        }
+    }
+
     /// The words for a refusal or a fault, naming `path`; `None` when the write is done and
     /// synced.
     pub fn words(&self, path: &Path) -> Option<String> {
@@ -280,36 +290,21 @@ pub fn not_restored_words(path: &Path, kept: &Path, error: &io::Error) -> String
 /// Puts `after` at `path` (`None`: removes the file) only while the file holds `expected`
 /// (`None`: no file is there), then syncs the folder. See the module's text for how.
 pub fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) -> Written {
-    match write_seen(path, expected.map(Seen::Bytes), after) {
-        Written::Done(_) => Written::Done(()),
-        Written::Unsynced(_, error) => Written::Unsynced((), error),
-        Written::Refused(refusal) => Written::Refused(refusal),
-        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
-    }
+    write_seen(path, expected.map(Seen::Bytes), after).map(drop)
 }
 
 /// Removes the file at `path` only while it holds the words `seen` was made from (the read that
 /// drew a row), and gives back the exact bytes it removed (for an Undo). It never reads the
 /// file to make its own baseline.
 pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
-    match write_seen(path, Some(Seen::Print(seen)), None) {
-        Written::Done(bytes) => Written::Done(bytes.unwrap_or_default()),
-        Written::Unsynced(bytes, error) => Written::Unsynced(bytes.unwrap_or_default(), error),
-        Written::Refused(refusal) => Written::Refused(refusal),
-        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
-    }
+    write_seen(path, Some(Seen::Print(seen)), None).map(Option::unwrap_or_default)
 }
 
 /// Puts `after` at `path` only while the file holds the words `seen` was made from (what a dialog
 /// showed the DM before the DM agreed to replace it). It never reads the file to make its own
 /// baseline. It never removes the file: a file the DM agreed to lose goes by [`discard_seen`].
 pub fn replace_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
-    match write_seen(path, Some(Seen::Print(seen)), Some(after)) {
-        Written::Done(_) => Written::Done(()),
-        Written::Unsynced(_, error) => Written::Unsynced((), error),
-        Written::Refused(refusal) => Written::Refused(refusal),
-        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
-    }
+    write_seen(path, Some(Seen::Print(seen)), Some(after)).map(drop)
 }
 
 /// Deletes a file of the DM's that no Undo of Splat's can put back, only while it holds the
@@ -367,12 +362,7 @@ fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
             Written::Refused(_) | Written::NotRestored { .. } => slot.forget(),
         }
     }
-    match written {
-        Written::Done(_) => Written::Done(()),
-        Written::Unsynced(_, error) => Written::Unsynced((), error),
-        Written::Refused(refusal) => Written::Refused(refusal),
-        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
-    }
+    written.map(drop)
 }
 
 /// A new file at `path` holding `bytes`, whole: a temporary file beside it, synced, then a rename

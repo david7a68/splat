@@ -10,107 +10,10 @@
 use gpui::{App, FontStyle, FontWeight, Hsla, Pixels, Rgba, SharedString, Styled, TextAlign, px};
 use std::sync::LazyLock;
 
-/// Whose turn it is and whose is next.
-#[derive(Clone, Copy, Debug)]
-pub struct Turn {
-    pub current: Hsla,
-    pub next: Hsla,
-}
-
-/// Hit point states.
-#[derive(Clone, Copy, Debug)]
-pub struct Hp {
-    pub healthy: Hsla,
-    pub damaged: Hsla,
-    pub bloodied: Hsla,
-    pub zero: Hsla,
-    pub temp: Hsla,
-    pub unknown: Hsla,
-    pub track: Hsla,
-}
-
-/// A run participant's marks.
-#[derive(Clone, Copy, Debug)]
-pub struct Participant {
-    pub absent: Hsla,
-    pub concentrating: Hsla,
-    pub condition: Hsla,
-    pub changed: Hsla,
-}
-
-/// The sides of a fight.
-#[derive(Clone, Copy, Debug)]
-pub struct Side {
-    pub party: Hsla,
-    pub enemies: Hsla,
-    pub other: Hsla,
-}
-
-/// D&D Beyond sync states.
-#[derive(Clone, Copy, Debug)]
-pub struct Sync {
-    pub off: Hsla,
-    pub first_read: Hsla,
-    pub matching: Hsla,
-    pub pending: Hsla,
-    pub conflict: Hsla,
-    pub read_only: Hsla,
-    pub error: Hsla,
-}
-
-/// The account's connection.
-#[derive(Clone, Copy, Debug)]
-pub struct Connection {
-    pub connected: Hsla,
-    pub offline: Hsla,
-    pub busy: Hsla,
-}
-
-/// A document's save state.
-#[derive(Clone, Copy, Debug)]
-pub struct Document {
-    pub clean: Hsla,
-    pub unsaved: Hsla,
-    pub saved: Hsla,
-    pub invalid: Hsla,
-    pub external: Hsla,
-    pub read_only: Hsla,
-}
-
-/// A result's tone (`Tone`).
-#[derive(Clone, Copy, Debug)]
-pub struct ResultTones {
-    pub error: Hsla,
-    pub warning: Hsla,
-    pub success: Hsla,
-    pub info: Hsla,
-}
-
-/// Every colour token. Names say what a colour means (`docs/design-system.md`, Colour tokens).
+/// The design palette in GPUI colours, with the translucent layers used by the renderer.
 #[derive(Clone, Copy, Debug)]
 pub struct Colors {
-    pub page: Hsla,
-    pub rail: Hsla,
-    pub raised: Hsla,
-    pub well: Hsla,
-    pub hover: Hsla,
-    pub selected: Hsla,
-    pub selected_mark: Hsla,
-    pub current_row: Hsla,
-    pub hairline: Hsla,
-    pub rule: Hsla,
-    pub field_border: Hsla,
-    pub text: Hsla,
-    pub muted: Hsla,
-    pub faint: Hsla,
-    pub disabled: Hsla,
-    pub accent: Hsla,
-    pub accent_fill: Hsla,
-    pub accent_hover: Hsla,
-    pub on_accent: Hsla,
-    pub focus: Hsla,
-    pub destructive: Hsla,
-    pub recording: Hsla,
+    palette: crate::design::Colors<Hsla>,
     /// The dim layer behind a dialog.
     pub backdrop: Hsla,
     /// A raised layer's shadow.
@@ -120,14 +23,14 @@ pub struct Colors {
     /// A find's match behind its words, and the current match's, stronger (`kit::find`).
     pub found: Hsla,
     pub found_current: Hsla,
-    pub turn: Turn,
-    pub hp: Hp,
-    pub participant: Participant,
-    pub side: Side,
-    pub sync: Sync,
-    pub connection: Connection,
-    pub document: Document,
-    pub result: ResultTones,
+}
+
+impl std::ops::Deref for Colors {
+    type Target = crate::design::Colors<Hsla>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.palette
+    }
 }
 
 /// A design token's colour as a GPUI colour.
@@ -151,96 +54,23 @@ fn black(alpha: f32) -> Hsla {
 
 /// The one dark theme: the design tokens' colours, and the layers' own.
 static DARK: LazyLock<Colors> = LazyLock::new(|| {
-    let t = crate::design::colors();
+    let palette = crate::design::colors().map(color);
     Colors {
-        page: color(t.page),
-        rail: color(t.rail),
-        raised: color(t.raised),
-        well: color(t.well),
-        hover: color(t.hover),
-        selected: color(t.selected),
-        selected_mark: color(t.selected_mark),
-        current_row: color(t.current_row),
-        hairline: color(t.hairline),
-        rule: color(t.rule),
-        field_border: color(t.field_border),
-        text: color(t.text),
-        muted: color(t.muted),
-        faint: color(t.faint),
-        disabled: color(t.disabled),
-        accent: color(t.accent),
-        accent_fill: color(t.accent_fill),
-        accent_hover: color(t.accent_hover),
-        on_accent: color(t.on_accent),
-        focus: color(t.focus),
-        destructive: color(t.destructive),
-        recording: color(t.recording),
+        palette,
         // Behind a dialog, and under a layer.
         backdrop: black(120.0 / 255.0),
         shadow: black(110.0 / 255.0),
         selection: Hsla {
             a: 0.28,
-            ..color(t.accent)
+            ..palette.accent
         },
         found: Hsla {
             a: 0.22,
-            ..color(t.result.warning)
+            ..palette.result.warning
         },
         found_current: Hsla {
             a: 0.5,
-            ..color(t.result.warning)
-        },
-        turn: Turn {
-            current: color(t.turn.current),
-            next: color(t.turn.next),
-        },
-        hp: Hp {
-            healthy: color(t.hp.healthy),
-            damaged: color(t.hp.damaged),
-            bloodied: color(t.hp.bloodied),
-            zero: color(t.hp.zero),
-            temp: color(t.hp.temp),
-            unknown: color(t.hp.unknown),
-            track: color(t.hp.track),
-        },
-        participant: Participant {
-            absent: color(t.participant.absent),
-            concentrating: color(t.participant.concentrating),
-            condition: color(t.participant.condition),
-            changed: color(t.participant.changed),
-        },
-        side: Side {
-            party: color(t.side.party),
-            enemies: color(t.side.enemies),
-            other: color(t.side.other),
-        },
-        sync: Sync {
-            off: color(t.sync.off),
-            first_read: color(t.sync.first_read),
-            matching: color(t.sync.matching),
-            pending: color(t.sync.pending),
-            conflict: color(t.sync.conflict),
-            read_only: color(t.sync.read_only),
-            error: color(t.sync.error),
-        },
-        connection: Connection {
-            connected: color(t.connection.connected),
-            offline: color(t.connection.offline),
-            busy: color(t.connection.busy),
-        },
-        document: Document {
-            clean: color(t.document.clean),
-            unsaved: color(t.document.unsaved),
-            saved: color(t.document.saved),
-            invalid: color(t.document.invalid),
-            external: color(t.document.external),
-            read_only: color(t.document.read_only),
-        },
-        result: ResultTones {
-            error: color(t.result.error),
-            warning: color(t.result.warning),
-            success: color(t.result.success),
-            info: color(t.result.info),
+            ..palette.result.warning
         },
     }
 });
@@ -335,60 +165,7 @@ impl Density {
     }
 }
 
-/// The run's own type and row scale (`RunScale::fit`).
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct RunScale {
-    pub row: f32,
-    pub name: f32,
-    pub hp: f32,
-    pub hp_max: f32,
-    pub stat: f32,
-    pub condition: f32,
-    pub mark: f32,
-    pub max_width: f32,
-}
-
-pub const RUN_COMPACT: RunScale = RunScale {
-    row: 38.0,
-    name: 16.0,
-    hp: 20.0,
-    hp_max: 13.0,
-    stat: 15.0,
-    condition: 14.0,
-    mark: 12.0,
-    max_width: 560.0,
-};
-pub const RUN_REGULAR: RunScale = RunScale {
-    row: 52.0,
-    name: 18.0,
-    hp: 24.0,
-    hp_max: 15.0,
-    stat: 16.0,
-    condition: 15.0,
-    mark: 13.0,
-    max_width: 640.0,
-};
-pub const RUN_LARGE: RunScale = RunScale {
-    row: 68.0,
-    name: 22.0,
-    hp: 30.0,
-    hp_max: 18.0,
-    stat: 19.0,
-    condition: 16.0,
-    mark: 14.0,
-    max_width: 760.0,
-};
-
-impl RunScale {
-    /// The largest scale whose rows all fit `height` with no scrolling.
-    pub fn fit(height: f32, width: f32, rows: usize) -> Self {
-        let each = height / rows.max(1) as f32;
-        [RUN_LARGE, RUN_REGULAR]
-            .into_iter()
-            .find(|scale| each >= scale.row && width >= scale.max_width - 120.0)
-            .unwrap_or(RUN_COMPACT)
-    }
-}
+pub use crate::design::{RUN_COMPACT, RUN_LARGE, RUN_REGULAR, RunScale};
 
 /// The fallback order of every family (docs/design-system.md, Type: Fallback): Source Serif 4
 /// for symbols such as `× – ½`, then Phosphor.
@@ -429,88 +206,30 @@ pub mod family {
     pub const ICONS: &str = crate::gui::icons::FAMILY;
 }
 
-/// Each role in the type ramp (`docs/design-system.md`, Type). Do not add sizes outside it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Type {
-    Display,
-    Title,
-    Section,
-    Heading,
-    Body,
-    Strong,
-    Name,
-    Small,
-    Label,
-    Numeral,
-    NumeralLarge,
-    Round,
-    Prose,
-    ProseCompact,
-    ProseStrong,
-    ProseItalic,
-    StatLabel,
-    Stat,
-    Mono,
+pub use crate::design::Type;
+
+/// The design role as GPUI measures and fonts.
+pub trait TypeFace {
+    fn size_px(self) -> Pixels;
+    fn line_px(self) -> Pixels;
+    fn font_family(self) -> &'static str;
+    fn weight(self) -> FontWeight;
+    fn style(self) -> FontStyle;
+    fn font(self) -> gpui::Font;
+    fn capitals(self) -> bool;
+    fn icons() -> gpui::Font;
 }
 
-impl Type {
-    pub const ALL: [Self; 19] = [
-        Self::Display,
-        Self::Title,
-        Self::Section,
-        Self::Heading,
-        Self::Body,
-        Self::Strong,
-        Self::Name,
-        Self::Small,
-        Self::Label,
-        Self::Numeral,
-        Self::NumeralLarge,
-        Self::Round,
-        Self::Prose,
-        Self::ProseCompact,
-        Self::ProseStrong,
-        Self::ProseItalic,
-        Self::StatLabel,
-        Self::Stat,
-        Self::Mono,
-    ];
-
-    /// The size in pixels.
-    pub const fn size(self) -> Pixels {
-        px(match self {
-            Self::Display => 26.0,
-            Self::Title => 20.0,
-            Self::Section => 17.0,
-            Self::Heading | Self::Body | Self::Strong | Self::Numeral => 14.0,
-            Self::Name => 15.0,
-            Self::Small => 12.0,
-            Self::Label => 11.0,
-            Self::NumeralLarge | Self::Round => 18.0,
-            Self::Prose | Self::ProseStrong | Self::ProseItalic => 16.0,
-            Self::ProseCompact => 15.0,
-            Self::StatLabel | Self::Stat | Self::Mono => 13.0,
-        })
+impl TypeFace for Type {
+    fn size_px(self) -> Pixels {
+        px(self.size())
     }
-
-    /// The line height in pixels.
-    pub const fn line(self) -> Pixels {
-        px(match self {
-            Self::Display => 32.0,
-            Self::Title => 26.0,
-            Self::Section => 23.0,
-            Self::Heading | Self::Body | Self::Strong | Self::Name | Self::Numeral => 20.0,
-            Self::Small => 16.0,
-            Self::Label => 14.0,
-            Self::NumeralLarge | Self::Round => 22.0,
-            Self::Prose | Self::ProseStrong | Self::ProseItalic => 24.0,
-            Self::ProseCompact => 22.0,
-            Self::StatLabel | Self::Stat | Self::Mono => 18.0,
-        })
+    fn line_px(self) -> Pixels {
+        px(self.line())
     }
 
     /// The family.
-    pub const fn family(self) -> &'static str {
+    fn font_family(self) -> &'static str {
         match self {
             Self::Display | Self::Title | Self::Section => family::SERIF_TITLE,
             Self::Heading
@@ -531,7 +250,7 @@ impl Type {
     }
 
     /// The weight within the family.
-    pub const fn weight(self) -> FontWeight {
+    fn weight(self) -> FontWeight {
         match self {
             Self::Display | Self::Title | Self::Section => FontWeight::SEMIBOLD,
             Self::Heading | Self::Name | Self::Label | Self::Numeral => FontWeight::SEMIBOLD,
@@ -543,17 +262,17 @@ impl Type {
     }
 
     /// This role's font (`theme::font`).
-    pub fn font(self) -> gpui::Font {
-        self::font(self.family(), self.weight(), self.style())
+    fn font(self) -> gpui::Font {
+        self::font(self.font_family(), self.weight(), self.style())
     }
 
     /// The icon font (`family::ICONS`) at its one weight (`theme::font`).
-    pub fn icons() -> gpui::Font {
+    fn icons() -> gpui::Font {
         self::font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
     }
 
     /// Italic or upright.
-    pub const fn style(self) -> FontStyle {
+    fn style(self) -> FontStyle {
         match self {
             Self::ProseItalic => FontStyle::Italic,
             _ => FontStyle::Normal,
@@ -563,7 +282,7 @@ impl Type {
     /// `Label` is set in capitals, with +0.6 tracking (`kit::text` draws both: GPUI has no
     /// letter spacing, so it puts a hair space between the letters of each word, 0.65 px in IBM
     /// Plex at 11 px).
-    pub const fn capitals(self) -> bool {
+    fn capitals(self) -> bool {
         matches!(self, Self::Label)
     }
 }
@@ -575,16 +294,16 @@ pub trait TypeExt: Styled + Sized {
     /// a drag preview), shapes its symbols and icons alike.
     fn ty(self, ty: Type) -> Self {
         self.font(ty.font())
-            .text_size(ty.size())
-            .line_height(ty.line())
+            .text_size(ty.size_px())
+            .line_height(ty.line_px())
     }
 
     /// Icon glyphs (`gui::icons`) at a role's size and line, with the fallbacks
     /// (`Type::icons`).
     fn icon_font(self, ty: Type) -> Self {
         self.font(Type::icons())
-            .text_size(ty.size())
-            .line_height(ty.line())
+            .text_size(ty.size_px())
+            .line_height(ty.line_px())
     }
 
     /// Right-aligned text, for numbers.
@@ -684,9 +403,9 @@ pub fn install(cx: &mut App) {
         t.table_active = k.selected;
         t.table_row_border = k.hairline;
         theme.font_family = SharedString::new_static(family::UI);
-        theme.font_size = Type::Body.size();
+        theme.font_size = Type::Body.size_px();
         theme.mono_font_family = SharedString::new_static(family::MONO);
-        theme.mono_font_size = Type::Mono.size();
+        theme.mono_font_size = Type::Mono.size_px();
         theme.radius = RADIUS_CONTROL;
         theme.radius_lg = RADIUS_LAYER;
         theme.shadow = true;
@@ -757,7 +476,7 @@ mod tests {
             assert_eq!(styled.text_style().font_fallbacks, order, "{ty:?} by `ty`");
             assert_eq!(
                 styled.text_style().font_family.as_deref(),
-                Some(ty.family()),
+                Some(ty.font_family()),
                 "{ty:?} by `ty`"
             );
             let mut icons = gpui::div().icon_font(ty);
@@ -809,29 +528,8 @@ mod tests {
             same(name, a, b);
         }
         for ty in Type::ALL {
-            let token = match ty {
-                Type::Display => tokens::Type::Display,
-                Type::Title => tokens::Type::Title,
-                Type::Section => tokens::Type::Section,
-                Type::Heading => tokens::Type::Heading,
-                Type::Body => tokens::Type::Body,
-                Type::Strong => tokens::Type::Strong,
-                Type::Name => tokens::Type::Name,
-                Type::Small => tokens::Type::Small,
-                Type::Label => tokens::Type::Label,
-                Type::Numeral => tokens::Type::Numeral,
-                Type::NumeralLarge => tokens::Type::NumeralLarge,
-                Type::Round => tokens::Type::Round,
-                Type::Prose => tokens::Type::Prose,
-                Type::ProseCompact => tokens::Type::ProseCompact,
-                Type::ProseStrong => tokens::Type::ProseStrong,
-                Type::ProseItalic => tokens::Type::ProseItalic,
-                Type::StatLabel => tokens::Type::StatLabel,
-                Type::Stat => tokens::Type::Stat,
-                Type::Mono => tokens::Type::Mono,
-            };
-            assert_eq!(f32::from(ty.size()), token.size(), "{ty:?} size");
-            assert_eq!(f32::from(ty.line()), token.line(), "{ty:?} line");
+            assert_eq!(f32::from(ty.size_px()), ty.size(), "{ty:?} size");
+            assert_eq!(f32::from(ty.line_px()), ty.line(), "{ty:?} line");
         }
         for (density, token) in [
             (Density::Glance, tokens::Density::Glance),
@@ -841,7 +539,7 @@ mod tests {
             assert_eq!(f32::from(density.control()), token.control());
             assert_eq!(f32::from(density.row()), token.row());
         }
-        assert_eq!(RUN_LARGE.row, tokens::RUN_LARGE.row);
+        assert_eq!(RUN_LARGE.row, 68.0);
         assert_eq!(f32::from(L), tokens::L);
         assert_eq!(f32::from(RAIL_WIDTH), tokens::RAIL_WIDTH);
         assert_eq!(f32::from(PANEL_LEAVES_PAGE), tokens::PANEL_LEAVES_PAGE);

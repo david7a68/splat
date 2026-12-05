@@ -3593,13 +3593,7 @@ mod tests {
     #[test]
     fn integrity_d10_a_missing_configured_session_folder_blocks_access() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::from_u128(9),
-            name: "Marches".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::from_u128(9), "Marches", dir.path());
         CampaignDocument::new(&campaign).unwrap().save().unwrap();
         let path = save_folder(&campaign, "Meetings").unwrap();
         fs::create_dir_all(&path).unwrap();
@@ -5330,13 +5324,7 @@ mod tests {
     #[test]
     fn moving_storage_keeps_every_file_and_refuses_collisions() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::from_u128(9),
-            name: "Marches".into(),
-            path: dir.path().to_owned(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::from_u128(9), "Marches", dir.path());
         CampaignDocument::new(&campaign).unwrap().save().unwrap();
         let old = open_folder(&campaign).unwrap();
         let note = create_note(&old, &new_note(1, "The Bridge", "My words.")).unwrap();
@@ -5437,13 +5425,7 @@ mod tests {
     #[test]
     fn the_folder_comes_from_the_manifest_and_stays_inside_the_rules() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::from_u128(9),
-            name: "Marches".into(),
-            path: dir.path().to_owned(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::from_u128(9), "Marches", dir.path());
         CampaignDocument::new(&campaign).unwrap().save().unwrap();
         assert_eq!(folder(&campaign).unwrap(), dir.path().join(DEFAULT_FOLDER));
         assert_eq!(

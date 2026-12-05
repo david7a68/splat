@@ -178,27 +178,7 @@ pub(crate) const NO_CAMPAIGN_COPY: &str = "Campaign.md is missing, and Splat has
 
 impl Default for Campaigns {
     fn default() -> Self {
-        let mut result = Self {
-            store: None,
-            data: UserData::default(),
-            module_positions: Revised::new(HashMap::new()),
-            error: None,
-            manifest_errors: Default::default(),
-            held_manifests: Default::default(),
-            campaign_copy: None,
-            writable: false,
-            editing: None,
-            focus_name: false,
-            form_open: false,
-            add_name: String::new(),
-            add_path: String::new(),
-            name: String::new(),
-            path: String::new(),
-            results: Default::default(),
-            remote: None,
-            confirm_remove: None,
-            wants_encounters: false,
-        };
+        let mut result = Self::from_data(None, UserData::default(), false);
         match Store::user() {
             Ok(store) => {
                 result.store = Some(store);
@@ -211,6 +191,30 @@ impl Default for Campaigns {
 }
 
 impl Campaigns {
+    fn from_data(store: Option<Store>, data: UserData, writable: bool) -> Self {
+        Self {
+            store,
+            module_positions: index_modules(&data.modules),
+            data,
+            error: None,
+            manifest_errors: Default::default(),
+            held_manifests: Default::default(),
+            campaign_copy: None,
+            writable,
+            editing: None,
+            focus_name: false,
+            form_open: false,
+            add_name: String::new(),
+            add_path: String::new(),
+            name: String::new(),
+            path: String::new(),
+            results: Default::default(),
+            remote: None,
+            confirm_remove: None,
+            wants_encounters: false,
+        }
+    }
+
     /// `Add…` on a remote campaign: the import form opens for it, with a folder Splat proposes
     /// and the name field taking the keyboard.
     pub fn begin_import(&mut self, id: &str, name: &str) {
@@ -263,12 +267,12 @@ impl Campaigns {
         if self.editing.is_some() && found.is_none() {
             return Err("Choose the folder containing this campaign’s manifest.".into());
         }
-        let mut campaign = found.unwrap_or_else(|| Campaign {
-            id: self.editing.unwrap_or_else(Uuid::new_v4),
-            name: self.name.trim().into(),
-            path,
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
+        let mut campaign = found.unwrap_or_else(|| {
+            Campaign::local(
+                self.editing.unwrap_or_else(Uuid::new_v4),
+                self.name.trim(),
+                path,
+            )
         });
         if let Some(id) = self.editing {
             if campaign.id != id {
@@ -477,27 +481,7 @@ impl Campaigns {
     pub fn at(path: PathBuf) -> Self {
         let mut store = Store::at(path);
         let data = store.load().unwrap();
-        Self {
-            store: Some(store),
-            module_positions: index_modules(&data.modules),
-            data,
-            error: None,
-            manifest_errors: Default::default(),
-            held_manifests: Default::default(),
-            campaign_copy: None,
-            writable: true,
-            editing: None,
-            focus_name: false,
-            form_open: false,
-            add_name: String::new(),
-            add_path: String::new(),
-            name: String::new(),
-            path: String::new(),
-            results: Default::default(),
-            remote: None,
-            confirm_remove: None,
-            wants_encounters: false,
-        }
+        Self::from_data(Some(store), data, true)
     }
 
     /// Add `campaign` if it is new, and make it the active campaign, as the switcher does.
@@ -1569,38 +1553,12 @@ mod tests {
         for id in [first, second] {
             let folder = dir.path().join(id.to_string());
             std::fs::create_dir(&folder).unwrap();
-            data.campaigns.push(Campaign {
-                id,
-                name: "Campaign".into(),
-                path: folder,
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            });
+            data.campaigns.push(Campaign::local(id, "Campaign", folder));
         }
         for campaign in &data.campaigns {
             CampaignDocument::new(campaign).unwrap().save().unwrap();
         }
-        let mut campaigns = Campaigns {
-            store: Some(store),
-            module_positions: index_modules(&data.modules),
-            data,
-            error: None,
-            manifest_errors: Default::default(),
-            held_manifests: Default::default(),
-            campaign_copy: None,
-            writable: true,
-            editing: None,
-            focus_name: false,
-            form_open: false,
-            add_name: String::new(),
-            add_path: String::new(),
-            name: String::new(),
-            path: String::new(),
-            results: Default::default(),
-            remote: None,
-            confirm_remove: None,
-            wants_encounters: false,
-        };
+        let mut campaigns = Campaigns::from_data(Some(store), data, true);
         campaigns.select(Some(first));
         campaigns.link(Some("12".into())).unwrap();
         campaigns.select(Some(second));

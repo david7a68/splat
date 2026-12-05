@@ -298,17 +298,10 @@ pub(crate) fn shows_key(id: &ElementId, window: &Window, cx: &App) -> bool {
 
 /// A surface tells the window where it was painted.
 fn region(scope: UndoScope) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |at, _, window, cx| {
-            let scope = scope.clone();
-            drawn(window, cx, |drawn| drawn.regions.push((scope, at)));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_paint(move |at, window, cx| {
+        let scope = scope.clone();
+        drawn(window, cx, |drawn| drawn.regions.push((scope, at)));
+    })
 }
 
 /// An Undo button tells the window, at each paint, where it was painted, while its middle is in
@@ -319,25 +312,18 @@ fn register(
     order: Option<ResultOrder>,
     press: Option<Press>,
 ) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |at, _, window, cx| {
-            if !window.content_mask().bounds.contains(&at.center()) {
-                return;
-            }
-            let line = Line {
-                id: id.clone(),
-                scope: scope.clone(),
-                order,
-                press: press.clone(),
-            };
-            drawn(window, cx, |drawn| drawn.lines.push(line));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_paint(move |at, window, cx| {
+        if !window.content_mask().bounds.contains(&at.center()) {
+            return;
+        }
+        let line = Line {
+            id: id.clone(),
+            scope: scope.clone(),
+            order,
+            press: press.clone(),
+        };
+        drawn(window, cx, |drawn| drawn.lines.push(line));
+    })
 }
 
 /// The Undo look: its icon before its words. Every Undo button has it, and only this part gives

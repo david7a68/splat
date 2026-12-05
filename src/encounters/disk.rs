@@ -63,6 +63,35 @@ pub struct DiskView {
 }
 
 impl Recovery {
+    /// Apply an encounter or group's edited fields to the source the disk comparison shows.
+    pub(super) fn draft_text(
+        &self,
+        source: &str,
+        prose: Option<&str>,
+        name: &str,
+        setup_key: &str,
+        setup: &impl serde::Serialize,
+    ) -> Result<String, String> {
+        let source = self
+            .change
+            .as_ref()
+            .and_then(|change| change.text.as_deref())
+            .unwrap_or(source);
+        let revised = prose
+            .map(|words| splat::content::list_formats::with_prose(source, words))
+            .transpose()?;
+        splat::content::formats::patch_model(
+            revised.as_deref().unwrap_or(source),
+            &[
+                ("splat_name", Some(name.into())),
+                (
+                    setup_key,
+                    Some(serde_yaml_ng::to_value(setup).map_err(|e| e.to_string())?),
+                ),
+            ],
+        )
+    }
+
     /// `what` names the draft's kind in the DM's words: `encounter`, `group` or `creature`;
     /// `name` is the draft's name.
     pub fn check(
@@ -356,12 +385,8 @@ fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Compare the exact schema-2 text that Overwrite will save.
-pub(super) fn comparison_text(
-    _path: &str,
-    text: String,
-    snapshot: &super::Snapshot,
-) -> Result<String, String> {
+/// Resolve references in the draft for both the disk comparison and the write.
+pub(super) fn write_text(text: String, snapshot: &super::Snapshot) -> Result<String, String> {
     splat::content::list_formats::write_references(
         &text,
         snapshot
@@ -383,7 +408,7 @@ impl super::Encounters {
             return group.disk_view(snapshot);
         }
         draft.recovery.view(
-            &draft.comparison_text(snapshot).unwrap_or_default(),
+            &draft.write_text(snapshot).unwrap_or_default(),
             ("encounter", &draft.name),
         )
     }

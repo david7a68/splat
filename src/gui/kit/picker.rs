@@ -27,6 +27,7 @@ use super::key_list::{KeyList, ListKey};
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{Row, TextField, target};
 use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{Density, ICON_SLOT, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, InteractiveElement, IntoElement, KeyDownEvent,
@@ -563,11 +564,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             });
         let keys = part.clone();
         let field = field.list_keys(move |event, window, cx| keys.key(event, true, window, cx));
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .min_w(MIN_WIDTH)
-            .child(div().py(XS).child(field));
+        let mut content = v_flex().min_w(MIN_WIDTH).child(div().py(XS).child(field));
         if layout.matches == 0 && !words.trim().is_empty() {
             content = content.child(div().px(S).py(XS).child(super::text(
                 Type::Small,
@@ -781,9 +778,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                     .children(mark.map(|mark| super::icon(mark, Type::Body, c.text))),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                flex_row()
                     .items_baseline()
                     .gap(XS)
                     .flex_1()

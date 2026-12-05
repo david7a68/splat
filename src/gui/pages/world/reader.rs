@@ -345,7 +345,7 @@ pub(crate) fn render_reader(
     let text_focused = jump.focused(&[Field::Text], window, cx);
     let compact = host.reader(root).compact;
     let reader = &mut host.reader(root);
-    let mut column = div().flex().flex_col().w_full().pb(theme::L);
+    let mut column = kit::v_flex().w_full().pb(theme::L);
     // A link to several notes waits for the DM's choice, above the text.
     if !reader.link_choices().is_empty() {
         column = column.child(kit::text(
@@ -437,9 +437,7 @@ pub(crate) fn render_reader(
         }
     } else {
         let history = super::super::trackers::history::render(root, host, &item.entry, window, cx);
-        let related = div()
-            .flex()
-            .flex_col()
+        let related = kit::v_flex()
             .children(history)
             .child(related(host, item, index, cx));
         let fault = host.reader(root).fault_entry(item);
@@ -504,8 +502,9 @@ fn entry_text(
         item.revision(),
     );
     // The entry by its id, at its place in the notes at the press.
-    let go = cx.listener(
-        move |root: &mut SplatRoot, to: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+    let go = kit::on_edit(
+        cx,
+        move |root, to: &crate::gui::pages::reader::entry::EntryLink| {
             if let Some((_, index)) = super::world(root)
                 && let Some(to) = to.place_in(&index)
             {
@@ -514,10 +513,9 @@ fn entry_text(
                     host.take_nav(root, nav, &index);
                 }
             }
-            cx.notify();
         },
     );
-    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
+    let follow = kit::on_edit(cx, move |root, note: &str| {
         if let Some((_, index)) = super::world(root)
             && let Some(position) = index.position(id)
         {
@@ -526,7 +524,6 @@ fn entry_text(
                 host.take_nav(root, nav, &index);
             }
         }
-        cx.notify();
     });
     let view_id = host.id(("world-entry", id.as_u128() as u64));
     crate::gui::pages::reader::entry::EntryView::new(
@@ -626,7 +623,7 @@ fn text_editor(
         TextState::Failed(words) => (Some(words), false),
         TextState::Writing => (None, false),
     };
-    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
+    let follow = kit::on_edit(cx, move |root, note: &str| {
         if let Some((_, index)) = super::world(root)
             && let Some(position) = index.position(id)
             && let Some(nav) = host
@@ -635,7 +632,6 @@ fn text_editor(
         {
             host.take_nav(root, nav, &index);
         }
-        cx.notify();
     });
     // One note, one history: World's editor and Lookup's report the DM's edits and steps to
     // the note's one draft (`world::texts`), and each follows the draft's logged changes.
@@ -694,9 +690,7 @@ fn text_editor(
                 .small()
             })
         });
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(theme::S)
         .w_full()
         .children(warning)
@@ -746,9 +740,7 @@ fn text_conflict(
             Err(error) => reader.text_refused(error),
         }
     });
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(theme::S)
         .w_full()
         .child(
@@ -840,9 +832,7 @@ fn title_line(
                 .into_any_element(),
         );
     }
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .flex_wrap()
         .items_start()
         .gap_x(theme::L)
@@ -858,9 +848,7 @@ fn title_line(
             ),
         )
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(theme::XS)
@@ -921,14 +909,11 @@ fn log_field(
         }));
     let cancel = kit::Button::quiet(host.id("world-log-cancel"), "Cancel")
         .density(theme::Density::Read)
-        .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             host.reader(root).log_cancel(campaign_id, id);
-            cx.notify();
         }));
     Some(
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .flex_wrap()
             .items_center()
             .gap(theme::S)
@@ -960,20 +945,14 @@ fn faults(
 ) -> AnyElement {
     let c = theme::colors();
     let id = item.entry.id;
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .gap(theme::S)
-        .max_w(theme::READER_MEASURE);
+    let mut column = kit::v_flex().gap(theme::S).max_w(theme::READER_MEASURE);
     if let Some(line) = &facts.file_line {
         let path = campaign.path.join(&line.path);
         let whole = path.display().to_string();
         let edit = obsidian_link(&path);
         let show = file_link(&path);
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap_x(theme::S)
@@ -1056,14 +1035,10 @@ fn faults(
         column = column.child(message);
     }
     if !facts.duplicates.is_empty() {
-        let mut block = div()
-            .flex()
-            .flex_col()
-            .gap(theme::XS)
-            .child(kit::Message::new(
-                kit::Tone::Warning,
-                crate::world::model::duplicate_words(),
-            ));
+        let mut block = kit::v_flex().gap(theme::XS).child(kit::Message::new(
+            kit::Tone::Warning,
+            crate::world::model::duplicate_words(),
+        ));
         for (at, (path, words, help)) in facts.duplicates.iter().enumerate() {
             let path = path.clone();
             block = block.child(
@@ -1151,7 +1126,7 @@ fn values(
         .fold(px(0.0), |a, b| a.max(b))
         .min(VALUE_COLUMN)
         + px(1.0);
-    let mut column = div().flex().flex_col().pt(theme::L);
+    let mut column = kit::v_flex().pt(theme::L);
     for row in rows {
         let key = row.key;
         let value: AnyElement = match row.value {
@@ -1159,18 +1134,14 @@ fn values(
                 .wrap()
                 .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
                 .into_any_element(),
-            ValueShown::PlaceChoices(words) => div()
-                .flex()
-                .flex_row()
-                .items_center()
+            ValueShown::PlaceChoices(words) => kit::h_flex()
                 .gap(theme::XS)
                 .child(kit::icon(icons::WARN, theme::Type::Body, c.result.warning))
                 .child(
                     kit::Link::new(host.id("world-place-choices"), words)
                         .wrap()
-                        .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+                        .on_click(kit::clicked(cx, move |root| {
                             host.reader(root).toggle_place_choices(id);
-                            cx.notify();
                         })),
                 )
                 .into_any_element(),
@@ -1184,9 +1155,7 @@ fn values(
             ValueShown::Words(words) => {
                 kit::text(theme::Type::Body, c.text, words).into_any_element()
             }
-            ValueShown::Groups(groups) => div()
-                .flex()
-                .flex_row()
+            ValueShown::Groups(groups) => kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap_x(theme::S)
@@ -1238,9 +1207,8 @@ fn values(
                     host.id("world-in-run"),
                     kit::Status::new(icons::RUN, words, c.accent),
                 )
-                .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     host.reader(root).press_in_run(arrival);
-                    cx.notify();
                 })),
             );
         } else if let Some(join) = join_form(root, host, item, index, campaign, cx) {
@@ -1253,9 +1221,7 @@ fn values(
 /// A missing value: its name with the warning mark, then ` · Not found`, in the warning colour.
 fn missing(name: &str) -> impl IntoElement {
     let warning = theme::colors().result.warning;
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .flex_wrap()
         .items_baseline()
         .child(kit::text(theme::Type::Body, warning, missing_text(name)))
@@ -1274,10 +1240,7 @@ fn value_row(
     change: Option<AnyElement>,
 ) -> impl IntoElement {
     let c = theme::colors();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .min_h(theme::Density::Scan.row())
         .child(div().w(px(LABEL_COLUMN)).flex_none().child(kit::text(
             theme::Type::Small,
@@ -1301,9 +1264,7 @@ fn place_chooser(
 ) -> AnyElement {
     let c = theme::colors();
     let id = item.entry.id;
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .gap(theme::XS)
         .pl(px(LABEL_COLUMN))
         .child(kit::text(
@@ -1315,9 +1276,7 @@ fn place_chooser(
         let path = index.items[at].entry.path.clone();
         let to = index.items[at].entry.id;
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .child(
@@ -1391,9 +1350,7 @@ pub(super) fn picker(
             }
         })
     };
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .gap(theme::XS)
         .py(theme::S)
         .max_w(theme::FORM_WIDTH)
@@ -1477,10 +1434,7 @@ pub(super) fn picker(
                 })),
             ))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(theme::S)
                     .child(
                         kit::Button::secondary(
@@ -1538,18 +1492,13 @@ fn status_field(
             host.reader(root).set_status_text(words);
         }))
         .on_enter(move |window, cx| enter(&gpui::ClickEvent::default(), window, cx));
-    let mut block = div()
-        .flex()
-        .flex_col()
+    let mut block = kit::v_flex()
         .max_w(theme::FORM_WIDTH)
         .child(kit::field("Status", None, None, field));
     if unsaved {
         let c = theme::colors();
         block = block.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::S)
                 .child(kit::status(&kit::Status::new(
                     icons::DRAFT,
@@ -1598,9 +1547,7 @@ fn join_form(
             }
         })
     };
-    let mut form = div()
-        .flex()
-        .flex_col()
+    let mut form = kit::v_flex()
         .gap(theme::S)
         .pt(theme::M)
         .max_w(theme::FORM_WIDTH)
@@ -1609,10 +1556,7 @@ fn join_form(
     match view.stat_block {
         Some((_, name)) => {
             form = form.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(theme::S)
                     .child(kit::text(theme::Type::Small, c.muted, "Stat block"))
                     .child(kit::text(theme::Type::Body, c.text, name))
@@ -1669,7 +1613,7 @@ fn join_form(
                     .collect::<Vec<SharedString>>(),
                 chosen,
             )
-            .on_select(cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
+            .on_select(kit::on_edit(cx, move |root, at: &usize| {
                 if let (Some(side), Some((campaign, index))) = (sides.get(*at), super::world(root))
                     && let Some(position) = index.position(id)
                 {
@@ -1680,7 +1624,6 @@ fn join_form(
                         Some(&campaign),
                     );
                 }
-                cx.notify();
             })),
         ));
     }
@@ -1698,10 +1641,7 @@ fn join_form(
     ));
     let blocked = chosen_none.then_some("Choose a stat block first.");
     form = form.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(theme::S)
             .child(
                 kit::Button::secondary(host.id("world-join-add"), "Add to fight")
@@ -1727,7 +1667,7 @@ fn duplicate_values(
 ) -> AnyElement {
     let c = theme::colors();
     let id = item.entry.id;
-    let mut column = div().flex().flex_col();
+    let mut column = kit::v_flex();
     for (label, name, target) in crate::world::Reader::duplicate_rows(item, index) {
         let value = match target {
             Some(at) => kit::Link::new(host.id(("world-dup-value", at)), name)
@@ -1764,16 +1704,14 @@ fn note_text(
     let id = item.entry.id;
     // In Lookup, a plain note's prose has the reader's gap below the kind line, as every
     // entry's has. World's follows its file line.
-    let column = div()
-        .flex()
-        .flex_col()
+    let column = kit::v_flex()
         .gap(theme::S)
         .pt(if compact && facts.has_prose {
             theme::L
         } else {
             theme::S
         });
-    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
+    let follow = kit::on_edit(cx, move |root, note: &str| {
         if let Some((_, index)) = super::world(root)
             && let Some(position) = index.position(id)
             && let Some(nav) = host
@@ -1782,7 +1720,6 @@ fn note_text(
         {
             host.take_nav(root, nav, &index);
         }
-        cx.notify();
     });
     // Each host's own id: a table's typed roll and result belong to the reader that asked
     // (`roll_table::roll_state`), so Lookup never shows World's.
@@ -1968,12 +1905,10 @@ fn related(
     let c = theme::colors();
     let id = item.entry.id;
     let facts = crate::world::related::related_facts(item, index);
-    let mut column = div().flex().flex_col().max_w(theme::READER_MEASURE);
+    let mut column = kit::v_flex().max_w(theme::READER_MEASURE);
     let page_row = |cx: &mut Context<SplatRoot>, page: crate::world::related::PageFacts| {
         let at = page.position;
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .child(
                 kit::Link::new(host.id(("world-related", at)), page.name)
                     .wrap()
@@ -1993,13 +1928,7 @@ fn related(
         column = column.child(kit::heading(kit::Heading::Section("Members"), false));
         for (title, pages) in facts.members {
             if let Some(title) = title {
-                column = column.child(kit::heading(
-                    kit::Heading::Group {
-                        title: &title,
-                        count: pages.len(),
-                    },
-                    false,
-                ));
+                column = column.child(kit::group_heading(&title, pages.len(), false));
             }
             for page in pages {
                 column = column.child(page_row(cx, page));
@@ -2010,9 +1939,7 @@ fn related(
         column = column.child(kit::heading(kit::Heading::Section("History"), false));
         for (date, page) in facts.history {
             column = column.child(
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .items_start()
                     .gap(theme::S)
                     .child(
@@ -2082,9 +2009,7 @@ fn related(
         column = column.child(section.default_open(group.open));
     }
     if !facts.also.is_empty() {
-        let mut line = div()
-            .flex()
-            .flex_row()
+        let mut line = kit::flex_row()
             .flex_wrap()
             .items_center()
             .gap_x(theme::S)
@@ -2186,8 +2111,7 @@ mod both_readers {
     /// The `id:` targets drawn both left of Lookup's column (World's reader) and in it.
     fn in_both(shell: &mut Shell) -> Vec<String> {
         let edge = shell
-            .bounds("Resize Lookup column")
-            .expect("Lookup is open beside the page")
+            .expect_bounds("Resize Lookup column", "Lookup is open beside the page")
             .left();
         let mut twice: Vec<String> = probe::names()
             .into_iter()
@@ -2209,7 +2133,7 @@ mod both_readers {
     fn no_id_is_in_both_readers() {
         let mut shell = Shell::new("world-lookup-ids", Seed::Campaign);
         for _ in 0..300 {
-            if shell.read(|root| root.app.lookup.index().is_some()) {
+            if shell.read_app(|app| app.lookup.index().is_some()) {
                 break;
             }
             shell.wait(std::time::Duration::from_millis(50));

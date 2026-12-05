@@ -370,9 +370,7 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str, saves: bool) -> AnyE
     let save = stat(entry, &format!("save_{ability}"));
     let [label, score, modifier_cell] = ABILITY_CELLS;
     let name = dice_text::ability(ability).unwrap_or(ability);
-    let mut row = div()
-        .flex()
-        .flex_row()
+    let mut row = kit::flex_row()
         .gap(XS)
         .child(cell(
             label,
@@ -425,7 +423,7 @@ fn vitals(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
     } else {
         printed
     };
-    let mut line = div().flex().flex_row().flex_wrap().gap_x(L).gap_y(px(2.0));
+    let mut line = kit::flex_row().flex_wrap().gap_x(L).gap_y(px(2.0));
     for (label, text) in rows {
         let run_hp = values.filter(|_| label == "HIT POINTS").map(|values| {
             crate::design::fraction(
@@ -473,9 +471,7 @@ fn vitals(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
         } else {
             kit::text(Type::Prose, c.text, shown)
         };
-        let mut column = div()
-            .flex()
-            .flex_col()
+        let mut column = kit::v_flex()
             .pr(S)
             .child(kit::text(Type::Label, c.muted, label))
             .child(value);
@@ -514,23 +510,18 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunVal
         out.push(parts::rule());
         out.push(kit::gap(XS));
         let halves = ABILITIES.chunks(3).map(|half| {
-            div().flex().flex_col().children(
+            kit::v_flex().children(
                 half.iter()
                     .map(|ability| ability_row(out, entry, ability, saves)),
             )
         });
-        let table = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap_x(XL)
-            .children(halves);
+        let table = kit::flex_row().flex_wrap().gap_x(XL).children(halves);
         out.push(item(table));
         out.push(kit::gap(XS));
         out.push(parts::rule());
         out.push(kit::gap(XS));
     }
-    let mut details = div().flex().flex_col();
+    let mut details = kit::v_flex();
     for (key, label) in DETAILS {
         if let Some(text) = creature::detail(entry, key).filter(|text| !text.is_empty()) {
             if label == "Speed"
@@ -670,9 +661,7 @@ impl SpellLinks<'_> {
             return;
         }
         let c = colors();
-        let mut line = div()
-            .flex()
-            .flex_row()
+        let mut line = kit::flex_row()
             .flex_wrap()
             .items_center()
             .gap_x(S)

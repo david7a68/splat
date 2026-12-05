@@ -364,20 +364,7 @@ impl LibraryIndex {
         read(1 + also.len());
         let note = &loaded.notes[at];
         let facets = loaded.facets();
-        self.words.apply(
-            at,
-            |add| {
-                if let Some((old, old_facets)) = old {
-                    texts(old, old_facets, add);
-                }
-            },
-            |add| texts(note, facets[at].as_ref(), add),
-        );
-        self.facts.apply(
-            number(at),
-            old.and_then(|(_, facets)| facets),
-            facets[at].as_ref(),
-        );
+        self.update_search(at, old, Some((note, facets[at].as_ref())));
         let key = order_key(note);
         if at < self.places.len() {
             self.count(at, old.and_then(|(_, facets)| facets), false);
@@ -390,16 +377,8 @@ impl LibraryIndex {
             self.keys.push(key);
         }
         self.count(at, facets[at].as_ref(), true);
-        let row = self.order.partition_point(|&other| {
-            (&self.keys[other as usize], other) < (&self.keys[at], number(at))
-        });
-        self.order.insert(row, number(at));
-        for &other in also {
-            self.count(other, facets[other].as_ref(), false);
-            self.places[other] = Place::of(loaded, &loaded.notes[other]);
-            self.count(other, facets[other].as_ref(), true);
-        }
-        self.list();
+        self.insert_order(at);
+        self.refresh_places(loaded, also);
     }
 
     /// Note `at` of `loaded` left (it was `removed`, with its facts), and the note that was
@@ -421,23 +400,11 @@ impl LibraryIndex {
             // The moved note leaves its number's place; it is counted again at its new one.
             self.count(last, facets[at].as_ref(), false);
         }
-        if at == last {
-            read(also.len());
-            self.words
-                .apply(at, |add| texts(removed, removed_facets, add), |_| {});
-            self.facts.apply(number(at), removed_facets, None);
-        } else {
-            read(1 + also.len());
-            let (moved, moved_facets) = (&loaded.notes[at], facets[at].as_ref());
-            self.words.apply(
-                at,
-                |add| texts(removed, removed_facets, add),
-                |add| texts(moved, moved_facets, add),
-            );
-            self.words
-                .apply(last, |add| texts(moved, moved_facets, add), |_| {});
-            self.facts.apply(number(at), removed_facets, moved_facets);
-            self.facts.apply(number(last), moved_facets, None);
+        let moved = (at != last).then(|| (&loaded.notes[at], facets[at].as_ref()));
+        read(usize::from(moved.is_some()) + also.len());
+        self.update_search(at, Some((removed, removed_facets)), moved);
+        if moved.is_some() {
+            self.update_search(last, moved, None);
         }
         self.words.keep_first(last);
         let (one, two) = (self.rank[at] as usize, self.rank[last] as usize);
@@ -450,11 +417,41 @@ impl LibraryIndex {
         if at != last {
             self.places[at] = Place::of(loaded, &loaded.notes[at]);
             self.count(at, facets[at].as_ref(), true);
-            let row = self.order.partition_point(|&other| {
-                (&self.keys[other as usize], other) < (&self.keys[at], number(at))
-            });
-            self.order.insert(row, number(at));
+            self.insert_order(at);
         }
+        self.refresh_places(loaded, also);
+    }
+
+    /// Apply the same document change to both search indexes.
+    fn update_search(
+        &mut self,
+        at: usize,
+        old: Option<(&Note, Option<&Facets>)>,
+        new: Option<(&Note, Option<&Facets>)>,
+    ) {
+        let add_texts = |document: Option<(&Note, Option<&Facets>)>, add: &mut dyn FnMut(&str)| {
+            if let Some((note, facets)) = document {
+                texts(note, facets, add);
+            }
+        };
+        self.words
+            .apply(at, |add| add_texts(old, add), |add| add_texts(new, add));
+        self.facts.apply(
+            number(at),
+            old.and_then(|(_, facts)| facts),
+            new.and_then(|(_, facts)| facts),
+        );
+    }
+
+    fn insert_order(&mut self, at: usize) {
+        let row = self.order.partition_point(|&other| {
+            (&self.keys[other as usize], other) < (&self.keys[at], number(at))
+        });
+        self.order.insert(row, number(at));
+    }
+
+    fn refresh_places(&mut self, loaded: &Loaded, also: &[usize]) {
+        let facets = loaded.facets();
         for &other in also {
             self.count(other, facets[other].as_ref(), false);
             self.places[other] = Place::of(loaded, &loaded.notes[other]);
@@ -847,13 +844,7 @@ mod tests {
                 path: format!("/pack{at}").into(),
             })
             .collect();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Ashen".into(),
-            path: "/campaign".into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Ashen", "/campaign");
         let mut templates: Vec<Entry> = FACTS.iter().map(|facts| creature("x", facts)).collect();
         templates.extend(["spell", "rule", "world", "item"].map(|kind| entry("x", kind)));
         let mut notes = Vec::new();

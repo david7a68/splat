@@ -1857,6 +1857,49 @@ mod tests {
         run
     }
 
+    fn live_actor() -> (Run, usize) {
+        let run = live();
+        let actor = run.current().unwrap();
+        (run, actor)
+    }
+
+    fn live_with_targets() -> (Run, usize, Vec<usize>) {
+        let (run, actor) = live_actor();
+        (run, actor, other_rows(actor))
+    }
+
+    fn other_rows(actor: usize) -> Vec<usize> {
+        (0..3).filter(|row| *row != actor).collect()
+    }
+
+    fn dex_save(label: &str, dice: &str, kind: &str) -> RollLink {
+        RollLink::SaveDc {
+            label: label.into(),
+            ability: "Dexterity".into(),
+            dc: 14,
+            half: true,
+            damage: vec![DamagePart {
+                dice: dice.into(),
+                kind: Some(kind.into()),
+                when: None,
+            }],
+        }
+    }
+
+    fn death_glare() -> RollLink {
+        let text = "Death Glare. Wisdom Saving Throw: DC 11, one Frightened creature. Failure: If the target has 20 Hit Points or fewer, it drops to 0 Hit Points. Otherwise, the target takes 13 (3d8) Psychic damage.";
+        dice_text::find(text, "Death Glare")
+            .into_iter()
+            .find_map(|span| matches!(span.link, RollLink::SaveDc { .. }).then_some(span.link))
+            .unwrap()
+    }
+
+    #[track_caller]
+    fn roll_damage(run: &mut Run, armed: &Armed, faces: impl IntoIterator<Item = u32>) {
+        run.state.random = Random::controlled(faces);
+        run.save_damage(armed).unwrap();
+    }
+
     fn attack() -> RollLink {
         RollLink::D20 {
             what: D20::Attack,
@@ -1996,7 +2039,7 @@ mod tests {
         let mut run = live();
         run.inspiration = Some(Inspiration::Advantage);
         let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let others = other_rows(actor);
         inspired_player(&mut run, actor);
         // The tile's menu: `Roll with inspiration (advantage)`.
         run.roll_link(Ask {
@@ -2033,20 +2076,8 @@ mod tests {
 
     #[test]
     fn a_rows_menu_rolls_a_targets_save_again_and_keeps_every_target() {
-        let mut run = live();
-        let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
-        let save = RollLink::SaveDc {
-            label: "Fire Breath".into(),
-            ability: "Dexterity".into(),
-            dc: 14,
-            half: true,
-            damage: vec![DamagePart {
-                dice: "4d6".into(),
-                kind: Some("Fire".into()),
-                when: None,
-            }],
-        };
+        let (mut run, actor, others) = live_with_targets();
+        let save = fire_breath();
         // Targets with a stat block that has a Dexterity save to roll.
         let source =
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
@@ -2083,24 +2114,14 @@ mod tests {
 
     /// A save armed by `actor` against the other two rows, which have a Dexterity save.
     fn armed_save(run: &mut Run, actor: usize) -> (Armed, Vec<usize>) {
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let others = other_rows(actor);
         let source =
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let aboleth = std::sync::Arc::new(Entry::parse("Aboleth.md", source).unwrap());
         for row in &others {
             run.state.participants[*row].definition = aboleth.clone();
         }
-        let save = RollLink::SaveDc {
-            label: "Burning Hands".into(),
-            ability: "Dexterity".into(),
-            dc: 14,
-            half: true,
-            damage: vec![DamagePart {
-                dice: "3d6".into(),
-                kind: Some("Fire".into()),
-                when: None,
-            }],
-        };
+        let save = dex_save("Burning Hands", "3d6", "Fire");
         run.roll_link(ask(save, actor));
         run.target(others[0], None);
         run.target(others[1], None);
@@ -2120,8 +2141,7 @@ mod tests {
         let actor = run.current().unwrap();
         inspired_player(&mut run, actor);
         let (armed, others) = armed_save(&mut run, actor);
-        run.state.random = Random::controlled([1, 2, 3, 6]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3, 6]);
         assert!(offers_reroll(&run, others[0]) && offers_reroll(&run, others[1]));
         let die = run.reroll.as_ref().unwrap().outcome.dice()[0].1;
         // A target taken away: the roll was for both, so no row offers it now. Making it a
@@ -2171,14 +2191,12 @@ mod tests {
 
     #[test]
     fn amount_follows_the_targets_the_saves_and_the_half_marks() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         let (armed, others) = armed_save(&mut run, actor);
         run.saves.insert(others[0], 9);
         run.saves.insert(others[1], 15);
         run.half_made(&armed);
-        run.state.random = Random::controlled([1, 2, 3]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3]);
         assert_eq!(run.amount, "6");
         // The first target is taken away: the one left made its save, and takes half.
         run.target(others[0], None);
@@ -2211,14 +2229,12 @@ mod tests {
 
     #[test]
     fn a_step_that_applies_no_amount_and_a_typed_amount_leave_the_saves_damage_right() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         let (armed, others) = armed_save(&mut run, actor);
         run.saves.insert(others[0], 9);
         run.saves.insert(others[1], 15);
         run.half_made(&armed);
-        run.state.random = Random::controlled([1, 2, 3]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3]);
         assert_eq!(run.amount, "6");
         // A note is a step of the run, but it applies no amount.
         run.apply(Command::Note(actor, "Out of breath.".into()))
@@ -2238,8 +2254,7 @@ mod tests {
         run.target(others[0], None);
         assert_eq!(run.amount, "12");
         // A new roll of the damage takes the place of a typed amount.
-        run.state.random = Random::controlled([1, 1, 1]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 1, 1]);
         assert_eq!(run.amount, "3");
         // Exhaustion is a batch of conditions: it applies no amount, so the damage stays.
         run.apply(Command::Several(vec![Command::Condition(
@@ -2260,8 +2275,7 @@ mod tests {
         let (armed, others) = armed_save(&mut run, actor);
         run.target(others[1], None);
         assert_eq!(run.save_targets(), vec![others[0]]);
-        run.state.random = Random::controlled([1, 2, 3, 6]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3, 6]);
         assert!(offers_reroll(&run, others[0]));
         let die = run.reroll.as_ref().unwrap().outcome.dice()[0].1;
         // The arrow keys select another row, then the first target again.
@@ -2284,14 +2298,8 @@ mod tests {
 
     #[test]
     fn a_selection_by_the_keyboard_does_not_keep_damage_a_condition_settled() {
-        let glare = "Death Glare. Wisdom Saving Throw: DC 11, one Frightened creature. Failure: If the target has 20 Hit Points or fewer, it drops to 0 Hit Points. Otherwise, the target takes 13 (3d8) Psychic damage.";
-        let link = dice_text::find(glare, "Death Glare")
-            .into_iter()
-            .find_map(|span| matches!(span.link, RollLink::SaveDc { .. }).then_some(span.link))
-            .unwrap();
-        let mut run = live();
-        let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let link = death_glare();
+        let (mut run, actor, others) = live_with_targets();
         let source =
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let aboleth = std::sync::Arc::new(Entry::parse("Aboleth.md", source).unwrap());
@@ -2303,8 +2311,7 @@ mod tests {
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         run.target(others[0], None);
-        run.state.random = Random::controlled([2, 3, 4]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [2, 3, 4]);
         assert_eq!(run.amount, "9");
         // The keys select the target that takes no damage; its save is rolled from its menu.
         run.select(others[1]);
@@ -2316,21 +2323,14 @@ mod tests {
 
     #[test]
     fn damage_that_a_condition_settled_is_rolled_again_for_new_targets() {
-        let glare = "Death Glare. Wisdom Saving Throw: DC 11, one Frightened creature. Failure: If the target has 20 Hit Points or fewer, it drops to 0 Hit Points. Otherwise, the target takes 13 (3d8) Psychic damage.";
-        let link = dice_text::find(glare, "Death Glare")
-            .into_iter()
-            .find_map(|span| matches!(span.link, RollLink::SaveDc { .. }).then_some(span.link))
-            .unwrap();
-        let mut run = live();
-        let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let link = death_glare();
+        let (mut run, actor, others) = live_with_targets();
         run.state.participants[others[0]].set_hp(Some(30));
         run.state.participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         run.target(others[0], None);
-        run.state.random = Random::controlled([2, 3, 4]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [2, 3, 4]);
         assert_eq!(run.amount, "9");
         // The other target takes no damage by the condition, and the first is taken away:
         // the 9 was settled for the first, so it must not wait for Enter.
@@ -2453,19 +2453,9 @@ mod tests {
         let mut run = live();
         run.inspiration = Some(Inspiration::Reroll);
         let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let others = other_rows(actor);
         inspired_player(&mut run, actor);
-        let save = RollLink::SaveDc {
-            label: "Burning Hands".into(),
-            ability: "Dexterity".into(),
-            dc: 14,
-            half: true,
-            damage: vec![DamagePart {
-                dice: "3d6".into(),
-                kind: Some("Fire".into()),
-                when: None,
-            }],
-        };
+        let save = dex_save("Burning Hands", "3d6", "Fire");
         run.roll_link(ask(save, actor));
         run.target(others[0], None);
         run.target(others[1], None);
@@ -2473,8 +2463,7 @@ mod tests {
         run.saves.insert(others[1], 9);
         let armed = run.armed.clone().unwrap();
         run.half_made(&armed);
-        run.state.random = Random::controlled([1, 2, 3, 6]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3, 6]);
         assert_eq!(run.amount, "6");
         // Each target's row offers the one roll's dice.
         for row in &others {
@@ -2518,8 +2507,7 @@ mod tests {
 
     #[test]
     fn a_condition_the_run_can_tell_picks_the_damage() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         let target = (0..3).find(|row| *row != actor).unwrap();
         run.roll_link(ask(bloodied_bite(), actor));
         run.target(target, None);
@@ -2533,8 +2521,7 @@ mod tests {
 
     #[test]
     fn a_condition_only_the_dm_knows_asks_before_the_roll() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         let target = (0..3).find(|row| *row != actor).unwrap();
         let text = "Melee Attack Roll: +4, reach 5 ft. Hit: 9 (2d6 + 2) Bludgeoning damage, or 11 (2d8 + 2) Bludgeoning damage if the goat moved 20+ feet straight toward the target immediately before the hit.";
         let link = dice_text::find(text, "Ram")
@@ -2576,8 +2563,7 @@ mod tests {
 
     #[test]
     fn an_armed_attack_rolls_against_each_clicked_row_and_its_damage_fills_amount() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         run.roll_link(ask(attack(), actor));
         assert_eq!(run.panel_row(), actor);
         let target = (0..3).find(|row| *row != actor).unwrap();
@@ -2685,21 +2671,10 @@ mod tests {
 
     #[test]
     fn a_save_rolls_each_targets_save_and_its_damage_once() {
-        let mut run = live();
-        let actor = run.current().unwrap();
-        let save = RollLink::SaveDc {
-            label: "Fire Breath".into(),
-            ability: "Dexterity".into(),
-            dc: 14,
-            half: true,
-            damage: vec![DamagePart {
-                dice: "4d6".into(),
-                kind: Some("Fire".into()),
-                when: None,
-            }],
-        };
+        let (mut run, actor) = live_actor();
+        let save = fire_breath();
         run.roll_link(ask(save, actor));
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let others = other_rows(actor);
         run.target(others[0], None);
         run.target(others[1], None);
         let mut targets = run.save_targets();
@@ -2713,8 +2688,7 @@ mod tests {
             run.halved.iter().copied().collect::<Vec<_>>(),
             vec![others[0]]
         );
-        run.state.random = Random::controlled([1, 2, 3, 4]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         assert_eq!(run.amount, "10");
 
         // iter-19-R-FT1: each target says its own result, from what Enter gives it.
@@ -2770,11 +2744,7 @@ mod tests {
         let before = hp(&run);
         let log = run.state.log.len();
         // Enter: the dock applies Amount to its targets, then clears both.
-        run.apply(run.amount_command(10, super::super::dock::Act::Damage))
-            .unwrap();
-        run.amount.clear();
-        run.also.clear();
-        run.halved.clear();
+        apply_damage(&mut run, 10);
         let after = hp(&run);
         assert_eq!(
             [before[0] - after[0], before[1] - after[1]],
@@ -2912,22 +2882,17 @@ mod tests {
     }
 
     fn fire_breath() -> RollLink {
-        RollLink::SaveDc {
-            label: "Fire Breath".into(),
-            ability: "Dexterity".into(),
-            dc: 14,
-            half: true,
-            damage: vec![DamagePart {
-                dice: "4d6".into(),
-                kind: Some("Fire".into()),
-                when: None,
-            }],
-        }
+        dex_save("Fire Breath", "4d6", "Fire")
     }
 
     /// What Enter in the dock does: apply Amount to the targets, then clear Amount and them.
     fn enter(run: &mut Run) {
         let amount = run.amount.parse().unwrap();
+        apply_damage(run, amount);
+    }
+
+    #[track_caller]
+    fn apply_damage(run: &mut Run, amount: i64) {
         run.apply(run.amount_command(amount, super::super::dock::Act::Damage))
             .unwrap();
         run.amount.clear();
@@ -2948,9 +2913,7 @@ mod tests {
     /// apply, Undo, apply again, next turn, and Undo of the turn.
     #[test]
     fn a_save_finishes_when_its_damage_applies_and_undo_arms_it_again() {
-        let mut run = live();
-        let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let (mut run, actor, others) = live_with_targets();
         let (saved, failed) = (others[0], others[1]);
         run.roll_link(ask(fire_breath(), actor));
         run.target(saved, None);
@@ -2959,8 +2922,7 @@ mod tests {
         run.saves.insert(failed, 9);
         let armed = run.armed.clone().unwrap();
         run.half_made(&armed);
-        run.state.random = Random::controlled([1, 2, 3, 4]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         let before = health(&run);
         let shown = [run.row_badge(saved), run.row_badge(failed)];
         assert_eq!(
@@ -3042,9 +3004,7 @@ mod tests {
     /// action, and next turn.
     #[test]
     fn an_attacks_results_end_with_the_next_action_or_turn_and_not_with_stop() {
-        let mut run = live();
-        let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let (mut run, actor, others) = live_with_targets();
         // X4, review of PR 292: a recharge roll's result, before the attack.
         run.apply(Command::Condition(actor, "Fire Breath recharge 5-6".into()))
             .unwrap();
@@ -3097,32 +3057,21 @@ mod tests {
     }
 
     fn frost_breath() -> RollLink {
-        RollLink::SaveDc {
-            label: "Frost Breath".into(),
-            ability: "Dexterity".into(),
-            dc: 14,
-            half: true,
-            damage: vec![DamagePart {
-                dice: "2d6".into(),
-                kind: Some("Cold".into()),
-                when: None,
-            }],
-        }
+        dex_save("Frost Breath", "2d6", "Cold")
     }
 
     /// Save A applied to both others, then Next turn. Returns the row that is not the new
     /// actor, A's result on it, and the new actor.
     fn save_applied_then_next_turn(run: &mut Run) -> (usize, String, usize) {
         let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let others = other_rows(actor);
         run.roll_link(ask(fire_breath(), actor));
         for row in &others {
             run.target(*row, None);
             run.saves.insert(*row, 1);
         }
         let armed = run.armed.clone().unwrap();
-        run.state.random = Random::controlled([1, 1, 1, 1]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(run, &armed, [1, 1, 1, 1]);
         enter(run);
         let results = run.state.roll_results.clone();
         run.apply(Command::Next).unwrap();
@@ -3144,8 +3093,7 @@ mod tests {
         run.target(row, None);
         run.saves.insert(row, 1);
         let armed = run.armed.clone().unwrap();
-        run.state.random = Random::controlled([6, 6]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [6, 6]);
         assert_eq!(run.amount, "12");
         run.undo();
         assert_eq!(
@@ -3172,8 +3120,7 @@ mod tests {
         run.undo();
         assert_eq!(run.state.roll_results.get(&row), Some(&older));
         let armed = run.armed.clone().unwrap();
-        run.state.random = Random::controlled([6, 6]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [6, 6]);
         assert_eq!(run.row_badge(row).as_deref(), Some("Failed · 12 damage"));
         assert_eq!(run.state.roll_results.get(&row), None);
         run.disarm();
@@ -3246,15 +3193,14 @@ mod tests {
         let mut run = live();
         run.inspiration = Some(Inspiration::Reroll);
         let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let others = other_rows(actor);
         let (target, player) = (others[0], others[1]);
         inspired_player(&mut run, player);
         run.roll_link(ask(fire_breath(), actor));
         run.target(target, None);
         run.saves.insert(target, 1);
         let armed = run.armed.clone().unwrap();
-        run.state.random = Random::controlled([1, 2, 3, 4]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         let save_words = run.row_badge(target);
         assert!(save_words.is_some());
         enter(&mut run);
@@ -3281,8 +3227,7 @@ mod tests {
     /// its own participant, and a row that Undo takes away takes its result and target too.
     #[test]
     fn a_result_stays_with_its_participant_when_rows_move_or_go() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         run.apply(Command::AddGroup(
             super::super::tests::guard_group("Tied", 2),
             Some(15),
@@ -3295,8 +3240,7 @@ mod tests {
         run.target(old, None);
         run.target(new, None);
         let armed = run.armed.clone().unwrap();
-        run.state.random = Random::controlled([1, 2, 3, 4]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         enter(&mut run);
         let results = [old, new].map(|row| run.row_badge(row).unwrap());
         // A move changes the order, not the rows: each result stays with its participant.
@@ -3338,27 +3282,15 @@ mod tests {
 
     #[test]
     fn a_lone_target_that_saves_is_given_its_half_and_its_row_says_so() {
-        let mut run = live();
-        let actor = run.current().unwrap();
-        let save = RollLink::SaveDc {
-            label: "Fire Breath".into(),
-            ability: "Dexterity".into(),
-            dc: 14,
-            half: true,
-            damage: vec![DamagePart {
-                dice: "4d6".into(),
-                kind: Some("Fire".into()),
-                when: None,
-            }],
-        };
+        let (mut run, actor) = live_actor();
+        let save = fire_breath();
         run.roll_link(ask(save, actor));
         let target = (0..3).find(|row| *row != actor).unwrap();
         run.target(target, None);
         run.saves.insert(target, 16);
         let armed = run.armed.clone().unwrap();
         assert_eq!(run.row_badge(target), None, "no result before the damage");
-        run.state.random = Random::controlled([1, 2, 3, 4]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         assert_eq!(run.amount, "5");
         assert_eq!(
             run.row_badge(target).as_deref(),
@@ -3378,8 +3310,7 @@ mod tests {
 
     #[test]
     fn an_attack_armed_with_advantage_says_so_in_its_hint_and_on_each_row() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         let target = (0..3).find(|row| *row != actor).unwrap();
         let mut advantage = ask(attack(), actor);
         advantage.mode = Mode::Advantage;
@@ -3422,8 +3353,7 @@ mod tests {
 
     #[test]
     fn an_attack_shows_its_total_against_the_rows_ac_with_no_verdict() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         let target = (0..3).find(|row| *row != actor).unwrap();
         let armor = run.state.participants[target].armor_class.unwrap();
         run.roll_link(ask(attack(), actor));
@@ -3500,21 +3430,14 @@ mod tests {
 
     #[test]
     fn a_saves_damage_follows_its_condition_or_asks_when_the_targets_differ() {
-        let glare = "Death Glare. Wisdom Saving Throw: DC 11, one Frightened creature. Failure: If the target has 20 Hit Points or fewer, it drops to 0 Hit Points. Otherwise, the target takes 13 (3d8) Psychic damage.";
-        let link = dice_text::find(glare, "Death Glare")
-            .into_iter()
-            .find_map(|span| matches!(span.link, RollLink::SaveDc { .. }).then_some(span.link))
-            .unwrap();
-        let mut run = live();
-        let actor = run.current().unwrap();
-        let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
+        let link = death_glare();
+        let (mut run, actor, others) = live_with_targets();
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         // One target above the limit: the damage rolls.
         run.state.participants[others[0]].set_hp(Some(30));
         run.target(others[0], None);
-        run.state.random = Random::controlled([2, 3, 4]);
-        run.save_damage(&armed).unwrap();
+        roll_damage(&mut run, &armed, [2, 3, 4]);
         assert_eq!(run.amount, "9");
         // At the limit or under it: no damage rolls, and the row says so.
         run.state.participants[others[0]].set_hp(Some(20));
@@ -3544,8 +3467,7 @@ mod tests {
 
     #[test]
     fn a_target_added_after_the_roll_shows_what_enter_gives_it_not_an_older_result() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         let (armed, others) = armed_save(&mut run, actor);
         for row in &others {
             run.saves.insert(*row, 1);
@@ -3553,11 +3475,7 @@ mod tests {
         run.state.random = Random::controlled([1, 2, 3]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.amount, "6");
-        run.apply(run.amount_command(6, super::super::dock::Act::Damage))
-            .unwrap();
-        run.amount.clear();
-        run.also.clear();
-        run.halved.clear();
+        apply_damage(&mut run, 6);
         let later = *others.iter().find(|row| **row != run.selected).unwrap();
         assert_eq!(run.row_badge(later).as_deref(), Some("Failed · 6 damage"));
         // iter-20-R-FT1: the applied save is finished. Armed again, it starts afresh: the
@@ -3591,13 +3509,8 @@ mod tests {
 
     #[test]
     fn no_damage_takes_the_place_of_a_result_applied_before() {
-        let glare = "Death Glare. Wisdom Saving Throw: DC 11, one Frightened creature. Failure: If the target has 20 Hit Points or fewer, it drops to 0 Hit Points. Otherwise, the target takes 13 (3d8) Psychic damage.";
-        let link = dice_text::find(glare, "Death Glare")
-            .into_iter()
-            .find_map(|span| matches!(span.link, RollLink::SaveDc { .. }).then_some(span.link))
-            .unwrap();
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let link = death_glare();
+        let (mut run, actor) = live_actor();
         let (_, others) = armed_save(&mut run, actor);
         run.roll_link(ask(link.clone(), actor));
         let target = others[0];
@@ -3606,11 +3519,7 @@ mod tests {
         run.state.random = Random::controlled([2, 3, 4]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.amount, "9");
-        run.apply(run.amount_command(9, super::super::dock::Act::Damage))
-            .unwrap();
-        run.amount.clear();
-        run.also.clear();
-        run.halved.clear();
+        apply_damage(&mut run, 9);
         assert!(run.state.participants[target].hp().unwrap() <= 20);
         assert!(run.row_badge(target).unwrap().contains("9 damage"));
         // iter-20-R-FT1: the applied save is finished; the DM arms it again at the target.
@@ -3670,11 +3579,7 @@ mod tests {
             .iter()
             .map(|row| run.state.participants[*row].hp())
             .collect();
-        run.apply(run.amount_command(14, super::super::dock::Act::Damage))
-            .unwrap();
-        run.amount.clear();
-        run.also.clear();
-        run.halved.clear();
+        apply_damage(&mut run, 14);
         assert!(
             run.armed.is_none(),
             "iter-20-R-FT1: the applied save is finished"
@@ -3705,8 +3610,7 @@ mod tests {
 
     #[test]
     fn a_check_rolls_at_once_onto_the_actors_row_and_a_save_falls_back_to_the_modifier() {
-        let mut run = live();
-        let actor = run.current().unwrap();
+        let (mut run, actor) = live_actor();
         run.state.random = Random::controlled([12]);
         run.roll_link(ask(RollLink::d20(D20::Check, 2, "Dexterity"), actor));
         assert_eq!(

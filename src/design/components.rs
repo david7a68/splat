@@ -127,13 +127,18 @@ pub fn hp_state(hp: Option<i64>, max: Option<i64>) -> HpState {
 }
 
 pub fn hp_color(state: HpState) -> Color {
-    let hp = colors().hp;
-    match state {
-        HpState::Unknown => hp.unknown,
-        HpState::Healthy => hp.healthy,
-        HpState::Damaged => hp.damaged,
-        HpState::Bloodied => hp.bloodied,
-        HpState::Zero => hp.zero,
+    colors().hp.for_state(state)
+}
+
+impl<C> Hp<C> {
+    pub fn for_state(self, state: HpState) -> C {
+        match state {
+            HpState::Unknown => self.unknown,
+            HpState::Healthy => self.healthy,
+            HpState::Damaged => self.damaged,
+            HpState::Bloodied => self.bloodied,
+            HpState::Zero => self.zero,
+        }
     }
 }
 
@@ -193,7 +198,7 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
     Info,
     Success,
@@ -202,8 +207,11 @@ pub enum Tone {
 }
 
 impl Tone {
-    pub(super) fn parts(self) -> (&'static str, Color) {
-        let result = colors().result;
+    pub fn parts(self) -> (&'static str, Color) {
+        self.parts_in(colors().result)
+    }
+
+    pub fn parts_in<C>(self, result: ResultTones<C>) -> (&'static str, C) {
         match self {
             Self::Info => (icons::INFO, result.info),
             Self::Success => (icons::SUCCESS, result.success),

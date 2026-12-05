@@ -193,9 +193,7 @@ pub(crate) fn render_in(
                 cx.listener(move |root, _, _, cx| act(root, host, &owner, Act::Choose(None), cx)),
             ),
     );
-    let mut line = div()
-        .flex()
-        .flex_row()
+    let mut line = kit::flex_row()
         .flex_wrap()
         .items_center()
         .gap(S)
@@ -361,7 +359,7 @@ fn check_line(
         .flex()
         .items_center()
         .child(kit::text(Type::Small, c.muted, label.to_owned()));
-    let line = div().flex().flex_row().items_start().gap(S).child(name);
+    let line = kit::flex_row().items_start().gap(S).child(name);
     match check {
         Some(check) => line.child(result(host, id, label, check, view, cx)),
         None => {
@@ -382,9 +380,8 @@ fn check_line(
                 .name(format!("Enter a roll for {label}"))
                 .width(XXL * 3.0)
                 .disabled(blocked.is_some())
-                .on_change(cx.listener(move |root, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
                     state(root, host).set_typed(at, words);
-                    cx.notify();
                 }))
                 .on_enter({
                     let root = cx.entity().downgrade();
@@ -413,9 +410,7 @@ fn result(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let mut words = div()
-        .flex()
-        .flex_col()
+    let mut words = kit::v_flex()
         .flex_1()
         .min_w_0()
         .pt(px(4.0))
@@ -458,9 +453,7 @@ fn result(
     }
     let owner = id.to_owned();
     let (check_label, check_words) = (check.label.clone(), check.words.clone());
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .items_start()
         .gap(S)
         .flex_1()

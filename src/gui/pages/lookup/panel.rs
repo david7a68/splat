@@ -55,18 +55,14 @@ pub(crate) fn view(
             .icon(icons::HISTORY_BACK)
             .key("Alt+Left")
             .density(Density::Read)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.lookup.go(crate::history::Step::Back);
-                cx.notify();
             }))
     });
     let open = (host == Host::Panel)
         .then(|| open_action(lookup, false, cx))
         .flatten();
-    let title = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let title = kit::h_flex()
         .gap(XS)
         .min_h(Density::Read.control())
         .child(kit::text(Type::Heading, c.text, "Lookup"))
@@ -74,10 +70,10 @@ pub(crate) fn view(
         .child(div().flex_1())
         .children(open)
         .child(
-            IconButton::new("lookup-close", icons::CLOSE, "Close Lookup").on_click(cx.listener(
-                |root, _, _, cx| {
+            IconButton::new("lookup-close", icons::CLOSE, "Close Lookup").on_click(kit::clicked(
+                cx,
+                |root| {
                     root.app.lookup.close();
-                    cx.notify();
                 },
             )),
         );
@@ -91,9 +87,8 @@ pub(crate) fn view(
         .name(crate::lookup::SEARCH_NAME)
         .focus_selected(focus == crate::lookup::SearchFocus::Selected)
         .focus(focus == crate::lookup::SearchFocus::End)
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.lookup.set_query(words);
-            cx.notify();
         }))
         .on_enter(super::super::settings::act(cx, |root, _, cx| {
             root.app.lookup.close_results();
@@ -123,15 +118,12 @@ pub(crate) fn view(
         .child(div().flex_1().min_w_0().child(field))
         .when(has_words, |line| {
             line.child(
-                Button::quiet("lookup-search-clear", "Clear").on_click(cx.listener(
-                    |root, _, _, cx| {
-                        root.app.lookup.clear_search();
-                        cx.notify();
-                    },
-                )),
+                Button::quiet("lookup-search-clear", "Clear").on_click(kit::clicked(cx, |root| {
+                    root.app.lookup.clear_search();
+                })),
             )
         });
-    let mut column = div().flex().flex_col().size_full().gap(XS).bg(c.page);
+    let mut column = kit::v_flex().size_full().gap(XS).bg(c.page);
     column = match host {
         Host::Panel => column.p(M).child(title),
         Host::Tile { .. } => column,
@@ -140,27 +132,22 @@ pub(crate) fn view(
     let lookup = &root.app.lookup;
     // A failed read says why and offers Retry, over the content read before it if there is any.
     if let Some(error) = lookup.error() {
-        column =
-            column.child(
-                Message::new(
-                    Tone::Error,
-                    format!("Lookup could not read the content: {error}"),
-                )
-                .action(Button::secondary("lookup-retry", "Retry").on_click(
-                    cx.listener(|root, _, _, cx| {
-                        root.app.lookup.retry_load();
-                        cx.notify();
-                    }),
-                )),
-            );
+        column = column.child(
+            Message::new(
+                Tone::Error,
+                format!("Lookup could not read the content: {error}"),
+            )
+            .action(
+                Button::secondary("lookup-retry", "Retry").on_click(kit::clicked(cx, |root| {
+                    root.app.lookup.retry_load();
+                })),
+            ),
+        );
     }
     if lookup.index().is_none() {
         if lookup.reading() {
             column = column.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(S)
                     .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
                     .child(kit::text(Type::Body, c.muted, "Reading content…")),
@@ -170,9 +157,7 @@ pub(crate) fn view(
     }
     if let Some((count, _)) = lookup.broken() {
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(S)
@@ -185,12 +170,9 @@ pub(crate) fn view(
                     c.result.error,
                 )))
                 .child(
-                    Link::new("lookup-broken-show", "Show").on_click(cx.listener(
-                        |root, _, _, cx| {
-                            root.app.lookup.show_broken();
-                            cx.notify();
-                        },
-                    )),
+                    Link::new("lookup-broken-show", "Show").on_click(kit::clicked(cx, |root| {
+                        root.app.lookup.show_broken();
+                    })),
                 ),
         );
     }
@@ -209,9 +191,8 @@ pub(crate) fn view(
             .name("Show the results")
             .density(Density::Read)
             .line_start()
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.lookup.open_results();
-                cx.notify();
             })),
         );
     }
@@ -232,9 +213,7 @@ pub(crate) fn view(
     let lookup = &root.app.lookup;
     if let Some(npc) = lookup.generated() {
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(S)
@@ -247,12 +226,9 @@ pub(crate) fn view(
                 )))
                 .child(kit::text(Type::Body, c.muted, "·"))
                 .child(
-                    Link::new("lookup-unsaved-show", "Show").on_click(cx.listener(
-                        |root, _, _, cx| {
-                            root.app.lookup.show_card();
-                            cx.notify();
-                        },
-                    )),
+                    Link::new("lookup-unsaved-show", "Show").on_click(kit::clicked(cx, |root| {
+                        root.app.lookup.show_card();
+                    })),
                 ),
         );
     }
@@ -295,9 +271,8 @@ pub(crate) fn open_action(
     let action = Button::quiet("lookup-open", words)
         .density(Density::Read)
         .blocked(lookup.open_reason())
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_click(kit::clicked(cx, |root| {
             root.app.lookup.press_open();
-            cx.notify();
         }));
     Some(if own_line {
         action.line_start()
@@ -420,7 +395,7 @@ pub(crate) fn fitted_detail(detail: &str, fits: &dyn Fn(&str) -> bool) -> String
 /// A result row's detail line, its fault marks in their tones (as on a Library row).
 fn detail_line(fitted: &str) -> gpui::Div {
     let c = colors();
-    let mut line = div().flex().flex_row().items_baseline().flex_none();
+    let mut line = kit::flex_row().items_baseline().flex_none();
     let mut rest = format!("{DETAIL_SEPARATOR}{fitted}");
     while !rest.is_empty() {
         let next = [
@@ -448,7 +423,7 @@ fn results(root: &mut SplatRoot, width: gpui::Pixels, cx: &mut Context<SplatRoot
     let c = colors();
     let lookup = &root.app.lookup;
     let count = lookup.result_count();
-    let mut list = div().flex().flex_col();
+    let mut list = kit::v_flex();
     if count == 0 {
         list = list.child(kit::text(
             Type::Body,
@@ -488,9 +463,8 @@ fn results(root: &mut SplatRoot, width: gpui::Pixels, cx: &mut Context<SplatRoot
             .hint("List every match, without more typing")
             .density(Density::Read)
             .line_start()
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.lookup.show_all_results();
-                cx.notify();
             })),
         );
     }
@@ -513,18 +487,13 @@ fn result_row(
     let fitted = match root.pages.lookup.fitted.1.get(&key) {
         Some(fitted) => fitted.clone(),
         None => {
-            // The measure needs the window mutably; `fitted_detail` asks it many times.
             let measured = std::cell::Cell::new(1usize);
-            let fitted = {
-                let measure = std::cell::RefCell::new(&mut *window);
-                let left =
-                    room - kit::text::width(&mut measure.borrow_mut(), Type::Body, &row.title);
-                fitted_detail(&row.detail, &|words| {
-                    measured.set(measured.get() + 1);
-                    let words = format!("{DETAIL_SEPARATOR}{words}");
-                    kit::text::width(&mut measure.borrow_mut(), Type::Small, &words) <= left
-                })
-            };
+            let left = room - kit::text::width(window, Type::Body, &row.title);
+            let fitted = fitted_detail(&row.detail, &|words| {
+                measured.set(measured.get() + 1);
+                let words = format!("{DETAIL_SEPARATOR}{words}");
+                kit::text::width(window, Type::Small, &words) <= left
+            });
             #[cfg(test)]
             {
                 root.pages.lookup.measured += measured.get();
@@ -537,14 +506,11 @@ fn result_row(
         Row::new(("lookup-result", at), full.clone())
             .height(RESULT_ROW)
             .selected(row.selected)
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 root.app.lookup.choose_result(at, false);
-                cx.notify();
             }))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .items_baseline()
                     .min_w_0()
                     .overflow_hidden()
@@ -581,9 +547,8 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             actions.push(
                 Button::quiet(("lookup-new", at), format!("{word} “{name}”"))
                     .density(Density::Read)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         root.app.lookup.create_named(&kind);
-                        cx.notify();
                     })),
             );
         }
@@ -592,9 +557,8 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         actions.push(
             Button::quiet("lookup-generate", "Generate NPC")
                 .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.lookup.generate();
-                    cx.notify();
                 })),
         );
     }
@@ -610,27 +574,18 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         return div().into_any_element();
     };
     let (sources, problems) = lookup.generator_facts();
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .gap(XS)
         .child(kit::rule())
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "Generated NPC",
-                count: 0,
-            },
-            false,
-        ))
+        .child(kit::group_heading("Generated NPC", 0, false))
         .child(kit::field(
             "Name",
             None,
             None,
             TextField::new("lookup-npc-name", npc.name.clone())
                 .name("NPC name")
-                .on_change(cx.listener(|root, words: &str, _, cx| {
+                .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                     root.app.lookup.set_generated_name(words);
-                    cx.notify();
                 })),
         ));
     for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
@@ -641,9 +596,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     }
     if sources.is_empty() && problems.is_empty() {
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(S)
@@ -655,9 +608,8 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 .child(
                     Link::new("lookup-own-names", crate::lookup::USE_OWN_NAMES)
                         .small()
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.lookup.generated_to_world();
-                            cx.notify();
                         })),
                 ),
         );
@@ -671,9 +623,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         };
         let path = path.to_owned();
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(XS)
@@ -681,9 +631,8 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 .child(
                     Link::new(("lookup-card-source", at), path.clone())
                         .wrap()
-                        .on_click(cx.listener(move |root, _, _, cx| {
+                        .on_click(kit::clicked(cx, move |root| {
                             crate::gui::pages::world::panes::open_note(root, &path);
-                            cx.notify();
                         })),
                 ),
         );
@@ -700,9 +649,8 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                     )
                     .density(Density::Read)
                     .hint(problem.marker.clone())
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         crate::gui::pages::world::panes::open_note(root, &path);
-                        cx.notify();
                     })),
                 ),
             ),
@@ -721,22 +669,19 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     column
         .child(kit::button::line([
             save.density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.lookup.save_generated();
-                    cx.notify();
                 })),
             Button::secondary("lookup-reroll", "Reroll")
                 .icon(icons::DICE)
                 .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.lookup.generate();
-                    cx.notify();
                 })),
             Button::quiet("lookup-discard-npc", "Discard")
                 .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.lookup.discard_generated();
-                    cx.notify();
                 })),
         ]))
         .into_any_element()
@@ -763,9 +708,7 @@ fn written(
         crate::lookup::WrittenIn::Session(_) => "Open this session",
         crate::lookup::WrittenIn::Event(_) => "Open on the timeline",
     };
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .gap(XS)
         .child(kit::text(Type::Display, c.text, note.title.clone()))
         .child(kit::text(Type::Small, c.muted, note.detail.clone()))
@@ -773,9 +716,8 @@ fn written(
             Button::quiet("lookup-written-open", place)
                 .icon(icons::OPEN_OUT)
                 .density(Density::Read)
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     root.app.lookup.open_written_place(at);
-                    cx.notify();
                 })),
         )
         .child(kit::gap(L));

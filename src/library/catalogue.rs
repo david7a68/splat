@@ -792,6 +792,18 @@ pub struct Note {
     pub owner: Owner,
 }
 impl Note {
+    fn from_entry(entry: Entry, text: String, owner: Owner) -> Self {
+        Self {
+            path: entry.path.clone(),
+            text: crate::design::memo::Revised::new(text),
+            entry: Some(entry),
+            error: None,
+            fault: None,
+            manifest_gone: false,
+            owner,
+        }
+    }
+
     pub fn is_manifest(&self) -> bool {
         // A readable note is a manifest only by its kind; the file name and the kind line are
         // guesses for a note that cannot be read.
@@ -879,7 +891,7 @@ impl Note {
             return (section == Section::All || self.section() == section)
                 .then_some(Rank::typed(0));
         }
-        if query.names_facts() && !facets.is_some_and(|facets| query.matches_facts(facets)) {
+        if !query.accepts_facts(facets) {
             return None;
         }
         if words.is_empty() {
@@ -3505,6 +3517,15 @@ fn problem_note(
     })
 }
 
+/// Use the bytes that were parsed when the folder was read, if available.
+fn folder_text(folder: &content::Folder, root: &Path, path: &str) -> Result<String, String> {
+    let full = note_path(root, path)?;
+    match folder.text(path) {
+        Some(text) => Ok(text.to_owned()),
+        None => fs::read_to_string(full).map_err(|error| FileFault::read(path, &error).message()),
+    }
+}
+
 pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
     let mut notes = Vec::new();
     if let Some(module) = module {
@@ -3513,24 +3534,16 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(&module.path))?;
         let folder = content::read_folder(&path)?;
-        let (entries, mut errors) = (folder.entries.clone(), folder.errors.clone());
+        let mut errors = folder.errors.clone();
         let manifest_path = crate::content_workspace::manifest_path_in(&folder, module);
-        let has_manifest = entries.iter().any(|entry| entry.kind == "package");
+        let has_manifest = folder.entries.iter().any(|entry| entry.kind == "package");
         let missing_manifest = !has_manifest
             && !crate::content_workspace::manifest_file_exists(module, &manifest_path);
-        // The folder was just read; its texts are the ones these entries came from.
-        let text_of = |path: &str| -> Result<String, String> {
-            let full = note_path(&module.path, path)?;
-            match folder.text(path) {
-                Some(text) => Ok(text.to_owned()),
-                None => fs::read_to_string(full).map_err(|e| FileFault::read(path, &e).message()),
-            }
-        };
         if !has_manifest
             && !missing_manifest
             && !errors.iter().any(|error| error.path == manifest_path)
         {
-            let message = text_of(&manifest_path)
+            let message = folder_text(&folder, &module.path, &manifest_path)
                 .and_then(|text| Entry::parse(&manifest_path, &text))
                 .err();
             if let Some(message) = message {
@@ -3540,18 +3553,14 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
                 });
             }
         }
-        for entry in entries {
-            let text = text_of(&entry.path)?;
-            let mismatched = entry.kind == "package" && entry.id != module.id;
-            notes.push(Note {
-                path: entry.path.clone(),
-                text: crate::design::memo::Revised::new(text),
-                entry: (!mismatched).then_some(entry),
-                error: mismatched.then(|| "Package details have another identity. Replace with the registered details, or restore the original id.".into()),
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Package(module.clone()),
-            });
+        for entry in &folder.entries {
+            let text = folder_text(&folder, &module.path, &entry.path)?;
+            let mut note = Note::from_entry(entry.clone(), text, Owner::Package(module.clone()));
+            if entry.kind == "package" && entry.id != module.id {
+                note.entry = None;
+                note.error = Some("Package details have another identity. Replace with the registered details, or restore the original id.".into());
+            }
+            notes.push(note);
         }
         if missing_manifest {
             notes.push(Note {
@@ -3577,15 +3586,7 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
             let text = content::definitions::source_file(&entry.path)
                 .ok_or("Missing built-in note")?
                 .to_owned();
-            notes.push(Note {
-                path: entry.path.clone(),
-                text: crate::design::memo::Revised::new(text),
-                entry: Some(entry),
-                error: None,
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Builtin,
-            });
+            notes.push(Note::from_entry(entry, text, Owner::Builtin));
         }
     }
     notes.sort_by_cached_key(|n| natural_key(n.name()));
@@ -3628,30 +3629,15 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         let owner = Owner::Campaign(campaign.clone());
         match content::read_folder(&campaign.path) {
             Ok(folder) => {
-                let (entries, errors) = (folder.entries.clone(), folder.errors.clone());
-                let text_of = |path: &str| -> Result<String, String> {
-                    let full = note_path(&campaign.path, path)?;
-                    match folder.text(path) {
-                        Some(text) => Ok(text.to_owned()),
-                        None => fs::read_to_string(full)
-                            .map_err(|e| FileFault::read(path, &e).message()),
-                    }
-                };
-                for entry in entries.into_iter().filter(|e| {
+                for entry in folder.entries.iter().filter(|e| {
                     e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)
                 }) {
-                    let text = text_of(&entry.path)?;
-                    all.notes.0.push(Note {
-                        path: entry.path.clone(),
-                        text: crate::design::memo::Revised::new(text),
-                        entry: Some(entry),
-                        error: None,
-                        fault: None,
-                        manifest_gone: false,
-                        owner: owner.clone(),
-                    });
+                    let text = folder_text(&folder, &campaign.path, &entry.path)?;
+                    all.notes
+                        .0
+                        .push(Note::from_entry(entry.clone(), text, owner.clone()));
                 }
-                for error in errors {
+                for error in folder.errors.iter().cloned() {
                     all.notes
                         .0
                         .push(problem_note(&campaign.path, &folder, error, owner.clone())?);
@@ -3716,15 +3702,7 @@ pub fn catalogue_subtitles(
         notes: catalogue
             .entries
             .values()
-            .map(|e| Note {
-                path: e.entry.path.clone(),
-                text: crate::design::memo::Revised::default(),
-                entry: Some(e.entry.clone()),
-                error: None,
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Builtin,
-            })
+            .map(|e| Note::from_entry(e.entry.clone(), String::new(), Owner::Builtin))
             .collect::<Vec<_>>()
             .into(),
         ..Default::default()

@@ -14,6 +14,8 @@
 //! line (a status, a muted line, or a spinner with a word), and an optional quiet action at the
 //! row's right edge. The row is one `Density::Read` control high whatever it holds.
 use super::{Button, Message, Status, label, status};
+use crate::gui::kit::{h_flex, v_flex};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, Div, IntoElement, ParentElement, RenderOnce, SharedString, Styled, div, prelude::*,
@@ -67,19 +69,13 @@ impl HeadingRow {
                 .text_color(c.muted)
                 .child(words)
                 .into_any_element(),
-            HeadingNote::Busy(words) => div()
-                .flex()
-                .flex_row()
-                .items_center()
+            HeadingNote::Busy(words) => h_flex()
                 .gap(XS)
                 .child(gpui_component::spinner::Spinner::new().color(c.muted))
                 .child(div().ty(Type::Body).text_color(c.muted).child(words))
                 .into_any_element(),
         });
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        h_flex()
             .gap(S)
             .h(Density::Read.control())
             .child(label(self.title, 0))
@@ -109,10 +105,8 @@ impl ValueBlock<AfterHeading> {
     pub fn new(row: HeadingRow, first: bool) -> Self {
         // The heading's words, not its row, start `L` below the item before: the row centres
         // them, so its top comes up by their inset in the row.
-        let inset = (Density::Read.control() - Type::Label.line()) / 2.0;
-        let block = div()
-            .flex()
-            .flex_col()
+        let inset = (Density::Read.control() - Type::Label.line_px()) / 2.0;
+        let block = v_flex()
             .w_full()
             .max_w(FORM_WIDTH)
             .when(!first, |block| block.pt(L - inset))
@@ -149,10 +143,7 @@ impl ValueBlock<AfterSave> {
         if messages.is_empty() {
             return Block(self.block);
         }
-        Block(
-            self.block
-                .child(div().flex().flex_col().pt(S).gap(S).children(messages)),
-        )
+        Block(self.block.child(v_flex().pt(S).gap(S).children(messages)))
     }
 
     /// A save row with no messages of its own.

@@ -58,21 +58,18 @@ pub(super) fn render(
         // Safe first, the commit last: Close, Copy another, Edit the copy, then Add to.
         frame = frame
             .action(
-                kit::Button::quiet("copy-close", "Close").on_click(cx.listener(
-                    |root, _, _, cx| {
-                        let ctx = root.ctx.clone();
-                        root.app.follow_copy_dialog(&ctx, false);
-                        cx.notify();
-                    },
-                )),
+                kit::Button::quiet("copy-close", "Close").on_click(kit::clicked(cx, |root| {
+                    let ctx = root.ctx.clone();
+                    root.app.follow_copy_dialog(&ctx, false);
+                })),
             )
             .action(
-                kit::Button::secondary("copy-another", "Copy another").on_click(cx.listener(
-                    |root, _, _, cx| {
+                kit::Button::secondary("copy-another", "Copy another").on_click(kit::clicked(
+                    cx,
+                    |root| {
                         if let Some(dialog) = &mut root.app.copy_dialog {
                             dialog.copy_another();
                         }
-                        cx.notify();
                     },
                 )),
             );
@@ -81,24 +78,22 @@ pub(super) fn render(
         } else {
             kit::Button::primary("copy-edit", "Edit the copy")
         };
-        frame = frame.action(edit.on_click(cx.listener(|root, _, _, cx| {
+        frame = frame.action(edit.on_click(kit::clicked(cx, |root| {
             if let Some(dialog) = &mut root.app.copy_dialog {
                 dialog.edit_the_copy();
             }
             let ctx = root.ctx.clone();
             root.app.follow_copy_dialog(&ctx, false);
-            cx.notify();
         })));
         if let Some(draft) = add_to {
             frame = frame.action(
                 kit::Button::primary("copy-add-to-draft", format!("Add to {draft}")).on_click(
-                    cx.listener(|root, _, _, cx| {
+                    kit::clicked(cx, |root| {
                         if let Some(dialog) = &mut root.app.copy_dialog {
                             dialog.add_copy_to_draft();
                         }
                         let ctx = root.ctx.clone();
                         root.app.follow_copy_dialog(&ctx, false);
-                        cx.notify();
                     }),
                 ),
             );
@@ -156,11 +151,10 @@ pub(super) fn render(
                 .map(|d| (format!("{:?}/{:?}", d.0, d.1), d.2.clone())),
             chosen,
         )
-        .on_select(cx.listener(move |root, at: &usize, _, cx| {
+        .on_select(kit::on_edit(cx, move |root, at: &usize| {
             if let Some(dialog) = &mut root.app.copy_dialog {
                 dialog.set_destination(choices.get(*at).copied());
             }
-            cx.notify();
         })),
     ));
     // The dialog opens with the copy's name selected, so typing replaces it.
@@ -172,11 +166,10 @@ pub(super) fn render(
         kit::TextField::new("copy-name", dialog.name().to_owned())
             .name("Copy name")
             .focus_selected(focus_name)
-            .on_change(cx.listener(|root, words: &str, _, cx| {
+            .on_change(kit::on_edit(cx, |root, words: &str| {
                 if let Some(dialog) = &mut root.app.copy_dialog {
                     dialog.set_name(words);
                 }
-                cx.notify();
             })),
     ));
     let destination = chosen.map(|at| &destinations[at]);
@@ -191,17 +184,14 @@ pub(super) fn render(
         ));
         if !destination.0 && campaigns.active_campaign().is_some() {
             frame = frame.child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .gap(XS)
                     .child(
                         kit::Checkbox::new("copy-used", "Choose for this campaign", dialog.used())
-                            .on_click(cx.listener(|root, _, _, cx| {
+                            .on_click(kit::clicked(cx, |root| {
                                 if let Some(dialog) = &mut root.app.copy_dialog {
                                     dialog.toggle_used();
                                 }
-                                cx.notify();
                             })),
                     )
                     .child(kit::help(
@@ -210,12 +200,10 @@ pub(super) fn render(
             );
         }
     }
-    let cancel =
-        kit::Button::quiet("copy-cancel", "Cancel").on_click(cx.listener(|root, _, _, cx| {
-            let ctx = root.ctx.clone();
-            root.app.follow_copy_dialog(&ctx, false);
-            cx.notify();
-        }));
+    let cancel = kit::Button::quiet("copy-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
+        let ctx = root.ctx.clone();
+        root.app.follow_copy_dialog(&ctx, false);
+    }));
     let Some(plan) = dialog.plan() else {
         if let Some(reason) = blocked {
             frame = frame.child(kit::text(Type::Small, c.muted, reason));
@@ -280,11 +268,9 @@ pub(super) fn render(
         .iter()
         .any(|name| !shared_names.contains(name))
     {
-        frame = frame.child(kit::heading(
-            kit::Heading::Group {
-                title: &format!("Required entries: {}", plan.dependencies.len()),
-                count: 0,
-            },
+        frame = frame.child(kit::group_heading(
+            &format!("Required entries: {}", plan.dependencies.len()),
+            0,
             false,
         ));
         for name in &plan.dependencies {
@@ -293,13 +279,7 @@ pub(super) fn render(
     }
     if !plan.dependencies.is_empty() {
         frame = frame
-            .child(kit::heading(
-                kit::Heading::Group {
-                    title: "Review Markdown",
-                    count: 0,
-                },
-                false,
-            ))
+            .child(kit::group_heading("Review Markdown", 0, false))
             .child(
                 div()
                     .id("copy-review")
@@ -322,13 +302,12 @@ pub(super) fn render(
             "Copy both"
         },
     )
-    .on_click(cx.listener(|root, _, _, cx| {
+    .on_click(kit::clicked(cx, |root| {
         let destinations = CopyDialog::destinations(&root.app.campaigns);
         if let Some(dialog) = &mut root.app.copy_dialog {
             dialog.create(&destinations, &root.app.campaigns);
         }
         follow(root);
-        cx.notify();
     }));
     frame.action(cancel).action(create).into_any_element()
 }

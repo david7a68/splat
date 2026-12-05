@@ -30,13 +30,7 @@ fn folder_recovery_requires_exactly_one_matching_identity() {
 }
 
 fn campaign(root: &std::path::Path) -> Campaign {
-    let campaign = Campaign {
-        id: uuid::Uuid::new_v4(),
-        name: "Test campaign".into(),
-        path: root.into(),
-        dndbeyond_campaign_id: None,
-        dndbeyond_campaign_name: None,
-    };
+    let campaign = Campaign::local(uuid::Uuid::new_v4(), "Test campaign", root);
     if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
         crate::content_workspace::CampaignDocument::new(&campaign)
             .unwrap()

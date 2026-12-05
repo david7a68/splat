@@ -43,13 +43,7 @@ pub(super) fn render(
             .run_settings_lines(ctx, &active, &app.campaigns)
     };
     let row = root.app.encounters.run_row(&active);
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .max_w(FORM_WIDTH)
-        .pt(S)
-        .pb(L);
+    let mut column = kit::v_flex().w_full().max_w(FORM_WIDTH).pt(S).pb(L);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
     column = column.child(kit::field(
         "Run folder",
@@ -58,9 +52,8 @@ pub(super) fn render(
         TextField::new(id("run_folder"), form.folder.clone())
             .name("Run folder")
             .disabled(closed.is_some())
-            .on_change(cx.listener(|root, words: &str, _, cx| {
+            .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                 root.app.encounters.set_run_folder(words);
-                cx.notify();
             })),
     ));
     column = column.child(kit::field(
@@ -75,9 +68,8 @@ pub(super) fn render(
         )
         .width(FORM_WIDTH)
         .blocked(closed)
-        .on_select(cx.listener(|root, at: &usize, _, cx| {
+        .on_select(crate::gui::kit::on_edit(cx, |root, at: &usize| {
             root.app.encounters.set_grouping(*at);
-            cx.notify();
         })),
     ));
     let ties = form.roster_ties;
@@ -89,9 +81,8 @@ pub(super) fn render(
                 ties,
             )
             .blocked(closed)
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 root.app.encounters.set_roster_ties(!ties);
-                cx.notify();
             })),
         ),
     );
@@ -104,9 +95,8 @@ pub(super) fn render(
                 .placeholder("Inspiration rule")
                 .width(FORM_WIDTH)
                 .blocked(closed)
-                .on_select(cx.listener(|root, at: &usize, _, cx| {
+                .on_select(crate::gui::kit::on_edit(cx, |root, at: &usize| {
                     root.app.encounters.set_inspiration(*at);
-                    cx.notify();
                 })),
         ));
         if form.inspiration_unset {
@@ -116,14 +106,13 @@ pub(super) fn render(
         }
     }
     if !form.house_rules.is_empty() {
-        let mut switches = div().flex().flex_col().gap(XS);
+        let mut switches = kit::v_flex().gap(XS);
         for (at, (note, name, on)) in form.house_rules.into_iter().enumerate() {
             switches = switches.child(
                 Checkbox::new(("run-house-rule", at), name, on)
                     .blocked(closed)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         root.app.encounters.set_in_play(note, !on);
-                        cx.notify();
                     })),
             );
         }

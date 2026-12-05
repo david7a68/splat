@@ -4,6 +4,8 @@
 //! state, and the bottom group keeps its place whatever the statuses say
 //! (`docs/design-system.md`, Space, shape and density).
 use super::{SplatRoot, icons, kit, theme};
+use crate::gui::kit::{h_flex, v_flex};
+use crate::gui::theme::TypeFace;
 use crate::{NO_FIGHT_OPEN, Page, SettingsTab, draft_page, encounters, world};
 use gpui::{
     Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
@@ -51,9 +53,7 @@ pub fn render(
 ) -> gpui::Stateful<Div> {
     let c = colors();
     let page = root.app.visible_page();
-    let mut top = div()
-        .flex()
-        .flex_col()
+    let mut top = v_flex()
         .gap(RAIL_ITEM_GAP)
         .child(kit::text(Type::Title, c.text, "Splat"))
         .child(kit::gap(XS))
@@ -253,7 +253,7 @@ fn status_slot(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let app = &root.app;
-    let mut slot = div().flex().flex_col().gap(RAIL_ITEM_GAP);
+    let mut slot = v_flex().gap(RAIL_ITEM_GAP);
     if let (Some(status), Some(words)) = (
         app.sessions.rail_recording_status(),
         app.sessions.recording_detail(),
@@ -363,10 +363,9 @@ fn trackers_status(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     Some(
         kit::status_link("rail-trackers", status)
             .hint(hint)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.notes_give_way();
                 root.app.lookup.show_trackers();
-                cx.notify();
             })),
     )
 }
@@ -418,10 +417,8 @@ fn rail_status(
             word: "Connected",
             ..state
         });
-        return div()
-            .flex()
-            .flex_col()
-            .min_h(theme::Type::Small.line() * 2.0)
+        return v_flex()
+            .min_h(theme::Type::Small.line_px() * 2.0)
             .child(kit::status(&status))
             .child(div().pl(theme::ICON_SLOT - XS).child(kit::text(
                 Type::Small,
@@ -432,10 +429,7 @@ fn rail_status(
     }
     let status = kit::Status::of(&state);
     if !links {
-        let line = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let line = h_flex()
             .gap(XS)
             .child(kit::status(&status))
             .when(updating, |line| {
@@ -447,7 +441,7 @@ fn rail_status(
             });
         return if account {
             div()
-                .min_h(theme::Type::Small.line() * 2.0)
+                .min_h(theme::Type::Small.line_px() * 2.0)
                 .child(line)
                 .into_any_element()
         } else {
@@ -456,7 +450,7 @@ fn rail_status(
     }
     kit::status_link(id, status)
         .hint(full)
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             let app = &mut root.app;
             if word == "Sync stopped" {
                 app.party.wants_combat_sync = true;
@@ -479,7 +473,6 @@ fn rail_status(
                     app.go_to(page, tab);
                 }
             }
-            cx.notify();
         }))
         .into_any_element()
 }
@@ -492,9 +485,7 @@ fn lower_group(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let app = &root.app;
-    let mut lower = div()
-        .flex()
-        .flex_col()
+    let mut lower = v_flex()
         .gap(RAIL_ITEM_GAP)
         .pt(XS)
         .child(
@@ -543,7 +534,7 @@ fn lower_group(
     lower = lower.child(
         div()
             .pt(XS)
-            .min_h(theme::Type::Small.line() * 2.0)
+            .min_h(theme::Type::Small.line_px() * 2.0)
             .children(account),
     );
     lower

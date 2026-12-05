@@ -29,7 +29,7 @@ pub(super) fn render(
         .into_any_element();
     };
     let lines = settings::campaign_lines(root, false, false, Some(campaign.id), blocked);
-    let mut column = div().flex().flex_col().w_full().max_w(LIST_MEASURE).pb(L);
+    let mut column = kit::v_flex().w_full().max_w(LIST_MEASURE).pb(L);
     column = column.children(campaign_list::blocked_reason(lock));
     column = column.child(session_folder(root, lock, cx));
     column = column.child(kit::rule());
@@ -37,26 +37,16 @@ pub(super) fn render(
     let edited = campaign.clone();
     column = column
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .justify_between()
                 .w_full()
                 .max_w(FORM_WIDTH)
-                .child(kit::heading(
-                    kit::Heading::Group {
-                        title: "Folder",
-                        count: 0,
-                    },
-                    false,
-                ))
+                .child(kit::group_heading("Folder", 0, false))
                 .child(
                     Button::quiet("link-edit-details", "Edit details")
                         .blocked(blocked)
-                        .on_click(cx.listener(move |root, _, _, cx| {
+                        .on_click(kit::clicked(cx, move |root| {
                             root.app.campaigns.start_edit(&edited, true);
-                            cx.notify();
                         })),
                 ),
         )
@@ -73,9 +63,8 @@ pub(super) fn render(
     let open = root.pages.campaigns.details_open;
     let mut details = kit::QuietSection::new("link-technical", "Technical details")
         .open(open)
-        .on_toggle(cx.listener(|root, open: &bool, _, cx| {
+        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
             root.pages.campaigns.details_open = *open;
-            cx.notify();
         }));
     if open {
         details = details
@@ -117,22 +106,13 @@ fn session_folder(
     let field = TextField::new("session_folder", sessions.folder_text().to_owned())
         .name("Folder")
         .disabled(lock.is_some())
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.sessions.set_folder_text(words);
-            cx.notify();
         }));
-    let mut block = div()
-        .flex()
-        .flex_col()
+    let mut block = kit::v_flex()
         .gap(XS)
         .max_w(FORM_WIDTH)
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "Session folder",
-                count: 0,
-            },
-            false,
-        ))
+        .child(kit::group_heading("Session folder", 0, false))
         .child(field)
         .child(kit::help(
             "Inside the campaign folder, unless the path is absolute. A name such as 30 Sessions is fine.",
@@ -218,32 +198,15 @@ fn dndbeyond(
         ))
         .into_any_element()
     };
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(XS)
-        .max_w(FORM_WIDTH)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(S)
-                .child(kit::heading(
-                    kit::Heading::Group {
-                        title: "D&D Beyond",
-                        count: 0,
-                    },
-                    false,
-                ))
-                .child(note),
-        );
+    let mut block = kit::v_flex().items_start().gap(XS).max_w(FORM_WIDTH).child(
+        kit::h_flex()
+            .gap(S)
+            .child(kit::group_heading("D&D Beyond", 0, false))
+            .child(note),
+    );
     if session.is_none() {
         block = block.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(XS)
@@ -266,12 +229,11 @@ fn dndbeyond(
         Button::secondary("ddb-refresh-list", "Refresh list")
             .density(Density::Read)
             .blocked(refresh_lock)
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 if let Some(session) = refresh_session.clone() {
                     let SplatRoot { app, ctx, .. } = root;
                     app.dndbeyond.refresh_link(session, &app.campaigns, ctx);
                 }
-                cx.notify();
             })),
     );
     block = block.children(campaign_list::link_dropdown(root, lock, cx));
@@ -280,7 +242,7 @@ fn dndbeyond(
         .as_ref()
         .and_then(|c| c.dndbeyond_campaign_id.clone())
     {
-        let mut facts = div().flex().flex_row().flex_wrap().items_center().gap(S);
+        let mut facts = kit::flex_row().flex_wrap().items_center().gap(S);
         if let Some(remote) = root.app.dndbeyond.remotes().find(|remote| remote.id == id) {
             if let Some(dm) = remote.dm {
                 facts = facts.child(kit::text(Type::Body, c.text, format!("DM: {dm}")));

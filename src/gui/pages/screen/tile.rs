@@ -790,9 +790,7 @@ pub(super) fn render(
         }
     };
     let actions = (!view.actions.is_empty()).then(|| {
-        let actions = div()
-            .flex()
-            .flex_row()
+        let actions = kit::flex_row()
             .flex_none()
             .items_center()
             .gap(XS)
@@ -812,10 +810,7 @@ pub(super) fn render(
         px(0.0)
     };
     let (controls, inline, below) = if actions_below {
-        let below = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let below = kit::h_flex()
             .justify_end()
             .gap(S)
             .h(action_room)
@@ -827,10 +822,7 @@ pub(super) fn render(
     } else {
         (controls, actions, None)
     };
-    let title_line = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let title_line = kit::h_flex()
         .gap(S)
         .h(Density::Read.row())
         .flex_none()
@@ -859,9 +851,7 @@ pub(super) fn render(
                 })
                 .bg(if focused { c.accent } else { c.hairline }),
         );
-    let header = div()
-        .flex()
-        .flex_col()
+    let header = kit::v_flex()
         .child(title_line)
         .children(below)
         .child(rule)
@@ -976,9 +966,7 @@ fn body(body: Body) -> AnyElement {
     match body {
         Body::Content(content) | Body::Fills(content) => content,
         Body::Rows(rows) => rows.0,
-        Body::Empty { words, action } => div()
-            .flex()
-            .flex_col()
+        Body::Empty { words, action } => kit::v_flex()
             .items_start()
             .gap(S)
             .child(kit::text(Type::Body, c.muted, words))
@@ -1251,18 +1239,11 @@ pub(super) fn rows(
     // rows' room is known only once they are laid out.
     let revealer = {
         let scroll = scroll.clone();
-        gpui::canvas(
-            move |bounds, _, _| {
-                if let Some(at) = reveal.at(&kept_room, bounds.size.height) {
-                    scroll.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        kit::on_prepaint(move |bounds, _, _| {
+            if let Some(at) = reveal.at(&kept_room, bounds.size.height) {
+                scroll.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+            }
+        })
     };
     let name = key.element_name();
     // A narrow tile's second acts take a line under the words, in every row when any row has one.

@@ -241,9 +241,6 @@ impl State {
     }
 }
 
-/// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// Once per frame, before anything draws: a composition in a section tile is found, the
 /// window's state follows what was read, and a drag whose tile changed or went drops
 /// (`Move::Read`).
@@ -668,7 +665,7 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         )
     });
     let resumes = paused.is_some();
-    let mut steps = div().flex().flex_row().flex_wrap().items_center().gap(S);
+    let mut steps = kit::flex_row().flex_wrap().items_center().gap(S);
     if let Some((path, name, fights)) = paused {
         let words = if fights == 1 {
             format!("Resume “{name}”")
@@ -716,9 +713,7 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
                     arrange::go(root, screen::Move::Arrange { stacked: false }, window, cx);
                 })),
         );
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(kit::page_header(
             crate::Page::Screen.name(),
@@ -731,9 +726,7 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
             "No session is being played",
             Some(NOT_PLAYED_RULE),
             Some(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .gap(S)
                     .child(steps)
                     .children(waits.map(|why| kit::text(Type::Small, colors().muted, why))),
@@ -759,9 +752,7 @@ pub(crate) const NOT_PLAYED_RULE: &str = "It shows the session you play. A sessi
 /// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
 /// `Open the folder`. The rest of the campaign works.
 fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(kit::page_header(
             crate::Page::Screen.name(),
@@ -1002,9 +993,7 @@ fn footer(
     );
     Some(
         kit::target(
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .flex_none()
                 .gap(S)
                 .py(S)

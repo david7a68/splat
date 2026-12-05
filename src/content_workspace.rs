@@ -2092,16 +2092,7 @@ impl CampaignDocument {
             .map_err(splat_content::file_fault::on_read(root))?;
         campaign_manifest(&root, None)?
             .map(|entry| {
-                campaign_metadata(
-                    &entry,
-                    Campaign {
-                        id: entry.id,
-                        name: entry.name.clone(),
-                        path: root,
-                        dndbeyond_campaign_id: None,
-                        dndbeyond_campaign_name: None,
-                    },
-                )
+                campaign_metadata(&entry, Campaign::local(entry.id, entry.name.clone(), root))
             })
             .transpose()
     }
@@ -3292,13 +3283,7 @@ mod tests {
         Entry::parse(&format!("{name}.md"), &note_text(name, kind, None)).unwrap()
     }
     fn campaign(path: PathBuf) -> Campaign {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test campaign".into(),
-            path,
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Test campaign", path);
         if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()

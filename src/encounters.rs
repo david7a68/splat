@@ -1091,28 +1091,14 @@ impl Draft {
         }
     }
     fn text(&self) -> Result<String, String> {
-        let disk_source = self
-            .recovery
-            .change
-            .as_ref()
-            .and_then(|change| change.text.as_deref())
-            .unwrap_or(&self.source);
-        let source = if self.body_saved() && self.loot == self.saved_loot {
-            disk_source.to_owned()
-        } else {
-            splat::content::list_formats::with_prose(disk_source, &self.prose())?
-        };
-        let text = splat::content::formats::patch_model(
-            &source,
-            &[
-                ("splat_name", Some(self.name.clone().into())),
-                (
-                    "splat_encounter",
-                    Some(serde_yaml_ng::to_value(&self.setup).map_err(|e| e.to_string())?),
-                ),
-            ],
-        )?;
-        Ok(text)
+        let prose = (!self.body_saved() || self.loot != self.saved_loot).then(|| self.prose());
+        self.recovery.draft_text(
+            &self.source,
+            prose.as_deref(),
+            &self.name,
+            "splat_encounter",
+            &self.setup,
+        )
     }
     /// The note's own words, with the loot list at their end while the field owns it.
     fn prose(&self) -> String {
@@ -1122,18 +1108,8 @@ impl Draft {
             self.body.as_str().to_owned()
         }
     }
-    fn comparison_text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        disk::comparison_text(&self.path, self.text()?, snapshot)
-    }
     fn write_text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        splat::content::list_formats::write_references(
-            &self.text()?,
-            snapshot
-                .catalogue
-                .entries
-                .values()
-                .map(|entry| &entry.entry),
-        )
+        disk::write_text(self.text()?, snapshot)
     }
 
     fn add(&mut self, id: Uuid, party: bool) {
@@ -2422,7 +2398,7 @@ impl SearchRanked {
                 #[cfg(any(test, feature = "test-support"))]
                 SEARCH_RANKED.with(|ranked| ranked.set(ranked.get() + 1));
                 let facets = c.facets.as_ref();
-                (!parsed.names_facts() || facets.is_some_and(|f| parsed.matches_facts(f)))
+                parsed.accepts_facts(facets)
                     && (filter.is_empty() || facets.is_some_and(|f| filter.matches(f)))
                     && (!query.is_empty() || !c.party || !already(c))
             })
@@ -3731,21 +3707,15 @@ impl Encounters {
         let mut ids = Vec::new();
         for n in 0..encounters {
             let (id, name) = (Uuid::new_v4(), format!("Scale fight {n}"));
+            let group = crate::encounter_run::RunGroup::empty(
+                Uuid::new_v4(),
+                format!("Scale group {n}.md"),
+                format!("Scale group {n}"),
+            );
             groups.push(Arc::new(crate::encounter_run::RunGroup {
-                id: Uuid::new_v4(),
-                path: format!("Scale group {n}.md"),
-                name: format!("Scale group {n}"),
-                side: String::new(),
                 encounter: Some(id),
                 encounter_name: Some(name.clone()),
-                members: Vec::new(),
-                notes: String::new(),
-                xp: 0,
-                xp_unknown: Vec::new(),
-                unavailable: 0,
-                unavailable_members: Vec::new(),
-                problem: None,
-                warnings: Vec::new(),
+                ..group
             }));
             templates.push(Template {
                 path: format!("{name}.md"),

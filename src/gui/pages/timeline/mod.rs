@@ -58,9 +58,6 @@ struct Comparison {
     texts: Result<(String, String), String>,
 }
 
-/// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): save the Timeline now.
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     crate::timeline::checks::settle_length(&mut root.app.timeline, None);
@@ -205,12 +202,11 @@ pub(crate) fn render(
         } else {
             kit::Button::primary("timeline-start", label)
         }
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_click(kit::clicked(cx, |root| {
             let current = root.app.sessions.current();
             let id = root.app.timeline.add(Kind::Day, current);
             let app = &mut root.app;
             app.timeline_page.record_added(id, &mut app.timeline);
-            cx.notify();
         }));
         let body = super::page_empty(
             crate::Page::Timeline,
@@ -261,9 +257,8 @@ pub(crate) fn render(
                 .icon(icons::HISTORY_BACK)
                 .line_start()
                 .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.timeline_page.select(None);
-                    cx.notify();
                 }));
             let form = detail::render(root, &id, page_width, window, cx);
             // Narrow, the open event's pane holds the list's footer: one scope.
@@ -312,9 +307,7 @@ pub(crate) fn render(
         .border_color(colors().hairline)
         .child(form);
     page.child(
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .flex_1()
             .min_h_0()
             .w(content)
@@ -361,9 +354,7 @@ fn pane(
         .child(div().flex_1().min_h_0().child(body))
         .when(!footer.is_empty(), |pane| {
             pane.child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .gap(S)
                     .pt(S)
                     .pb(S)
@@ -594,14 +585,8 @@ fn add_strip(
         page_width - crate::gui::pages::trackers::measure::width(window, Type::Label, "ADD") - XS;
     let fits = strip_fits(window, room);
     let shown = |kind: &Kind| fits || matches!(kind, Kind::Encounter | Kind::LongRest);
-    let mut strip = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(XS)
-        .pb(S)
-        .child(label)
-        .children(ADD_KINDS.iter().filter(|kind| shown(kind)).map(|&kind| {
+    let mut strip = kit::h_flex().gap(XS).pb(S).child(label).children(
+        ADD_KINDS.iter().filter(|kind| shown(kind)).map(|&kind| {
             kit::Button::quiet(
                 SharedString::from(format!("timeline-add-{}", kind.word())),
                 add_word(kind),
@@ -615,11 +600,11 @@ fn add_strip(
             })
             .density(Density::Read)
             .blocked(blocked)
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 add_kind(root, kind);
-                cx.notify();
             }))
-        }));
+        }),
+    );
     if !fits {
         let rest: Vec<Kind> = ADD_KINDS
             .iter()
@@ -644,9 +629,8 @@ fn add_strip(
                 kit::MenuItem::new(add_word(kind))
                     .icon(kind_icon(kind))
                     .blocked(blocked)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         add_kind(root, kind);
-                        cx.notify();
                     })),
             );
         }
@@ -678,10 +662,9 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
         .placeholder("Search")
         .name("Search the timeline")
         .width(px(160.0))
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             // A filter or a search changes the list, not the open event.
             root.app.timeline_page.search = words.to_owned();
-            cx.notify();
         }));
     let mut shown: Vec<String> = vec!["All sessions".to_owned()];
     shown.extend(sessions.iter().map(|session| session.label.clone()));
@@ -698,11 +681,10 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
         Some(session_at),
     )
     .width(px(150.0))
-    .on_select(cx.listener(move |root, index: &usize, _, cx| {
+    .on_select(kit::on_edit(cx, move |root, index: &usize| {
         root.app.timeline_page.session = index
             .checked_sub(1)
             .and_then(|at| session_ids.get(at).copied());
-        cx.notify();
     }));
     let mut new_shown: Vec<String> = vec!["No session".to_owned()];
     new_shown.extend(
@@ -714,10 +696,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
         .and_then(|id| ids.iter().position(|known| *known == id))
         .map_or(0, |at| at + 1);
     let new_ids = ids;
-    let adds_to = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let adds_to = kit::h_flex()
         .gap(S)
         .child(kit::text(Type::Small, c.muted, "Adds to"))
         .child(
@@ -728,18 +707,15 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
                 Some(new_at),
             )
             .width(READER_MEASURE / 4.0)
-            .on_select(cx.listener(move |root, index: &usize, _, cx| {
+            .on_select(kit::on_edit(cx, move |root, index: &usize| {
                 let chosen = index.checked_sub(1).and_then(|at| new_ids.get(at).copied());
                 if chosen != root.app.sessions.current() {
                     root.app.timeline_page.new_events_to = Some(chosen);
                 }
-                cx.notify();
             })),
         );
     let wide = page_width >= LIST_MEASURE;
-    let row = div()
-        .flex()
-        .flex_row()
+    let row = kit::flex_row()
         .flex_wrap()
         .items_center()
         .gap(S)
@@ -757,9 +733,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
                     cx.notify();
                 }
             }));
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .gap(S)
             .child(tabs)
             .child(row)

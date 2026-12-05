@@ -31,18 +31,11 @@ thread_local! {
 /// Starts an owner's room: an invisible first child as large as the owner (which must be
 /// `relative`), less `right` at its right edge (a scroll bar's lane).
 pub fn room_start(right: Pixels) -> impl IntoElement {
-    canvas(
-        move |bounds, _, _| {
-            let mut room = bounds;
-            room.size.width = (room.size.width - right).max(px(0.0));
-            ROOMS.with(|rooms| rooms.borrow_mut().push(room));
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_prepaint(move |bounds, _, _| {
+        let mut room = bounds;
+        room.size.width = (room.size.width - right).max(px(0.0));
+        ROOMS.with(|rooms| rooms.borrow_mut().push(room));
+    })
 }
 
 /// Ends the owner's room: its last child.
@@ -90,22 +83,13 @@ pub fn attach(
     let record = anchor.clone();
     container
         .relative()
-        .child(
-            canvas(
-                move |trigger, window, _| {
-                    let room = ROOMS
-                        .with(|rooms| rooms.borrow().last().copied())
-                        .unwrap_or_else(|| window_room(window));
-                    let room = room.intersect(&window_room(window));
-                    record.set(Some(Anchor { trigger, room }));
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+        .child(super::on_prepaint(move |trigger, window, _| {
+            let room = ROOMS
+                .with(|rooms| rooms.borrow().last().copied())
+                .unwrap_or_else(|| window_room(window));
+            let room = room.intersect(&window_room(window));
+            record.set(Some(Anchor { trigger, room }));
+        }))
         .child(
             deferred(Placed {
                 id: id.clone(),

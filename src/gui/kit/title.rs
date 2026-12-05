@@ -2,6 +2,7 @@
 //! optional muted `Small` context on its baseline, the actions at the right, a hairline, then an `L`
 //! gap. The title and its context come first; the actions take the room they leave and wrap there.
 //! Never repeat the campaign name in it.
+use crate::gui::kit::{flex_row, h_flex, v_flex};
 use crate::gui::theme::{Density, L, LINE_GAP, S, Type, XS, colors};
 use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
 
@@ -26,9 +27,7 @@ pub fn page_header_with(
     actions: Vec<AnyElement>,
 ) -> Div {
     let c = colors();
-    let mut heading = div()
-        .flex()
-        .flex_row()
+    let mut heading = flex_row()
         .items_baseline()
         .gap(S + XS)
         .flex_none()
@@ -36,23 +35,16 @@ pub fn page_header_with(
     if let Some(context) = context {
         heading = heading.child(div().min_w_0().child(context));
     }
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .w_full()
         .flex_none()
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            h_flex()
                 .min_h(Density::Scan.control())
                 .gap(S)
                 .child(heading)
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
+                    flex_row()
                         .flex_wrap()
                         .flex_1()
                         .justify_end()

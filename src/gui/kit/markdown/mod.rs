@@ -20,6 +20,7 @@
 //! art or its width change: a quiet frame parses and measures nothing. The document places its
 //! rows itself (`rows::Row`: the blocks of one segment of the note): it knows each row's height,
 //! and builds only the rows near the visible part (`placed`).
+use crate::gui::theme::TypeFace;
 mod jump;
 mod keys;
 pub(crate) use keys::KeyReader;
@@ -46,6 +47,7 @@ mod viewer;
 pub(crate) use viewer::FULL_SIZE;
 
 use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{
     FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S,
     Type, TypeExt, XL, XS, colors,
@@ -1444,9 +1446,7 @@ enum Marked {
 /// rows one under the other join, so a quote drawn row by row has one bar.
 fn quoted(inner: AnyElement, quotes: usize) -> AnyElement {
     (0..quotes).fold(inner, |inner, _| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .border_l(px(2.0))
             .border_color(colors().rule)
             .pl(L - px(2.0))
@@ -1725,7 +1725,7 @@ pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
                 if look.icon {
                     icons::FAMILY
                 } else {
-                    look.role.family()
+                    look.role.font_family()
                 },
                 if look.icon {
                     FontWeight::NORMAL
@@ -1900,7 +1900,7 @@ impl Draw {
                 Block::Gap(gap) if !hidden => Some(super::gap(*gap).into_any_element()),
                 Block::Blank | Block::Hidden { .. } if !hidden => {
                     let height =
-                        Type::Prose.line() * source.map_or(1, |block| block.line_count) as f32;
+                        Type::Prose.line_px() * source.map_or(1, |block| block.line_count) as f32;
                     let comment = matches!(block, Block::Hidden { comment: true });
                     let body = div().w_full().h(height).when(comment, |body| {
                         body.child(super::text(
@@ -1917,7 +1917,7 @@ impl Draw {
                         block,
                         div()
                             .w_full()
-                            .h(Type::Prose.line())
+                            .h(Type::Prose.line_px())
                             .flex()
                             .items_center()
                             .child(super::text(
@@ -1936,7 +1936,7 @@ impl Draw {
                             .flex()
                             .items_center()
                             .w_full()
-                            .h(Type::Prose.line())
+                            .h(Type::Prose.line_px())
                             .when_some(self.prose_measure, |rule, measure| rule.max_w(measure))
                             .child(super::rule())
                             .into_any_element(),
@@ -1970,9 +1970,7 @@ impl Draw {
                     let own_spacing = !self.written
                         && !matches!(self.mode, Mode::Row { .. })
                         && (self.mode != Mode::Dense || at + 1 != self.blocks.len());
-                    let body = div()
-                        .flex()
-                        .flex_col()
+                    let body = v_flex()
                         .when_some(self.prose_measure, |block, measure| block.max_w(measure))
                         .child(self.paragraph(at, paragraph, hidden, window, cx))
                         .when(own_spacing, |block| {
@@ -2032,7 +2030,7 @@ impl Draw {
                         (!hidden).then(|| self.table(at, table, &laid, window, cx))
                     }
                     // The first frame has no width yet: the next one lays the table out.
-                    None => (!hidden).then(|| div().h(Type::Stat.line()).into_any_element()),
+                    None => (!hidden).then(|| div().h(Type::Stat.line_px()).into_any_element()),
                 },
                 Block::Fields(rows) if !hidden => {
                     Some(self.source_block(at, block, fields(rows, self.table_width, self.spacing)))
@@ -2045,11 +2043,7 @@ impl Draw {
         let inner = match elements.len() {
             0 => return None,
             1 => elements.pop()?,
-            _ => div()
-                .flex()
-                .flex_col()
-                .children(elements)
-                .into_any_element(),
+            _ => v_flex().children(elements).into_any_element(),
         };
         Some(quoted(inner, *quotes))
     }
@@ -2229,9 +2223,7 @@ impl Draw {
                     |mark, task| mark.relative().child(task),
                 )
         });
-        div()
-            .flex()
-            .flex_row()
+        flex_row()
             .child(
                 div()
                     .flex_none()
@@ -2526,9 +2518,7 @@ impl Draw {
             let row = rows::row_of(&self.rows, at).0;
             self.kept.read(cx).heights.borrow_mut().loading(row);
         }
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(XS)
             .pb(XS)
             .children(figures.iter().map(|figure| {
@@ -2646,7 +2636,7 @@ impl Draw {
                 })
             });
         let recorder = self.recorder(at);
-        let mut block = div().flex().flex_col().w_full().child(super::target(
+        let mut block = v_flex().w_full().child(super::target(
             div().child(table::draw(
                 self.part(Part::Table(at)),
                 table,
@@ -2749,14 +2739,10 @@ impl Draw {
         };
         let c = colors();
         // `S` under the table's last rule, so the buttons do not touch it.
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .pt(S)
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                flex_row()
                     .flex_wrap()
                     .items_center()
                     .gap(S)
@@ -2809,7 +2795,7 @@ impl Draw {
             .child(
                 div()
                     .mt(S)
-                    .h(Type::Body.line())
+                    .h(Type::Body.line_px())
                     .w_full()
                     .overflow_hidden()
                     .children(result.map(|result| {
@@ -3072,15 +3058,11 @@ fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyEl
     let available = width.unwrap_or(READER_MEASURE);
     let label = (available * 0.25).clamp(px(100.0), px(145.0));
     let value = (available - label - L).max(px(70.0));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap(spacing)
         .children(rows.iter().map(|row| {
             let [field, shown] = field_row(row);
-            div()
-                .flex()
-                .flex_row()
+            flex_row()
                 .gap(M)
                 .child(div().w(label).flex_none().child(super::text(
                     Type::StatLabel,

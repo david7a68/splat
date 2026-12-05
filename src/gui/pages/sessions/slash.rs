@@ -12,7 +12,7 @@ use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::slash as rules;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, px,
+    Styled, Window, px,
 };
 use splat_content_ui::note_editor::history::{Place, Snapshot};
 use splat_content_ui::note_editor::slice;
@@ -495,9 +495,7 @@ fn row(
         .selected(selected)
         .children(icon.map(|icon| kit::icon(icon, Type::Body, c.muted)))
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .min_w_0()
                 .items_baseline()
                 .child(kit::text(Type::Body, c.text, word).flex_none())
@@ -524,9 +522,7 @@ pub(crate) fn render(
             let (letters, _, _) = typed(root, cx)?;
             let found = rules::commands(&letters)?;
             let highlight = highlight.min(found.len() - 1);
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .children(found.into_iter().enumerate().map(|(row_at, command)| {
                     let view = view.clone();
                     row(
@@ -554,7 +550,7 @@ pub(crate) fn render(
                 .name("Search to link")
                 .placeholder("Search to link")
                 .focus(focus)
-                .on_change(cx.listener(|root, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, |root, words: &str| {
                     if let Some(Open {
                         stage:
                             Stage::Search {
@@ -569,7 +565,6 @@ pub(crate) fn render(
                         *highlight = 0;
                         *focus = false;
                     }
-                    cx.notify();
                 }));
             if focus
                 && let Some(Open {
@@ -579,7 +574,7 @@ pub(crate) fn render(
             {
                 *focus = false;
             }
-            let mut column = div().flex().flex_col().gap(XS).child(field);
+            let mut column = kit::v_flex().gap(XS).child(field);
             match root.app.lookup.index() {
                 None => column = column.child(kit::text(Type::Body, c.muted, "Reading content…")),
                 Some(_) if query.trim().is_empty() => {
@@ -634,16 +629,14 @@ pub(crate) fn render(
         }
         Stage::Npc { npc, error } => {
             let (saves, discards) = (view.clone(), view.clone());
-            let mut column = div().flex().flex_col().gap(S);
+            let mut column = kit::v_flex().gap(S);
             match npc {
                 Some(npc) => {
                     column = column
                         .child(kit::text(Type::Section, c.text, npc.name.clone()))
                         .child(kit::markdown(id("slash-npc-details"), npc.details()).compact());
                     column = column.child(
-                        div()
-                            .flex()
-                            .flex_row()
+                        kit::flex_row()
                             .gap(S)
                             .child(
                                 kit::Button::primary("slash-npc-save", "Save to World")

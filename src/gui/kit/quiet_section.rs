@@ -6,6 +6,7 @@
 //! gives `.open(bool)` and `.on_toggle(f)`.
 use super::{button::element_name, target};
 use crate::gui::icons;
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
@@ -109,12 +110,8 @@ impl RenderOnce for QuietSection {
             .child(super::text::text(Type::Small, c.muted, self.title.clone()));
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
-        div()
-            .flex()
-            .flex_col()
-            .child(header)
-            .when(is_open, |section| {
-                section.child(div().flex().flex_col().gap(S).pl(S).children(self.children))
-            })
+        v_flex().child(header).when(is_open, |section| {
+            section.child(v_flex().gap(S).pl(S).children(self.children))
+        })
     }
 }

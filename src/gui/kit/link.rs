@@ -6,10 +6,9 @@
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, colors};
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
-use std::rc::Rc;
 
 /// A link of `Body` words on one line (`.small()` for `Small`, `.wrap()` or `.cut()` for words
 /// of unknown length).
@@ -112,13 +111,7 @@ impl Link {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    click_handler!(on_click);
 }
 
 impl RenderOnce for Link {

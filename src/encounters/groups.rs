@@ -626,41 +626,17 @@ impl GroupDraft {
             || self.baseline.as_deref() != Some(self.source.as_str())
     }
     fn text(&self) -> Result<String, String> {
-        let disk_source = self
-            .recovery
-            .change
-            .as_ref()
-            .and_then(|change| change.text.as_deref())
-            .unwrap_or(&self.source);
-        let source = if self.notes_saved() {
-            disk_source.to_owned()
-        } else {
-            splat::content::list_formats::with_prose(disk_source, &self.notes)?
-        };
-        let text = splat::content::formats::patch_model(
-            &source,
-            &[
-                ("splat_name", Some(self.name.clone().into())),
-                (
-                    "splat_encounter_group",
-                    Some(serde_yaml_ng::to_value(&self.setup).map_err(|e| e.to_string())?),
-                ),
-            ],
-        )?;
-        Ok(text)
-    }
-    fn comparison_text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        super::disk::comparison_text(&self.path, self.text()?, snapshot)
+        let prose = (!self.notes_saved()).then(|| self.notes.as_str());
+        self.recovery.draft_text(
+            &self.source,
+            prose,
+            &self.name,
+            "splat_encounter_group",
+            &self.setup,
+        )
     }
     fn write_text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        splat::content::list_formats::write_references(
-            &self.text()?,
-            snapshot
-                .catalogue
-                .entries
-                .values()
-                .map(|entry| &entry.entry),
-        )
+        super::disk::write_text(self.text()?, snapshot)
     }
 
     pub(super) fn add(&mut self, id: Uuid) {
@@ -934,7 +910,7 @@ impl GroupDraft {
     /// The group's disk conflict as data.
     pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<super::disk::DiskView> {
         self.recovery
-            .view(&self.comparison_text(snapshot).ok()?, ("group", &self.name))
+            .view(&self.write_text(snapshot).ok()?, ("group", &self.name))
     }
     /// The DM's choice in the group's disk conflict: `keep` takes the file's place and text as
     /// the baseline, else the group's file is read again.
@@ -1203,23 +1179,13 @@ pub(super) fn claimed(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<RunGroup
                 || "Two files claim this group.".to_owned(),
                 |note| note.word.clone(),
             );
+            let group = RunGroup::empty(e.entry.id, e.entry.path.clone(), e.entry.name.clone());
             Arc::new(RunGroup {
-                id: e.entry.id,
-                path: e.entry.path.clone(),
-                name: e.entry.name.clone(),
-                side: String::new(),
                 encounter: EncounterGroup::of(&e.entry)
                     .ok()
                     .and_then(|group| group.encounter),
-                encounter_name: None,
-                members: Vec::new(),
-                notes: String::new(),
-                xp: 0,
-                xp_unknown: Vec::new(),
-                unavailable: 0,
-                unavailable_members: Vec::new(),
                 problem: Some(problem),
-                warnings: Vec::new(),
+                ..group
             })
         })
         .collect()
@@ -1517,7 +1483,7 @@ impl Encounters {
         let snapshot = self.snapshot.as_ref()?;
         let draft = self.group_draft.as_ref()?;
         draft.recovery.view(
-            &draft.comparison_text(snapshot).unwrap_or_default(),
+            &draft.write_text(snapshot).unwrap_or_default(),
             ("group", &draft.name),
         )
     }
@@ -1657,55 +1623,6 @@ pub(super) fn change_words(
     } else {
         words.join(" · ")
     }
-}
-
-/// How a change row's value changes, as its drop-down offers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ChangeKind {
-    Same,
-    Set,
-    Add,
-}
-
-impl ChangeKind {
-    fn of(value: Option<Change>) -> Self {
-        match value {
-            None => Self::Same,
-            Some(Change::Set(_)) => Self::Set,
-            Some(Change::Add(_)) => Self::Add,
-        }
-    }
-}
-
-/// One change on its own, for its row's preview and its own fault.
-fn single_change(label: &str, value: Option<Change>) -> Overrides {
-    let mut preview = Overrides::default();
-    match label {
-        "Maximum HP" => preview.max_hp = value,
-        "AC" => preview.armor_class = value,
-        "Initiative bonus" => preview.initiative_bonus = value,
-        "Speed" => preview.speed = value,
-        "Attack bonus" => {
-            preview.attack_bonus = value.and_then(|c| {
-                if let Change::Add(n) = c {
-                    Some(n)
-                } else {
-                    None
-                }
-            })
-        }
-        "Damage bonus" => {
-            preview.damage_bonus = value.and_then(|c| {
-                if let Change::Add(n) = c {
-                    Some(n)
-                } else {
-                    None
-                }
-            })
-        }
-        _ => {}
-    }
-    preview
 }
 
 impl Encounters {
@@ -2253,13 +2170,7 @@ mod tests {
     use super::*;
 
     fn campaign(root: &std::path::Path) -> Campaign {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Arena".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Arena", root);
         if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()

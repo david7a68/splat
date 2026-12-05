@@ -4,7 +4,7 @@
 use super::super::tile::{self, Aside, Body, Room, RowAct, RowContent, RowList, RowParts, View};
 use crate::gui::theme::{Density, Type, colors};
 use crate::gui::{SplatRoot, kit};
-use gpui::{Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{Context, IntoElement, ParentElement, Styled, Window};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -64,9 +64,7 @@ pub(super) fn view(
             RowContent {
                 name: key.clone(),
                 hover: None,
-                content: div()
-                    .flex()
-                    .flex_row()
+                content: kit::flex_row()
                     .gap(Density::Read.control())
                     .child(kit::text(Type::Body, colors().text, key.clone()))
                     .children(link)

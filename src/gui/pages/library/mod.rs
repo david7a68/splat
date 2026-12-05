@@ -259,10 +259,7 @@ fn body(
     let c = theme::colors();
     let library = &root.app.library;
     if library.loading() {
-        return div()
-            .flex()
-            .flex_row()
-            .items_center()
+        return kit::h_flex()
             .gap(theme::S)
             .child(kit::icon(
                 crate::gui::icons::BUSY,
@@ -275,7 +272,7 @@ fn body(
     if !library.loaded() {
         // Nothing loaded: there is no pane, so a failed load says so here.
         return match library.load_fault() {
-            Some((tone, words)) => kit::Message::new(footer::tone(tone), words).into_any_element(),
+            Some((tone, words)) => kit::Message::new(tone, words).into_any_element(),
             None => div().into_any_element(),
         };
     }

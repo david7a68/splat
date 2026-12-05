@@ -2,6 +2,7 @@
 //! Its words and choices: the title and actions depend on whether only a
 //! recording or processing runs, only the run could not be saved, or only sync has not finished.
 use super::{SplatRoot, kit, theme};
+use crate::gui::kit::flex_row;
 use crate::{Page, SettingsTab};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use theme::{S, Type, colors};
@@ -114,24 +115,25 @@ pub fn prompt(
     // Review conflict.
     let (review, connect) = (only_sync && conflict.is_some(), only_sync && signed_out);
     if review || connect {
-        let mut recovery = div().flex().flex_row().gap(S).pt(S);
+        let mut recovery = flex_row().gap(S).pt(S);
         if connect {
             recovery = recovery.child(
-                kit::Button::secondary("close-connect", "Connect to sync").on_click(cx.listener(
-                    |root, _, _, cx| {
+                kit::Button::secondary("close-connect", "Connect to sync").on_click(kit::clicked(
+                    cx,
+                    |root| {
                         root.app.page = Page::Settings;
                         root.app.settings_tab = SettingsTab::default();
                         root.app.settings.focus_sign_in();
                         root.app.confirm_close = false;
-                        cx.notify();
                     },
                 )),
             );
         }
         if review {
             recovery = recovery.child(
-                kit::Button::secondary("close-review", "Review conflict").on_click(cx.listener(
-                    |root, _, _, cx| {
+                kit::Button::secondary("close-review", "Review conflict").on_click(kit::clicked(
+                    cx,
+                    |root| {
                         if let Some(run) = root.app.encounters.run_mut() {
                             run.review_conflict();
                         }
@@ -139,7 +141,6 @@ pub fn prompt(
                         root.app.sessions.notes_open = false;
                         root.app.page = Page::Run;
                         root.app.confirm_close = false;
-                        cx.notify();
                     },
                 )),
             );

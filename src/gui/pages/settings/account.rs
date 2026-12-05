@@ -16,21 +16,13 @@ pub(super) fn wide(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .child(
             div()
                 .flex()
                 .items_center()
                 .h(Density::Read.control())
-                .child(kit::heading(
-                    kit::Heading::Group {
-                        title: "D&D Beyond account",
-                        count: 0,
-                    },
-                    true,
-                )),
+                .child(kit::group_heading("D&D Beyond account", 0, true)),
         )
         .child(body(root, true, window, cx))
         .into_any_element()
@@ -49,18 +41,10 @@ pub(super) fn compact(
     let open = root.pages.settings.compact_open
         || settings.signing_in_again()
         || root.pages.settings.focus_cookie;
-    let heading = kit::heading(
-        kit::Heading::Group {
-            title: "D&D Beyond account",
-            count: 0,
-        },
-        first,
-    );
+    let heading = kit::group_heading("D&D Beyond account", 0, first);
     if open {
         root.pages.settings.compact_open = true;
-        let form = div()
-            .flex()
-            .flex_col()
+        let form = kit::v_flex()
             .child(heading)
             .child(body(root, true, window, cx))
             .into_any_element();
@@ -72,10 +56,7 @@ pub(super) fn compact(
     );
     let c = colors();
     let status = kit::Status::of(&settings.connection_status());
-    let line = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let line = kit::h_flex()
         .gap(crate::gui::theme::S)
         .child(kit::status(&status))
         .when(account == Account::RefreshFailing, |line| {
@@ -95,19 +76,17 @@ pub(super) fn compact(
                         "Connect again…"
                     },
                 )
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     super::open_connect(root);
-                    cx.notify();
                 })),
             )
         });
-    let mut column = div().flex().flex_col().child(heading).child(line);
+    let mut column = kit::v_flex().child(heading).child(line);
     if details {
         let open = root.pages.settings.sign_in_details_open;
         let mut section = Section::new("compact-sign-in-details", "Sign-in details", open)
-            .on_toggle(cx.listener(|root, open: &bool, _, cx| {
+            .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
                 root.pages.settings.sign_in_details_open = *open;
-                cx.notify();
             }));
         if open {
             section = section.child(body(root, false, window, cx));
@@ -130,7 +109,7 @@ fn body(
     let campaign_form_open = root.app.campaigns.form_open();
     let settings = &root.app.settings;
     let account = settings.account_now();
-    let mut column = div().flex().flex_col().gap(XS);
+    let mut column = kit::v_flex().gap(XS);
     if status {
         column = column.child(kit::status(&kit::Status::of(&settings.connection_status())));
     }
@@ -160,10 +139,9 @@ fn body(
                     "This computer did not save your sign-in. Unlock your password manager, then connect again.",
                 )
                 .action(Button::secondary("account-keyring-again", "Connect again").on_click(
-                    cx.listener(|root, _, _, cx| {
-                        root.app.settings.focus_sign_in();
-                        cx.notify();
-                    }),
+                    kit::clicked(cx, |root| {
+root.app.settings.focus_sign_in();
+}),
                 )),
             )
         } else if warning.trim().is_empty() {
@@ -175,10 +153,10 @@ fn body(
     }
     if account == Account::RefreshFailing {
         column = column.child(
-            Button::secondary("account-connect-again", "Connect again").on_click(cx.listener(
-                |root, _, _, cx| {
+            Button::secondary("account-connect-again", "Connect again").on_click(kit::clicked(
+                cx,
+                |root| {
                     root.app.settings.focus_sign_in();
-                    cx.notify();
                 },
             )),
         );
@@ -199,9 +177,8 @@ fn body(
             "How to get your sign-in cookie",
             help_open,
         )
-        .on_toggle(cx.listener(|root, open: &bool, _, cx| {
+        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.cookie_help_open = *open;
-            cx.notify();
         }));
         if help_open {
             help = help
@@ -216,9 +193,7 @@ fn body(
                     "2. Open developer tools (F12), then Application or Storage → Cookies.",
                 ))
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
+                    kit::flex_row()
                         .flex_wrap()
                         .items_baseline()
                         .child(kit::text(
@@ -243,9 +218,8 @@ fn body(
             .masked()
             .width(cookie_width)
             .focus(focus_cookie)
-            .on_change(cx.listener(|root, words: &str, _, cx| {
+            .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                 root.app.settings.set_cookie(words);
-                cx.notify();
             }));
         column = column.child(kit::field("Sign-in cookie", None, None, field).pb(px(0.0)));
         column = column.child(
@@ -254,10 +228,9 @@ fn body(
                 "Remember my D&D Beyond sign-in on this computer",
                 settings.remember(),
             )
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 let remember = !root.app.settings.remember();
                 root.app.settings.set_remember(remember);
-                cx.notify();
             })),
         );
         let reason = settings.connect_reason();
@@ -269,16 +242,12 @@ fn body(
             Button::secondary("account-connect", "Connect")
         }
         .blocked(reason)
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_click(kit::clicked(cx, |root| {
             let SplatRoot { app, ctx, .. } = root;
             app.settings.connect(ctx);
-            cx.notify();
         }));
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .justify_end()
                 .gap(crate::gui::theme::S)
                 .w(cookie_width)
@@ -324,11 +293,10 @@ fn body(
             )
             .line_start()
             .density(Density::Read)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 let SplatRoot { app, ctx, .. } = root;
                 app.settings.forget(ctx);
                 root.pages.settings.compact_open = false;
-                cx.notify();
             })),
         );
     }

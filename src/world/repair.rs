@@ -468,13 +468,7 @@ mod tests {
     use crate::design::save_row::{DraftState, Primary};
 
     fn campaign(root: &std::path::Path) -> Campaign {
-        Campaign {
-            id: uuid::Uuid::new_v4(),
-            name: "Repair checks".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        }
+        Campaign::local(uuid::Uuid::new_v4(), "Repair checks", root)
     }
 
     /// The repair as its pane shows it (`Repair::view` and its footer), in the one rule of a

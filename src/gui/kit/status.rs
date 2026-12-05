@@ -1,12 +1,12 @@
 //! A status: an icon, a word and a colour (`design::Status`). Never a pill badge, never colour
 //! alone. `status` shows it; `status_link` is one that opens where the DM can act on it.
 use super::{OnClick, button::element_name, target, tooltip::tip};
+use crate::gui::kit::flex_row;
 use crate::gui::theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
 use gpui::{
-    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
-use std::rc::Rc;
 
 /// What a status says.
 #[derive(Clone, Debug)]
@@ -58,9 +58,7 @@ pub fn status(status: &Status) -> Div {
 /// parent's width (`min_w_0`), so a long word wraps at the parent's edge, and is never cut there
 /// (the rail's `Session folder not found`).
 fn status_line(status: &Status, underlined: bool) -> Div {
-    div()
-        .flex()
-        .flex_row()
+    flex_row()
         .items_start()
         .min_w_0()
         .gap(XS)
@@ -110,13 +108,7 @@ impl StatusLink {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    click_handler!(on_click);
 }
 
 impl RenderOnce for StatusLink {

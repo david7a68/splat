@@ -1410,13 +1410,7 @@ mod tests {
 
     /// A campaign with an open question, a problem and a note that cannot be read.
     fn held_npc_campaign(dir: &std::path::Path) -> (Campaign, Arc<ContentIndex>) {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Held".into(),
-            path: dir.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Held", dir);
         for (path, text) in [
             (
                 "NPCs/Rook.md",

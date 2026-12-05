@@ -472,30 +472,13 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// is done; Undo and then the same action again is a new action with a new order. A kind
     /// with a [`Kept::LIFE`] does not compile here: [`Results::record_timed`] arms its end.
     pub fn record(&mut self, value: T) {
-        const {
-            assert!(
-                T::LIFE.is_none(),
-                "this kind has a life: record it with `record_timed`, which arms its end"
-            )
-        };
-        self.keep(value);
+        self.keep_untimed(value);
     }
 
     /// `record`, and the owner's [`Hold`] on the entry, for a later revision on an event that is
     /// no press ([`Results::revise_held`]): the Timeline's removal follows the run's updates.
     pub fn record_held(&mut self, value: T) -> Hold {
-        const {
-            assert!(
-                T::LIFE.is_none(),
-                "this kind has a life: record it with `record_timed`, which arms its end"
-            )
-        };
-        self.keep(value);
-        let order = self
-            .entries
-            .last()
-            .map(|entry| entry.order)
-            .expect("the entry just kept");
+        let order = self.keep_untimed(value);
         Hold { order }
     }
 
@@ -507,14 +490,8 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         hold: &Hold,
         change: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Gone> {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.order == hold.order)
-            .ok_or(Gone)?;
-        let done = change(&mut entry.value);
-        self.changed();
-        Ok(done)
+        let at = self.position_by(hold.order).ok_or(Gone)?;
+        Ok(self.revise_at(at, change))
     }
 
     /// `record` for a kind with a [`Kept::LIFE`]: it also asks `ctx` for a repaint at its end
@@ -531,7 +508,17 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.expire(ctx);
     }
 
-    fn keep(&mut self, value: T) {
+    fn keep_untimed(&mut self, value: T) -> ResultOrder {
+        const {
+            assert!(
+                T::LIFE.is_none(),
+                "this kind has a life: record it with `record_timed`, which arms its end"
+            )
+        };
+        self.keep(value)
+    }
+
+    fn keep(&mut self, value: T) -> ResultOrder {
         let owner = value.owner();
         self.entries.retain(|entry| !entry.is(&owner));
         let order = act_order();
@@ -544,6 +531,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
             lock: None,
         });
         self.changed();
+        order
     }
 
     /// The owner's update for a kind with a [`Kept::LIFE`]: each result whose life passed on the
@@ -659,6 +647,15 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.entries.iter().position(|entry| entry.is(owner))
     }
 
+    fn position_by(&self, order: ResultOrder) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.order == order)
+    }
+
+    fn remove_at(&mut self, at: usize) -> T {
+        self.changed();
+        self.entries.remove(at).value
+    }
+
     /// Undo the owner's result with `run`. The result leaves the store only when `run` returns
     /// `Ok`; then it is returned with `run`'s value. On `Err` it stays, with its order, so its
     /// Undo can be pressed again. `None`: the owner has no result.
@@ -667,17 +664,8 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         owner: &O,
         run: impl FnOnce(&T) -> Result<R, E>,
     ) -> Option<Result<(T, R), E>> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Undo),
-                "this kind has no Undo: its press is not `Press::Undo`"
-            )
-        };
-        let at = self.position(owner)?;
-        Some(run(&self.entries[at].value).map(|done| {
-            self.changed();
-            (self.entries.remove(at).value, done)
-        }))
+        const { Self::assert_undo() };
+        self.position(owner).map(|at| self.undo_at(at, run))
     }
 
     /// The Undo of the entry `ticket` names, as `undo` does by owner: it leaves only when `run`
@@ -688,24 +676,25 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: Ticket,
         run: impl FnOnce(&T) -> Result<R, E>,
     ) -> Result<(T, R), ByTicket<E>> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Undo),
-                "this kind has no Undo: its press is not `Press::Undo`"
-            )
-        };
-        let at = self
-            .entries
-            .iter()
-            .position(|entry| entry.order == ticket.order)
-            .ok_or(ByTicket::Gone)?;
-        match run(&self.entries[at].value) {
-            Ok(done) => {
-                self.changed();
-                Ok((self.entries.remove(at).value, done))
-            }
-            Err(error) => Err(ByTicket::Failed(error)),
-        }
+        const { Self::assert_undo() };
+        let at = self.position_by(ticket.order).ok_or(ByTicket::Gone)?;
+        self.undo_at(at, run).map_err(ByTicket::Failed)
+    }
+
+    const fn assert_undo() {
+        assert!(
+            matches!(T::ENDS.press, Press::Undo),
+            "this kind has no Undo: its press is not `Press::Undo`"
+        );
+    }
+
+    fn undo_at<R, E>(
+        &mut self,
+        at: usize,
+        run: impl FnOnce(&T) -> Result<R, E>,
+    ) -> Result<(T, R), E> {
+        let done = run(&self.entries[at].value)?;
+        Ok((self.remove_at(at), done))
     }
 
     /// The opt-in recorded Undo: as [`Results::undo_by`], and a refused attempt is kept. On
@@ -719,24 +708,14 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: Ticket,
         run: impl FnOnce(&T) -> Result<R, Refusal>,
     ) -> Result<(T, R), ByTicket<()>> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Undo),
-                "this kind has no Undo: its press is not `Press::Undo`"
-            )
-        };
-        let at = self
-            .entries
-            .iter()
-            .position(|entry| entry.order == ticket.order)
-            .ok_or(ByTicket::Gone)?;
+        const { Self::assert_undo() };
+        let at = self.position_by(ticket.order).ok_or(ByTicket::Gone)?;
         let result = run(&self.entries[at].value);
         let order = act_order();
-        // Either way its line changes: it goes, or it opens with the refusal's words.
-        self.changed();
         match result {
-            Ok(done) => Ok((self.entries.remove(at).value, done)),
+            Ok(done) => Ok((self.remove_at(at), done)),
             Err(refusal) => {
+                self.changed();
                 self.entries[at].refused = Some(Refused { order, refusal });
                 Err(ByTicket::Failed(()))
             }
@@ -783,31 +762,23 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// The offer `ticket` names, used up by its press; `None` when it was replaced or ended.
     pub fn use_press_by(&mut self, ticket: Ticket) -> Option<T> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Use),
-                "this kind is not used up by its press: its press is not `Press::Use`"
-            )
-        };
-        let at = self
-            .entries
-            .iter()
-            .position(|entry| entry.order == ticket.order)?;
-        self.changed();
-        Some(self.entries.remove(at).value)
+        const { Self::assert_use() };
+        let at = self.position_by(ticket.order)?;
+        Some(self.remove_at(at))
     }
 
     /// The owner's offer, used up by its press whatever the action's outcome.
     pub fn use_press(&mut self, owner: &O) -> Option<T> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Use),
-                "this kind is not used up by its press: its press is not `Press::Use`"
-            )
-        };
+        const { Self::assert_use() };
         let at = self.position(owner)?;
-        self.changed();
-        Some(self.entries.remove(at).value)
+        Some(self.remove_at(at))
+    }
+
+    const fn assert_use() {
+        assert!(
+            matches!(T::ENDS.press, Press::Use),
+            "this kind is not used up by its press: its press is not `Press::Use`"
+        );
     }
 
     /// Change the value of the entry `ticket` names, in place: the same entry, so the same
@@ -821,15 +792,8 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: &Ticket,
         change: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Gone> {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.order == ticket.order)
-            .ok_or(Gone)?;
-        let done = change(&mut entry.value);
-        // A change in place, which the store cannot see: its words may differ.
-        self.changed();
-        Ok(done)
+        let at = self.position_by(ticket.order).ok_or(Gone)?;
+        Ok(self.revise_at(at, change))
     }
 
     /// `revise_by` for the owner's entry, whichever it is now. [`Gone`] when the owner has none.
@@ -838,14 +802,14 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// in the same frame as the read it follows (Sessions' `end_what_changed` holds only the
     /// session, not a ticket).
     pub fn revise<R>(&mut self, owner: &O, change: impl FnOnce(&mut T) -> R) -> Result<R, Gone> {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.is(owner))
-            .ok_or(Gone)?;
-        let done = change(&mut entry.value);
+        let at = self.position(owner).ok_or(Gone)?;
+        Ok(self.revise_at(at, change))
+    }
+
+    fn revise_at<R>(&mut self, at: usize, change: impl FnOnce(&mut T) -> R) -> R {
+        let done = change(&mut self.entries[at].value);
         self.changed();
-        Ok(done)
+        done
     }
 
     /// `revise_by` for every entry whose value `holds` (a note file moved, and each Undo that
@@ -872,20 +836,15 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// The one event for a kind whose words or Undo rest on state that a later write or a
     /// reload can change (R11: a copy's registration says what the campaign chose, until the
     /// copy's use changes). Each entry checks that state itself ([`Reconcile`]) and is revised
-    /// in place through [`Results::revise_by`]: the same entry, ticket, order and Undo. The
+    /// in place: the same entry, ticket, order and Undo. The
     /// caller picks no entry, so no predicate reaches a newer result. Call it when the state's
     /// generation changes (a reload), never each frame: a check may read files.
     pub fn reconcile(&mut self, with: &T::With)
     where
         T: Reconcile,
     {
-        let tickets: Vec<Ticket> = self
-            .entries
-            .iter()
-            .map(|entry| Ticket { order: entry.order })
-            .collect();
-        for ticket in &tickets {
-            let _ = self.revise_by(ticket, |value| value.reconcile(with));
+        for at in 0..self.entries.len() {
+            self.revise_at(at, |value| value.reconcile(with));
         }
     }
 

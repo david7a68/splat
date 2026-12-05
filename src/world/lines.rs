@@ -187,24 +187,6 @@ fn separator_row(line: &str) -> bool {
             .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
-/// Remove `open … close` spans, such as Obsidian's `%% … %%` comments.
-fn without(text: &str, open: &str, close: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(open) {
-        output.push_str(&rest[..start]);
-        match rest[start + open.len()..].find(close) {
-            Some(end) => rest = &rest[start + open.len() + end + close.len()..],
-            None => {
-                rest = "";
-                break;
-            }
-        }
-    }
-    output.push_str(rest);
-    output
-}
-
 /// Markdown links as their words.
 fn link_words(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
@@ -235,7 +217,7 @@ fn plain(raw: &str) -> String {
 /// `plain`, where a link shows the words the reader shows for it (`super::link_words`): a
 /// session note's name as the Sessions page gives it, from `names`.
 fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
-    let mut text = without(&without(raw, "%%", "%%"), "<!--", "-->");
+    let mut text = splat::content::uses::without_comments(raw);
     let mut linked = String::with_capacity(text.len());
     let mut copied = 0;
     for (range, embed, target, words) in each_link(&text) {
@@ -298,7 +280,7 @@ fn split_label(raw: &str) -> (Option<String>, &str) {
 }
 
 fn bare(raw: &str) -> bool {
-    let text = without(&without(raw, "%%", "%%"), "<!--", "-->");
+    let text = splat::content::uses::without_comments(raw);
     let links = each_link(&text);
     if links.is_empty() {
         return false;

@@ -11,6 +11,7 @@
 //! keeps the prose face. A `splat:` mark stays in full, faint, as all markup is: folding it needs
 //! an editor that can hide text, which gpui-component's cannot do safely (its inline tokens
 //! change what the caret, the input method and extra carets step over).
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, colors};
 use crate::markdown_view::LinkTarget;
 use gpui::{HighlightStyle, StrikethroughStyle, px};

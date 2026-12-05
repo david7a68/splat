@@ -11,11 +11,12 @@
 use super::button::Button;
 use super::text::{label, text};
 use crate::design::{Aligned, aligned};
+use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use gpui::{
     App, Bounds, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement,
-    PathBuilder, Pixels, RenderOnce, SharedString, Styled, Window, canvas, div, point, prelude::*,
-    px,
+    PathBuilder, Pixels, RenderOnce, SharedString, Styled, Window, div, point, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -167,9 +168,7 @@ impl RenderOnce for DraftComparison {
                 });
             }
         });
-        let mut line = div()
-            .flex()
-            .flex_row()
+        let mut line = flex_row()
             .flex_wrap()
             .items_center()
             .gap(S)
@@ -193,9 +192,7 @@ impl RenderOnce for DraftComparison {
                 }),
             );
         }
-        let headings = div()
-            .flex()
-            .flex_row()
+        let headings = flex_row()
             .gap(S)
             .pr(SCROLL_BAR_WIDTH)
             .child(
@@ -215,18 +212,16 @@ impl RenderOnce for DraftComparison {
         // The room after the rows: prose keeps three lines of the texts in view at the end;
         // source, one line.
         let after = if self.source {
-            ty.line()
+            ty.line_px()
         } else {
-            (room.height - ty.line() * 3.0).max(px(0.0))
+            (room.height - ty.line_px() * 3.0).max(px(0.0))
         };
         let body = super::virtual_list::measured_column(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "rows".into()),
             &list,
             move |at, _, _| row(&rows, at, ty, after),
         );
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .size_full()
             .gap(XS)
             .child(line)
@@ -247,7 +242,7 @@ fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElemen
         let cell = div()
             .flex_1()
             .min_w_0()
-            .min_h(ty.line())
+            .min_h(ty.line_px())
             .bg(if differs { c.selected } else { c.page })
             .when(differs, |cell| {
                 cell.border_l(HAIRLINE_WIDTH).border_color(c.accent)
@@ -272,28 +267,21 @@ fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElemen
 
 /// A missing line's hatch: rule-coloured diagonals `S` apart across the cell.
 fn hatch() -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        |bounds: Bounds<Pixels>, _, window, _| {
-            let height = bounds.size.height;
-            let mut x = bounds.left() - height;
-            while x < bounds.right() {
-                let mut path = PathBuilder::stroke(HAIRLINE_WIDTH);
-                path.move_to(point(x, bounds.bottom()));
-                path.line_to(point(x + height, bounds.top()));
-                if let Ok(path) = path.build() {
-                    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                        window.paint_path(path, colors().rule);
-                    });
-                }
-                x += S;
+    super::on_paint(|bounds: Bounds<Pixels>, window, _| {
+        let height = bounds.size.height;
+        let mut x = bounds.left() - height;
+        while x < bounds.right() {
+            let mut path = PathBuilder::stroke(HAIRLINE_WIDTH);
+            path.move_to(point(x, bounds.bottom()));
+            path.line_to(point(x + height, bounds.top()));
+            if let Ok(path) = path.build() {
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    window.paint_path(path, colors().rule);
+                });
             }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+            x += S;
+        }
+    })
 }
 
 #[cfg(test)]

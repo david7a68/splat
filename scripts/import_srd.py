@@ -10,7 +10,9 @@ import subprocess
 import tempfile
 import urllib.request
 import uuid
+from collections import deque
 from pathlib import Path
+from markdown_table import render_table
 from schema2_notes import write
 
 URL = 'https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf'
@@ -332,6 +334,11 @@ def table_markdown(block):
         center = cell['left']+cell['width']/2
         return min(range(len(anchors)), key=lambda i: min(abs(anchors[i][0]-cell['left']), abs(anchors[i][1]-center)))
     grid, notes, header_rows = [], [], 0
+
+    def narrow_cells(cell, positions, texts):
+        return [{**cell, 'left': left, 'width': 1, 'text': text}
+                for left, text in zip(positions, texts)]
+
     def split_spanning(cells):
         """Print joined a short header pair: `1d10 Damage Type` over two columns."""
         result = []
@@ -339,45 +346,42 @@ def table_markdown(block):
             if SPANNING.fullmatch(cell['text']):
                 result.append(cell)
                 continue
-            covered = [i for i, (left, _) in enumerate(anchors) if cell['left']-6 <= left < cell['left']+cell['width']]
+            covered = [left for left, _ in anchors if cell['left']-6 <= left < cell['left']+cell['width']]
             parts = cell['text'].split()
-            sentence = None
             weighed = WEIGHT_COST.fullmatch(cell['text'])
             named = None if cell['semibold'] else NAME_DAMAGE.fullmatch(cell['text'])
             if named:
                 step = cell['width']/len(cell['text'])
-                result += [{**cell, 'width': 1, 'text': named[1]},
-                           {**cell, 'left': int(cell['left']+step*named.start(2)), 'width': 1, 'text': named[2]}]
+                positions = [cell['left'], int(cell['left'] + step * named.start(2))]
+                result.extend(narrow_cells(cell, positions, named.groups()))
                 continue
             # Runs of values share a fragment: `2 — —`, or `65 lb. 1,500 GP`.
             if not cell['semibold'] and (weighed or (len(covered) >= 2 and len(parts) == len(covered) and all(VALUE.fullmatch(part) for part in parts))):
                 values = weighed.groups() if weighed else parts
-                at = [anchors[i][0] for i in covered] if not weighed or len(covered) == 2 else [cell['left'], cell['left']+cell['width']//2]
-                result += [{**cell, 'left': left, 'width': 1, 'text': value} for left, value in zip(at, values)]
+                positions = covered if not weighed or len(covered) == 2 else [cell['left'], cell['left']+cell['width']//2]
+                result.extend(narrow_cells(cell, positions, values))
                 continue
             if cell['semibold'] and len(covered) >= 2 and len(parts) == len(covered):
-                result += [{**cell, 'left': anchors[i][0], 'width': 1, 'text': part} for i, part in zip(covered, parts)]
+                result.extend(narrow_cells(cell, covered, parts))
                 continue
+            text = cell['text']
             if not cell['semibold'] and len(covered) == 2:
                 # One fragment holds two cells that each end in a full sentence.
-                at = (anchors[covered[1]][0]-cell['left'])/cell['width']*len(cell['text'])
-                sentence = next((m.end() for m in re.finditer(r'\. ', cell['text']) if abs(m.end()-at) <= 8), None)
+                at = (covered[1]-cell['left'])/cell['width']*len(text)
+                sentence = next((m.end() for m in re.finditer(r'\. ', text) if abs(m.end()-at) <= 8), None)
                 # Or a short row name runs straight into the next cell: `Disengage Your movement`.
-                if not sentence and index == 0 and covered[0] == 0 and at < 24 and ' ' in cell['text'] and not cell.get('italic'):
-                    sentence = min((m.end() for m in re.finditer(' ', cell['text'])), key=lambda end: abs(end-at))
+                if not sentence and index == 0 and covered[0] == anchors[0][0] and at < 24 and ' ' in text and not cell.get('italic'):
+                    sentence = min((m.end() for m in re.finditer(' ', text)), key=lambda end: abs(end-at))
+                if sentence:
+                    result.extend(narrow_cells(cell, covered, [text[:sentence].strip(), text[sentence:].strip()]))
+                    continue
             if cell['semibold'] and len(covered) == 2 and len(parts) >= 2:
                 # The header word nearest the second column starts that column.
-                at = (anchors[covered[1]][0]-cell['left'])/cell['width']*len(cell['text'])
-                cut = min((m.start() for m in re.finditer(' ', cell['text'])), key=lambda start: abs(start-at))
-                first = {**cell, 'left': anchors[covered[0]][0], 'width': 1, 'text': cell['text'][:cut]}
-                second = {**cell, 'left': anchors[covered[1]][0], 'width': 1, 'text': cell['text'][cut+1:]}
-                result += [first, second]
-            elif sentence:
-                first = {**cell, 'left': anchors[covered[0]][0], 'width': 1, 'text': cell['text'][:sentence].strip()}
-                second = {**cell, 'left': anchors[covered[1]][0], 'width': 1, 'text': cell['text'][sentence:].strip()}
-                result += [first, second]
-            else:
-                result.append(cell)
+                at = (covered[1]-cell['left'])/cell['width']*len(text)
+                cut = min((m.start() for m in re.finditer(' ', text)), key=lambda start: abs(start-at))
+                result.extend(narrow_cells(cell, covered, [text[:cut], text[cut+1:]]))
+                continue
+            result.append(cell)
         return result
     tops = [line.get('top') for line in block]
     previous = None
@@ -396,11 +400,13 @@ def table_markdown(block):
             at = column(cell)
             row[at] = joined(row[at], cell['text']) if row[at] else cell['text']
         semibold = all(c['semibold'] for c in cells) or (not grid and header_row(cells))
-        if grid and semibold and header_rows == len(grid):
-            # A header cell wrapped onto a second line.
-            grid[-1] = [joined(a, b) if b else a for a, b in zip(grid[-1], row)]
-        elif grid and not semibold and ((wrapped and header_rows) or not row[0] or (sum(1 for c in row if c) == 1 and len(anchors) > 2 and (row[0].startswith('(') or row[0][:1].islower()))):
-            # A long cell wrapped. The row continues.
+        header_continues = semibold and header_rows == len(grid)
+        body_continues = not semibold and (
+            (wrapped and header_rows) or not row[0]
+            or (sum(1 for c in row if c) == 1 and len(anchors) > 2
+                and (row[0].startswith('(') or row[0][:1].islower()))
+        )
+        if grid and (header_continues or body_continues):
             grid[-1] = [joined(a, b) if b else a for a, b in zip(grid[-1], row)]
         else:
             grid.append(row)
@@ -411,13 +417,11 @@ def table_markdown(block):
         return ''
     if len(used) == 1:
         return '\n'.join(row[used[0]].replace('|', '\\|') for row in grid if row[used[0]])
-    cell = lambda text: text.replace('|', '\\|')
     if not header_rows:
         grid.insert(0, ['']*len(anchors))
-    text = ['| '+' | '.join(cell(grid[0][i]) for i in used)+' |', '|'+' --- |'*len(used)]
-    text += ['| '+' | '.join(cell(row[i]) for i in used)+' |' for row in grid[1:]]
+    headers, *rows = ([row[i].replace('|', '\\|') for i in used] for row in grid)
     prefix = ''.join(f'*{note}*\n\n' for note in notes)
-    return prefix+'\n'.join(text)+(f'\n\n{footnote}' if footnote else '')
+    return prefix + render_table(headers, rows).removesuffix('\n') + (f'\n\n{footnote}' if footnote else '')
 
 
 def sidebar_title(line):
@@ -449,8 +453,7 @@ real tables, and sidebars moved out of the sentences they interrupt. Column orde
 wording and hyphenated compounds come from the PDF."""
     out, held = [], []
     words, label_lines = '', []
-    page = None
-    state = {'previous': None, 'marked': None}
+    previous = marked = None
 
     def flush():
         nonlocal words, label_lines
@@ -462,22 +465,25 @@ wording and hyphenated compounds come from the PDF."""
         held.clear()
 
     def mark(number):
-        if state['marked'] != number and not words and not label_lines:
+        nonlocal marked
+        if marked != number and not words and not label_lines:
             out.append(f'<!-- SRD page {number} -->')
-            state['marked'] = number
+            marked = number
 
-    index = 0
+    remaining = deque(lines)
+
+    def next_is_gill_body():
+        return bool(remaining and remaining[0]['gill'] and remaining[0]['role'] == 'body')
+
     in_stat_header = False
-    while index < len(lines):
-        line = lines[index]
-        previous = state['previous']
+    while remaining:
+        line = remaining.popleft()
         if line['role'] in ['entry', 'stat', 'heading', 'subheading']:
             flush()
             mark(line['page'])
             out.append('### '+line['text'])
-            state['previous'] = None
+            previous = None
             in_stat_header = False
-            index += 1
             continue
         if line['header'] and not line['gill'] and (STAT_LABELS.match(line['text']) or SIZE_LINE.match(line['text']) or in_stat_header or line['smallcaps'] or line['size'] <= 15 and re.match(r'^[+−-]?\d', line['text'])):
             # A stat block's header lines stay lines. Wrapped values join their label.
@@ -492,8 +498,7 @@ wording and hyphenated compounds come from the PDF."""
                 label_lines.append(stat_text)
             else:
                 label_lines[-1] = joined(label_lines[-1], stat_text)
-            state['previous'] = line
-            index += 1
+            previous = line
             continue
         if in_stat_header:
             flush()
@@ -504,30 +509,25 @@ wording and hyphenated compounds come from the PDF."""
             if words:
                 label_lines.append(words)
                 words = ''
-            while index < len(lines) and lines[index]['gill'] and lines[index]['role'] == 'body':
-                item = lines[index]
+            item = line
+            while True:
                 item_text = re.sub(' +', ' ', item['text'])
                 if any(item_text.startswith(label+':') for label in RULE_LABELS) or not label_lines:
                     label_lines.append(item_text)
                 else:
                     label_lines[-1] = joined(label_lines[-1], item_text)
-                index += 1
-                if item['text'].startswith('Duration:'):
+                if item['text'].startswith('Duration:') or not next_is_gill_body():
                     break
-            state['previous'] = None
-            flush_after_labels = index >= len(lines) or not lines[index]['gill']
-            if flush_after_labels:
+                item = remaining.popleft()
+            previous = None
+            if not remaining or not remaining[0]['gill']:
                 flush()
             continue
         if line['gill'] or line['caption']:
-            block = []
-            caption = None
-            if line['caption']:
-                caption = line['text']
-                index += 1
-            while index < len(lines) and lines[index]['gill'] and lines[index]['role'] == 'body' and lines[index]['page'] == line['page'] and lines[index]['band'] == line['band'] and lines[index]['col'] == line['col']:
-                block.append(lines[index])
-                index += 1
+            caption = line['text'] if line['caption'] else None
+            block = [] if line['caption'] else [line]
+            while next_is_gill_body() and all(remaining[0][k] == line[k] for k in ('page', 'band', 'col')):
+                block.append(remaining.popleft())
             text = []
             if caption:
                 text.append(f'**{caption}**')
@@ -543,33 +543,29 @@ wording and hyphenated compounds come from the PDF."""
                 flush()
                 mark(line['page'])
                 out.extend(chunk)
-            state['previous'] = None
+            previous = None
             continue
         if line.get('smallcaps') and sidebar_title(line):
             title = '### '+line['text']
             if words and not re.search(r'[.!?:”)]$', words):
                 held.append(title)
-                index += 1
                 # The sidebar body follows in GillSans and is held with its title.
                 block = []
-                while index < len(lines) and lines[index]['gill'] and lines[index]['role'] == 'body' and lines[index]['page'] == line['page']:
-                    block.append(lines[index])
-                    index += 1
+                while next_is_gill_body() and remaining[0]['page'] == line['page']:
+                    block.append(remaining.popleft())
                 held.extend(sidebar_paragraphs(block))
                 continue
             flush()
             mark(line['page'])
             out.append(title)
-            state['previous'] = None
-            index += 1
+            previous = None
             continue
         text = line['text']
         # A subclass's motto opens its section, in italic, with no comma or full stop.
         if line['italic'] and not words and not label_lines and all(part.startswith('<!--') for part in out) and MOTTO.fullmatch(text):
             mark(line['page'])
             out.append('### '+text)
-            state['previous'] = None
-            index += 1
+            previous = None
             continue
         labelled = any(text.startswith(label+':') for label in RULE_LABELS) or SPELL_USES.match(text)
         gap = line['top']-previous['top'] if previous and previous['page'] == line['page'] and previous['col'] == line['col'] and previous['band'] == line['band'] else None
@@ -588,17 +584,13 @@ wording and hyphenated compounds come from the PDF."""
                 if words:
                     label_lines.append(words)
                 words = text
-                state['previous'] = line
-                index += 1
+                previous = line
                 continue
         if new_block and (words or label_lines):
             flush()
         mark(line['page'])
         words = joined(words, text)
-        if label_lines and new_block is False:
-            pass
-        state['previous'] = line
-        index += 1
+        previous = line
     flush()
     return '\n\n'.join(part for part in out if part.strip()).strip()
 

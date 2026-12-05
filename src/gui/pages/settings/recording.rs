@@ -3,6 +3,7 @@
 //! the two prompts; the tab's notices in its footer.
 use crate::credentials::KeySlot;
 use crate::gui::kit::{self, Button, Dropdown, Message, Pane, TextEditor, TextField, Tone};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{FORM_WIDTH, L, S, Type, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::processing::settings::view::{Prompt, Recorder, Setting};
@@ -34,9 +35,7 @@ pub(super) fn render(
             root.app.processing.discard_settings();
             cx.notify();
         }));
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH + XXL)
         .pl(S)
@@ -45,21 +44,9 @@ pub(super) fn render(
             "Recording is your choice in each session. Splat sends nothing until you select Process on a recording. Each API key has its own Save key.",
         ));
     column = column.child(input_section(root, cx));
-    column = column.child(kit::heading(
-        kit::Heading::Group {
-            title: "Speech service",
-            count: 0,
-        },
-        false,
-    ));
+    column = column.child(kit::group_heading("Speech service", 0, false));
     column = column.child(speech_section(root, cx));
-    column = column.child(kit::heading(
-        kit::Heading::Group {
-            title: "Transcript and summary",
-            count: 0,
-        },
-        false,
-    ));
+    column = column.child(kit::group_heading("Transcript and summary", 0, false));
     column = column.child(llm_section(root, cx));
     let scope = kit::UndoScope::new("recording-settings");
     let mut pane = Pane::new("recording-settings")
@@ -81,13 +68,7 @@ pub(super) fn render(
 }
 
 fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let mut column = div().flex().flex_col().child(kit::heading(
-        kit::Heading::Group {
-            title: "Recording",
-            count: 0,
-        },
-        false,
-    ));
+    let mut column = kit::v_flex().child(kit::group_heading("Recording", 0, false));
     match root.app.processing.recorder() {
         Recorder::Looking => column = column.child(kit::help("Looking for a recorder…")),
         Recorder::None => {}
@@ -136,14 +117,11 @@ fn setting_field(
     let field = TextField::new(name, value)
         .name(name)
         .width(FORM_WIDTH)
-        .on_change(cx.listener(move |root, words: &str, _, cx| {
+        .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
             root.app.processing.set_setting(setting, words);
-            cx.notify();
         }));
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(XS)
         .pb(L)
         .child(kit::text(Type::Small, c.muted, label))
@@ -169,9 +147,7 @@ fn speech_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEleme
                 cx.notify();
             }
         }));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .child(div().pb(L).child(kit::help(
             "Turns your recording into text. Choose a speech service and enter its API key.",
         )))
@@ -210,9 +186,7 @@ fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
             }
         }));
     let codex = root.app.processing.uses_codex();
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .child(div().pb(L).child(kit::help(
             "Goes over the transcript twice: once to clean it and mark events, and once to check that work against the raw words.",
         )))
@@ -253,9 +227,8 @@ fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
     let mut prompts =
         kit::QuietSection::new("recording-prompts", "Transcript and summary instructions")
             .open(open)
-            .on_toggle(cx.listener(|root, open: &bool, _, cx| {
+            .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
                 root.pages.settings.recording.prompts_open = *open;
-                cx.notify();
             }));
     if open {
         for (prompt, label, help) in [
@@ -279,14 +252,11 @@ fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
             )
             .name(label)
             .rows(6)
-            .on_change(cx.listener(move |root, words: &str, _, cx| {
+            .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
                 root.app.processing.set_prompt(prompt, words);
-                cx.notify();
             }));
             prompts = prompts.child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .gap(XS)
                     .w(FORM_WIDTH)
                     .child(kit::text(Type::Small, c.muted, label))
@@ -303,9 +273,8 @@ fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
                         "Reset",
                     )
                     .name(format!("Reset: {label}"))
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         root.app.processing.reset_prompt(prompt);
-                        cx.notify();
                     })),
                 );
             }
@@ -342,14 +311,10 @@ fn key_row(
         .name(label)
         .masked()
         .focus(focus)
-        .on_change(cx.listener(move |root, words: &str, _, cx| {
+        .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
             root.app.processing.set_key_typing(slot, words);
-            cx.notify();
         }));
-    let mut line = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let mut line = kit::h_flex()
         .gap(S)
         .w(FORM_WIDTH)
         .child(div().flex_1().min_w_0().child(field));
@@ -358,16 +323,13 @@ fn key_row(
             Button::secondary(format!("{id}-save"), "Save key")
                 .name(format!("Save key: {label}"))
                 .blocked(empty.then_some("Paste a key first."))
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     let SplatRoot { app, ctx, .. } = root;
                     app.processing.save_key(slot, ctx);
-                    cx.notify();
                 })),
         );
     }
-    let mut block = div()
-        .flex()
-        .flex_col()
+    let mut block = kit::v_flex()
         .gap(XS)
         .pb(L)
         .child(kit::text(Type::Small, c.muted, "API key"))
@@ -382,10 +344,10 @@ fn key_row(
                 c.document.saved,
             )));
         } else {
-            block = block.child(div().h(Type::Small.line()));
+            block = block.child(div().h(Type::Small.line_px()));
         }
     }
-    let mut column = div().flex().flex_col().child(block);
+    let mut column = kit::v_flex().child(block);
     if let Some(words) = key.for_another {
         column = column.child(Message::new(Tone::Warning, words).small());
     }
@@ -397,10 +359,9 @@ fn key_row(
             Button::quiet(format!("{id}-remove"), key.remove.clone())
                 .line_start()
                 .name(format!("{}: {label}", key.remove))
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     let SplatRoot { app, ctx, .. } = root;
                     app.processing.remove_key(slot, ctx);
-                    cx.notify();
                 })),
         );
     }

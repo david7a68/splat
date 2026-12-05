@@ -7,6 +7,7 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::theme::TypeFace;
 use crate::recording::Health;
 use gpui::{px, size};
 
@@ -16,10 +17,10 @@ const SMALL: (f32, f32) = (960.0, 640.0);
 /// Wait for the campaign's encounters to load (a background read), so the plan has its fights:
 /// on the read's own result, never a clock.
 fn wait_for_fights(shell: &mut Shell) {
-    shell.update(|root, _, _| root.app.encounters.wait_for_load());
+    shell.update_app(|app| app.encounters.wait_for_load());
     shell.settle();
     assert!(
-        shell.update(|root, _, _| !root.app.encounters.plan_kept().fights.is_empty()),
+        shell.update_app(|app| !app.encounters.plan_kept().fights.is_empty()),
         "the campaign's fights are read"
     );
 }
@@ -38,9 +39,8 @@ fn new_session(shell: &mut Shell, title: &str) {
 
 /// The open note's words, as its draft holds them.
 fn note_words(shell: &mut Shell) -> String {
-    shell.update(|root, _, _| {
-        root.app
-            .sessions
+    shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&super::NoteView::Page)
             .unwrap_or_default()
     })
@@ -67,11 +67,10 @@ fn window_start(words: &str) -> usize {
 /// The open note's words as a load gives them: saved, then the file changed outside the app,
 /// and the disk check reloads it (a new load: a view takes its window again).
 fn load_note(shell: &mut Shell, words: &str) {
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     let path = shell
-        .read(|root| {
-            root.app
-                .sessions
+        .read_app(|app| {
+            app.sessions
                 .gv_selected_note()
                 .map(|note| note.path.clone())
         })
@@ -100,9 +99,8 @@ fn set_note(shell: &mut Shell, words: &str) {
 }
 
 fn selected_label(shell: &mut Shell) -> Option<String> {
-    shell.read(|root| {
-        root.app
-            .sessions
+    shell.read_app(|app| {
+        app.sessions
             .gv_selected_note()
             .map(crate::sessions::Note::label)
     })
@@ -127,10 +125,7 @@ fn session_notes_main_states() {
     // Read with nothing written says so, with Write.
     shell.click("Read");
     capture(&mut shell, "session-notes__05-empty-note-read__1200x800");
-    assert!(
-        shell.bounds("Write").is_some(),
-        "an empty Read view offers Write"
-    );
+    assert!(shell.has_target("Write"), "an empty Read view offers Write");
     shell.click("Write");
     let words = note_words(&mut shell);
     set_note(
@@ -143,13 +138,10 @@ fn session_notes_main_states() {
         cx.notify();
     });
     // The DM reads and dismisses the `is processed.` notice.
-    assert!(
-        shell.bounds("Dismiss this message").is_some(),
-        "the notice shows"
-    );
+    assert!(shell.has_target("Dismiss this message"), "the notice shows");
     shell.click("Dismiss this message");
     assert!(
-        shell.bounds("Dismiss this message").is_none(),
+        !shell.has_target("Dismiss this message"),
         "Dismiss ends the notice"
     );
     capture(&mut shell, "session-notes__06-session-written__1200x800");
@@ -177,7 +169,7 @@ fn session_notes_main_states() {
     // Step 24: back in Write, the DM's line, a line written in Obsidian, then a save. The note as
     // last saved first.
     shell.click("Write");
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
@@ -189,7 +181,7 @@ fn session_notes_main_states() {
         cx.notify();
     });
     assert_eq!(
-        shell.read(|root| root.app.sessions.gv_draft_state().cloned()),
+        shell.read_app(|app| app.sessions.gv_draft_state().cloned()),
         Some(crate::sessions::DraftState::Conflict)
     );
     // The line above the change in both columns, the session still processed, and the party strip
@@ -202,16 +194,16 @@ fn session_notes_main_states() {
         "the DM's line comes after the written one: {draft:?}"
     );
     assert!(
-        shell.bounds("id:rail-recording").is_some()
+        shell.has_target("id:rail-recording")
             && shell
-                .read(|root| root.app.sessions.recording_detail())
+                .read_app(|app| app.sessions.recording_detail())
                 .as_deref()
                 == Some("Processed"),
         "the rail still says Processed"
     );
     assert_eq!(
-        shell.read(|root| {
-            let party = &root.app.party;
+        shell.read_app(|app| {
+            let party = &app.party;
             party
                 .glance_source(&party.glances(&Default::default()))
                 .word
@@ -221,7 +213,7 @@ fn session_notes_main_states() {
     );
     capture(&mut shell, "session-notes__24-note-conflict__1200x800");
     // The title line ends at the note: the title wraps and keeps clear of the note's state.
-    let state = shell.bounds("Note state").expect("the note's state");
+    let state = shell.expect_bounds("Note state", "the note's state");
     let title = shell
         .texts()
         .into_iter()
@@ -233,9 +225,9 @@ fn session_notes_main_states() {
         title.right() <= state.left(),
         "the title {title:?} runs into the note's state {state:?}"
     );
-    assert!(shell.bounds("Overwrite with my draft").is_some());
+    assert!(shell.has_target("Overwrite with my draft"));
     shell.click("Overwrite with my draft");
-    let state = shell.read(|root| root.app.sessions.gv_draft_state().cloned());
+    let state = shell.read_app(|app| app.sessions.gv_draft_state().cloned());
     assert_ne!(state, Some(crate::sessions::DraftState::Conflict));
     // Templates: the built-in one, a customized copy, a new one, and a deleted one.
     shell.click("Templates");
@@ -249,9 +241,8 @@ fn session_notes_main_states() {
     // Ctrl+S saves the template now.
     shell.press("ctrl-s");
     let own = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app
-                .sessions
+        shell.read_app(|app| {
+            app.sessions
                 .gv_templates()
                 .iter()
                 .find(|template| template.name == "Standard session")
@@ -263,12 +254,9 @@ fn session_notes_main_states() {
         saved.contains("Edited in the template."),
         "Ctrl+S saves the template: {saved:?}"
     );
-    shell.click("New template");
-    shell.type_text("Downtime");
+    shell.type_in("New template", "Downtime");
     capture(&mut shell, "session-notes__31-templates-new__1200x800");
-    shell.click("Create template");
-    shell.click("id:template-more-button");
-    shell.click("Delete");
+    shell.click_through(&["Create template", "id:template-more-button", "Delete"]);
     capture(&mut shell, "session-notes__32-templates-deleted__1200x800");
     let text =
         std::fs::read_to_string(own(&mut shell).expect("the DM's own Standard session")).unwrap();
@@ -287,20 +275,15 @@ fn read_draws_obsidian_constructs() {
     for (width, height) in [(960.0, 1080.0), (1920.0, 1080.0)] {
         let mut shell =
             Shell::with_size("session-notes", Seed::Campaign, size(px(width), px(height)));
-        let folder = shell.read(|root| {
-            root.app
-                .campaigns
-                .active_campaign()
-                .expect("a campaign")
-                .path
-        });
+        let folder =
+            shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").path);
         std::fs::write(
             folder.join("Ferry Landing.md"),
             "# Ferry Landing\n\nAn iron gate on the north road. ^iron\n\n## Guards\n\nTwo guards stand watch at night.\n",
         )
         .unwrap();
-        shell.update(|root, _, _| root.app.lookup.refresh());
-        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.update_app(|app| app.lookup.refresh());
+        shell.update_app(|app| app.lookup.wait_for_load());
         shell.settle();
         shell.click("Session");
         new_session(&mut shell, TITLE);
@@ -316,7 +299,7 @@ fn read_draws_obsidian_constructs() {
         set_note(&mut shell, &words);
         shell.press("ctrl-s");
         // A new session opens on its plan; at 960 the note is on its own tab.
-        if shell.bounds("id:session-tabs-Note").is_some() {
+        if shell.has_target("id:session-tabs-Note") {
             shell.click("id:session-tabs-Note");
         }
         shell.click("Read");
@@ -381,15 +364,14 @@ fn read_draws_obsidian_constructs() {
             "Read hides comments: {shown:?}"
         );
         // The embed's `From` link opens the note it showed, by its id, in Lookup.
-        let from = crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.starts_with("id:session-read-") && name.ends_with("-from"))
-            .expect("the embed's From link");
+        let from = crate::gui::kit::probe::first_name(|name| {
+            name.starts_with("id:session-read-") && name.ends_with("-from")
+        })
+        .expect("the embed's From link");
         shell.click(&from);
         shell.settle();
-        let opened = shell.read(|root| match root.app.lookup.showing() {
-            crate::lookup::panel_view::Showing::Entry(at) => root
-                .app
+        let opened = shell.read_app(|app| match app.lookup.showing() {
+            crate::lookup::panel_view::Showing::Entry(at) => app
                 .lookup
                 .index()
                 .map(|index| index.items[at].entry.path.clone()),
@@ -441,11 +423,11 @@ fn session_notes_small_window() {
     shell.type_text(" /");
     shell.click("Search");
     assert!(
-        shell.bounds("Search to link").is_some(),
+        shell.has_target("Search to link"),
         "the note's search field stays drawn in the tab layout"
     );
     assert!(
-        shell.bounds("Note text").is_some(),
+        shell.has_target("Note text"),
         "the note stays, not the plan"
     );
 }
@@ -461,8 +443,7 @@ fn plain_evening_states() {
         &mut shell,
         "plain-evening__02-session-tonight: Travel row open__1200x800",
     );
-    shell.click("Road to the ford");
-    shell.click("Shrine of Cinders");
+    shell.click_through(&["Road to the ford", "Shrine of Cinders"]);
     capture(
         &mut shell,
         "plain-evening__03-session-tonight: planned fight open__1200x800",
@@ -471,9 +452,8 @@ fn plain_evening_states() {
     // final HP, `Log · Whole run · Timeline`, and the Log under them while it is open.
     use crate::fixtures::{PLAIN_LAST, PLAIN_PLAYED};
     let last = shell
-        .read(|root| {
-            root.app
-                .sessions
+        .read_app(|app| {
+            app.sessions
                 .gv_notes()
                 .iter()
                 .find(|note| note.label().contains(PLAIN_LAST))
@@ -487,7 +467,7 @@ fn plain_evening_states() {
     shell.click(PLAIN_PLAYED);
     for words in ["Log", "Whole run", "Timeline", "Where"] {
         assert!(
-            shell.bounds(words).is_some(),
+            shell.has_target(words),
             "the played fight's block shows {words}"
         );
     }
@@ -504,7 +484,7 @@ fn plain_evening_states() {
     );
     shell.click("Log");
     assert!(
-        shell.read(|root| root.app.sessions.gv_fight_log_open()),
+        shell.read_app(|app| app.sessions.gv_fight_log_open()),
         "Log opens the log"
     );
     capture(
@@ -513,7 +493,7 @@ fn plain_evening_states() {
     );
     // `Add rewards` writes the block under `Loot and rewards`, and the note beside the plan
     // shows it: its caret goes to the block's last line (review 2, finding 4).
-    if shell.read(|root| root.app.sessions.gv_reading_note()) {
+    if shell.read_app(|app| app.sessions.gv_reading_note()) {
         shell.click("id:session-read-toggle");
     }
     let rewards = first_target(&mut shell, "Add rewards: ");
@@ -553,7 +533,7 @@ fn plain_evening_states() {
         open.contains(&(caret - 1)),
         "the rewards block is open: {open:?}"
     );
-    let frame = shell.bounds("Note text").expect("the note's frame");
+    let frame = shell.expect_bounds("Note text", "the note's frame");
     let bounds = bounds.expect("the caret is drawn");
     assert!(
         bounds.top() >= frame.top() && bounds.bottom() <= frame.bottom(),
@@ -601,7 +581,7 @@ fn plan_scenes_and_their_fold() {
         new_session(&mut shell, "The Crossing");
         let words = note_words(&mut shell);
         set_note(&mut shell, &words.replace("## Plan for tonight\n", scenes));
-        if shell.bounds("id:session-tabs-Plan").is_some() {
+        if shell.has_target("id:session-tabs-Plan") {
             shell.click("id:session-tabs-Plan");
         }
         // The scene's link finds its NPC, with its kind, status and place; Tonight counts the
@@ -656,8 +636,7 @@ fn plan_scenes_and_their_fold() {
         );
         // More rows than the plan holds with its scenes: they fold, the next fight in view.
         for _ in 0..4 {
-            shell.click("id:plan-add-more-button");
-            shell.click("Day");
+            shell.click_through(&["id:plan-add-more-button", "Day"]);
         }
         assert_eq!(
             folded(&mut shell),
@@ -708,7 +687,7 @@ fn plan_add_reveals_its_row() {
     let row = shell
         .bounds(&format!("id:plan-event-{added}"))
         .expect("the new row is drawn");
-    let undo = shell.bounds("Undo add").expect("the footer's Undo");
+    let undo = shell.expect_bounds("Undo add", "the footer's Undo");
     assert!(
         row.top() >= px(0.0) && row.bottom() <= undo.top(),
         "the added row is in view above the footer: {row:?}, footer at {undo:?}"
@@ -734,7 +713,7 @@ fn session_recording_states() {
     // The campaign's paused run shows in the rail once its encounters are read.
     wait_for_fights(&mut shell);
     new_session(&mut shell, "The Bridge");
-    shell.update(|root, _, _| root.app.processing.simulate_input("table.mic"));
+    shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click("Record");
     capture(&mut shell, "session-recording__01-record-consent__1200x800");
     shell.click("Start recording");
@@ -742,15 +721,15 @@ fn session_recording_states() {
         &mut shell,
         "session-recording__02-recording-starting__1200x800",
     );
-    shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Hearing));
+    shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Hearing));
     capture(
         &mut shell,
         "session-recording__03-recording-hearing__1200x800",
     );
     shell.click("id:session-tabs-Recordings 1");
-    shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Hearing));
+    shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Hearing));
     assert!(
-        shell.bounds("Stop recording first.").is_some(),
+        shell.has_target("Stop recording first."),
         "the blocked Process says why beside it"
     );
     capture(
@@ -760,41 +739,37 @@ fn session_recording_states() {
     // Steps 05 and 06: the input goes silent; on the run, 7 damage to a cultist and its Undo; the
     // run is closed. The paused fight is played in this session, so the Timeline has it before
     // anything the recording adds.
-    shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Silent));
-    shell.click("id:nav-Encounters");
-    shell.click("Resume");
-    assert_eq!(shell.read(|root| root.app.page), crate::Page::Run);
-    shell.click("Ember Cultist");
-    shell.type_text("7");
+    shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Silent));
+    shell.click_through(&["id:nav-Encounters", "Resume"]);
+    assert_eq!(shell.read_app(|app| app.page), crate::Page::Run);
+    shell.type_in("Ember Cultist", "7");
     shell.press("enter");
-    let undo = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Undo: 7 damage"))
+    let undo = crate::gui::kit::probe::first_name(|name| name.starts_with("Undo: 7 damage"))
         .unwrap_or_else(|| panic!("the damage's Undo: {:?}", crate::gui::kit::probe::names()));
     shell.click(&undo);
     shell.click("Close run");
-    if shell.bounds("Close now").is_some() {
+    if shell.has_target("Close now") {
         shell.click("Close now");
     }
     assert!(
-        !shell.read(|root| root.app.encounters.has_run()),
+        !shell.read_app(|app| app.encounters.has_run()),
         "the run is closed"
     );
     shell.click("Recording silence");
-    shell.update(|root, _, _| root.app.sessions.simulate_recorder_health(Health::Hearing));
+    shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Hearing));
     shell.click("Stop recording");
     // Step 11: the stopped recording is kept in the session, not processed, and no key is
     // saved yet.
     let shown = |shell: &mut Shell, words: &str| {
         shell.settle();
-        shell.texts().iter().any(|(text, _)| text.contains(words))
+        shell.has_text(|text| text.contains(words))
     };
     assert!(
-        shell.bounds("Save an OpenAI key in Settings").is_some(),
+        shell.has_target("Save an OpenAI key in Settings"),
         "with no key saved, Process says where to save one"
     );
     assert!(
-        shell.bounds("Last fight").is_some(),
+        shell.has_target("Last fight"),
         "the party strip’s state is the last fight’s"
     );
     capture(
@@ -814,9 +789,7 @@ fn session_recording_states() {
     );
     // The notice's Dismiss sits at the right end of its line, not on a line of its own under the
     // words.
-    let process = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Process"))
+    let process = crate::gui::kit::probe::first_name(|name| name.starts_with("Process"))
         .and_then(|name| shell.bounds(&name))
         .expect("Process");
     let dismiss = shell
@@ -831,30 +804,30 @@ fn session_recording_states() {
         "session-recording__16-recording-ready__1200x800",
     );
     assert!(
-        shell.read(|root| root.app.sessions.recording_saved_shown()),
+        shell.read_app(|app| app.sessions.recording_saved_shown()),
         "the stop's result shows in the session's footer"
     );
     // The processing finishes (the test build's service writes the summary, the clean transcript
     // and two marked events), and the DM moves between the tabs.
-    let process = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Process:"))
+    let process = crate::gui::kit::probe::first_name(|name| name.starts_with("Process:"))
         .expect("the recording's Process");
     shell.click(&process);
     shell.settle();
     assert!(
-        shell.bounds("Events marked in this recording 2").is_some(),
+        shell.has_target("Events marked in this recording 2"),
         "the processing finished with its marked events"
     );
-    shell.click("id:session-tabs-Plan and notes");
-    shell.click("id:session-tabs-Recordings 1");
+    shell.click_through(&[
+        "id:session-tabs-Plan and notes",
+        "id:session-tabs-Recordings 1",
+    ]);
     // Leaving the tab is the event that ends `Recording saved` (its owner is the open session).
     assert!(
-        !shell.read(|root| root.app.sessions.recording_saved_shown()),
+        !shell.read_app(|app| app.sessions.recording_saved_shown()),
         "the stop's result ended when the DM left the tab"
     );
     shell.click("Add to timeline: Rest at the mill (1)");
-    assert!(shell.bounds("Undo add Rest at the mill").is_some());
+    assert!(shell.has_target("Undo add Rest at the mill"));
     // Step 24: the marker's rest is on the Timeline, after the fight played in this session.
     assert!(
         shown(&mut shell, "After Bridge Ambush"),
@@ -865,13 +838,13 @@ fn session_recording_states() {
     // The marker's event opens on the Timeline, and back to the recording. Leaving the tab ends the
     // marker's result (its owner event).
     shell.click("On the timeline");
-    assert_eq!(shell.read(|root| root.app.page), crate::Page::Timeline);
+    assert_eq!(shell.read_app(|app| app.page), crate::Page::Timeline);
     shell.click("id:nav-Session");
-    if shell.bounds("Events marked in this recording 2").is_none() {
+    if !shell.has_target("Events marked in this recording 2") {
         shell.click("id:session-tabs-Recordings 1");
     }
     assert!(
-        shell.bounds("Undo add Rest at the mill").is_none(),
+        !shell.has_target("Undo add Rest at the mill"),
         "the marker's result ended when the DM left the tab"
     );
     // The recording is processed again, with a warning, before the DM deletes it.
@@ -910,12 +883,12 @@ fn session_recording_states() {
         "On the timeline",
     ] {
         assert!(
-            shell.bounds(name).is_some(),
+            shell.has_target(name),
             "the recording shows {name:?}: {:?}",
             crate::gui::kit::probe::names()
         );
     }
-    assert!(!shell.read(|root| root.app.sessions.recording_saved_shown()));
+    assert!(!shell.read_app(|app| app.sessions.recording_saved_shown()));
     capture(
         &mut shell,
         "session-recording__35-recording-delete__1200x800",
@@ -923,9 +896,9 @@ fn session_recording_states() {
     // At step 35, the party strip follows the last fight, and the rest on the Timeline comes after
     // it. (Words under the dialog are not `shown`: read the probe.)
     for name in ["Last fight", "On the timeline"] {
-        assert!(shell.bounds(name).is_some(), "step 35 shows {name:?}");
+        assert!(shell.has_target(name), "step 35 shows {name:?}");
     }
-    assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_some()));
+    assert!(shell.read_app(|app| app.sessions.gv_confirm_delete().is_some()));
     // The shell's disk has a Trash: the dialog says the files go there, and asks no "for good".
     let texts = shell.texts();
     assert!(
@@ -934,10 +907,10 @@ fn session_recording_states() {
             .any(|(text, _)| text.contains("its summary to the Trash.")),
         "the dialog says the recording goes to the Trash: {texts:?}"
     );
-    assert!(shell.bounds("Delete for good").is_none());
+    assert!(!shell.has_target("Delete for good"));
     shell.click("Keep the recording");
-    assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_none()));
-    assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    assert!(shell.read_app(|app| app.sessions.gv_confirm_delete().is_none()));
+    assert_eq!(shell.read_app(|app| app.sessions.gv_recording_count()), 1);
     // A disk with no Trash: the dialog asks to delete for good, and says it cannot be undone.
     let trash = |data: Option<std::path::PathBuf>| {
         splat_campaign::file_batch::trash::set_test_trash(
@@ -955,13 +928,13 @@ fn session_recording_states() {
                 && text.contains("for good. You cannot undo this.")),
         "the dialog says the delete is for good: {texts:?}"
     );
-    assert!(shell.bounds("Delete for good").is_some());
+    assert!(shell.has_target("Delete for good"));
     capture(
         &mut shell,
         "session-recording__35-recording-delete-for-good__1200x800",
     );
     shell.click("Keep the recording");
-    assert_eq!(shell.read(|root| root.app.sessions.gv_recording_count()), 1);
+    assert_eq!(shell.read_app(|app| app.sessions.gv_recording_count()), 1);
     let data = std::path::Path::new(&path)
         .ancestors()
         .find(|folder| folder.join(".data").is_dir())
@@ -998,12 +971,9 @@ fn session_recording_states() {
         format!("to the Trash. Splat kept {name}: it changed on disk after you chose Delete."),
     );
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.starts_with(&moved)
-                && text.ends_with(&kept)
-                && text.matches(&*name).count() == 1),
+        shell.has_text(|text| text.starts_with(&moved)
+            && text.ends_with(&kept)
+            && text.matches(&*name).count() == 1),
         "the result names what moved and the kept summary: {:?}",
         shell.texts()
     );
@@ -1041,14 +1011,14 @@ fn session_carry_over_offered() {
                 "## Open threads\n\n- [ ] Who burned the ropes?\n",
             ),
     );
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     new_session(&mut shell, "The Crossing");
     capture(
         &mut shell,
         "session-carry-over__01-carry-over-offered__1200x800",
     );
     assert!(
-        shell.bounds("Carry over").is_some(),
+        shell.has_target("Carry over"),
         "a prepared session offers Carry over"
     );
     // `Carry over` follows the preview's words on the Last time line, not the line's far end.
@@ -1059,9 +1029,7 @@ fn session_carry_over_offered() {
             "— Hobb the miller says the toll collectors have not been paid.",
         )
     });
-    let link = shell
-        .bounds("id:last-time-link")
-        .expect("the Last time link");
+    let link = shell.expect_bounds("id:last-time-link", "the Last time link");
     let carry = shell.bounds("Carry over").unwrap();
     let after = link.right() + preview + crate::gui::theme::L + crate::gui::theme::XS;
     assert!(
@@ -1073,9 +1041,8 @@ fn session_carry_over_offered() {
     // session's What happened by its link. Read draws the embed under `From <session>`, and
     // offers nothing that rewrites the DM's own recap.
     let last = shell
-        .read(|root| {
-            root.app
-                .sessions
+        .read_app(|app| {
+            app.sessions
                 .gv_notes()
                 .iter()
                 .find(|note| note.title == "The Road to the Burning Shrine")
@@ -1107,10 +1074,10 @@ fn session_carry_over_offered() {
             &format!("## What happened\n\n![[{last}#What happened]]\n"),
         ),
     );
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     // Read finds the embedded notes through Lookup's index, a background read: wait on its
     // result, not a clock.
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.update_app(|app| app.lookup.wait_for_load());
     shell.settle();
     shell.click("id:session-read-toggle");
     let names = crate::gui::kit::probe::names();
@@ -1127,16 +1094,15 @@ fn session_carry_over_offered() {
         "Read draws the embedded words: {names:?}"
     );
     assert!(
-        shell.bounds("Update the link").is_none(),
+        !shell.has_target("Update the link"),
         "nothing offers to rewrite the DM's own recap"
     );
     // The window's Back and Forward go between the two sessions' notes. Words that could not
     // be saved hold the note: Forward refuses, and the history does not move, so The Crossing
     // stays ahead.
     let session = |shell: &mut Shell, title: &str| {
-        shell.read(|root| {
-            root.app
-                .sessions
+        shell.read_app(|app| {
+            app.sessions
                 .gv_notes()
                 .iter()
                 .find(|note| note.title == title)
@@ -1145,7 +1111,7 @@ fn session_carry_over_offered() {
     };
     let road = session(&mut shell, "The Road to the Burning Shrine");
     let crossing = session(&mut shell, "The Crossing");
-    let open = |shell: &mut Shell| shell.read(|root| root.app.sessions.selected());
+    let open = |shell: &mut Shell| shell.read_app(|app| app.sessions.selected());
     shell.press("alt-left");
     assert_eq!(open(&mut shell), road, "Alt+Left opens the last session");
     shell.press("alt-right");
@@ -1197,7 +1163,7 @@ fn recording_banner_priority() {
     let record = |shell: &mut Shell| {
         shell.click("Record");
         // The consent is asked once an evening.
-        if shell.bounds("Start recording").is_some() {
+        if shell.has_target("Start recording") {
             shell.click("Start recording");
         }
         shell.click("Stop recording");
@@ -1231,11 +1197,11 @@ fn recording_banner_priority() {
     new_session(&mut shell, "Unprocessed recording");
     record(&mut shell);
     assert!(
-        shell.bounds("Continue processing").is_some(),
+        shell.has_target("Continue processing"),
         "the failed session's banner offers Continue processing"
     );
     assert_eq!(
-        shell.read(|root| root.app.sessions.gv_recording_count()),
+        shell.read_app(|app| app.sessions.gv_recording_count()),
         1,
         "the open session has its unprocessed recording"
     );
@@ -1262,12 +1228,11 @@ fn recording_banner_priority() {
 #[test]
 fn form_creates_cancels_and_edits() {
     let mut shell = Shell::new("session-form-flow", Seed::Campaign);
-    shell.click("Session");
-    shell.click("New session");
-    assert!(shell.read(|root| root.app.sessions.gv_form_open()));
+    shell.click_through(&["Session", "New session"]);
+    assert!(shell.read_app(|app| app.sessions.gv_form_open()));
     shell.press("escape");
     assert!(
-        !shell.read(|root| root.app.sessions.gv_form_open()),
+        !shell.read_app(|app| app.sessions.gv_form_open()),
         "Escape cancels the form"
     );
     shell.click("New session");
@@ -1277,8 +1242,7 @@ fn form_creates_cancels_and_edits() {
         selected_label(&mut shell).as_deref(),
         Some("Session 1: Ash on the Road")
     );
-    shell.click("Details");
-    shell.click("Session title");
+    shell.click_through(&["Details", "Session title"]);
     shell.press("ctrl-a");
     shell.type_text("The Crossing");
     shell.click("Save details");
@@ -1297,7 +1261,7 @@ fn a_crlf_note_reads_as_its_twin_and_saves_with_lf() {
     shell.click("Session");
     new_session(&mut shell, TITLE);
     let path = shell
-        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("a note");
     let drawn = |shell: &mut Shell| {
         shell.update(|root, _, cx| {
@@ -1313,9 +1277,9 @@ fn a_crlf_note_reads_as_its_twin_and_saves_with_lf() {
         })
     };
     let clean = |shell: &mut Shell| {
-        shell.read(|root| {
+        shell.read_app(|app| {
             matches!(
-                root.app.sessions.gv_draft_state(),
+                app.sessions.gv_draft_state(),
                 Some(crate::sessions::DraftState::Clean)
             )
         })
@@ -1340,7 +1304,7 @@ fn a_crlf_note_reads_as_its_twin_and_saves_with_lf() {
         "the words read as the twin's"
     );
     assert_eq!(drawn(&mut shell), lf_drawn, "the same drawn document");
-    let state = shell.read(|root| root.app.sessions.gv_draft_state().cloned());
+    let state = shell.read_app(|app| app.sessions.gv_draft_state().cloned());
     assert!(clean(&mut shell), "loading asks for no save: {state:?}");
     // A walk through the note, and time for an autosave: no save, the file's bytes stay.
     shell.click("Note text");
@@ -1457,8 +1421,7 @@ fn note_typing_saves_at_ctrl_s() {
         before_letter.replacen(ford, "Wolves at the ford.\n\n", 1),
         "the second Ctrl+B takes the pair back; the break stays"
     );
-    shell.press("ctrl-z");
-    shell.press("ctrl-z");
+    shell.press("ctrl-z ctrl-z");
     assert_eq!(
         note_words(&mut shell),
         before_letter,
@@ -1479,8 +1442,7 @@ fn note_typing_saves_at_ctrl_s() {
         before_letter,
         "the break ended with the Backspace"
     );
-    shell.press("ctrl-z");
-    shell.press("ctrl-z");
+    shell.press("ctrl-z ctrl-z");
     assert_eq!(note_words(&mut shell), before_letter);
     shell.press("ctrl-z");
     assert_eq!(
@@ -1593,21 +1555,21 @@ fn note_typing_saves_at_ctrl_s() {
     // A write that fails stays failed through a capture: the capture tries no save the app
     // would not make, and the DM's Ctrl+S is the retry.
     let path = shell
-        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("a note");
     let before = std::fs::read_to_string(&path).expect("the note's file");
-    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(Some(28)));
     shell.press("ctrl-s");
     let failed = |shell: &mut Shell| {
-        shell.read(|root| {
+        shell.read_app(|app| {
             matches!(
-                root.app.sessions.gv_draft_state(),
+                app.sessions.gv_draft_state(),
                 Some(crate::sessions::DraftState::Failed(_))
             )
         })
     };
     assert!(failed(&mut shell), "the write failed");
-    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     capture(&mut shell, "session-note-typing__01-write-failed__1200x800");
     assert!(
         failed(&mut shell),
@@ -1621,8 +1583,8 @@ fn note_typing_saves_at_ctrl_s() {
     // The DM's Ctrl+S is the retry: it alone writes the words, before anything else is typed.
     shell.press("ctrl-s");
     assert!(
-        shell.read(|root| matches!(
-            root.app.sessions.gv_draft_state(),
+        shell.read_app(|app| matches!(
+            app.sessions.gv_draft_state(),
             Some(crate::sessions::DraftState::Saved | crate::sessions::DraftState::Clean)
         )),
         "the retry saved the note"
@@ -1785,8 +1747,7 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     let finch = note_words(&mut shell);
     let after_ferry = finch.find("Ferry.").unwrap() + "Ferry.".len();
     press_at(&mut shell, after_ferry);
-    shell.click("Next turn");
-    shell.type_text("X");
+    shell.type_in("Next turn", "X");
     assert_eq!(
         note_words(&mut shell),
         finch.replacen("Ferry.", "Ferry.\n\nX", 1),
@@ -1796,27 +1757,22 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     let after_finch = finch.find("Finch").unwrap() + "Finch".len();
     press_at(&mut shell, after_finch);
     shell.press("left right");
-    shell.click("Next turn");
-    shell.type_text("X");
+    shell.type_in("Next turn", "X");
     assert_eq!(
         note_words(&mut shell),
         finch.replacen("Finch", "Finch\n\nX", 1),
         "an arrow before the step keeps the step's break"
     );
-    shell.press("ctrl-z");
-    shell.press("ctrl-j");
-    shell.press("ctrl-j");
+    shell.press("ctrl-z ctrl-j ctrl-j");
     let fresh = note_words(&mut shell);
     let caret = panel_caret_byte(&mut shell);
-    shell.click("Next turn");
-    shell.type_text("X");
+    shell.type_in("Next turn", "X");
     assert_eq!(
         note_words(&mut shell),
         format!("{}X{}", &fresh[..caret], &fresh[caret..]),
         "after Ctrl+J the key goes on its fresh line"
     );
-    shell.press("ctrl-z");
-    shell.press("ctrl-s");
+    shell.press("ctrl-z ctrl-s");
     shell.click("Next turn");
     // A press at the end of another line AFTER the step ends the pending break: the letter goes
     // where the caret is drawn.
@@ -1836,8 +1792,7 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     shell.type_text("G");
     shell.press("ctrl-s");
     let typed = review_saved_body(&mut shell);
-    shell.press("ctrl-z");
-    shell.press("ctrl-s");
+    shell.press("ctrl-z ctrl-s");
     let undone = review_saved_body(&mut shell);
     assert_eq!(
         (typed, undone),
@@ -1850,13 +1805,13 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
         &mut shell,
         &crate::gui::kit::note_editor::tests::controls_note("Shrine of Cinders"),
     );
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.update_app(|app| app.lookup.wait_for_load());
     let _art = crate::gui::kit::note_editor::tests::controls_art(&mut shell);
     let note =
         shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
     crate::gui::kit::note_editor::tests::long_presses_act(&mut shell, &note, true);
     assert!(
-        shell.read(|root| root.app.lookup.open),
+        shell.read_app(|app| app.lookup.open),
         "R1: the panel's note link held long opens Lookup"
     );
 }
@@ -1867,25 +1822,19 @@ fn list_toggle_key_and_button() {
     let mut shell = Shell::new("session-list-toggle", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
-    assert!(
-        shell
-            .bounds(&format!("Session 1: {TITLE} · 2026-01-01 · Playing"))
-            .is_some()
-    );
+    assert!(shell.has_target(&format!("Session 1: {TITLE} · 2026-01-01 · Playing")));
     shell.press("ctrl-\\");
-    assert!(shell.read(|root| root.app.sessions.list_hidden));
+    assert!(shell.read_app(|app| app.sessions.list_hidden));
     assert!(
-        shell
-            .bounds(&format!("Session 1: {TITLE} · 2026-01-01 · Playing"))
-            .is_none(),
+        !shell.has_target(&format!("Session 1: {TITLE} · 2026-01-01 · Playing")),
         "the hidden list draws no rows"
     );
     shell.click(crate::sessions::page::LIST_TOGGLE);
-    assert!(!shell.read(|root| root.app.sessions.list_hidden));
+    assert!(!shell.read_app(|app| app.sessions.list_hidden));
     // The list dragged to its widest: the pane left is too narrow for the plan beside the note,
     // so the page takes its tabs.
     assert!(
-        shell.bounds("id:session-tabs-Plan").is_none(),
+        !shell.has_target("id:session-tabs-Plan"),
         "plan beside the note"
     );
     shell.update(|_, _, cx| {
@@ -1893,7 +1842,7 @@ fn list_toggle_key_and_button() {
     });
     shell.settle();
     assert!(
-        shell.bounds("id:session-tabs-Plan").is_some(),
+        shell.has_target("id:session-tabs-Plan"),
         "the saved list width leaves the pane its tabs"
     );
 }
@@ -1904,15 +1853,15 @@ fn plan_add_and_undo() {
     let mut shell = Shell::new("session-plan-add", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
-    let before = shell.read(|root| root.app.timeline.events().len());
+    let before = shell.read_app(|app| app.timeline.events().len());
     shell.click("Long rest");
     assert_eq!(
-        shell.read(|root| root.app.timeline.events().len()),
+        shell.read_app(|app| app.timeline.events().len()),
         before + 1
     );
     shell.click("Undo add");
     assert_eq!(
-        shell.read(|root| root.app.timeline.events().len()),
+        shell.read_app(|app| app.timeline.events().len()),
         before,
         "the footer's Undo takes the added event back"
     );
@@ -1972,10 +1921,10 @@ fn plan_add_and_undo() {
             "## Plan for tonight\n\n### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n\n```\n- [ ] An example\n```\n",
         ),
     );
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     shell.wait_for_index();
     for reading in [false, true] {
-        if shell.read(|root| root.app.sessions.gv_reading_note()) != reading {
+        if shell.read_app(|app| app.sessions.gv_reading_note()) != reading {
             shell.click("id:session-read-toggle");
         }
         shell.settle();
@@ -2005,7 +1954,7 @@ fn plan_scene_add_and_tick() {
     // A new session starts in the plan: Enter opens the Add strip's Fight.
     shell.press("enter");
     assert!(
-        shell.bounds("New encounter").is_some(),
+        shell.has_target("New encounter"),
         "the keyboard is on the plan's Fight: {:?}",
         crate::gui::kit::probe::names()
     );
@@ -2031,14 +1980,12 @@ fn plan_scene_add_and_tick() {
     );
     drop(narrow);
     // The Scene field takes the keyboard as it opens.
-    shell.click("Add a scene");
-    shell.type_text("Meet the ferryman");
+    shell.type_in("Add a scene", "Meet the ferryman");
     shell.press("enter");
     assert!(note_words(&mut shell).contains("- [ ] Meet the ferryman"));
     let path = shell
-        .read(|root| {
-            root.app
-                .sessions
+        .read_app(|app| {
+            app.sessions
                 .gv_selected_note()
                 .map(|note| note.path.clone())
         })
@@ -2051,7 +1998,7 @@ fn plan_scene_add_and_tick() {
         "- [ ] Meet the ferryman\n- [ ] Pay the toll\n",
     );
     assert_ne!(outside, read(), "the outside edit changes the file");
-    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
     let name = path
         .strip_prefix(&campaign)
         .expect("the note is in the campaign")
@@ -2065,10 +2012,10 @@ fn plan_scene_add_and_tick() {
     });
     // The scene's box, as the DM presses it: found by its name at the press, open or done.
     let tick = |shell: &mut Shell| {
-        let name = crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name == "Open: Meet the ferryman" || name == "Done: Meet the ferryman")
-            .expect("the scene's box");
+        let name = crate::gui::kit::probe::first_name(|name| {
+            name == "Open: Meet the ferryman" || name == "Done: Meet the ferryman"
+        })
+        .expect("the scene's box");
         shell.click(&name);
     };
     tick(&mut shell);
@@ -2081,7 +2028,7 @@ fn plan_scene_add_and_tick() {
     // B9: a press on the box in the drawn note changes the same byte, saves as any edit does, the
     // plan shows it, and Ctrl+Z puts the byte back. Each box's name says its line.
     assert!(
-        shell.bounds("Open task: Pay the toll").is_some(),
+        shell.has_target("Open task: Pay the toll"),
         "the drawn note shows the outside line's box"
     );
     shell.click("Open task: Meet the ferryman");
@@ -2104,8 +2051,7 @@ fn plan_scene_add_and_tick() {
     shell.press("ctrl-s");
     assert_eq!(read(), outside);
     // A: `Remove from tonight` takes the scene's line out of the note file at once.
-    shell.click("More actions for Meet the ferryman");
-    shell.click("Remove from tonight");
+    shell.click_through(&["More actions for Meet the ferryman", "Remove from tonight"]);
     assert_eq!(
         read(),
         outside.replace("- [ ] Meet the ferryman\n", ""),
@@ -2124,10 +2070,10 @@ fn plan_scene_add_and_tick() {
     );
     // B: unrelated acts. A long rest is added, and a fight of tonight begins; the DM leaves
     // the page and comes back. A's `Undo remove` stays in reach (W6-D1).
-    let events = shell.read(|root| root.app.timeline.events().len());
+    let events = shell.read_app(|app| app.timeline.events().len());
     shell.click("Long rest");
     assert_eq!(
-        shell.read(|root| root.app.timeline.events().len()),
+        shell.read_app(|app| app.timeline.events().len()),
         events + 1
     );
     let fight = shell.update(|root, _, cx| {
@@ -2145,18 +2091,17 @@ fn plan_scene_add_and_tick() {
         cx.notify();
         fight
     });
-    shell.click("id:nav-Timeline");
-    shell.click("id:nav-Session");
+    shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     // Undo of A puts back the scene alone: the file is as it was before the removal, with the
     // outside words, and B's events stay on the Timeline.
     shell.click("Undo remove Meet the ferryman");
     assert_eq!(read(), outside, "Undo remove puts back only the scene");
     assert!(
-        shell.read(|root| root.app.timeline.events().iter().any(|e| e.id == fight)),
+        shell.read_app(|app| app.timeline.events().iter().any(|e| e.id == fight)),
         "the fight stays"
     );
     assert_eq!(
-        shell.read(|root| root.app.timeline.events().len()),
+        shell.read_app(|app| app.timeline.events().len()),
         events + 2,
         "B's events stayed"
     );
@@ -2202,7 +2147,7 @@ fn plan_scene_add_and_tick() {
     );
     // A failed save of a scene act says so, and the tick waits in the draft; the file keeps its
     // words until a save holds.
-    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(Some(28)));
     tick(&mut shell);
     assert_eq!(read(), with_scene, "the failed write changed nothing");
     assert!(
@@ -2217,7 +2162,7 @@ fn plan_scene_add_and_tick() {
         "the failed save says so: {:?}",
         shell.texts()
     );
-    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     shell.click("Try to save again");
     let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
     assert_eq!(read(), ticked, "the save holds the tick");
@@ -2247,15 +2192,12 @@ fn plan_scene_add_and_tick() {
 #[test]
 fn template_delete_and_undo() {
     let mut shell = Shell::new("session-template-delete", Seed::Campaign);
-    shell.click("Session");
-    shell.click("Templates");
-    shell.click("New template");
+    shell.click_through(&["Session", "Templates", "New template"]);
     shell.type_text("Downtime");
     shell.click("Create template");
     let names = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app
-                .sessions
+        shell.read_app(|app| {
+            app.sessions
                 .gv_templates()
                 .iter()
                 .map(|t| t.name.clone())
@@ -2263,8 +2205,7 @@ fn template_delete_and_undo() {
         })
     };
     assert!(names(&mut shell).contains(&"Downtime".to_owned()));
-    shell.click("id:template-more-button");
-    shell.click("Delete");
+    shell.click_through(&["id:template-more-button", "Delete"]);
     assert!(!names(&mut shell).contains(&"Downtime".to_owned()));
     shell.click("Undo delete Downtime");
     assert!(
@@ -2274,7 +2215,7 @@ fn template_delete_and_undo() {
     // Ctrl+S saves the template's words, and nothing saves while a modal is open over the app
     // (here the template's menu, which the root counts as one).
     let path = shell
-        .update(|root, _, _| root.app.sessions.gv_template())
+        .update_app(|app| app.sessions.gv_template())
         .and_then(|view| view.file.map(|(path, ..)| path))
         .expect("the template's file");
     let file = || std::fs::read_to_string(&path).expect("the template's file");
@@ -2309,9 +2250,9 @@ fn template_delete_and_undo() {
     // synced words and says so.
     let synced = "# Downtime\r\n\nSynced words.\n";
     let target = path.clone();
-    shell.update(move |root, _, _| {
+    shell.update_app(move |app| {
         std::fs::write(&target, synced).expect("the synced template");
-        root.app.sessions.gv_delete_template();
+        app.sessions.gv_delete_template();
     });
     shell.settle();
     assert_eq!(
@@ -2328,16 +2269,14 @@ fn template_delete_and_undo() {
     );
     // Once the page has read the file again, Delete removes it, and Undo puts back exactly the
     // bytes it removed.
-    shell.update(|root, _, _| root.app.check_files());
+    shell.update_app(|app| app.check_files());
     shell.settle();
-    shell.click("id:template-more-button");
-    shell.click("Delete");
+    shell.click_through(&["id:template-more-button", "Delete"]);
     assert!(!path.exists());
     shell.click("Undo delete Downtime");
     assert_eq!(file(), synced, "Undo puts back the exact bytes");
     // Undo refuses when a file is at the template's path, and that file keeps its words.
-    shell.click("id:template-more-button");
-    shell.click("Delete");
+    shell.click_through(&["id:template-more-button", "Delete"]);
     std::fs::write(&path, "Another computer’s template.").expect("a new file");
     shell.click("Undo delete Downtime");
     assert_eq!(file(), "Another computer’s template.");
@@ -2348,20 +2287,21 @@ fn template_delete_and_undo() {
     let hand = path.with_file_name("Town  notes.md");
     let words = "# Town  notes\r\n\nMarket stalls.\n";
     std::fs::write(&hand, words).expect("a template made by hand");
-    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.update_app(|app| app.sessions.refresh());
     shell.settle();
-    shell.click("id:template-row-Town  notes");
-    shell.click("id:template-more-button");
-    shell.click("Delete");
+    shell.click_through(&[
+        "id:template-row-Town  notes",
+        "id:template-more-button",
+        "Delete",
+    ]);
     assert!(!hand.exists());
-    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.update_app(|app| app.sessions.refresh());
     shell.settle();
-    shell.click("id:template-row-Downtime");
-    shell.click("Template text");
+    shell.click_through(&["id:template-row-Downtime", "Template text"]);
     shell.press("ctrl-end");
     shell.type_text(" Edited.");
     assert!(
-        shell.bounds("Undo delete Town  notes").is_some(),
+        shell.has_target("Undo delete Town  notes"),
         "an edit of another template keeps this template’s Undo"
     );
     shell.click("Undo delete Town  notes");
@@ -2373,7 +2313,7 @@ fn template_delete_and_undo() {
 }
 
 fn review_saved_body(shell: &mut Shell) -> String {
-    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let path = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone());
     let file = std::fs::read_to_string(path).unwrap();
     let saved = crate::sessions::body_of(&file).to_owned();
     assert_eq!(saved, note_words(shell));
@@ -2413,8 +2353,7 @@ fn review_panel_after_whole_page_undo() {
         "no selection goes through a load (page)"
     );
     shell.click("Timeline");
-    shell.press("ctrl-j");
-    shell.press("ctrl-a");
+    shell.press("ctrl-j ctrl-a");
     shell.type_text("A heron flew.");
     shell.press("ctrl-s");
     assert_eq!(
@@ -2472,7 +2411,7 @@ fn review_panel_after_group_rename() {
         handle.focus(window, cx);
         at + "heron".len()
     });
-    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let path = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone());
     let incoming = std::fs::read_to_string(&path)
         .unwrap()
         .replace("A heron flew.", "Ivory bell. The rope snapped.")
@@ -2507,17 +2446,15 @@ fn review_panel_after_group_rename() {
             &mut shell,
             "## What happened\n\nA bell rang.\n\n\n\n## Open threads\n",
         );
-        shell.press("ctrl-j");
-        shell.press("ctrl-j");
-        shell.press("ctrl-s");
+        shell.press("ctrl-j ctrl-j ctrl-s");
         let old = panel_caret_byte(&mut shell);
         let plan = "Follow the stream to the second footbridge. ".repeat(12);
         let incoming = format!("## Plan for tonight\n\n{plan}\n\n## What happened{tail}");
         load_note(&mut shell, &incoming);
-        let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
-        let unsaved = shell.read(|root| {
+        let path = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone());
+        let unsaved = shell.read_app(|app| {
             matches!(
-                root.app.sessions.gv_draft_state(),
+                app.sessions.gv_draft_state(),
                 Some(crate::sessions::DraftState::Unsaved)
             )
         });
@@ -2604,8 +2541,7 @@ fn types_at_the_loaded_caret(shell: &mut Shell, loaded: &str, old: usize) {
         format!("{}Wren{}", &loaded[..at], &loaded[at..]),
         "the word lands at the caret"
     );
-    shell.press("ctrl-z");
-    shell.press("ctrl-s");
+    shell.press("ctrl-z ctrl-s");
     assert_eq!(
         review_saved_body(shell),
         loaded,
@@ -2628,7 +2564,7 @@ fn notes_panel_beside_another_page() {
     assert!(note_words(&mut shell).contains(" Typed on the page."));
     shell.click("Timeline");
     shell.press("ctrl-j");
-    assert!(shell.read(|root| root.app.sessions.notes_open));
+    assert!(shell.read_app(|app| app.sessions.notes_open));
     let mut undone = 0;
     while note_words(&mut shell).contains(" Typed on the page.") && undone < 3 {
         shell.press("ctrl-z");
@@ -2639,9 +2575,8 @@ fn notes_panel_beside_another_page() {
         "Ctrl+Z in the panel steps the history the page's typing made: {:?}",
         note_words(&mut shell)
     );
-    let slice = shell.update(|root, _, _| {
-        root.app
-            .sessions
+    let slice = shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&super::NoteView::Panel)
             .unwrap_or_default()
     });
@@ -2721,7 +2656,7 @@ fn notes_panel_beside_another_page() {
     shell.mouse(Move, below, none);
     shell.press("ctrl-j");
     assert!(
-        !shell.read(|root| root.app.sessions.notes_open),
+        !shell.read_app(|app| app.sessions.notes_open),
         "the panel closed"
     );
     shell.mouse(Up, below, none);
@@ -2738,7 +2673,7 @@ fn notes_panel_beside_another_page() {
     );
     shell.press("ctrl-j");
     assert!(
-        shell.read(|root| root.app.sessions.notes_open),
+        shell.read_app(|app| app.sessions.notes_open),
         "the panel is back"
     );
     let shown = offset(&mut shell);
@@ -2752,9 +2687,8 @@ fn notes_panel_beside_another_page() {
     // A stray click leaves the keyboard on nothing: what the DM types still goes in the note.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.type_text("Stray words");
-    let slice = shell.update(|root, _, _| {
-        root.app
-            .sessions
+    let slice = shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&super::NoteView::Panel)
             .unwrap_or_default()
     });
@@ -2779,7 +2713,7 @@ fn notes_panel_beside_another_page() {
     // Beside every page, a press on its blank room leaves the keyboard with no control: the
     // walk at the end of this test.
     shell.click("DM screen");
-    assert!(shell.read(|root| root.app.sessions.notes_open));
+    assert!(shell.read_app(|app| app.sessions.notes_open));
     // Issue 984 in the panel: Ctrl+B on a selection puts strong marks around it, and one
     // Ctrl+Z takes them back.
     let unmarked = note_words(&mut shell);
@@ -2859,17 +2793,16 @@ fn notes_panel_beside_another_page() {
     load_note(&mut shell, &old_words);
     // Hide the panel, then edit the prefix on the page until its old revision leaves the log.
     // (Its close button: beside the DM screen, Ctrl+J gives the section tile the keyboard.)
-    let load = shell.read(|root| root.app.sessions.gv_note_snapshot().unwrap().load);
+    let load = shell.read_app(|app| app.sessions.gv_note_snapshot().unwrap().load);
     shell.click("Close notes");
-    assert!(!shell.read(|root| root.app.sessions.notes_open));
-    shell.click("Session");
-    shell.click("Note text");
+    assert!(!shell.read_app(|app| app.sessions.notes_open));
+    shell.click_through(&["Session", "Note text"]);
     shell.press("ctrl-home");
     shell.type_text(&"fern ".repeat(18));
     shell.click("Timeline");
     shell.press("ctrl-j");
     assert_eq!(
-        shell.read(|root| root.app.sessions.gv_note_snapshot().unwrap().load),
+        shell.read_app(|app| app.sessions.gv_note_snapshot().unwrap().load),
         load
     );
     let latest = note_words(&mut shell);
@@ -2934,12 +2867,10 @@ fn notes_panel_beside_another_page() {
     shell.settle();
     panel_caret(&mut shell, &str::len);
     shell.type_text(" /");
-    assert!(shell.bounds("Generate NPC").is_some());
+    assert!(shell.has_target("Generate NPC"));
     shell.press("escape");
     assert_eq!(note_words(&mut shell), format!("{sample} /"));
-    let task_box = shell
-        .bounds("Open task: Fetch rope.")
-        .expect("the unchecked task");
+    let task_box = shell.expect_bounds("Open task: Fetch rope.", "the unchecked task");
     shell.click_at(task_box.center());
     assert_eq!(
         note_words(&mut shell),
@@ -3056,17 +2987,15 @@ fn notes_panel_beside_another_page() {
     // still takes something back.
     let words = note_words(&mut shell);
     set_note(&mut shell, &format!("{words}Page words.\n"));
-    let before = shell.update(|root, _, _| {
-        root.app
-            .sessions
+    let before = shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&super::NoteView::Panel)
             .unwrap_or_default()
     });
     assert!(before.contains("Page words."));
     shell.press("ctrl-z");
-    let after = shell.update(|root, _, _| {
-        root.app
-            .sessions
+    let after = shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&super::NoteView::Panel)
             .unwrap_or_default()
     });
@@ -3075,11 +3004,10 @@ fn notes_panel_beside_another_page() {
         "the panel's Undo history stays under the own write"
     );
     // The recording summary is the note's own write too: the panel's history stays under it.
-    assert!(shell.update(|root, _, _| root.app.sessions.simulate_add_to_note("A first summary.")));
+    assert!(shell.update_app(|app| app.sessions.simulate_add_to_note("A first summary.")));
     shell.settle();
-    let before = shell.update(|root, _, _| {
-        root.app
-            .sessions
+    let before = shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&super::NoteView::Panel)
             .unwrap_or_default()
     });
@@ -3089,9 +3017,8 @@ fn notes_panel_beside_another_page() {
         note_words(&mut shell)
     );
     shell.press("ctrl-z");
-    let after = shell.update(|root, _, _| {
-        root.app
-            .sessions
+    let after = shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&super::NoteView::Panel)
             .unwrap_or_default()
     });
@@ -3103,24 +3030,22 @@ fn notes_panel_beside_another_page() {
     // reloads; the app's summary before Notes draws again. The reload ends the panel's Undo: Ctrl+Z
     // there takes out neither the outside words nor the app's.
     let panel = |shell: &mut Shell| {
-        shell.update(|root, _, _| {
-            root.app
-                .sessions
+        shell.update_app(|app| {
+            app.sessions
                 .gv_note_words(&super::NoteView::Panel)
                 .unwrap_or_default()
         })
     };
     shell.type_text(" Before the reload.");
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     shell.press("ctrl-j");
     assert!(
-        !shell.read(|root| root.app.sessions.notes_open),
+        !shell.read_app(|app| app.sessions.notes_open),
         "Notes is hidden"
     );
     let path = shell
-        .read(|root| {
-            root.app
-                .sessions
+        .read_app(|app| {
+            app.sessions
                 .gv_selected_note()
                 .map(|note| note.path.clone())
         })
@@ -3136,10 +3061,10 @@ fn notes_panel_beside_another_page() {
         note_words(&mut shell).ends_with("Outside words.\n"),
         "the disk check reloaded the outside edit"
     );
-    assert!(shell.update(|root, _, _| root.app.sessions.simulate_add_to_note("A second summary.")));
+    assert!(shell.update_app(|app| app.sessions.simulate_add_to_note("A second summary.")));
     shell.press("ctrl-j");
     assert!(
-        shell.read(|root| root.app.sessions.notes_open),
+        shell.read_app(|app| app.sessions.notes_open),
         "Notes is back"
     );
     shell.click("Note text");
@@ -3153,7 +3078,7 @@ fn notes_panel_beside_another_page() {
         shell.press("ctrl-z");
         undone.push(panel(&mut shell));
     }
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     // Opening Notes puts the caret on a fresh line, and the summary went in while Notes was
     // hidden: both are the app's own writes, steps of the note's one typing history whichever
     // view is drawn, so Ctrl+Z in Notes takes them back. No Ctrl+Z reaches past the reload.
@@ -3206,7 +3131,7 @@ fn notes_panel_beside_another_page() {
     });
     shell.press("ctrl-k");
     assert!(
-        shell.read(|root| root.app.lookup.open),
+        shell.read_app(|app| app.lookup.open),
         "Lookup covers the notes"
     );
     let words = note_words(&mut shell);
@@ -3214,7 +3139,7 @@ fn notes_panel_beside_another_page() {
     set_note(&mut shell, &words.replace("## Loot and rewards\n", rewards));
     shell.press("escape");
     assert!(
-        shell.read(|root| !root.app.lookup.open && root.app.sessions.notes_open),
+        shell.read_app(|app| !app.lookup.open && app.sessions.notes_open),
         "the notes come back"
     );
     let (selected, wanted) = shell.update(|root, _, cx| {
@@ -3236,7 +3161,7 @@ fn notes_panel_beside_another_page() {
     shell.type_text("gong");
     shell.press("ctrl-s");
     let path = shell
-        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the note");
     let file = std::fs::read_to_string(&path).expect("the note's file");
     assert!(
@@ -3251,12 +3176,12 @@ fn notes_panel_beside_another_page() {
         cx.notify();
     });
     assert!(
-        shell.bounds("Note text").is_none(),
+        !shell.has_target("Note text"),
         "no editor while the draft cannot save"
     );
     capture(&mut shell, "session-notes-panel__02-conflict__1200x800");
     shell.click("Close notes");
-    assert!(!shell.read(|root| root.app.sessions.notes_open));
+    assert!(!shell.read_app(|app| app.sessions.notes_open));
     // Issue 982: a long note builds only the rows near the view, in Write, in Read and in the
     // panel.
     use crate::gui::kit::markdown::rows_built;
@@ -3296,7 +3221,7 @@ fn notes_panel_beside_another_page() {
     new_session(&mut shell, TITLE);
     shell.click("Timeline");
     shell.press("ctrl-j");
-    assert!(shell.read(|root| root.app.sessions.notes_open));
+    assert!(shell.read_app(|app| app.sessions.notes_open));
     // A press on the rail's blank room (between its pages and Lookup) takes the keyboard from a
     // control to the page area too, as a press on the page's blank room does.
     let note =
@@ -3304,8 +3229,8 @@ fn notes_panel_beside_another_page() {
     shell.update(|_, window, cx| note.focus(window, cx));
     let rail = shell.update(|root, window, cx| root.rail_width(window, cx));
     let (campaign, lookup) = (
-        shell.bounds("Campaign").expect("the rail's Campaign"),
-        shell.bounds("Lookup").expect("the rail's Lookup"),
+        shell.expect_bounds("Campaign", "the rail's Campaign"),
+        shell.expect_bounds("Lookup", "the rail's Lookup"),
     );
     assert!(campaign.right() <= rail && campaign.bottom() < lookup.top());
     assert!(!shell.update(|root, window, _| root.focus.is_focused(window)));
@@ -3342,10 +3267,8 @@ fn notes_panel_beside_another_page() {
             Page::Screen => {
                 shell.click("DM screen");
                 let (party, next) = (
-                    shell.bounds("tile Party").expect("the party tile"),
-                    shell
-                        .bounds("tile Fights and groups")
-                        .expect("the encounter tile"),
+                    shell.expect_bounds("tile Party", "the party tile"),
+                    shell.expect_bounds("tile Fights and groups", "the encounter tile"),
                 );
                 let blank = gpui::point(party.center().x, (party.bottom() + next.top()) / 2.0);
                 assert!(
@@ -3356,7 +3279,7 @@ fn notes_panel_beside_another_page() {
             }
             Page::Run => {
                 crate::gui::pages::run::tests::open_saved(&mut shell, crate::fixtures::RUN);
-                if !shell.read(|root| root.app.sessions.notes_open) {
+                if !shell.read_app(|app| app.sessions.notes_open) {
                     shell.press("ctrl-j");
                 }
                 run_blank(&mut shell)
@@ -3377,9 +3300,9 @@ fn notes_panel_beside_another_page() {
                 page_blank(&mut shell, Corner::BottomLeft)
             }
         };
-        assert_eq!(shell.read(|root| root.app.page), page);
+        assert_eq!(shell.read_app(|app| app.page), page);
         assert!(
-            shell.read(|root| root.app.sessions.notes_open),
+            shell.read_app(|app| app.sessions.notes_open),
             "{page:?}: the Notes panel is beside the page"
         );
         shell.click_at(blank);
@@ -3433,7 +3356,7 @@ fn notes_panel_beside_another_page() {
         );
         shell.press("ctrl-s");
         let path = shell
-            .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+            .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
             .expect("the note");
         let file = std::fs::read_to_string(&path).expect("the note's file");
         assert!(
@@ -3452,7 +3375,7 @@ fn notes_panel_beside_another_page() {
 /// A press on no control inside the run page: above its dock (the Amount row), at the page
 /// area's right, below the last row of the roster.
 pub(crate) fn run_blank(shell: &mut Shell) -> gpui::Point<gpui::Pixels> {
-    let amount = shell.bounds("Amount").expect("the run's Amount");
+    let amount = shell.expect_bounds("Amount", "the run's Amount");
     let right = page_blank(shell, Corner::BottomRight);
     gpui::point(right.x, amount.top() - gpui::px(48.0))
 }
@@ -3489,11 +3412,11 @@ pub(crate) fn page_blank(shell: &mut Shell, corner: Corner) -> gpui::Point<gpui:
 fn slash_menu_in_the_note() {
     let mut shell = Shell::new("session-slash", Seed::Campaign);
     // A plain note with a heading, which the `/` search can link (`Verori`).
-    shell.update(|root, _, _| {
-        let dir = root.app.campaigns.active_campaign().unwrap().path.clone();
+    shell.update_app(|app| {
+        let dir = app.campaigns.active_campaign().unwrap().path.clone();
         std::fs::create_dir_all(dir.join("Powers")).unwrap();
         std::fs::write(dir.join("Powers/Verori.md"), "# Verori\n\n## Culture\n").unwrap();
-        root.app.lookup.refresh();
+        app.lookup.refresh();
     });
     shell.click("Session");
     new_session(&mut shell, TITLE);
@@ -3501,10 +3424,10 @@ fn slash_menu_in_the_note() {
     shell.press("ctrl-end");
     shell.type_text("Met /");
     assert!(
-        shell.bounds("Generate NPC").is_some(),
+        shell.has_target("Generate NPC"),
         "the / menu lists Generate NPC"
     );
-    assert!(shell.bounds("Search").is_some(), "the / menu lists Search");
+    assert!(shell.has_target("Search"), "the / menu lists Search");
     // The menu opens at the `/`: under it, from its left edge.
     let slash = shell
         .update(|root, _, cx| {
@@ -3535,7 +3458,7 @@ fn slash_menu_in_the_note() {
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("down enter");
     assert!(
-        shell.bounds("id:slash-search").is_none() && note_words(&mut shell).ends_with("Met /"),
+        !shell.has_target("id:slash-search") && note_words(&mut shell).ends_with("Met /"),
         "keys elsewhere choose no command"
     );
     shell.click("Note text");
@@ -3547,7 +3470,7 @@ fn slash_menu_in_the_note() {
     shell.click("Note text");
     shell.press("ctrl-end backspace");
     shell.type_text("/");
-    assert!(shell.bounds("Search").is_some(), "the menu opens again");
+    assert!(shell.has_target("Search"), "the menu opens again");
     // With only the `/`, Enter ends the line, and the menu goes.
     shell.press("enter");
     assert!(
@@ -3563,11 +3486,11 @@ fn slash_menu_in_the_note() {
     shell.type_text("/");
     shell.type_text("se");
     assert!(
-        shell.bounds("Generate NPC").is_none(),
+        !shell.has_target("Generate NPC"),
         "the letters narrow the menu"
     );
     shell.press("escape");
-    assert!(shell.bounds("Search").is_none(), "Escape closes the menu");
+    assert!(!shell.has_target("Search"), "Escape closes the menu");
     assert!(
         note_words(&mut shell).ends_with("Met /se"),
         "Escape leaves the words"
@@ -3575,16 +3498,16 @@ fn slash_menu_in_the_note() {
     // No command starts with these letters: the menu goes and the words stay. In a word, a
     // slash is only a slash.
     shell.type_text(" /zz");
-    assert!(shell.bounds("Search").is_none(), "no command: no menu");
+    assert!(!shell.has_target("Search"), "no command: no menu");
     shell.type_text(" and/");
     assert!(
-        shell.bounds("Search").is_none(),
+        !shell.has_target("Search"),
         "a slash in a word opens no menu"
     );
     assert!(note_words(&mut shell).ends_with("Met /se /zz and/"));
     // Search: the command's words go, and Tab in the search field stays there. The search
     // and the NPC's tables read Lookup's index, a background read: wait on its result.
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.update_app(|app| app.lookup.wait_for_load());
     shell.settle();
     shell.type_text(" /");
     shell.click("Search");
@@ -3594,8 +3517,7 @@ fn slash_menu_in_the_note() {
         "the command's words are gone: {before:?}"
     );
     shell.type_text("cinder");
-    shell.press("tab");
-    shell.press("tab");
+    shell.press("tab tab");
     shell.type_text(" wolf");
     assert_eq!(
         note_words(&mut shell),
@@ -3603,7 +3525,7 @@ fn slash_menu_in_the_note() {
         "Tab in the search stays there"
     );
     assert!(
-        shell.bounds("id:slash-result-0").is_some(),
+        shell.has_target("id:slash-result-0"),
         "the search finds the entry"
     );
     // Enter links the chosen entry where the `/` was, and the note goes on after the link.
@@ -3615,22 +3537,19 @@ fn slash_menu_in_the_note() {
         "the chosen entry's link takes the / place: {words:?}"
     );
     // Ctrl+Z takes back the typing, then the link; Redo puts both back.
-    shell.press("ctrl-z");
-    shell.press("ctrl-z");
+    shell.press("ctrl-z ctrl-z");
     assert!(
         !note_words(&mut shell).contains("[[Cinder Wolf]]"),
         "Ctrl+Z took the link out: {:?}",
         note_words(&mut shell)
     );
-    shell.press("ctrl-y");
-    shell.press("ctrl-y");
+    shell.press("ctrl-y ctrl-y");
     assert_eq!(note_words(&mut shell), words, "Redo put them back");
     // Escape after a command goes back to the note with no link.
     shell.type_text(" /se");
-    shell.press("enter");
-    shell.press("escape");
+    shell.press("enter escape");
     assert!(
-        shell.bounds("id:slash-result-0").is_none(),
+        !shell.has_target("id:slash-result-0"),
         "Escape closes the search"
     );
     shell.type_text("x");
@@ -3643,9 +3562,7 @@ fn slash_menu_in_the_note() {
     shell.type_text(" /se");
     shell.press("enter");
     shell.type_text("culture");
-    let heading = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.contains("Culture"))
+    let heading = crate::gui::kit::probe::first_name(|name| name.contains("Culture"))
         .unwrap_or_else(|| {
             panic!(
                 "the search lists the heading: {:?}",
@@ -3659,9 +3576,8 @@ fn slash_menu_in_the_note() {
         "the heading's link takes the / place: {words:?}"
     );
     // Generate NPC: Enter saves the NPC to the World and links it; the note goes on after it.
-    let npcs = shell.read(|root| {
-        root.app
-            .campaigns
+    let npcs = shell.read_app(|app| {
+        app.campaigns
             .active_campaign()
             .map(|campaign| campaign.path.join("NPCs"))
             .expect("a campaign is open")
@@ -3671,7 +3587,7 @@ fn slash_menu_in_the_note() {
     shell.type_text(" /gen");
     shell.press("enter");
     assert!(
-        shell.bounds("Save to World").is_some(),
+        shell.has_target("Save to World"),
         "the NPC card offers Save to World"
     );
     shell.press("enter");
@@ -3700,7 +3616,7 @@ fn slash_menu_in_the_note() {
     shell.press("backspace backspace backspace backspace");
     shell.type_text("/gen");
     shell.press("enter");
-    assert!(shell.bounds("Save to World").is_some(), "the NPC card");
+    assert!(shell.has_target("Save to World"), "the NPC card");
     shell.press("escape");
     let words = note_words(&mut shell);
     assert!(
@@ -3725,13 +3641,12 @@ fn slash_menu_in_the_note() {
     new_session(&mut shell, "The long thaw");
     set_note(&mut shell, "Roll 🎲 here.");
     let note = note_handle(&mut shell);
-    let handle = note.clone();
-    shell.update(move |_, window, cx| {
-        handle.set_caret(5, window, cx);
-        handle.focus(window, cx);
+    shell.update(|_, window, cx| {
+        note.set_caret(5, window, cx);
+        note.focus(window, cx);
     });
     shell.type_text("/");
-    assert!(shell.bounds("Generate NPC").is_some());
+    assert!(shell.has_target("Generate NPC"));
     shell.update(move |_, window, cx| note.compose("か", window, cx));
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.commit("か", window, cx));
@@ -3744,14 +3659,13 @@ fn slash_menu_in_the_note() {
     let words = "Birch grove\n\n- [ ] Shut the gate\n\nLast line.";
     set_note(&mut shell, words);
     let note = note_handle(&mut shell);
-    let handle = note.clone();
-    shell.update(move |_, window, cx| {
-        handle.set_caret(2, window, cx);
-        handle.focus(window, cx);
+    shell.update(|_, window, cx| {
+        note.set_caret(2, window, cx);
+        note.focus(window, cx);
     });
     shell.update(move |_, window, cx| note.compose("か", window, cx));
     shell.click("Open task: Shut the gate");
-    shell.update(|root, _, _| root.app.sessions.save_pending());
+    shell.update_app(|app| app.sessions.save_pending());
     let composed = words.replacen("Birch", "Biかrch", 1);
     assert_eq!(
         review_saved_body(&mut shell),
@@ -3775,9 +3689,9 @@ fn slash_menu_in_the_note() {
             note.focus(window, cx);
         });
         shell.type_text("/");
-        assert!(shell.bounds("Generate NPC").is_some());
+        assert!(shell.has_target("Generate NPC"));
         shell.press("ctrl-s");
-        let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+        let path = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone());
         let file = std::fs::read_to_string(&path).unwrap();
         assert!(file.contains("Beacon /"));
         std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
@@ -3801,7 +3715,7 @@ fn slash_menu_in_the_note() {
             "the menu saved the old frame over a reload"
         );
         assert_eq!(note_words(&mut shell), "Beacon Q");
-        if shell.bounds("Generate NPC").is_some() {
+        if shell.has_target("Generate NPC") {
             shell.click("Generate NPC");
         }
         shell.press("ctrl-s");
@@ -3819,7 +3733,7 @@ fn slash_menu_in_the_note() {
         shell.click("Note text");
         shell.press("ctrl-end");
         shell.type_text("Birch /");
-        assert!(shell.bounds("Generate NPC").is_some());
+        assert!(shell.has_target("Generate NPC"));
         assert!(
             shell
                 .update(|root, _, cx| super::slash::menu_words(root, cx))
@@ -3882,8 +3796,7 @@ fn slash_menu_in_the_note() {
         // A link chosen there goes in after the break. Ctrl+Z takes back the link; the next puts
         // back the `/` that choosing Search took out (the command's own step, as on any line);
         // the last takes back the slash with its break.
-        shell.click("Search");
-        shell.type_text("cinder wolf");
+        shell.type_in("Search", "cinder wolf");
         shell.press("enter");
         let linked = note_words(&mut shell);
         assert!(
@@ -3924,7 +3837,7 @@ fn event_of(root: &crate::gui::SplatRoot, id: &str) -> crate::timeline::Event {
 
 /// The events of the selected session's plan, as the Timeline holds them.
 fn timeline_events(shell: &mut Shell) -> Vec<crate::timeline::Event> {
-    shell.read(|root| root.app.timeline.events().to_vec())
+    shell.read_app(|app| app.timeline.events().to_vec())
 }
 
 /// Gap 1 of the port: an open Travel row of the plan shows its encounter
@@ -3934,23 +3847,25 @@ fn timeline_events(shell: &mut Shell) -> Vec<crate::timeline::Event> {
 #[test]
 fn travel_checks_in_the_plan() {
     let mut shell = Shell::new("travel-checks-plan", Seed::World);
-    shell.update(|root, _, _| {
-        let campaign = root.app.campaigns.active_campaign().unwrap();
+    shell.update_app(|app| {
+        let campaign = app.campaigns.active_campaign().unwrap();
         std::fs::write(
             campaign.path.join("Road.md"),
             crate::gui::pages::timeline::tests::ROAD,
         )
         .unwrap();
-        root.app.lookup.refresh();
+        app.lookup.refresh();
     });
     crate::gui::pages::trackers::tests::read_content_again(&mut shell);
     wait_for_fights(&mut shell);
     shell.click("Session");
     new_session(&mut shell, "The Crossing");
-    shell.click("id:plan-add-more-button");
-    shell.click("Day");
-    shell.click("id:plan-add-more-button");
-    shell.click("Travel");
+    shell.click_through(&[
+        "id:plan-add-more-button",
+        "Day",
+        "id:plan-add-more-button",
+        "Travel",
+    ]);
     let journey = timeline_events(&mut shell).last().unwrap().id.clone();
     let event = |shell: &mut Shell| {
         timeline_events(shell)
@@ -3959,11 +3874,10 @@ fn travel_checks_in_the_plan() {
             .unwrap()
     };
     assert!(
-        shell.bounds("Enter a roll for Day 1").is_none(),
+        !shell.has_target("Enter a roll for Day 1"),
         "a Travel row shows no checks until the DM asks"
     );
-    shell.click("More actions for Travel");
-    shell.click("Roll for encounters");
+    shell.click_through(&["More actions for Travel", "Roll for encounters"]);
     assert!(event(&mut shell).checks_table.is_some(), "the block shows");
     // How long has the keyboard while the journey has no length.
     shell.type_text("2");
@@ -3998,15 +3912,15 @@ fn travel_checks_in_the_plan() {
     shell.press("enter");
     assert_eq!(event(&mut shell).duration, "2 days");
     assert!(
-        shell.bounds("Enter a roll for Day 2").is_some(),
+        shell.has_target("Enter a roll for Day 2"),
         "a line for each day"
     );
     // A roll, its result with Undo, and the Undo.
     shell.click(&format!("id:plan-checks-{journey}-roll-0"));
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     // Its short words show, its whole words are its name (`Undo roll`).
-    assert!(shell.bounds("Undo roll 1 travel check").is_some());
-    assert!(shell.bounds("Undo roll").is_some(), "the short form shows");
+    assert!(shell.has_target("Undo roll 1 travel check"));
+    assert!(shell.has_target("Undo roll"), "the short form shows");
     shell.click("Undo roll 1 travel check");
     assert!(
         event(&mut shell).checks.is_empty(),
@@ -4014,11 +3928,10 @@ fn travel_checks_in_the_plan() {
     );
     // Day 1 rolled, Day 2 a player's 16, which the plan can take.
     shell.click(&format!("id:plan-checks-{journey}-roll-0"));
-    shell.click("Enter a roll for Day 2");
-    shell.type_text("16");
+    shell.type_in("Enter a roll for Day 2", "16");
     shell.press("enter");
     assert_eq!(event(&mut shell).checks.len(), 2, "both days have a result");
-    assert!(shell.bounds("Plan “Bridge Ambush”").is_some());
+    assert!(shell.has_target("Plan “Bridge Ambush”"));
     // The acts on the open row keep the plan where it was, as a reveal of the row's own line does:
     // Tonight, the Add strip and Day 1 stay in view.
     assert_eq!(
@@ -4030,15 +3943,13 @@ fn travel_checks_in_the_plan() {
         &mut shell,
         "travel-checks__01-travel-checks-rolled__1200x800",
     );
-    shell.click("Clear the check for Day 2");
-    shell.click("Clear the check for Day 1");
+    shell.click_through(&["Clear the check for Day 2", "Clear the check for Day 1"]);
     assert!(
         event(&mut shell).checks.is_empty(),
         "Clear takes each result off"
     );
     // A player's roll, typed: the toll gang, which the plan can take.
-    shell.click("Enter a roll for Day 2");
-    shell.type_text("19");
+    shell.type_in("Enter a roll for Day 2", "19");
     shell.press("enter");
     assert_eq!(
         event(&mut shell).checks.len(),
@@ -4078,7 +3989,7 @@ fn travel_checks_in_the_plan() {
     // R7: a drawn note link, aliased or not, opens its note in Lookup by mouse, in Write and in
     // Read; a web link does not go to Lookup. (The keyboard does not reach the note column's
     // links on this page yet: a known gap.)
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.update_app(|app| app.lookup.wait_for_load());
     set_note(
         &mut shell,
         "First line.\n\nVisit [[Verori|the rookery]], then [[Verori]] or [the site](https://example.com).\n\nLast line.",
@@ -4086,7 +3997,7 @@ fn travel_checks_in_the_plan() {
     // The caret in the last line, so the links are drawn before the open block.
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.set_caret(usize::MAX, window, cx));
-    let open = |shell: &mut Shell| shell.read(|root| root.app.lookup.open);
+    let open = |shell: &mut Shell| shell.read_app(|app| app.lookup.open);
     let close = |shell: &mut Shell| {
         shell.update(|root, _, cx| {
             root.app.lookup.open = false;
@@ -4098,7 +4009,7 @@ fn travel_checks_in_the_plan() {
     let original = note_words(&mut shell);
     for case in ["just off", "a key", "other words"] {
         use crate::gui::harness::MouseInput::{Down, Move, Up};
-        let link = shell.bounds("the rookery").expect("the drawn link");
+        let link = shell.expect_bounds("the rookery", "the drawn link");
         let at = gpui::point(link.right() - gpui::px(1.0), link.center().y);
         let none = gpui::Modifiers::default();
         shell.mouse(Down, at, none);
@@ -4137,8 +4048,7 @@ fn travel_checks_in_the_plan() {
     }
     shell.click("the site");
     assert!(!open(&mut shell), "a web link does not go to Lookup");
-    shell.click("id:session-read-toggle");
-    shell.click("the rookery");
+    shell.click_through(&["id:session-read-toggle", "the rookery"]);
     assert!(open(&mut shell), "Read: a press on the link opens its note");
     close(&mut shell);
     shell.click("the site");
@@ -4148,7 +4058,7 @@ fn travel_checks_in_the_plan() {
     // its source, and by Ctrl+Enter with the caret in it; Ctrl+Enter elsewhere does nothing and
     // adds no line.
     new_session(&mut shell, "Evening at the pine gate");
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.update_app(|app| app.lookup.wait_for_load());
     let words = "First line.\n\nFollow [the moss trail][gate].\n\n[gate]: <splat-note:Verori>\n\nLast line.";
     set_note(&mut shell, words);
     let note = note_handle(&mut shell);
@@ -4161,16 +4071,15 @@ fn travel_checks_in_the_plan() {
     };
     shell.click("the moss trail");
     assert!(
-        shell.read(|root| root.app.lookup.open),
+        shell.read_app(|app| app.lookup.open),
         "the drawn reference link works"
     );
     close(&mut shell);
     let at = words.find("moss trail").unwrap() + 2;
     let note = note_handle(&mut shell);
-    let for_focus = note.clone();
-    shell.update(move |_, window, cx| {
-        for_focus.set_caret(at, window, cx);
-        for_focus.focus(window, cx);
+    shell.update(|_, window, cx| {
+        note.set_caret(at, window, cx);
+        note.focus(window, cx);
     });
     let spot = shell
         .update(move |_, _, cx| note.bounds_at(at, cx))
@@ -4185,7 +4094,7 @@ fn travel_checks_in_the_plan() {
     shell.mouse(crate::gui::harness::MouseInput::Move, q, key);
     shell.mouse(crate::gui::harness::MouseInput::Up, q, key);
     assert!(
-        shell.read(|root| root.app.lookup.open),
+        shell.read_app(|app| app.lookup.open),
         "the same link works by Ctrl+click in source"
     );
     close(&mut shell);
@@ -4196,7 +4105,7 @@ fn travel_checks_in_the_plan() {
     });
     shell.press("ctrl-enter");
     assert!(
-        shell.read(|root| root.app.lookup.open),
+        shell.read_app(|app| app.lookup.open),
         "Ctrl+Enter in the link's source follows it"
     );
     close(&mut shell);
@@ -4207,7 +4116,7 @@ fn travel_checks_in_the_plan() {
     });
     shell.press("ctrl-enter");
     assert!(
-        !shell.read(|root| root.app.lookup.open),
+        !shell.read_app(|app| app.lookup.open),
         "Ctrl+Enter outside a link follows nothing"
     );
     assert_eq!(note_words(&mut shell), words, "Ctrl+Enter adds no line");
@@ -4215,7 +4124,7 @@ fn travel_checks_in_the_plan() {
     {
         shell.click("Session");
         new_session(&mut shell, "The alder gate");
-        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.update_app(|app| app.lookup.wait_for_load());
         let words =
             "[gate]: <splat-note:Verori>\n\n## What happened\n\nFollow [the alder trail][gate].";
         set_note(&mut shell, words);
@@ -4234,11 +4143,11 @@ fn travel_checks_in_the_plan() {
         });
         shell.press("ctrl-enter");
         assert!(
-            shell.read(|root| root.app.lookup.open),
+            shell.read_app(|app| app.lookup.open),
             "panel link resolves against its session note"
         );
         close(&mut shell);
-        assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        assert!(shell.has_target("Note text"), "the panel is visible");
         let at = shell.update(|root, window, cx| {
             let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
             let at = note.read(cx).words.find("alder trail").unwrap() + 2;
@@ -4261,7 +4170,7 @@ fn travel_checks_in_the_plan() {
             },
         );
         assert!(
-            shell.read(|root| root.app.lookup.open),
+            shell.read_app(|app| app.lookup.open),
             "Ctrl+click follows the panel source link"
         );
         close(&mut shell);
@@ -4270,7 +4179,7 @@ fn travel_checks_in_the_plan() {
             note.set_caret(0, window, cx);
             note.focus(window, cx);
         });
-        assert!(shell.bounds("Note text").is_some(), "the panel is visible");
+        assert!(shell.has_target("Note text"), "the panel is visible");
         let point = shell
             .update(|root, _, cx| {
                 super::note::handle(root, &super::NoteView::Panel)
@@ -4280,10 +4189,10 @@ fn travel_checks_in_the_plan() {
             .expect("the source byte in the drawn reference");
         shell.click_at(gpui::point(
             point.x,
-            point.y + crate::gui::theme::Type::Prose.line() / 2.0,
+            point.y + crate::gui::theme::Type::Prose.line_px() / 2.0,
         ));
         assert!(
-            shell.read(|root| root.app.lookup.open),
+            shell.read_app(|app| app.lookup.open),
             "the drawn panel link follows its reference above the window"
         );
     }
@@ -4292,17 +4201,15 @@ fn travel_checks_in_the_plan() {
 /// The first target whose name starts with `prefix`.
 fn first_target(shell: &mut Shell, prefix: &str) -> String {
     shell.settle();
-    crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with(prefix))
+    crate::gui::kit::probe::first_name(|name| name.starts_with(prefix))
         .unwrap_or_else(|| panic!("no target starts with {prefix:?}"))
 }
 
 /// Copies of the campaign's `Bridge Ambush` named `Fight 1` to `Fight {count}`, each with its
 /// own id, read again at once: the Fight menu then lists more than `FIGHT_SEARCH_FROM`.
 fn more_fights(shell: &mut Shell, count: usize) {
-    shell.update(|root, _, _| {
-        let active = root.app.campaigns.active_campaign().unwrap().clone();
+    shell.update_app(|app| {
+        let active = app.campaigns.active_campaign().unwrap().clone();
         let folder = active.path.join("Encounters");
         let words = std::fs::read_to_string(folder.join("Bridge Ambush.md")).unwrap();
         for at in 1..=count {
@@ -4320,8 +4227,8 @@ fn more_fights(shell: &mut Shell, count: usize) {
                 .join("\n");
             std::fs::write(folder.join(format!("{name}.md")), copy).unwrap();
         }
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&active, &modules);
+        let modules = app.campaigns.modules().to_vec();
+        app.encounters.refresh_now(&active, &modules);
     });
     shell.settle();
 }
@@ -4336,16 +4243,16 @@ fn plan_fight_picker_search() {
     new_session(&mut shell, TITLE);
     wait_for_fights(&mut shell);
     shell.click("id:plan-add-fight-button");
-    assert!(shell.bounds("Plan Bridge Ambush").is_some());
+    assert!(shell.has_target("Plan Bridge Ambush"));
     assert!(
-        shell.bounds("Find a fight").is_none(),
+        !shell.has_target("Find a fight"),
         "two fights need no search"
     );
     shell.press("escape");
     more_fights(&mut shell, 9);
     shell.click("id:plan-add-fight-button");
     assert!(
-        shell.bounds("Find a fight").is_some(),
+        shell.has_target("Find a fight"),
         "eleven fights get a search"
     );
     // #979: the list is one Tab stop with one active row. Down in the search makes the first
@@ -4353,18 +4260,14 @@ fn plan_fight_picker_search() {
     // Enter chooses the active row.
     let last = "Plan Shrine of Cinders";
     assert!(
-        shell.bounds(last).is_none(),
+        !shell.has_target(last),
         "the last row is out of view at first: {:?}",
         crate::gui::kit::probe::names()
     );
-    shell.press("down");
-    shell.press("tab");
-    shell.press("end");
+    shell.press("down tab end");
     let (list, shown) = (
-        shell.bounds("Fights").expect("the list"),
-        shell
-            .bounds(last)
-            .expect("End brings the last row into view"),
+        shell.expect_bounds("Fights", "the list"),
+        shell.expect_bounds(last, "End brings the last row into view"),
     );
     assert!(
         shown.top() >= list.top() && shown.bottom() <= list.bottom(),
@@ -4375,11 +4278,10 @@ fn plan_fight_picker_search() {
         note_words(&mut shell).contains("Shrine of Cinders"),
         "Enter in the list chooses its active row"
     );
-    shell.click("id:plan-add-fight-button");
-    shell.type_text("fight 7");
-    assert!(shell.bounds("Plan Fight 7").is_some());
-    assert!(shell.bounds("Plan Fight 1").is_none());
-    assert!(shell.bounds("Plan Bridge Ambush").is_none());
+    shell.type_in("id:plan-add-fight-button", "fight 7");
+    assert!(shell.has_target("Plan Fight 7"));
+    assert!(!shell.has_target("Plan Fight 1"));
+    assert!(!shell.has_target("Plan Bridge Ambush"));
     capture(
         &mut shell,
         "session-plan__02-plan-fight-picker-search__1200x800",
@@ -4390,10 +4292,7 @@ fn plan_fight_picker_search() {
         "the chosen fight joins the plan"
     );
     shell.click("id:plan-add-fight-button");
-    assert!(
-        shell.bounds("Plan Bridge Ambush").is_some(),
-        "the search emptied"
-    );
+    assert!(shell.has_target("Plan Bridge Ambush"), "the search emptied");
     shell.press("escape");
     // T4: a picker's line has no result line and no Undo of its own: it is the note's own write,
     // so Ctrl+Z takes it back, and then the typing before it.
@@ -4406,8 +4305,7 @@ fn plan_fight_picker_search() {
     });
     shell.type_text("Birch ");
     let before = note_words(&mut shell);
-    shell.click("id:plan-add-fight-button");
-    shell.click("Plan Bridge Ambush");
+    shell.click_through(&["id:plan-add-fight-button", "Plan Bridge Ambush"]);
     assert_ne!(note_words(&mut shell), before, "the picker wrote its line");
     shell.update(move |_, window, cx| note.focus(window, cx));
     shell.press("ctrl-z");
@@ -4422,12 +4320,9 @@ fn plan_fight_picker_search() {
         before_typing,
         "and then the typing before it"
     );
-    shell.click("Read");
-    shell.click("id:plan-add-fight-button");
-    shell.click("Plan Bridge Ambush");
+    shell.click_through(&["Read", "id:plan-add-fight-button", "Plan Bridge Ambush"]);
     let first = note_words(&mut shell);
-    shell.click("id:plan-add-fight-button");
-    shell.type_text("fight 8");
+    shell.type_in("id:plan-add-fight-button", "fight 8");
     shell.click("Plan Fight 8");
     let second = note_words(&mut shell);
     assert_ne!(first, second);
@@ -4459,11 +4354,10 @@ fn plan_group_assembly() {
     shell.click("Session");
     new_session(&mut shell, "The Crossing");
     wait_for_fights(&mut shell);
-    shell.click("id:plan-add-group-button");
-    shell.click("New group");
-    assert!(shell.read(|root| root.app.encounters.group_open_in_plan()));
-    assert_eq!(shell.read(|root| root.app.page), crate::Page::Sessions);
-    assert!(shell.bounds("Back to the plan").is_some());
+    shell.click_through(&["id:plan-add-group-button", "New group"]);
+    assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
+    assert_eq!(shell.read_app(|app| app.page), crate::Page::Sessions);
+    assert!(shell.has_target("Back to the plan"));
     shell.type_text("Ash Pack");
     capture(
         &mut shell,
@@ -4472,23 +4366,18 @@ fn plan_group_assembly() {
 
     // Discard closes it; the plan's footer has its Undo, which opens it again.
     shell.click("Discard");
-    assert!(!shell.read(|root| root.app.encounters.group_open_in_plan()));
-    assert!(
-        shell.bounds("Back to the plan").is_none(),
-        "the plan is back"
-    );
+    assert!(!shell.read_app(|app| app.encounters.group_open_in_plan()));
+    assert!(!shell.has_target("Back to the plan"), "the plan is back");
     // The Undo is the plan's, and the keyboard is in the plan: Ctrl+Z presses it.
     shell.press("ctrl-z");
-    assert!(shell.read(|root| root.app.encounters.group_open_in_plan()));
+    assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
 
     // The session list stays beside the plan.
-    shell.click("Find a creature");
-    shell.type_text("wolf");
+    shell.type_in("Find a creature", "wolf");
     // Two wolves.
-    shell.click("Add Wolf");
-    shell.click("Add Wolf");
+    shell.click_through(&["Add Wolf", "Add Wolf"]);
     assert_eq!(
-        shell.read(|root| root.app.encounters.group_members().map(|m| m.len())),
+        shell.read_app(|app| app.encounters.group_members().map(|m| m.len())),
         Some(1)
     );
     capture(
@@ -4497,7 +4386,7 @@ fn plan_group_assembly() {
     );
     shell.press("ctrl-s");
     assert!(
-        !shell.read(|root| root.app.encounters.group_open_in_plan()),
+        !shell.read_app(|app| app.encounters.group_open_in_plan()),
         "Ctrl+S saves the group and closes it"
     );
     assert!(
@@ -4506,10 +4395,10 @@ fn plan_group_assembly() {
     );
     // The plan's row comes with the campaign's next read of its groups (a background read after
     // the save): wait on the read's own result.
-    shell.update(|root, _, _| root.app.encounters.wait_for_load());
+    shell.update_app(|app| app.encounters.wait_for_load());
     shell.settle();
     assert!(
-        shell.bounds("Edit group Ash Pack").is_some(),
+        shell.has_target("Edit group Ash Pack"),
         "the saved group is a row of the plan"
     );
     capture(
@@ -4521,19 +4410,18 @@ fn plan_group_assembly() {
     // Back returns to the plan.
     let group = first_target(&mut shell, "id:plan-add-group-button");
     shell.click(&group);
-    shell.click("New group");
-    shell.click("id:group-back");
+    shell.click_through(&["New group", "id:group-back"]);
     assert!(
-        shell.read(|root| root.app.encounters.group_open_in_plan()),
+        shell.read_app(|app| app.encounters.group_open_in_plan()),
         "an unsaved group holds Back"
     );
     shell.click("Discard");
     // The saved group's link comes with the campaign's next read of its groups (a background
     // read after the save): wait on the read's own result, never a clock.
-    shell.update(|root, _, _| root.app.encounters.wait_for_load());
+    shell.update_app(|app| app.encounters.wait_for_load());
     shell.settle();
     shell.click("Edit group Ash Pack");
-    assert!(shell.read(|root| root.app.encounters.group_open_in_plan()));
+    assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
     // What holds Back, said when it stays open (a flake under full-suite load that no run
     // here repeated): the drafts that hold it, and the reads still in flight.
     let holds = |root: &crate::gui::SplatRoot| {
@@ -4549,11 +4437,11 @@ fn plan_group_assembly() {
     let before = shell.read(holds);
     shell.click("id:group-back");
     assert!(
-        !shell.read(|root| root.app.encounters.group_open_in_plan()),
+        !shell.read_app(|app| app.encounters.group_open_in_plan()),
         "Back closes the saved group. Before Back: {before}. After: {}",
         shell.read(holds)
     );
-    assert_eq!(shell.read(|root| root.app.page), crate::Page::Sessions);
+    assert_eq!(shell.read_app(|app| app.page), crate::Page::Sessions);
 }
 
 /// A World entry of the campaign, as `log-from-play` writes it.
@@ -4588,8 +4476,8 @@ fn log_from_play() {
     const WORDS: &str = "told the party who burned the ropes at the ford";
     const TYPED: &str = "Told the party who burned the ropes.";
     let mut shell = Shell::new("log-from-play", Seed::Campaign);
-    let path = shell.update(|root, _, _| {
-        let dir = root.app.campaigns.active_campaign().unwrap().path.clone();
+    let path = shell.update_app(|app| {
+        let dir = app.campaigns.active_campaign().unwrap().path.clone();
         let keep = world_entry(
             &dir,
             "Locations/Ashfall Keep.md",
@@ -4604,7 +4492,7 @@ fn log_from_play() {
             "npc",
             &format!("  status: alive\n  in: {{id: {keep}}}\n"),
         );
-        root.app.lookup.refresh();
+        app.lookup.refresh();
         dir.join("NPCs/Captain Varra Black.md")
     });
     crate::gui::pages::trackers::tests::read_content_again(&mut shell);
@@ -4620,21 +4508,21 @@ fn log_from_play() {
             ),
         ),
     );
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     let short = format!("Add to Log: {VARRA}");
     assert!(
-        shell.bounds(&short).is_some(),
+        shell.has_target(&short),
         "a done scene with one entry has Add to Log on its row"
     );
     assert!(
-        shell.bounds("Add to Log: Ashfall Keep").is_none(),
+        !shell.has_target("Add to Log: Ashfall Keep"),
         "a scene still to come has none"
     );
     // The fit rule: beside the longer scene's words the action would move them, so it is a line of
     // that row's menu, and its words keep the row's width.
     let long = format!("Add to Log: {VARRA}: {WORDS}");
     assert!(
-        shell.bounds(&long).is_none(),
+        !shell.has_target(&long),
         "the longer done scene keeps its words on the row: {:?}",
         crate::gui::kit::probe::names()
     );
@@ -4643,22 +4531,16 @@ fn log_from_play() {
         "log-from-play__01-done-scene-add-to-log__1200x800",
     );
     assert!(
-        !shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("Logged this session")),
+        !shell.has_text(|text| text.contains("Logged this session")),
         "no row says Logged before the Log holds a line"
     );
     shell.click(&format!("More actions for {VARRA}: {WORDS}"));
-    assert!(
-        shell.bounds("Add to Log").is_some(),
-        "its menu offers Add to Log"
-    );
+    assert!(shell.has_target("Add to Log"), "its menu offers Add to Log");
     shell.press("escape");
     shell.click(&short);
     let field = format!("Log line for {VARRA}");
     assert!(
-        shell.bounds(&field).is_some(),
+        shell.has_target(&field),
         "Lookup opens on the entry's Log field"
     );
     shell.type_text(TYPED);
@@ -4672,8 +4554,7 @@ fn log_from_play() {
         !note_words(&mut shell).contains(TYPED),
         "the session note gains none"
     );
-    shell.click("Close Lookup");
-    shell.click("Lookup");
+    shell.click_through(&["Close Lookup", "Lookup"]);
     capture(
         &mut shell,
         "log-from-play__02-log-line-added-in-lookup__1200x800",
@@ -4696,7 +4577,7 @@ fn log_from_play() {
         "both rows of the logged entry say Logged this session"
     );
     assert!(
-        shell.bounds(&short).is_some(),
+        shell.has_target(&short),
         "Add to Log stays on the row for another line"
     );
     capture(&mut shell, "log-from-play__03-scene-logged__1200x800");
@@ -4727,7 +4608,7 @@ fn prep_to_table() {
         root.show_page(crate::Page::Run, cx);
     });
     let phase = |shell: &mut Shell| {
-        shell.read(|root| root.app.encounters.run().map(|run| run.state.phase.clone()))
+        shell.read_app(|app| app.encounters.run().map(|run| run.state.phase.clone()))
     };
     assert_eq!(phase(&mut shell), Some(crate::encounter_run::Phase::Setup));
     capture(&mut shell, "prep-to-table__01-run-setup__1200x800");
@@ -4736,8 +4617,8 @@ fn prep_to_table() {
     // 03: the menu's Correct… opens that participant's correction fields in the panel; ties
     // stay on the roster.
     shell.click("Correct…");
-    let (panel, selected) = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let (panel, selected) = shell.read_app(|app| {
+        let run = app.encounters.run().unwrap();
         (run.panel, run.state.participants[run.selected].name.clone())
     });
     assert_eq!(panel, crate::encounter_run::Panel::Record);
@@ -4806,8 +4687,8 @@ fn prep_to_table() {
     let before = (fields(&mut shell), shell.bounds("Add to fight"));
     shell.click(&format!("Absent: {absent}"));
     assert!(
-        shell.read(|root| {
-            let run = root.app.encounters.run().unwrap();
+        shell.read_app(|app| {
+            let run = app.encounters.run().unwrap();
             run.state
                 .participants
                 .iter()
@@ -4829,19 +4710,17 @@ fn prep_to_table() {
         crate::gui::kit::probe::names()
     );
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(words, _)| words.contains("and 3 more need initiative")
-                && !words.contains(absent)),
+        shell.has_text(
+            |words| words.contains("and 3 more need initiative") && !words.contains(absent)
+        ),
         "the absent player is not counted: {:?}",
         shell.texts()
     );
     capture(&mut shell, "prep-to-table__04-absent-at-start__1200x800");
     shell.click(&format!("Absent: {absent}"));
     assert!(
-        shell.read(|root| {
-            let run = root.app.encounters.run().unwrap();
+        shell.read_app(|app| {
+            let run = app.encounters.run().unwrap();
             run.state
                 .participants
                 .iter()
@@ -4868,9 +4747,8 @@ fn prep_to_table() {
             shell.press("enter");
         }
     }
-    let totals = shell.read(|root| {
-        root.app
-            .encounters
+    let totals = shell.read_app(|app| {
+        app.encounters
             .run()
             .unwrap()
             .state
@@ -4888,10 +4766,10 @@ fn prep_to_table() {
         );
     }
     // Oren's 11 ties with the cultists' shared 11, and Setup says so under its title.
-    let tied = shell.read(|root| root.app.encounters.run().unwrap().tied_count());
+    let tied = shell.read_app(|app| app.encounters.run().unwrap().tied_count());
     assert_eq!(tied, 3, "Oren and both cultists tie");
     assert!(
-        shell.bounds("3 tied").is_some(),
+        shell.has_target("3 tied"),
         "Setup shows the tie note: {:?}",
         crate::gui::kit::probe::names()
     );
@@ -4924,10 +4802,10 @@ fn prep_to_table() {
     };
     shell.settle();
     let before = places();
-    let tie = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Move ") && name.contains(" before "))
-        .unwrap_or_else(|| panic!("a tie arrow: {:?}", crate::gui::kit::probe::names()));
+    let tie = crate::gui::kit::probe::first_name(|name| {
+        name.starts_with("Move ") && name.contains(" before ")
+    })
+    .unwrap_or_else(|| panic!("a tie arrow: {:?}", crate::gui::kit::probe::names()));
     shell.click(&tie);
     let after = places();
     assert_ne!(before, after, "the places change");
@@ -4944,10 +4822,7 @@ fn prep_to_table() {
         .expect("a first place")
         .to_owned();
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(words, _)| words.contains(&format!("{first} goes first"))),
+        shell.has_text(|words| words.contains(&format!("{first} goes first"))),
         "the ready line names {first}: {:?}",
         shell.texts()
     );
@@ -4965,8 +4840,7 @@ fn prep_to_table() {
 #[test]
 fn a_template_field_keeps_its_own_text_history() {
     let mut shell = Shell::new("session-template-history", Seed::Campaign);
-    shell.click("Session");
-    shell.click("Templates");
+    shell.click_through(&["Session", "Templates"]);
     for name in ["Downtime", "Travel"] {
         shell.click("New template");
         shell.type_text(name);
@@ -4974,7 +4848,7 @@ fn a_template_field_keeps_its_own_text_history() {
     }
     let words = |shell: &mut Shell| {
         shell
-            .update(|root, _, _| root.app.sessions.gv_template())
+            .update_app(|app| app.sessions.gv_template())
             .and_then(|view| view.file.map(|(_, words, ..)| words))
             .expect("a template of the campaign")
     };
@@ -5042,15 +4916,15 @@ fn note_frame_keeps_its_dragged_width() {
                 .and_then(|state| state.column_widths.get("session_note_frame").copied())
         })
     };
-    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    let edge = shell.expect_bounds(splitter, "the note’s splitter");
     let natural = edge.center().x;
-    let editor = shell.bounds("Note text").expect("the note’s editor");
+    let editor = shell.expect_bounds("Note text", "the note’s editor");
     shell.drag(
         edge.center(),
         gpui::point(natural - px(80.0), edge.center().y),
     );
     let dragged = kept(&mut shell).expect("the dragged width is kept");
-    let narrower = shell.bounds("Note text").expect("the note’s editor");
+    let narrower = shell.expect_bounds("Note text", "the note’s editor");
     assert!(
         // A focus ring can add a pixel on each side of one of the two.
         (f32::from(editor.size.width - narrower.size.width) - 80.0).abs() <= 2.0,
@@ -5058,8 +4932,8 @@ fn note_frame_keeps_its_dragged_width() {
     );
     // The title line's controls end where the note does (the session's content edge).
     let record_ends_at_note = |shell: &mut Shell| {
-        let record = shell.bounds("Record this session").expect("Record");
-        let note = shell.bounds("Note text").expect("the note’s editor");
+        let record = shell.expect_bounds("Record this session", "Record");
+        let note = shell.expect_bounds("Note text", "the note’s editor");
         (record.right() - note.right()).abs() <= px(2.0)
     };
     assert!(
@@ -5069,7 +4943,7 @@ fn note_frame_keeps_its_dragged_width() {
     // The Notes panel beside another page keeps its own width: the page's drag is not its.
     shell.click("Timeline");
     shell.press("ctrl-j");
-    let panel = shell.bounds("Note text").expect("the panel’s editor");
+    let panel = shell.expect_bounds("Note text", "the panel’s editor");
     assert!(
         panel.size.width > narrower.size.width + px(40.0),
         "the panel’s editor {panel:?} is not held to the page note’s {narrower:?}"
@@ -5083,7 +4957,7 @@ fn note_frame_keeps_its_dragged_width() {
         "a new start reads the kept width"
     );
     shell.click("Session");
-    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    let edge = shell.expect_bounds(splitter, "the note’s splitter");
     assert!(
         (f32::from(natural - edge.center().x) - 80.0).abs() <= 1.0,
         "after a new start the note has the dragged width: its edge at {:?}, natural {natural:?}",
@@ -5092,7 +4966,7 @@ fn note_frame_keeps_its_dragged_width() {
     shell.click_at(edge.center());
     shell.press("home");
     assert_eq!(kept(&mut shell), None, "Home forgets the kept width");
-    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    let edge = shell.expect_bounds(splitter, "the note’s splitter");
     assert_eq!(
         edge.center().x,
         natural,
@@ -5100,13 +4974,13 @@ fn note_frame_keeps_its_dragged_width() {
     );
     assert!(record_ends_at_note(&mut shell), "Record follows Home");
     // Wider than the reader's measure: the editor, the title line and Read follow.
-    let at_home = shell.bounds("Note text").expect("the note’s editor");
+    let at_home = shell.expect_bounds("Note text", "the note’s editor");
     shell.drag(
         edge.center(),
         gpui::point(natural + px(120.0), edge.center().y),
     );
     let widened = kept(&mut shell).expect("the widened width is kept");
-    let wider = shell.bounds("Note text").expect("the note’s editor");
+    let wider = shell.expect_bounds("Note text", "the note’s editor");
     assert!(
         (f32::from(wider.size.width - at_home.size.width) - 120.0).abs() <= 2.0
             && wider.size.width > crate::gui::theme::READER_MEASURE + px(100.0),
@@ -5122,7 +4996,7 @@ fn note_frame_keeps_its_dragged_width() {
     set_note(&mut shell, &format!("{words}{long}\n\n{lines}"));
     shell.click("Read");
     assert!(
-        shell.read(|root| root.app.sessions.gv_reading_note()),
+        shell.read_app(|app| app.sessions.gv_reading_note()),
         "Read is shown"
     );
     let paragraph = |shell: &mut Shell| {
@@ -5140,7 +5014,7 @@ fn note_frame_keeps_its_dragged_width() {
     );
     // The reader's scroll bar lies clear of the splitter: a drag at its centre scrolls the
     // note and leaves the kept width as it was.
-    let edge = shell.bounds(splitter).expect("the note’s splitter");
+    let edge = shell.expect_bounds(splitter, "the note’s splitter");
     let bar = gpui::point(
         edge.center().x
             - crate::gui::theme::SPLITTER_WIDTH / 2.0
@@ -5170,8 +5044,8 @@ fn note_tab_title_line_ends_at_the_note() {
     shell.click("Session");
     new_session(&mut shell, TITLE);
     shell.click("id:session-tabs-Note");
-    let record = shell.bounds("Record this session").expect("Record");
-    let note = shell.bounds("Note text").expect("the note’s editor");
+    let record = shell.expect_bounds("Record this session", "Record");
+    let note = shell.expect_bounds("Note text", "the note’s editor");
     assert!(
         (record.right() - note.right()).abs() <= px(2.0),
         "Record {record:?} ends where the note {note:?} does"
@@ -5201,7 +5075,7 @@ fn a_composition_stays_in_its_session_when_last_time_opens() {
     let first = note_words(&mut shell);
     shell.press("ctrl-s");
     new_session(&mut shell, "Birch at noon");
-    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let path = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone());
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
         note.focus(window, cx);
@@ -5250,11 +5124,10 @@ fn a_composition_lands_in_its_sentence_after_an_outside_change() {
         new_session(&mut shell, title);
         load_note(&mut shell, original);
         let note = note_handle(&mut shell);
-        let handle = note.clone();
-        shell.update(move |_, window, cx| {
-            handle.focus(window, cx);
-            handle.select(range, window, cx);
-            handle.compose("か", window, cx);
+        shell.update(|_, window, cx| {
+            note.focus(window, cx);
+            note.select(range, window, cx);
+            note.compose("か", window, cx);
         });
         load_note(&mut shell, &incoming);
         assert_eq!(
@@ -5302,11 +5175,10 @@ fn the_note_editor_on_the_page() {
     shell.click("Session");
     new_session(&mut shell, TITLE);
     let path = shell
-        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the note's file");
     // B6: Write gives the note the keyboard with the caret under `What happened`, as before.
-    shell.click("Read");
-    shell.click("Write");
+    shell.click_through(&["Read", "Write"]);
     let words = note_words(&mut shell);
     let note = note_handle(&mut shell);
     let caret = shell.update(move |_, _, cx| note.caret(cx));
@@ -5320,12 +5192,7 @@ fn the_note_editor_on_the_page() {
     shell.press("ctrl-s");
     let file = std::fs::read_to_string(&path).expect("the note's file");
     // B7: a walk through the whole note and back asks for no save and changes no byte.
-    let saved = |shell: &mut Shell| {
-        shell
-            .texts()
-            .iter()
-            .any(|(drawn, _)| drawn.contains("Notes saved"))
-    };
+    let saved = |shell: &mut Shell| shell.has_text(|drawn| drawn.contains("Notes saved"));
     assert!(saved(&mut shell), "Notes saved shows before the walk");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
@@ -5357,18 +5224,14 @@ fn the_note_editor_on_the_page() {
         ),
     );
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(drawn, _)| drawn.contains("Who lit the beacon?")),
+        shell.has_text(|drawn| drawn.contains("Who lit the beacon?")),
         "the written line is drawn"
     );
     // B10: Read and back keeps the caret and the open block.
     let at = note_words(&mut shell).find("Who lit").expect("the line") + 4;
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.set_caret(at, window, cx));
-    shell.click("id:session-read-toggle");
-    shell.click("id:session-read-toggle");
+    shell.click_through(&["id:session-read-toggle", "id:session-read-toggle"]);
     let note = note_handle(&mut shell);
     let (caret, open) = shell.update(move |_, _, cx| {
         (
@@ -5416,8 +5279,7 @@ fn the_note_editor_on_the_page() {
     let long = long_note(&before);
     set_note(&mut shell, &long);
     let note = note_handle(&mut shell);
-    let top = note.clone();
-    shell.update(move |_, window, cx| top.set_caret(0, window, cx));
+    shell.update(|_, window, cx| note.set_caret(0, window, cx));
     crate::gui::kit::note_editor::tests::page_drag(
         &mut shell,
         &note,
@@ -5467,7 +5329,7 @@ fn the_note_editor_on_the_page() {
     capture_note_blocks(&mut shell, "1200x800");
     // B8: with the campaign's link index the Reader rewrites wiki links before it parses; a
     // press after a link still lands on the pressed word's byte.
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.update_app(|app| app.lookup.wait_for_load());
     shell.settle();
     let lines = [
         "[[Verori]] then the gate",
@@ -5542,17 +5404,14 @@ fn the_note_editor_on_the_page() {
         "the note opens at rest"
     );
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(drawn, _)| drawn.contains("Rain all week.")),
+        shell.has_text(|drawn| drawn.contains("Rain all week.")),
         "fully drawn"
     );
     capture(&mut shell, "session-note-write__01-at-rest__1200x800");
     // R4: the history belongs to one load of the draft. In the Notes panel, an outside edit above
     // its slice (the slice's words unchanged) is a new load: Ctrl+Z reaches nothing before it.
     let path = shell
-        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the note's file");
     let outside_above = |shell: &mut Shell, line: &str| {
         let source = std::fs::read_to_string(&path).expect("the note's file");
@@ -5571,8 +5430,7 @@ fn the_note_editor_on_the_page() {
     shell.click("Timeline");
     shell.press("ctrl-j");
     shell.type_text("Bird tracks");
-    shell.press("ctrl-s");
-    shell.press("ctrl-j");
+    shell.press("ctrl-s ctrl-j");
     outside_above(&mut shell, "Before the panel.");
     shell.press("ctrl-j");
     for _ in 0..4 {
@@ -5609,9 +5467,7 @@ fn the_note_editor_on_the_page() {
     shell.press("ctrl-s");
     let second = note_words(&mut shell);
     let row = |words: &str| {
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.contains(words) && !name.starts_with("id:"))
+        crate::gui::kit::probe::first_name(|name| name.contains(words) && !name.starts_with("id:"))
             .unwrap_or_else(|| panic!("a row for {words:?}"))
     };
     shell.click(&row("Ash on the Road"));
@@ -5622,11 +5478,9 @@ fn the_note_editor_on_the_page() {
     assert_eq!(note_words(&mut shell), second, "B's words stayed");
     // T4: in the Notes panel, an event's link update is an act with its own Undo.
     new_session(&mut shell, "Pine gate");
-    let event = shell.update(|root, _, _| {
-        root.app.timeline.add(
-            crate::timeline::Kind::LongRest,
-            root.app.sessions.gv_selected(),
-        )
+    let event = shell.update_app(|app| {
+        app.timeline
+            .add(crate::timeline::Kind::LongRest, app.sessions.gv_selected())
     });
     set_note(
         &mut shell,
@@ -5658,8 +5512,7 @@ fn the_note_editor_on_the_page() {
     assert!(updated.contains("|Gate watch]]"));
     // T4: the update has its own result line and Undo, so it owns the Undo of these words
     // alone: the panel's Ctrl+Z takes back neither the update nor the typing before it.
-    shell.press("ctrl-z");
-    shell.press("ctrl-z");
+    shell.press("ctrl-z ctrl-z");
     assert_eq!(
         note_words(&mut shell),
         updated,
@@ -5691,13 +5544,13 @@ fn drawn_width(window: &mut gpui::Window, words: &str) -> gpui::Pixels {
     let runs = match words.strip_prefix(icon) {
         Some(rest) => vec![
             run(icon.len(), crate::gui::icons::FAMILY),
-            run(rest.len(), Type::Prose.family()),
+            run(rest.len(), Type::Prose.font_family()),
         ],
-        None => vec![run(words.len(), Type::Prose.family())],
+        None => vec![run(words.len(), Type::Prose.font_family())],
     };
     window
         .text_system()
-        .shape_line(words.to_owned().into(), Type::Prose.size(), &runs, None)
+        .shape_line(words.to_owned().into(), Type::Prose.size_px(), &runs, None)
         .width
 }
 
@@ -5746,7 +5599,7 @@ fn find_in_the_note() {
         1,
     );
     set_note(&mut shell, &earlier);
-    shell.update(|root, _, _| root.app.sessions.flush());
+    shell.update_app(|app| app.sessions.flush());
     new_session(&mut shell, TITLE);
     let words = note_words(&mut shell);
     set_note(
@@ -5756,17 +5609,14 @@ fn find_in_the_note() {
             .replace("Gulls circle the mast.", "Gulls **circle** the mast."),
     );
     shell.press("ctrl-s");
-    if shell.bounds("Note text").is_none() {
+    if !shell.has_target("Note text") {
         shell.click("Note");
     }
     shell.click("Note text");
     let note = note_handle(&mut shell);
-    assert!(shell.bounds("Find").is_none(), "the bar is closed");
+    assert!(!shell.has_target("Find"), "the bar is closed");
     shell.press("ctrl-f");
-    assert!(
-        shell.bounds("Find").is_some(),
-        "Ctrl+F in the note opens its bar"
-    );
+    assert!(shell.has_target("Find"), "Ctrl+F in the note opens its bar");
     shell.type_text("lantern");
     assert!(
         painted(&mut shell, "1 of 40"),
@@ -5788,8 +5638,7 @@ fn find_in_the_note() {
         !painted(&mut shell, "Lantern line 40 of the night watch."),
         "the last line starts below the view"
     );
-    shell.press("shift-enter");
-    shell.press("shift-enter");
+    shell.press("shift-enter shift-enter");
     assert!(
         painted(&mut shell, "40 of 40"),
         "Shift+Enter goes back and wraps"
@@ -5801,7 +5650,7 @@ fn find_in_the_note() {
     capture(&mut shell, "session-find__01-write__960x1080");
     crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
     shell.press("escape");
-    assert!(shell.bounds("Find").is_none(), "Escape closes the bar");
+    assert!(!shell.has_target("Find"), "Escape closes the bar");
     assert!(
         shell.update(move |_, window, cx| note.focused(window, cx)),
         "the keyboard is back in the note"
@@ -5823,10 +5672,7 @@ fn find_in_the_note() {
         .expect("the Read view's words");
     shell.click_at(line);
     shell.press("ctrl-f");
-    assert!(
-        shell.bounds("Find").is_some(),
-        "Ctrl+F in Read opens the bar"
-    );
+    assert!(shell.has_target("Find"), "Ctrl+F in Read opens the bar");
     assert!(
         painted(&mut shell, "1 of 40"),
         "the bar keeps its words: {:?}",
@@ -5875,18 +5721,14 @@ fn find_in_the_note() {
     shell.type_text("nothing like it");
     assert!(painted(&mut shell, "No matches"), "{:?}", shell.texts());
     shell.press("escape");
-    assert!(
-        shell.bounds("Find").is_none(),
-        "Escape closes the bar in Read"
-    );
+    assert!(!shell.has_target("Find"), "Escape closes the bar in Read");
     // Cost, in Read with the bar open. A link near each end of the note keeps a row built at
     // each end (for Tab): a frame that changes nothing visits only the matches of the rows
     // built, so 300 more matches between them add none, and a scroll adds only the rows it
     // shows. Each embedded section reports once a frame: twice the embeds is twice the work.
     let last = shell
-        .read(|root| {
-            root.app
-                .sessions
+        .read_app(|app| {
+            app.sessions
                 .gv_notes()
                 .iter()
                 .find(|note| note.title == "The Ferry Road")
@@ -5911,8 +5753,8 @@ fn find_in_the_note() {
             1,
         );
         set_note(shell, &note);
-        shell.update(|root, _, _| root.app.sessions.flush());
-        shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        shell.update_app(|app| app.sessions.flush());
+        shell.update_app(|app| app.lookup.wait_for_load());
         shell.settle();
     };
     let quiet = |shell: &mut Shell| {

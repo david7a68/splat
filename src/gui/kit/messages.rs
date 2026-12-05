@@ -18,10 +18,11 @@
 //! Each line's Undo is a `kit::Undo` in the given scope (`kit::undo_key`): Ctrl+Z presses it
 //! where the keyboard is in that scope's surface.
 use super::undo_key::{Undo, UndoScope};
-use super::{Button, IconButton, Link, Message, Tone};
+use super::{Button, IconButton, Link, Message};
 use crate::design::outcome::Press;
 use crate::design::outcome::plain::{ChoiceForm, PlainLine};
 use crate::gui::icons;
+use crate::gui::kit::flex_row;
 use crate::gui::theme::{Density, Type, colors};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -41,16 +42,6 @@ impl<A> Pressed<A> {
 
 /// A handler of a message's press. Fits `cx.listener(|root, pressed: &Pressed<A>, window, cx| …)`.
 pub type OnPress<A> = Rc<dyn Fn(&Pressed<A>, &mut Window, &mut App)>;
-
-/// The kit's tone of a design tone.
-pub fn tone(tone: crate::design::Tone) -> Tone {
-    match tone {
-        crate::design::Tone::Info => Tone::Info,
-        crate::design::Tone::Success => Tone::Success,
-        crate::design::Tone::Warning => Tone::Warning,
-        crate::design::Tone::Error => Tone::Error,
-    }
-}
 
 /// Every line, in the order given, each with its own id under `id`, its Undo in `scope`.
 pub fn lines<A: Clone + 'static>(
@@ -297,14 +288,12 @@ fn message_in<A: Clone + 'static>(
         )
     };
     let line = Rc::new(line);
-    let mut message = Message::new(tone(line.tone), line.words.clone());
+    let mut message = Message::new(line.tone, line.words.clone());
     if small {
         message = message.small();
     }
     if let Some(file) = &line.file {
-        let mut row = div()
-            .flex()
-            .flex_row()
+        let mut row = flex_row()
             .flex_wrap()
             .items_center()
             .gap(crate::gui::theme::S)

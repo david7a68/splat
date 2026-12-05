@@ -12,6 +12,7 @@
 //!   it (`reset_column`).
 //!
 //! Keep targets clear of a splitter: a pane's content has `M` padding at its sides.
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, S, SPLITTER_WIDTH, colors};
 use gpui::{
     AnyElement, App, DispatchPhase, ElementId, Entity, FocusHandle, IntoElement, MouseDownEvent,
@@ -118,7 +119,7 @@ impl ParentElement for Pane {
 
 impl RenderOnce for Pane {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let body = div().flex().flex_col().w_full().children(self.body);
+        let body = v_flex().w_full().children(self.body);
         let body_id = ElementId::NamedChild(
             std::sync::Arc::new(self.id.clone()),
             SharedString::new_static("body"),
@@ -185,9 +186,7 @@ impl RenderOnce for Pane {
             )
             .when(!self.footer.is_empty(), |pane| {
                 pane.child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    v_flex()
                         .gap(S)
                         .pt(S)
                         .pb(S)
@@ -469,7 +468,7 @@ fn reset_column(
 /// layer drawn over the columns (a dialog's backdrop, a menu) covers it too, and then the press
 /// is the layer's. The second press of a double-click gives the column back its default width.
 fn press_layer(presses: Vec<(Band, FocusHandle, ElementId, Reset)>) -> impl IntoElement {
-    canvas(
+    super::covering_canvas(canvas(
         move |_, window, _| {
             presses
                 .iter()
@@ -500,11 +499,7 @@ fn press_layer(presses: Vec<(Band, FocusHandle, ElementId, Reset)>) -> impl Into
                 });
             }
         },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    ))
 }
 
 /// Keep the saved columns' widths from the columns' state (after a drag or a key).
@@ -553,11 +548,7 @@ impl Splitter {
         let laid: Band = Band::default();
         let record = {
             let laid = laid.clone();
-            canvas(move |bounds, _, _| laid.set(Some(bounds)), |_, _, _, _| {})
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
+            super::on_prepaint(move |bounds, _, _| laid.set(Some(bounds)))
         };
         let (state, save) = (state.clone(), save.clone());
         let name = self.name.clone();

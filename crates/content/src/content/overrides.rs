@@ -257,10 +257,6 @@ fn signed(value: i64) -> String {
     format!("{value:+}")
 }
 
-fn shown(value: Option<i64>) -> String {
-    value.map_or_else(|| "?".to_owned(), |value| value.to_string())
-}
-
 /// The change, in words, after the value it gives.
 fn shown_change(change: Change, base: Option<i64>, format: impl Fn(i64) -> String) -> String {
     let value = change.apply(base).map_or_else(|| "?".to_owned(), &format);
@@ -467,8 +463,16 @@ impl Overrides {
 
     /// Every change, with the value it replaces.
     pub fn rows(&self, base: &Base) -> Vec<Row> {
-        let plain = |value: i64| value.to_string();
         let mut rows = Vec::new();
+        let number_row =
+            |label, change: Change, value: Option<i64>, format: fn(i64) -> String, by_hand| Row {
+                label,
+                base: value.map_or_else(|| "?".into(), format),
+                changed: shown_change(change, value, format),
+                by_hand,
+                in_rolls: false,
+            };
+        let plain = |value: i64| value.to_string();
         if let Some(name) = &self.name {
             rows.push(Row {
                 label: "Name",
@@ -479,59 +483,42 @@ impl Overrides {
             });
         }
         if let Some(change) = self.max_hp {
-            rows.push(Row {
-                label: "Maximum HP",
-                base: shown(base.max_hp),
-                changed: shown_change(change, base.max_hp, plain),
-                by_hand: false,
-                in_rolls: false,
-            });
+            rows.push(number_row("Maximum HP", change, base.max_hp, plain, false));
         }
         if let Some(change) = self.armor_class {
-            rows.push(Row {
-                label: "AC",
-                base: shown(base.armor_class),
-                changed: shown_change(change, base.armor_class, plain),
-                by_hand: false,
-                in_rolls: false,
-            });
+            rows.push(number_row("AC", change, base.armor_class, plain, false));
         }
         if let Some(change) = self.initiative_bonus {
-            rows.push(Row {
-                label: "Initiative bonus",
-                base: base.initiative_bonus.map_or_else(|| "?".to_owned(), signed),
-                changed: shown_change(change, base.initiative_bonus, signed),
-                by_hand: false,
-                in_rolls: false,
-            });
+            rows.push(number_row(
+                "Initiative bonus",
+                change,
+                base.initiative_bonus,
+                signed,
+                false,
+            ));
         }
-        if let Some(amount) = self.attack_bonus {
-            rows.push(Row {
-                label: "Attack bonus",
-                base: "As printed".into(),
-                changed: format!("{} on each attack", signed(amount)),
-                by_hand: false,
-                in_rolls: true,
-            });
-        }
-        if let Some(amount) = self.damage_bonus {
-            rows.push(Row {
-                label: "Damage bonus",
-                base: "As printed".into(),
-                changed: format!("{} on each hit", signed(amount)),
-                by_hand: false,
-                in_rolls: true,
-            });
+        for (label, amount, when) in [
+            ("Attack bonus", self.attack_bonus, "on each attack"),
+            ("Damage bonus", self.damage_bonus, "on each hit"),
+        ] {
+            if let Some(amount) = amount {
+                rows.push(Row {
+                    label,
+                    base: "As printed".into(),
+                    changed: format!("{} {when}", signed(amount)),
+                    by_hand: false,
+                    in_rolls: true,
+                });
+            }
         }
         if let Some(change) = self.speed {
-            let feet = |value: i64| format!("{value} ft");
-            rows.push(Row {
-                label: "Speed",
-                base: base.speed.map_or_else(|| "?".to_owned(), feet),
-                changed: shown_change(change, base.speed, feet),
-                by_hand: true,
-                in_rolls: false,
-            });
+            rows.push(number_row(
+                "Speed",
+                change,
+                base.speed,
+                |value| format!("{value} ft"),
+                true,
+            ));
         }
         if let Some(side) = &self.side {
             rows.push(Row {

@@ -6,10 +6,11 @@
 //! itself, so a column of them keeps one pitch with no gap of its own.
 use crate::design::reader::{human_label, run_in_markdown};
 use crate::gui::kit;
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{LINE_GAP, S, Type, TypeExt, XL, XS, colors};
 use gpui::{
-    AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, TextRun,
-    Window, div, px,
+    AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, Window,
+    div, px,
 };
 
 /// A detail row's label column.
@@ -25,7 +26,7 @@ pub const VALUE_LEAST: Pixels = px(160.0);
 
 /// An item of a column: `content`, then the gap after an item (`LINE_GAP`).
 pub fn item(content: impl IntoElement) -> Div {
-    div().flex().flex_col().pb(LINE_GAP).child(content)
+    kit::v_flex().pb(LINE_GAP).child(content)
 }
 
 /// An entry's name, in `Display`.
@@ -58,37 +59,9 @@ pub fn section_heading(title: impl Into<SharedString>, first: bool) -> Div {
     kit::ruled_heading(title, first)
 }
 
-trait Above: Styled + Sized {
-    fn when_not_first(self, first: bool, above: Pixels) -> Self {
-        if first { self } else { self.pt(above) }
-    }
-}
-impl<T: Styled> Above for T {}
-
 /// Muted `Small` help words at most the reader's measure wide.
 pub fn help(text: impl Into<SharedString>) -> Div {
     item(kit::text(Type::Small, colors().muted, text))
-}
-
-/// The width `text` takes on one line in `role`.
-fn width(text: &str, role: Type, window: &Window) -> Pixels {
-    let font = crate::gui::theme::font(role.family(), role.weight(), gpui::FontStyle::Normal);
-    window
-        .text_system()
-        .shape_line(
-            SharedString::from(text.to_owned()),
-            role.size(),
-            &[TextRun {
-                len: text.len(),
-                font,
-                color: colors().text,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }],
-            None,
-        )
-        .width
 }
 
 /// One detail row: a `StatLabel` label in its own column, then `value` wrapped at the detail
@@ -111,17 +84,13 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
                 shown
             })
     };
-    if width(&label, Type::StatLabel, window) > LABEL_WIDTH - XS {
-        return div()
-            .flex()
-            .flex_col()
+    if kit::measure::exact_width(window, Type::StatLabel, &label) > LABEL_WIDTH - XS {
+        return kit::v_flex()
             .pb(px(2.0))
             .child(item(words()))
             .child(div().max_w(DETAIL_MEASURE).child(value));
     }
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .flex_wrap()
         .gap_x(S)
         .pb(px(2.0))
@@ -139,7 +108,7 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
 
 /// One row of a reference table: a label column, then a wrapped `Stat` value.
 pub fn detail(label: &str, value: impl Into<SharedString>, window: &Window) -> Div {
-    let line = Type::Stat.line();
+    let line = Type::Stat.line_px();
     let value = value.into();
     detail_row(
         label,
@@ -189,7 +158,7 @@ pub fn facts(facts: &[(String, String)], window: &Window) -> Option<Div> {
         return None;
     }
     Some(
-        div().flex().flex_col().pb(S).children(
+        kit::v_flex().pb(S).children(
             facts
                 .iter()
                 .map(|(label, value)| detail(label, value.clone(), window)),

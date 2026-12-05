@@ -41,9 +41,6 @@ pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context
     cx.bind_keys([KeyBinding::new("escape", Escape, Some("World"))]);
 }
 
-/// Once per frame, before anything draws.
-pub(crate) fn poll(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// The note the page shows in its reader, from the page's state (`pages::end_heading_asks`):
 /// none on another page, in a checks view, the repair editor, a form or the held NPC's card.
 pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
@@ -91,12 +88,9 @@ pub(crate) fn on_words(
     cx: &mut Context<SplatRoot>,
     f: impl Fn(&mut SplatRoot, &str) + 'static,
 ) -> Handler<str> {
-    Box::new(
-        cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-            f(root, words);
-            cx.notify();
-        }),
-    )
+    Box::new(kit::on_edit(cx, move |root, words: &str| {
+        f(root, words);
+    }))
 }
 
 /// A handler with no event (Enter or Escape in a field).
@@ -227,17 +221,13 @@ fn header(
     let (count, fixing, unreadable) = index
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
-    let mut line = div()
-        .flex()
-        .flex_row()
+    let mut line = kit::flex_row()
         .flex_wrap()
         .items_center()
         .gap(theme::S)
         .min_h(theme::Density::Scan.control())
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .items_baseline()
                 .gap(theme::S + theme::XS)
                 .child(kit::text(theme::Type::Title, c.text, "World").whitespace_nowrap())
@@ -277,9 +267,7 @@ fn header(
             })),
         );
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .flex_none()
         .child(line)
@@ -304,13 +292,12 @@ fn new_menu(id: &'static str, loading: bool, cx: &mut Context<SplatRoot>) -> Any
         ("Location…", "location"),
         ("Generate NPC", "generate"),
     ] {
-        menu = menu.item(kit::MenuItem::new(word).on_click(cx.listener(
-            move |root: &mut SplatRoot, _, _, cx| {
+        menu = menu.item(
+            kit::MenuItem::new(word).on_click(kit::clicked(cx, move |root| {
                 let index = root.app.lookup.index();
                 root.app.world_page.press_new(kind, index.as_deref());
-                cx.notify();
-            },
-        )));
+            })),
+        );
     }
     menu.into_any_element()
 }

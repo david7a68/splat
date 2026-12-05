@@ -35,6 +35,12 @@ fn registry() -> &'static Registry {
         .expect("checked conversion registry")
     })
 }
+fn pinned_conversion(identity: &str, source: &Value) -> Option<&'static Conversion> {
+    registry()
+        .sources
+        .get(identity)
+        .filter(|s| s.source_sha256 == fingerprint(source))
+}
 fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
     static BUILTIN: OnceLock<Result<BTreeMap<String, &'static Entry>, String>> = OnceLock::new();
     BUILTIN
@@ -49,16 +55,18 @@ fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
 }
 /// Resolve only a source-pinned match to its canonical shared definition.
 pub(super) fn shared_reference(identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
-    let Some(spec) = registry()
-        .sources
-        .get(identity)
-        .filter(|s| s.source_sha256 == fingerprint(source))
-    else {
+    let Some(spec) = pinned_conversion(identity, source) else {
         return Ok(None);
     };
     let Some(key) = &spec.builtin else {
         return Ok(None);
     };
+    Ok(Some(converted_builtin(key)?.0.id))
+}
+
+fn converted_builtin(
+    key: &str,
+) -> Result<(&'static Entry, crate::content::definitions::Conversion), String> {
     let entry = builtin()?
         .get(key)
         .ok_or_else(|| format!("Missing converted rule {key}"))?;
@@ -66,7 +74,7 @@ pub(super) fn shared_reference(identity: &str, source: &Value) -> Result<Option<
     if !meta.conversion_gaps.is_empty() {
         return Err(format!("Builtin rule still has conversion gaps: {key}"));
     }
-    Ok(Some(entry.id))
+    Ok((entry, meta))
 }
 
 /// Public source link for a shared rule, usable both in Splat and other Markdown readers.
@@ -267,14 +275,7 @@ impl<'a> Rules<'a> {
         if let Some(id) = self.identities.get(key) {
             return Ok(*id);
         }
-        let original = builtin()?
-            .get(key)
-            .ok_or_else(|| format!("Missing converted rule {key}"))?;
-        let meta =
-            crate::content::definitions::conversion(original)?.ok_or("Missing builtin coverage")?;
-        if !meta.conversion_gaps.is_empty() {
-            return Err(format!("Builtin rule still has conversion gaps: {key}"));
-        }
+        let (original, meta) = converted_builtin(key)?;
         let id = original.id;
         self.identities.insert(key.into(), id);
         self.shared_engine_gaps.extend(meta.engine_gaps);
@@ -299,11 +300,7 @@ impl<'a> Rules<'a> {
         source: &Value,
         fields: &mut Value,
     ) -> Result<bool, String> {
-        let Some(spec) = registry()
-            .sources
-            .get(identity)
-            .filter(|s| s.source_sha256 == fingerprint(source))
-        else {
+        let Some(spec) = pinned_conversion(identity, source) else {
             return Ok(false);
         };
         let mut report = coverage(fields)?;
@@ -326,11 +323,7 @@ impl<'a> Rules<'a> {
         Ok(true)
     }
     fn add_source(&mut self, identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
-        let Some(spec) = registry()
-            .sources
-            .get(identity)
-            .filter(|s| s.source_sha256 == fingerprint(source))
-        else {
+        let Some(spec) = pinned_conversion(identity, source) else {
             return Ok(None);
         };
         if let Some(id) = self.identities.get(identity) {
@@ -374,7 +367,7 @@ impl<'a> Rules<'a> {
         Ok(Some(id))
     }
 }
-fn feature_key(d: &Value) -> String {
+pub(super) fn feature_key(d: &Value) -> String {
     format!(
         "feature_{}",
         stable_id(&format!(
@@ -453,31 +446,25 @@ pub(super) fn complete(
     let mut report = coverage(&fields)?;
     let mut converted = BTreeSet::new();
     for feature in &record.character.features {
-        let d = feature.get("definition").unwrap_or(feature);
+        let d = feature_definition(feature);
         let key = feature_key(d);
         if let Some(id) = rules.add_source(&format!("feature:{}", source_id(&d["id"])), d)? {
             sheet.rules.insert(key.clone(), EntryRef { id });
             converted.insert(format!("splat_character/features/{key}"));
         }
     }
-    for (group, values) in record.source.raw["actions"]
-        .as_object()
-        .into_iter()
-        .flat_map(|o| o.iter())
-    {
-        for action in list(values) {
-            let key = named_key(&format!("action_{}", super::key(group)), action);
-            if let Some(id) =
-                rules.add_source(&format!("action:{}", source_id(&action["id"])), action)?
+    for (group, action) in source_actions(&record.source.raw) {
+        let key = named_key(&format!("action_{}", super::key(group)), action);
+        if let Some(id) =
+            rules.add_source(&format!("action:{}", source_id(&action["id"])), action)?
+        {
+            sheet.rules.insert(key.clone(), EntryRef { id });
+            converted.insert(format!("splat_character/features/{key}"));
+            // Correct 2024 Rage recovery: one on a Short Rest, all on a Long Rest.
+            if (action["id"].as_str() == Some("9414000") || action["id"] == 9414000)
+                && let Some(pool) = sheet.features.get(&key).and_then(|f| f.resource.as_ref())
             {
-                sheet.rules.insert(key.clone(), EntryRef { id });
-                converted.insert(format!("splat_character/features/{key}"));
-                // Correct 2024 Rage recovery: one on a Short Rest, all on a Long Rest.
-                if (action["id"].as_str() == Some("9414000") || action["id"] == 9414000)
-                    && let Some(pool) = sheet.features.get(&key).and_then(|f| f.resource.as_ref())
-                {
-                    fields["splat_resources"][pool]["recovery"] = json!([{"key":"short_rest","mechanic":"dnd2024:short_rest","restore":{"add":1}},{"key":"long_rest","mechanic":"dnd2024:long_rest","restore":"all"}]);
-                }
+                fields["splat_resources"][pool]["recovery"] = json!([{"key":"short_rest","mechanic":"dnd2024:short_rest","restore":{"add":1}},{"key":"long_rest","mechanic":"dnd2024:long_rest","restore":"all"}]);
             }
         }
     }
@@ -509,11 +496,7 @@ pub(super) fn complete(
                 kind: string(&m["type"]).into(),
                 stat: string(&m["subType"]).into(),
                 amount: m["value"].as_i64(),
-                ability: m["statId"]
-                    .as_u64()
-                    .and_then(|i| i.checked_sub(1))
-                    .and_then(|i| ABILITIES.get(i as usize))
-                    .map(|s| s.to_string()),
+                ability: ability(&m["statId"]),
                 restriction: string(&m["restriction"]).into(),
             });
         }
@@ -815,7 +798,7 @@ fn bind_spells(record: &EntitySnapshot, sheet: &mut Sheet, fields: &Value) {
         });
     }
 }
-fn ability(value: &Value) -> Option<String> {
+pub(super) fn ability(value: &Value) -> Option<String> {
     value
         .as_u64()
         .and_then(|i| i.checked_sub(1))

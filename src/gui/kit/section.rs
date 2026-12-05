@@ -10,6 +10,7 @@
 //! ```
 use super::{button::element_name, target};
 use crate::gui::icons;
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, ICON_SLOT, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
 };
@@ -138,15 +139,8 @@ impl RenderOnce for Section {
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
         let _ = enabled;
-        div().flex().flex_col().child(header).when(open, |section| {
-            section.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(XS)
-                    .pl(ICON_SLOT)
-                    .children(self.body),
-            )
+        v_flex().child(header).when(open, |section| {
+            section.child(v_flex().gap(XS).pl(ICON_SLOT).children(self.body))
         })
     }
 }

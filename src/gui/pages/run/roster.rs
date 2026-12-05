@@ -10,6 +10,7 @@ use crate::encounter_run::effect::Time;
 use crate::encounter_run::rolling::RowChoice;
 use crate::encounter_run::view::{self, RowColumns};
 use crate::encounter_run::{Command, Condition, Participant, Phase, Run};
+use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
@@ -217,7 +218,7 @@ impl Plan {
 /// The room kept free under the live roster's rows for a message of up to two lines: its two
 /// Body lines, its margin (`XS`) and the `S` above it, and never less than 44 px.
 fn kept_for_message() -> f32 {
-    f32::from(Type::Body.line() * 2.0 + theme::S + theme::XS).max(44.0)
+    f32::from(Type::Body.line_px() * 2.0 + theme::S + theme::XS).max(44.0)
 }
 
 /// How a list uses room it does not need.
@@ -960,9 +961,7 @@ fn hp_block(p: &Participant, scale: RunScale, width: Pixels, line: Pixels) -> im
         _ => None,
     };
     let bar_height = px((scale.row / 14.0).clamp(3.0, 5.0));
-    let readout = div()
-        .flex()
-        .flex_row()
+    let readout = kit::flex_row()
         .items_baseline()
         .justify_end()
         .h(line)
@@ -1006,9 +1005,7 @@ fn hp_block(p: &Participant, scale: RunScale, width: Pixels, line: Pixels) -> im
                 .w(gpui::relative(share))
                 .bg(c.hp.temp)
         }));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .flex_none()
         .w(width)
         .gap(px(2.0))
@@ -1034,9 +1031,7 @@ fn second_line(
     } else {
         (Type::Strong, px(scale.condition))
     };
-    let mut words = div()
-        .flex()
-        .flex_row()
+    let mut words = kit::flex_row()
         .items_baseline()
         .when(line.wraps, |line| line.flex_wrap())
         .when(!line.wraps, |line| line.whitespace_nowrap())
@@ -1313,14 +1308,11 @@ pub(super) fn row(
                         .name(name)
                         .tight()
                         .focus_selected(focus)
-                        .on_change(
-                            cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                                if let Some(run) = root.app.encounters.run_mut() {
-                                    run.setup_inputs.insert(index, super::number_text(words));
-                                }
-                                cx.notify();
-                            }),
-                        )
+                        .on_change(kit::on_edit(cx, move |root, words: &str| {
+                            if let Some(run) = root.app.encounters.run_mut() {
+                                run.setup_inputs.insert(index, super::number_text(words));
+                            }
+                        }))
                         .on_enter(super::plain(cx, move |root, _, cx| {
                             if let Some(run) = root.app.encounters.run_mut() {
                                 let total = run
@@ -1437,10 +1429,7 @@ pub(super) fn row(
         Some((ability, total)) => (total.to_string(), ability.clone(), true),
         None => (display(p.armor_class), "AC".to_owned(), false),
     };
-    let ac = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let ac = kit::h_flex()
         .justify_end()
         .gap(px(4.0))
         .w(px(columns.ac_width))
@@ -1459,10 +1448,7 @@ pub(super) fn row(
                 .text_color(if strong || !p.present { text } else { c.muted })
                 .child(value),
         );
-    let temp = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let temp = kit::h_flex()
         .justify_end()
         .gap(px(2.0))
         .w(px(columns.temp_width))
@@ -1481,9 +1467,7 @@ pub(super) fn row(
     // The HP word and sync state take their own column, after the HP, which keeps its place;
     // without room for that column they open the second line.
     let state = (!columns.inline_state).then(|| {
-        let mut words = div()
-            .flex()
-            .flex_col()
+        let mut words = kit::v_flex()
             .justify_center()
             .gap(px(2.0))
             .pl(theme::S)
@@ -1522,9 +1506,7 @@ pub(super) fn row(
             .justify_center()
             .child(mark)
             .into_any_element(),
-        None => div()
-            .flex()
-            .flex_row()
+        None => kit::flex_row()
             .flex_none()
             .child(kit::target(
                 div()
@@ -1756,9 +1738,7 @@ pub(super) fn row(
         };
         let menu = row_menu(&menu_id, &p.key, index, sections, asking, cx);
         let row = kit::target(kit::target(row, name_words), p.name.clone());
-        return div()
-            .flex()
-            .flex_col()
+        return kit::v_flex()
             .w_full()
             .flex_none()
             .child(row)
@@ -1790,10 +1770,7 @@ fn state_word_owned(
     scale: RunScale,
 ) -> impl IntoElement {
     let size = px(scale.mark.max(12.0));
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(px(3.0))
         .text_color(color)
         .child(div().icon_font(Type::Small).text_size(size).child(icon))

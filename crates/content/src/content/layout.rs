@@ -409,11 +409,16 @@ fn cells(offset: usize, number: usize, line: &str) -> Vec<Cell> {
 
 impl Table {
     pub fn row(&self, name: &str) -> Option<&[Cell]> {
+        self.row_any(&[name])
+    }
+
+    /// The first row in table order that matches any of the names.
+    pub(super) fn row_any(&self, names: &[&str]) -> Option<&[Cell]> {
         self.rows
             .iter()
             .find(|row| {
                 row.first()
-                    .is_some_and(|cell| same_label(&cell.value, name))
+                    .is_some_and(|cell| names.iter().any(|name| same_label(&cell.value, name)))
             })
             .map(Vec::as_slice)
     }

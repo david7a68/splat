@@ -11,7 +11,7 @@ use crate::{CampaignTab, Page};
 fn campaign(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
     shell.click("Campaign");
-    assert_eq!(shell.read(|root| root.app.page), Page::Campaign);
+    assert_eq!(shell.read_app(|app| app.page), Page::Campaign);
     shell
 }
 
@@ -21,14 +21,13 @@ fn campaign(name: &str) -> Shell {
 fn link_and_folder() {
     let mut shell = campaign("campaign-link");
     shell.click("Link and folder");
-    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Link));
+    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Link));
     shell.capture("campaign-link__01-link-and-folder__1200x800");
     // The tab is the campaign's for the session: another campaign opens on its own (Packages
     // first, then the one the DM chose there), and this one comes back on Link and folder.
-    let first = shell.read(|root| root.app.campaigns.active_id().expect("a campaign"));
-    let other = shell.read(|root| {
-        root.app
-            .campaigns
+    let first = shell.read_app(|app| app.campaigns.active_id().expect("a campaign"));
+    let other = shell.read_app(|app| {
+        app.campaigns
             .all()
             .iter()
             .find(|campaign| campaign.id != first)
@@ -40,48 +39,41 @@ fn link_and_folder() {
             root.app.campaigns.choose(Some(id));
             cx.notify();
         });
-        shell.read(|root| root.app.campaign_tab())
+        shell.read_app(|app| app.campaign_tab())
     };
     assert_eq!(open(&mut shell, other), CampaignTab::Packages);
     shell.click("Rules and runs");
     assert_eq!(open(&mut shell, first), CampaignTab::Link);
     assert_eq!(open(&mut shell, other), CampaignTab::RunSettings);
     assert_eq!(open(&mut shell, first), CampaignTab::Link);
-    let active = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"));
+    let active = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign"));
     shell.click("id:link-edit-details");
     assert_eq!(
-        shell.read(|root| root.app.campaigns.editing()),
+        shell.read_app(|app| app.campaigns.editing()),
         Some(active.id)
     );
     assert_eq!(
-        shell.read(|root| root.app.campaigns.form_words().0.to_owned()),
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
         active.name
     );
     shell.capture("campaign-link__02-edit-details__1200x800");
-    let saved = shell.read(|root| root.app.sessions.folder_text().to_owned());
-    shell.click("id:session_folder");
-    shell.type_text(" more");
+    let saved = shell.read_app(|app| app.sessions.folder_text().to_owned());
+    shell.type_in("id:session_folder", " more");
     assert_eq!(
-        shell.read(|root| root.app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.folder_text().to_owned()),
         format!("{saved} more")
     );
     shell.click("Discard");
     assert_eq!(
-        shell.read(|root| root.app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.folder_text().to_owned()),
         saved
     );
     // The open, unchanged details form does not take Ctrl+S from the folder the DM edits: the
     // folder's Save shows the key, and the key leaves the details form open.
-    shell.click("id:session_folder");
-    shell.type_text(" more");
+    shell.type_in("id:session_folder", " more");
     // The folder is a registered form: the rail names its draft, closing asks first, and Keep
     // editing comes back to this tab from another.
-    assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text == "Session folder draft")
-    );
+    assert!(shell.shows_text("Session folder draft"));
     shell.click("Packages");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     let line = format!(
@@ -90,7 +82,7 @@ fn link_and_folder() {
     );
     assert!(shell.texts().iter().any(|(text, _)| *text == line));
     shell.click("Keep editing");
-    assert!(shell.read(|root| root.app.campaign_tab() == crate::CampaignTab::Link));
+    assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::Link));
     use crate::gui::pages::settings::campaign_list::{CampaignSave, campaign_save};
     assert!(
         shell.read(|root| campaign_save(root) == CampaignSave::SessionFolder),
@@ -98,16 +90,16 @@ fn link_and_folder() {
     );
     shell.press("ctrl-s");
     assert_eq!(
-        shell.read(|root| root.app.campaigns.editing()),
+        shell.read_app(|app| app.campaigns.editing()),
         Some(active.id),
         "Ctrl+S did not press the unchanged details form's Save"
     );
     assert!(
-        shell.bounds("id:session-folder-discard").is_none(),
+        !shell.has_target("id:session-folder-discard"),
         "Ctrl+S saved the folder"
     );
     assert_eq!(
-        shell.read(|root| root.app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.folder_text().to_owned()),
         format!("{saved} more")
     );
     // A moved campaign folder: Packages offers to choose where it is now, first. The choice
@@ -116,28 +108,26 @@ fn link_and_folder() {
     let moved = active.path.with_file_name(format!("{} moved", active.name));
     std::fs::rename(&active.path, &moved).unwrap();
     shell.click("Packages");
-    assert!(shown(&mut shell, "The campaign folder is missing."));
-    let choose = shell
-        .bounds("Choose its new folder…")
-        .expect("the first choice");
-    let create = shell.bounds("Create campaign folder").expect("the second");
+    assert!(shell.shows_text("The campaign folder is missing."));
+    let choose = shell.expect_bounds("Choose its new folder…", "the first choice");
+    let create = shell.expect_bounds("Create campaign folder", "the second");
     assert!(choose.left() < create.left(), "{choose:?} {create:?}");
     shell.capture("campaign-link__03-folder-missing__1200x800");
     crate::hermetic::closed::next_folder(moved.clone());
     shell.click("Choose its new folder…");
-    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Link));
+    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Link));
     assert_eq!(
-        shell.read(|root| root.app.campaigns.form_words().1.to_owned()),
+        shell.read_app(|app| app.campaigns.form_words().1.to_owned()),
         moved.to_string_lossy()
     );
     shell.press("ctrl-s");
     assert_eq!(
-        shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.path)),
+        shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.path)),
         Some(moved.canonicalize().unwrap())
     );
     // Offline, the link's help leads to the account in Settings (iter1-C).
     shell.click("id:link-open-settings");
-    assert_eq!(shell.read(|root| root.app.page), Page::Settings);
+    assert_eq!(shell.read_app(|app| app.page), Page::Settings);
 }
 
 /// Packages: the list and the chosen package; a box changes the choices (Unsaved), and Discard
@@ -145,9 +135,9 @@ fn link_and_folder() {
 #[test]
 fn packages_choose_and_discard() {
     let mut shell = campaign("campaign-content");
-    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Packages));
+    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     for _ in 0..200 {
-        if shell.read(|root| !root.app.campaign_content.loading()) {
+        if shell.read_app(|app| !app.campaign_content.loading()) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
@@ -155,29 +145,25 @@ fn packages_choose_and_discard() {
     }
     // The tab says what a package is, in the Library's words, and Add package… opens the
     // Library's package form.
-    assert!(shown(
-        &mut shell,
-        crate::library::presentation::PACKAGE_MEANS
-    ));
+    assert!(shell.shows_text(crate::library::presentation::PACKAGE_MEANS));
     // A selection draft waits while the DM adds a package, and is there on the way back.
-    let first =
-        shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns)[0].id);
+    let first = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[0].id);
     shell.click(&format!("id:content-use-{first}"));
-    assert!(shell.read(|root| root.app.campaign_content.dirty()));
+    assert!(shell.read_app(|app| app.campaign_content.dirty()));
     shell.click("Add package…");
-    assert_eq!(shell.read(|root| root.app.page), Page::Library);
+    assert_eq!(shell.read_app(|app| app.page), Page::Library);
     assert!(
-        shell.read(|root| root.app.library.forms().0),
+        shell.read_app(|app| app.library.forms().0),
         "Manage packages is open"
     );
     shell.click("Campaign");
-    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::Packages));
+    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     assert!(
-        shell.read(|root| root.app.campaign_content.dirty()),
+        shell.read_app(|app| app.campaign_content.dirty()),
         "the selection draft is still there"
     );
     shell.click("id:content-discard");
-    assert!(shell.read(|root| !root.app.campaign_content.dirty()));
+    assert!(shell.read_app(|app| !app.campaign_content.dirty()));
     // The package list's splitter (`kit::EdgeColumn`): a drag moves its edge and the width is saved
     // under its id; a new start draws it there; Home gives the natural width back.
     let saved = |shell: &mut Shell| {
@@ -188,12 +174,10 @@ fn packages_choose_and_discard() {
         })
     };
     let splitter = "Resize campaign packages column";
-    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    let edge = shell.expect_bounds(splitter, "the package list's splitter");
     // The splitter runs the list's height, past the window's bottom: it is held near its top.
     let natural = edge.center().x;
-    let needed = shell
-        .bounds("id:content-needed")
-        .expect("Needed by your entries");
+    let needed = shell.expect_bounds("id:content-needed", "Needed by your entries");
     assert!(
         needed.right() <= edge.left(),
         "the list's rows end clear of the splitter: {needed:?} {edge:?}"
@@ -235,11 +219,11 @@ fn packages_choose_and_discard() {
             "a new start draws the width saved on disk"
         );
     }
-    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    let edge = shell.expect_bounds(splitter, "the package list's splitter");
     shell.click_at(gpui::point(edge.center().x, edge.top() + gpui::px(40.0)));
     shell.press("home");
     assert_eq!(saved(&mut shell), None, "Home forgets the dragged width");
-    let edge = shell.bounds(splitter).expect("the package list's splitter");
+    let edge = shell.expect_bounds(splitter, "the package list's splitter");
     assert_eq!(
         edge.center().x,
         natural,
@@ -248,18 +232,15 @@ fn packages_choose_and_discard() {
     // The scenario's steps: the built-in package, Needed by your entries, then Ashen Marches,
     // where one entry is left out; choosing it changes that package only.
     let row = |start: &str| {
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.starts_with(start))
+        crate::gui::kit::probe::first_name(|name| name.starts_with(start))
             .unwrap_or_else(|| panic!("no row starts with {start:?}"))
     };
     let builtin = row("D&D 2024 · SRD");
     shell.click(&builtin);
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .campaign_content
-            .package_rows(&root.app.campaigns)
+            .package_rows(&app.campaigns)
             .iter()
             .any(|row| row.selected && row.name.starts_with("D&D 2024"))),
         "the built-in package's choices show"
@@ -280,13 +261,13 @@ fn packages_choose_and_discard() {
     );
     shell.capture("campaign-content__01-packages-tab__1200x800");
     shell.click(&row("Needed by your entries"));
-    assert!(shell.read(|root| root.app.campaign_content.needed_shown()));
+    assert!(shell.read_app(|app| app.campaign_content.needed_shown()));
     shell.capture("campaign-content__02-required-dependencies__1200x800");
     // #979: the needed list is one Tab stop with one active row. Down in the search makes the
     // first row active; Tab moves to the list, End brings the last row into view, and Enter
     // opens it in Lookup.
-    let (last, count) = shell.update(|root, _, _| {
-        let content = &mut root.app.campaign_content;
+    let (last, count) = shell.update_app(|app| {
+        let content = &mut app.campaign_content;
         let found = content.needed_found();
         let row = content.needed_row(&found, found.len() - 1).expect("a row");
         (row, found.len())
@@ -296,16 +277,11 @@ fn packages_choose_and_discard() {
         "more needed entries than the list shows: {count}"
     );
     let last_row = format!("{} · {}", last.name, last.detail);
-    assert!(
-        shell.bounds(&last_row).is_none(),
-        "the last row is out of view"
-    );
+    assert!(!shell.has_target(&last_row), "the last row is out of view");
     shell.click("Find a needed entry");
-    shell.press("down");
-    shell.press("tab");
-    shell.press("end");
+    shell.press("down tab end");
     let (list, shown) = (
-        shell.bounds("Needed entries").expect("the list"),
+        shell.expect_bounds("Needed entries", "the list"),
         shell
             .bounds(&last_row)
             .expect("End brings the last row into view"),
@@ -319,19 +295,19 @@ fn packages_choose_and_discard() {
     shell.press("enter");
     shell.wait_for_index();
     assert_eq!(
-        shell.read(|root| root.app.lookup.current_id()),
+        shell.read_app(|app| app.lookup.current_id()),
         Some(last.id),
         "Enter in the list opens its active row"
     );
     shell.press("escape");
     shell.click(&row("Ashen Marches · "));
     assert!(
-        shell.bounds("Use Ash Wraith").is_some(),
+        shell.has_target("Use Ash Wraith"),
         "Ashen Marches lists its entries: {:?}",
         crate::gui::kit::probe::names()
     );
     shell.capture("campaign-content__03-packages-partial-selection__1200x800");
-    let rows = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns));
+    let rows = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
     let (builtin_row, marches) = (
         rows.iter()
             .position(|row| row.name.starts_with("D&D 2024"))
@@ -342,7 +318,7 @@ fn packages_choose_and_discard() {
     );
     let checked = rows[builtin_row].checked;
     shell.click("Use Ash Wraith");
-    let now = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns));
+    let now = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
     assert_eq!(
         now[builtin_row].checked, checked,
         "the built-in package keeps its choice"
@@ -351,28 +327,27 @@ fn packages_choose_and_discard() {
         !now[marches].indeterminate && now[marches].checked,
         "Ashen Marches has every entry chosen now"
     );
-    assert!(shell.read(|root| root.app.campaign_content.selections_changed()));
+    assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
     shell.capture("campaign-content__04-selection-changed__1200x800");
     let (id, checked) = (rows[0].id, rows[0].checked);
     shell.click("id:content-discard");
-    assert!(!shell.read(|root| root.app.campaign_content.selections_changed()));
-    let after = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns));
+    assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
+    let after = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
     assert_eq!(
         after[0].checked, checked,
         "Discard brings the saved choice back"
     );
     // Ctrl+S saves the changed choices (issue #513).
     shell.click(&format!("id:content-use-{id}"));
-    assert!(shell.read(|root| root.app.campaign_content.selections_changed()));
+    assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
     shell.press("ctrl-s");
-    assert!(!shell.read(|root| root.app.campaign_content.selections_changed()));
-    let saved = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns));
+    assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
+    let saved = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
     assert_eq!(saved[0].checked, !checked, "Ctrl+S saved the choice");
     // A Campaign.md flag (a rule choice that is not a rule) opens the issue list as it comes,
     // with its way to fix it.
-    let manifest = shell.read(|root| {
-        root.app
-            .campaigns
+    let manifest = shell.read_app(|app| {
+        app.campaigns
             .active_campaign()
             .expect("a campaign")
             .path
@@ -385,27 +360,26 @@ fn packages_choose_and_discard() {
         1,
     );
     assert_ne!(flagged, text, "the saved Campaign.md has its rules table");
-    assert!(shell.bounds("Choose in Rules and runs").is_none());
+    assert!(!shell.has_target("Choose in Rules and runs"));
     std::fs::write(&manifest, flagged).unwrap();
     shell.click("Reload from disk");
     content_loaded(&mut shell);
     assert!(
-        shell.bounds("Choose in Rules and runs").is_some(),
+        shell.has_target("Choose in Rules and runs"),
         "the issue list opened with the flag: {:?}",
         crate::gui::kit::probe::names()
     );
     // Review finding 6: the DM closes the flagged list; a second flag (a new count) keeps it
     // closed while Campaign.md has flags.
-    let heading = shell.update(|root, _, _| {
-        let active = root.app.campaigns.active_campaign().expect("a campaign");
-        root.app
-            .campaign_content
+    let heading = shell.update_app(|app| {
+        let active = app.campaigns.active_campaign().expect("a campaign");
+        app.campaign_content
             .issues(&active)
             .expect("the issues")
             .heading
     });
     shell.click(&heading);
-    assert!(shell.bounds("Choose in Rules and runs").is_none(), "closed");
+    assert!(!shell.has_target("Choose in Rules and runs"), "closed");
     let text = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(
         &manifest,
@@ -418,10 +392,9 @@ fn packages_choose_and_discard() {
     .unwrap();
     shell.click("Reload from disk");
     content_loaded(&mut shell);
-    let now = shell.update(|root, _, _| {
-        let active = root.app.campaigns.active_campaign().expect("a campaign");
-        root.app
-            .campaign_content
+    let now = shell.update_app(|app| {
+        let active = app.campaigns.active_campaign().expect("a campaign");
+        app.campaign_content
             .issues(&active)
             .map(|issues| (issues.heading, issues.flags.len()))
     });
@@ -431,14 +404,13 @@ fn packages_choose_and_discard() {
         "a second flag changes the heading: {now:?}"
     );
     assert!(
-        shell.bounds("Choose in Rules and runs").is_none(),
+        !shell.has_target("Choose in Rules and runs"),
         "the list stays closed"
     );
     // Re-check 3, finding 2: each value of flag presence keeps its own setting. Two files of
     // the package claim one entry: an error that stays throughout.
-    let package = shell.read(|root| {
-        root.app
-            .campaigns
+    let package = shell.read_app(|app| {
+        app.campaigns
             .modules()
             .iter()
             .find(|module| module.name == "Ashen Marches")
@@ -457,10 +429,9 @@ fn packages_choose_and_discard() {
         .map(|line| format!("{line}\n"))
         .collect();
     let issues = |shell: &mut Shell| {
-        shell.update(|root, _, _| {
-            let active = root.app.campaigns.active_campaign().expect("a campaign");
-            root.app
-                .campaign_content
+        shell.update_app(|app| {
+            let active = app.campaigns.active_campaign().expect("a campaign");
+            app.campaign_content
                 .issues(&active)
                 .map(|issues| (issues.heading, issues.errors, issues.flags.len()))
                 .expect("the issues")
@@ -490,11 +461,11 @@ fn packages_choose_and_discard() {
     content_loaded(&mut shell);
     let (heading, _, flags) = issues(&mut shell);
     assert_eq!(flags, 1);
-    if shell.bounds("Choose in Rules and runs").is_some() {
+    if shell.has_target("Choose in Rules and runs") {
         shell.click(&heading);
     }
     assert!(
-        shell.bounds("Choose in Rules and runs").is_none(),
+        !shell.has_target("Choose in Rules and runs"),
         "the flagged list is closed"
     );
     // The flag repaired: the error-only list is open as the DM left it, with no press.
@@ -506,11 +477,11 @@ fn packages_choose_and_discard() {
         "the error-only list keeps its own setting (open)"
     );
     // Review finding 4: Discard and close during an Apply waits for its writes too.
-    let row = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns)[0].id);
+    let row = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[0].id);
     shell.click(&format!("id:content-use-{row}"));
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     assert!(
-        shell.read(|root| root.app.confirm_close),
+        shell.read_app(|app| app.confirm_close),
         "the prompt asks first"
     );
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
@@ -529,32 +500,32 @@ fn packages_choose_and_discard() {
 fn rules_and_runs_discard_and_undo() {
     let mut shell = campaign("campaign-rules");
     shell.click("Rules and runs");
-    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings));
+    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::RunSettings));
     for _ in 0..200 {
-        if shell.read(|root| root.app.encounters.run_form().is_some()) {
+        if shell.read_app(|app| app.encounters.run_form().is_some()) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     shell.capture("campaign-rules__01-rules-and-runs__1200x800");
-    let saved = shell.read(|root| root.app.encounters.run_form().expect("the form").folder);
-    let id = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign").id);
+    let saved = shell.read_app(|app| app.encounters.run_form().expect("the form").folder);
+    let id = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").id);
     shell.click(&format!("id:run_folder-{id}"));
     shell.type_text(" 2");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
+        shell.read_app(|app| app.encounters.run_form().expect("the form").folder),
         format!("{saved} 2")
     );
     shell.click("Discard");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
+        shell.read_app(|app| app.encounters.run_form().expect("the form").folder),
         saved
     );
     shell.capture("campaign-rules__02-discarded__1200x800");
     shell.click("Undo discard of Rules and runs");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
+        shell.read_app(|app| app.encounters.run_form().expect("the form").folder),
         format!("{saved} 2")
     );
 }
@@ -571,7 +542,7 @@ fn flagged_manifest(manifest: &str) -> String {
 /// Wait for the Packages tab's load (it reads on a thread).
 fn content_loaded(shell: &mut Shell) {
     for _ in 0..200 {
-        if shell.read(|root| !root.app.campaign_content.loading()) {
+        if shell.read_app(|app| !app.campaign_content.loading()) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
@@ -589,7 +560,7 @@ fn packages_repair_an_invalid_note() {
     const BROKEN: &str = "Notes/Broken.md";
     let mut shell = campaign("campaign-content-repair");
     content_loaded(&mut shell);
-    let active = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"));
+    let active = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign"));
     std::fs::create_dir_all(active.path.join("Notes")).unwrap();
     std::fs::write(
         active.path.join(BROKEN),
@@ -609,26 +580,21 @@ fn packages_repair_an_invalid_note() {
     let rows = open(&mut shell);
     assert_eq!(rows.len(), 1, "the invalid note is in repair");
     assert!(rows[0].words.starts_with("Notes/Broken.md cannot be read."));
-    assert!(
-        shell.bounds("Save repaired note").is_none(),
-        "closed, no editor"
-    );
+    assert!(!shell.has_target("Save repaired note"), "closed, no editor");
     shell.capture("campaign-content__11-repair-needed__1200x800");
     shell.click("Repair");
     assert!(
-        shell.bounds("Save repaired note").is_some(),
+        shell.has_target("Save repaired note"),
         "Repair opens the editor"
     );
-    assert!(shell.bounds("Close repair").is_some());
+    assert!(shell.has_target("Close repair"));
     shell.capture("campaign-content__12-repair-open__1200x800");
     // A draft Save accepts: Unsaved, Save is the primary.
     let valid = crate::library::note_text("Broken", "rule", None);
     let edit = |shell: &mut Shell, words: String| {
-        shell.update(move |root, _, _| {
-            let active = root.app.campaigns.active_campaign().expect("a campaign");
-            root.app
-                .campaign_content
-                .edit_repair(&active, BROKEN, &words);
+        shell.update_app(move |app| {
+            let active = app.campaigns.active_campaign().expect("a campaign");
+            app.campaign_content.edit_repair(&active, BROKEN, &words);
         });
     };
     edit(&mut shell, valid.clone());
@@ -638,7 +604,7 @@ fn packages_repair_an_invalid_note() {
     shell.click("Discard");
     assert!(open(&mut shell)[0].draft.contains("splat_id: ["));
     assert!(
-        shell.bounds("Undo discard of Broken.md").is_some(),
+        shell.has_target("Undo discard of Broken.md"),
         "{:?}",
         crate::gui::kit::probe::names()
             .into_iter()
@@ -664,7 +630,7 @@ fn packages_repair_an_invalid_note() {
 /// Wait for the campaign package check (and its Apply), which runs on a thread.
 fn checked(shell: &mut Shell) {
     for _ in 0..200 {
-        if shell.read(|root| !root.app.campaign_content.busy()) {
+        if shell.read_app(|app| !app.campaign_content.busy()) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
@@ -699,7 +665,7 @@ fn packages_review_and_apply() {
     const KEPT: &str = "Campaign Package/Items/Kept Rod.md";
     let mut shell = campaign("campaign-content-review");
     content_loaded(&mut shell);
-    let active = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"));
+    let active = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign"));
     std::fs::create_dir_all(active.path.join("Campaign Package/Items")).unwrap();
     std::fs::write(
         active.path.join("Campaign Package/Package.md"),
@@ -733,7 +699,7 @@ fn packages_review_and_apply() {
     shell.click("Reload from disk");
     content_loaded(&mut shell);
     assert!(
-        shell.update(|root, _, _| root.app.campaign_content.review().is_none()),
+        shell.update_app(|app| app.campaign_content.review().is_none()),
         "no list before a check"
     );
     shell.update(|root, _, _| {
@@ -742,7 +708,7 @@ fn packages_review_and_apply() {
     });
     checked(&mut shell);
     let review = |shell: &mut Shell| {
-        shell.update(|root, _, _| match root.app.campaign_content.review() {
+        shell.update_app(|app| match app.campaign_content.review() {
             Some(crate::campaign_content::view::Review::List {
                 rows,
                 apply,
@@ -776,21 +742,19 @@ fn packages_review_and_apply() {
     );
     assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
     assert_eq!(
-        shell.read(|root| root.app.campaign_content.review_detail()),
+        shell.read_app(|app| app.campaign_content.review_detail()),
         Some("2 to review".to_owned()),
         "the rail counts both"
     );
     assert!(
-        shell.bounds("Apply 1 change").is_some(),
+        shell.has_target("Apply 1 change"),
         "the list shows with its Apply"
     );
     // The save row above names its own subject, so it does not read as the review's.
-    assert!(shown(&mut shell, "Selections saved"));
-    assert!(!shown(&mut shell, "No changes"));
+    assert!(shell.shows_text("Selections saved"));
+    assert!(!shell.shows_text("No changes"));
     assert!(
-        shell
-            .bounds("Kept Rod (item): remove; no current entry uses it")
-            .is_none(),
+        !shell.has_target("Kept Rod (item): remove; no current entry uses it"),
         "a blocked change has no box"
     );
     shell.capture("campaign-content__19-package-changes-to-review__1200x800");
@@ -843,10 +807,9 @@ fn packages_review_and_apply() {
     });
     checked(&mut shell);
     // Unsaved package choices refuse Apply until they are saved or discarded.
-    let package = shell.read(|root| {
-        root.app
-            .campaign_content
-            .package_rows(&root.app.campaigns)
+    let package = shell.read_app(|app| {
+        app.campaign_content
+            .package_rows(&app.campaigns)
             .first()
             .map(|row| (row.id, row.checked))
             .expect("a package")
@@ -863,11 +826,10 @@ fn packages_review_and_apply() {
     shell.click("Discard");
     assert_eq!(review(&mut shell).2, None);
     let toned = |shell: &mut Shell| {
-        shell.read(|root| {
-            let active = root.app.campaigns.active_campaign().expect("a campaign");
-            root.app
-                .campaign_content
-                .footer_lines(&root.app.campaigns, &active, &|_| false)
+        shell.read_app(|app| {
+            let active = app.campaigns.active_campaign().expect("a campaign");
+            app.campaign_content
+                .footer_lines(&app.campaigns, &active, &|_| false)
                 .into_iter()
                 .map(|line| (line.tone, line.words))
                 .collect::<Vec<_>>()
@@ -902,7 +864,7 @@ fn packages_review_and_apply() {
         "{lines:?}"
     );
     assert!(
-        shown(&mut shell, &failed),
+        shell.shows_text(&failed),
         "the report is drawn after the reload: {failed}"
     );
     assert!(
@@ -933,7 +895,7 @@ fn packages_review_and_apply() {
     let (rows, ..) = review(&mut shell);
     assert_eq!(rows.len(), 1, "the blocked change stays to review");
     assert_eq!(
-        shell.read(|root| root.app.campaign_content.review_detail()),
+        shell.read_app(|app| app.campaign_content.review_detail()),
         Some("1 to review".to_owned())
     );
     // The words for a successful Apply.
@@ -970,8 +932,7 @@ fn packages_review_and_apply() {
     let saved_b = std::fs::read(&campaign_md).unwrap();
     assert_ne!(saved_b, before_b, "B wrote Campaign.md");
     assert!(
-        footer(&mut shell).iter().any(|words| words == APPLIED)
-            && shell.bounds("Undo apply").is_some(),
+        footer(&mut shell).iter().any(|words| words == APPLIED) && shell.has_target("Undo apply"),
         "B keeps the Apply's result and its Undo: {:?}",
         footer(&mut shell)
     );
@@ -993,7 +954,7 @@ fn packages_review_and_apply() {
     assert!(
         !words.iter().any(|words| words == APPLIED)
             && words.iter().any(|words| words == "Apply undone.")
-            && shell.bounds("Undo apply").is_none(),
+            && !shell.has_target("Undo apply"),
         "the Apply's words and Undo go with its data: {words:?}"
     );
     assert!(
@@ -1022,7 +983,7 @@ fn packages_review_and_apply() {
     };
     assert_eq!(
         (
-            shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned)),
+            shell.read_app(|app| app.campaign_content.failure_words().map(str::to_owned)),
             ticked(&std::fs::read(&campaign_md).unwrap()),
         ),
         (None, ticked(&before_b)),
@@ -1100,15 +1061,12 @@ fn packages_review_and_apply() {
         ]
     );
     assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
-    assert!(shell.bounds(FINISH).is_some(), "the Finish row has its box");
+    assert!(shell.has_target(FINISH), "the Finish row has its box");
     assert!(
-        shell.bounds(WAITING).is_none()
-            && shown(
-                &mut shell,
-                &format!(
-                    "{WAITING}. Not available: Ash has no saved D&D Beyond data. Read the sheet first."
-                )
-            ),
+        !shell.has_target(WAITING)
+            && shell.shows_text(&format!(
+                "{WAITING}. Not available: Ash has no saved D&D Beyond data. Read the sheet first."
+            )),
         "the blocked Finish row shows its reason and has no box"
     );
     shell.capture("campaign-content__21-package-finish-rows__1200x800");
@@ -1178,7 +1136,7 @@ fn packages_review_and_apply() {
         assert_eq!(lines[at(done).unwrap()].0, crate::design::Tone::Success);
         assert_eq!(lines[at(mixed).unwrap()].0, crate::design::Tone::Warning);
         assert!(
-            shown(&mut shell, done) && shown(&mut shell, mixed),
+            shell.shows_text(done) && shell.shows_text(mixed),
             "both are drawn"
         );
         shell.capture("campaign-content__22-package-apply-report__1200x800");
@@ -1207,15 +1165,15 @@ fn packages_review_and_apply() {
             content_loaded(&mut shell);
             shell.frame_cost(3);
             assert!(
-                shown(&mut shell, warning)
-                    && said.is_none_or(|said| shown(&mut shell, said))
-                    && !shown(&mut shell, done)
-                    && shell.bounds("Undo apply").is_none(),
+                shell.shows_text(warning)
+                    && said.is_none_or(|said| shell.shows_text(said))
+                    && !shell.shows_text(done)
+                    && !shell.has_target("Undo apply"),
                 "the Undo's outcome is drawn in the Apply's place: {:?}",
                 toned(&mut shell)
             );
             assert_eq!(
-                shell.read(|root| root.app.campaign_content.failure_words().map(str::to_owned)),
+                shell.read_app(|app| app.campaign_content.failure_words().map(str::to_owned)),
                 None,
                 "nothing of the Undo is the page's answer"
             );
@@ -1223,14 +1181,13 @@ fn packages_review_and_apply() {
                 shell.capture("campaign-content__22b-package-undo-failed__1200x800");
             }
             // A newer plain result ends it, warning and all.
-            shell.update(|root, _, _| {
-                root.app
-                    .campaign_content
+            shell.update_app(|app| {
+                app.campaign_content
                     .show_applied(Applied::of_lines(Vec::new()))
             });
             shell.frame_cost(1);
             assert!(
-                !shown(&mut shell, warning),
+                !shell.shows_text(warning),
                 "the warning ends with its result"
             );
         }
@@ -1249,7 +1206,7 @@ fn packages_review_and_apply() {
         let why = "1 change applied. This Apply has no Undo: another program changed Orb.md \
                    while Splat wrote it.";
         assert!(
-            shown(&mut shell, why) && shell.bounds("Undo apply").is_none(),
+            shell.shows_text(why) && !shell.has_target("Undo apply"),
             "the Apply says why it has no Undo, by the file: {:?}",
             toned(&mut shell)
         );
@@ -1320,7 +1277,7 @@ fn packages_review_and_apply() {
         );
         let reports = || crate::campaign_content::APPLIED_WORDINGS.with(std::cell::Cell::get);
         let before = reports();
-        shell.update(move |root, _, _| root.app.campaign_content.show_applied(report));
+        shell.update_app(move |app| app.campaign_content.show_applied(report));
         assert_eq!(
             reports(),
             before + 1,
@@ -1345,11 +1302,6 @@ fn packages_review_and_apply() {
     );
 }
 
-/// Whether the last frame laid out these words in view, whole.
-fn shown(shell: &mut Shell, words: &str) -> bool {
-    shell.texts().iter().any(|(text, _)| text == words)
-}
-
 fn active_id(root: &crate::gui::SplatRoot) -> uuid::Uuid {
     root.app.campaigns.active_campaign().expect("a campaign").id
 }
@@ -1361,8 +1313,7 @@ fn active_id(root: &crate::gui::SplatRoot) -> uuid::Uuid {
 fn data_integrity() {
     use std::fs;
     let mut shell = Shell::new("data-integrity", Seed::Campaign);
-    let shown =
-        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let shown = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
     let all_texts = |shell: &mut Shell| {
         shell
             .texts()
@@ -1370,7 +1321,7 @@ fn data_integrity() {
             .map(|(text, _)| text)
             .collect::<Vec<_>>()
     };
-    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
+    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap());
     // 01: the encounter's references written as list format, then a draft of it while the file
     // changes on disk: Save compares the draft with the file.
     let entries = splat::content::read_directory(&campaign.path).unwrap().0;
@@ -1380,7 +1331,7 @@ fn data_integrity() {
         .unwrap();
     let path = campaign.path.join(&entry.path);
     let before = fs::read_to_string(&path).unwrap();
-    let modules = shell.read(|root| root.app.campaigns.modules().to_vec());
+    let modules = shell.read_app(|app| app.campaigns.modules().to_vec());
     let catalogue = crate::content_workspace::Catalogue::load(&modules, Some(&campaign)).unwrap();
     let source = splat::content::list_formats::write_references(
         &before,
@@ -1389,10 +1340,10 @@ fn data_integrity() {
     .unwrap();
     fs::write(&path, &source).unwrap();
     shell.click("id:nav-Encounters");
-    let edit = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("id:edit:") && name.contains("Shrine of Cinders"))
-        .unwrap_or_else(|| panic!("Shrine of Cinders' Edit"));
+    let edit = crate::gui::kit::probe::first_name(|name| {
+        name.starts_with("id:edit:") && name.contains("Shrine of Cinders")
+    })
+    .unwrap_or_else(|| panic!("Shrine of Cinders' Edit"));
     shell.click(&edit);
     shell.click("Encounter name");
     shell.press("ctrl-a");
@@ -1402,8 +1353,7 @@ fn data_integrity() {
     fs::write(&path, format!("{disk}\nDM's outside account.\n")).unwrap();
     shell.press("ctrl-s");
     assert!(
-        shell.bounds("Overwrite with my draft").is_some()
-            && shell.bounds("Reload and lose my draft").is_some(),
+        shell.has_target("Overwrite with my draft") && shell.has_target("Reload and lose my draft"),
         "the two ways on"
     );
     assert!(
@@ -1421,15 +1371,14 @@ fn data_integrity() {
     );
     shell.click("id:encounter-back");
     // 02: a session note copied outside Splat: both files claim one session.
-    shell.click("Session");
-    shell.click("New session");
+    shell.click_through(&["Session", "New session"]);
     shell.type_text("A long meeting name");
     shell.click("Create session");
     let folder = crate::sessions::folder(&campaign).unwrap();
     let note = crate::sessions::list_notes(&folder).remove(0);
     let copy = folder.join("Session 0.md");
     fs::copy(&note.path, &copy).unwrap();
-    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.update_app(|app| app.sessions.refresh());
     shell.settle();
     let claim = format!(
         "{} and Session 0.md claim to be the same session.",
@@ -1437,7 +1386,7 @@ fn data_integrity() {
     );
     let separate = "Make Session 0.md a separate session";
     assert!(
-        shown(&mut shell, &claim) && shell.bounds(separate).is_some(),
+        shown(&mut shell, &claim) && shell.has_target(separate),
         "{:?}",
         all_texts(&mut shell)
     );
@@ -1446,7 +1395,7 @@ fn data_integrity() {
     shell.click(separate);
     assert!(
         shown(&mut shell, "Session 0.md is now a separate session.")
-            && shell.bounds("Undo separate session").is_some(),
+            && shell.has_target("Undo separate session"),
         "{:?}",
         all_texts(&mut shell)
     );
@@ -1456,7 +1405,7 @@ fn data_integrity() {
     shell.click("Undo separate session");
     assert_eq!(crate::sessions::list_notes(&folder)[0].path, note.path);
     fs::remove_file(&copy).unwrap();
-    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.update_app(|app| app.sessions.refresh());
     shell.settle();
     // 04: a recording whose audio is gone keeps its summary and transcript.
     let made = crate::sessions::recordings_folder(&folder, note.id);
@@ -1472,20 +1421,19 @@ fn data_integrity() {
     )
     .unwrap();
     let id = note.id;
-    shell.update(move |root, _, _| {
-        root.app.sessions.select(None);
-        root.app.sessions.select(Some(id));
+    shell.update_app(move |app| {
+        app.sessions.select(None);
+        app.sessions.select(Some(id));
     });
     shell.settle();
-    let tab = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("id:session-tabs-Recordings"))
-        .expect("the Recordings tab");
+    let tab =
+        crate::gui::kit::probe::first_name(|name| name.starts_with("id:session-tabs-Recordings"))
+            .expect("the Recordings tab");
     shell.click(&tab);
     assert!(
         shown(&mut shell, "Audio removed")
-            && shell.bounds("Summary").is_some()
-            && shell.bounds("Raw transcript").is_some(),
+            && shell.has_target("Summary")
+            && shell.has_target("Raw transcript"),
         "{:?}",
         all_texts(&mut shell)
     );
@@ -1494,8 +1442,8 @@ fn data_integrity() {
     // 05: the Timeline keeps a paragraph the DM wrote in its file.
     shell.click("Timeline");
     let timeline = folder.join("Timeline.md");
-    shell.update(|root, _, _| {
-        let timeline = &mut root.app.timeline;
+    shell.update_app(|app| {
+        let timeline = &mut app.timeline;
         timeline.add(crate::timeline::Kind::Travel, None);
         timeline.events_mut()[0].notes = (1..=48)
             .map(|day| format!("Day {day}: The party followed the river."))
@@ -1510,10 +1458,10 @@ fn data_integrity() {
         fs::read_to_string(&timeline).unwrap()
     );
     fs::write(&timeline, &text).unwrap();
-    shell.update(|root, _, _| {
-        root.app.timeline.reload();
-        root.app.timeline.touch();
-        root.app.timeline.save();
+    shell.update_app(|app| {
+        app.timeline.reload();
+        app.timeline.touch();
+        app.timeline.save();
     });
     shell.settle();
     assert_eq!(fs::read_to_string(&timeline).unwrap(), text);
@@ -1524,7 +1472,7 @@ fn data_integrity() {
     );
     shell.capture("data-integrity__05-timeline-keeps-outside-prose__1200x800");
     // 06: the run folder moved away: Encounters says so once, and offers Choose folder.
-    let runs = shell.read(|root| root.app.encounters.saved_runs());
+    let runs = shell.read_app(|app| app.encounters.saved_runs());
     let run_folder = runs
         .iter()
         .next()
@@ -1551,14 +1499,13 @@ fn data_integrity() {
     fs::rename(&run_folder, &moved).unwrap();
     shell.click("id:nav-Encounters");
     let active = campaign.clone();
-    shell.update(move |root, _, _| root.app.encounters.read_runs_again(&active));
+    shell.update_app(move |app| app.encounters.read_runs_again(&active));
     shell.settle();
     const UNFINISHED_GONE: &str =
         "Splat cannot find the run folder, so it cannot show unfinished runs.";
     const ENDED_GONE: &str = "Splat cannot find the run folder, so it cannot show ended fights.";
     assert!(
-        shown(&mut shell, "Splat cannot find the run folder ")
-            && shell.bounds("Choose folder").is_some(),
+        shown(&mut shell, "Splat cannot find the run folder ") && shell.has_target("Choose folder"),
         "{:?}",
         all_texts(&mut shell)
     );
@@ -1570,12 +1517,12 @@ fn data_integrity() {
         "the lists say the folder cannot be found: {:?}",
         all_texts(&mut shell)
     );
-    assert!(shell.bounds("Resume").is_none(), "no Resume");
+    assert!(!shell.has_target("Resume"), "no Resume");
     shell.capture("data-integrity__06-run-folder-gone__1200x800");
     // The folder back, its runs show again, byte for byte.
     fs::rename(&moved, &run_folder).unwrap();
     let active = campaign.clone();
-    shell.update(move |root, _, _| root.app.encounters.read_runs_again(&active));
+    shell.update_app(move |app| app.encounters.read_runs_again(&active));
     shell.settle();
     assert!(!shown(&mut shell, UNFINISHED_GONE));
     assert_eq!(run_bytes(&run_folder), bytes_before);
@@ -1583,16 +1530,16 @@ fn data_integrity() {
     // session.
     shell.click("Session");
     fs::rename(&folder, campaign.path.join("Moved sessions")).unwrap();
-    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.update_app(|app| app.sessions.refresh());
     shell.settle();
     assert!(
         shown(&mut shell, "Session folder not found")
             && shown(&mut shell, "It may have been moved or renamed.")
-            && shell.bounds("Choose folder").is_some(),
+            && shell.has_target("Choose folder"),
         "{:?}",
         all_texts(&mut shell)
     );
-    assert!(shell.bounds("New session").is_none());
+    assert!(!shell.has_target("New session"));
     assert!(!shown(&mut shell, "1 session"));
     shell.capture("data-integrity__07-session-folder-gone__1200x800");
 }

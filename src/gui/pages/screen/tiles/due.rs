@@ -15,6 +15,7 @@ use super::super::tile::{
     self, Aside, Body, Room, RowContent, RowControls, RowList, RowParts, View,
 };
 use crate::design::memo::{Memo, Revision};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{S, Type, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::ledger::NoticeRef;
@@ -94,8 +95,8 @@ pub(super) fn owns_newest(
 
 /// A row's height: its words' lines and its changes' line.
 fn row_height() -> Pixels {
-    Type::Body.line() * WORD_LINES as f32
-        + Type::Small.line()
+    Type::Body.line_px() * WORD_LINES as f32
+        + Type::Small.line_px()
         + S
         + crate::gui::theme::Density::Read.control()
 }
@@ -175,9 +176,7 @@ fn row(
         }),
         cx,
     );
-    let content = div()
-        .flex()
-        .flex_col()
+    let content = kit::v_flex()
         .min_w_0()
         .w_full()
         .child(kit::text::lines(

@@ -914,13 +914,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     // Point 1 (second pass): another campaign chose the copy, so the registration's Undo
     // waits with that campaign's name and is refused; when it stops using the copy, Undo
     // works again.
-    let other = Campaign {
-        id: Uuid::new_v4(),
-        name: "Other".into(),
-        path: temp.path().join("other"),
-        dndbeyond_campaign_id: None,
-        dndbeyond_campaign_name: None,
-    };
+    let other = Campaign::local(Uuid::new_v4(), "Other", temp.path().join("other"));
     fs::create_dir(&other.path).unwrap();
     CampaignDocument::new(&other).unwrap().save().unwrap();
     campaigns.open_for_test(&other);

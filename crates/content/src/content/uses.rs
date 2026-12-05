@@ -82,7 +82,7 @@ pub fn of_file(text: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
 /// The targets of the `[[links]]` and `![[embeds]]` a reader shows: outside fenced and inline
 /// code, and outside comments.
 pub fn visible_links(text: &str) -> Vec<String> {
-    let text = without(&without(text, "%%", "%%"), "<!--", "-->");
+    let text = without_comments(text);
     let mut found = Vec::new();
     let mut fence = false;
     for line in text.lines() {
@@ -111,6 +111,11 @@ pub fn visible_links(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// The visible note text after removing Obsidian and HTML comments.
+pub fn without_comments(text: &str) -> String {
+    without(&without(text, "%%", "%%"), "<!--", "-->")
 }
 
 /// `text` without each span from `open` to `close`. An open span runs to the end.

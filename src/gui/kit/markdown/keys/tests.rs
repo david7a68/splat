@@ -4,7 +4,10 @@
 use super::*;
 use proptest::prelude::*;
 use splat_content_ui::note_editor::history::Joining;
-use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key, samples};
+use splat_content_ui::note_editor::markdown_keys::{
+    MarkdownKey, markdown_key,
+    samples::{cases, layouts, listy, note, spot, starry},
+};
 use splat_content_ui::note_editor::parse;
 
 thread_local! {
@@ -603,76 +606,6 @@ fn apply(
     Some((after, proposal))
 }
 
-/// A note: leading blank lines, pieces with gaps between, and a last newline or none.
-fn note() -> impl Strategy<Value = String> {
-    (
-        0..3usize,
-        prop::collection::vec((0..samples::PIECES.len(), 0..samples::GAPS.len()), 0..12),
-        any::<bool>(),
-    )
-        .prop_map(|(lead, parts, last_newline)| {
-            let mut text = "\n".repeat(lead);
-            for (piece, gap) in parts {
-                text.push_str(samples::PIECES[piece]);
-                text.push_str(samples::GAPS[gap]);
-            }
-            if !last_newline {
-                while text.ends_with('\n') {
-                    text.pop();
-                }
-            }
-            text
-        })
-}
-
-/// A character boundary of `text`, from a number.
-fn boundary(text: &str, pick: usize) -> usize {
-    let bounds: Vec<usize> = (0..=text.len())
-        .filter(|at| text.is_char_boundary(*at))
-        .collect();
-    bounds[pick % bounds.len()]
-}
-
-/// Words from `pieces`: up to `len` of them, in any order.
-fn words_of(pieces: &'static [&'static str], len: usize) -> impl Strategy<Value = String> {
-    prop::collection::vec(0..pieces.len(), 0..len)
-        .prop_map(move |picks| picks.into_iter().map(|pick| pieces[pick]).collect())
-}
-
-fn starry() -> impl Strategy<Value = String> {
-    words_of(samples::STARRY, 16)
-}
-
-fn listy() -> impl Strategy<Value = String> {
-    words_of(samples::LISTY, 18)
-}
-
-/// A lead, a marker, words and what follows them (`samples`).
-fn layouts() -> impl Strategy<Value = String> {
-    (
-        prop::sample::select(samples::LEADS),
-        prop::sample::select(samples::MARKERS),
-        prop::sample::select(samples::WORDS),
-        prop::sample::select(samples::FOLLOWS),
-    )
-        .prop_map(|(lead, marker, words, follow)| format!("{lead}{marker}{words}{follow}"))
-}
-
-/// A selection end from a number: any character boundary, or (`aimed`) one at a byte where
-/// markup is (a link's brackets and target, a table's bars, a setext underline, a code span).
-fn spot(source: &str, pick: usize, aimed: bool) -> usize {
-    let marks: Vec<usize> = source
-        .char_indices()
-        .filter(|(_, c)| "[]()|-=`*!>\\&;#~\n".contains(*c))
-        .map(|(at, _)| at)
-        .collect();
-    if aimed && !marks.is_empty() {
-        marks[pick % marks.len()]
-    } else {
-        boundary(source, pick)
-    }
-}
-
 /// What the Reader shows of a note, as the oracle reads it, apart from the guard: every link's
 /// words and target; every block with ink that is not words (a figure with its caption, a
 /// table, a heading, a rule, a managed block), in order; the words' characters that are not
@@ -867,14 +800,6 @@ fn reader_oracle(before: &str, proposal: &Proposal, after: &str) -> Result<(), S
         return fault("list items", &old.items, &new.items);
     }
     Ok(())
-}
-
-/// How many cases each property runs: `MARKDOWN_KEYS_CASES`, else 4,096.
-fn cases() -> u32 {
-    std::env::var("MARKDOWN_KEYS_CASES")
-        .ok()
-        .and_then(|cases| cases.parse().ok())
-        .unwrap_or(4096)
 }
 
 proptest! {

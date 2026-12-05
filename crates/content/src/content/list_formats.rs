@@ -399,6 +399,79 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
     Ok(values)
 }
 
+/// Read each Only line in the context of its package. A disabled task still reports a bad reference.
+fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
+    enum PreviousTask {
+        Missing,
+        Disabled,
+        Enabled(usize),
+    }
+    let mut previous = PreviousTask::Missing;
+    let mut packages: Vec<Value> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for cell in package_section_lines(text) {
+        let mut flag = |message| flags.push(Flag::new(cell.line, message));
+        match package_line(&cell.value) {
+            PackageLine::Blank => {}
+            PackageLine::Prose => previous = PreviousTask::Missing,
+            PackageLine::Only(only) => {
+                if matches!(previous, PreviousTask::Missing) {
+                    flag("Only: needs a package task first.".into());
+                    continue;
+                }
+                let entries = only_references(only.trim()).unwrap_or_else(|message| {
+                    flag(message);
+                    Vec::new()
+                });
+                if let PreviousTask::Enabled(at) = previous {
+                    packages[at]["selection"] = map(&[
+                        ("mode", "selected".into()),
+                        ("entries", Value::Sequence(entries)),
+                    ]);
+                }
+            }
+            PackageLine::Item(item) => {
+                previous = match package_value(item, &mut seen) {
+                    Ok((true, value)) => {
+                        packages.push(value);
+                        PreviousTask::Enabled(packages.len() - 1)
+                    }
+                    Ok((false, _)) => PreviousTask::Disabled,
+                    Err(message) => {
+                        flag(message);
+                        PreviousTask::Missing
+                    }
+                };
+            }
+        }
+    }
+    packages
+}
+
+fn package_value(
+    item: &str,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<(bool, Value), String> {
+    let (enabled, name, id) = package_task(item)?;
+    let reference = if id.is_empty() {
+        map(&[("link", name.into())])
+    } else {
+        Uuid::parse_str(id).map_err(|_| "Package id not found")?;
+        if !seen.insert(id.to_owned()) {
+            return Err("Duplicate package".into());
+        }
+        map(&[("id", id.into())])
+    };
+    Ok((
+        enabled,
+        map(&[
+            ("name", name.into()),
+            ("package", reference),
+            ("selection", map(&[("mode", "all".into())])),
+        ]),
+    ))
+}
+
 pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     let kind = fields
         .get("splat_kind")
@@ -421,92 +494,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 fields.insert(old.into(), map(&[("directory", value)]));
             }
         }
-        let mut packages = Vec::new();
-        let mut last_enabled = false;
-        let mut last_task = false;
-        let mut seen = std::collections::BTreeSet::new();
-        for source_line in package_section_lines(text) {
-            let line = source_line.line - 1;
-            let raw = source_line.value.as_str();
-            let item = match package_line(raw) {
-                PackageLine::Only(only) => Some(only),
-                PackageLine::Blank => continue,
-                PackageLine::Prose => {
-                    last_enabled = false;
-                    last_task = false;
-                    continue;
-                }
-                PackageLine::Item(_) => None,
-            };
-            if let Some(only) = item {
-                if !last_task {
-                    flags.push(Flag::new(
-                        line + 1,
-                        "Only: needs a package task first.".into(),
-                    ));
-                } else if !last_enabled && let Err(message) = only_references(only.trim()) {
-                    flags.push(Flag::new(line + 1, message));
-                }
-                if last_enabled && let Some(last) = packages.last_mut() {
-                    *last = set_selection(
-                        last,
-                        map(&[
-                            ("mode", "selected".into()),
-                            ("entries", Value::Sequence(Vec::new())),
-                        ]),
-                    );
-                    let entries = only_references(only.trim());
-                    match entries {
-                        Ok(entries) => {
-                            *last = set_selection(
-                                last,
-                                map(&[
-                                    ("mode", "selected".into()),
-                                    ("entries", Value::Sequence(entries)),
-                                ]),
-                            )
-                        }
-                        Err(message) => flags.push(Flag::new(line + 1, message)),
-                    }
-                }
-                continue;
-            }
-            let PackageLine::Item(raw) = package_line(raw) else {
-                continue;
-            };
-            let parsed = (|| {
-                let (enabled, name, id) = package_task(raw)?;
-                if id.is_empty() {
-                    return Ok((
-                        enabled,
-                        map(&[
-                            ("name", name.trim().into()),
-                            ("package", map(&[("link", name.trim().into())])),
-                            ("selection", map(&[("mode", "all".into())])),
-                        ]),
-                    ));
-                }
-                Uuid::parse_str(id).map_err(|_| "Package id not found")?;
-                if !seen.insert(id.to_owned()) {
-                    return Err("Duplicate package".into());
-                }
-                Ok((
-                    enabled,
-                    map(&[
-                        ("name", name.trim().into()),
-                        ("package", map(&[("id", id.into())])),
-                        ("selection", map(&[("mode", "all".into())])),
-                    ]),
-                ))
-            })();
-            last_enabled = matches!(&parsed, Ok((true, _)));
-            last_task = parsed.is_ok();
-            match parsed {
-                Ok((true, value)) => packages.push(value),
-                Ok((false, _)) => {}
-                Err(message) => flags.push(Flag::new(line + 1, message)),
-            }
-        }
+        let packages = read_packages(text, flags);
         fields.insert("splat_packages".into(), Value::Sequence(packages));
         let mut choices = Mapping::new();
         if let Some(table) = table(text, "Rule choices", RULES) {
@@ -800,11 +788,6 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     );
     fields.insert(key.into(), model.into());
 }
-fn set_selection(value: &Value, selection: Value) -> Value {
-    let mut value = value.clone();
-    value["selection"] = selection;
-    value
-}
 fn cell(value: &str) -> String {
     value
         .replace("\\|", "|")
@@ -836,6 +819,28 @@ fn choice_name(choice: &Value) -> &str {
         .unwrap_or("Campaign initiative")
 }
 
+fn only_line(package: &Value) -> String {
+    if words(&package["selection"], "mode") != "selected" {
+        return String::new();
+    }
+    let entries = seq(&package["selection"], "entries");
+    let links = entries.iter().map(show_reference).collect::<Vec<_>>();
+    format!("  - Only: {}\n", links.join(", "))
+}
+
+fn package_markdown(package: &Value) -> Result<String, String> {
+    let id = words(&package["package"], "id");
+    if id.is_empty() {
+        return Err("Package needs an id".into());
+    }
+    let name = package.get("name").and_then(Value::as_str).unwrap_or(id);
+    Ok(format!(
+        "- [x] {} ^{id}\n{}",
+        cell(name),
+        only_line(package)
+    ))
+}
+
 /// Generate just the owned list/table and flat fields; all other machine values stay at the end.
 type Rendered = (Vec<(&'static str, Option<Value>)>, String, Mapping);
 fn render(fields: &Mapping) -> Result<Rendered, String> {
@@ -854,22 +859,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             .into_iter()
             .flatten()
         {
-            let id = words(&package["package"], "id");
-            if id.is_empty() {
-                return Err("Package needs an id".into());
-            }
-            let name = package.get("name").and_then(Value::as_str).unwrap_or(id);
-            body.push_str(&format!("- [x] {} ^{id}\n", cell(name)));
-            if words(&package["selection"], "mode") == "selected" {
-                body.push_str(&format!(
-                    "  - Only: {}\n",
-                    seq(&package["selection"], "entries")
-                        .iter()
-                        .map(show_reference)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
+            body.push_str(&package_markdown(package)?);
         }
         front.push(("splat_packages", None));
         body.push_str("\n## Rule choices\n");
@@ -1281,13 +1271,14 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             }
             for package in &wanted {
                 let id = words(&package["package"], "id");
+                let old = original
+                    .fields
+                    .get("splat_packages")
+                    .and_then(Value::as_sequence)
+                    .and_then(|a| a.iter().find(|p| words(&p["package"], "id") == id));
                 let cached = package.get("name").and_then(Value::as_str);
                 if let Some(name) = cached
-                    && let Some(old) = original
-                        .fields
-                        .get("splat_packages")
-                        .and_then(Value::as_sequence)
-                        .and_then(|a| a.iter().find(|p| words(&p["package"], "id") == id))
+                    && let Some(old) = old
                     && old.get("name").and_then(Value::as_str) != Some(name)
                 {
                     for cell in package_section_lines(&after) {
@@ -1300,11 +1291,6 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                         }
                     }
                 }
-                let old = original
-                    .fields
-                    .get("splat_packages")
-                    .and_then(Value::as_sequence)
-                    .and_then(|a| a.iter().find(|p| words(&p["package"], "id") == id));
                 if old.and_then(|p| p.get("selection")) == package.get("selection") {
                     continue;
                 }
@@ -1326,18 +1312,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                         child_range = Some(offset..offset + line.len());
                     }
                 }
-                let replacement = if words(&package["selection"], "mode") == "selected" {
-                    format!(
-                        "  - Only: {}\n",
-                        seq(&package["selection"], "entries")
-                            .iter()
-                            .map(show_reference)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                } else {
-                    String::new()
-                };
+                let replacement = only_line(package);
                 if let Some(range) = child_range {
                     after.replace_range(range, &replacement);
                 } else if let Some(at) = insertion {
@@ -1348,22 +1323,9 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                 .iter()
                 .filter(|p| !seen.contains(words(&p["package"], "id")))
             {
-                let mut fields = Mapping::new();
-                fields.insert("splat_kind".into(), "campaign".into());
-                fields.insert(
-                    "splat_packages".into(),
-                    Value::Sequence(vec![package.clone()]),
-                );
-                let (_, body, _) = render(&fields)?;
-                let task = body
-                    .split("## Packages\n\n")
-                    .nth(1)
-                    .unwrap()
-                    .split("\n## Rule choices")
-                    .next()
-                    .unwrap();
+                let task = package_markdown(package)?;
                 let at = package_list_end(&after);
-                after.insert_str(at, task);
+                after.insert_str(at, &task);
             }
         } else if ["splat_run_storage", "splat_session_storage"].contains(key) {
             after = patch_fields(

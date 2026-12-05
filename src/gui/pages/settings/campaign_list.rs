@@ -51,24 +51,14 @@ pub(super) fn list(
             .density(Density::Read)
             .hint("Reload campaign settings from disk")
             .blocked(blocked)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.campaigns.reload_from_disk();
-                cx.notify();
             }))
     });
-    let mut column = div().flex().flex_col().w_full().child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+    let mut column = kit::v_flex().w_full().child(
+        kit::h_flex()
             .justify_between()
-            .child(kit::heading(
-                kit::Heading::Group {
-                    title: "Campaigns",
-                    count: all.len(),
-                },
-                true,
-            ))
+            .child(kit::group_heading("Campaigns", all.len(), true))
             .children(reload),
     );
     column = column.children(blocked_reason(blocked));
@@ -83,10 +73,8 @@ pub(super) fn list(
     let editing = campaigns.editing();
     for campaign in &all {
         let is_active = active == Some(campaign.id);
-        let mut block = div().flex().flex_col().flex_1().min_w_0().child(
-            div()
-                .flex()
-                .flex_row()
+        let mut block = kit::v_flex().flex_1().min_w_0().child(
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(S)
@@ -125,16 +113,15 @@ pub(super) fn list(
             c.muted,
         )));
         let campaign_id = campaign.id;
-        let mut actions = div().flex().flex_row().items_center().gap(XS).flex_none();
+        let mut actions = kit::h_flex().gap(XS).flex_none();
         if !is_active {
             actions = actions.child(
                 Button::secondary(id("campaign-open", campaign_id), "Open")
                     .density(Density::Read)
                     .name(format!("Make {} the active campaign", campaign.name))
                     .blocked(unwritable)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         root.app.campaigns.open_campaign(campaign_id);
-                        cx.notify();
                     })),
             );
         }
@@ -144,9 +131,8 @@ pub(super) fn list(
                 Button::quiet(id("campaign-edit", campaign_id), "Edit details")
                     .density(Density::Read)
                     .blocked(unwritable)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         root.app.campaigns.start_edit(&edited, false);
-                        cx.notify();
                     })),
             );
         }
@@ -156,19 +142,15 @@ pub(super) fn list(
             .blocked(unwritable);
         actions = actions.child(
             MenuButton::new(id("campaign-menu", campaign_id), more).item(
-                MenuItem::new("Remove…").destructive().on_click(cx.listener(
-                    move |root, _, _, cx| {
+                MenuItem::new("Remove…")
+                    .destructive()
+                    .on_click(kit::clicked(cx, move |root| {
                         root.app.campaigns.ask_remove(campaign_id);
-                        cx.notify();
-                    },
-                )),
+                    })),
             ),
         );
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(L)
                 .min_h(Density::Glance.row() + XS)
                 .py(XS)
@@ -205,20 +187,17 @@ pub(super) fn list(
 /// narrow tab (`DndBeyond::import_hint`).
 fn import_hint(cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .flex_wrap()
         .items_center()
         .gap(XS)
         .child(kit::text(Type::Body, c.text, "To import from D&D Beyond,"))
         .child(
-            kit::Link::new("campaigns-connect-hint", "connect your account").on_click(cx.listener(
-                |root, _, _, cx| {
+            kit::Link::new("campaigns-connect-hint", "connect your account").on_click(
+                kit::clicked(cx, |root| {
                     super::open_connect(root);
-                    cx.notify();
-                },
-            )),
+                }),
+            ),
         )
         .child(kit::text(Type::Body, c.text, "first."))
         .into_any_element()
@@ -244,12 +223,11 @@ fn add_section(
     root.app.campaigns.set_form_open(open);
     let mut section = Section::new("campaign-add-section", "Add campaign", open)
         .blocked(unwritable)
-        .on_toggle(cx.listener(|root, open: &bool, _, cx| {
+        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.add_open = *open;
             if *open {
                 root.pages.settings.focus_name = true;
             }
-            cx.notify();
         }));
     if open {
         section = section.child(add_form(root, true, unwritable, cx));
@@ -278,9 +256,8 @@ pub(crate) fn add_form(
     let name_field = TextField::new("campaign_name-add", name.to_owned())
         .name("Campaign name")
         .focus(focus)
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.campaigns.set_form_name(words);
-            cx.notify();
         }))
         .on_enter(super::act(cx, |root, _, cx| {
             commit(root);
@@ -288,9 +265,8 @@ pub(crate) fn add_form(
         }));
     let folder_field = TextField::new("campaign_folder-add", path.to_owned())
         .name("Folder")
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.campaigns.set_form_path(words);
-            cx.notify();
         }))
         .on_enter(super::act(cx, |root, _, cx| {
             commit(root);
@@ -302,25 +278,22 @@ pub(crate) fn add_form(
         Button::secondary("campaign-add", "Add campaign")
     }
     .blocked(locked.or(reason))
-    .on_click(cx.listener(|root, _, _, cx| {
+    .on_click(kit::clicked(cx, |root| {
         commit(root);
-        cx.notify();
     }));
     let browse = Button::secondary("campaign-browse-add", "Browse…")
         .density(Density::Read)
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_click(kit::clicked(cx, |root| {
             root.app.campaigns.browse_folder();
-            cx.notify();
         }));
-    let mut kept = div().flex().flex_row().flex_wrap().items_center().gap(S);
+    let mut kept = kit::flex_row().flex_wrap().items_center().gap(S);
     if cancel {
         kept = kept.child(
             Button::quiet("campaign-add-cancel", "Cancel")
                 .line_start()
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.campaigns.cancel_form();
                     root.pages.settings.add_open = false;
-                    cx.notify();
                 })),
         );
     }
@@ -339,9 +312,7 @@ pub(crate) fn add_form(
     if let Some(reason) = locked.or(reason) {
         kept = kept.child(kit::text(Type::Small, c.muted, reason));
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH)
         .pt(XS)
@@ -351,10 +322,7 @@ pub(crate) fn add_form(
                 "Folder",
                 None,
                 None,
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(S)
                     .child(div().flex_1().min_w_0().child(folder_field))
                     .child(browse)
@@ -448,17 +416,15 @@ pub(crate) fn details_form(
     let name_field = TextField::new(id("campaign_name", editing), name.to_owned())
         .name("Campaign name")
         .focus(focus)
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.campaigns.set_form_name(words);
             root.app.campaigns.details_edited();
-            cx.notify();
         }));
     let folder_field = TextField::new(id("campaign_folder", editing), path.to_owned())
         .name("Folder")
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.campaigns.set_form_path(words);
             root.app.campaigns.details_edited();
-            cx.notify();
         }));
     let mut state = crate::design::DraftState::new(
         crate::design::save_row::DraftOrigin::Saved,
@@ -491,9 +457,7 @@ pub(crate) fn details_form(
             root.app.campaigns.cancel_form();
             cx.notify();
         }));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH)
         .pt(XS)
@@ -503,19 +467,15 @@ pub(crate) fn details_form(
                 "Folder",
                 None,
                 None,
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(S)
                     .child(div().flex_1().min_w_0().child(folder_field))
                     .child(
                         Button::secondary(id("campaign-browse", editing), "Browse…")
                             .density(Density::Read)
-                            .on_click(cx.listener(|root, _, _, cx| {
+                            .on_click(kit::clicked(cx, |root| {
                                 root.app.campaigns.browse_folder();
                                 root.app.campaigns.details_edited();
-                                cx.notify();
                             })),
                     ),
             )
@@ -539,11 +499,10 @@ pub(crate) fn form_error_inline(
         message = message.action(
             Button::secondary("campaign-register-new", "Register as a new campaign")
                 .blocked(list_lock(root).or(name.trim().is_empty().then_some("Type a name first.")))
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     if list_lock(root).is_none() {
                         root.app.campaigns.register_copy_now();
                     }
-                    cx.notify();
                 })),
         );
     }
@@ -568,18 +527,16 @@ pub(crate) fn remove_dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Op
             ))
             .destructive(
                 Button::destructive("remove-campaign-confirm", "Remove from Splat").on_click(
-                    cx.listener(|root, _, _, cx| {
-                        root.app.campaigns.remove_confirmed();
-                        cx.notify();
-                    }),
+                    kit::clicked(cx, |root| {
+root.app.campaigns.remove_confirmed();
+}),
                 ),
             )
             .action(
                 Button::secondary("remove-campaign-keep", "Keep the campaign").on_click(
-                    cx.listener(|root, _, _, cx| {
-                        root.app.campaigns.keep_campaign();
-                        cx.notify();
-                    }),
+                    kit::clicked(cx, |root| {
+root.app.campaigns.keep_campaign();
+}),
                 ),
             )
             .on_escape(super::act(cx, |root, _, cx| {
@@ -607,9 +564,8 @@ fn import(
         .unwrap_or_else(|| root.app.campaigns.all().is_empty());
     let mut section = Section::new("campaign-import-section", "Add from D&D Beyond", open)
         .blocked(unwritable)
-        .on_toggle(cx.listener(|root, open: &bool, _, cx| {
+        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.import_open = Some(*open);
-            cx.notify();
         }));
     if !open {
         return section.into_any_element();
@@ -624,23 +580,19 @@ fn import(
     let refresh_session = session.clone();
     // At its words' width: the section's column would stretch it.
     section = section.child(
-        div().flex().flex_row().child(
+        kit::flex_row().child(
             Button::secondary("ddb-refresh", "Refresh from D&D Beyond")
                 .density(Density::Read)
                 .blocked(refreshing.then_some("Already refreshing."))
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     let SplatRoot { app, ctx, .. } = root;
                     app.dndbeyond.refresh_list(refresh_session.clone(), ctx);
-                    cx.notify();
                 })),
         ),
     );
     if refreshing {
         section = section.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .child(kit::icon(icons::BUSY, Type::Small, c.connection.busy))
                 .children(blocked_reason(Some("Already refreshing."))),
@@ -675,21 +627,15 @@ fn import(
     for (at, (remote_id, name)) in remotes.into_iter().enumerate() {
         let added = root.app.campaigns.is_added(&remote_id);
         let importing = root.app.campaigns.importing(&remote_id);
-        let mut row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(L)
-            .min_h(Density::Read.control())
-            .child(
-                div()
-                    .id(("ddb-remote", at))
-                    .w(gpui::px(column))
-                    .flex_shrink_1()
-                    .min_w_0()
-                    .child(kit::text::one_line(Type::Strong, c.text, name.clone()))
-                    .with_tooltip(name.clone()),
-            );
+        let mut row = kit::h_flex().gap(L).min_h(Density::Read.control()).child(
+            div()
+                .id(("ddb-remote", at))
+                .w(gpui::px(column))
+                .flex_shrink_1()
+                .min_w_0()
+                .child(kit::text::one_line(Type::Strong, c.text, name.clone()))
+                .with_tooltip(name.clone()),
+        );
         if added {
             row = row.child(kit::status(&Status::new(icons::OK, "Added", c.muted)));
         } else if !importing {
@@ -723,12 +669,11 @@ fn import(
                 Button::secondary(("ddb-add", at), "Add…")
                     .name(format!("Add {name} from D&D Beyond"))
                     .blocked(unwritable)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         if list_lock(root).is_none() {
                             root.app.campaigns.begin_import(&remote, &remote_name);
                             root.pages.settings.reveal = Some(super::Reveal::Import);
                         }
-                        cx.notify();
                     })),
             );
         }
@@ -794,9 +739,7 @@ pub(crate) fn link_dropdown(
     // A link is an act on the campaign with its own Undo, not a form: it does not wait for a
     // Save, and says so beside it.
     Some(
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .gap(XS)
             .child(dropdown)
             .child(kit::help(format!(

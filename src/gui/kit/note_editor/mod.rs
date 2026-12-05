@@ -47,6 +47,7 @@
 use super::field::{self, LinkPress, Links};
 use super::markdown::{Markdown, SourceProbe};
 use super::{button::element_name, target};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, Type, TypeExt, XS, colors};
 use gpui::{
     Action, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity,
@@ -376,8 +377,8 @@ impl RenderOnce for NoteEditor {
                 .with_size(gpui_component::Size::XSmall)
                 .w_full()
                 .font(ty.font())
-                .text_size(ty.size())
-                .line_height(ty.line());
+                .text_size(ty.size_px())
+                .line_height(ty.line_px());
             let side = gpui_component::Size::XSmall.input_px();
             let area = div()
                 .relative()
@@ -466,7 +467,11 @@ impl RenderOnce for NoteEditor {
         // The room below the last block: a press puts the caret at the note's end.
         let below = {
             let state = state.clone();
-            let room = if in_page { px(0.0) } else { Type::Prose.line() };
+            let room = if in_page {
+                px(0.0)
+            } else {
+                Type::Prose.line_px()
+            };
             div().flex_1().min_h(room).on_mouse_down(
                 gpui::MouseButton::Left,
                 move |event, window, cx| {
@@ -498,42 +503,33 @@ impl RenderOnce for NoteEditor {
         // It covers the document, so its bounds are where this paint put it (`moves::Place`).
         let watch = {
             let state = state.clone();
-            gpui::canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    state.update(cx, |state, cx| state.painted_frame(bounds, window, cx));
-                    let moves = state.clone();
-                    window.on_mouse_event(
-                        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                            if phase.capture() {
-                                let held = event.pressed_button == Some(gpui::MouseButton::Left);
-                                moves.update(cx, |state, cx| {
-                                    state.input(
-                                        moves::Input::PointerMoved(event.position, held),
-                                        window,
-                                        cx,
-                                    )
-                                });
-                            }
-                        },
-                    );
-                    let ups = state.clone();
-                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
-                        if phase.capture()
-                            && event.button == gpui::MouseButton::Left
-                            && ups.update(cx, |state, cx| {
-                                state.input(moves::Input::PointerUp(event.position), window, cx)
-                            })
-                        {
-                            cx.stop_propagation();
-                        }
-                    });
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+            crate::gui::kit::on_paint(move |bounds, window, cx| {
+                state.update(cx, |state, cx| state.painted_frame(bounds, window, cx));
+                let moves = state.clone();
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                    if phase.capture() {
+                        let held = event.pressed_button == Some(gpui::MouseButton::Left);
+                        moves.update(cx, |state, cx| {
+                            state.input(
+                                moves::Input::PointerMoved(event.position, held),
+                                window,
+                                cx,
+                            )
+                        });
+                    }
+                });
+                let ups = state.clone();
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                    if phase.capture()
+                        && event.button == gpui::MouseButton::Left
+                        && ups.update(cx, |state, cx| {
+                            state.input(moves::Input::PointerUp(event.position), window, cx)
+                        })
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+            })
         };
         // After the selection changed, the caret's line comes into view once it is laid out.
         let after = reveal.then(|| {
@@ -576,7 +572,7 @@ impl RenderOnce for NoteEditor {
             page_frame(marked && !self.marked_by_caller)
         } else {
             // The open block's text area stays clear of the focus edge drawn over the frame's.
-            field::frame(marked, Type::Prose.line())
+            field::frame(marked, Type::Prose.line_px())
                 .px(XS + FOCUS_WIDTH - HAIRLINE_WIDTH)
                 .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         }
@@ -618,7 +614,7 @@ fn page_frame(focused: bool) -> Div {
         .relative()
         .flex()
         .items_center()
-        .min_h(Type::Prose.line())
+        .min_h(Type::Prose.line_px())
         .when(focused, |frame| {
             frame.child(
                 div()

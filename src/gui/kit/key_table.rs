@@ -3,6 +3,7 @@
 //! Keys panel lists the same rows ([`panel`]), so a key cannot exist without its row and a row
 //! cannot name a key that does nothing. A pointer chord (`Ctrl+click`) is listed for the panel
 //! and never found by a key.
+use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{Type, colors};
 use gpui::{IntoElement, Modifiers, ParentElement, Styled, div, px};
 
@@ -96,6 +97,14 @@ impl Chord {
 }
 
 impl<A> KeyRow<A> {
+    pub const fn new(action: A, chords: &'static [Chord], words: &'static str) -> Self {
+        Self {
+            action,
+            chords,
+            words,
+        }
+    }
+
     /// Its keys as the panel lists them: `U or Ctrl+Z`.
     pub fn keys(&self) -> String {
         self.chords
@@ -120,28 +129,22 @@ pub fn find<A: Copy>(rows: &[KeyRow<A>], key: &str, modifiers: Modifiers, ctrl: 
 /// The Keys panel: each row's keys in `Heading`, then its words, in two columns.
 pub fn panel<A>(rows: &[KeyRow<A>]) -> gpui::Div {
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .children(rows.iter().map(|row| {
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(crate::gui::theme::XS)
-                .child(div().w(px(112.0)).flex_none().child(super::text(
-                    Type::Heading,
-                    c.text,
-                    row.keys(),
-                )))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(super::text(Type::Body, c.muted, row.words)),
-                )
-        }))
+    v_flex().gap(px(2.0)).children(rows.iter().map(|row| {
+        flex_row()
+            .items_start()
+            .gap(crate::gui::theme::XS)
+            .child(div().w(px(112.0)).flex_none().child(super::text(
+                Type::Heading,
+                c.text,
+                row.keys(),
+            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(super::text(Type::Body, c.muted, row.words)),
+            )
+    }))
 }
 
 #[cfg(test)]
@@ -159,31 +162,11 @@ mod tests {
     }
 
     const ROWS: &[KeyRow<Act>] = &[
-        KeyRow {
-            action: Act::Next,
-            chords: &[Chord::Plain("n")],
-            words: "Next turn",
-        },
-        KeyRow {
-            action: Act::Undo,
-            chords: &[Chord::Plain("u"), Chord::Ctrl("z")],
-            words: "Undo",
-        },
-        KeyRow {
-            action: Act::Heal,
-            chords: &[Chord::Shift("enter")],
-            words: "Heal",
-        },
-        KeyRow {
-            action: Act::Arm,
-            chords: &[Chord::CtrlDigit],
-            words: "Arm",
-        },
-        KeyRow {
-            action: Act::Target,
-            chords: &[Chord::Click(Held::Ctrl)],
-            words: "Target",
-        },
+        KeyRow::new(Act::Next, &[Chord::Plain("n")], "Next turn"),
+        KeyRow::new(Act::Undo, &[Chord::Plain("u"), Chord::Ctrl("z")], "Undo"),
+        KeyRow::new(Act::Heal, &[Chord::Shift("enter")], "Heal"),
+        KeyRow::new(Act::Arm, &[Chord::CtrlDigit], "Arm"),
+        KeyRow::new(Act::Target, &[Chord::Click(Held::Ctrl)], "Target"),
     ];
 
     #[test]

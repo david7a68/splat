@@ -249,15 +249,11 @@ pub(super) fn button() -> AnyElement {
 fn list() -> AnyElement {
     let c = colors();
     let group = |when: When, heading: &'static str| {
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .gap(px(2.0))
             .child(kit::text(Type::Small, c.muted, heading))
             .children(KEYS.iter().filter(move |row| row.when == when).map(|row| {
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .items_start()
                     .gap(XS)
                     .child(div().w(px(144.0)).flex_none().child(kit::text(
@@ -274,9 +270,7 @@ fn list() -> AnyElement {
             }))
     };
     kit::target(
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .gap(XS)
             .p(XS)
             .w(px(400.0))

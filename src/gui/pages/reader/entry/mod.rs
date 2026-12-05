@@ -677,9 +677,7 @@ impl EntryView {
             reference(&mut out, &text);
         }
         // Rules text keeps its measure in a wide side panel too.
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .w_full()
             .when(!self.wide, |column| column.max_w(READER_MEASURE))
             .children(out.items)
@@ -894,9 +892,7 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         subtitle.to_owned()
     };
     let art = entry.and_then(|entry| host(cx).and_then(|ctx| crate::art::entry_art(&ctx, entry)));
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .items_start()
         .gap(M)
         .child(

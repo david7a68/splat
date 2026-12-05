@@ -1274,10 +1274,7 @@ impl Reader {
 /// The line a generated NPC's card copies (`Copy the marker`).
 pub const NAMES_MARKER: &str = crate::lookup::NAMES_MARKER;
 
-/// `Show file`'s link to the file at `path`.
-pub fn file_link(path: &Path) -> String {
-    format!("file://{}", encode_path(path))
-}
+pub use crate::design::outcome::file_link;
 
 /// The words of a duplicate note's fault (`DuplicateIdentity`).
 pub fn duplicate_words() -> String {

@@ -1531,7 +1531,7 @@ pub(super) fn settings_form(
 ) -> Option<gpui::AnyElement> {
     let (on, path, heading) = (settings.on, settings.path.clone(), settings.heading.clone());
     let found = settings.offered(root);
-    let mut form = div().flex().flex_col();
+    let mut form = kit::v_flex();
     form = form.child(kit::field(
         "Heading of",
         None,

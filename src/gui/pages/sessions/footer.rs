@@ -10,8 +10,6 @@ use std::rc::Rc;
 pub(super) type OnPress =
     Rc<dyn Fn(&mut SplatRoot, FooterPress, &mut Window, &mut Context<SplatRoot>)>;
 
-pub(super) use kit::messages::tone;
-
 /// Each line as a kit message, in the footer's order. `id` keeps the controls' ids apart from
 /// another footer's.
 pub(super) fn lines(

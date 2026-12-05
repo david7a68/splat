@@ -38,9 +38,6 @@ pub struct State {
     pub(crate) sheet_open: bool,
 }
 
-/// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     root.app.party_page.run_open = root.app.run_fact.is_some();
@@ -72,9 +69,8 @@ pub(crate) fn render(
         if header.connect {
             actions.push(
                 Link::new("party-connect-to-refresh", "Connect to refresh")
-                    .on_click(cx.listener(|root, _, _, cx| {
+                    .on_click(kit::clicked(cx, |root| {
                         root.app.party_page.wants_settings = true;
-                        cx.notify();
                     }))
                     .into_any_element(),
             );
@@ -84,12 +80,11 @@ pub(crate) fn render(
             Button::quiet("party-refresh", "Refresh party")
                 .icon(icons::REFRESH)
                 .blocked(header.refresh_reason.clone())
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     if let Some(session) = refresh_session.clone() {
                         let SplatRoot { app, ctx, .. } = root;
                         app.party.reader.refresh_by_hand(session, ctx);
                     }
-                    cx.notify();
                 }))
                 .into_any_element(),
         );
@@ -97,17 +92,15 @@ pub(crate) fn render(
     actions.push(
         Button::quiet("party-add", "Add a character")
             .icon(icons::ADD)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.party.by_hand.add();
-                cx.notify();
             }))
             .into_any_element(),
     );
-    let mut page = div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(kit::page_header_with("Party", Some(context), actions));
+    let mut page =
+        kit::v_flex()
+            .size_full()
+            .child(kit::page_header_with("Party", Some(context), actions));
     if linked
         && connected
         && let Some(reason) = header.refresh_reason.clone()
@@ -204,28 +197,19 @@ fn body(
     }
     let hand = hand_members || hand_open;
     if !linked && !hand {
-        let add =
-            button("party-empty-add", "Add a character").on_click(cx.listener(|root, _, _, cx| {
-                root.app.party.by_hand.add();
-                cx.notify();
-            }));
+        let add = button("party-empty-add", "Add a character").on_click(kit::clicked(cx, |root| {
+            root.app.party.by_hand.add();
+        }));
         let other = if !connected {
-            Link::new("party-connect", "Connect D&D Beyond").on_click(cx.listener(
-                |root, _, _, cx| {
-                    root.app.party_page.wants_settings = true;
-                    cx.notify();
-                },
-            ))
+            Link::new("party-connect", "Connect D&D Beyond").on_click(kit::clicked(cx, |root| {
+                root.app.party_page.wants_settings = true;
+            }))
         } else {
-            Link::new("party-link", "Link this campaign").on_click(cx.listener(|root, _, _, cx| {
+            Link::new("party-link", "Link this campaign").on_click(kit::clicked(cx, |root| {
                 root.app.party_page.wants_link_page = true;
-                cx.notify();
             }))
         };
-        let actions = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let actions = kit::h_flex()
             .gap(crate::gui::theme::L)
             .child(add)
             .child(other);
@@ -271,9 +255,8 @@ fn body(
                 Some("Add characters to the campaign in D&D Beyond, then connect to read them."),
                 Some(
                     Link::new("party-empty-connect", "Connect D&D Beyond")
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.party_page.wants_settings = true;
-                            cx.notify();
                         }))
                         .into_any_element(),
                 ),
@@ -287,9 +270,8 @@ fn body(
             Some("Connect to D&D Beyond in Settings to load this party."),
             Some(
                 button("party-none-connect", "Connect D&D Beyond")
-                    .on_click(cx.listener(|root, _, _, cx| {
+                    .on_click(kit::clicked(cx, |root| {
                         root.app.party_page.wants_settings = true;
-                        cx.notify();
                     }))
                     .into_any_element(),
             ),
@@ -310,16 +292,13 @@ fn body(
     if let Some(pane) = alone {
         let back = kit::Button::quiet("party-hand-back", "Back to the party")
             .icon(icons::HISTORY_BACK)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.party.by_hand.leave();
                 if root.app.party.by_hand.form.is_none() {
                     root.pages.party.sheet_open = false;
                 }
-                cx.notify();
             }));
-        return div()
-            .flex()
-            .flex_col()
+        return kit::v_flex()
             .size_full()
             .children(tonight)
             .child(back)
@@ -330,9 +309,7 @@ fn body(
         // No room for a pane beside the list: the list alone, and a row opens its form or its
         // sheet in the list's place.
         let list = list::list(root, room, cx);
-        return div()
-            .flex()
-            .flex_col()
+        return kit::v_flex()
             .size_full()
             .children(tonight)
             .child(div().flex_1().min_h_0().child(list))
@@ -343,9 +320,7 @@ fn body(
         Some(pane) => pane,
         None => sheet::view(root, connected, sheet_room, window, cx),
     };
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .children(tonight)
         .child(

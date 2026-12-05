@@ -112,11 +112,7 @@ fn show_entries(
             )
             .into_any_element()
     });
-    shell.update(|root, _, cx| {
-        root.pages.reader.preview = Some(preview);
-        cx.notify();
-    });
-    shell.settle();
+    shell.show_preview(preview);
     scroll
 }
 
@@ -141,7 +137,7 @@ fn shell(name: &str, seed: Seed, window: Size<Pixels>) -> Shell {
     let mut shell = Shell::with_size(name, seed, window);
     // The content index loads in the background.
     for _ in 0..300 {
-        if shell.read(|root| root.app.lookup.index().is_some()) {
+        if shell.read_app(|app| app.lookup.index().is_some()) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(100));
@@ -181,9 +177,7 @@ fn creature_stat_block_and_its_dice() {
     let action = crate::rolls::plain::actions_of(&dragon.body)[0].clone();
     let skill = RollLink::d20(D20::Skill, 11, "Perception");
     // An ability's number, an action's tile and a Skills dice link, each pressed in its view.
-    let skills = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Perception"))
+    let skills = crate::gui::kit::probe::first_name(|name| name.starts_with("Perception"))
         .expect("the Skills row")
         .to_string();
     let presses = [
@@ -263,7 +257,7 @@ fn creature_stat_block_and_its_dice() {
     shell.settle();
     scroll_to(&mut shell, &scroll, "Stop");
     assert!(
-        shell.bounds("Stop").is_some(),
+        shell.has_target("Stop"),
         "the armed action's follow-up shows under its tiles: {:?}",
         crate::gui::kit::probe::names()
     );
@@ -288,9 +282,9 @@ fn creature_stat_block_and_its_dice() {
     let mut reached = Vec::new();
     for _ in 0..90 {
         shell.press("tab");
-        let focused = crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED));
+        let focused = crate::gui::kit::probe::first_name(|name| {
+            name.starts_with(crate::gui::kit::markdown::FOCUSED)
+        });
         if let Some(name) = focused {
             let place = shell.bounds(&name).expect("the focused control");
             assert!(
@@ -346,7 +340,7 @@ fn class_traits_and_features_open_their_entries() {
         opened.clone(),
     );
     let index = shell
-        .read(|root| root.app.lookup.index())
+        .read_app(|app| app.lookup.index())
         .expect("the campaign's content index loads");
     let wizard = builtin("definitions/classes/wizard.md");
     let first = crate::library::class::features(&wizard, &*index)
@@ -379,9 +373,9 @@ fn class_traits_and_features_open_their_entries() {
     let ring = format!("{}{name}", crate::gui::kit::markdown::FOCUSED);
     for _ in 0..120 {
         shell.press("tab");
-        let focused = crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|focused| focused.starts_with(crate::gui::kit::markdown::FOCUSED));
+        let focused = crate::gui::kit::probe::first_name(|focused| {
+            focused.starts_with(crate::gui::kit::markdown::FOCUSED)
+        });
         if let Some(focused) = focused {
             let place = shell.bounds(&focused).expect("the focused control");
             assert!(
@@ -422,13 +416,8 @@ fn the_end_sections_open_on_a_press() {
     assert!(!support(&mut shell), "the section starts closed");
     // One name for what Splat reads from the entry, as the docs name it: an end section of its
     // own, not inside Source and identifiers, and no second "Technical details".
-    let key = |shell: &mut Shell| {
-        shell
-            .texts()
-            .iter()
-            .any(|(words, _)| words.contains("dnd2024:spells/fireball"))
-    };
-    assert!(shell.bounds("Technical details").is_none());
+    let key = |shell: &mut Shell| shell.has_text(|words| words.contains("dnd2024:spells/fireball"));
+    assert!(!shell.has_target("Technical details"));
     scroll_to(&mut shell, &scroll, "What Splat applies");
     shell.click("What Splat applies");
     assert!(
@@ -482,11 +471,7 @@ fn the_reader_hides_storage_and_machine_lines() {
                 )))
                 .into_any_element()
         });
-        shell.update(|root, _, cx| {
-            root.pages.reader.preview = Some(preview);
-            cx.notify();
-        });
-        shell.settle();
+        shell.show_preview(preview);
         let text = shown(&mut shell, px(READER + 100.0));
         for hidden in ["Splat data", "Storage only.", "Empty"] {
             assert!(!text.iter().any(|t| t == hidden), "{hidden}: {text:?}");
@@ -567,13 +552,7 @@ fn the_reader_hides_storage_and_machine_lines() {
 fn an_entry_link_finds_its_entry_by_id_and_file() {
     use crate::lookup::ContentIndex;
     let dir = tempfile::tempdir().unwrap();
-    let campaign = crate::persistence::Campaign {
-        id: uuid::Uuid::new_v4(),
-        name: "Sample".into(),
-        path: dir.path().into(),
-        dndbeyond_campaign_id: None,
-        dndbeyond_campaign_name: None,
-    };
+    let campaign = crate::persistence::Campaign::local(uuid::Uuid::new_v4(), "Sample", dir.path());
     for name in ["Amber Gate", "Cinder Well"] {
         crate::world::create_entry(&campaign, name, &crate::world::WorldType::LOCATION).unwrap();
     }

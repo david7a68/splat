@@ -7,10 +7,9 @@ use crate::gui::theme::{
     FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
 };
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
 
 /// `Checkbox::new("remember", "Remember my sign-in", checked).on_click(...)`; the handler flips
 /// the caller's value.
@@ -57,13 +56,7 @@ impl Checkbox {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    click_handler!(on_click);
 }
 
 impl RenderOnce for Checkbox {
@@ -127,13 +120,7 @@ impl Switch {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    click_handler!(on_click);
 }
 
 impl RenderOnce for Switch {

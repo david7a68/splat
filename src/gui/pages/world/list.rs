@@ -155,16 +155,11 @@ pub(super) fn render(
     let state = cache.state.clone();
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(
             // Clear beside the field while it holds words, as in Library and Lookup.
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::S)
                 .pb(theme::XS)
                 .child(div().flex_1().min_w_0().child({
@@ -187,9 +182,8 @@ pub(super) fn render(
                 }))
                 .when(!search.is_empty(), |line| {
                     line.child(kit::Button::quiet("world-search-clear", "Clear").on_click(
-                        cx.listener(|root: &mut SplatRoot, _, _, cx| {
+                        kit::clicked(cx, |root| {
                             root.app.world_page.set_search("");
-                            cx.notify();
                         }),
                     ))
                 }),
@@ -266,15 +260,9 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
                     ))
                     .into_any_element()
             } else {
-                kit::heading(
-                    kit::Heading::Group {
-                        title,
-                        count: *count,
-                    },
-                    false,
-                )
-                .when(*first, |heading| heading.pt(theme::XS))
-                .into_any_element()
+                kit::group_heading(title, *count, false)
+                    .when(*first, |heading| heading.pt(theme::XS))
+                    .into_any_element()
             }
         }
         Flat::Note(note) => {
@@ -283,28 +271,18 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
                 .is_some_and(|root| root.read(cx).app.world_page.row_selected(note.id));
             note_row(note, selected, entity).into_any_element()
         }
-        Flat::BrokenHeading(count) => kit::heading(
-            kit::Heading::Group {
-                title: "Cannot be read",
-                count: *count,
-            },
-            false,
-        )
-        .into_any_element(),
+        Flat::BrokenHeading(count) => {
+            kit::group_heading("Cannot be read", *count, false).into_any_element()
+        }
         Flat::Broken { path, cause, hover } => {
             let open = entity
                 .upgrade()
                 .is_some_and(|root| root.read(cx).app.world_page.repair_open(path));
             broken_row(at, path, cause, hover, open, entity)
         }
-        Flat::DraftHeading(count) => kit::heading(
-            kit::Heading::Group {
-                title: "Repair drafts",
-                count: *count,
-            },
-            false,
-        )
-        .into_any_element(),
+        Flat::DraftHeading(count) => {
+            kit::group_heading("Repair drafts", *count, false).into_any_element()
+        }
         Flat::Draft(path) => {
             let path = path.clone();
             kit::two_line_row(("world-draft", at), path.clone(), "Unsaved repair", false)
@@ -350,9 +328,7 @@ fn note_row(
         row.height(theme::Density::Read.row()).child(title)
     } else {
         row.height(px(40.0)).child(
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .min_w_0()
                 .flex_1()
                 .child(title)
@@ -373,10 +349,7 @@ fn marked_line(detail: &str) -> impl IntoElement {
         Some(rest) => (Some(icons::WARN), rest.trim_start().to_owned()),
         None => (None, detail.to_owned()),
     };
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .min_w_0()
         .when_some(mark, |line, mark| {
@@ -409,9 +382,7 @@ fn broken_row(
                     root.app.world_page.press_repair(campaign, &owned);
                 }))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    kit::v_flex()
                         .min_w_0()
                         .flex_1()
                         .py(theme::XS)
@@ -425,9 +396,7 @@ fn broken_row(
                             path.to_owned(),
                         ))
                         .child(
-                            div()
-                                .flex()
-                                .flex_row()
+                            kit::flex_row()
                                 .items_start()
                                 .gap(theme::XS)
                                 .child(kit::icon(icons::ERROR, theme::Type::Small, c.result.error))

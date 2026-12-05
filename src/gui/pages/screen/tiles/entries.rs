@@ -168,9 +168,7 @@ pub(super) fn view(
             };
             warning = Some(SharedString::from(words.clone()));
             let key = room.key.clone();
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .items_start()
                 .gap(S)
                 .child(tile::missing_words(words))
@@ -410,9 +408,7 @@ fn results(
             tile::RowContent {
                 name: format!("{name} · {detail}"),
                 hover: None,
-                content: div()
-                    .flex()
-                    .flex_row()
+                content: kit::flex_row()
                     .items_baseline()
                     .gap(S)
                     .w_full()

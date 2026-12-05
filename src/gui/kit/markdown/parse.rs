@@ -3,6 +3,7 @@
 use super::rows::{self, Row};
 use super::source::{self, BlockSource, Lines, Map, ShownByte, SourceByte};
 use crate::gui::icons;
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{L, M, S, Type, XL, XS, colors};
 use crate::markdown_view::{FILE_LINK, LinkTarget};
 use gpui::{Hsla, Pixels};
@@ -535,7 +536,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
     let heading = target.heading.take();
     let line = blocks
         .written
-        .then(|| heading.map_or(Type::Prose, |(role, _)| role).line());
+        .then(|| heading.map_or(Type::Prose, |(role, _)| role).line_px());
     if words.is_empty() && !(blocks.written && span.is_some()) {
         return;
     }
@@ -1256,7 +1257,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         Mode::Compact => Type::ProseCompact,
         Mode::Reader => Type::Prose,
     };
-    let line = if row.is_some() { XL } else { prose.line() };
+    let line = if row.is_some() { XL } else { prose.line_px() };
     // A done scene's words and links are muted; a link keeps its underline.
     let (text_color, link_color) = if row == Some(true) {
         (c.muted, c.muted)
@@ -1299,7 +1300,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut figures: Vec<Figure> = Vec::new();
     let mut in_figure = false;
     // The size of the words of the paragraph being read: a heading's own, else the prose's.
-    let mut size = prose.size();
+    let mut size = prose.size_px();
     // The words are parsed as they are (`ReaderEvents`): every event's range is a range of
     // the source, so the map from the parsed words to the source is the same bytes.
     let parsed: &str = markdown;
@@ -1688,7 +1689,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     .source
                     .written()
                     .then(|| (role, section_rule(level, dense)));
-                size = role.size();
+                size = role.size_px();
             }
             Event::End(TagEnd::Heading(level)) => {
                 // A linked section opens with its heading at the column's top.
@@ -1700,7 +1701,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     blocks.push_at(Block::Gap(XS), Some(range));
                 }
                 heading = None;
-                size = prose.size();
+                size = prose.size_px();
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
@@ -1747,7 +1748,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     let len = words.text.trim_end_matches('\n').len();
                     shorten(&mut words, &mut target.links, len);
                 }
-                paragraph(&mut blocks, &mut words, &mut target, Type::Mono.size());
+                paragraph(&mut blocks, &mut words, &mut target, Type::Mono.size_px());
                 code = false;
             }
             Event::Start(Tag::Strong) => {
@@ -1938,7 +1939,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         " "
                     },
                     Look::plain(if code { Type::Mono } else { prose }, text_color),
-                    if code { Type::Mono.line() } else { line },
+                    if code { Type::Mono.line_px() } else { line },
                     parsed,
                     range,
                     blocks.offsets.as_ref(),
@@ -1953,7 +1954,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     ..Look::plain(Type::Mono, text_color)
                 },
                 // Mono's own line puts code on the baseline of the serif beside it.
-                Type::Mono.line(),
+                Type::Mono.line_px(),
                 parsed,
                 range,
                 blocks.offsets.as_ref(),
@@ -1994,7 +1995,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     ..Look::plain(role, color)
                 };
                 let line = if heading.is_some() || code {
-                    role.line()
+                    role.line_px()
                 } else {
                     line
                 };

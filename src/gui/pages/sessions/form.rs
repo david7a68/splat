@@ -95,14 +95,12 @@ pub(super) fn render(
         kit::Button::secondary("session-create", word)
     }
     .blocked(form.reason)
-    .on_click(cx.listener(|root, _, _, cx| {
+    .on_click(kit::clicked(cx, |root| {
         root.app.sessions.gv_form_create();
-        cx.notify();
     }));
     let cancel =
-        kit::Button::quiet("session-cancel", "Cancel").on_click(cx.listener(|root, _, _, cx| {
+        kit::Button::quiet("session-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
             root.app.sessions.gv_form_cancel();
-            cx.notify();
         }));
     // The kept line: the reason Create waits, else the file it makes.
     let kept = form
@@ -114,18 +112,10 @@ pub(super) fn render(
         .error
         .clone()
         .map(|words| kit::Message::new(kit::Tone::Error, words));
-    let fields = div()
-        .flex()
-        .flex_col()
+    let fields = kit::v_flex()
         .w(FORM_WIDTH)
         .max_w_full()
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: heading,
-                count: 0,
-            },
-            true,
-        ))
+        .child(kit::group_heading(heading, 0, true))
         .child(kit::field("Number", None, None, number).pb(S))
         .child(
             kit::field(
@@ -138,15 +128,7 @@ pub(super) fn render(
         )
         .child(kit::field("Date", Some("As YYYY-MM-DD.".into()), None, date).pb(S))
         .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(S)
-                .child(create)
-                .child(cancel),
-        )
+        .child(kit::h_flex().gap(S).child(create).child(cancel))
         .children(kept.map(|kept| kept.pt(theme::XS)))
         .children(error.map(|error| div().pt(S).child(error)));
     kit::scroll_column(

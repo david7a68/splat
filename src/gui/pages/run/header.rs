@@ -368,10 +368,7 @@ pub(super) fn live(
         .blocked(nobody_present.then_some(NOBODY_PRESENT))
         .on_click(on_command(cx, Command::Next));
     let next = if letter { next.key("N") } else { next };
-    let first = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let first = kit::h_flex()
         .gap(GAP)
         .min_h(px((scale.hp * 1.6).max(36.0)))
         .child(round)
@@ -381,9 +378,7 @@ pub(super) fn live(
         ))
         .child(add)
         .child(next);
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .flex_none()
         .child(first)
         .child(kit::gap(px(2.0)))
@@ -419,10 +414,7 @@ fn notice_line(
     let alert = sync_alert(run, width, window);
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
-    let mut left = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let mut left = kit::h_flex()
         .gap(theme::XS)
         .flex_1()
         .min_w_0()
@@ -561,10 +553,7 @@ fn notice_line(
             full,
         ));
     }
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::L)
         .h(Density::Read.control())
         .child(left)
@@ -737,12 +726,7 @@ fn sheet_notice(summary: String, detail: String, cx: &mut Context<SplatRoot>) ->
 /// then say `Undo` alone; the whole label stays its name and hover.
 fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
-    let row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(theme::S)
-        .flex_none();
+    let row = kit::h_flex().gap(theme::S).flex_none();
     if run.history.is_empty() {
         let full = run.empty_undo_reason().to_owned();
         // Its words give way to the line's notice (Undo shortens first): cut to the room

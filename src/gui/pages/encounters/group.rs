@@ -4,13 +4,10 @@
 //! members and Add creatures take turns under tabs. While its file changed on disk, the conflict
 //! takes the editor's place. An encounter's own groups draw their fields here too (`fields`).
 use super::changes;
-use super::common::{footer, on_page, reason, row_menu, with_page};
+use super::common::{editor_frame, on_page, reason, row_menu, with_page};
 use super::editor::{NARROW, add_column_with, back_line, filter};
-use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, LIST_MEASURE, M, PANEL_MIN_WIDTH, S, Type, XS, colors,
-};
+use crate::gui::theme::{Density, LIST_MEASURE, M, PANEL_MIN_WIDTH, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div, px,
 };
@@ -102,9 +99,7 @@ pub(super) fn render(
                     );
                     narrow_body(root, &view, members, side.into_any_element(), cx)
                 } else {
-                    div()
-                        .flex()
-                        .flex_row()
+                    kit::flex_row()
                         .size_full()
                         .child(
                             div()
@@ -129,36 +124,14 @@ pub(super) fn render(
             }
             _ => super::editor::reading(),
         };
-    // The editor's head, both panes and its footer share one scope: its results are the
-    // whole editor's.
-    let scope = kit::UndoScope::new("group-editor");
-    let footer_lines = footer("group-editor-footer", &scope, lines, cx);
-    scope
-        .surface(div())
-        .flex()
-        .flex_col()
-        .size_full()
-        .min_w_0()
-        .overflow_hidden()
-        .child(super::common::room_probe(
-            root.pages.encounters.room.clone(),
-        ))
-        .child(head)
-        .child(kit::rule())
-        .child(div().flex_1().min_h_0().pt(S).child(body))
-        .when(!footer_lines.is_empty(), |editor| {
-            editor.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(HAIRLINE_WIDTH)
-                    .border_color(colors().hairline)
-                    .children(footer_lines),
-            )
-        })
-        .into_any_element()
+    editor_frame(
+        ("group-editor", "group-editor-footer"),
+        root,
+        head,
+        body,
+        lines,
+        cx,
+    )
 }
 
 /// The narrow group editor: `Members N` and `Add creatures` as tabs, the chosen pane under them.
@@ -183,17 +156,14 @@ fn narrow_body(
         [count, "Add creatures".to_owned()],
         usize::from(pane == NarrowPane::Add),
     )
-    .on_select(cx.listener(|root: &mut SplatRoot, at: &usize, _, cx| {
+    .on_select(kit::on_edit(cx, |root, at: &usize| {
         root.app.encounters.show_narrow_pane(if *at == 0 {
             NarrowPane::Roster
         } else {
             NarrowPane::Add
         });
-        cx.notify();
     }));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .gap(S)
         .child(div().flex().child(tabs))
@@ -233,17 +203,13 @@ fn head(view: &GroupView, column: gpui::Pixels, focus: bool, cx: &mut Context<Sp
         .placeholder("Group name")
         .text_type(Type::Heading)
         .focus_selected(focus)
-        .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.encounters.edit_group(|group| group.name(words));
-            cx.notify();
         })),
     );
     let name_row = super::editor::head_row(name, save);
     let (icon, word, color) = &view.state;
-    let mut row = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let mut row = kit::h_flex()
         .gap(S)
         .min_h(Density::Read.control())
         .child(kit::status(&kit::Status::new(
@@ -266,9 +232,7 @@ fn head(view: &GroupView, column: gpui::Pixels, focus: bool, cx: &mut Context<Sp
     {
         row = row.child(reason(words).whitespace_nowrap().ml(S));
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(XS)
         .pb(S)
         .child(back)
@@ -287,10 +251,7 @@ pub(super) fn fields(
     let c = colors();
     let key = format!("{at:?}:{}", view.id);
     let label = |words: &'static str| div().w(px(80.0)).flex_none().child(reason(words));
-    let side = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let side = kit::h_flex()
         .gap(S)
         .child(label("Default side"))
         .child(super::common::side_choice(
@@ -305,36 +266,30 @@ pub(super) fn fields(
             },
             cx,
         ));
-    let belongs = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .child(label("Belongs to"))
-        .child(
-            div().flex_1().child(
-                kit::Picker::new(
-                    ElementId::Name(format!("group-belongs:{key}").into()),
-                    "Belongs to",
-                    Belongs(at),
-                    cx,
-                )
-                .chosen(view.belongs_words.clone(), view.belongs)
-                .search_name("Find an encounter")
-                .clear(ANY_ENCOUNTER)
-                .density(Density::Read)
-                .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
-                    let encounter = match pick {
-                        kit::Pick::Row(id) => Some(id),
-                        kit::Pick::Clear | kit::Pick::Create(_) => None,
-                    };
-                    root.app
-                        .encounters
-                        .edit_group_at(at, |group| group.belongs(encounter));
-                    cx.notify();
-                }),
-            ),
-        );
+    let belongs = kit::h_flex().gap(S).child(label("Belongs to")).child(
+        div().flex_1().child(
+            kit::Picker::new(
+                ElementId::Name(format!("group-belongs:{key}").into()),
+                "Belongs to",
+                Belongs(at),
+                cx,
+            )
+            .chosen(view.belongs_words.clone(), view.belongs)
+            .search_name("Find an encounter")
+            .clear(ANY_ENCOUNTER)
+            .density(Density::Read)
+            .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
+                let encounter = match pick {
+                    kit::Pick::Row(id) => Some(id),
+                    kit::Pick::Clear | kit::Pick::Create(_) => None,
+                };
+                root.app
+                    .encounters
+                    .edit_group_at(at, |group| group.belongs(encounter));
+                cx.notify();
+            }),
+        ),
+    );
     let mut heading = kit::label("Members", view.count);
     if !view.heading.is_empty() {
         heading = heading.child(kit::text(
@@ -343,9 +298,7 @@ pub(super) fn fields(
             format!("· {}", view.heading),
         ));
     }
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .gap(XS)
         .w_full()
         .child(side)
@@ -381,14 +334,11 @@ pub(super) fn fields(
         .name("Group notes")
         .placeholder("When they arrive, what they want. Markdown is fine.")
         .rows(4)
-        .on_change(
-            cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                root.app
-                    .encounters
-                    .edit_group_at(at, |group| group.notes(words));
-                cx.notify();
-            }),
-        ),
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            root.app
+                .encounters
+                .edit_group_at(at, |group| group.notes(words));
+        })),
     ))
 }
 
@@ -471,7 +421,7 @@ fn member_row(
     let c = colors();
     let index = member.index;
     let count = member.count;
-    let mut detail = div().flex().flex_row().flex_wrap().items_baseline().gap(XS);
+    let mut detail = kit::flex_row().flex_wrap().items_baseline().gap(XS);
     if !member.detail.is_empty() {
         detail = detail.child(kit::text(Type::Small, c.muted, member.detail.clone()));
     }
@@ -491,39 +441,29 @@ fn member_row(
             .child(
                 kit::Link::new(member_id(at, "member-change", index), word.clone())
                     .small()
-                    .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         super::common::toggle_member(root, at, index);
-                        cx.notify();
                     })),
             );
     }
-    let stepper = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(XS)
-        .child(reason("Count"))
-        .child(
-            // The shared stepper for a count, with − and + and typing, up to `MAX_COUNT`
-            //.
-            kit::Stepper::new(
-                member_id(at, "member-count", index),
-                format!("How many of {}", member.name),
-                i64::try_from(count).unwrap_or(i64::MAX),
-                1..=i64::try_from(splat_content::content::encounter_group::MAX_COUNT)
-                    .unwrap_or(i64::MAX),
-            )
-            .grouped()
-            .on_change(cx.listener(
-                move |root: &mut SplatRoot, number: &i64, _, cx| {
-                    let number = u64::try_from(*number).unwrap_or(1);
-                    root.app
-                        .encounters
-                        .member_act_at(at, MemberAct::Count(index, number));
-                    cx.notify();
-                },
-            )),
-        );
+    let stepper = kit::h_flex().gap(XS).child(reason("Count")).child(
+        // The shared stepper for a count, with − and + and typing, up to `MAX_COUNT`
+        //.
+        kit::Stepper::new(
+            member_id(at, "member-count", index),
+            format!("How many of {}", member.name),
+            i64::try_from(count).unwrap_or(i64::MAX),
+            1..=i64::try_from(splat_content::content::encounter_group::MAX_COUNT)
+                .unwrap_or(i64::MAX),
+        )
+        .grouped()
+        .on_change(kit::on_edit(cx, move |root, number: &i64| {
+            let number = u64::try_from(*number).unwrap_or(1);
+            root.app
+                .encounters
+                .member_act_at(at, MemberAct::Count(index, number));
+        })),
+    );
     let items = vec![
         kit::MenuItem::new("Move up")
             .icon(icons::MOVE_UP)
@@ -541,13 +481,10 @@ fn member_row(
         .name(member.edit_name.clone())
         .density(Density::Read)
         .selected(member.open)
-        .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             super::common::toggle_member(root, at, index);
-            cx.notify();
         }));
-    let mut block = div()
-        .flex()
-        .flex_col()
+    let mut block = kit::v_flex()
         .gap(XS)
         .py(XS)
         .child(kit::text::one_line(
@@ -557,10 +494,7 @@ fn member_row(
         ))
         .child(detail)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .child(stepper)
                 .child(div().flex_1())
@@ -592,9 +526,8 @@ fn member_row(
                     "Campaign → Packages",
                 )
                 .density(Density::Read)
-                .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
-                    cx.notify();
                 })),
             ),
         );

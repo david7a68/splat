@@ -106,8 +106,9 @@ fn without_campaign(
     let id = item.entry.id;
     crate::gui::pages::world::reader::ask_link_heading(root, Host::Lookup, id);
     // The entry by its id, in the index at the press.
-    let open = cx.listener(
-        |root: &mut SplatRoot, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+    let open = kit::on_edit(
+        cx,
+        |root, link: &crate::gui::pages::reader::entry::EntryLink| {
             let at = root
                 .app
                 .lookup
@@ -116,13 +117,11 @@ fn without_campaign(
             if let Some(nav) = at.and_then(|at| root.app.lookup.reader.go_to(at)) {
                 root.app.lookup.follow_nav(nav);
             }
-            cx.notify();
         },
     );
-    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
+    let follow = kit::on_edit(cx, move |root, note: &str| {
         let SplatRoot { app, ctx, .. } = root;
         app.lookup.open_note_link(note, Some(id), ctx);
-        cx.notify();
     });
     let reader = crate::gui::pages::reader::entry::EntryView::of_item(
         ("lookup-entry-view", id.as_u128() as u64),

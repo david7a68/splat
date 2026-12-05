@@ -21,6 +21,7 @@
 //! holds the trigger (`kit::layer`); a long one scrolls.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::icons;
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type,
     TypeExt, XS, colors,
@@ -97,18 +98,11 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
 /// layer over the page uses it, the kit's own and a page's (the note's `/` menu).
 pub fn dismiss_outside(dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     let dismiss: Dismiss = Rc::new(dismiss);
-    canvas(
-        move |bounds, _, cx| {
-            cx.default_global::<OpenPopup>()
-                .outside
-                .push((bounds, dismiss));
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_prepaint(move |bounds, _, cx| {
+        cx.default_global::<OpenPopup>()
+            .outside
+            .push((bounds, dismiss));
+    })
 }
 
 /// The root's press, before any control under it hears it (the capture phase, from the root):
@@ -471,9 +465,7 @@ impl LayerMenu {
 
 impl RenderOnce for LayerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let column = div()
-            .flex()
-            .flex_col()
+        let column = v_flex()
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
         layer_for(&self.id, column, cx).into_any_element()
@@ -594,13 +586,7 @@ impl MenuItem {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    click_handler!(on_click);
 
     /// The item's element, and its row for the menu's keys while it is enabled. `take`: it takes
     /// the keyboard as the menu opens; `reveal`: the row with the keyboard is to come into view.
@@ -711,13 +697,7 @@ impl MenuItem {
                 )
             })
             .when(reveal, |row| {
-                row.relative().child(
-                    canvas(reveal_row, |_, _, _, _| {})
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                )
+                row.relative().child(super::on_prepaint(reveal_row))
             });
         // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
         // by a press, or by Enter or Space from the menu's keys.
@@ -741,9 +721,7 @@ impl MenuItem {
             initial: initial(&self.label),
             act,
         });
-        let item = div()
-            .flex()
-            .flex_col()
+        let item = v_flex()
             .when(self.rule_before, |item| {
                 item.child(div().py(XS).child(super::rule()))
             })
@@ -835,7 +813,7 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
             }
         }
     }
-    div().flex().flex_col().children(elements)
+    v_flex().children(elements)
 }
 
 /// A button that opens a menu under it.
@@ -917,15 +895,13 @@ impl RenderOnce for MenuButton {
                 .text_color(colors().muted)
                 .child(words)
         });
-        let menu = div().flex().flex_col().child(trigger);
+        let menu = v_flex().child(trigger);
         if open {
             open_from(
                 menu,
                 &self.id,
                 self.match_width,
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .children(heading)
                     .child(items(&self.id, self.items, window, cx)),
                 cx,
@@ -1198,9 +1174,7 @@ impl ChoiceFrame {
         } else {
             trigger
         };
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .when_some(self.width, |column, width| column.w(width))
             .when(self.width.is_none(), |column| column.w_full())
             .child(trigger)
@@ -1329,7 +1303,7 @@ impl RenderOnce for Popover {
             Trigger::Button(button) => button.on_click(toggle).into_any_element(),
             Trigger::Status(link) => link.on_click(toggle).into_any_element(),
         };
-        let popover = div().flex().flex_col().child(trigger);
+        let popover = v_flex().child(trigger);
         if open {
             let content = match self.content {
                 Content::Made(content) => content,
@@ -1376,7 +1350,7 @@ impl RenderOnce for StatusMenu {
             self.status,
         )
         .on_click(move |_, window, cx| toggle(&id, window, cx));
-        let menu = div().flex().flex_col().child(trigger);
+        let menu = v_flex().child(trigger);
         if open {
             open_from(
                 menu,

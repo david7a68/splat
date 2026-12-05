@@ -4,6 +4,8 @@
 //! does not grow when the picture arrives. The document that drew the figure owns it
 //! (`Prepared::viewing`): the viewer goes when its reader goes.
 use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, S, Type, XXL, colors};
 use gpui::FocusHandle;
 use gpui::{
@@ -59,7 +61,7 @@ struct Keyboard {
 fn room(viewport: Size<Pixels>) -> Size<Pixels> {
     size(
         (viewport.width - XXL * 2.0).max(px(1.0)),
-        (viewport.height - XXL * 2.0 - Density::Scan.control() - Type::Small.line() - S)
+        (viewport.height - XXL * 2.0 - Density::Scan.control() - Type::Small.line_px() - S)
             .max(px(1.0)),
     )
 }
@@ -137,15 +139,13 @@ pub(super) fn viewer(
             .child(picture),
         FULL_SIZE,
     );
-    let frame = div()
-        .flex()
-        .flex_col()
+    let frame = v_flex()
         .gap(S)
         // As wide as the image, the Close line or the name, whichever is widest, and never wider
         // than the room; the name wraps there.
         .max_w(room(viewport).width)
         .child(
-            div().flex().flex_row().justify_end().child(
+            flex_row().justify_end().child(
                 super::super::Button::quiet(child("close"), "Close")
                     .focus_handle(&close_focus)
                     .icon(icons::CLOSE)

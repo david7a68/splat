@@ -51,10 +51,7 @@ pub(super) fn close_button(
 /// state on the right. While the DM ends the fight, the outcome field, End encounter and Keep
 /// playing take the line.
 pub(super) fn live(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let line = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let line = kit::h_flex()
         .gap(theme::XS)
         .flex_none()
         .h(gpui::px(super::live::FOOTER_HEIGHT))
@@ -144,10 +141,7 @@ fn end_step(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         }
         cx.notify();
     };
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .child(
             div()
@@ -162,12 +156,11 @@ fn end_step(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                     .placeholder("Outcome, if any")
                     .name("Outcome")
                     .focus(run.focus_outcome)
-                    .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
+                    .on_change(kit::on_edit(cx, |root, words: &str| {
                         if let Some(run) = root.app.encounters.run_mut() {
                             run.outcome = words.to_owned();
                             run.focus_outcome = false;
                         }
-                        cx.notify();
                     }))
                     .on_enter(super::plain(cx, move |root, _, cx| end(root, cx))),
                 ),
@@ -198,8 +191,9 @@ pub(super) fn messages(run: &Run, setup: bool, cx: &mut Context<SplatRoot>) -> V
         "run-messages",
         &super::page_scope(),
         lines,
-        cx.listener(
-            |root: &mut SplatRoot, pressed: &kit::messages::Pressed<view::RunPress>, _, cx| {
+        kit::on_edit(
+            cx,
+            |root, pressed: &kit::messages::Pressed<view::RunPress>| {
                 if let Some(press) = pressed.take()
                     && let Some(run) = root.app.encounters.run_mut()
                 {
@@ -209,7 +203,6 @@ pub(super) fn messages(run: &Run, setup: bool, cx: &mut Context<SplatRoot>) -> V
                         run.run_command(command);
                     }
                 }
-                cx.notify();
             },
         ),
     )
@@ -285,18 +278,18 @@ pub(super) fn close_dialog(
             run.closing.shut();
         }
     };
-    let mut recovery = div().flex().flex_row().gap(theme::S);
+    let mut recovery = kit::flex_row().gap(theme::S);
     let mut any_recovery = false;
     if signed_out {
         any_recovery = true;
         recovery = recovery.child(
-            kit::Button::secondary("run-close-connect", "Connect to sync").on_click(cx.listener(
-                move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+            kit::Button::secondary("run-close-connect", "Connect to sync").on_click(kit::clicked(
+                cx,
+                move |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.wants_sign_in = true;
                     }
                     keep(root);
-                    cx.notify();
                 },
             )),
         );
@@ -304,14 +297,14 @@ pub(super) fn close_dialog(
     if conflict.is_some() {
         any_recovery = true;
         recovery = recovery.child(
-            kit::Button::secondary("run-close-review", "Review conflict").on_click(cx.listener(
-                move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+            kit::Button::secondary("run-close-review", "Review conflict").on_click(kit::clicked(
+                cx,
+                move |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.review_conflict();
                         run.panel = Panel::Reference;
                     }
                     keep(root);
-                    cx.notify();
                 },
             )),
         );
@@ -354,10 +347,10 @@ pub(super) fn close_dialog(
         );
     }
     let keep_running = || {
-        kit::Button::secondary("run-close-keep", "Keep running").on_click(cx.listener(
-            move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+        kit::Button::secondary("run-close-keep", "Keep running").on_click(kit::clicked(
+            cx,
+            move |root| {
                 keep(root);
-                cx.notify();
             },
         ))
     };

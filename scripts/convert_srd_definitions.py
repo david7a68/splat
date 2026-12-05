@@ -20,6 +20,7 @@ from convert_srd import SOURCE, MANUAL, NAMESPACE, ABILITIES, load_note, clean, 
 from import_srd import positioned_lines, render, PDF_SHA256, ATTRIBUTION, SECTIONS
 from srd_contracts import read_research, merge_fields, contract_record, fingerprint
 from markdown_content import render_note
+from markdown_table import render_table
 from mapped_tables import plan as table_plan
 
 OUTPUT = Path('builtin/dnd2024-definitions')
@@ -154,8 +155,7 @@ def gear_source_table(lines, ammunition=False):
         match = re.fullmatch(pattern, text)
         if not match: raise ValueError('Unexpected gear source table row: '+text)
         rows.append(match.groups())
-    return ('| '+' | '.join(headers)+' |\n| '+' | '.join(['---']*len(headers))+' |\n'
-            + ''.join('| '+' | '.join(row)+' |\n' for row in rows))
+    return render_table(headers, rows)
 
 
 def source_excerpt(context, span):
@@ -305,12 +305,11 @@ def equipment_tables():
 def progression_markdown(name,keys,rows,printed):
     label=lambda key:re.sub(r'spell slots (\d)',r'Level \1 Slots',key.replace('_',' ')).title()
     header=['Level','Proficiency Bonus','Class Features']+[label(key) for key in keys]
-    table=['| '+' | '.join(header)+' |','|'+' --- |'*len(header)]
     # The parser drops the unit from the Unarmored Movement column.
     unit=lambda key,value:value+' ft.' if key=='unarmored_movement' and value!='—' else value
-    for row,cells in zip(rows,printed):
-        table.append('| '+' | '.join([cells[0],cells[1],row['features_text'],*map(unit,keys,cells[2:])])+' |')
-    return f'**{name} Features**\n\n'+'\n'.join(table)
+    cells = ([values[0], values[1], row['features_text'], *map(unit, keys, values[2:])]
+             for row, values in zip(rows, printed))
+    return f'**{name} Features**\n\n' + render_table(header, cells).removesuffix('\n')
 
 
 def progression_tables():

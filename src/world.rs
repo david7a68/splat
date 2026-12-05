@@ -29,7 +29,7 @@ use crate::{
         self,
         outcome::{
             Choice, Fault, FaultMessage, KeptOutcome, MessageChoice, Messages, Notice, Outcome,
-            PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
+            PaneFrame, Said, Sentence, Severity, UndoStep, Verb, obsidian_url,
         },
         reader as style,
     },
@@ -180,32 +180,8 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
     }
 }
 
-fn walk(current: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(current) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        // A vault's `.obsidian` and `.trash` hold Markdown that is nobody's world.
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-        {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            walk(&path, files);
-        } else {
-            files.push(path);
-        }
-    }
+fn walk(root: &Path, files: &mut Vec<PathBuf>) {
+    let _ = splat::content::walk_files(root, &mut |file| files.extend(file));
 }
 
 /// What a note is for. The test is its role and not its folder, because a session folder can be
@@ -1707,43 +1683,17 @@ pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
     frozen
         .fields
         .insert("splat_run_npc_name".into(), npc.name.clone().into());
+    let group = RunGroup::empty(npc.id, npc.path.clone(), npc.name.clone());
     Arc::new(RunGroup {
-        id: npc.id,
-        path: npc.path.clone(),
-        name: npc.name.clone(),
         side: side.to_owned(),
-        encounter: None,
-        encounter_name: None,
         members: vec![GroupMember {
             entry: Arc::new(frozen),
             count: 1,
             overrides,
         }],
-        notes: String::new(),
-        xp: 0,
-        xp_unknown: Vec::new(),
-        unavailable: 0,
-        unavailable_members: Vec::new(),
-        warnings: Vec::new(),
         problem,
+        ..group
     })
-}
-
-fn encode_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
-}
-
-fn obsidian_url(path: &Path) -> String {
-    format!("obsidian://open?path={}", encode_path(path))
 }
 
 pub fn make_npc_note(
@@ -3874,13 +3824,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Rename checks".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Rename checks", root);
         std::fs::create_dir_all(root.join("Notes")).unwrap();
         let text = "---\nsplat_schema: 2\nsplat_id: 0b6f1f5e-3c55-4d0e-9a7e-2f1d5c3b8a10\nsplat_kind: world\nsplat_name: Rook\n---\n";
         let from = root.join("Notes/Broken.md");
@@ -4764,13 +4708,7 @@ mod tests {
     #[test]
     fn world_identity_repair_writes_only_its_file_and_undo_keeps_later_edits() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Test", dir.path());
         let before = splat::content::formats::patch_model(
             &crate::library::note_text("Rook", "world", None),
             &[(
@@ -5020,13 +4958,7 @@ mod tests {
     #[test]
     fn a_new_entry_parses_and_never_replaces_a_note() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let id = create_entry(&campaign, "Ashori: Deepcut", &WorldType::NPC).unwrap();
         let path = "NPCs/Ashori Deepcut.md";
         let text = fs::read_to_string(dir.path().join(path)).unwrap();
@@ -5059,13 +4991,7 @@ mod tests {
     #[test]
     fn a_generated_npc_saves_its_attributes_and_never_replaces_a_note() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let npc = crate::npc_generator::Generated {
             name: "Tally".into(),
             attributes: ["Ink".into(), "Bored".into(), "A clean writ".into()],
@@ -5126,13 +5052,7 @@ mod tests {
         }
     }
     fn sample_campaign(root: &Path) -> Campaign {
-        Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        }
+        Campaign::local(Uuid::new_v4(), "Sample", root)
     }
 
     #[test]

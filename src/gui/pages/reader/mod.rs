@@ -25,9 +25,6 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     cx.set_global(crate::gui::kit::markdown::Host(root.ctx.clone()));
 }
 
-/// Once per frame, before anything draws.
-pub(crate) fn poll(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// Tests only: the test's reader part in place of the page.
 #[cfg(test)]
 pub(crate) fn render_preview(

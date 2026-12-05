@@ -363,15 +363,11 @@ pub(super) fn view(
         )),
     };
     let view = View::body(Body::Content(
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .gap(S)
             .w_full()
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .flex_wrap()
                     .items_center()
                     .gap(S)
@@ -454,7 +450,7 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
             }
         }
     }
-    let mut column = div().flex().flex_col().gap(XS).child(kit::help(
+    let mut column = kit::v_flex().gap(XS).child(kit::help(
         "The tile shows them in the order you tick them, nine at most. Keys 1 to 9 press them.",
     ));
     // The file's entries past the ninth: kept in the file as they are, after the ticked ones.
@@ -492,17 +488,10 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
                 }
             },
         ));
-        column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(S)
-                .child(checkbox)
-                .children(
-                    place.map(|at| kit::text(Type::Small, c.muted, format!("Key {}", at + 1))),
-                ),
-        );
+        column =
+            column.child(kit::h_flex().gap(S).child(checkbox).children(
+                place.map(|at| kit::text(Type::Small, c.muted, format!("Key {}", at + 1))),
+            ));
     }
     column.into_any_element()
 }

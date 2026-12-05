@@ -686,13 +686,7 @@ mod tests {
     }
 
     fn campaign(root: &Path) -> Campaign {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Test", root);
         if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()
@@ -773,13 +767,7 @@ mod tests {
     #[test]
     fn settings_roundtrip_and_external_manifest_edits_are_preserved() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         CampaignDocument::new(&campaign).unwrap().save().unwrap();
         let document = CampaignDocument::load(&campaign).unwrap();
         let options = Options {

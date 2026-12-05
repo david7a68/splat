@@ -119,13 +119,7 @@ const TONIGHT: Uuid = Uuid::from_u128(0x0070_eca3_6331_c46c_b5a6_32a6_e352_65da)
 
 fn race() -> Race {
     let dir = tempfile::tempdir().unwrap();
-    let campaign = Campaign {
-        id: Uuid::new_v4(),
-        name: "Heralds".into(),
-        path: dir.path().into(),
-        dndbeyond_campaign_id: None,
-        dndbeyond_campaign_name: None,
-    };
+    let campaign = Campaign::local(Uuid::new_v4(), "Heralds", dir.path());
     CampaignDocument::new(&campaign).unwrap().save().unwrap();
     let start = EXAMPLE.find("````markdown\n").unwrap() + "````markdown\n".len();
     let end = start + EXAMPLE[start..].find("````").unwrap();

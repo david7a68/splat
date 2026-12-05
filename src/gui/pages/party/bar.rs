@@ -147,10 +147,7 @@ pub(super) fn render(
         - shown_source
             .as_deref()
             .map_or(px(0.0), |words| source_width(words) + S);
-    let mut items = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let mut items = kit::h_flex()
         .gap(gap)
         .flex_none()
         .w(line_width)
@@ -219,10 +216,7 @@ pub(super) fn render(
             .with_tooltip(source.word.clone());
         kit::target(status, words)
     });
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .h(Density::Read.row() + XS * 2.0)
         .px(M)
         .py(XS)
@@ -234,10 +228,7 @@ pub(super) fn render(
         .child(div().mr(L).child(kit::text(Type::Label, c.muted, "Party")))
         .child(kit::target(items, "party-bar-items"))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .ml(S)
                 .flex_1()
@@ -246,9 +237,8 @@ pub(super) fn render(
                 .children(source_status)
                 .child(
                     IconButton::new("party-bar-hide", icons::CLOSE, "Hide the party").on_click(
-                        cx.listener(|root, _, _, cx| {
+                        kit::clicked(cx, |root| {
                             root.app.sessions.party_bar = Some(false);
-                            cx.notify();
                         }),
                     ),
                 ),
@@ -291,9 +281,7 @@ pub(crate) fn parts(glance: &Glance, step: Step, source: &str, window: &Window) 
             .into_any_element()
     });
     let width = hp_width(window, glance);
-    let hp = div()
-        .flex()
-        .flex_col()
+    let hp = kit::v_flex()
         .flex_none()
         .w(width)
         .gap(px(2.0))
@@ -309,9 +297,7 @@ pub(crate) fn parts(glance: &Glance, step: Step, source: &str, window: &Window) 
     let temp =
         (glance.temp > 0).then(|| kit::hp::temp(glance.temp, Type::Small).into_any_element());
     let state = kit::hp::word(glance.hp, glance.max_hp).map(|(icon, word, color)| {
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .flex_none()
             .items_center()
             .gap(XS)

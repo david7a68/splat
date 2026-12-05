@@ -12,15 +12,15 @@
 //! - Words that may not fit (a name the DM typed, in `line`) are the button's: `fit()` cuts them
 //!   with `…` in the room its parent gives, and the whole words are its hover and its name.
 use super::{OnClick, target, tooltip::tip};
+use crate::gui::kit::flex_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
     TypeExt, XS, colors,
 };
 use gpui::{
-    App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -229,14 +229,10 @@ impl Button {
         self
     }
 
-    /// What a press does.
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    click_handler!(
+        /// What a press does.
+        on_click
+    );
 
     /// Whether it is the view's one primary action (a dialog gives the keyboard to a safe one).
     pub(super) fn is_primary(&self) -> bool {
@@ -431,22 +427,13 @@ impl RenderOnce for Button {
                         .min_w_0()
                         .truncate()
                         .child(self.label.clone())
-                        .child(
-                            gpui::canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, cx| {
-                                    let now = bounds.size.width + px(0.5) < needs;
-                                    if *cut.read(cx) != now {
-                                        cut.update(cx, |cut, _| *cut = now);
-                                        window.refresh();
-                                    }
-                                },
-                            )
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
-                        ),
+                        .child(super::on_paint(move |bounds, window, cx| {
+                            let now = bounds.size.width + px(0.5) < needs;
+                            if *cut.read(cx) != now {
+                                cut.update(cx, |cut, _| *cut = now);
+                                window.refresh();
+                            }
+                        })),
                 )
             }
             None => button.child(self.label.clone()),
@@ -529,9 +516,7 @@ pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
     // hang: at a line's start the action stands where `line_start` puts it, and after another
     // it stands `reach - hang` (at least `S`) after that one's frame.
     let reach = actions.iter().map(Button::hang).fold(px(0.0), Pixels::max) + S;
-    div()
-        .flex()
-        .flex_row()
+    flex_row()
         .flex_wrap()
         .items_center()
         .gap_y(S)
@@ -613,13 +598,7 @@ impl IconButton {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    click_handler!(on_click);
 }
 
 impl RenderOnce for IconButton {

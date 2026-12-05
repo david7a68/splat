@@ -11,6 +11,7 @@
 //!   fits every row to its room before it draws). The content of a `scroll_column_with`: the
 //!   page keeps its `ScrollHandle` and the rows' places, so it scrolls to a row and says what is
 //!   out of view from them, as for a list that builds every row.
+use crate::gui::kit::v_flex;
 use crate::gui::theme::SCROLL_BAR_WIDTH;
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ListState, ParentElement,
@@ -83,9 +84,7 @@ pub fn placed_rows(
         .clone()
         .last()
         .map_or(end - above, |last| end - spans[last].1);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .w_full()
         .child(div().flex_none().h(px(above)))
         .children(range.map(&mut row))

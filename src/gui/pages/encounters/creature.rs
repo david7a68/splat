@@ -25,9 +25,8 @@ fn field(
     cx: &mut Context<SplatRoot>,
     which: CreatureField,
 ) -> impl Fn(&str, &mut gpui::Window, &mut gpui::App) + 'static {
-    cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
+    kit::on_edit(cx, move |root, words: &str| {
         root.app.encounters.edit_creature(which, words);
-        cx.notify();
     })
 }
 
@@ -46,16 +45,14 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
             cx,
         );
     }
-    let mut heading = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .min_h(Density::Read.control())
-        .child(
-            div()
-                .flex_1()
-                .child(kit::text(Type::Heading, c.text, "This campaign’s creature")),
-        );
+    let mut heading =
+        kit::h_flex()
+            .min_h(Density::Read.control())
+            .child(div().flex_1().child(kit::text(
+                Type::Heading,
+                c.text,
+                "This campaign’s creature",
+            )));
     if !view.dirty {
         heading = heading.child(
             kit::Button::quiet("creature-done", "Done")
@@ -67,16 +64,11 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
     // The save row by its one rule: the word and Discard at the left, Save creature at the right.
     // The encounter beside it owns the primary, so Save stays secondary.
     let (icon, word, color) = &view.state;
-    let mut state = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .child(kit::status(&kit::Status::new(
-            icon.clone(),
-            word.clone(),
-            crate::gui::theme::color(*color),
-        )));
+    let mut state = kit::h_flex().gap(S).child(kit::status(&kit::Status::new(
+        icon.clone(),
+        word.clone(),
+        crate::gui::theme::color(*color),
+    )));
     if view.discard {
         state = state.child(
             kit::Button::quiet("creature-discard", "Discard creature changes")
@@ -84,10 +76,7 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
                 .on_click(act(cx, CreatureAct::Close)),
         );
     }
-    let save_row = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let save_row = kit::h_flex()
         .gap(S)
         .min_h(Density::Read.control())
         .child(div().flex_1().child(state))
@@ -98,9 +87,7 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
                 .on_click(act(cx, CreatureAct::Save)),
         );
     let key = view.path.clone();
-    let fields = div()
-        .flex()
-        .flex_col()
+    let fields = kit::v_flex()
         .gap(XS)
         .child(kit::field(
             "Name",
@@ -115,9 +102,7 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
             .on_change(field(cx, CreatureField::Name)),
         ))
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .gap(S)
                 .child(kit::field(
                     "Hit points",
@@ -168,14 +153,12 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
         .flush()
         .child(kit::scroll_column(
             ElementId::Name(format!("creature-scroll:{key}").into()),
-            div().flex().flex_col().gap(S).child(fields),
+            kit::v_flex().gap(S).child(fields),
         ));
     if let Some(error) = &view.error {
         pane = pane.footer(kit::Message::new(kit::Tone::Error, error.clone()));
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .gap(XS)
         .child(heading)

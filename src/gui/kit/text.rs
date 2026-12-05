@@ -1,5 +1,8 @@
 //! Words, icons, headings, rules and gaps: the text styles of the type ramp.
+use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, TypeExt, XL, XS, colors};
+use gpui::prelude::FluentBuilder;
 use gpui::{Div, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div, px};
 
 /// Words in one role of the type ramp and one colour token. Use it for any text a page shows:
@@ -12,10 +15,7 @@ pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     } else {
         words
     };
-    let element = div().ty(ty).text_color(color);
-    #[cfg(test)]
-    let element = super::shown_text(element, &words);
-    element.child(words)
+    as_written(ty, color, words)
 }
 
 /// The DM's own words in a role of the type ramp, as they wrote them: the role's size, weight
@@ -64,13 +64,10 @@ pub fn label(words: impl Into<SharedString>, count: usize) -> Div {
     let c = colors();
     let words: SharedString = words.into();
     let title = words.clone();
-    let row =
-        div()
-            .flex()
-            .flex_row()
-            .items_baseline()
-            .gap(XS)
-            .child(text(Type::Label, c.text, words));
+    let row = flex_row()
+        .items_baseline()
+        .gap(XS)
+        .child(text(Type::Label, c.text, words));
     if count == 0 {
         row
     } else {
@@ -94,6 +91,11 @@ pub enum Heading<'a> {
     Name(&'a str),
 }
 
+/// A group heading with its count and the spacing for its position in the column.
+pub fn group_heading(title: &str, count: usize, first: bool) -> Div {
+    heading(Heading::Group { title, count }, first)
+}
+
 /// A heading and its own space: `L` above (`XL` for a serif section or a name) unless it is
 /// first in its column (`first`), and `XS` under it, so it belongs to what follows.
 pub fn heading(heading: Heading<'_>, first: bool) -> Div {
@@ -108,7 +110,7 @@ pub fn heading(heading: Heading<'_>, first: bool) -> Div {
         Heading::Name(title) => (XL, text(Type::Display, c.text, title.to_owned())),
     };
     div()
-        .when_some_pt(if first { None } else { Some(above) })
+        .when(!first, |heading| heading.pt(above))
         .pb(XS)
         .child(body)
 }
@@ -117,10 +119,8 @@ pub fn heading(heading: Heading<'_>, first: bool) -> Div {
 /// under them, then `XS`. An entry reader draws it outside its documents and a document of the
 /// entry's sections draws it in place of each H2 (`Markdown::sections`), so both are this one.
 pub fn ruled_heading(title: impl Into<gpui::SharedString>, first: bool) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .when_some_pt(if first { None } else { Some(XL) })
+    v_flex()
+        .when(!first, |heading| heading.pt(XL))
         .child(text(Type::Section, colors().text, title))
         .child(gap(gpui::px(2.0)))
         .child(rule())
@@ -141,36 +141,9 @@ pub fn gap(height: Pixels) -> Div {
     div().h(height).w(px(0.0)).flex_none()
 }
 
-trait WhenSome: Styled + Sized {
-    fn when_some_pt(self, top: Option<Pixels>) -> Self {
-        match top {
-            Some(top) => self.pt(top),
-            None => self,
-        }
-    }
-}
-impl<T: Styled> WhenSome for T {}
-
 /// The width of `words` set in `ty` on one line: to choose between a
 /// long and a short form of words by what fits.
-pub fn width(window: &mut gpui::Window, ty: Type, words: &str) -> Pixels {
-    if words.is_empty() {
-        return px(0.0);
-    }
-    let font = ty.font();
-    let run = gpui::TextRun {
-        len: words.len(),
-        font,
-        color: colors().text,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(words.to_owned().into(), ty.size(), &[run], None)
-        .width
-}
+pub use super::measure::exact_width as width;
 
 /// Words that wrap on at most `lines` lines, the last cut with an ellipsis when they need more
 /// (a Due notice's words in a tile row: the whole words are its hover).

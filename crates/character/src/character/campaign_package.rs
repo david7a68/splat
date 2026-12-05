@@ -1071,22 +1071,16 @@ fn source_words(records: &[EntitySnapshot]) -> BTreeMap<String, SourceWords> {
             });
         };
         for feature in &record.character.features {
-            let definition = feature.get("definition").unwrap_or(feature);
+            let definition = super::feature_definition(feature);
             let id = rules::source_id(&definition["id"]);
             if !id.is_empty() {
                 add(format!("feature:{id}"), definition);
             }
         }
-        for actions in record.source.raw["actions"]
-            .as_object()
-            .into_iter()
-            .flat_map(|groups| groups.values())
-        {
-            for action in super::list(actions) {
-                let id = rules::source_id(&action["id"]);
-                if !id.is_empty() {
-                    add(format!("action:{id}"), action);
-                }
+        for (_, action) in super::source_actions(&record.source.raw) {
+            let id = rules::source_id(&action["id"]);
+            if !id.is_empty() {
+                add(format!("action:{id}"), action);
             }
         }
         for item in &record.inventory {
@@ -3285,6 +3279,27 @@ mod tests {
     const IDENTITY: &str = "item:1:8";
     const LISTED: &str = "splat_dndbeyond_ids:\n- item:1:8\n";
 
+    #[track_caller]
+    fn save_sheet(campaign: &Path, destinations: &Destinations, record: &EntitySnapshot) {
+        record
+            .save_campaign_copy_to(campaign, destinations)
+            .unwrap();
+    }
+
+    #[track_caller]
+    fn read_manifest(campaign: &Path) -> Manifest {
+        Manifest::read(&saving(), campaign).unwrap()
+    }
+
+    #[track_caller]
+    fn review(
+        campaign: &Path,
+        destinations: &Destinations,
+        records: &[EntitySnapshot],
+    ) -> Vec<Proposal> {
+        check(campaign, destinations, records).unwrap()
+    }
+
     fn with_words() -> EntitySnapshot {
         let mut record = sample();
         for item in &mut record.inventory {
@@ -3388,9 +3403,7 @@ mod tests {
         let folder = package(shared.path());
         let record = with_words();
 
-        record
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &record);
         assert!(sheet_uses(&record, campaign.path(), WAND));
         assert!(campaign_notes(campaign.path(), "item").is_empty());
         let text = fs::read_to_string(folder.join("Items/Rod.md")).unwrap();
@@ -3402,11 +3415,7 @@ mod tests {
             Some("gear")
         );
         assert!(entry.body.contains("Other words entirely"));
-        assert!(
-            check(campaign.path(), &enabled(&folder), &[record])
-                .unwrap()
-                .is_empty()
-        );
+        assert!(review(campaign.path(), &enabled(&folder), &[record]).is_empty());
     }
 
     #[test]
@@ -3415,15 +3424,13 @@ mod tests {
         let folder = package_with(shared.path(), "", WORDS);
         let destinations = enabled(&folder);
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &records[0]);
         assert!(!sheet_uses(&records[0], campaign.path(), WAND));
         assert_eq!(
             fs::read_to_string(folder.join("Items/Rod.md")).unwrap(),
             package_note("", WORDS)
         );
-        let proposals = check(campaign.path(), &destinations, &records).unwrap();
+        let proposals = review(campaign.path(), &destinations, &records);
         assert_eq!(proposals.len(), 1);
         assert_eq!(proposals[0].key, IDENTITY);
         assert_eq!(proposals[0].change, to_rod());
@@ -3491,9 +3498,7 @@ mod tests {
         let record = with_words();
         let old = old_note(&record, campaign.path());
         let destinations = enabled(&folder);
-        record
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &record);
         // The old folder is empty and archived, the campaign package has it, and no package changed.
         assert!(!old.exists());
         assert!(old.with_extension("md.splat-archive").exists());
@@ -3503,7 +3508,7 @@ mod tests {
             before
         );
         let records = [record];
-        let proposals = check(campaign.path(), &destinations, &records).unwrap();
+        let proposals = review(campaign.path(), &destinations, &records);
         assert_eq!(proposals.len(), 1);
         assert_eq!(proposals[0].change, to_rod());
         assert_eq!(proposals[0].blocked, None);
@@ -3573,7 +3578,7 @@ mod tests {
                     only: None,
                 }],
             );
-            let fresh = check(campaign.path(), &now, &records).unwrap();
+            let fresh = review(campaign.path(), &now, &records);
             assert_eq!(fresh.len(), 1, "{change}: {fresh:?}");
             if *change == "a second file with the same id" {
                 // R7: a target id that two files of its package hold blocks the move.
@@ -3603,10 +3608,7 @@ mod tests {
             fs::write(&rod, &rod_text).unwrap();
             fs::write(&manifest, &manifest_text).unwrap();
         }
-        assert_eq!(
-            check(campaign.path(), &destinations, &records).unwrap(),
-            proposals
-        );
+        assert_eq!(review(campaign.path(), &destinations, &records), proposals);
 
         let keys = proposals.clone();
         assert_eq!(
@@ -3621,11 +3623,7 @@ mod tests {
                 .unwrap()
                 .contains("equipment:")
         );
-        assert!(
-            check(campaign.path(), &destinations, &records)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(review(campaign.path(), &destinations, &records).is_empty());
     }
 
     fn second_package(root: &Path, id: u128, listed: &str) -> (Uuid, PathBuf) {
@@ -3653,9 +3651,7 @@ mod tests {
         let folder = package(shared.path());
         let (other, other_folder) = second_package(shared.path(), 20, LISTED);
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &records[0]);
         let only_other = || {
             Destinations::new(
                 CAMPAIGN,
@@ -3667,7 +3663,7 @@ mod tests {
                 }],
             )
         };
-        let proposals = check(campaign.path(), &only_other(), &records).unwrap();
+        let proposals = review(campaign.path(), &only_other(), &records);
         assert_eq!(proposals[0].change, Move::ToCampaign);
         let applied = apply(campaign.path(), &only_other(), &records, &proposals);
         assert_eq!(
@@ -3685,7 +3681,7 @@ mod tests {
         let note = campaign_notes(campaign.path(), "item").remove(0);
 
         // The other package is still only a choice, and taking it clears the campaign note.
-        let proposals = check(campaign.path(), &only_other(), &records).unwrap();
+        let proposals = review(campaign.path(), &only_other(), &records);
         assert_eq!(proposals.len(), 1);
         assert!(matches!(&proposals[0].change, Move::ToPackage(name) if name.contains("Other")));
         let applied = apply(campaign.path(), &only_other(), &records, &proposals);
@@ -3703,23 +3699,17 @@ mod tests {
         ));
         assert!(!note.exists());
         assert!(note.with_extension("md.splat-archive").exists());
-        assert!(
-            check(campaign.path(), &only_other(), &records)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(review(campaign.path(), &only_other(), &records).is_empty());
 
         // R14: the cache given to Apply has dropped the item, but the sheet's file still uses
         // the package note. That sheet owes a save too, and its save drops the reference.
         let campaign = tempfile::tempdir().unwrap();
         let record = with_words();
-        record
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &record);
         let mut dropped = record.clone();
         dropped.inventory.clear();
         let records = [dropped];
-        let proposals = check(campaign.path(), &none(), &records).unwrap();
+        let proposals = review(campaign.path(), &none(), &records);
         assert_eq!(proposals[0].change, Move::ToCampaign);
         assert!(sheet_requires(&records[0], campaign.path(), WAND));
         let blocked = block_path_record(campaign.path(), &records[0]);
@@ -3735,7 +3725,7 @@ mod tests {
             "{applied:?}"
         );
         assert_eq!(
-            Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY].owed,
+            read_manifest(campaign.path()).moves[IDENTITY].owed,
             [records[0].definition.splat_id],
             "the sheet that uses the old place owes a save"
         );
@@ -3749,10 +3739,8 @@ mod tests {
         // run refuses the move, and Apply writes nothing.
         let campaign = tempfile::tempdir().unwrap();
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
-        let proposals = check(campaign.path(), &none(), &records).unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &records[0]);
+        let proposals = review(campaign.path(), &none(), &records);
         let future = campaign.path().join(note_path_for(
             "item",
             "Wand",
@@ -3794,9 +3782,7 @@ mod tests {
         let record = with_words();
         old_note(&record, campaign.path());
         let destinations = enabled(&folder);
-        record
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &record);
         let note = campaign_notes(campaign.path(), "item").remove(0);
         let note_id = Entry::parse("note.md", &fs::read_to_string(&note).unwrap())
             .unwrap()
@@ -3837,9 +3823,7 @@ mod tests {
             .save_campaign_copy_to(campaign.path(), &none())
             .unwrap();
         let records = [character(201, "Ash", &[])];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &records[0]);
         let (entries, _) = crate::content::read_directory(campaign.path()).unwrap();
         let wand = entries
             .iter()
@@ -3852,8 +3836,7 @@ mod tests {
             "---\nsplat_schema: [\nsplat_requires:\n- \"[[Wand]]\"\n---\n",
         )
         .unwrap();
-        let rows: Vec<_> = check(campaign.path(), &none(), &records)
-            .unwrap()
+        let rows: Vec<_> = review(campaign.path(), &none(), &records)
             .into_iter()
             .filter(|p| p.change == Move::Forget)
             .collect();
@@ -3905,8 +3888,7 @@ mod tests {
         fs::write(&custom, valid.replacen("---\n", &needs, 1)).unwrap();
         let (_, errors) = crate::content::read_directory(campaign.path()).unwrap();
         assert_eq!(errors.len(), 1, "Custom.md fails its check: {errors:?}");
-        let rows: Vec<_> = check(campaign.path(), &none(), &records)
-            .unwrap()
+        let rows: Vec<_> = review(campaign.path(), &none(), &records)
             .into_iter()
             .filter(|p| p.change == Move::Forget)
             .collect();
@@ -3940,8 +3922,7 @@ mod tests {
                 read.known("Custom.md").is_none(),
                 "a note with a dropped value, a key or a link is not known: {spelling}"
             );
-            let rows: Vec<_> = check(campaign.path(), &none(), &records)
-                .unwrap()
+            let rows: Vec<_> = review(campaign.path(), &none(), &records)
                 .into_iter()
                 .filter(|p| p.change == Move::Forget)
                 .collect();
@@ -3965,16 +3946,11 @@ mod tests {
         // archived in either case.
         let campaign = tempfile::tempdir().unwrap();
         let mut record = with_words();
-        record
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &record);
         let note = campaign_notes(campaign.path(), "item").remove(0);
         record.inventory.clear();
-        record
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
-        let reviewed: Vec<_> = check(campaign.path(), &none(), &[record])
-            .unwrap()
+        save_sheet(campaign.path(), &none(), &record);
+        let reviewed: Vec<_> = review(campaign.path(), &none(), &[record])
             .into_iter()
             .filter(|p| p.kind == "item")
             .collect();
@@ -4004,7 +3980,7 @@ mod tests {
         );
         assert!(note.exists() && !note.with_extension("md.splat-archive").exists());
         fs::remove_file(&custom).unwrap();
-        let mut manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+        let mut manifest = read_manifest(campaign.path());
         let Op::Forget {
             route: Some(held), ..
         } = &reviewed[0].op
@@ -4026,9 +4002,7 @@ mod tests {
         // found, and the read is partial: one blocked row says it cannot be checked.
         let campaign = tempfile::tempdir().unwrap();
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &records[0]);
         let holder = campaign_notes(campaign.path(), "item").remove(0);
         let original = fs::read_to_string(&holder).unwrap();
         let holder_id = Entry::parse("note.md", &original).unwrap().id;
@@ -4041,7 +4015,7 @@ mod tests {
         let relative = relative(campaign.path(), &holder);
         // F2: where a package can take its key, the one shared move is blocked with the file,
         // and there is no row of its own (one fact, one row).
-        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let rows = review(campaign.path(), &enabled(&folder), &records);
         assert_eq!(
             rows.iter()
                 .map(|p| (&p.change, p.blocked.as_deref()))
@@ -4049,7 +4023,7 @@ mod tests {
             [(&to_rod(), Some(unreadable_words(&relative).as_str()))]
         );
         // With no package for its key, its own row says it cannot be checked.
-        let rows = check(campaign.path(), &none(), &records).unwrap();
+        let rows = review(campaign.path(), &none(), &records);
         let unknown: Vec<_> = rows.iter().filter(|p| p.change == Move::Unknown).collect();
         assert_eq!(unknown.len(), 1, "{rows:?}");
         assert_eq!(
@@ -4076,14 +4050,14 @@ mod tests {
         )
         .unwrap();
         fs::write(holder.with_file_name("Wand copy.md"), &original).unwrap();
-        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let rows = review(campaign.path(), &enabled(&folder), &records);
         assert_eq!(
             rows.iter()
                 .map(|p| (&p.change, p.blocked.as_deref()))
                 .collect::<Vec<_>>(),
             [(&to_rod(), Some(unreadable_words(&relative).as_str()))]
         );
-        let rows = check(campaign.path(), &none(), &records).unwrap();
+        let rows = review(campaign.path(), &none(), &records);
         assert_eq!(
             rows.iter()
                 .filter(|p| p.name == "Wand")
@@ -4105,7 +4079,7 @@ mod tests {
         .unwrap();
         let read = crate::content::read_folder(campaign.path()).unwrap();
         assert!(read.known(&relative).is_some(), "{:?}", read.errors);
-        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let rows = review(campaign.path(), &enabled(&folder), &records);
         assert_eq!(
             rows.iter()
                 .map(|p| (&p.change, p.blocked.as_deref()))
@@ -4122,9 +4096,7 @@ mod tests {
         let path = folder.join("Items/Rod.md");
         let original = fs::read_to_string(&path).unwrap();
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &records[0]);
         fs::write(&path, &original).unwrap();
         let limited = Destinations::new(
             CAMPAIGN,
@@ -4135,12 +4107,10 @@ mod tests {
                 only: Some(Vec::new()),
             }],
         );
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &limited)
-            .unwrap();
+        save_sheet(campaign.path(), &limited, &records[0]);
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         assert_eq!(
-            check(campaign.path(), &limited, &records).unwrap()[0].change,
+            review(campaign.path(), &limited, &records)[0].change,
             Move::ToCampaign
         );
     }
@@ -4211,10 +4181,8 @@ mod tests {
             let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let folder = package(shared.path());
             let records = [with_words()];
-            records[0]
-                .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-                .unwrap();
-            let proposals = check(campaign.path(), &none(), &records).unwrap();
+            save_sheet(campaign.path(), &enabled(&folder), &records[0]);
+            let proposals = review(campaign.path(), &none(), &records);
             assert_eq!(proposals[0].change, Move::ToCampaign);
             // The dry run cannot see this: the sheet's save fails at its path record, after
             // the commit and after the sheet itself.
@@ -4231,7 +4199,7 @@ mod tests {
                 "{applied:?}"
             );
             let finish_row = |waiting: &[&str]| {
-                let now = check(campaign.path(), &none(), &records).unwrap();
+                let now = review(campaign.path(), &none(), &records);
                 assert_eq!(now.len(), 1, "{now:?}");
                 assert_eq!(
                     now[0].change,
@@ -4246,11 +4214,8 @@ mod tests {
             fs::remove_dir_all(&record).unwrap();
 
             // A save of another sheet keeps the record as it is.
-            let moves = Manifest::read(&saving(), campaign.path()).unwrap().moves;
-            let routes = Manifest::read(&saving(), campaign.path())
-                .unwrap()
-                .routes
-                .len();
+            let moves = read_manifest(campaign.path()).moves;
+            let routes = read_manifest(campaign.path()).routes.len();
             character(
                 301,
                 "Cedar",
@@ -4262,7 +4227,7 @@ mod tests {
             )
             .save_campaign_copy_to(campaign.path(), &none())
             .unwrap();
-            let after = Manifest::read(&saving(), campaign.path()).unwrap();
+            let after = read_manifest(campaign.path());
             assert_eq!(
                 after.routes.len(),
                 routes + 1,
@@ -4285,7 +4250,7 @@ mod tests {
                 )
                 .unwrap();
                 let unknown = "Broken.md cannot be read, so Splat cannot tell whether Example is still there.";
-                let now = check(campaign.path(), &none(), &records).unwrap();
+                let now = review(campaign.path(), &none(), &records);
                 assert_eq!(
                     (now[0].change.clone(), now[0].blocked.as_deref()),
                     (
@@ -4307,7 +4272,7 @@ mod tests {
                     "not made again"
                 );
                 assert_eq!(
-                    Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY].owed,
+                    read_manifest(campaign.path()).moves[IDENTITY].owed,
                     [records[0].definition.splat_id],
                     "not paid"
                 );
@@ -4323,7 +4288,7 @@ mod tests {
                 .unwrap();
                 let read = crate::content::read_folder(campaign.path()).unwrap();
                 assert!(read.known("Broken.md").is_some(), "{:?}", read.errors);
-                let now = check(campaign.path(), &none(), &records).unwrap();
+                let now = review(campaign.path(), &none(), &records);
                 assert_eq!(
                     now[0].blocked.as_deref(),
                     Some(unknown),
@@ -4347,7 +4312,7 @@ mod tests {
                 let saved = fs::read_to_string(&path).unwrap();
                 fs::write(&path, "---\nsplat_schema: [\n---\n").unwrap();
                 let unknown = "Characters/D&D Beyond/Example.md cannot be read, so Splat cannot tell whether Example is still there.";
-                let now = check(campaign.path(), &none(), &records).unwrap();
+                let now = review(campaign.path(), &none(), &records);
                 assert_eq!(
                     (now[0].change.clone(), now[0].blocked.as_deref()),
                     (
@@ -4365,17 +4330,15 @@ mod tests {
                     }
                 );
                 assert_eq!(
-                    Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY].owed,
+                    read_manifest(campaign.path()).moves[IDENTITY].owed,
                     [records[0].definition.splat_id],
                     "the record stays"
                 );
                 fs::write(&path, saved).unwrap();
                 // Any later save of the sheet pays: here a refresh from outside Apply.
-                records[0]
-                    .save_campaign_copy_to(campaign.path(), &none())
-                    .unwrap();
+                save_sheet(campaign.path(), &none(), &records[0]);
                 assert!(
-                    Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY]
+                    read_manifest(campaign.path()).moves[IDENTITY]
                         .owed
                         .is_empty()
                 );
@@ -4402,12 +4365,7 @@ mod tests {
                 finish(campaign.path(), &none(), &records, &keys),
                 crate::content::read_directory(campaign.path()).unwrap().1
             );
-            assert!(
-                Manifest::read(&saving(), campaign.path())
-                    .unwrap()
-                    .moves
-                    .contains_key(IDENTITY)
-            );
+            assert!(read_manifest(campaign.path()).moves.contains_key(IDENTITY));
             fs::remove_file(&custom).unwrap();
             let rows = finish_row(&[]);
             let applied = apply(campaign.path(), &none(), &records, &rows);
@@ -4419,12 +4377,7 @@ mod tests {
                 },
                 "{sheet_goes}"
             );
-            assert!(
-                Manifest::read(&saving(), campaign.path())
-                    .unwrap()
-                    .moves
-                    .is_empty()
-            );
+            assert!(read_manifest(campaign.path()).moves.is_empty());
             assert_eq!(
                 records[0].campaign_path(campaign.path()).exists(),
                 !sheet_goes,
@@ -4489,20 +4442,17 @@ mod tests {
                 ),
             ];
             for record in &records {
-                record
-                    .save_campaign_copy_to(campaign.path(), &none())
-                    .unwrap();
+                save_sheet(campaign.path(), &none(), record);
             }
             let olds = campaign_notes(campaign.path(), "item");
             assert_eq!(olds.len(), 2, "two local variants of one ID");
-            let hash_keys: Vec<String> = Manifest::read(&saving(), campaign.path())
-                .unwrap()
+            let hash_keys: Vec<String> = read_manifest(campaign.path())
                 .routes
                 .into_keys()
                 .filter(|key| key != IDENTITY)
                 .collect();
             assert_eq!(hash_keys.len(), 2);
-            let proposals = check(campaign.path(), &enabled(&folder), &records).unwrap();
+            let proposals = review(campaign.path(), &enabled(&folder), &records);
             assert_eq!(proposals.len(), 1, "one row for the ID: {proposals:?}");
             assert_eq!(
                 (
@@ -4527,7 +4477,7 @@ mod tests {
                     ),
                 )
                 .unwrap();
-                let now = check(campaign.path(), &enabled(&folder), &records).unwrap();
+                let now = review(campaign.path(), &enabled(&folder), &records);
                 assert_eq!(
                     now.iter()
                         .find(|p| p.key == IDENTITY)
@@ -4536,7 +4486,7 @@ mod tests {
                         .as_deref(),
                     Some(unreadable_words("Broken.md").as_str())
                 );
-                let manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+                let manifest = read_manifest(campaign.path());
                 assert!(matches!(
                     plan_moves(
                         &saving(),
@@ -4571,7 +4521,7 @@ mod tests {
                     ),
                 )
                 .unwrap();
-                let now = check(campaign.path(), &enabled(&folder), &records).unwrap();
+                let now = review(campaign.path(), &enabled(&folder), &records);
                 assert_eq!(
                     now.iter()
                         .map(|p| (p.key.as_str(), p.blocked.as_deref()))
@@ -4612,7 +4562,7 @@ mod tests {
                 }));
                 faults::disarm();
                 assert!(died.is_err(), "Apply died after its commit");
-                let manifest = Manifest::read(&saving(), copy.path()).unwrap();
+                let manifest = read_manifest(copy.path());
                 assert!(
                     manifest.moves.contains_key(IDENTITY),
                     "the commit is on disk"
@@ -4642,8 +4592,7 @@ mod tests {
                 Outcome::Stale,
                 "a second proposal with the same key"
             );
-            let record =
-                Manifest::read(&saving(), campaign.path()).unwrap().moves[IDENTITY].clone();
+            let record = read_manifest(campaign.path()).moves[IDENTITY].clone();
             let mut paths: Vec<PathBuf> = record
                 .from
                 .iter()
@@ -4655,7 +4604,7 @@ mod tests {
             assert_eq!(paths, expected, "both old paths in the record");
             // R15: the committed route links to its target, for a save while it is away.
             assert_eq!(
-                Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].place,
+                read_manifest(campaign.path()).routes[IDENTITY].place,
                 Place::Package {
                     package: PACKAGE,
                     link: Some(link_to(
@@ -4668,9 +4617,7 @@ mod tests {
                 fs::remove_file(folder.join("Items/Rod.md")).unwrap();
             }
             fs::remove_dir_all(&blocked).unwrap();
-            records[0]
-                .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-                .unwrap();
+            save_sheet(campaign.path(), &enabled(&folder), &records[0]);
             let edited = &olds[0];
             if then == Then::Edited {
                 let text = fs::read_to_string(edited).unwrap();
@@ -4690,7 +4637,7 @@ mod tests {
                 Then::Away => none(),
                 _ => enabled(&folder),
             };
-            let rows = check(campaign.path(), &now, &records).unwrap();
+            let rows = review(campaign.path(), &now, &records);
             let rows: Vec<_> = rows.into_iter().filter(|p| p.key == IDENTITY).collect();
             assert_eq!(
                 rows[0].change,
@@ -4729,18 +4676,13 @@ mod tests {
                     olds.iter()
                         .all(|old| !old.exists() && archive(old).exists())
                 );
-                assert!(
-                    Manifest::read(&saving(), campaign.path())
-                        .unwrap()
-                        .moves
-                        .contains_key(IDENTITY)
-                );
+                assert!(read_manifest(campaign.path()).moves.contains_key(IDENTITY));
                 none()
             } else {
                 now
             };
             let applied = apply(campaign.path(), &now, &records, &rows);
-            let routes = Manifest::read(&saving(), campaign.path()).unwrap().routes;
+            let routes = read_manifest(campaign.path()).routes;
             match then {
                 Then::Plain => {
                     let mut archived = olds.iter().map(archive).collect::<Vec<_>>();
@@ -4760,7 +4702,7 @@ mod tests {
                         hash_keys.iter().all(|key| !routes.contains_key(key)),
                         "both hash routes gone"
                     );
-                    assert!(check(campaign.path(), &now, &records).unwrap().is_empty());
+                    assert!(review(campaign.path(), &now, &records).is_empty());
                 }
                 Then::Edited => {
                     let other = &olds[1];
@@ -4812,12 +4754,7 @@ mod tests {
                         }],
                         "an archived note is not kept"
                     );
-                    assert!(
-                        Manifest::read(&saving(), campaign.path())
-                            .unwrap()
-                            .moves
-                            .is_empty()
-                    );
+                    assert!(read_manifest(campaign.path()).moves.is_empty());
                 }
                 Then::Away | Then::Gone => {
                     assert_eq!(
@@ -4832,13 +4769,8 @@ mod tests {
                             .all(|old| old.exists() && !archive(old).exists())
                     );
                     assert!(hash_keys.iter().all(|key| routes.contains_key(key)));
-                    assert!(
-                        Manifest::read(&saving(), campaign.path())
-                            .unwrap()
-                            .moves
-                            .is_empty()
-                    );
-                    let next = check(campaign.path(), &now, &records).unwrap();
+                    assert!(read_manifest(campaign.path()).moves.is_empty());
+                    let next = review(campaign.path(), &now, &records);
                     assert!(
                         next.iter()
                             .any(|p| p.key == IDENTITY && p.change == Move::ToCampaign),
@@ -4871,9 +4803,7 @@ mod tests {
             character(302, "Elm", &[elm_wand]),
         ];
         for record in &records {
-            record
-                .save_campaign_copy_to(campaign.path(), &none())
-                .unwrap();
+            save_sheet(campaign.path(), &none(), record);
         }
         let records = [
             records[0].clone(),
@@ -4884,7 +4814,7 @@ mod tests {
             .save_campaign_copy_to(campaign.path(), &none())
             .unwrap();
         assert_eq!(campaign_notes(campaign.path(), "item").len(), 3);
-        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let rows = review(campaign.path(), &enabled(&folder), &records);
         assert_eq!(
             rows.len(),
             1,
@@ -4908,7 +4838,7 @@ mod tests {
             "---\nsplat_schema: [\n---\n",
         )
         .unwrap();
-        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let rows = review(campaign.path(), &enabled(&folder), &records);
         assert_eq!(
             rows.iter()
                 .map(|p| (p.key.as_str(), p.blocked.as_deref()))
@@ -4938,10 +4868,8 @@ mod tests {
                 ),
             ],
         )];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
-        let proposals = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        save_sheet(campaign.path(), &none(), &records[0]);
+        let proposals = review(campaign.path(), &enabled(&folder), &records);
         let keys: Vec<&str> = proposals.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(keys, ["item:1:8", "item:1:9"], "{proposals:?}");
         // R8: both moves go to one note, and the commit fails. Only the move whose own change
@@ -4968,7 +4896,7 @@ mod tests {
             [Some(rod.clone()), None],
             "the staff added nothing of its own"
         );
-        let proposals = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let proposals = review(campaign.path(), &enabled(&folder), &records);
         let wand: Vec<_> = proposals
             .iter()
             .filter(|p| p.key == "item:1:8")
@@ -4976,7 +4904,7 @@ mod tests {
             .collect();
         let blocked = block_path_record(campaign.path(), &records[0]);
         let _ = apply(campaign.path(), &enabled(&folder), &records, &wand);
-        let now = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let now = review(campaign.path(), &enabled(&folder), &records);
         assert_eq!(
             now.iter()
                 .map(|p| (p.key.as_str(), matches!(p.change, Move::Finish { .. })))
@@ -4987,7 +4915,7 @@ mod tests {
         fs::remove_dir_all(&blocked).unwrap();
         let applied = apply(campaign.path(), &enabled(&folder), &records, &now);
         assert_eq!(applied.done(), 1, "{applied:?}");
-        let after = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        let after = review(campaign.path(), &enabled(&folder), &records);
         assert!(
             after
                 .iter()
@@ -5021,20 +4949,15 @@ mod tests {
         // route only, and leaves that file where it is.
         let campaign = tempfile::tempdir().unwrap();
         let mut record = with_words();
-        record
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &record);
         let note = campaign_notes(campaign.path(), "item").remove(0);
         record.inventory.clear();
-        record
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &record);
         let elsewhere = campaign.path().join("Elsewhere/Wand.md");
         fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
         fs::rename(&note, &elsewhere).unwrap();
         let records = [record];
-        let rows: Vec<_> = check(campaign.path(), &none(), &records)
-            .unwrap()
+        let rows: Vec<_> = review(campaign.path(), &none(), &records)
             .into_iter()
             .filter(|p| p.kind == "item")
             .collect();
@@ -5064,15 +4987,13 @@ mod tests {
         let shared = tempfile::tempdir().unwrap();
         let folder = package(shared.path());
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(&campaign, &none())
-            .unwrap();
+        save_sheet(&campaign, &none(), &records[0]);
         let proposals = check(&campaign, &enabled(&folder), &records).unwrap();
         let blocked = block_path_record(&campaign, &records[0]);
         let _ = apply(&campaign, &enabled(&folder), &records, &proposals);
         fs::remove_dir_all(&blocked).unwrap();
         // The record is edited to name a note in another folder, which a retire would take.
-        let mut manifest = Manifest::read(&saving(), &campaign).unwrap();
+        let mut manifest = read_manifest(&campaign);
         let old = &mut manifest.moves.get_mut(IDENTITY).unwrap().from[0];
         let text = fs::read_to_string(campaign.join(old.note.as_deref().unwrap())).unwrap();
         fs::create_dir_all(&outside).unwrap();
@@ -5090,9 +5011,7 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, campaign.join(FOLDER).join("Linked")).unwrap();
         let before = tree(&outside);
-        records[0]
-            .save_campaign_copy_to(&campaign, &enabled(&folder))
-            .unwrap();
+        save_sheet(&campaign, &enabled(&folder), &records[0]);
         let rows = check(&campaign, &enabled(&folder), &records).unwrap();
         assert!(
             rows.iter().all(|p| !p.is_holding()),
@@ -5118,8 +5037,7 @@ mod tests {
         let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = package(shared.path());
         let ash = with_words();
-        ash.save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &ash);
         let proposals = check(campaign.path(), &none(), std::slice::from_ref(&ash)).unwrap();
         assert_eq!(proposals[0].change, Move::ToCampaign);
         let applied = apply(
@@ -5129,7 +5047,7 @@ mod tests {
             &proposals,
         );
         assert_eq!(applied.done(), 1);
-        let route = Manifest::read(&saving(), campaign.path()).unwrap().routes[IDENTITY].clone();
+        let route = read_manifest(campaign.path()).routes[IDENTITY].clone();
         let path = route.path().unwrap().to_owned();
         let made = fs::read(campaign.path().join(&path)).unwrap();
         let cedar = character(301, "Cedar", &[(8, "Old Wand", WORDS)]);
@@ -5184,13 +5102,11 @@ mod tests {
         // The character no longer carries the item, so the note has no use.
         let mut record = first.clone();
         record.inventory.clear();
-        record
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &record);
         let records = [record];
         let sheet = records[0].campaign_path(campaign.path());
         let saved = fs::read_to_string(&sheet).unwrap();
-        let proposals = check(campaign.path(), &destinations, &records).unwrap();
+        let proposals = review(campaign.path(), &destinations, &records);
         let keys: Vec<_> = proposals
             .iter()
             .filter(|p| p.change == Move::Forget && p.kind == "item")
@@ -5256,10 +5172,8 @@ mod tests {
         let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = package(shared.path());
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
-        let proposals = check(campaign.path(), &none(), &records).unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &records[0]);
+        let proposals = review(campaign.path(), &none(), &records);
         assert_eq!(proposals[0].change, Move::ToCampaign);
         let sheet = records[0].campaign_path(campaign.path());
         let saved = fs::read_to_string(&sheet).unwrap();
@@ -5276,10 +5190,7 @@ mod tests {
             shared_before,
             "the package is as it was"
         );
-        assert_eq!(
-            check(campaign.path(), &none(), &records).unwrap(),
-            proposals
-        );
+        assert_eq!(review(campaign.path(), &none(), &records), proposals);
 
         fs::write(&sheet, &saved).unwrap();
         let applied = apply(campaign.path(), &none(), &records, &proposals);
@@ -5293,12 +5204,7 @@ mod tests {
             .id;
         assert!(sheet_uses(&records[0], campaign.path(), id));
         assert!(!sheet_uses(&records[0], campaign.path(), WAND));
-        assert!(
-            Manifest::read(&saving(), campaign.path())
-                .unwrap()
-                .moves
-                .is_empty()
-        );
+        assert!(read_manifest(campaign.path()).moves.is_empty());
     }
 
     #[test]
@@ -5306,21 +5212,14 @@ mod tests {
         let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = package(shared.path());
         let record = with_words();
-        record
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
-        let link = |campaign: &Path| match &Manifest::read(&saving(), campaign).unwrap().routes
-            [IDENTITY]
-            .place
-        {
+        save_sheet(campaign.path(), &enabled(&folder), &record);
+        let link = |campaign: &Path| match &read_manifest(campaign).routes[IDENTITY].place {
             Place::Package { link, .. } => link.clone(),
             Place::Campaign { .. } => None,
         };
         let before = link(campaign.path());
         assert!(before.as_deref().unwrap().ends_with("package/Items/Rod.md"));
-        record
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &record);
         assert_eq!(link(campaign.path()), before);
 
         // T5 (#968): the route's note is doubled in its enabled package. A save treats it as
@@ -5330,9 +5229,7 @@ mod tests {
         fs::write(&rod, &original).unwrap();
         fs::write(folder.join("Items/Copy.md"), &original).unwrap();
         let before_files = tree(&folder);
-        record
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &record);
         assert_eq!(tree(&folder), before_files, "no package file changes");
         assert_eq!(link(campaign.path()), before, "the stored link stands");
 
@@ -5348,15 +5245,13 @@ mod tests {
         )
         .unwrap();
         let before_files = tree(&folder);
-        record
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &record);
         assert_eq!(
             tree(&folder),
             before_files,
             "both package files keep their bytes"
         );
-        let route = Manifest::read(&saving(), campaign.path()).unwrap();
+        let route = read_manifest(campaign.path());
         assert!(
             route.routes.values().all(|route| route.package().is_none()),
             "{:?}",
@@ -5464,7 +5359,7 @@ mod tests {
                     scope.spawn(move || record.save_campaign_copy_to(path, &none()).unwrap());
                 }
             });
-            let routes = Manifest::read(&saving(), campaign.path()).unwrap().routes;
+            let routes = read_manifest(campaign.path()).routes;
             let items = routes.values().filter(|route| route.kind == "item").count();
             assert_eq!(items, 4);
         }
@@ -5546,22 +5441,18 @@ mod tests {
         let folder = package(shared.path());
         let destinations = enabled(&folder);
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &records[0]);
         let note = campaign_notes(campaign.path(), "item").remove(0);
         // A failed apply leaves this state: the route has moved, and the sheet follows it.
-        let mut manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+        let mut manifest = read_manifest(campaign.path());
         manifest.routes.retain(|_, route| route.kind != "item");
         let text = manifest.text(CAMPAIGN).unwrap();
         fs::write(campaign.path().join(MANIFEST), text).unwrap();
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &records[0]);
         assert!(sheet_uses(&records[0], campaign.path(), WAND));
         assert!(note.exists());
 
-        let proposals = check(campaign.path(), &destinations, &records).unwrap();
+        let proposals = review(campaign.path(), &destinations, &records);
         assert_eq!(proposals.len(), 1);
         assert_eq!(proposals[0].change, Move::Forget);
         assert!(proposals[0].key.starts_with(UNROUTED));
@@ -5573,7 +5464,7 @@ mod tests {
         let backup = campaign.path().join("A-backup/Kept.md");
         fs::create_dir_all(backup.parent().unwrap()).unwrap();
         fs::write(&backup, &text).unwrap();
-        let blocked = check(campaign.path(), &destinations, &records).unwrap();
+        let blocked = review(campaign.path(), &destinations, &records);
         assert_eq!(blocked.len(), 1);
         assert!(
             blocked[0].blocked.as_deref().is_some_and(|why| why
@@ -5598,11 +5489,7 @@ mod tests {
         );
         assert!(!note.exists());
         assert_eq!(fs::read_to_string(&archive).unwrap(), text);
-        assert!(
-            check(campaign.path(), &destinations, &records)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(review(campaign.path(), &destinations, &records).is_empty());
     }
 
     #[test]
@@ -5616,7 +5503,7 @@ mod tests {
             .save_campaign_copy_to(campaign.path(), &destinations)
             .unwrap();
         // This definition has a second ID, as one rule on two source records can.
-        let mut manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+        let mut manifest = read_manifest(campaign.path());
         let route = manifest
             .routes
             .values_mut()
@@ -5628,7 +5515,7 @@ mod tests {
         let note = campaign_notes(campaign.path(), "item").remove(0);
 
         let records = [first];
-        let proposals = check(campaign.path(), &destinations, &records).unwrap();
+        let proposals = review(campaign.path(), &destinations, &records);
         let keys = proposals.clone();
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert_eq!(
@@ -5641,11 +5528,7 @@ mod tests {
         assert!(sheet_uses(&records[0], campaign.path(), WAND));
         assert!(!note.exists());
         assert!(note.with_extension("md.splat-archive").exists());
-        assert!(
-            check(campaign.path(), &destinations, &records)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(review(campaign.path(), &destinations, &records).is_empty());
     }
 
     /// F5: the check walks each note's references once. Doubling the notes outside the
@@ -5655,9 +5538,7 @@ mod tests {
         let walk = |unrelated: usize| {
             let campaign = tempfile::tempdir().unwrap();
             let records = [with_words()];
-            records[0]
-                .save_campaign_copy_to(campaign.path(), &none())
-                .unwrap();
+            save_sheet(campaign.path(), &none(), &records[0]);
             fs::create_dir_all(campaign.path().join("World")).unwrap();
             for at in 0..unrelated {
                 fs::write(
@@ -5675,7 +5556,7 @@ mod tests {
                 .unwrap();
             }
             proof::WALKED.with(|count| count.set(0));
-            check(campaign.path(), &none(), &records).unwrap();
+            review(campaign.path(), &none(), &records);
             proof::WALKED.with(std::cell::Cell::get)
         };
         let (once, twice) = (walk(100), walk(200));
@@ -5690,16 +5571,12 @@ mod tests {
         let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = package(shared.path());
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
-        let proposals = check(campaign.path(), &none(), &records).unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &records[0]);
+        let proposals = review(campaign.path(), &none(), &records);
         assert_eq!(proposals.len(), 1);
         assert_eq!(proposals[0].change, Move::ToCampaign);
         // A refresh follows the route that stands.
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &records[0]);
         assert!(sheet_uses(&records[0], campaign.path(), WAND));
         assert!(campaign_notes(campaign.path(), "item").is_empty());
 
@@ -5713,14 +5590,10 @@ mod tests {
         );
         assert!(!sheet_uses(&records[0], campaign.path(), WAND));
         assert_eq!(campaign_notes(campaign.path(), "item").len(), 1);
-        assert!(
-            check(campaign.path(), &none(), &records)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(review(campaign.path(), &none(), &records).is_empty());
         // The package note keeps the ID, so it can take the entry again.
         assert_eq!(
-            check(campaign.path(), &enabled(&folder), &records).unwrap()[0].change,
+            review(campaign.path(), &enabled(&folder), &records)[0].change,
             to_rod()
         );
     }
@@ -5732,14 +5605,12 @@ mod tests {
         let records = [with_words()];
         old_note(&records[0], campaign.path());
         let destinations = enabled(&folder);
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &records[0]);
         let note = campaign_notes(campaign.path(), "item").remove(0);
         let text = fs::read_to_string(&note).unwrap();
 
         fs::write(&note, format!("{text}Mine.\n")).unwrap();
-        let proposals = check(campaign.path(), &destinations, &records).unwrap();
+        let proposals = review(campaign.path(), &destinations, &records);
         assert_eq!(
             proposals[0].blocked.as_deref(),
             Some("It has personal notes.")
@@ -5756,7 +5627,7 @@ mod tests {
             text.replace("splat_name: Wand", "splat_name: My wand"),
         )
         .unwrap();
-        let proposals = check(campaign.path(), &destinations, &records).unwrap();
+        let proposals = review(campaign.path(), &destinations, &records);
         assert_eq!(proposals[0].blocked.as_deref(), Some("It has local edits."));
 
         // The note is found at its route's path with its id, and nowhere else (H2). The DM
@@ -5769,8 +5640,7 @@ mod tests {
             "Orb keeper",
             &[(5, "Orb", "A glass orb that holds grey smoke.")],
         );
-        orb.save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &orb);
         let orb_note = campaign_notes(campaign.path(), "item")
             .into_iter()
             .find(|path| path != &note)
@@ -5781,7 +5651,7 @@ mod tests {
                 .filter(|p| p.name == "Wand")
                 .collect::<Vec<_>>()
         };
-        let reviewed = wand_row(check(campaign.path(), &destinations, &records).unwrap());
+        let reviewed = wand_row(review(campaign.path(), &destinations, &records));
         assert_eq!(reviewed.len(), 1, "{reviewed:?}");
         assert_eq!(reviewed[0].blocked, None);
         let moved = note.with_file_name("Moved wand.md");
@@ -5801,13 +5671,13 @@ mod tests {
             package_before,
             "the package note keeps its bytes"
         );
-        let proposals = wand_row(check(campaign.path(), &destinations, &records).unwrap());
+        let proposals = wand_row(review(campaign.path(), &destinations, &records));
         assert_eq!(
             proposals[0].blocked,
             Some(format!("Another note, Orb, is at {}.", relative(&note)))
         );
         fs::remove_file(&note).unwrap();
-        let proposals = wand_row(check(campaign.path(), &destinations, &records).unwrap());
+        let proposals = wand_row(review(campaign.path(), &destinations, &records));
         assert_eq!(
             proposals[0].blocked,
             Some(format!(
@@ -5826,7 +5696,7 @@ mod tests {
 
         // A route's path is a file the DM can edit. One that leaves the campaign package
         // refuses the save, which writes nothing.
-        let mut manifest = Manifest::read(&saving(), campaign.path()).unwrap();
+        let mut manifest = read_manifest(campaign.path());
         let route = manifest
             .routes
             .values_mut()
@@ -5859,9 +5729,7 @@ mod tests {
         let record = with_words();
         old_note(&record, campaign.path());
         let destinations = enabled(&folder);
-        record
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &record);
         let proposals = check(campaign.path(), &destinations, &[]).unwrap();
         assert!(
             proposals[0]
@@ -5885,12 +5753,10 @@ mod tests {
         .unwrap();
         let destinations = enabled(&folder);
         let records = [with_words()];
-        records[0]
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &records[0]);
         // With two candidates it does not guess: the definition goes to the campaign package.
         assert!(!sheet_uses(&records[0], campaign.path(), WAND));
-        let proposals = check(campaign.path(), &destinations, &records).unwrap();
+        let proposals = review(campaign.path(), &destinations, &records);
         assert!(
             proposals[0]
                 .blocked
@@ -6177,7 +6043,7 @@ mod tests {
             let campaign = root.join("campaign");
             let proposals = check(&campaign, &destinations(root), records)
                 .unwrap_or_else(|e| panic!("{at}: S2 {e}"));
-            let manifest = Manifest::read(&saving(), &campaign).unwrap();
+            let manifest = read_manifest(&campaign);
             for (key, moving) in &manifest.moves {
                 assert_eq!(
                     proposals
@@ -6283,7 +6149,7 @@ mod tests {
             at: &str,
         ) {
             let campaign = root.join("campaign");
-            let manifest = Manifest::read(&saving(), &campaign).unwrap();
+            let manifest = read_manifest(&campaign);
             assert_eq!(
                 applied
                     .lines
@@ -6392,9 +6258,7 @@ mod tests {
                 matches!(applied.undo(), Undone::Done { ref kept, ref faults } if kept.is_empty() && faults.is_empty())
             );
             assert_eq!(tree(goal_root.path()), before, "S6: the Undo of the goal");
-            let routes_before = Manifest::read(&saving(), &fixture_root.path().join("campaign"))
-                .unwrap()
-                .routes;
+            let routes_before = read_manifest(&fixture_root.path().join("campaign")).routes;
             let mut visited = BTreeMap::new();
             // What the faulted runs left, so that no check above passes on nothing.
             let (mut with_records, mut unfinished, mut not_done) = (0, 0, 0);
@@ -6437,12 +6301,7 @@ mod tests {
                         assert_eq!(tree(again.path()), before, "{at}: S6 the Undo");
                     }
                     let now = tree(root.path());
-                    with_records += usize::from(
-                        !Manifest::read(&saving(), &campaign)
-                            .unwrap()
-                            .moves
-                            .is_empty(),
-                    );
+                    with_records += usize::from(!read_manifest(&campaign).moves.is_empty());
                     if let Ok(applied) = &result {
                         for line in &applied.lines {
                             unfinished +=
@@ -6505,10 +6364,7 @@ mod tests {
                         "{at}: S5 the archived bytes differ"
                     );
                     assert!(
-                        Manifest::read(&saving(), &campaign)
-                            .unwrap()
-                            .moves
-                            .is_empty(),
+                        read_manifest(&campaign).moves.is_empty(),
                         "{at}: S5 a record is left"
                     );
                     if seen <= n {

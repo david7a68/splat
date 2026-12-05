@@ -18,9 +18,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         } else {
             Type::Body
         };
-        let mut detail = div()
-            .flex()
-            .flex_row()
+        let mut detail = kit::flex_row()
             .flex_wrap()
             .items_baseline()
             .gap_x(XS)
@@ -58,9 +56,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             None => format!("{} · {spoken}", row.title),
         };
         let id = row.id;
-        let content = div()
-            .flex()
-            .flex_col()
+        let content = kit::v_flex()
             .flex_1()
             .min_w_0()
             .py(M / 2.0)
@@ -75,9 +71,8 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .selected(row.selected)
         .child(content);
         if !locked {
-            item = item.on_click(cx.listener(move |root, _, _, cx| {
+            item = item.on_click(kit::clicked(cx, move |root| {
                 root.app.sessions.gv_choose(id);
-                cx.notify();
             }));
         }
         // A row's height follows its wrapped title, at least a Glance target.
@@ -88,12 +83,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     });
     kit::scroll_column(
         "session-list",
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(gpui::px(2.0))
-            .children(rows),
+        kit::v_flex().w_full().gap(gpui::px(2.0)).children(rows),
     )
     .into_any_element()
 }

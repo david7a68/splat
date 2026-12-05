@@ -6,7 +6,7 @@
 use super::super::tile::{Body, Room, View};
 use crate::gui::theme::{Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use gpui::{Context, ElementId, IntoElement, ParentElement, Styled, div};
+use gpui::{Context, ElementId, IntoElement, ParentElement, Styled};
 
 /// The tile.
 pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot>) -> View {
@@ -18,7 +18,7 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
         });
     };
     let strip = run.strip();
-    let mut column = div().flex().flex_col().gap(XS).w_full();
+    let mut column = kit::v_flex().gap(XS).w_full();
     if strip.running {
         column = column
             .child(kit::text(

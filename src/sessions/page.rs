@@ -308,6 +308,34 @@ pub struct Plan<'a> {
     pub tables: &'a [crate::roll_table::Table],
 }
 
+#[cfg(test)]
+impl Plan<'_> {
+    /// A plan with no fight or party, at the revisions the test controls.
+    fn empty(revision: design::memo::Revision) -> Self {
+        static NO_FIGHTS: std::sync::LazyLock<std::collections::HashMap<Uuid, usize>> =
+            std::sync::LazyLock::new(std::collections::HashMap::new);
+        Self {
+            fights: &[],
+            fight_of_run: &NO_FIGHTS,
+            saved_runs: crate::saved_runs::SavedRuns::none(),
+            saved_runs_revision: revision,
+            fights_revision: revision,
+            groups: &[],
+            group_blocked: None,
+            group_open: false,
+            group_discard: &|_| None,
+            arrivals_open: false,
+            blocked: None,
+            run_directory: None,
+            open_run: None,
+            open_state: String::new(),
+            open_encounter: None,
+            party: &[],
+            tables: &[],
+        }
+    }
+}
+
 /// What the previous session left, for the top of this one.
 struct LastTime {
     id: Uuid,
@@ -5382,13 +5410,7 @@ mod tests {
     #[test]
     fn a_selected_session_refuses_a_save_while_the_campaign_folder_is_read_only() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Red Canal".into(),
-            path: dir.path().to_owned(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Red Canal", dir.path());
         let folder = dir.path().join("Sessions");
         fs::create_dir(&folder).unwrap();
         let note = create_note(
@@ -5486,13 +5508,7 @@ mod tests {
         )
         .unwrap();
         let mut sessions = Sessions {
-            campaign: Some(Campaign {
-                id: Uuid::new_v4(),
-                name: "Campaign".into(),
-                path: dir.path().into(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            }),
+            campaign: Some(Campaign::local(Uuid::new_v4(), "Campaign", dir.path())),
             folder: Some(dir.path().into()),
             selected: Some(id),
             draft: Some(Draft::open(&path, id).unwrap()),
@@ -6215,21 +6231,14 @@ mod tests {
 
     #[test]
     fn iter_2_c_read_plan_compacts_groups_and_keeps_prose_and_unknown_links() {
+        let group = crate::encounter_run::RunGroup::empty(
+            Uuid::new_v4(),
+            "Group.md".into(),
+            "Ash Pack".into(),
+        );
         let groups = [std::sync::Arc::new(crate::encounter_run::RunGroup {
-            id: Uuid::new_v4(),
-            path: "Group.md".into(),
-            name: "Ash Pack".into(),
             side: "enemies".into(),
-            encounter: None,
-            encounter_name: None,
-            members: vec![],
-            notes: String::new(),
-            xp: 0,
-            xp_unknown: vec![],
-            unavailable: 0,
-            unavailable_members: vec![],
-            problem: None,
-            warnings: vec![],
+            ..group
         })];
         let fights = [PlanFight {
             unsourced: None,
@@ -6477,13 +6486,11 @@ mod tests {
     fn the_new_session_form_reads_its_template_at_the_press_and_keeps_to_its_campaign() {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
         let [a, b] = [0, 1].map(|at| {
-            let campaign = Campaign {
-                id: Uuid::from_u128(at + 1),
-                name: format!("Campaign {at}"),
-                path: dirs[at as usize].path().into(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            };
+            let campaign = Campaign::local(
+                Uuid::from_u128(at + 1),
+                format!("Campaign {at}"),
+                dirs[at as usize].path(),
+            );
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()
                 .save()
@@ -6615,13 +6622,11 @@ mod tests {
     fn a_folder_move_result_is_its_campaigns_over_a_switch_and_a_lost_folder() {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
         let [a, b] = [0, 1].map(|at| {
-            let campaign = Campaign {
-                id: Uuid::from_u128(at + 1),
-                name: format!("Campaign {at}"),
-                path: dirs[at as usize].path().into(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            };
+            let campaign = Campaign::local(
+                Uuid::from_u128(at + 1),
+                format!("Campaign {at}"),
+                dirs[at as usize].path(),
+            );
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()
                 .save()
@@ -6725,13 +6730,7 @@ mod tests {
         // campaign whose session folder is empty, back, and Save without moving into an empty
         // folder.
         let dir_c = tempfile::tempdir().unwrap();
-        let c = Campaign {
-            id: Uuid::from_u128(3),
-            name: "Campaign 2".into(),
-            path: dir_c.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let c = Campaign::local(Uuid::from_u128(3), "Campaign 2", dir_c.path());
         crate::content_workspace::CampaignDocument::new(&c)
             .unwrap()
             .save()

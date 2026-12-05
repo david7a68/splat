@@ -160,14 +160,13 @@ pub(crate) fn render_strip(
             kit::Button::primary("run-strip-next-turn", "Next turn")
                 .icon(icons::NEXT)
                 .density(Density::Read)
-                .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.next_turn();
                     }
                     root.app
                         .sessions
                         .after_a_step_back_to_note(root.app.notes_gave_way);
-                    cx.notify();
                 })),
         );
     }

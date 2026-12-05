@@ -1,10 +1,11 @@
 //! Parts the Encounters page's views share: the page's acts with the campaign, text measures,
 //! footer lines, a row's `⋯` menu and a row's second line.
 use crate::campaigns::Campaigns;
-use crate::gui::theme::{self, Type, TypeExt, XS, colors};
+use crate::gui::theme::{self, HAIRLINE_WIDTH, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, px,
@@ -39,6 +40,41 @@ pub(super) fn on_page(
         });
         cx.notify();
     })
+}
+
+/// Both editors keep their header, panes and results in one Undo scope.
+pub(super) fn editor_frame(
+    (editor_id, footer_id): (&'static str, &'static str),
+    root: &SplatRoot,
+    head: Div,
+    body: AnyElement,
+    lines: Vec<Line>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let scope = kit::UndoScope::new(editor_id);
+    let footer_lines = footer(footer_id, &scope, lines, cx);
+    scope
+        .surface(div())
+        .flex()
+        .flex_col()
+        .size_full()
+        .min_w_0()
+        .overflow_hidden()
+        .child(room_probe(root.pages.encounters.room.clone()))
+        .child(head)
+        .child(kit::rule())
+        .child(div().flex_1().min_h_0().pt(S).child(body))
+        .when(!footer_lines.is_empty(), |editor| {
+            editor.child(
+                kit::v_flex()
+                    .gap(S)
+                    .pt(S)
+                    .border_t(HAIRLINE_WIDTH)
+                    .border_color(colors().hairline)
+                    .children(footer_lines),
+            )
+        })
+        .into_any_element()
 }
 
 /// A pane's footer lines (`design::outcome::plain`) as kit messages
@@ -92,9 +128,7 @@ pub(super) fn detail_line(detail: &str, status: bool) -> Div {
     let warning = parts
         .iter()
         .position(|part| matches!(*part, "Changed on disk" | "Offered in no fight"));
-    let mut line = div()
-        .flex()
-        .flex_row()
+    let mut line = kit::flex_row()
         .items_baseline()
         .min_w_0()
         .overflow_hidden()
@@ -178,11 +212,11 @@ pub(super) fn side_choice(
         .collect();
     options.push("Other…".to_owned());
     let (picked, pick, open_id) = (named.clone(), on_pick.clone(), id.clone());
-    let mut row = div().flex().flex_row().items_center().gap(theme::S).child(
+    let mut row = kit::h_flex().gap(theme::S).child(
         kit::Dropdown::new(ElementId::Name(id.clone().into()), name, options, chosen)
             .width(px(104.0))
             .density(theme::Density::Read)
-            .on_select(cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
+            .on_select(kit::on_edit(cx, move |root, at: &usize| {
                 match picked.get(*at) {
                     Some(side) => {
                         root.pages.encounters.other_side = None;
@@ -194,7 +228,6 @@ pub(super) fn side_choice(
                         root.pages.encounters.other_focus.set(true);
                     }
                 }
-                cx.notify();
             })),
     );
     if other_open {
@@ -240,23 +273,16 @@ pub(super) fn side_choice(
 pub(super) fn room_probe(
     room: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
 ) -> impl gpui::IntoElement {
-    gpui::canvas(
-        move |bounds, window, _| {
-            let width = bounds.size.width;
-            if room
-                .get()
-                .is_none_or(|old| (f32::from(old) - f32::from(width)).abs() > 0.5)
-            {
-                room.set(Some(width));
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    kit::on_prepaint(move |bounds, window, _| {
+        let width = bounds.size.width;
+        if room
+            .get()
+            .is_none_or(|old| (f32::from(old) - f32::from(width)).abs() > 0.5)
+        {
+            room.set(Some(width));
+            window.refresh();
+        }
+    })
 }
 
 /// Open or close a roster row's form (its fields and Changes, or a missing creature's

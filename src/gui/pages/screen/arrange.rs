@@ -269,11 +269,10 @@ pub(super) fn band(
         shown.at,
     )
     .small()
-    .on_select(cx.listener(move |root, at: &usize, _, cx| {
+    .on_select(kit::on_edit(cx, move |root, at: &usize| {
         if let Some(id) = ids.get(*at) {
             super::show_grid(root, campaign, id);
         }
-        cx.notify();
     }));
     let whole = shown.screen_key();
     let add_grid = kit::Button::quiet("screen-add-grid", "Add grid")
@@ -325,10 +324,7 @@ pub(super) fn band(
                 cx.notify();
             }))
     });
-    let left = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let left = kit::h_flex()
         .gap(S)
         .min_w_0()
         .child(tabs)
@@ -375,29 +371,22 @@ pub(super) fn band(
     // − and + move by the row height's step; a typed height is taken whole, fitted to the step.
     .step(i64::from(screen::RowHeight::STEP))
     .on_enter_or_leave()
-    .on_change(cx.listener(move |root, value: &i64, _, cx| {
+    .on_change(kit::on_edit(cx, move |root, value: &i64| {
         root.app
             .screen_kept
             .keep_row_height(screen::RowHeight::new(*value));
-        cx.notify();
     }));
     let done = kit::Button::primary("screen-arrange-done", "Done")
         .key("Enter")
         .density(Density::Read)
         .on_click(cx.listener(|root, _, window, cx| go(root, Move::Done, window, cx)));
-    let right = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let right = kit::h_flex()
         .gap(S)
         .flex_none()
         .child(super::keys::button())
         .child(add_tile)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(XS)
                 .child(kit::text(Type::Small, colors().muted, "Row height"))
                 .child(row_height)
@@ -458,55 +447,48 @@ fn add(
 pub(super) fn free_cells(geometry: Geometry, occupied: Rc<Occupied>) -> AnyElement {
     let color = colors().faint;
     let dot = f32::from(theme::HAIRLINE_WIDTH) * 2.0;
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let pitch = geometry.gauge.row_height + geometry.gauge.gap;
-            let height = f32::from(bounds.size.height);
-            let clip = window.content_mask().bounds;
-            let top = f32::from(clip.origin.y - bounds.origin.y).max(0.0);
-            let bottom = f32::from(clip.origin.y + clip.size.height - bounds.origin.y).min(height);
-            if bottom <= top || pitch <= 0.0 {
-                return;
+    kit::on_paint(move |bounds, window, _| {
+        let pitch = geometry.gauge.row_height + geometry.gauge.gap;
+        let height = f32::from(bounds.size.height);
+        let clip = window.content_mask().bounds;
+        let top = f32::from(clip.origin.y - bounds.origin.y).max(0.0);
+        let bottom = f32::from(clip.origin.y + clip.size.height - bounds.origin.y).min(height);
+        if bottom <= top || pitch <= 0.0 {
+            return;
+        }
+        let half = geometry.gauge.gap / 2.0;
+        // The row gap under row `row`, for each row whose gap is in view.
+        let first = (top / pitch).floor() as u32;
+        let last = (bottom / pitch).ceil() as u32;
+        for row in first..last {
+            let y = (row + 1) as f32 * pitch - half;
+            if y >= height {
+                break;
             }
-            let half = geometry.gauge.gap / 2.0;
-            // The row gap under row `row`, for each row whose gap is in view.
-            let first = (top / pitch).floor() as u32;
-            let last = (bottom / pitch).ceil() as u32;
-            for row in first..last {
-                let y = (row + 1) as f32 * pitch - half;
-                if y >= height {
-                    break;
+            // The column gap after column `col`: the 12th column has none.
+            for col in 0..screen::COLUMNS - 1 {
+                let free = [
+                    (col, row),
+                    (col + 1, row),
+                    (col, row + 1),
+                    (col + 1, row + 1),
+                ]
+                .into_iter()
+                .any(|(col, row)| occupied.is_free(Cell { col, row }));
+                if !free {
+                    continue;
                 }
-                // The column gap after column `col`: the 12th column has none.
-                for col in 0..screen::COLUMNS - 1 {
-                    let free = [
-                        (col, row),
-                        (col + 1, row),
-                        (col, row + 1),
-                        (col + 1, row + 1),
-                    ]
-                    .into_iter()
-                    .any(|(col, row)| occupied.is_free(Cell { col, row }));
-                    if !free {
-                        continue;
-                    }
-                    let x = (col + 1) as f32 * (geometry.gauge.column + geometry.gauge.gap) - half;
-                    window.paint_quad(gpui::fill(
-                        gpui::Bounds::new(
-                            bounds.origin + gpui::point(px(x - dot / 2.0), px(y - dot / 2.0)),
-                            gpui::size(px(dot), px(dot)),
-                        ),
-                        color,
-                    ));
-                }
+                let x = (col + 1) as f32 * (geometry.gauge.column + geometry.gauge.gap) - half;
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(
+                        bounds.origin + gpui::point(px(x - dot / 2.0), px(y - dot / 2.0)),
+                        gpui::size(px(dot), px(dot)),
+                    ),
+                    color,
+                ));
             }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+        }
+    })
     .into_any_element()
 }
 
@@ -631,20 +613,13 @@ pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opti
 pub(super) fn measure_grid(geometry: Geometry, root: &SplatRoot) -> AnyElement {
     let kept = root.pages.screen.arrange.geometry.clone();
     let scroll = root.pages.screen.grid_scroll.clone();
-    canvas(
-        move |bounds, _, _| {
-            kept.set(Geometry {
-                origin: bounds.origin,
-                scroll: scroll.offset(),
-                ..geometry
-            });
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    kit::on_prepaint(move |bounds, _, _| {
+        kept.set(Geometry {
+            origin: bounds.origin,
+            scroll: scroll.offset(),
+            ..geometry
+        });
+    })
     .into_any_element()
 }
 

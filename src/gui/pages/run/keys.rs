@@ -47,136 +47,116 @@ pub(super) enum RunKey {
 
 /// The run's keys, in the order the Keys panel lists them.
 pub(super) const KEYS: &[KeyRow<RunKey>] = &[
-    KeyRow {
-        action: RunKey::Next,
-        chords: &[Chord::Plain("n")],
-        words: "Next turn",
-    },
-    KeyRow {
-        action: RunKey::Damage,
-        chords: &[Chord::Plain("enter")],
-        words: "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
-    },
-    KeyRow {
-        action: RunKey::Heal,
-        chords: &[Chord::Shift("enter")],
-        words: "Heal the targets by the amount",
-    },
-    KeyRow {
-        action: RunKey::TempHp,
-        chords: &[Chord::Plain("t")],
-        words: "Replace temporary HP with the amount",
-    },
-    KeyRow {
-        action: RunKey::TypeAmount,
-        chords: &[Chord::Digit],
-        words: "Type the amount",
-    },
-    KeyRow {
-        action: RunKey::FocusAmount,
-        chords: &[Chord::Plain("a")],
-        words: "Focus the amount",
-    },
-    KeyRow {
-        action: RunKey::Undo,
-        chords: &[Chord::Plain("u"), Chord::Ctrl("z")],
-        words: "Undo",
-    },
-    KeyRow {
-        action: RunKey::Select,
-        chords: &[Chord::Plain("up"), Chord::Plain("down")],
-        words: "Select another row",
-    },
-    KeyRow {
-        action: RunKey::KeyboardRow,
-        chords: &[Chord::Ctrl("up"), Chord::Ctrl("down")],
-        words: "Move the keyboard\u{2019}s row and keep the targets",
-    },
-    KeyRow {
-        action: RunKey::Target,
-        chords: &[Chord::Plain("space"), Chord::Click(Held::Ctrl)],
-        words: "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
-    },
-    KeyRow {
-        action: RunKey::Half,
-        chords: &[Chord::Plain("h")],
-        words: "Half damage for the target, rounded down",
-    },
-    KeyRow {
-        action: RunKey::RowMenu,
-        chords: &[Chord::Shift("f10"), Chord::Plain("menu")],
-        words: "The row\u{2019}s menu",
-    },
-    KeyRow {
-        action: RunKey::Escape,
-        chords: &[Chord::Plain("escape")],
-        words: "Stop the armed action, or select the current turn again",
-    },
-    KeyRow {
-        action: RunKey::Conditions,
-        chords: &[Chord::Plain("c")],
-        words: "Conditions, with the keyboard there",
-    },
-    KeyRow {
-        action: RunKey::Concentration,
-        chords: &[Chord::Shift("c")],
-        words: "Mark or clear concentration",
-    },
-    KeyRow {
-        action: RunKey::Absent,
-        chords: &[Chord::Shift("a")],
-        words: "Mark absent or present",
-    },
-    KeyRow {
-        action: RunKey::Effect,
-        chords: &[Chord::Plain("e")],
-        words: "Effect",
-    },
-    KeyRow {
-        action: RunKey::HitOffer,
-        chords: &[Chord::Plain("i")],
-        words: "If it hits: put the offered damage in the amount",
-    },
-    KeyRow {
-        action: RunKey::Arm,
-        chords: &[Chord::CtrlDigit],
-        words: "Arm an action; Enter or a click uses it on a row; Escape stops",
-    },
-    KeyRow {
-        action: RunKey::ArmedClick,
-        chords: &[Chord::Click(Held::Shift)],
-        words: "With an action armed, roll with advantage",
-    },
-    KeyRow {
-        action: RunKey::AddToFight,
-        chords: &[Chord::Ctrl("g")],
-        words: "Add to fight",
-    },
-    KeyRow {
-        action: RunKey::RollNpcs,
-        chords: &[Chord::Ctrl("r")],
-        words: "Before combat: roll NPC initiative",
-    },
-    KeyRow {
-        action: RunKey::Lookup,
-        chords: &[Chord::Ctrl("k")],
-        words: "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it",
-    },
-    KeyRow {
-        action: RunKey::BackForward,
-        chords: &[Chord::Alt("left"), Chord::Alt("right")],
-        words: "Back and Forward: in Lookup while you are in it, else between pages",
-    },
-    KeyRow {
-        action: RunKey::Notes,
-        chords: &[Chord::Ctrl("j")],
-        words: "Open or close Notes. Escape also closes them",
-    },
-    KeyRow {
-        action: RunKey::Trackers,
-        chords: &[Chord::Ctrl("t")],
-        words: "Open or close Trackers",
-    },
+    KeyRow::new(RunKey::Next, &[Chord::Plain("n")], "Next turn"),
+    KeyRow::new(
+        RunKey::Damage,
+        &[Chord::Plain("enter")],
+        "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
+    ),
+    KeyRow::new(
+        RunKey::Heal,
+        &[Chord::Shift("enter")],
+        "Heal the targets by the amount",
+    ),
+    KeyRow::new(
+        RunKey::TempHp,
+        &[Chord::Plain("t")],
+        "Replace temporary HP with the amount",
+    ),
+    KeyRow::new(RunKey::TypeAmount, &[Chord::Digit], "Type the amount"),
+    KeyRow::new(
+        RunKey::FocusAmount,
+        &[Chord::Plain("a")],
+        "Focus the amount",
+    ),
+    KeyRow::new(RunKey::Undo, &[Chord::Plain("u"), Chord::Ctrl("z")], "Undo"),
+    KeyRow::new(
+        RunKey::Select,
+        &[Chord::Plain("up"), Chord::Plain("down")],
+        "Select another row",
+    ),
+    KeyRow::new(
+        RunKey::KeyboardRow,
+        &[Chord::Ctrl("up"), Chord::Ctrl("down")],
+        "Move the keyboard\u{2019}s row and keep the targets",
+    ),
+    KeyRow::new(
+        RunKey::Target,
+        &[Chord::Plain("space"), Chord::Click(Held::Ctrl)],
+        "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
+    ),
+    KeyRow::new(
+        RunKey::Half,
+        &[Chord::Plain("h")],
+        "Half damage for the target, rounded down",
+    ),
+    KeyRow::new(
+        RunKey::RowMenu,
+        &[Chord::Shift("f10"), Chord::Plain("menu")],
+        "The row\u{2019}s menu",
+    ),
+    KeyRow::new(
+        RunKey::Escape,
+        &[Chord::Plain("escape")],
+        "Stop the armed action, or select the current turn again",
+    ),
+    KeyRow::new(
+        RunKey::Conditions,
+        &[Chord::Plain("c")],
+        "Conditions, with the keyboard there",
+    ),
+    KeyRow::new(
+        RunKey::Concentration,
+        &[Chord::Shift("c")],
+        "Mark or clear concentration",
+    ),
+    KeyRow::new(
+        RunKey::Absent,
+        &[Chord::Shift("a")],
+        "Mark absent or present",
+    ),
+    KeyRow::new(RunKey::Effect, &[Chord::Plain("e")], "Effect"),
+    KeyRow::new(
+        RunKey::HitOffer,
+        &[Chord::Plain("i")],
+        "If it hits: put the offered damage in the amount",
+    ),
+    KeyRow::new(
+        RunKey::Arm,
+        &[Chord::CtrlDigit],
+        "Arm an action; Enter or a click uses it on a row; Escape stops",
+    ),
+    KeyRow::new(
+        RunKey::ArmedClick,
+        &[Chord::Click(Held::Shift)],
+        "With an action armed, roll with advantage",
+    ),
+    KeyRow::new(RunKey::AddToFight, &[Chord::Ctrl("g")], "Add to fight"),
+    KeyRow::new(
+        RunKey::RollNpcs,
+        &[Chord::Ctrl("r")],
+        "Before combat: roll NPC initiative",
+    ),
+    KeyRow::new(
+        RunKey::Lookup,
+        &[Chord::Ctrl("k")],
+        "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it",
+    ),
+    KeyRow::new(
+        RunKey::BackForward,
+        &[Chord::Alt("left"), Chord::Alt("right")],
+        "Back and Forward: in Lookup while you are in it, else between pages",
+    ),
+    KeyRow::new(
+        RunKey::Notes,
+        &[Chord::Ctrl("j")],
+        "Open or close Notes. Escape also closes them",
+    ),
+    KeyRow::new(
+        RunKey::Trackers,
+        &[Chord::Ctrl("t")],
+        "Open or close Trackers",
+    ),
 ];
 
 /// Where the keyboard is, for the run's keys.

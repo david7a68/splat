@@ -200,12 +200,7 @@ fn line_row(
     let line = lines[at].clone();
     let editing = state.editing == Some(at);
     let row_name = format!("{name} loot line {}", at + 1);
-    let mut row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .min_h(Density::Read.control());
+    let mut row = kit::h_flex().gap(S).min_h(Density::Read.control());
     let mut below = None;
     // A text line's field takes the row; the others leave the room after their words.
     let mut grows = false;
@@ -228,22 +223,19 @@ fn line_row(
                     .name(format!("Rolls on {table}, {row_name}"))
                     .placeholder("1")
                     .width(XXL + S)
-                    .on_change(
-                        cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                            let words = words.to_owned();
-                            let table = count_table.clone();
-                            change(root, &k, &o, &s, |lines, state| {
-                                if let Ok(times) = words.trim().parse::<u32>()
-                                    && (1..=MAX_ROLLS).contains(&times)
-                                    && let Some(line) = lines.get_mut(at)
-                                {
-                                    *line = Loot::Roll { times, key: table }.line();
-                                }
-                                state.count = Some((at, words));
-                            });
-                            cx.notify();
-                        }),
-                    )
+                    .on_change(kit::on_edit(cx, move |root, words: &str| {
+                        let words = words.to_owned();
+                        let table = count_table.clone();
+                        change(root, &k, &o, &s, |lines, state| {
+                            if let Ok(times) = words.trim().parse::<u32>()
+                                && (1..=MAX_ROLLS).contains(&times)
+                                && let Some(line) = lines.get_mut(at)
+                            {
+                                *line = Loot::Roll { times, key: table }.line();
+                            }
+                            state.count = Some((at, words));
+                        });
+                    }))
                     .on_blur({
                         let k = key.to_owned();
                         super::editor::on_key(cx, move |root: &mut SplatRoot| {
@@ -312,16 +304,9 @@ fn line_row(
                             ElementId::Name(format!("loot-item:{key}:{at}").into()),
                             shown,
                         )
-                        .on_click(cx.listener(
-                            move |root: &mut SplatRoot, _, _, cx| {
-                                crate::markdown_view::send_note_link(
-                                    &root.ctx,
-                                    target.clone(),
-                                    None,
-                                );
-                                cx.notify();
-                            },
-                        )),
+                        .on_click(kit::clicked(cx, move |root| {
+                            crate::markdown_view::send_note_link(&root.ctx, target.clone(), None);
+                        })),
                     )
                 }
                 None => row.child(kit::text(Type::Body, c.text, shown)),
@@ -340,21 +325,18 @@ fn line_row(
                     )
                     .name(row_name.clone())
                     .placeholder("What the party finds")
-                    .on_change(
-                        cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                            let words = words.to_owned();
-                            change(root, &k, &o, &s, |lines, state| {
-                                state.editing = Some(at);
-                                if one_cell && words.contains(SEPARATOR) {
-                                    state.reason = Some(loot_editor::NO_SEPARATOR.into());
-                                } else if let Some(line) = lines.get_mut(at) {
-                                    *line = words;
-                                    state.reason = None;
-                                }
-                            });
-                            cx.notify();
-                        }),
-                    )
+                    .on_change(kit::on_edit(cx, move |root, words: &str| {
+                        let words = words.to_owned();
+                        change(root, &k, &o, &s, |lines, state| {
+                            state.editing = Some(at);
+                            if one_cell && words.contains(SEPARATOR) {
+                                state.reason = Some(loot_editor::NO_SEPARATOR.into());
+                            } else if let Some(line) = lines.get_mut(at) {
+                                *line = words;
+                                state.reason = None;
+                            }
+                        });
+                    }))
                     .on_blur({
                         let (k, o, s) = (key.to_owned(), owner.clone(), stored.clone());
                         let root = cx.entity().downgrade();
@@ -402,7 +384,7 @@ fn line_row(
         row.child(div().flex_1())
     }
     .child(menu);
-    let mut block = div().flex().flex_col().child(row);
+    let mut block = kit::v_flex().child(row);
     if let Some(words) = below {
         // Under the key it is about, so the row stays one line.
         block = block.child(div().pl(XL + XXL + L).child(reason(words)));
@@ -441,9 +423,8 @@ where
         let act = picked(table.key.clone());
         menu = menu.item(
             kit::MenuItem::new(format!("{} · {} · {}", table.key, table.dice, table.path))
-                .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     act(root);
-                    cx.notify();
                 })),
         );
     }
@@ -506,20 +487,17 @@ fn add_row(
     )
     .name(format!("Add loot to {name}"))
     .placeholder("Type loot, or find an item or table")
-    .on_change(
-        cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-            let state = root
-                .pages
-                .encounters
-                .loot
-                .entry(field_key.clone())
-                .or_default();
-            state.add = words.to_owned();
-            state.highlight = None;
-            state.reason = None;
-            cx.notify();
-        }),
-    )
+    .on_change(kit::on_edit(cx, move |root, words: &str| {
+        let state = root
+            .pages
+            .encounters
+            .loot
+            .entry(field_key.clone())
+            .or_default();
+        state.add = words.to_owned();
+        state.highlight = None;
+        state.reason = None;
+    }))
     // Enter adds the suggestion the arrows chose, else the typed words. A choice that a
     // refresh took away adds nothing: the words stay and the choice goes, so the DM sees what
     // the next Enter adds.
@@ -571,18 +549,12 @@ fn add_row(
         |table| adder(Some(roll(table)), false),
         cx,
     );
-    let mut block = div().flex().flex_col().gap(XS).child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(S)
-            .child(field)
-            .child(menu),
-    );
+    let mut block = kit::v_flex()
+        .gap(XS)
+        .child(kit::h_flex().gap(S).child(field).child(menu));
     if let Some(sources) = sources.filter(|_| !typed.is_empty()) {
         let (tables, items) = suggestions(sources, &typed);
-        let mut found = div().flex().flex_col();
+        let mut found = kit::v_flex();
         for (label, kind, rows) in [("Roll tables", "table", tables), ("Items", "item", items)] {
             if rows.is_empty() {
                 continue;
@@ -741,8 +713,7 @@ fn suggestion(
         .selected(chosen)
         .child(kit::text(Type::Body, c.text, title))
         .child(kit::text(Type::Small, c.muted, detail))
-        .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             act(root);
-            cx.notify();
         }))
 }

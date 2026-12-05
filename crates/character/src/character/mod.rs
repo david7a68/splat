@@ -27,6 +27,22 @@ mod tests;
 
 /// The version of a cached record. Version 1 also held a note schema number in its definition.
 pub const VERSION: u32 = 2;
+
+fn source_actions(raw: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    raw["actions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(group, actions)| {
+            list(actions)
+                .iter()
+                .map(move |action| (group.as_str(), action))
+        })
+}
+
+fn feature_definition(feature: &Value) -> &Value {
+    feature.get("definition").unwrap_or(feature)
+}
 pub const ABILITIES: [&str; 6] = [
     "strength",
     "dexterity",
@@ -422,12 +438,7 @@ impl EntitySnapshot {
                     .into(),
             );
         }
-        for action in raw["actions"]
-            .as_object()
-            .into_iter()
-            .flat_map(|v| v.values())
-            .flat_map(list)
-        {
+        for (_, action) in source_actions(&raw) {
             let limited = &action["limitedUse"];
             if !limited.is_object() {
                 continue;

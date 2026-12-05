@@ -11,6 +11,7 @@ use super::super::field::{self, LinkPress, Links};
 use super::super::markdown::{DrawnRow, SourceProbe, TaskAct};
 use super::super::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, colors};
 use gpui::{
     Action, App, AppContext as _, Context, Div, Entity, EntityInputHandler as _, FocusHandle,
@@ -986,7 +987,7 @@ impl NoteState {
     /// (`note::painting`). True when the column scrolled.
     pub(super) fn after_paint(&mut self, cx: &mut Context<Self>) -> bool {
         note::painting(|| {
-            let moved = self.bring_caret_into_view(Type::Prose.line(), cx);
+            let moved = self.bring_caret_into_view(Type::Prose.line_px(), cx);
             self.note.revealed();
             moved
         })
@@ -1778,7 +1779,7 @@ impl NoteState {
 
     /// PageUp or PageDown: the column scrolls by its height less one line. The caret stays.
     fn page(&mut self, toward: Toward, cx: &mut Context<Self>) {
-        let line = Type::Prose.line();
+        let line = Type::Prose.line_px();
         let step = (self.scroll.bounds().size.height - line).max(line);
         let offset = self.scroll.offset();
         let lowest = -self.scroll.max_offset().y;

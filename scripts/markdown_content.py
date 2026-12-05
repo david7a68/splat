@@ -3,6 +3,7 @@ import json
 import re
 import yaml
 import mapped_tables
+from markdown_table import render_table
 from schema2_notes import write
 from functools import partial
 
@@ -41,13 +42,24 @@ def title(path):
 
 
 def table(mode, path, headers, rows):
-    return (f'<!-- splat:{mode} path={path} -->\n\n'
-            + '| ' + ' | '.join(headers) + ' |\n'
-            + '| ' + ' | '.join('---' for _ in headers) + ' |\n'
-            + ''.join('| ' + ' | '.join(cell(v) if v is not MISSING else '' for v in row) + ' |\n' for row in rows) + '\n')
+    formatted = ([cell(v) if v is not MISSING else '' for v in row] for row in rows)
+    return f'<!-- splat:{mode} path={path} -->\n\n' + render_table(headers, formatted) + '\n'
 
 
 MISSING = object()
+
+
+def record_table(mode, path, key_label, records, render_child, depth):
+    columns = list(dict.fromkeys(
+        key for _, record in records for key, value in record.items() if compact(value)
+    ))
+    if not columns or not all(any(compact(value) for value in row.values()) for _, row in records):
+        return None
+    rows = ([key, *(row[c] if c in row and compact(row[c]) else MISSING for c in columns)]
+            for key, row in records)
+    details = (render_child(path + '/' + str(key) + '/' + field, value, depth + 1)
+               for key, row in records for field, value in row.items() if not compact(value))
+    return table(mode, path, [key_label, *columns], rows) + ''.join(details)
 
 
 def block(path, value):
@@ -83,14 +95,9 @@ def render_value(path, value, depth=2, *, names=None, current=""):
             return heading + block(path, value)
         # Stat/resource maps with uniform simple rows.
         if path in {'splat_stats', 'splat_resources'} and all(isinstance(v, dict) and v for v in value.values()):
-            columns = list(dict.fromkeys(k for row in value.values() for k, v in row.items() if compact(v)))
-            if columns and all(any(compact(v) for v in row.values()) for row in value.values()):
-                rows = [[k] + [v.get(c, MISSING) if compact(v.get(c)) else MISSING for c in columns] for k,v in value.items()]
-                result = heading + table('map', path, ['Key'] + columns, rows)
-                for key, row in value.items():
-                    for k, v in row.items():
-                        if not compact(v): result += render_child(path+'/'+key+'/'+k, v, depth+1)
-                return result
+            rendered = record_table('map', path, 'Key', value.items(), render_child, depth)
+            if rendered is not None:
+                return heading + rendered
         simple = {k: v for k,v in value.items() if compact(v)}
         complex_values = {k: v for k,v in value.items() if not compact(v)}
         # Keep deeper mechanics together; split features and top-level data.
@@ -100,14 +107,9 @@ def render_value(path, value, depth=2, *, names=None, current=""):
             for k,v in complex_values.items(): result += render_child(path+'/'+k, v, depth+1)
             return result
     if isinstance(value, list) and value and all(isinstance(row, dict) and row for row in value):
-        columns = list(dict.fromkeys(k for row in value for k,v in row.items() if compact(v)))
-        if columns and all(any(k in row and compact(row[k]) for k in columns) for row in value):
-            result = heading + table('rows', path, ['Row'] + columns,
-                [[i] + [row.get(c, MISSING) if compact(row.get(c)) else MISSING for c in columns] for i,row in enumerate(value)])
-            for i,row in enumerate(value):
-                for k,v in row.items():
-                    if not compact(v): result += render_child(path+'/'+str(i)+'/'+k, v, depth+1)
-            return result
+        rendered = record_table('rows', path, 'Row', list(enumerate(value)), render_child, depth)
+        if rendered is not None:
+            return heading + rendered
     return heading + block(path, value)
 
 

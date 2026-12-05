@@ -46,9 +46,7 @@ pub(super) fn render(
     let inner = width - theme::L - theme::HAIRLINE_WIDTH;
     // A long name gives up whole words, keeping its copy number.
     let shown = super::measure::fit_name(window, Type::Title, &title, inner);
-    let mut top = div()
-        .flex()
-        .flex_col()
+    let mut top = kit::v_flex()
         .flex_none()
         .child(
             div()
@@ -70,7 +68,7 @@ pub(super) fn render(
     if run.state.phase == Phase::Setup {
         top = top.children(sync_block(run, cx));
     }
-    let mut body = div().flex().flex_col().w_full().gap(theme::XS);
+    let mut body = kit::v_flex().w_full().gap(theme::XS);
     if !fight && p.shows_death_saves() {
         body = body.child(death_saves(run, index, cx));
     }
@@ -119,9 +117,7 @@ pub(super) fn render(
     } else {
         footer
     };
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .h_full()
         .w(width)
         .flex_none()
@@ -137,9 +133,7 @@ pub(super) fn render(
         }))
         .when(!footer.is_empty(), |panel| {
             panel.child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .flex_none()
                     .gap(theme::S)
                     .pt(theme::S)
@@ -191,11 +185,10 @@ fn tabs(
         <= room;
     let participant =
         kit::Segmented::new("run-panel-tabs", participant_words, chosen(&PARTICIPANT)).on_select(
-            cx.listener(|root: &mut SplatRoot, at: &usize, _, cx| {
+            kit::on_edit(cx, |root, at: &usize| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     run.panel = PARTICIPANT[*at];
                 }
-                cx.notify();
             }),
         );
     let fight: AnyElement = if fits {
@@ -205,11 +198,10 @@ fn tabs(
             FIGHT.map(|(_, label)| label),
             chosen(&panels),
         )
-        .on_select(cx.listener(|root: &mut SplatRoot, at: &usize, _, cx| {
+        .on_select(kit::on_edit(cx, |root, at: &usize| {
             if let Some(run) = root.app.encounters.run_mut() {
                 run.panel = FIGHT[*at].0;
             }
-            cx.notify();
         }))
         .into_any_element()
     } else {
@@ -228,19 +220,14 @@ fn tabs(
                     .on_click(on_run(cx, move |run| run.panel = panel)),
             );
         }
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .child(menu)
             .when(current, |menu| {
                 menu.child(div().h(theme::HAIRLINE_WIDTH).w_full().bg(colors().accent))
             })
             .into_any_element()
     };
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::L)
         .child(div().flex_none().child(participant))
         .child(div().flex_none().child(fight))
@@ -257,14 +244,14 @@ fn arrivals_footer(
         "run-arrivals-footer",
         &super::page_scope(),
         lines,
-        cx.listener(
-            |root: &mut SplatRoot, pressed: &kit::messages::Pressed<view::ArrivalPress>, _, cx| {
+        kit::on_edit(
+            cx,
+            |root, pressed: &kit::messages::Pressed<view::ArrivalPress>| {
                 if let Some(press) = pressed.take()
                     && let Some(run) = root.app.encounters.run_mut()
                 {
                     run.arrival_press(press);
                 }
-                cx.notify();
             },
         ),
     )
@@ -276,21 +263,10 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
     let p = &run.state.participants[index];
     let (successes, failures) = (p.successes, p.failures);
     let name = p.name.clone();
-    div()
-        .flex()
-        .flex_col()
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "Death saves",
-                count: 0,
-            },
-            true,
-        ))
+    kit::v_flex()
+        .child(kit::group_heading("Death saves", 0, true))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::XS)
                 .min_h(Density::Read.control())
                 .child(div().w(px(150.0)).flex_none().child(kit::text(
@@ -349,7 +325,7 @@ fn conflicts(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let mut block = div().flex().flex_col().gap(theme::XS);
+    let mut block = kit::v_flex().gap(theme::XS);
     for row in sync.conflict_rows() {
         let title = match name {
             Some(name) => format!("{name} · {}", row.title),
@@ -366,16 +342,12 @@ fn conflicts(
                 block.child(kit::text(Type::Small, c.text, row.message.clone()))
             })
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .child(value_line("Splat", row.splat.clone()))
                     .child(value_line("D&D Beyond", row.beyond.clone())),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .flex_wrap()
                     .gap(theme::XS)
                     .child(
@@ -417,9 +389,7 @@ fn conflicts(
 
 fn value_line(label: &'static str, value: String) -> impl IntoElement {
     let c = colors();
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .gap(theme::L)
         .child(
             div()
@@ -446,17 +416,9 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
             .get(index)
             .is_some_and(|sync| sync.state() == SyncState::Conflict)
     });
-    let mut block = div()
-        .flex()
-        .flex_col()
+    let mut block = kit::v_flex()
         .gap(theme::XS)
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "D&D Beyond sync",
-                count: 0,
-            },
-            false,
-        ))
+        .child(kit::group_heading("D&D Beyond sync", 0, false))
         .child(kit::text(
             Type::Small,
             c.muted,
@@ -511,15 +473,11 @@ fn changes_block(p: &Participant) -> Option<AnyElement> {
 /// AC, HP and initiative in columns (`vital_columns`).
 fn vitals(columns: &[(&'static str, String)]) -> impl IntoElement {
     let c = colors();
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .gap(theme::XL)
         .py(theme::S)
         .children(columns.iter().map(|(label, value)| {
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .child(kit::text(Type::Label, c.text, *label))
                 .child(kit::text(Type::Stat, c.text, value.clone()))
         }))
@@ -531,7 +489,7 @@ fn reference(root: &SplatRoot, run: &Run, index: usize, cx: &mut Context<SplatRo
     let c = colors();
     let p = &run.state.participants[index];
     let definition = &p.definition;
-    let mut column = div().flex().flex_col().gap(theme::XS).w_full();
+    let mut column = kit::v_flex().gap(theme::XS).w_full();
     column = column.children(super::ended::card_loot(run, index, cx));
     if definition.path == "Made up in this fight" {
         let unknown =
@@ -591,7 +549,7 @@ fn sheet(
         },
         death_saves_shown: p.shows_death_saves(),
     };
-    let mut column = div().flex().flex_col().gap(theme::XS).w_full();
+    let mut column = kit::v_flex().gap(theme::XS).w_full();
     // The death saves are above, below the tabs; the status follows.
     if p.shows_death_saves() {
         column = column.child(kit::gap(theme::L));
@@ -623,9 +581,7 @@ fn sheet(
     {
         let art = run.row_art(&root.ctx, p);
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .items_start()
                 .gap(theme::S)
                 .children(art.map(|path| {
@@ -636,9 +592,7 @@ fn sheet(
                     )
                 }))
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
+                    kit::flex_row()
                         .flex_wrap()
                         .flex_1()
                         .min_w_0()
@@ -675,13 +629,12 @@ fn sheet(
             )
             // The sheet's pages keep one line beside the run.
             .small()
-            .on_select(cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
+            .on_select(kit::on_edit(cx, move |root, at: &usize| {
                 if let Some(run) = root.app.encounters.run_mut()
                     && let Some(page) = numbers.get(*at)
                 {
                     run.sheet_page = *page;
                 }
-                cx.notify();
             })),
         )
         .child(kit::rule());
@@ -708,7 +661,7 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
     }
     let armed = run.armed_view().filter(|_| run.panel_row() == index);
     let name = run.state.participants[index].name.clone();
-    let mut column = div().flex().flex_col().gap(theme::XS);
+    let mut column = kit::v_flex().gap(theme::XS);
     for (at, chip) in chips.into_iter().enumerate() {
         let (detail, facts) = rolls::tile_words(&chip);
         let marked = armed.as_ref().is_some_and(|view| {
@@ -736,10 +689,7 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             // No tab stop, as a sheet's other tiles: nothing brings it into the panel's view on
             // Tab (docs/design-system.md, Known gaps).
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(theme::XS)
                     .child(kit::icon(tile_icon(&chip.link), Type::Body, c.text))
                     .child(div().flex_1().min_w_0().child(kit::text::one_line(
@@ -830,16 +780,11 @@ fn armed_line(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> impl Into
                 .on_click(on_run(cx, move |run| run.armed_action(action)))
         },
     ));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(theme::XS)
         .pl(theme::S)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::XS)
                 .child(kit::icon(icons::ARMED, Type::Small, c.accent))
                 .child(kit::text(Type::Small, c.text, view.status.clone())),
@@ -855,10 +800,7 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
     let death_saves = run.state.participants[run.selected].shows_death_saves();
     let name = run.state.participants[row].name.clone();
     let armed = run.armed_view();
-    let mut line = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let mut line = kit::h_flex()
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
         .flex_none()
@@ -914,9 +856,7 @@ fn conditions(
 ) -> AnyElement {
     let c = colors();
     let p = &run.state.participants[index];
-    let mut grid = div()
-        .flex()
-        .flex_row()
+    let mut grid = kit::flex_row()
         .flex_wrap()
         .gap(theme::XS)
         .max_w(theme::FORM_WIDTH);
@@ -942,7 +882,7 @@ fn conditions(
             ),
         );
     }
-    let mut column = div().flex().flex_col().gap(theme::XS).child(grid);
+    let mut column = kit::v_flex().gap(theme::XS).child(grid);
     // One Exhaustion level, a stepper: each step replaces the last.
     if let Some(at) = p
         .conditions
@@ -956,10 +896,7 @@ fn conditions(
             view::set_exhaustion(index, (level - 1) as u8)
         };
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::S)
                 .child(kit::text(Type::Body, c.text, "Exhaustion level"))
                 .child(
@@ -992,19 +929,10 @@ fn conditions(
             .map(|other| other.name.clone())
     });
     if !custom.is_empty() {
-        column = column.child(kit::heading(
-            kit::Heading::Group {
-                title: "Other effects",
-                count: 0,
-            },
-            false,
-        ));
+        column = column.child(kit::group_heading("Other effects", 0, false));
         for (at, words) in custom {
             column = column.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(theme::S)
                     .min_h(Density::Read.control())
                     .child(
@@ -1066,10 +994,7 @@ fn conditions(
     let escaping = key.clone();
     column = column
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::XS)
                 .max_w(theme::FORM_WIDTH)
                 .child(
@@ -1081,16 +1006,13 @@ fn conditions(
                         .placeholder(placeholder)
                         .name("Other effect")
                         .focus(run.focus_other_effect)
-                        .on_change(
-                            cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                                if let Some(run) = root.app.encounters.run_mut() {
-                                    run.effect_fields.entry(typing.clone()).or_default().words =
-                                        words.to_owned();
-                                    run.focus_other_effect = false;
-                                }
-                                cx.notify();
-                            }),
-                        )
+                        .on_change(kit::on_edit(cx, move |root, words: &str| {
+                            if let Some(run) = root.app.encounters.run_mut() {
+                                run.effect_fields.entry(typing.clone()).or_default().words =
+                                    words.to_owned();
+                                run.focus_other_effect = false;
+                            }
+                        }))
                         .on_enter(super::plain(cx, move |root, _, cx| add(root, cx)))
                         // Escape clears the participant's draft, as in the dock's field.
                         .on_escape(super::plain(cx, move |root, _, cx| {
@@ -1138,19 +1060,9 @@ fn record(
         .max()
         .unwrap_or(1);
     let well = kit::stepper::well_for(window, longest.max(3) + 1);
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .gap(theme::S)
-        .max_w(theme::FORM_WIDTH);
+    let mut column = kit::v_flex().gap(theme::S).max_w(theme::FORM_WIDTH);
     column = column
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "Correct HP",
-                count: 0,
-            },
-            true,
-        ))
+        .child(kit::group_heading("Correct HP", 0, true))
         .child(number_row(
             "Current HP",
             ElementId::Name(format!("run-correct-hp-{}", p.key).into()),
@@ -1184,13 +1096,7 @@ fn record(
         .child(kit::help(
             "You resolve conditions, Concentration, death saves and recovery. Zero HP does not remove a turn.",
         ))
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "Correct initiative",
-                count: 0,
-            },
-            false,
-        ));
+        .child(kit::group_heading("Correct initiative", 0, false));
     if run.state.phase == Phase::Setup {
         // M0169: a modifier, so the signed stepper (`+2`, `−1`; reads `-1` too).
         column = column.child(number_row(
@@ -1236,10 +1142,7 @@ fn record(
         };
         column = column
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(theme::XS)
                     .child(
                         div()
@@ -1254,14 +1157,11 @@ fn record(
                             )
                             .placeholder("Total")
                             .name(format!("Initiative for {}", p.name))
-                            .on_change(cx.listener(
-                                move |root: &mut SplatRoot, words: &str, _, cx| {
-                                    if let Some(run) = root.app.encounters.run_mut() {
-                                        run.setup_inputs.insert(index, super::number_text(words));
-                                    }
-                                    cx.notify();
-                                },
-                            ))
+                            .on_change(kit::on_edit(cx, move |root, words: &str| {
+                                if let Some(run) = root.app.encounters.run_mut() {
+                                    run.setup_inputs.insert(index, super::number_text(words));
+                                }
+                            }))
                             .on_enter(super::plain(cx, move |root, _, cx| set(root, cx))),
                         ),
                     )
@@ -1280,18 +1180,9 @@ fn record(
     let empty = run.note.trim().is_empty();
     let note_text = run.note.clone();
     column = column
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "DM notes",
-                count: 0,
-            },
-            false,
-        ))
+        .child(kit::group_heading("DM notes", 0, false))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::XS)
                 .child(
                     div()
@@ -1306,12 +1197,12 @@ fn record(
                         )
                         .placeholder("What happened")
                         .name("DM note")
-                        .on_change(cx.listener(
-                            |root: &mut SplatRoot, words: &str, _, cx| {
+                        .on_change(kit::on_edit(
+                            cx,
+                            |root, words: &str| {
                                 if let Some(run) = root.app.encounters.run_mut() {
                                     run.note = words.to_owned();
                                 }
-                                cx.notify();
                             },
                         )),
                     ),
@@ -1335,13 +1226,7 @@ fn record(
     }
     if p.definition.fields.contains_key("splat_external") {
         column = column
-            .child(kit::heading(
-                kit::Heading::Group {
-                    title: "D&D Beyond combat sync",
-                    count: 0,
-                },
-                false,
-            ))
+            .child(kit::group_heading("D&D Beyond combat sync", 0, false))
             .child(sync_settings(run, index, window, cx));
     }
     column.into_any_element()
@@ -1372,10 +1257,7 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
     let escaping = key;
     // The button and Enter act on one check (`setup_heal`).
     let refused = run.setup_heal(&p.key).err();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .child(
             div()
@@ -1391,14 +1273,11 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
                 .placeholder("Amount")
                 .name(format!("Heal {} by", p.name))
                 .focus(run.focus_heal)
-                .on_change(
-                    cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.heal_fields.insert(typing.clone(), words.to_owned());
-                        }
-                        cx.notify();
-                    }),
-                )
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        run.heal_fields.insert(typing.clone(), words.to_owned());
+                    }
+                }))
                 .on_enter(super::plain(cx, move |root, _, cx| heal(root, cx)))
                 .on_escape(super::plain(cx, move |root, _, cx| {
                     if let Some(run) = root.app.encounters.run_mut() {
@@ -1447,11 +1326,13 @@ fn number_row(
             cx.notify();
         }
     };
-    let row = div().flex().flex_row().items_center().gap(theme::XS).child(
-        div()
-            .w(px(110.0))
-            .child(kit::text(Type::Small, c.muted, label)),
-    );
+    let row = kit::h_flex()
+        .gap(theme::XS)
+        .child(
+            div()
+                .w(px(110.0))
+                .child(kit::text(Type::Small, c.muted, label)),
+        );
     match value {
         Some(number) => {
             let mut stepper = kit::Stepper::new(id, label, number, range)
@@ -1460,12 +1341,11 @@ fn number_row(
                 .on_enter_or_leave()
                 .on_change({
                     let make = make.clone();
-                    cx.listener(move |root: &mut SplatRoot, to: &i64, _, cx| {
+                    kit::on_edit(cx, move |root, to: &i64| {
                         if let Some(run) = root.app.encounters.run_mut() {
                             let command = make(run, Some(*to));
                             run.run_command(command);
                         }
-                        cx.notify();
                     })
                 });
             if signed {
@@ -1520,9 +1400,7 @@ fn sync_settings(
     let sync = run.syncs.get(&index);
     if !connected {
         let enabled = sync.is_some_and(|sync| sync.enabled);
-        return div()
-            .flex()
-            .flex_col()
+        return kit::v_flex()
             .gap(theme::XS)
             .child(
                 kit::Checkbox::new(
@@ -1555,10 +1433,7 @@ pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
         .into_any_element();
     }
     let copied = run.log_is_copied();
-    let copy = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let copy = kit::h_flex()
         .gap(theme::S)
         .child(
             kit::Button::quiet("run-log-copy", "Copy log")
@@ -1579,9 +1454,7 @@ pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
         .when(copied, |line| {
             line.child(kit::text(Type::Small, c.muted, "Log copied."))
         });
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(px(2.0))
         .child(copy)
         .children(
@@ -1604,25 +1477,20 @@ pub(super) fn prep(
 ) -> AnyElement {
     let c = colors();
     let (prep, technical) = run.prep();
-    let mut column = div().flex().flex_col().gap(theme::XS);
+    let mut column = kit::v_flex().gap(theme::XS);
     if prep.is_empty() {
         column = match run.source {
             Some(id) => {
-                let action = div()
-                    .flex()
-                    .flex_col()
+                let action = kit::v_flex()
                     .child(
                         kit::Button::quiet("run-edit-encounter", "Edit encounter")
                             .line_start()
-                            .on_click(cx.listener(
-                                move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                                    root.ctx.set(crate::requests::EDIT_RUN_ENCOUNTER, id);
-                                    if let Some(run) = root.app.encounters.run_mut() {
-                                        run.prep_refusal = None;
-                                    }
-                                    cx.notify();
-                                },
-                            )),
+                            .on_click(kit::clicked(cx, move |root| {
+                                root.ctx.set(crate::requests::EDIT_RUN_ENCOUNTER, id);
+                                if let Some(run) = root.app.encounters.run_mut() {
+                                    run.prep_refusal = None;
+                                }
+                            })),
                     )
                     .children(run.prep_refusal.as_ref().map(|refusal| {
                         kit::text(Type::Small, c.muted, refusal.reason().to_owned())
@@ -1662,9 +1530,7 @@ pub(super) fn prep(
 /// The Keys tab: the run's keys, from the table the dispatch reads (`keys::KEYS`).
 fn keys(run: &Run) -> AnyElement {
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .pt(theme::XS)
         .child(kit::key_table::panel(super::keys::KEYS))
         .child(kit::gap(theme::XS))
@@ -1686,11 +1552,7 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
     let c = colors();
     // One block for every group, no wider than a list, so the controls keep one column.
     let block = theme::LIST_MEASURE.min(room - theme::SCROLL_BAR_WIDTH);
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .gap(theme::XS)
-        .max_w(theme::LIST_MEASURE);
+    let mut column = kit::v_flex().gap(theme::XS).max_w(theme::LIST_MEASURE);
     if run.groups.as_ref().is_some_and(|groups| !groups.is_empty()) {
         column = column.child(kit::help("Drag a group name to the list, or use Add."));
     }
@@ -1712,9 +1574,7 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
         return column
             .child(kit::label("Encounter groups", 0))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .flex_wrap()
                     .items_center()
                     .gap(theme::XS)
@@ -1750,13 +1610,7 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
         ("For one encounter", offered.other.as_slice()),
     ] {
         if labelled && !list.is_empty() {
-            column = column.child(kit::heading(
-                kit::Heading::Group {
-                    title: heading,
-                    count: list.len(),
-                },
-                false,
-            ));
+            column = column.child(kit::group_heading(heading, list.len(), false));
         }
         if heading == "For one encounter" && !list.is_empty() {
             column = column.child(kit::help(
@@ -1781,11 +1635,9 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     if joins.is_empty() {
         return None;
     }
-    let mut column = div().flex().flex_col().gap(theme::XS).child(kit::heading(
-        kit::Heading::Group {
-            title: "Party not in the fight",
-            count: joins.len(),
-        },
+    let mut column = kit::v_flex().gap(theme::XS).child(kit::group_heading(
+        "Party not in the fight",
+        joins.len(),
         false,
     ));
     for join in joins {
@@ -1798,7 +1650,7 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
             }
             cx.notify();
         };
-        let mut line = div().flex().flex_row().items_center().gap(theme::XS).child(
+        let mut line = kit::h_flex().gap(theme::XS).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -1839,14 +1691,11 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                             )
                             .placeholder("Roll")
                             .name(format!("Initiative total for {name}"))
-                            .on_change(cx.listener(
-                                move |root: &mut SplatRoot, words: &str, _, cx| {
-                                    if let Some(run) = root.app.encounters.run_mut() {
-                                        run.member_totals.insert(id, words.to_owned());
-                                    }
-                                    cx.notify();
-                                },
-                            ))
+                            .on_change(kit::on_edit(cx, move |root, words: &str| {
+                                if let Some(run) = root.app.encounters.run_mut() {
+                                    run.member_totals.insert(id, words.to_owned());
+                                }
+                            }))
                             .on_enter(super::plain(cx, move |root, _, cx| enter(root, cx))),
                         ),
                     )
@@ -1880,10 +1729,7 @@ pub(super) struct GroupDrag {
 impl gpui::Render for GroupDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let c = colors();
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(theme::XS)
             .px(theme::S)
             .h(Density::Read.control())
@@ -1911,14 +1757,11 @@ pub(super) fn group_drop_zone(
         .drag_over::<GroupDrag>(move |style, _, _, _| {
             style.border(theme::FOCUS_WIDTH).border_color(c.accent)
         })
-        .on_drop(
-            cx.listener(|root: &mut SplatRoot, drag: &GroupDrag, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.add_group_from_panel(drag.id);
-                }
-                cx.notify();
-            }),
-        )
+        .on_drop(kit::on_edit(cx, |root, drag: &GroupDrag| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.add_group_from_panel(drag.id);
+            }
+        }))
 }
 
 /// One encounter group in Arrivals (`group_row`): its name, which drags to the initiative list,
@@ -1971,9 +1814,7 @@ fn group_row(
         }
     });
     let answer = heading_fit.line.as_ref().map(|fitted| {
-        let mut words = div()
-            .flex()
-            .flex_row()
+        let mut words = kit::flex_row()
             .flex_wrap()
             .when(!fitted.wrap, |line| line.whitespace_nowrap());
         if !fitted.lead.is_empty() {
@@ -2051,7 +1892,7 @@ fn group_row(
             .with_tooltip_words(hover),
         grip_name,
     );
-    let mut heading = div().flex().flex_row().items_center().w(block).child(grip);
+    let mut heading = kit::h_flex().w(block).child(grip);
     let mut below = None;
     match answer {
         Some(answer) if split.below => {
@@ -2088,10 +1929,7 @@ fn group_row(
         }
         cx.notify();
     });
-    let controls = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let controls = kit::h_flex()
         .gap(theme::XS)
         .w(block)
         .child(
@@ -2117,15 +1955,12 @@ fn group_row(
                     .placeholder("Roll")
                     .name(format!("Initiative total for {name}"))
                     .disabled(group.problem.is_some())
-                    .on_change(
-                        cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                            if let Some(run) = root.app.encounters.run_mut() {
-                                run.group_totals.insert(id, words.to_owned());
-                                run.totals_revision += 1;
-                            }
-                            cx.notify();
-                        }),
-                    )
+                    .on_change(kit::on_edit(cx, move |root, words: &str| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.group_totals.insert(id, words.to_owned());
+                            run.totals_revision += 1;
+                        }
+                    }))
                     .on_enter(on_enter),
                 )
                 .with_tooltip_words("Blank rolls initiative"),
@@ -2141,9 +1976,7 @@ fn group_row(
             .blocked(blocked.clone())
             .on_click(on_run(cx, move |run| run.add_group_from_panel(id))),
         );
-    let mut row = div()
-        .flex()
-        .flex_col()
+    let mut row = kit::v_flex()
         .gap(px(2.0))
         .py(theme::XS)
         .child(heading)
@@ -2185,14 +2018,11 @@ fn group_row(
 /// Find or make up a creature (`add_creature_form`).
 fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let mut column = div().flex().flex_col().gap(theme::XS);
+    let mut column = kit::v_flex().gap(theme::XS);
     if let Some(picked) = run.ad_hoc.picked.clone() {
         column = column
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .child(div().flex_1().min_w_0().child(kit::text::one_line(
                         Type::Strong,
                         c.text,
@@ -2209,10 +2039,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
     } else {
         let typed_any = !run.ad_hoc.query.is_empty();
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::XS)
                 .child(
                     div().key_context("RunField").flex_1().min_w_0().child(
@@ -2220,7 +2047,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                             .search()
                             .placeholder("Find or name a creature…")
                             .name("Find or name a creature")
-                            .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
+                            .on_change(kit::on_edit(cx, |root, words: &str| {
                                 if let Some(run) = root.app.encounters.run_mut() {
                                     run.ad_hoc.query = words.to_owned();
                                     let typed = words.trim().to_lowercase();
@@ -2228,7 +2055,6 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                                         run.ad_hoc.show_all = None;
                                     }
                                 }
-                                cx.notify();
                             })),
                     ),
                 )
@@ -2302,10 +2128,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                  focus: bool,
                  set: fn(&mut crate::encounter_run::ad_hoc::AdHoc, String),
                  cx: &mut Context<SplatRoot>| {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(theme::XS)
             .child(kit::text(Type::Small, c.muted, label))
             .child(
@@ -2314,15 +2137,12 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                         .placeholder(hint)
                         .name(name)
                         .focus(focus)
-                        .on_change(
-                            cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                                if let Some(run) = root.app.encounters.run_mut() {
-                                    set(&mut run.ad_hoc, words.to_owned());
-                                    run.ad_hoc.focus_hp = false;
-                                }
-                                cx.notify();
-                            }),
-                        )
+                        .on_change(kit::on_edit(cx, move |root, words: &str| {
+                            if let Some(run) = root.app.encounters.run_mut() {
+                                set(&mut run.ad_hoc, words.to_owned());
+                                run.ad_hoc.focus_hp = false;
+                            }
+                        }))
                         .on_enter(super::plain(cx, |root, _, cx| {
                             if let Some(run) = root.app.encounters.run_mut() {
                                 run.add_creature_from_form();
@@ -2335,9 +2155,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
     let form = &run.ad_hoc;
     column = column
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .gap(theme::M)
                 .child(field(
@@ -2375,9 +2193,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                 )),
         )
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(theme::M)
@@ -2423,10 +2239,7 @@ fn side_choice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .iter()
         .map(|side| crate::design::reader::human_label(side).into())
         .collect();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .child(kit::text(Type::Small, c.muted, "Side"))
         .child(
@@ -2438,13 +2251,12 @@ fn side_choice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             )
             .width(px(110.0))
             .density(Density::Read)
-            .on_select(cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
+            .on_select(kit::on_edit(cx, move |root, at: &usize| {
                 if let Some(run) = root.app.encounters.run_mut()
                     && let Some(side) = run.sides_to_join().get(*at).cloned()
                 {
                     run.ad_hoc.side = Some(side);
                 }
-                cx.notify();
             })),
         )
 }

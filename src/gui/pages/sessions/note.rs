@@ -643,9 +643,8 @@ fn drawn_editor(
 /// routing for Read and for the editor's drawn blocks and source, so they cannot differ. Every
 /// other link keeps the Reader's own (a web link opens the browser).
 fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut App) + 'static {
-    cx.listener(|root, target: &str, _, cx| {
+    kit::on_edit(cx, |root, target: &str| {
         root.app.sessions.gv_open_link(target);
-        cx.notify();
     })
 }
 
@@ -661,22 +660,16 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
     };
     let measure = frame_width(cx) - frame_edges();
     let find = root.pages.sessions.note.find.clone();
-    let mut column = div().flex().flex_col().gap(S).max_w(measure);
+    let mut column = kit::v_flex().gap(S).max_w(measure);
     if !view.written {
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .child(kit::text(Type::Small, c.muted, "Nothing written yet."))
                 .child(
-                    kit::Link::new("note-read-write", "Write").on_click(cx.listener(
-                        |root, _, _, cx| {
-                            root.app.sessions.gv_write();
-                            cx.notify();
-                        },
-                    )),
+                    kit::Link::new("note-read-write", "Write").on_click(kit::clicked(cx, |root| {
+                        root.app.sessions.gv_write();
+                    })),
                 ),
         );
     } else {
@@ -736,31 +729,23 @@ fn parts(
                         .on_note(link)
                         .into_any_element()
                 }
-                ReadPart::Embed { from, label, words } => div()
-                    .flex()
-                    .flex_col()
+                ReadPart::Embed { from, label, words } => kit::v_flex()
                     .gap(XS)
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
+                        kit::h_flex()
                             .gap(S)
                             .child(kit::text(Type::Small, c.muted, "From"))
                             .child(
                                 kit::Link::new(ElementId::Name(format!("{id}-from").into()), label)
                                     .small()
                                     .wrap()
-                                    .on_click(cx.listener(move |root, _, _, cx| {
-                                        match &from {
-                                            EmbedFrom::Session(session) => {
-                                                root.app.sessions.gv_open_session(*session);
-                                            }
-                                            EmbedFrom::Note(note) => {
-                                                root.app.sessions.gv_open_entry(*note);
-                                            }
+                                    .on_click(kit::clicked(cx, move |root| match &from {
+                                        EmbedFrom::Session(session) => {
+                                            root.app.sessions.gv_open_session(*session);
                                         }
-                                        cx.notify();
+                                        EmbedFrom::Note(note) => {
+                                            root.app.sessions.gv_open_entry(*note);
+                                        }
                                     })),
                             ),
                     )

@@ -249,20 +249,12 @@ impl EntitySnapshot {
         );
         // Keep source descriptions without pretending that prose is a rule implementation.
         for feature in &self.character.features {
-            let d = feature.get("definition").unwrap_or(feature);
+            let d = feature_definition(feature);
             let name = string(&d["name"]);
             if name.is_empty() {
                 continue;
             }
-            let k = format!(
-                "feature_{}",
-                stable_id(&format!(
-                    "{}:{}",
-                    d["entityTypeId"],
-                    id(&d["id"]).unwrap_or_else(|| name.into())
-                ))
-                .simple()
-            );
+            let k = super::rules::feature_key(d);
             gap(
                 &mut gaps,
                 format!("splat_character/features/{k}"),
@@ -279,52 +271,46 @@ impl EntitySnapshot {
                 },
             );
         }
-        for (category, actions) in self.source.raw["actions"]
-            .as_object()
-            .into_iter()
-            .flat_map(|o| o.iter())
-        {
-            for action in list(actions) {
-                let name = string(&action["name"]);
-                if name.is_empty() {
-                    continue;
-                }
-                let k = named_key(&format!("action_{}", key(category)), action);
-                let pool = format!("feature_{}", id(&action["id"]).unwrap_or_else(|| key(name)));
-                gap(
-                    &mut gaps,
-                    format!("splat_character/features/{k}"),
-                    format!(
-                        "{name}: activation and description imported; resolution rules are pending."
+        for (category, action) in source_actions(&self.source.raw) {
+            let name = string(&action["name"]);
+            if name.is_empty() {
+                continue;
+            }
+            let k = named_key(&format!("action_{}", key(category)), action);
+            let pool = format!("feature_{}", id(&action["id"]).unwrap_or_else(|| key(name)));
+            gap(
+                &mut gaps,
+                format!("splat_character/features/{k}"),
+                format!(
+                    "{name}: activation and description imported; resolution rules are pending."
+                ),
+            );
+            sheet.features.insert(
+                k,
+                Feature {
+                    name: name.into(),
+                    description: prose(
+                        action
+                            .get("description")
+                            .filter(|v| !v.is_null())
+                            .unwrap_or(&action["snippet"]),
                     ),
+                    activation: activation(&action["activation"]),
+                    resource: self
+                        .definition
+                        .splat_resources
+                        .contains_key(&pool)
+                        .then_some(pool.clone()),
+                    source_key: id(&action["id"]).unwrap_or_default(),
+                },
+            );
+            if self.definition.splat_resources.contains_key(&pool) {
+                add_recovery(
+                    &mut fields["splat_resources"][&pool],
+                    &action["limitedUse"],
+                    &mut gaps,
+                    &pool,
                 );
-                sheet.features.insert(
-                    k,
-                    Feature {
-                        name: name.into(),
-                        description: prose(
-                            action
-                                .get("description")
-                                .filter(|v| !v.is_null())
-                                .unwrap_or(&action["snippet"]),
-                        ),
-                        activation: activation(&action["activation"]),
-                        resource: self
-                            .definition
-                            .splat_resources
-                            .contains_key(&pool)
-                            .then_some(pool.clone()),
-                        source_key: id(&action["id"]).unwrap_or_default(),
-                    },
-                );
-                if self.definition.splat_resources.contains_key(&pool) {
-                    add_recovery(
-                        &mut fields["splat_resources"][&pool],
-                        &action["limitedUse"],
-                        &mut gaps,
-                        &pool,
-                    );
-                }
             }
         }
         self.profile().apply(&mut sheet, &mut gaps);
@@ -508,11 +494,7 @@ impl EntitySnapshot {
                 prepared: spell["prepared"] == true,
                 always_prepared: spell["alwaysPrepared"] == true,
                 uses_spell_slot: spell["usesSpellSlot"] == true,
-                ability: spell["spellCastingAbilityId"]
-                    .as_u64()
-                    .and_then(|i| i.checked_sub(1))
-                    .and_then(|i| ABILITIES.get(i as usize))
-                    .map(|s| s.to_string()),
+                ability: super::rules::ability(&spell["spellCastingAbilityId"]),
                 save_dc: spell["overrideSaveDc"].as_i64(),
                 cast_at_level: spell["castAtLevel"].as_u64(),
                 restriction: string(&spell["restriction"]).into(),

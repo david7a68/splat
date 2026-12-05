@@ -763,39 +763,25 @@ pub(super) fn page_bounds(window: &Window, cx: &mut App) -> Option<Bounds<Pixels
 /// Tell the window where `target` was painted, at each paint, over its parent's bounds (the
 /// parent is `relative`).
 pub(super) fn register(target: Target) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |bounds, _, window, cx| {
-            if let Target::Text(handle) = &target {
-                // A left press in the text makes it the one the page's Ctrl+F finds in, while
-                // the keyboard stays with the page (`fallback`); a press elsewhere ends that.
-                let handle = handle.clone();
-                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, _| {
-                    if phase.capture() && event.button == gpui::MouseButton::Left {
-                        handle.0.borrow_mut().pressed = bounds.contains(&event.position);
-                    }
-                });
-            }
-            let target = target.clone();
-            drawn(window, cx, |drawn| drawn.targets.push((target, bounds)));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_paint(move |bounds, window, cx| {
+        if let Target::Text(handle) = &target {
+            // A left press in the text makes it the one the page's Ctrl+F finds in, while
+            // the keyboard stays with the page (`fallback`); a press elsewhere ends that.
+            let handle = handle.clone();
+            window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, _| {
+                if phase.capture() && event.button == gpui::MouseButton::Left {
+                    handle.0.borrow_mut().pressed = bounds.contains(&event.position);
+                }
+            });
+        }
+        let target = target.clone();
+        drawn(window, cx, |drawn| drawn.targets.push((target, bounds)));
+    })
 }
 
 /// The page's place (the shell's page area): a target outside it is in the side panel.
 pub fn page_region() -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        |bounds, _, window, cx| drawn(window, cx, |drawn| drawn.page = Some(bounds)),
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_paint(|bounds, window, cx| drawn(window, cx, |drawn| drawn.page = Some(bounds)))
 }
 
 /// The window's Ctrl+F when nothing on the keyboard's path took it, in the part of the window the

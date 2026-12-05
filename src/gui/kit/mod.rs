@@ -10,6 +10,20 @@
 //! root method. Parts that keep GPUI state of their own (a text field's input, an open menu) keep
 //! it with `window.use_keyed_state` under their id, so the caller holds only its own data.
 
+/// A kit part stores its named click handlers as `Option<OnClick>`.
+macro_rules! click_handler {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        pub fn $name(
+            mut self,
+            handler: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+        ) -> Self {
+            self.$name = Some(std::rc::Rc::new(handler));
+            self
+        }
+    };
+}
+
 pub mod button;
 pub mod checkbox;
 pub mod comparison;
@@ -82,17 +96,64 @@ pub use section::Section;
 pub use status::{Status, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
-pub use text::{Heading, gap, heading, icon, label, rule, ruled_heading, text};
+pub use text::{Heading, gap, group_heading, heading, icon, label, rule, ruled_heading, text};
 pub use title::{page_header, page_header_with};
 pub use tooltip::WithTooltip;
 pub use undo_key::{Undo, UndoScope};
 pub use value_block::{HeadingNote, HeadingRow, ValueBlock};
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
 
-use gpui::{IntoElement, ParentElement, SharedString};
+use gpui::{IntoElement, ParentElement, SharedString, Styled};
+
+pub use gpui_base::{h_flex, v_flex};
+
+/// A horizontal flex container with the default cross-axis alignment.
+pub fn flex_row() -> gpui::Div {
+    gpui::div().flex().flex_row()
+}
+
+/// An overlay that measures its parent during layout without taking up space of its own.
+pub(crate) fn on_prepaint(
+    observe: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Canvas<()> {
+    covering_canvas(gpui::canvas(observe, |_, _, _, _| {}))
+}
+
+/// An overlay for drawing or registering input over its parent during paint.
+pub(crate) fn on_paint(
+    paint: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Canvas<()> {
+    covering_canvas(gpui::canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| paint(bounds, window, cx),
+    ))
+}
+
+fn covering_canvas<T>(canvas: gpui::Canvas<T>) -> gpui::Canvas<T> {
+    canvas.absolute().top_0().left_0().size_full()
+}
 
 /// A click handler as the kit takes it.
 pub type OnClick = std::rc::Rc<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>;
+
+/// A click that updates a view and requests a new frame.
+pub fn clicked<V: 'static>(
+    cx: &gpui::Context<V>,
+    change: impl Fn(&mut V) + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    on_edit(cx, move |view, _| change(view))
+}
+
+/// Apply the value from a control to the view, then request a new frame.
+pub fn on_edit<V: 'static, E: ?Sized>(
+    cx: &gpui::Context<V>,
+    change: impl Fn(&mut V, &E) + 'static,
+) -> impl Fn(&E, &mut gpui::Window, &mut gpui::App) + 'static {
+    cx.listener(move |view, event, _, cx| {
+        change(view, event);
+        cx.notify();
+    })
+}
 
 /// A handler with no event (Escape in a dialog, Enter in a field).
 pub type OnAct = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
@@ -159,7 +220,7 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
 /// The harness's record of named targets and where they were last laid out.
 #[cfg(test)]
 pub(crate) mod probe {
-    use gpui::{Bounds, IntoElement, Pixels, SharedString, Styled, canvas};
+    use gpui::{Bounds, IntoElement, Pixels, SharedString};
     use std::cell::RefCell;
 
     thread_local! {
@@ -196,38 +257,24 @@ pub(crate) mod probe {
     /// are painted: the part of its bounds inside the clip that paints it (scroll views, panes).
     /// Nothing is noted when none of it is inside.
     pub(super) fn text(words: SharedString) -> impl IntoElement {
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let seen = bounds.intersect(&window.content_mask().bounds);
-                if seen.size.width > gpui::px(0.0) && seen.size.height > gpui::px(0.0) {
-                    PAINTED.with(|painted| {
-                        painted
-                            .borrow_mut()
-                            .push(Painted::Text(words.clone(), seen));
-                    });
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        super::on_paint(move |bounds, window, _| {
+            let seen = bounds.intersect(&window.content_mask().bounds);
+            if seen.size.width > gpui::px(0.0) && seen.size.height > gpui::px(0.0) {
+                PAINTED.with(|painted| {
+                    painted
+                        .borrow_mut()
+                        .push(Painted::Text(words.clone(), seen));
+                });
+            }
+        })
     }
 
     /// An invisible child as large as its parent, which notes the parent as a cover: text
     /// painted before it, where it overlaps, is not seen.
     pub(super) fn cover() -> impl IntoElement {
-        canvas(
-            |_, _, _| {},
-            |bounds, _, _, _| {
-                PAINTED.with(|painted| painted.borrow_mut().push(Painted::Cover(bounds)));
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        super::on_paint(|bounds, _, _| {
+            PAINTED.with(|painted| painted.borrow_mut().push(Painted::Cover(bounds)));
+        })
     }
 
     /// The text the last frame painted where it is seen: inside its clip and under no later
@@ -262,23 +309,16 @@ pub(crate) mod probe {
     /// An invisible child as large as its parent, which records the parent's bounds and the
     /// room it can be seen in.
     pub(super) fn probe(name: SharedString) -> impl IntoElement {
-        canvas(
-            move |bounds, window, _| {
-                let view = window.content_mask().bounds;
-                TARGETS.with(|targets| {
-                    targets.borrow_mut().push(Target {
-                        name: name.clone(),
-                        bounds,
-                        view,
-                    })
-                });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        super::on_prepaint(move |bounds, window, _| {
+            let view = window.content_mask().bounds;
+            TARGETS.with(|targets| {
+                targets.borrow_mut().push(Target {
+                    name: name.clone(),
+                    bounds,
+                    view,
+                })
+            });
+        })
     }
 
     /// Forget the last frame's targets: `window` draws a frame now (the root does this as each
@@ -322,6 +362,17 @@ pub(crate) mod probe {
                 .filter(|target| target.name.as_ref() == name)
                 .map(|target| target.bounds)
                 .collect()
+        })
+    }
+
+    /// The first matching target in paint order.
+    pub(crate) fn first_name(mut matches: impl FnMut(&str) -> bool) -> Option<String> {
+        TARGETS.with(|targets| {
+            targets
+                .borrow()
+                .iter()
+                .find(|target| matches(&target.name))
+                .map(|target| target.name.to_string())
         })
     }
 

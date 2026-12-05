@@ -5,9 +5,7 @@
 //!
 //! GPUI lays a frame out before it knows where the parent lands, so the scroll lands in the next
 //! frame, which the reveal asks for at once. No scroll the app makes is animated (R43).
-use gpui::{
-    Bounds, IntoElement, ParentElement, Pixels, ScrollHandle, Styled, Window, canvas, div, point,
-};
+use gpui::{Bounds, IntoElement, ParentElement, Pixels, ScrollHandle, Styled, Window, div, point};
 
 /// How a reveal places its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,22 +43,15 @@ pub fn offset_for(
 /// it is drawn.
 pub fn reveal(handle: &ScrollHandle, align: Align) -> impl IntoElement {
     let handle = handle.clone();
-    canvas(
-        move |bounds, window: &mut Window, _| {
-            let view = handle.bounds();
-            let now = handle.offset();
-            let y = offset_for(bounds, view, now.y, handle.max_offset().y, align);
-            if y != now.y {
-                handle.set_offset(point(now.x, y));
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_prepaint(move |bounds, window: &mut Window, _| {
+        let view = handle.bounds();
+        let now = handle.offset();
+        let y = offset_for(bounds, view, now.y, handle.max_offset().y, align);
+        if y != now.y {
+            handle.set_offset(point(now.x, y));
+            window.refresh();
+        }
+    })
 }
 
 /// `element` with a reveal over it while `align` is given.

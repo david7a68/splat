@@ -320,12 +320,31 @@ fn obsidian_for(root: &Path, owner: &Owner) -> bool {
 }
 
 /// What is on disk now, in place of what the draft started from.
-struct DiskChange {
-    /// None when the file has gone, or cannot be read.
-    text: Option<String>,
-    moved_to: Option<String>,
-    /// Why the file is there but cannot be read. The draft cannot be saved over it.
-    fault: Option<FileFault>,
+enum DiskChange {
+    Missing,
+    Unreadable(FileFault),
+    Changed(String),
+    Moved { path: String, text: String },
+}
+
+impl DiskChange {
+    fn at_path(text: Option<String>) -> Self {
+        text.map_or(Self::Missing, Self::Changed)
+    }
+
+    fn fault(&self) -> Option<&FileFault> {
+        match self {
+            Self::Unreadable(fault) => Some(fault),
+            _ => None,
+        }
+    }
+
+    fn moved_to(&self) -> Option<&str> {
+        match self {
+            Self::Moved { path, .. } => Some(path),
+            _ => None,
+        }
+    }
 }
 
 /// What a note's file holds now: its text, None when it has gone, or why it cannot be read.
@@ -1255,47 +1274,34 @@ impl Library {
         };
         // Whether this campaign uses the entry now, and whether the DM chose it, for Undo
         // remove to give back.
-        let used = self.loaded.as_ref().is_some_and(|loaded| {
-            loaded
-                .notes
-                .get(index)
-                .is_some_and(|note| loaded.in_scope(note, Scope::Uses))
-        });
-        let chosen = self.loaded.as_ref().is_some_and(|loaded| {
-            loaded
-                .notes
-                .get(index)
-                .is_some_and(|note| loaded.chose(note))
-        });
-        let Some(mut note) = self
-            .loaded
-            .as_ref()
-            .and_then(|l| l.notes.get(index).cloned())
-        else {
+        let Some(loaded) = &self.loaded else { return };
+        let Some(mut note) = loaded.notes.get(index).cloned() else {
             return;
         };
-        if let Some(path) = change.moved_to {
-            note.path = path;
+        let used = loaded.in_scope(&note, Scope::Uses);
+        let chosen = loaded.chose(&note);
+        if let Some(path) = change.moved_to() {
+            note.path = path.to_owned();
         }
         let draft = self.draft.replace(String::new());
         self.draft_revision += 1;
         self.kept
             .set_discarded((note.owner.key(), note.path.clone(), draft));
-        if let Some(fault) = change.fault {
-            // The note becomes the file as it is: unreadable, with its fault and no text.
-            note.entry = None;
-            note.error = Some(fault.cause().to_owned());
-            note.fault = Some(fault);
-            note.text = crate::design::memo::Revised::default();
-            self.stale = true;
-            if let Some(loaded) = &mut self.loaded {
-                loaded.apply(NoteChange::Edit(index, note));
+        let change = match change {
+            DiskChange::Unreadable(fault) => {
+                // The note becomes the file as it is: unreadable, with its fault and no text.
+                note.entry = None;
+                note.error = Some(fault.cause().to_owned());
+                note.fault = Some(fault);
+                note.text = crate::design::memo::Revised::default();
+                self.stale = true;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.apply(NoteChange::Edit(index, note));
+                }
+                self.matches = None;
+                return;
             }
-            self.matches = None;
-            return;
-        }
-        let change = match change.text {
-            Some(text) => {
+            DiskChange::Changed(text) | DiskChange::Moved { text, .. } => {
                 self.stale = true;
                 match Entry::parse(&note.path, &text) {
                     Ok(entry) => {
@@ -1311,7 +1317,7 @@ impl Library {
                 let _ = self.draft.replace(text);
                 NoteChange::Edit(index, note)
             }
-            None => {
+            DiskChange::Missing => {
                 // The file is gone: the note leaves the list, and Undo gives it back.
                 let _ = self.draft.replace(note.text.as_str());
                 self.kept.set_removed(LetGo {
@@ -1526,11 +1532,7 @@ impl Library {
         {
             match read_disk(root, &note.path) {
                 Err(fault) => {
-                    self.disk_change = Some(DiskChange {
-                        text: None,
-                        moved_to: None,
-                        fault: Some(fault),
-                    });
+                    self.disk_change = Some(DiskChange::Unreadable(fault));
                 }
                 Ok(text) if text.as_deref() != Some(&note.text) => {
                     let moved = (text.is_none()
@@ -1545,19 +1547,14 @@ impl Library {
                             .and_then(|id| moved_note(root, id, &note.path).ok().flatten())
                     })
                     .flatten();
-                    self.disk_change = Some(DiskChange {
-                        text: moved.as_ref().map(|(_, text)| text.clone()).or(text),
-                        moved_to: moved.map(|(path, _)| path),
-                        fault: None,
+                    self.disk_change = Some(match moved {
+                        Some((path, text)) => DiskChange::Moved { path, text },
+                        None => DiskChange::at_path(text),
                     });
                 }
                 // The file reads as the draft's start again: a fault it had is over.
                 Ok(_) => {
-                    if self
-                        .disk_change
-                        .as_ref()
-                        .is_some_and(|change| change.fault.is_some())
-                    {
+                    if matches!(self.disk_change, Some(DiskChange::Unreadable(_))) {
                         self.disk_change = None;
                     }
                 }
@@ -2237,10 +2234,9 @@ impl Library {
                         self.stale = true;
                     }
                     if !same {
-                        self.disk_change = Some(DiskChange {
-                            text: Some(text),
-                            moved_to: Some(moved_to),
-                            fault: None,
+                        self.disk_change = Some(DiskChange::Moved {
+                            path: moved_to,
+                            text,
                         });
                         self.error = Some(PageError::Own(NOTE_CHANGED.clone()));
                         return;
@@ -2258,67 +2254,39 @@ impl Library {
         // ABSENT, which is not the same as an empty file. Save writes the draft as a new
         // manifest only when the path is still free and no other file holds the package's
         // registered identity; it never writes over a file (the no-clobber write).
-        enum Gone {
-            Create,
-            Elsewhere(String),
-            Back(Option<String>),
-            Unread(FileFault),
-            Failed(PageError),
-        }
-        let gone = {
-            let note = &self.loaded.as_ref().unwrap().notes[i];
-            match (&note.owner, note.manifest_gone) {
-                (Owner::Package(module), true) => {
-                    let root = module.path.as_path();
-                    Some(match moved_note(root, module.id, &note.path) {
-                        // The manifest came back under another name: no second one.
-                        Ok(Some((path, _))) => Gone::Elsewhere(path),
-                        Err(error) => Gone::Failed(error),
-                        Ok(None) => match read_disk(root, &note.path) {
-                            Ok(None) => Gone::Create,
-                            // Any file there now, an empty one too: the comparison decides.
-                            Ok(Some(text)) => Gone::Back(Some(text)),
-                            Err(fault) => Gone::Unread(fault),
-                        },
-                    })
-                }
-                _ => None,
-            }
-        };
-        match gone {
-            Some(Gone::Create) => file_gone = true,
-            Some(Gone::Elsewhere(path)) => {
-                self.error = Some(PageError::Own(crate::sentence!(
-                    "Not saved. This package’s manifest is now in {}. Reload from disk to open it there.",
-                    path
-                )));
-                return;
-            }
-            Some(Gone::Failed(error)) => {
-                self.error = Some(error);
-                return;
-            }
-            Some(Gone::Back(text)) => {
-                self.disk_change = Some(DiskChange {
-                    text,
-                    moved_to: None,
-                    fault: None,
-                });
-                return;
-            }
-            Some(Gone::Unread(fault)) => {
-                self.disk_change = Some(DiskChange {
-                    text: None,
-                    moved_to: None,
-                    fault: Some(fault),
-                });
-                return;
-            }
-            None => {}
-        }
-        // The write check reads the identity index, which `Loaded::apply` keeps.
         let loaded = self.loaded.as_ref().unwrap();
         let note = &loaded.notes[i];
+        if note.manifest_gone
+            && let Owner::Package(module) = &note.owner
+        {
+            let root = &module.path;
+            match moved_note(root, module.id, &note.path) {
+                Ok(Some((path, _))) => {
+                    self.error = Some(PageError::Own(crate::sentence!(
+                        "Not saved. This package’s manifest is now in {}. Reload from disk to open it there.",
+                        path
+                    )));
+                    return;
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    return;
+                }
+                Ok(None) => {}
+            }
+            match read_disk(root, &note.path) {
+                Ok(None) => file_gone = true,
+                Ok(Some(text)) => {
+                    self.disk_change = Some(DiskChange::Changed(text));
+                    return;
+                }
+                Err(fault) => {
+                    self.disk_change = Some(DiskChange::Unreadable(fault));
+                    return;
+                }
+            }
+        }
+        // The write check reads the identity index, which `Loaded::apply` keeps.
         let root = note.owner.root().expect("an editable note").to_path_buf();
         let refused = loaded.draft_refusal(i, &Entry::parse(&note.path, &self.draft));
         let result = match &refused {
@@ -2391,18 +2359,10 @@ impl Library {
             Err(e) => match read_disk(&root, &note.path) {
                 // The file is there but cannot be read: the draft stays, the file keeps its bytes.
                 Err(fault) => {
-                    self.disk_change = Some(DiskChange {
-                        text: None,
-                        moved_to: None,
-                        fault: Some(fault),
-                    });
+                    self.disk_change = Some(DiskChange::Unreadable(fault));
                 }
                 Ok(text) if e == NOTE_CHANGED.as_str() => {
-                    self.disk_change = Some(DiskChange {
-                        moved_to: None,
-                        text,
-                        fault: None,
-                    });
+                    self.disk_change = Some(DiskChange::at_path(text));
                 }
                 // The disk refused the write: the draft's state slot says so with Save's reason.
                 Ok(_) if refused.is_none() => {
@@ -4035,7 +3995,7 @@ mod tests {
         library.set_open(Some(selected));
         fs::remove_file(module.path.join("Wolf.md")).unwrap();
         library.refresh_destination(&module.path, &StateContext::new(), &Campaigns::default());
-        assert!(library.disk_change.as_ref().unwrap().moved_to.is_none());
+        assert!(library.disk_change.as_ref().unwrap().moved_to().is_none());
         library.save_selected(false);
         assert!(!module.path.join("Wolf.md").exists());
         assert_eq!(
@@ -4094,13 +4054,11 @@ mod tests {
     fn repaired_package_note_reloads_campaign_uses() {
         let temp = tempfile::tempdir().unwrap();
         let module = create_module(&temp.path().join("package"), "Test package", "test").unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test campaign".into(),
-            path: temp.path().join("campaign"),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(
+            Uuid::new_v4(),
+            "Test campaign",
+            temp.path().join("campaign"),
+        );
         fs::create_dir_all(&campaign.path).unwrap();
         CampaignDocument::new(&campaign).unwrap().save().unwrap();
         let text = note_text("Test rule", "rule", None);
@@ -4468,13 +4426,7 @@ mod tests {
             "Creature · CR 1 · ashen/"
         );
         // Lookalike: another owner's line keeps every part.
-        let campaign = Owner::Campaign(Campaign {
-            id: Uuid::new_v4(),
-            name: "Ashen Marches".into(),
-            path: "ashen".into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        });
+        let campaign = Owner::Campaign(Campaign::local(Uuid::new_v4(), "Ashen Marches", "ashen"));
         assert_eq!(
             reader_kind_line(&campaign, "Creature · CR 1 · Ashen Marches · ashen/"),
             "Creature · CR 1 · Ashen Marches · ashen/"
@@ -4735,13 +4687,7 @@ mod tests {
         // cannot choose between the two files, so the tile does not open the first one.
         let loaded = library.loaded.as_mut().unwrap();
         let copy = Note {
-            owner: Owner::Campaign(Campaign {
-                id: Uuid::new_v4(),
-                name: "Ashen Marches".into(),
-                path: "ashen".into(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            }),
+            owner: Owner::Campaign(Campaign::local(Uuid::new_v4(), "Ashen Marches", "ashen")),
             path: loaded.notes[1].path.clone(),
             text: loaded.notes[1].text.clone(),
             entry: loaded.notes[1].entry.clone(),
@@ -4855,13 +4801,7 @@ mod tests {
             error: None,
             fault: None,
             manifest_gone: false,
-            owner: Owner::Campaign(Campaign {
-                id: Uuid::new_v4(),
-                name: "Ashen Marches".into(),
-                path: "ashen".into(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            }),
+            owner: Owner::Campaign(Campaign::local(Uuid::new_v4(), "Ashen Marches", "ashen")),
         };
         let mut library = Library {
             loaded: Some(Loaded::fixture(vec![note])),
@@ -5308,13 +5248,11 @@ mod tests {
         // M-L0.4a: a campaign with the package's UUID (settings check the two apart) holds a
         // different file at the same path: the package's Undo is not offered there.
         let campaign = Note {
-            owner: Owner::Campaign(Campaign {
-                id: first.id,
-                name: "Campaign".into(),
-                path: temp.path().join("campaign"),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            }),
+            owner: Owner::Campaign(Campaign::local(
+                first.id,
+                "Campaign",
+                temp.path().join("campaign"),
+            )),
             ..note(&first, "a.md")
         };
         assert!(!discard_is_for(Some(&discarded), &campaign));
@@ -5340,13 +5278,11 @@ mod tests {
         };
         vec![
             note(Owner::Package(module(shared, "a"))),
-            note(Owner::Campaign(Campaign {
-                id: shared,
-                name: "B1".into(),
-                path: root.join("b1"),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            })),
+            note(Owner::Campaign(Campaign::local(
+                shared,
+                "B1",
+                root.join("b1"),
+            ))),
             note(Owner::Package(module(Uuid::new_v4(), "b2"))),
         ]
     }
@@ -5679,11 +5615,7 @@ mod tests {
             let index = at(library, name);
             library.set_open(Some(index));
             let _ = library.draft.replace("An unsaved draft.");
-            library.disk_change = Some(DiskChange {
-                text: text.map(str::to_owned),
-                moved_to: None,
-                fault: None,
-            });
+            library.disk_change = Some(DiskChange::at_path(text.map(str::to_owned)));
             library.reload_note_from_disk(index);
         };
         for words in ["A changed file.", "Changed again."] {
@@ -5903,13 +5835,7 @@ mod tests {
             name: "Ashen Marches".into(),
             path: root.path().join("ashen-marches"),
         });
-        let campaign = Owner::Campaign(Campaign {
-            id: shared,
-            name: "Ember".into(),
-            path: root.path().join("ember"),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        });
+        let campaign = Owner::Campaign(Campaign::local(shared, "Ember", root.path().join("ember")));
         let note = |path: &str, text: String, owner: &Owner| Note {
             path: path.into(),
             entry: Entry::parse(path, &text).ok(),
@@ -6016,11 +5942,7 @@ mod tests {
             .unwrap();
         library.set_open(Some(index));
         let _ = library.draft.replace("An unsaved draft.");
-        library.disk_change = Some(DiskChange {
-            text: None,
-            moved_to: None,
-            fault: None,
-        });
+        library.disk_change = Some(DiskChange::Missing);
         library.reload_note_from_disk(index);
         library.kept.set_unregistered(Module {
             id: Uuid::new_v4(),
@@ -6374,13 +6296,7 @@ mod tests {
     const NOT_TEXT: [u8; 3] = [0xff, 0xfe, b'\n'];
 
     fn sd1_campaign(root: &Path) -> Campaign {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test campaign".into(),
-            path: root.join("campaign"),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Test campaign", root.join("campaign"));
         fs::create_dir_all(campaign.path.join("Notes")).unwrap();
         CampaignDocument::new(&campaign).unwrap().save().unwrap();
         campaign
@@ -7208,7 +7124,7 @@ mod tests {
             library
                 .disk_change
                 .as_ref()
-                .and_then(|change| change.fault.as_ref())
+                .and_then(DiskChange::fault)
                 .map(|fault| fault.kind)
         };
         assert_eq!(
@@ -7251,7 +7167,10 @@ mod tests {
             Some(crate::world::file_fault::Kind::NotText),
             "SD1-check"
         );
-        assert!(library.disk_change.as_ref().unwrap().text.is_none());
+        assert!(matches!(
+            library.disk_change,
+            Some(DiskChange::Missing | DiskChange::Unreadable(_))
+        ));
 
         // The file reads as before again: the fault ends and the draft stays.
         fs::write(&file, &text).unwrap();

@@ -100,9 +100,8 @@ fn about_row(
                 .truncate()
                 .child(words),
         )
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             root.app.library.open_about(note);
-            cx.notify();
         }))
 }
 
@@ -112,16 +111,10 @@ pub(super) fn sections_column(
     list: &ListView,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut rows = div().flex().flex_col().w_full();
+    let mut rows = kit::v_flex().w_full();
     for (group_at, group) in list.groups.iter().enumerate() {
         if !group.title.is_empty() {
-            rows = rows.child(kit::heading(
-                kit::Heading::Group {
-                    title: group.title,
-                    count: group.count,
-                },
-                false,
-            ));
+            rows = rows.child(kit::group_heading(group.title, group.count, false));
         }
         for (row_at, row) in group.rows.iter().enumerate() {
             let (section, kind) = (row.section, row.kind);
@@ -132,16 +125,13 @@ pub(super) fn sections_column(
                     row.painted.then_some(row.count),
                     row.selected,
                 )
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     root.app.library.choose_section(section, kind);
-                    cx.notify();
                 })),
             );
         }
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .gap(XS)
         .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
@@ -167,19 +157,14 @@ fn subtitle(words: &str) -> impl IntoElement {
         None => (false, words),
     };
     let (head, folder) = folder_last(rest);
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(XS)
         .min_w_0()
         .when(mark, |line| {
             line.child(kit::icon(icons::WARN, Type::Small, c.result.warning))
         })
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .min_w_0()
                 .ty(Type::Small)
                 .text_color(c.muted)
@@ -213,7 +198,7 @@ pub(super) fn entries_column(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let mut column = div().flex().flex_col().size_full();
+    let mut column = kit::v_flex().size_full();
     if compact {
         let sections: Vec<_> = list.section_choices.iter().map(|(s, _)| *s).collect();
         let chosen = list
@@ -228,9 +213,7 @@ pub(super) fn entries_column(
                 _ => label,
             });
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .gap(S)
                 .pb(XS)
                 .child(div().flex_1().min_w_0().child(scope_menu(root, cx)))
@@ -254,10 +237,7 @@ pub(super) fn entries_column(
     }
     let search = root.app.library.search_text().to_owned();
     column = column.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(S)
             .child(
                 div()
@@ -284,18 +264,17 @@ pub(super) fn entries_column(
                             .search()
                             .placeholder("Search by name or detail…")
                             .name("Search the Library")
-                            .on_change(cx.listener(|root, words: &str, _, cx| {
+                            .on_change(kit::on_edit(cx, |root, words: &str| {
                                 root.app.library.set_search(words);
-                                cx.notify();
                             })),
                     ),
             )
             .when(!search.is_empty(), |line| {
                 line.child(
-                    kit::Button::quiet("library-search-clear", "Clear").on_click(cx.listener(
-                        |root, _, _, cx| {
+                    kit::Button::quiet("library-search-clear", "Clear").on_click(kit::clicked(
+                        cx,
+                        |root| {
                             root.app.library.set_search("");
-                            cx.notify();
                         },
                     )),
                 )
@@ -316,10 +295,10 @@ pub(super) fn entries_column(
                 )
                 .facts(facts)
                 .entries(entries)
-                .on_change(cx.listener(
-                    |root, filter: &splat_content::content::creature_filter::Filter, _, cx| {
+                .on_change(kit::on_edit(
+                    cx,
+                    |root, filter: &splat_content::content::creature_filter::Filter| {
                         root.app.library.set_filter(filter.clone());
-                        cx.notify();
                     },
                 )),
             ),
@@ -327,7 +306,7 @@ pub(super) fn entries_column(
     }
     match list.heading {
         Some((title, count)) => {
-            column = column.child(kit::heading(kit::Heading::Group { title, count }, false));
+            column = column.child(kit::group_heading(title, count, false));
         }
         None => column = column.child(kit::gap(XS)),
     }
@@ -343,9 +322,7 @@ pub(super) fn entries_column(
             column = column.child(kit::gap(S));
         }
         column = column.child(match empty {
-            EmptyList::Package { name, form: true } => div()
-                .flex()
-                .flex_col()
+            EmptyList::Package { name, form: true } => kit::v_flex()
                 .gap(S)
                 .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
                 .child(kit::text(
@@ -361,16 +338,13 @@ pub(super) fn entries_column(
                 Some(
                     kit::Button::secondary("library-empty-new", "New entry")
                         .icon(icons::ADD)
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.library.start_package_entry();
-                            cx.notify();
                         })),
                 ),
             )
             .into_any_element(),
-            EmptyList::Words { words, wider } => div()
-                .flex()
-                .flex_col()
+            EmptyList::Words { words, wider } => kit::v_flex()
                 .items_start()
                 .pl(S)
                 .child(kit::text(Type::Body, c.muted, words.clone()))
@@ -382,9 +356,8 @@ pub(super) fn entries_column(
                         )
                         .density(Density::Read)
                         .line_start()
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.library.search_everything();
-                            cx.notify();
                         })),
                     )
                 })
@@ -452,9 +425,7 @@ pub(super) fn entries_column(
                                     .height(px(crate::design::ENTRY_ROW_HEIGHT))
                                     .selected(entry.selected)
                                     .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
+                                        kit::v_flex()
                                             .flex_1()
                                             .min_w_0()
                                             .child(
@@ -566,42 +537,35 @@ pub(super) fn empty_scope(
 ) -> AnyElement {
     let c = colors();
     let (_, new_form) = root.app.library.forms();
-    let body =
-        if new_form {
-            forms::new_entry(root, window, cx)
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(S)
-                .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
-                .child(kit::text(Type::Title, c.text, "No entries of your own yet"))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .child(kit::text(Type::Body, c.muted, "Copy an "))
-                        .child(kit::link("library-can-use", "entry you can use").on_click(
-                            cx.listener(|root, _, _, cx| {
-                                root.app.library.show_usable();
-                                cx.notify();
-                            }),
-                        ))
-                        .child(kit::text(Type::Body, c.muted, ", or make a new one here.")),
-                )
-                .child(
-                    kit::Button::primary("library-empty-scope-new", "New entry")
-                        .icon(icons::ADD)
-                        .on_click(cx.listener(|root, _, _, cx| {
-                            root.app.library.start_entry();
-                            cx.notify();
-                        })),
-                )
-                .into_any_element()
-        };
+    let body = if new_form {
+        forms::new_entry(root, window, cx)
+    } else {
+        kit::v_flex()
+            .items_start()
+            .gap(S)
+            .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
+            .child(kit::text(Type::Title, c.text, "No entries of your own yet"))
+            .child(
+                kit::flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .child(kit::text(Type::Body, c.muted, "Copy an "))
+                    .child(kit::link("library-can-use", "entry you can use").on_click(
+                        kit::clicked(cx, |root| {
+                            root.app.library.show_usable();
+                        }),
+                    ))
+                    .child(kit::text(Type::Body, c.muted, ", or make a new one here.")),
+            )
+            .child(
+                kit::Button::primary("library-empty-scope-new", "New entry")
+                    .icon(icons::ADD)
+                    .on_click(kit::clicked(cx, |root| {
+                        root.app.library.start_entry();
+                    })),
+            )
+            .into_any_element()
+    };
     let lines = root.app.library.form_footer(&root.app.campaigns);
     let scope = kit::UndoScope::new("library-empty-scope");
     let mut pane = kit::Pane::new("library-empty-scope")
@@ -610,9 +574,7 @@ pub(super) fn empty_scope(
     for line in footer::render(&scope, lines, cx) {
         pane = pane.footer(line);
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .gap(L)
         .child(div().w(px(166.0)).child(scope_menu(root, cx)))

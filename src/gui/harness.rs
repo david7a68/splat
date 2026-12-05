@@ -456,6 +456,14 @@ impl Shell {
         self.cx.read_entity(&self.root, |root, _| read(root))
     }
 
+    pub(crate) fn read_app<R>(&mut self, read: impl FnOnce(&crate::Splat) -> R) -> R {
+        self.read(|root| read(&root.app))
+    }
+
+    pub(crate) fn update_app<R>(&mut self, update: impl FnOnce(&mut crate::Splat) -> R) -> R {
+        self.update(|root, _, _| update(&mut root.app))
+    }
+
     /// Change the root's state (a test's setup), then settle.
     pub(crate) fn update<R>(
         &mut self,
@@ -481,10 +489,39 @@ impl Shell {
         kit::probe::texts()
     }
 
+    /// Whether a whole text part shows these words.
+    pub(crate) fn shows_text(&mut self, words: &str) -> bool {
+        self.has_text(|text| text == words)
+    }
+
+    /// Whether any visible text part matches the predicate.
+    pub(crate) fn has_text(&mut self, matches: impl Fn(&str) -> bool) -> bool {
+        self.texts().iter().any(|(text, _)| matches(text))
+    }
+
+    pub(crate) fn show_preview(&mut self, preview: super::pages::reader::Preview) {
+        self.update(|root, _, cx| {
+            root.pages.reader.preview = Some(preview);
+            cx.notify();
+        });
+        self.settle();
+    }
+
+    /// Whether the frame laid out a target with this name.
+    pub(crate) fn has_target(&mut self, name: &str) -> bool {
+        self.bounds(name).is_some()
+    }
+
     /// Where the target `name` was last laid out (see the module's doc for names).
     pub(crate) fn bounds(&mut self, name: &str) -> Option<Bounds<Pixels>> {
         self.own_frame();
         kit::probe::find(name)
+    }
+
+    #[track_caller]
+    pub(crate) fn expect_bounds(&mut self, name: &str, reason: &str) -> Bounds<Pixels> {
+        self.bounds(name)
+            .unwrap_or_else(|| panic!("{reason}: no target named {name:?}"))
     }
 
     /// The probe's records are of this shell's window: when another shell on this thread drew
@@ -502,6 +539,19 @@ impl Shell {
     pub(crate) fn click(&mut self, name: &str) {
         let at = self.scroll_into_view(name);
         self.click_at(at);
+    }
+
+    /// Follow a path of named controls, settling after each click.
+    pub(crate) fn click_through(&mut self, names: &[&str]) {
+        for name in names {
+            self.click(name);
+        }
+    }
+
+    /// Click a field, then type with the selection that the click leaves in it.
+    pub(crate) fn type_in(&mut self, name: &str, words: &str) {
+        self.click(name);
+        self.type_text(words);
     }
 
     /// The middle of the target `name`, scrolled into its view first (see `click`).
@@ -608,6 +658,14 @@ impl Shell {
         self._home.path()
     }
 
+    fn dispatch(&mut self, input: PlatformInput) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(input, cx);
+            })
+            .expect("the window");
+    }
+
     /// Press at a place in the window, then settle.
     pub(crate) fn click_at(&mut self, position: gpui::Point<Pixels>) {
         self.click_at_with(position, Modifiers::default());
@@ -640,11 +698,7 @@ impl Shell {
                 click_count: 1,
             }),
         ] {
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_event(input, cx);
-                })
-                .expect("the window");
+            self.dispatch(input);
             self.cx.run_until_parked();
         }
         self.settle();
@@ -663,69 +717,25 @@ impl Shell {
         to: Point<Pixels>,
         modifiers: Modifiers,
     ) {
-        let steps = 4;
-        let mut inputs = vec![PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
-            position: from,
-            modifiers,
-            click_count: 1,
-            first_mouse: false,
-        })];
-        for step in 1..=steps {
-            let along = step as f32 / steps as f32;
-            inputs.push(PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(
-                    from.x + (to.x - from.x) * along,
-                    from.y + (to.y - from.y) * along,
-                ),
-                pressed_button: Some(MouseButton::Left),
-                modifiers,
-            }));
-        }
-        inputs.push(PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
-            position: to,
-            modifiers,
-            click_count: 1,
-        }));
-        for input in inputs {
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_event(input, cx);
-                })
-                .expect("the window");
-            self.settle();
-        }
+        self.hold_and_move_with(from, to, modifiers);
+        self.mouse(MouseInput::Up, to, modifiers);
     }
 
     /// Press at `from` and move to `to` with the button held, without letting go (a drag in
     /// progress), then settle. `release` ends it.
     pub(crate) fn hold_and_move(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
-        let mut inputs = vec![PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
-            position: from,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-            first_mouse: false,
-        })];
+        self.hold_and_move_with(from, to, Modifiers::default());
+    }
+
+    fn hold_and_move_with(&mut self, from: Point<Pixels>, to: Point<Pixels>, modifiers: Modifiers) {
+        self.mouse(MouseInput::Down, from, modifiers);
         for step in 1..=4 {
             let along = step as f32 / 4.0;
-            inputs.push(PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(
-                    from.x + (to.x - from.x) * along,
-                    from.y + (to.y - from.y) * along,
-                ),
-                pressed_button: Some(MouseButton::Left),
-                modifiers: Modifiers::default(),
-            }));
-        }
-        for input in inputs {
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_event(input, cx);
-                })
-                .expect("the window");
-            self.settle();
+            let position = point(
+                from.x + (to.x - from.x) * along,
+                from.y + (to.y - from.y) * along,
+            );
+            self.mouse(MouseInput::Move, position, modifiers);
         }
     }
 
@@ -777,11 +787,7 @@ impl Shell {
                 click_count: 1,
             }),
         };
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_event(input, cx);
-            })
-            .expect("the window");
+        self.dispatch(input);
         self.settle();
     }
 
@@ -803,11 +809,7 @@ impl Shell {
                 click_count: count,
             }),
         ] {
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_event(input, cx);
-                })
-                .expect("the window");
+            self.dispatch(input);
         }
         self.settle();
     }
@@ -831,29 +833,14 @@ impl Shell {
                 click_count: 1,
             }),
         ] {
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_event(input, cx);
-                })
-                .expect("the window");
+            self.dispatch(input);
             self.settle();
         }
     }
 
     /// Let go of the left button at `at` (the end of `hold_and_move`), then settle.
     pub(crate) fn release(&mut self, at: Point<Pixels>) {
-        let input = PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
-            position: at,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-        });
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_event(input, cx);
-            })
-            .expect("the window");
-        self.settle();
+        self.mouse(MouseInput::Up, at, Modifiers::default());
     }
 
     /// Whether a press on the target `name` and a move with the button held start a drag. The
@@ -902,11 +889,7 @@ impl Shell {
                 false,
             ),
         ] {
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_event(input, cx);
-                })
-                .expect("the window");
+            self.dispatch(input);
             self.settle();
             if check {
                 started = self.cx.update(|cx| cx.has_active_drag());
@@ -938,11 +921,7 @@ impl Shell {
             modifiers,
             ..Default::default()
         });
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_event(input, cx);
-            })
-            .expect("the window");
+        self.dispatch(input);
         self.settle();
     }
 
@@ -963,11 +942,7 @@ impl Shell {
                 })
                 .expect("the window");
             self.cx.run_until_parked();
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_event(up, cx);
-                })
-                .expect("the window");
+            self.dispatch(up);
             self.settle();
         }
     }
@@ -991,11 +966,7 @@ impl Shell {
         let keystroke = Keystroke::parse_with_os(keystroke, os)
             .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"));
         let up = PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke });
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_event(up, cx);
-            })
-            .expect("the window");
+        self.dispatch(up);
         self.settle();
     }
 
@@ -1052,11 +1023,7 @@ impl Shell {
                     window.dispatch_keystroke(keystroke, cx);
                 })
                 .expect("the window");
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_event(up, cx);
-                })
-                .expect("the window");
+            self.dispatch(up);
         }
         self.settle();
     }

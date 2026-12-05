@@ -15,6 +15,7 @@
 use super::button::element_name;
 use super::{Button, Checkbox, Popover, target};
 use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, RADIUS_CONTROL, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
@@ -190,9 +191,7 @@ impl RenderOnce for FilterBar {
             }
             None => div().into_any_element(),
         };
-        let mut bar = div()
-            .flex()
-            .flex_row()
+        let mut bar = flex_row()
             .flex_wrap()
             .items_center()
             .gap(S)
@@ -252,7 +251,7 @@ fn menu(
     }
     // The open facts, in the order they opened.
     let opened = open_facts(id, cx);
-    let mut rows = div().flex().flex_col().w(MENU_WIDTH);
+    let mut rows = v_flex().w(MENU_WIDTH);
     for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
         let Some(values) = choices.get(&facet) else {
             continue;
@@ -414,7 +413,7 @@ fn values_block(
     values: &[(String, usize)],
     on_change: &Option<OnChange>,
 ) -> gpui::Div {
-    let mut block = div().flex().flex_col();
+    let mut block = v_flex();
     for (value, count) in values {
         block = block.child(value_box(id, facet, filter, (value, *count), on_change));
     }
@@ -430,14 +429,14 @@ fn challenge(
     on_change: &Option<OnChange>,
 ) -> gpui::Div {
     let c = colors();
-    let mut block = div().flex().flex_col().gap(XS);
+    let mut block = v_flex().gap(XS);
     for (title, high) in [("Lowest", false), ("Highest", true)] {
         let bound = if high {
             filter.challenge.1
         } else {
             filter.challenge.0
         };
-        let mut row = div().flex().flex_row().flex_wrap().gap(XS);
+        let mut row = flex_row().flex_wrap().gap(XS);
         for (value, _) in values {
             let Some(number) = challenge_value(value) else {
                 continue;

@@ -312,9 +312,7 @@ fn closed(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 /// The two-line title of setup and the ended view: `Run · <name>` over the state.
 fn run_title(run: &Run, what: impl Into<gpui::SharedString>) -> gpui::Div {
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .min_w_0()
         .child(kit::text::one_line(
             Type::Small,

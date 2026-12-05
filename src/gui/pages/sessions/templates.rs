@@ -30,13 +30,10 @@ pub(super) fn render(
     if narrow {
         let back = kit::Button::quiet("templates-all", "All templates")
             .icon(icons::HISTORY_BACK)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.sessions.gv_set_templates_list_only(true);
-                cx.notify();
             }));
-        return div()
-            .flex()
-            .flex_col()
+        return kit::v_flex()
             .size_full()
             .child(back)
             .child(div().flex_1().min_h_0().child(editor))
@@ -68,9 +65,8 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
                 row.kind,
                 row.selected,
             )
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 root.app.sessions.gv_choose_template(&name);
-                cx.notify();
             }))
         })
         .collect();
@@ -95,15 +91,14 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         .child(
             kit::Button::quiet("templates-back", "Sessions")
                 .icon(icons::HISTORY_BACK)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_show_notes();
-                    cx.notify();
                 })),
         )
         .child(kit::gap(S))
         .child(div().flex_1().min_h_0().child(kit::scroll_column(
             "template-list",
-            div().flex().flex_col().children(rows),
+            kit::v_flex().children(rows),
         )))
         .children(footer)
         .into_any_element()
@@ -121,10 +116,7 @@ fn editor(
         let focus = std::mem::take(&mut root.pages.sessions.focus_template_name);
         new_template(name, root.app.sessions.gv_open_run(), focus, cx)
     } else if let Some(template) = template {
-        let mut line = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let mut line = kit::h_flex()
             .gap(L)
             .min_h(Density::Scan.control())
             .child(kit::text(Type::Section, c.text, template.name.clone()).flex_1());
@@ -136,10 +128,10 @@ fn editor(
                     kit::Button::quiet("template-more-button", "More")
                         .name(format!("More actions for {}", template.name)),
                 )
-                .item(kit::MenuItem::new(word).on_click(cx.listener(
-                    |root, _, _, cx| {
+                .item(kit::MenuItem::new(word).on_click(kit::clicked(
+                    cx,
+                    |root| {
                         root.app.sessions.gv_delete_template();
-                        cx.notify();
                     },
                 ))),
             );
@@ -154,13 +146,11 @@ fn editor(
                         .text_type(Type::Prose)
                         .markdown_source()
                         .fill()
-                        .on_note_link(cx.listener(|root, target: &str, _, cx| {
+                        .on_note_link(kit::on_edit(cx, |root, target: &str| {
                             root.app.sessions.gv_open_link(target);
-                            cx.notify();
                         }))
-                        .on_change(cx.listener(|root, words: &str, _, cx| {
+                        .on_change(kit::on_edit(cx, |root, words: &str| {
                             root.app.sessions.gv_template_edited(words);
-                            cx.notify();
                         })),
                 )
                 .into_any_element()
@@ -169,9 +159,8 @@ fn editor(
             line = line.child(kit::status(&read_only)).child(
                 kit::Button::secondary("template-customize", "Customize")
                     .name("Customize this template")
-                    .on_click(cx.listener(|root, _, _, cx| {
+                    .on_click(kit::clicked(cx, |root| {
                         root.app.sessions.gv_customize_template();
-                        cx.notify();
                     })),
             );
             kit::scroll_column(
@@ -182,9 +171,7 @@ fn editor(
             )
             .into_any_element()
         };
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .size_full()
             .gap(S)
             .child(kit::help(
@@ -213,9 +200,7 @@ fn editor(
         .child(div().flex_1().min_h_0().child(body))
         .when(!footer.is_empty(), |pane| {
             pane.child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .gap(S)
                     .pt(S)
                     .border_t(theme::HAIRLINE_WIDTH)
@@ -238,9 +223,8 @@ fn new_template(
     let field = kit::TextField::new("template-name", name)
         .name("Template name")
         .focus(focus)
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.sessions.gv_set_new_template_name(words);
-            cx.notify();
         }))
         .on_enter(move |_, cx| {
             let _ = entity.update(cx, |root, cx| {
@@ -254,13 +238,10 @@ fn new_template(
         kit::Button::primary("template-create", "Create template")
     }
     .blocked(blocked)
-    .on_click(cx.listener(|root, _, _, cx| {
+    .on_click(kit::clicked(cx, |root| {
         root.app.sessions.gv_create_template();
-        cx.notify();
     }));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .pl(L - S)
         .w(theme::FORM_WIDTH)
         .max_w_full()
@@ -271,22 +252,11 @@ fn new_template(
             None,
             field,
         ))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(S)
-                .child(create)
-                .child(
-                    kit::Button::quiet("template-cancel", "Cancel").on_click(cx.listener(
-                        |root, _, _, cx| {
-                            root.app.sessions.gv_cancel_new_template();
-                            cx.notify();
-                        },
-                    )),
-                ),
-        )
+        .child(kit::h_flex().gap(S).child(create).child(
+            kit::Button::quiet("template-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
+                root.app.sessions.gv_cancel_new_template();
+            })),
+        ))
         .children(blocked.map(|reason| kit::text(Type::Small, colors().muted, reason).pt(px(4.0))))
         .into_any_element()
 }

@@ -154,17 +154,11 @@ thread_local! {
 /// `matching::Typed::with_text` ranks them. True marks a result found only with a typo.
 fn search_written(written: &WrittenSearches, query: &str) -> Vec<(usize, bool)> {
     let typed = Typed::new(query);
-    let mut found: Vec<(Rank, usize)> = written
-        .words
-        .candidates(&typed)
-        .into_iter()
-        .filter_map(|at| Some((written.notes[at].rank(&typed)?, at)))
-        .collect();
-    found.sort_unstable();
-    found
-        .into_iter()
-        .map(|(rank, at)| (at, rank.typo))
-        .collect()
+    rank_candidates(written.words.candidates(&typed), |at| {
+        Some((written.notes[at].rank(&typed)?, ()))
+    })
+    .map(|(rank, _, at)| (at, rank.typo))
+    .collect()
 }
 
 /// `search_written` as it ranked every note: the oracle the indexed search is held to.
@@ -182,6 +176,22 @@ fn search_written_every(written: &WrittenSearches, query: &str) -> Vec<(usize, b
         .into_iter()
         .map(|(rank, at)| (at, rank.typo))
         .collect()
+}
+
+/// Rank candidates with the caller's tie-breaker, then by their position in the index.
+fn rank_candidates<T: Ord>(
+    candidates: impl IntoIterator<Item = usize>,
+    mut rank: impl FnMut(usize) -> Option<(Rank, T)>,
+) -> std::vec::IntoIter<(Rank, T, usize)> {
+    let mut found: Vec<_> = candidates
+        .into_iter()
+        .filter_map(|at| {
+            let (rank, tie) = rank(at)?;
+            Some((rank, tie, at))
+        })
+        .collect();
+    found.sort_unstable();
+    found.into_iter()
 }
 
 /// Entries, then what the DM wrote, each found as typed. Then the same, found only with a
@@ -1139,18 +1149,19 @@ impl ContentIndex {
     /// The search's index of the items' words and sections (`search`), made once with the items.
     fn index_words(&mut self) {
         let items = &self.items;
+        let texts = |item: &Item, add: &mut dyn FnMut(&str)| {
+            add(&item.lower);
+            add(&item.lower_body);
+        };
         self.words = matching::WordIndex::new(items.len(), |at, add| {
             let item = &items[at];
             if item.searched() {
-                add(&item.lower);
-                add(&item.lower_body);
+                texts(item, add);
             }
         });
         let world = &self.world;
         self.world_words = matching::WordIndex::new(world.len(), |doc, add| {
-            let item = &items[world[doc]];
-            add(&item.lower);
-            add(&item.lower_body);
+            texts(&items[world[doc]], add);
         });
         self.exact_names = items
             .iter()
@@ -1939,45 +1950,30 @@ impl ContentIndex {
         #[cfg(any(test, feature = "test-support"))]
         UNUSED_NAMES.with(|names| names.set(names.get() + self.creatures.len()));
         let typed = Typed::new(query);
-        let mut found: Vec<(Rank, Origin, usize)> = self
-            .creatures
-            .iter()
-            .filter_map(|&at| {
-                let item = &self.items[at];
-                let unused = !item.private
-                    && self
-                        .usable
-                        .as_ref()
-                        .is_some_and(|usable| !usable.contains(&item.entry.id));
-                // As typed only: a typo is not offered, so none is worked out.
-                let rank = unused
-                    .then(|| {
-                        typed.creature_as_typed(
-                            &item.lower,
-                            item.name_words.iter().map(String::as_str),
-                        )
-                    })
-                    .flatten()?;
-                Some((rank, item.origin(), at))
+        rank_candidates(self.creatures.iter().copied(), |at| {
+            let item = &self.items[at];
+            if item.private || self.usable.as_ref()?.contains(&item.entry.id) {
+                return None;
+            }
+            // As typed only: a typo is not offered, so none is worked out.
+            let rank =
+                typed.creature_as_typed(&item.lower, item.name_words.iter().map(String::as_str))?;
+            Some((rank, item.origin()))
+        })
+        .map(|(.., at)| &self.items[at])
+        .filter_map(|item| {
+            // Owner IDs come from the loaded package manifest, kept in the index.
+            self.package_owners.get(&item.entry.id).map(|&owner| {
+                (
+                    owner,
+                    item.entry.id,
+                    item.entry.name.clone(),
+                    item.owner.clone(),
+                )
             })
-            .collect();
-        found.sort_unstable();
-        found
-            .into_iter()
-            .map(|(.., at)| &self.items[at])
-            .filter_map(|item| {
-                // Owner IDs come from the loaded package manifest, kept in the index.
-                self.package_owners.get(&item.entry.id).map(|&owner| {
-                    (
-                        owner,
-                        item.entry.id,
-                        item.entry.name.clone(),
-                        item.owner.clone(),
-                    )
-                })
-            })
-            .take(5)
-            .collect()
+        })
+        .take(5)
+        .collect()
     }
 
     pub fn campaign_dependencies(&self, entry: &Entry) -> Vec<usize> {
@@ -2087,16 +2083,13 @@ impl ContentIndex {
             return Vec::new();
         }
         let typed = Typed::new(&query);
-        let mut found: Vec<(Rank, Origin, usize)> = self
-            .creatures
-            .iter()
-            .filter_map(|&at| {
-                let item = &self.items[at];
-                Some((item.name_rank(&typed)?, item.origin(), at))
-            })
-            .collect();
-        found.sort_unstable();
-        found.into_iter().take(limit).map(|(.., at)| at).collect()
+        rank_candidates(self.creatures.iter().copied(), |at| {
+            let item = &self.items[at];
+            Some((item.name_rank(&typed)?, item.origin()))
+        })
+        .take(limit)
+        .map(|(.., at)| at)
+        .collect()
     }
 
     /// NPCs, locations as a tree, other types, then notes by folder: those whose name or words
@@ -2291,27 +2284,21 @@ impl ContentIndex {
         query: &str,
         candidates: impl IntoIterator<Item = usize>,
     ) -> Vec<(usize, bool)> {
-        let mut found: Vec<(Rank, Origin, usize)> = candidates
-            .into_iter()
-            .filter_map(|index| {
-                #[cfg(any(test, feature = "test-support"))]
-                RANKED.with(|ranked| ranked.set(ranked.get() + 1));
-                let item = &self.items[index];
-                if !item.searched() {
-                    return None;
-                }
-                let name = item.name_rank(typed);
-                let section = || item.section.label().to_lowercase() == query;
-                let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
-                let rank = typed.with_text(name, &item.lower_body, &item.body_words, 7)?;
-                Some((rank, item.origin(), index))
-            })
-            .collect();
-        found.sort_unstable();
-        found
-            .into_iter()
-            .map(|(rank, _, index)| (index, rank.typo))
-            .collect()
+        rank_candidates(candidates, |index| {
+            #[cfg(any(test, feature = "test-support"))]
+            RANKED.with(|ranked| ranked.set(ranked.get() + 1));
+            let item = &self.items[index];
+            if !item.searched() {
+                return None;
+            }
+            let name = item.name_rank(typed);
+            let section = || item.section.label().to_lowercase() == query;
+            let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
+            let rank = typed.with_text(name, &item.lower_body, &item.body_words, 7)?;
+            Some((rank, item.origin()))
+        })
+        .map(|(rank, _, at)| (at, rank.typo))
+        .collect()
     }
 }
 
@@ -3233,13 +3220,7 @@ mod tests {
     #[test]
     fn repaired_note_has_a_distinct_name_link_and_no_false_mention() {
         let temp = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test".into(),
-            path: temp.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Test", temp.path());
         let before = splat::content::formats::patch_model(
             &crate::library::note_text("Rook", "world", None),
             &[(
@@ -3739,13 +3720,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         (dir, campaign)
     }
 

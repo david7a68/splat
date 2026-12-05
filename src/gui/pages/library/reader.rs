@@ -96,9 +96,8 @@ fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         ["Read", bar.source_label],
         usize::from(bar.source),
     )
-    .on_select(cx.listener(|root, at: &usize, _, cx| {
+    .on_select(kit::on_edit(cx, |root, at: &usize| {
         root.app.library.set_source(*at == 1);
-        cx.notify();
     }));
     let mode = match &bar.mode_blocked {
         Some(reason) => div()
@@ -109,9 +108,7 @@ fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             .into_any_element(),
         None => mode.into_any_element(),
     };
-    let mut line = div()
-        .flex()
-        .flex_row()
+    let mut line = kit::flex_row()
         .flex_wrap()
         .items_center()
         .gap(S)
@@ -135,19 +132,16 @@ fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             kit::Button::quiet(ElementId::Name(format!("library-act-{at}").into()), *label)
                 .density(Density::Read)
                 .blocked(blocked.clone())
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     let app = &mut root.app;
                     app.library.reader_act(act, &app.campaigns);
-                    cx.notify();
                 })),
         );
     }
     if let Some(reason) = &bar.draft_reason {
         line = line.child(kit::text(Type::Small, c.muted, reason.clone()));
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .child(line)
         .children(
             bar.reasons
@@ -162,10 +156,7 @@ fn file_line(view: &ReaderView) -> AnyElement {
     let c = colors();
     let line = &view.file_line;
     let (icon, words, color) = &line.status;
-    let mut row = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let mut row = kit::h_flex()
         .gap(S)
         .min_w_0()
         .min_h(Density::Read.control())
@@ -243,16 +234,12 @@ fn save_row(
     .density(Density::Read)
     .key("Ctrl+S")
     .blocked(row.save_blocked.clone())
-    .on_click(cx.listener(|root, _, _, cx| {
+    .on_click(kit::clicked(cx, |root| {
         let app = &mut root.app;
         app.library.save(&app.campaigns);
-        cx.notify();
     }));
     Some(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(S)
             .min_h(Density::Scan.control())
             .max_w(px(EDITOR_MAX_WIDTH))
@@ -263,10 +250,10 @@ fn save_row(
             )))
             .when(row.discard, |line| {
                 line.child(
-                    kit::Button::quiet("library-discard", "Discard").on_click(cx.listener(
-                        |root, _, _, cx| {
+                    kit::Button::quiet("library-discard", "Discard").on_click(kit::clicked(
+                        cx,
+                        |root| {
                             root.app.library.discard();
-                            cx.notify();
                         },
                     )),
                 )
@@ -333,7 +320,7 @@ fn notice(
     notice: &crate::library::model::BodyNotice,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut message = kit::Message::new(footer::tone(notice.tone), notice.words.clone());
+    let mut message = kit::Message::new(notice.tone, notice.words.clone());
     let mut help = None;
     if let Some((words, blocked, words_help)) = &notice.repair {
         let again = words == "Try again";
@@ -344,21 +331,18 @@ fn notice(
             )
             .density(Density::Read)
             .blocked(blocked.clone())
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 if again {
                     let ctx = root.ctx.clone();
                     root.app.library.read_again(&ctx, &root.app.campaigns);
                 } else {
                     root.app.library.repair();
                 }
-                cx.notify();
             })),
         );
         help = words_help.clone();
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(XS)
         .pb(L)
         .child(message)
@@ -370,9 +354,7 @@ fn notice(
 /// The system's own words under `Technical details`.
 fn technical_details(words: String) -> impl IntoElement {
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(XS)
         .child(kit::text(Type::Small, c.muted, "Technical details"))
         .child(kit::text(Type::Small, c.faint, words))
@@ -388,9 +370,7 @@ fn entry(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut head = div()
-        .flex()
-        .flex_col()
+    let mut head = kit::v_flex()
         .w_full()
         .flex_none()
         .child(toolbar(
@@ -457,7 +437,7 @@ fn entry(
         read_body(root, &view, index, window, cx)
     };
     let choices = (!view.link_choices.is_empty()).then(|| {
-        let mut line = div().flex().flex_row().flex_wrap().gap(S);
+        let mut line = kit::flex_row().flex_wrap().gap(S);
         for (at, words) in &view.link_choices {
             let at = *at;
             // The choice's entry by its id and file, found at the press.
@@ -473,11 +453,10 @@ fn entry(
                     ElementId::Name(format!("library-link-choice-{at}").into()),
                     words.clone(),
                 )
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     if let Some((id, path)) = &chosen {
                         root.app.library.open_link_to(*id, path, owner.as_deref());
                     }
-                    cx.notify();
                 })),
             );
         }
@@ -516,30 +495,26 @@ fn read_body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut head = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .max_w(READER_MEASURE)
-        .pt(XS)
-        .child(crate::gui::pages::reader::entry::title_with_art(
+    let mut head = kit::v_flex().w_full().max_w(READER_MEASURE).pt(XS).child(
+        crate::gui::pages::reader::entry::title_with_art(
             &view.title,
             &view.subtitle,
             view.entry(),
             cx,
-        ));
+        ),
+    );
     if !view.notices.is_empty() {
         head = head.child(kit::gap(L));
     }
     for (at, item) in view.notices.iter().enumerate() {
         head = head.child(notice(at, item, cx));
     }
-    let open = cx.listener(
-        |root, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+    let open = kit::on_edit(
+        cx,
+        |root, link: &crate::gui::pages::reader::entry::EntryLink| {
             root.app
                 .library
                 .open_link_to(link.id, &link.path, link.owner.as_deref());
-            cx.notify();
         },
     );
     let follow = follow_note(index, view, cx);
@@ -574,9 +549,7 @@ fn read_body(
         Some(links) => reader.render_with(links, window, cx),
         None => reader.render_with(&NoLinks, window, cx),
     };
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .child(head)
         .child(reader)
@@ -647,31 +620,27 @@ fn disk_body(
 ) -> AnyElement {
     let c = colors();
     let unread = disk.unread;
-    let message = kit::Message::new(footer::tone(disk.tone), disk.words.clone())
+    let message = kit::Message::new(disk.tone, disk.words.clone())
         .action(
             kit::Button::secondary("library-disk-keep", disk.keep.clone())
                 .density(Density::Read)
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     if unread {
                         let ctx = root.ctx.clone();
                         root.app.library.read_again(&ctx, &root.app.campaigns);
                     } else {
                         root.app.library.overwrite_with_draft();
                     }
-                    cx.notify();
                 })),
         )
         .destructive(
             kit::Button::destructive("library-disk-lose", disk.lose.clone())
                 .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.library.lose_draft();
-                    cx.notify();
                 })),
         );
-    let mut body = div()
-        .flex()
-        .flex_col()
+    let mut body = kit::v_flex()
         .w_full()
         .gap(S)
         .child(div().max_w(READER_MEASURE).child(message));
@@ -684,13 +653,7 @@ fn disk_body(
             .child(comparison(root, &view.draft, text, cx))
             .into_any_element(),
         None => body
-            .child(kit::heading(
-                kit::Heading::Group {
-                    title: "Your draft",
-                    count: 0,
-                },
-                false,
-            ))
+            .child(kit::group_heading("Your draft", 0, false))
             .child(
                 div()
                     .max_w(px(EDITOR_MAX_WIDTH))
@@ -738,16 +701,13 @@ fn comparison(
         let count = lines.groups.len();
         kit::Button::quiet("library-next-difference", "Next difference")
             .density(Density::Read)
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 let library = &mut root.pages.library;
                 library.difference = Some(library.difference.map_or(1, |at| (at + 1) % count));
-                cx.notify();
             }))
     });
     let side = |side: usize, title: &'static str| {
-        let mut column = div()
-            .flex()
-            .flex_col()
+        let mut column = kit::v_flex()
             .flex_1()
             .min_w_0()
             .child(kit::label(title, 0))
@@ -791,15 +751,11 @@ fn comparison(
         }
         column
     };
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .gap(S)
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(S)
@@ -810,9 +766,7 @@ fn comparison(
                 .children(next),
         )
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .w_full()
                 .gap(L)
                 .child(side(0, "Your draft"))

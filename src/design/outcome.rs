@@ -427,106 +427,52 @@ pub enum Verb {
 }
 
 impl Verb {
+    /// Present, past and the word that joins the verb to its object in an Undo.
+    const fn forms(self) -> (&'static str, &'static str, Option<&'static str>) {
+        match self {
+            Self::Add => ("add", "Added", None),
+            Self::CarryOver => ("carry over", "Carried over", None),
+            Self::Change => ("change", "Changed", Some("to")),
+            Self::Clear => ("clear", "Cleared", None),
+            Self::Close => ("close", "Closed", None),
+            Self::Copy => ("copy", "Copied", None),
+            Self::Delete => ("delete", "Deleted", None),
+            Self::Discard => ("discard", "Discarded", Some("of")),
+            Self::Dismiss => ("dismiss", "Dismissed", None),
+            Self::Link => ("link", "Linked", None),
+            Self::Mark => ("mark", "Marked", None),
+            Self::Move => ("move", "Moved", None),
+            Self::Pin => ("pin", "Pinned", None),
+            Self::Recover => ("recover", "Recovered", None),
+            Self::Register => ("register", "Registered", None),
+            Self::Reload => ("reload", "Reloaded", None),
+            Self::Remove => ("remove", "Removed", None),
+            Self::Rename => ("rename", "Renamed", None),
+            Self::Replace => ("replace", "Replaced", None),
+            Self::Resize => ("resize", "Resized", None),
+            Self::Restore => ("restore", "Restored", None),
+            Self::Roll => ("roll", "Rolled", None),
+            Self::Separate => ("separate", "Separated", None),
+            Self::Tick => ("tick", "Ticked", None),
+            Self::Unregister => ("unregister", "Unregistered", None),
+            Self::Use => ("use", "Used", None),
+            Self::Write => ("write", "Wrote", None),
+        }
+    }
+
     /// The word after `Undo`: `remove`.
     pub const fn word(self) -> &'static str {
-        match self {
-            Self::Add => "add",
-            Self::CarryOver => "carry over",
-            Self::Change => "change",
-            Self::Clear => "clear",
-            Self::Close => "close",
-            Self::Copy => "copy",
-            Self::Delete => "delete",
-            Self::Discard => "discard",
-            Self::Dismiss => "dismiss",
-            Self::Link => "link",
-            Self::Mark => "mark",
-            Self::Move => "move",
-            Self::Pin => "pin",
-            Self::Recover => "recover",
-            Self::Register => "register",
-            Self::Reload => "reload",
-            Self::Remove => "remove",
-            Self::Rename => "rename",
-            Self::Replace => "replace",
-            Self::Resize => "resize",
-            Self::Restore => "restore",
-            Self::Roll => "roll",
-            Self::Separate => "separate",
-            Self::Tick => "tick",
-            Self::Unregister => "unregister",
-            Self::Use => "use",
-            Self::Write => "write",
-        }
+        self.forms().0
     }
 
     /// The first word of a result: `Removed`.
     pub const fn past(self) -> &'static str {
-        match self {
-            Self::Add => "Added",
-            Self::CarryOver => "Carried over",
-            Self::Change => "Changed",
-            Self::Clear => "Cleared",
-            Self::Close => "Closed",
-            Self::Copy => "Copied",
-            Self::Delete => "Deleted",
-            Self::Discard => "Discarded",
-            Self::Dismiss => "Dismissed",
-            Self::Link => "Linked",
-            Self::Mark => "Marked",
-            Self::Move => "Moved",
-            Self::Pin => "Pinned",
-            Self::Recover => "Recovered",
-            Self::Register => "Registered",
-            Self::Reload => "Reloaded",
-            Self::Remove => "Removed",
-            Self::Rename => "Renamed",
-            Self::Replace => "Replaced",
-            Self::Resize => "Resized",
-            Self::Restore => "Restored",
-            Self::Roll => "Rolled",
-            Self::Separate => "Separated",
-            Self::Tick => "Ticked",
-            Self::Unregister => "Unregistered",
-            Self::Use => "Used",
-            Self::Write => "Wrote",
-        }
+        self.forms().1
     }
 
-    /// The word between the verb and its object in an Undo, decided here for every verb (no
-    /// wildcard: a new verb must decide). `of` for discard (what was discarded is a draft *of*
-    /// the object); `to` for change (the Undo takes back the change *to* the field or note:
-    /// `Undo change to Part of`, ruling R16); none for the others.
+    /// The joining word in `Undo change to …` or `Undo discard of …`.
     pub const fn join(self) -> Option<&'static str> {
-        match self {
-            Self::Discard => Some("of"),
-            Self::Change => Some("to"),
-            Self::Add
-            | Self::CarryOver
-            | Self::Clear
-            | Self::Close
-            | Self::Copy
-            | Self::Delete
-            | Self::Dismiss
-            | Self::Link
-            | Self::Mark
-            | Self::Move
-            | Self::Pin
-            | Self::Recover
-            | Self::Register
-            | Self::Reload
-            | Self::Remove
-            | Self::Rename
-            | Self::Replace
-            | Self::Resize
-            | Self::Restore
-            | Self::Roll
-            | Self::Separate
-            | Self::Tick
-            | Self::Unregister
-            | Self::Use
-            | Self::Write => None,
-        }
+        self.forms().2
     }
 
     /// The past form inside a sentence, after its object: `ticked` in `“…” ticked in Horn Rings.`
@@ -1532,12 +1478,9 @@ impl FileLine {
     }
 }
 
-/// The link that opens a file in Obsidian: `obsidian://open?path=` and the path, each byte
-/// outside `A–Z a–z 0–9 - . _ ~ /` written as `%XX` (a space, `&`, `#`, `%`, `?` and every
-/// non-ASCII byte). The one copy of this rule; `world.rs` still has its own (package D).
-pub fn obsidian_url(path: &std::path::Path) -> String {
-    let encoded: String = path
-        .to_string_lossy()
+/// Encode a path for a link, keeping slashes and escaping each non-ASCII byte.
+fn encoded_path(path: &std::path::Path) -> String {
+    path.to_string_lossy()
         .bytes()
         .map(|byte| {
             if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
@@ -1546,8 +1489,17 @@ pub fn obsidian_url(path: &std::path::Path) -> String {
                 format!("%{byte:02X}")
             }
         })
-        .collect();
-    format!("obsidian://open?path={encoded}")
+        .collect()
+}
+
+/// The link that opens a file in Obsidian.
+pub fn obsidian_url(path: &std::path::Path) -> String {
+    format!("obsidian://open?path={}", encoded_path(path))
+}
+
+/// The file link used by Show file in the Library and the World reader.
+pub fn file_link(path: &std::path::Path) -> String {
+    format!("file://{}", encoded_path(path))
 }
 
 /// The `file:` URL of an absolute path, by the platform's rules (`url::Url::from_file_path`: a

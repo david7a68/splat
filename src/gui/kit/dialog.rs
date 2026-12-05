@@ -9,6 +9,7 @@
 //! such action the frame takes it. Tab and Shift+Tab stay inside it (gpui-component's focus trap,
 //! which the window root's Tab honours); Escape is the safe action (`on_escape`). Draw it as the
 //! last child of the page or the root while it is open; it covers the window wherever it is drawn.
+use crate::gui::kit::{flex_row, h_flex};
 use crate::gui::theme::{
     DIALOG_INSET, FORM_WIDTH, HAIRLINE_WIDTH, L, RADIUS_LAYER, S, Type, XS, colors,
 };
@@ -169,18 +170,13 @@ impl RenderOnce for Dialog {
                 .clone()
                 .or_else(|| Some(std::rc::Rc::new(|_: &mut Window, _: &mut App| {}))),
         ));
-        let line = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let line = h_flex()
             .pt(S)
             .when_some(self.destructive, |line, action| {
                 line.child(action).child(div().w(L).flex_none())
             })
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                flex_row()
                     .flex_1()
                     .justify_end()
                     .items_center()

@@ -232,7 +232,7 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
                 out.push(row);
             }
             Part::SourceFacts(rows) => {
-                let mut column = div().flex().flex_col();
+                let mut column = kit::v_flex();
                 for (label, value) in rows {
                     column = column.child(detail(label, value.clone(), out.window));
                 }
@@ -288,10 +288,7 @@ pub(super) fn class_features(out: &mut Out<'_>, entry: &Entry, links: &dyn Links
             .into_any_element(),
         };
         out.push(item(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(XS)
                 .child(
                     div()

@@ -797,6 +797,11 @@ impl Query {
         !self.terms.is_empty() || self.challenge != (None, None)
     }
 
+    /// Whether the entry has the facts required by the query's terms.
+    pub fn accepts_facts(&self, facets: Option<&Facets>) -> bool {
+        !self.names_facts() || facets.is_some_and(|facets| self.matches_facts(facets))
+    }
+
     /// Every term is in its fact, and every plain word is in the name or a fact.
     /// The caller decides how a name alone matches; this checks the facts.
     pub fn matches_facts(&self, facets: &Facets) -> bool {

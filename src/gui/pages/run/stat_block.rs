@@ -30,7 +30,7 @@ pub(super) fn render(
     let c = colors();
     let p = &run.state.participants[index];
     let definition = &p.definition;
-    let mut column = div().flex().flex_col().gap(theme::XS).w_full();
+    let mut column = kit::v_flex().gap(theme::XS).w_full();
     column = column.children(super::ended::card_loot(run, index, cx));
     if definition.fields.contains_key("splat_external") {
         let (_, notice) = run.reference_messages(index);
@@ -85,8 +85,9 @@ pub(super) fn render(
     .jump_in(panel_scroll)
     .run(values)
     .on_open({
-        let open = cx.listener(
-            |root: &mut SplatRoot, link: &crate::gui::pages::reader::entry::EntryLink, _, cx| {
+        let open = kit::on_edit(
+            cx,
+            |root, link: &crate::gui::pages::reader::entry::EntryLink| {
                 // A followed related, feature or spell link opens in Lookup beside the run, at
                 // the press: the entry by its id and file, at its place in Lookup's index now (a
                 // queued place could meet a newer index).
@@ -99,7 +100,6 @@ pub(super) fn render(
                     root.app.notes_give_way();
                     root.app.lookup.open_position(at);
                 }
-                cx.notify();
             },
         );
         move |link, window, cx| open(link, window, cx)
@@ -144,7 +144,7 @@ pub(super) fn footer(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Ve
 pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElement> {
     let c = colors();
     let lines = view::change_lines(p, above_stat_block);
-    let mut block = div().flex().flex_col().gap(theme::XS);
+    let mut block = kit::v_flex().gap(theme::XS);
     let mut any = false;
     if let Some(words) = lines.add_by_hand {
         any = true;
@@ -177,9 +177,7 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
             let ty = if row.by_hand { Type::Body } else { Type::Small };
             let preview = view::change_preview(row);
             block = block.child(kit::target(
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .flex_wrap()
                     .child(kit::text(ty, c.muted, format!("{}: ", row.label)))
                     .child(kit::text(ty, c.participant.changed, preview.clone())),

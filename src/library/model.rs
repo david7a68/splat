@@ -116,13 +116,7 @@ pub fn list_empty_words(
 
 /// A tone's icon and colour token (`gui::theme::color` turns it into a GPUI colour).
 pub fn tone_parts(tone: Tone) -> (&'static str, crate::design::Color) {
-    let result = colors().result;
-    match tone {
-        Tone::Info => (icons::INFO, result.info),
-        Tone::Success => (icons::SUCCESS, result.success),
-        Tone::Warning => (icons::WARN, result.warning),
-        Tone::Error => (icons::ERROR, result.error),
-    }
+    tone.parts()
 }
 
 /// A package form's reason, in its words.
@@ -713,7 +707,7 @@ impl Library {
     fn stopped_reading(&self) -> Option<(FileId, String)> {
         self.disk_change
             .as_ref()
-            .and_then(|change| change.fault.as_ref())
+            .and_then(DiskChange::fault)
             .zip(
                 self.selected()
                     .and_then(|at| self.loaded.as_ref()?.notes.get(at)),
@@ -1399,11 +1393,7 @@ impl Library {
             let _ = self.draft.replace(draft);
             self.draft_revision += 1;
             self.source = true;
-            self.disk_change = Some(DiskChange {
-                text: None,
-                moved_to: None,
-                fault: None,
-            });
+            self.disk_change = Some(DiskChange::Missing);
             self.invalidate();
         }
     }
@@ -1824,10 +1814,9 @@ impl Library {
         let moved_path = self
             .disk_change
             .as_ref()
-            .and_then(|change| change.moved_to.clone());
-        let file_gone_now = self.disk_change.as_ref().is_some_and(|change| {
-            change.text.is_none() && change.moved_to.is_none() && change.fault.is_none()
-        });
+            .and_then(DiskChange::moved_to)
+            .map(str::to_owned);
+        let file_gone_now = matches!(self.disk_change, Some(DiskChange::Missing));
         let deleted_manifest = recovery.as_ref().is_some_and(|(_, _, exists)| !exists);
         let file_line = FileLine {
             status,
@@ -1906,49 +1895,53 @@ impl Library {
         }
         // The disk change's placeholder.
         let disk = self.disk_change.as_ref().map(|change| {
-            if let Some(fault) = &change.fault {
-                let (tone, words) = fault_line(&LibraryFault::Unread(fault, true));
-                return DiskView {
-                    tone,
-                    words,
-                    keep: "Try again".to_owned(),
-                    lose: "Reload and lose my draft".to_owned(),
-                    details: Some(fault.system.clone()),
-                    disk_text: None,
-                    unread: true,
-                };
-            }
-            let names = if change.text.is_none() {
-                self.loaded.as_ref().unwrap().dependents(note)
-            } else {
-                DependentNames::default()
-            };
-            let text = if change.moved_to.is_some() {
-                MOVED_ON_DISK
-            } else if change.text.is_some() {
-                changed_on_disk(note.entry.as_ref().map_or("", |entry| &entry.name))
-            } else if names.is_empty() {
-                DELETED_ON_DISK
-            } else {
-                DELETED_ON_DISK.then(crate::sentence!("{} needs this entry.", name_list(&names)))
+            let (text, keep, disk_text) = match change {
+                DiskChange::Unreadable(fault) => {
+                    let (tone, words) = fault_line(&LibraryFault::Unread(fault, true));
+                    return DiskView {
+                        tone,
+                        words,
+                        keep: "Try again".to_owned(),
+                        lose: "Reload and lose my draft".to_owned(),
+                        details: Some(fault.system.clone()),
+                        disk_text: None,
+                        unread: true,
+                    };
+                }
+                DiskChange::Moved { path, text } => (
+                    MOVED_ON_DISK,
+                    format!("Save my draft to {path}"),
+                    Some(text.clone()),
+                ),
+                DiskChange::Changed(text) => (
+                    changed_on_disk(note.entry.as_ref().map_or("", |entry| &entry.name)),
+                    "Overwrite with my draft".to_owned(),
+                    Some(text.clone()),
+                ),
+                DiskChange::Missing => {
+                    let names = self.loaded.as_ref().unwrap().dependents(note);
+                    let words = if names.is_empty() {
+                        DELETED_ON_DISK
+                    } else {
+                        DELETED_ON_DISK
+                            .then(crate::sentence!("{} needs this entry.", name_list(&names)))
+                    };
+                    (words, "Save my draft again".to_owned(), None)
+                }
             };
             let (tone, words) = fault_line(&LibraryFault::Warning(&text));
             DiskView {
                 tone,
                 words,
-                keep: match (&change.moved_to, &change.text) {
-                    (Some(path), _) => format!("Save my draft to {path}"),
-                    (None, None) => "Save my draft again".to_owned(),
-                    (None, Some(_)) => "Overwrite with my draft".to_owned(),
-                },
-                lose: if change.text.is_none() {
+                keep,
+                lose: if disk_text.is_none() {
                     "Remove entry and lose draft"
                 } else {
                     "Reload and lose my draft"
                 }
                 .to_owned(),
                 details: None,
-                disk_text: change.text.clone(),
+                disk_text,
                 unread: false,
             }
         });
@@ -2348,15 +2341,18 @@ impl Library {
         };
         let mut file_gone = false;
         if let Some(change) = self.disk_change.take() {
-            self.stale |= change.moved_to.is_some();
-            file_gone = change.text.is_none();
+            self.stale |= matches!(change, DiskChange::Moved { .. });
+            file_gone = matches!(change, DiskChange::Missing | DiskChange::Unreadable(_));
             self.loaded.as_mut().unwrap().edit(i, |note| {
-                if let Some(path) = change.moved_to {
-                    note.path = path;
-                }
-                if let Some(text) = change.text {
-                    note.text = crate::design::memo::Revised::new(text);
-                }
+                let text = match change {
+                    DiskChange::Moved { path, text } => {
+                        note.path = path;
+                        text
+                    }
+                    DiskChange::Changed(text) => text,
+                    DiskChange::Missing | DiskChange::Unreadable(_) => return,
+                };
+                note.text = crate::design::memo::Revised::new(text);
             });
         }
         self.save_selected(file_gone);
@@ -2602,10 +2598,7 @@ impl Library {
         self.just_saved &= !dirty && self.source;
         // The file stopped reading under the draft: its owner line says so, as for a file that
         // never read.
-        let stopped_reading = self
-            .disk_change
-            .as_ref()
-            .is_some_and(|change| change.fault.is_some());
+        let stopped_reading = matches!(self.disk_change, Some(DiskChange::Unreadable(_)));
         let about = note.entry.as_ref().is_some_and(|e| e.kind == "package");
         let mut every_chosen = false;
         // Row 125: a fault on the owner line is typed, from the note's typed state (its file
