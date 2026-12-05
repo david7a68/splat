@@ -8,11 +8,11 @@
 //!
 //! The Keys panel is a layer from `Keys` at the end of the rail's first row (the app's name), the
 //! same place on every page; F1 opens and closes it, and Escape closes it.
+use crate::Page;
 use crate::gui::kit::key_table::{self, Bound, Section};
 use crate::gui::kit::{self, Chord, KeyRow};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, pages, places};
-use crate::{Page, Splat};
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, ElementId, IntoElement, ParentElement, Styled,
     Window, actions, div, px,
@@ -265,7 +265,7 @@ pub(crate) fn layer(
     }
     let id = layer_id();
     let left = root.rail_width(window, cx);
-    let panel = panel(&root.app, cx);
+    let panel = panel(root, cx);
     Some(
         div()
             .absolute()
@@ -289,15 +289,8 @@ fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .p(XS)
             .w(px(520.0))
             .child(kit::text(Type::Heading, c.text, "Keys"))
-            .child(key_table::panel(&sections(app.page)))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(XS)
-                    .child(report_button("keys-report-problem", cx).line_start()),
-            ),
+            .child(key_table::panel(&sections(root.app.page)))
+            .child(report_section(root, "keys-report-problem", cx)),
         "Keys panel",
     )
     .into_any_element()
@@ -305,11 +298,37 @@ fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
 
 /// `Report a problem`: the project's issue page in the browser, and the version and system on
 /// the clipboard for the DM to paste. Splat sends nothing itself.
-pub(crate) fn report_button(id: &'static str, cx: &mut Context<SplatRoot>) -> kit::Button {
-    kit::Button::quiet(id, "Report a problem")
+/// The button, and under it its result once pressed: what is on the clipboard, and the address
+/// to go to when no browser opened (Splat cannot learn whether one did).
+pub(crate) fn report_section(
+    root: &SplatRoot,
+    id: &'static str,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let button = kit::Button::quiet(id, "Report a problem")
         .density(Density::Read)
+        .line_start()
         .hint(REPORT_HINT)
-        .on_click(cx.listener(|_, _, _, cx| report_problem(cx)))
+        .on_click(cx.listener(move |root, _, _, cx| {
+            report_problem(cx);
+            root.reported = Some(id);
+            cx.notify();
+        }));
+    let mut section = div().flex().flex_col().gap(XS).child(button);
+    if root.reported == Some(id) {
+        section = section.child(
+            kit::Message::new(
+                kit::Tone::Success,
+                "The version and system are on the clipboard. Paste them in the issue.",
+            )
+            .small()
+            .detail(kit::help(format!(
+                "If no browser opened, go to {}",
+                issue_page()
+            ))),
+        );
+    }
+    section.into_any_element()
 }
 
 /// What `Report a problem` does, in its hint and beside it in Settings.

@@ -206,7 +206,7 @@ pub(crate) fn render_account(
         let mut account_pane = Pane::new("settings-account")
             .flush()
             .child(account)
-            .child(about(cx));
+            .child(about(root, cx));
         for line in footer("settings-account-footer", account_lines, cx) {
             account_pane = account_pane.footer(line);
         }
@@ -241,7 +241,7 @@ pub(crate) fn render_account(
                 .child(campaign_list::list(root, session, blocked, window, cx))
                 .child(account::compact(root, false, window, cx));
         }
-        column = column.child(about(cx));
+        column = column.child(about(root, cx));
         let mut pane = Pane::new("settings-narrow")
             .flush()
             .scroll(&root.pages.settings.scroll)
@@ -263,7 +263,7 @@ pub(crate) fn render_account(
 
 /// About Splat, at the end of the account column: `Splat 0.1.0`, then `Keys` (the Keys panel,
 /// as F1 opens it) and `Report a problem` (`gui::keys`), with what the report does.
-fn about(cx: &mut Context<SplatRoot>) -> AnyElement {
+fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     div()
         .pt(L)
         .flex()
@@ -288,7 +288,8 @@ fn about(cx: &mut Context<SplatRoot>) -> AnyElement {
                             crate::gui::keys::toggle(root, window, cx);
                         })),
                 )
-                .child(crate::gui::keys::report_button(
+                .child(crate::gui::keys::report_section(
+                    root,
                     "settings-report-problem",
                     cx,
                 )),

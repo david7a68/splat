@@ -199,6 +199,9 @@ pub struct SplatRoot {
     windows: std::collections::BTreeMap<String, crate::ui_state::WindowPlace>,
     /// The title this window shows (`window_title`), set only when it changes.
     title: String,
+    /// The `Report a problem` button this window last pressed (`keys::report_section`): its
+    /// result shows beside that button until Keys opens again or the page changes.
+    pub(crate) reported: Option<&'static str>,
     _poll: Option<Task<()>>,
     /// The keyboard comes back to the root when the focused element leaves the window
     /// (`SplatRoot::new`), and the root's Escape runs before any page's own Escape binding.
@@ -226,6 +229,7 @@ impl SplatRoot {
             places: Default::default(),
             windows: saved.windows.clone(),
             title: String::new(),
+            reported: None,
             _poll: None,
             _keys: Vec::new(),
             #[cfg(test)]
@@ -392,6 +396,7 @@ impl SplatRoot {
     /// Go to a page (the rail, a link). The page change's follow-up runs in the next frame.
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.app.page = page;
+        self.reported = None;
         cx.notify();
     }
 
