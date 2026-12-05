@@ -33,6 +33,7 @@ pub enum ChoiceDetail {
 }
 
 /// A list a picker offers, in its order, with its name index. See the module's words.
+#[derive(Clone)]
 pub struct ChoiceList<K> {
     entries: Vec<Entry<K>>,
     by_key: HashMap<K, usize>,
@@ -42,6 +43,7 @@ pub struct ChoiceList<K> {
 }
 
 /// One entry of a list: its key, its words and its file, if it has one.
+#[derive(Clone, PartialEq)]
 struct Entry<K> {
     key: K,
     words: String,
@@ -124,6 +126,39 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
             count,
             names,
         }
+    }
+
+    /// The list of `rows`, made from `before` (the list of the last read): while its keys are
+    /// the same, in the same order, a copy of it with only the changed rows' words and files set
+    /// (`set_words`), so a read that changed no name indexes none; else a new list.
+    pub fn follow(before: &Self, rows: Vec<(K, String, Option<String>)>) -> Self {
+        let same_keys = before.entries.len() == rows.len()
+            && before
+                .entries
+                .iter()
+                .zip(&rows)
+                .all(|(entry, (key, ..))| entry.key == *key);
+        if !same_keys {
+            return Self::new(rows);
+        }
+        let mut list = before.clone();
+        for (place, (key, words, file)) in rows.into_iter().enumerate() {
+            list.entries[place].file = file;
+            list.set_words(&key, words);
+        }
+        list
+    }
+
+    /// Whether the list holds exactly `rows`, in their order.
+    pub fn holds(&self, rows: &[(K, String, Option<String>)]) -> bool {
+        self.entries.len() == rows.len()
+            && self
+                .entries
+                .iter()
+                .zip(rows)
+                .all(|(entry, (key, words, file))| {
+                    entry.key == *key && entry.words == *words && entry.file == *file
+                })
     }
 
     pub fn len(&self) -> usize {

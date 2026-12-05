@@ -26,6 +26,7 @@ use std::collections::HashMap;
 
 /// See the module's words. The one way to make one is [`WordIndex::new`]: an empty index is
 /// the index of no documents (`Default`), with the same parts as any other.
+#[derive(Clone)]
 pub struct WordIndex {
     /// How many documents the index was made for.
     len: usize,

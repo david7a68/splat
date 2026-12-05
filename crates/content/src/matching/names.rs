@@ -20,6 +20,7 @@ fn tested(count: usize) {
 }
 
 /// See the module's words. The one way to make one is [`NameList::new`].
+#[derive(Clone)]
 pub struct NameList {
     /// Each name in lower case, in the list's order.
     lower: Vec<Box<str>>,

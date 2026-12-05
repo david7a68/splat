@@ -374,9 +374,9 @@ pub struct ContentIndex {
     /// Each World note's fault, the one record its list row, the header's count and the count's
     /// menu read. Found the first time a page asks; a file change makes a new index (FI2).
     note_faults: std::sync::OnceLock<world::NoteFaults>,
-    /// The lists World's value pickers offer (Stat block, Place, Part of), made the first time a
-    /// picker opens; a file change makes a new index (`world_choices`).
-    world_choices: std::sync::OnceLock<WorldChoices>,
+    /// The lists World's value pickers offer (Stat block, Place, Part of), made with the index on
+    /// the load's thread from the last load's (`WorldChoices::follow`).
+    world_choices: Arc<WorldChoices>,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Vec<String>>,
     /// World notes whose name another World note also has, found once when the index loads, so
@@ -827,6 +827,16 @@ impl ContentIndex {
     }
 
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
+        Self::load_after(modules, campaign, None)
+    }
+
+    /// `load`, after the index `before` was loaded: World's picker lists follow its lists, so
+    /// only the rows whose words or file changed are indexed again (`WorldChoices::follow`).
+    pub fn load_after(
+        modules: &[Module],
+        campaign: Option<&Campaign>,
+        before: Option<Arc<WorldChoices>>,
+    ) -> Result<Self, String> {
         let catalogue = Catalogue::load(modules, campaign)?;
         let usable = campaign.map(|campaign| {
             let mut usable: HashSet<_> = catalogue
@@ -1126,6 +1136,7 @@ impl ContentIndex {
         let (in_loop, loops) = index.place_loops();
         index.place_loop = in_loop;
         index.errors.extend(loops);
+        index.world_choices = Arc::new(WorldChoices::follow(before.as_deref(), &index));
         Ok(index)
     }
 
@@ -1613,38 +1624,12 @@ impl ContentIndex {
     /// The lists World's value pickers offer, each with its name index, made once for this
     /// index (the first time a picker opens): never at a frame or a key.
     pub fn world_choices(&self) -> &WorldChoices {
-        self.world_choices.get_or_init(|| {
-            let row = |at: usize| {
-                let entry = &self.items[at].entry;
-                (entry.id, entry.name.clone(), Some(entry.path.clone()))
-            };
-            let notes: Vec<usize> = self
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.is_private() && item.entry.kind == "world")
-                .map(|(at, _)| at)
-                .collect();
-            let location = |at: &usize| {
-                world::world_type(&self.items[*at].entry) == world::WorldType::LOCATION
-            };
-            let places = notes
-                .iter()
-                .filter(|at| location(at))
-                .chain(notes.iter().filter(|at| !location(at)));
-            WorldChoices {
-                notes: ChoiceList::new(notes.iter().map(|&at| row(at))),
-                places: ChoiceList::new(places.map(|&at| row(at))),
-                creatures: ChoiceList::new(self.creatures.iter().map(|&at| {
-                    let item = &self.items[at];
-                    (
-                        item.entry.id,
-                        item.entry.name.clone(),
-                        Some(item.owner.clone()),
-                    )
-                })),
-            }
-        })
+        &self.world_choices
+    }
+
+    /// The kept lists, for the next load to follow (`load_after`).
+    pub fn world_choices_kept(&self) -> Arc<WorldChoices> {
+        Arc::clone(&self.world_choices)
     }
 
     pub(crate) fn shown_name(&self, at: usize) -> String {
@@ -2711,8 +2696,20 @@ impl Lookup {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         let ctx = ctx.waker();
+        // The lists of the index on screen, which the new one's World picker lists follow.
+        let before = self
+            .index
+            .as_ref()
+            .filter(|index| {
+                index.campaign.as_ref().map(|c| c.id) == campaign.as_ref().map(|c| c.id)
+            })
+            .map(|index| index.world_choices_kept());
         std::thread::spawn(move || {
-            let _ = tx.send(ContentIndex::load(&modules, campaign.as_ref()));
+            let _ = tx.send(ContentIndex::load_after(
+                &modules,
+                campaign.as_ref(),
+                before,
+            ));
             ctx.request_repaint();
         });
     }
@@ -3257,10 +3254,62 @@ pub use held::{HeldEnd, HeldNpc};
 /// in index order (Part of), the same with locations first (Place), and the creatures (Stat
 /// block). Each row's key is its note's id; two of one name show their file, or a creature's
 /// owner.
+#[derive(Default)]
 pub struct WorldChoices {
-    pub notes: ChoiceList<Uuid>,
-    pub places: ChoiceList<Uuid>,
-    pub creatures: ChoiceList<Uuid>,
+    pub notes: Arc<ChoiceList<Uuid>>,
+    pub places: Arc<ChoiceList<Uuid>>,
+    pub creatures: Arc<ChoiceList<Uuid>>,
+}
+
+impl WorldChoices {
+    /// The lists of `index`, made from `before` (the last load's): a list whose rows are the
+    /// same is shared, one whose keys are the same sets only its changed rows
+    /// (`ChoiceList::follow`), and only a list whose notes came, went or moved is made anew.
+    fn follow(before: Option<&Self>, index: &ContentIndex) -> Self {
+        let row = |at: usize| {
+            let entry = &index.items[at].entry;
+            (entry.id, entry.name.clone(), Some(entry.path.clone()))
+        };
+        let notes: Vec<usize> = index
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.is_private() && item.entry.kind == "world")
+            .map(|(at, _)| at)
+            .collect();
+        let location =
+            |at: &usize| world::world_type(&index.items[*at].entry) == world::WorldType::LOCATION;
+        let places: Vec<usize> = notes
+            .iter()
+            .filter(|at| location(at))
+            .chain(notes.iter().filter(|at| !location(at)))
+            .copied()
+            .collect();
+        let creatures = index.creatures.iter().map(|&at| {
+            let item = &index.items[at];
+            (
+                item.entry.id,
+                item.entry.name.clone(),
+                Some(item.owner.clone()),
+            )
+        });
+        let kept = |before: Option<&Arc<ChoiceList<Uuid>>>, rows: Vec<_>| match before {
+            Some(before) if before.holds(&rows) => Arc::clone(before),
+            Some(before) => Arc::new(ChoiceList::follow(before, rows)),
+            None => Arc::new(ChoiceList::new(rows)),
+        };
+        Self {
+            notes: kept(
+                before.map(|b| &b.notes),
+                notes.iter().map(|&at| row(at)).collect(),
+            ),
+            places: kept(
+                before.map(|b| &b.places),
+                places.iter().map(|&at| row(at)).collect(),
+            ),
+            creatures: kept(before.map(|b| &b.creatures), creatures.collect()),
+        }
+    }
 }
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
@@ -4995,6 +5044,75 @@ mod tests {
                 Hit::Written(2)
             ]
         );
+    }
+
+    /// World's picker lists are made with the index, from the last load's: a body edit indexes
+    /// no name of them and shares them whole, and a rename sets only its rows and is found by its
+    /// new name, at two sizes.
+    #[test]
+    fn world_picker_lists_follow_the_last_load() {
+        use splat_content::matching::NAMES_TESTED;
+        let note = |n: usize, name: &str, body: &str| {
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: {name}\nsplat_type: npc\n---\n\n# {name}\n\n{body}\n",
+                Uuid::from_u128(n as u128 + 1)
+            )
+        };
+        let indexed = || NAMES_TESTED.with(std::cell::Cell::get);
+        for size in [40, 400] {
+            let texts: Vec<(String, String)> = (0..size)
+                .map(|n| {
+                    (
+                        format!("NPCs/Npc {n}.md"),
+                        note(n, &format!("Npc {n}"), "Keeps the yard."),
+                    )
+                })
+                .collect();
+            let refs: Vec<(&str, &str)> = texts
+                .iter()
+                .map(|(p, t)| (p.as_str(), t.as_str()))
+                .collect();
+            let (_dir, campaign) = campaign_with(&refs);
+            let at = indexed();
+            let first = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let fresh = indexed() - at;
+            let lists = |index: &ContentIndex| {
+                let choices = index.world_choices();
+                choices.notes.len() + choices.places.len() + choices.creatures.len()
+            };
+            assert_eq!(first.world_choices().notes.len(), size);
+            let write = |name: &str, body: &str| {
+                std::fs::write(campaign.path.join("NPCs/Npc 3.md"), note(3, name, body)).unwrap();
+            };
+            write("Npc 3", "Keeps the gate now.");
+            let at = indexed();
+            let second =
+                ContentIndex::load_after(&[], Some(&campaign), Some(first.world_choices_kept()))
+                    .unwrap();
+            assert_eq!(
+                fresh - (indexed() - at),
+                lists(&second),
+                "{size}: a body edit indexes no name of the picker lists"
+            );
+            assert!(Arc::ptr_eq(
+                &first.world_choices().notes,
+                &second.world_choices().notes
+            ));
+            // A name that keeps the note's place in the name order (`Npc 3 Renamed` still sorts
+            // before `Npc 30`); one that moves it makes the list again, once, on this thread.
+            write("Npc 3 Renamed", "Keeps the gate now.");
+            let at = indexed();
+            let third =
+                ContentIndex::load_after(&[], Some(&campaign), Some(second.world_choices_kept()))
+                    .unwrap();
+            assert_eq!(
+                fresh - (indexed() - at),
+                lists(&third),
+                "{size}: a rename sets its rows and indexes no other name"
+            );
+            let found = third.world_choices().notes.find("renamed", &[]);
+            assert_eq!(found.len(), 1, "{size}: the new name is found");
+        }
     }
 
     #[test]
