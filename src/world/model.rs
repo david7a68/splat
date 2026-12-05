@@ -115,6 +115,39 @@ pub enum PickAct {
     CreateFaction(String),
 }
 
+/// What a picker press hands the writer: a value, or a note to make that then becomes the value
+/// (Place) or joins the list (Part of).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Chosen {
+    Value(FieldValue),
+    New(NewNote),
+}
+
+/// A value field's new value, in the field's shape: one note (Stat block, Place), the list of
+/// notes (Part of), or no note. Clear makes the shape of its field (`cleared`), so Part of's is
+/// an empty list, which the merge with the file's list reads as every shown group removed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FieldValue {
+    Note(Value),
+    Notes(Vec<Value>),
+    NoNote,
+}
+
+impl FieldValue {
+    /// No value, in the shape of field `key`.
+    pub(crate) fn cleared(_key: &str) -> Self {
+        Self::NoNote
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        match self {
+            Self::Note(value) => value,
+            Self::Notes(values) => Value::Sequence(values),
+            Self::NoNote => Value::Null,
+        }
+    }
+}
+
 /// An open `Add to Log` field.
 pub struct LogFieldView {
     /// `[[Session 1]], Day 2:` in the session's name, or none.
@@ -830,73 +863,48 @@ impl Reader {
             .collect()
     }
 
-    /// The value a picker press chooses (`Value::Null` clears it), or none; the picker closes
-    /// on a choice or Cancel.
-    pub fn pick_value(
+    /// What a picker press chooses, or none; the picker closes on a choice or Cancel. A create
+    /// row makes nothing here: the act that sets the field makes the note (`Chosen::New`).
+    pub(crate) fn pick_value(
         &mut self,
         act: PickAct,
         item: &Item,
         index: &ContentIndex,
-        campaign: &Campaign,
         draft_groups: Option<&[Value]>,
-    ) -> Option<Value> {
+    ) -> Option<Chosen> {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
         let groups = Self::picker_groups(item, draft_groups);
+        let new = |name: &str, kind: WorldType| {
+            let name = name.trim();
+            (!name.is_empty()).then(|| {
+                Chosen::New(NewNote {
+                    name: name.to_owned(),
+                    kind,
+                })
+            })
+        };
         let chosen = match act {
-            PickAct::Match(at) => {
-                if key == "part_of" {
-                    let mut groups = groups;
-                    groups.push(index.link_to(at).into());
-                    Some(Value::Sequence(groups))
-                } else {
-                    serde_yaml_ng::to_value(EntryRef::id(index.items[at].entry.id)).ok()
-                }
-            }
+            PickAct::Match(at) => Some(Chosen::Value(if key == "part_of" {
+                let mut groups = groups;
+                groups.push(index.link_to(at).into());
+                FieldValue::Notes(groups)
+            } else {
+                FieldValue::Note(stored_link(&index.items[at].entry))
+            })),
             PickAct::Remove(at) if at < groups.len() => {
                 let mut groups = groups;
                 groups.remove(at);
-                Some(Value::Sequence(groups))
+                Some(Chosen::Value(FieldValue::Notes(groups)))
             }
             PickAct::Remove(_) => None,
-            PickAct::Clear => Some(Value::Null),
+            PickAct::Clear => Some(Chosen::Value(FieldValue::cleared(key))),
             PickAct::Cancel => None,
-            PickAct::CreateLocation(ref name) => {
-                let name = name.trim().to_owned();
-                if name.is_empty() {
-                    return None;
-                }
-                match create_entry(campaign, &name, &crate::world::WorldType::LOCATION) {
-                    Ok(id) => {
-                        let mut target = EntryRef::id(id);
-                        target.link = Some(name);
-                        serde_yaml_ng::to_value(target).ok()
-                    }
-                    Err(error) => {
-                        self.error = Some(error);
-                        None
-                    }
-                }
-            }
+            PickAct::CreateLocation(ref name) if key == "in" => new(name, WorldType::LOCATION),
             PickAct::CreateFaction(ref name) if key == "part_of" => {
-                let name = name.trim().to_owned();
-                if name.is_empty() {
-                    return None;
-                }
-                match create_at(campaign, &name, &WorldType::from_words("faction"), "") {
-                    Ok((_, path)) => {
-                        // By its file, as Place's `Always use this one` links.
-                        let mut groups = groups;
-                        groups.push(format!("[[{}]]", path.trim_end_matches(".md")).into());
-                        Some(Value::Sequence(groups))
-                    }
-                    Err(error) => {
-                        self.error = Some(error);
-                        None
-                    }
-                }
+                new(name, WorldType::from_words("faction"))
             }
-            PickAct::CreateFaction(_) => None,
+            PickAct::CreateLocation(_) | PickAct::CreateFaction(_) => None,
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;
@@ -905,7 +913,8 @@ impl Reader {
     }
 
     /// A picker press in the read view: the value it chooses is written at once, with its Log
-    /// line and one Undo.
+    /// line and one Undo. A create row makes its note, then sets the field to it by the same
+    /// write; the one Undo takes back both, and a write that fails names the note it made.
     pub fn pick_and_change(
         &mut self,
         act: PickAct,
@@ -914,8 +923,26 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<Nav> {
         let key = self.picker.as_ref()?.key;
-        let value = self.pick_value(act, item, index, campaign, None)?;
-        let go = self.change(campaign, item, index, key, value)?;
+        let go = match self.pick_value(act, item, index, None)? {
+            Chosen::Value(value) => self.change(campaign, item, index, key, value.into_value()),
+            Chosen::New(note) => {
+                let (value, made) = match note.make(campaign, index) {
+                    Ok(made) => made,
+                    Err(error) => {
+                        self.error = Some(error);
+                        return None;
+                    }
+                };
+                let value = if key == "part_of" {
+                    let mut groups = Self::picker_groups(item, None);
+                    groups.push(value);
+                    Value::Sequence(groups)
+                } else {
+                    value
+                };
+                self.change_making(campaign, item, index, key, value, Some(made))
+            }
+        }?;
         self.settle(go)
     }
 
@@ -1139,7 +1166,7 @@ impl Reader {
                         campaign,
                         &item.entry,
                         "creature",
-                        stored_link(stat_block).into(),
+                        stored_link(stat_block),
                     ) {
                         Ok(mut change) => {
                             change.word = change_words("Stat block", None, Some(&stat_block.name));

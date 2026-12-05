@@ -1405,8 +1405,7 @@ pub(super) fn picker(
     let pick = move |cx: &mut Context<SplatRoot>, pick: PickAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
             if in_form {
-                page.reader
-                    .pick_into_draft(pick.clone(), item, index, campaign);
+                page.reader.pick_into_draft(pick.clone(), item, index);
                 None
             } else {
                 page.reader
@@ -1481,7 +1480,7 @@ pub(super) fn picker(
             nav: None,
         };
         let nav = if in_form {
-            page.reader.pick_into_draft(act, item, &index, &campaign);
+            page.reader.pick_into_draft(act, item, &index);
             None
         } else {
             page.reader.pick_and_change(act, item, &index, &campaign)

@@ -281,6 +281,7 @@ impl Written {
             undo: self.undo.ok_or("Nothing changed.")?,
             word,
             kind,
+            created: Vec::new(),
         })
     }
 }
@@ -585,6 +586,7 @@ impl Texts {
                     undo,
                     word: super::edit::SAVED.into(),
                     kind: super::ChangeKind::Edit,
+                    created: Vec::new(),
                 })
             }
             DraftState::Failed(words) => Err(words.clone()),

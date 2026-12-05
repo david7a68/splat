@@ -3243,6 +3243,85 @@ fn world_part_of_safety() {
     assert!(shell.bounds("Edit in Obsidian").is_some());
     shell.capture("world-part-of-safety__07-unread-groups-edit-repair-link__1200x800");
     shell.click("Cancel");
+
+    // Create faction makes the note, then sets Part of to it by its link, worked out before the
+    // file is made: a folder whose name a link cannot hold (`#`) is refused and nothing is made,
+    // so Rook never joins `District` by a cut link. The bare name links when no other note has it.
+    let mut shell = world("world-part-of-safety", default_size());
+    flat_entry(&mut shell, "District.md", "District", "", "A note.\n");
+    flat_entry(
+        &mut shell,
+        "District #2/Old Guard.md",
+        "Old Guard",
+        "splat_type: faction",
+        "A faction.\n",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_part_of:\n- '[[Old Guard]]'",
+        "Keeps the yard.\n",
+    );
+    reload(&mut shell, Some(rook));
+    let base = root(&mut shell);
+    let rook_path = base.join("NPCs/Rook.md");
+    let rook_before = std::fs::read_to_string(&rook_path).unwrap();
+    let made = |name: &str| base.join(format!("District #2/{name}.md"));
+    shell.update(move |root, _, _| root.app.world_page.press_note(rook));
+    shell.click("Change Part of");
+    shell.type_text("District");
+    shell.click("Create faction “District”");
+    assert!(
+        !made("District").exists(),
+        "a cut link is refused before the file"
+    );
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.contains("A link cannot name District #2/District.md")),
+        "the refusal says why: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.click("Change Part of");
+    shell.type_text("Watch");
+    shell.click("Create faction “Watch”");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(made("Watch").exists(), "the faction note is made");
+    assert!(
+        saved.contains("[[Watch]]"),
+        "Rook joins Watch by its name: {saved}"
+    );
+    // One Undo takes back the value and the note it made.
+    shell.click("Undo change to Part of");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(!made("Watch").exists(), "Undo removes the note it made");
+    // In the edit form nothing is made until Save: Discard leaves no file.
+    reload(&mut shell, Some(rook));
+    shell.click("Edit Rook");
+    shell.click("Change Part of");
+    shell.type_text("Ward");
+    shell.click("Create faction “Ward”");
+    assert!(!made("Ward").exists(), "a form makes nothing before Save");
+    shell.click("Discard");
+    assert!(!made("Ward").exists(), "a discarded form made nothing");
+    shell.click("Edit Rook");
+    shell.click("Change Part of");
+    shell.type_text("Ward");
+    shell.click("Create faction “Ward”");
+    shell.click("Save changes");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        made("Ward").exists() && saved.contains("[[Ward]]"),
+        "Save makes Ward and Rook joins it: {saved}"
+    );
+    shell.click("Undo change to Rook");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(
+        !made("Ward").exists(),
+        "the save's Undo removes the note it made"
+    );
 }
 
 /// Of two headings with one name, one under the open block, the link reaches the drawn one.
