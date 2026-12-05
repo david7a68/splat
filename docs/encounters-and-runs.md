@@ -51,9 +51,19 @@ An encounter group is a set of creatures you can add together during a fight.
    To heal before the fight, for example after a short rest, use **Heal…** in
    the row menu, type the amount and press Enter. Healing stops at the
    maximum, and Undo takes it back.
+   For a creature, the row menu also chooses how every row of that creature
+   starts, in any group or arrival: **Roll initiative** or **Initiative
+   score** (10 + its bonus), and **Average HP** or **Rolled HP** (each row rolls
+   its own from the stat block's dice). Other creatures in the same group keep
+   their values. **Roll NPCs** keeps a score. Each choice is
+   one step with Undo, and the run keeps it.
 4. Select **Begin combat**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.
+
+To match a miniature, give a row a short tag: **Tag…** in the setup row
+menu, or the **Tag** field in **Correct** during combat. The roster shows the
+tag after the name, the Log records it, and Undo takes it away.
 
 To change initiative during combat, select the total, type the new value and
 press Enter. Escape keeps the old value. The current participant keeps its turn.

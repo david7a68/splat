@@ -661,6 +661,7 @@ fn text_editor(
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
         view.snapshot.clone(),
+        crate::gui::links::note_links(root, cx),
     )
     .handle(&handle)
     .name("Text")
@@ -1231,10 +1232,11 @@ fn values(
                 }))
                 .into_any_element(),
         };
+        let act = crate::world::model::ValueAct::Now;
         let change_id = change_id(host, key, false);
-        let change = kit::Button::quiet(change_id.clone(), "Change")
+        let change = kit::Button::quiet(change_id.clone(), act.word())
             .track(&change_focus(change_id, window, cx))
-            .name(format!("Change {}", row.label))
+            .name(act.name(row.label))
             .blocked(row.blocked)
             .on_click(on_item(cx, host, id, move |page, item, _, _| {
                 page.reader.press_change(key, item);
@@ -1541,7 +1543,7 @@ pub(super) fn picker(
     column.into_any_element()
 }
 
-/// A World value picker's list (`ContentIndex::world_choices`), less the notes it leaves out:
+/// A World value picker's list (`ContentIndex::world_lists`), less the notes it leaves out:
 /// the note itself, and for Part of the groups it is already part of. It reads the index the
 /// page reads, made once for each read of the notes; its revision is that index's.
 /// The id of value `key`'s Change: the reader's row, or the edit form's (`in_form`).
@@ -1576,7 +1578,7 @@ struct ValueChoices {
 
 impl ValueChoices {
     fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
-        let choices = index.world_choices();
+        let choices = index.world_lists();
         match self.key {
             "in" => &choices.places,
             "part_of" => &choices.notes,

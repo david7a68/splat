@@ -1040,11 +1040,13 @@ pub(super) fn edit_form(
                   key: &'static str,
                   label: &str,
                   blocked: Option<String>| {
+        // The form's value only: Save changes writes it (`ValueAct::Draft`).
+        let act = crate::world::model::ValueAct::Draft;
         let id = super::reader::change_id(host, key, true);
-        kit::Button::quiet(id.clone(), "Change")
+        kit::Button::quiet(id.clone(), act.word())
             .track(&super::reader::change_focus(id, window, cx))
             .density(theme::Density::Read)
-            .name(format!("Change {label}"))
+            .name(act.name(label))
             .blocked(blocked)
             .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
                 host.reader(root).press_draft_change(key);

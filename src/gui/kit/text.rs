@@ -29,6 +29,23 @@ pub fn as_written(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div 
     element.child(words)
 }
 
+/// Words with each place the search's `terms` are in them marked, behind the words as a find
+/// marks a match (`found`): a result's title or its quiet match line (`matching::match_line`).
+/// The one way a page marks a search's words in a result. One line, cut with an ellipsis.
+pub fn marked(ty: Type, color: Hsla, words: impl Into<SharedString>, terms: &[String]) -> Div {
+    let words = words.into();
+    let mark = gpui::HighlightStyle {
+        background_color: Some(colors().found),
+        ..gpui::HighlightStyle::default()
+    };
+    let marks = crate::matching::marks(&words, terms);
+    let element = div().ty(ty).text_color(color).truncate();
+    #[cfg(test)]
+    let element = super::shown_text(element, &words);
+    element
+        .child(gpui::StyledText::new(words).with_highlights(marks.into_iter().map(|at| (at, mark))))
+}
+
 /// A hair space (U+200A): 0.059 em in IBM Plex Sans, 0.65 px at `Label`'s 11 px.
 const HAIR_SPACE: char = '\u{200A}';
 

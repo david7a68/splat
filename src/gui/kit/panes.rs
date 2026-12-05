@@ -157,9 +157,10 @@ impl RenderOnce for Pane {
         let pane = div();
         // The pane is its scope's surface (`scope`): Ctrl+Z with the keyboard in it presses that
         // scope's Undo (`kit::undo_key`).
+        // With no scope it is still a pane for F6 (`kit::pane_step`), by its id.
         let pane = match &self.scope {
             Some(scope) => scope.surface(pane),
-            None => pane,
+            None => super::pane_step::stop(self.id.to_string(), pane),
         };
         pane.flex()
             .flex_col()
@@ -342,6 +343,9 @@ impl RenderOnce for Columns {
                 .into_any_element(),
                 None => column.content,
             };
+            // Each column is a pane for F6 (`kit::pane_step`); a pane inside it is a pane of its
+            // own, taken first.
+            let content = super::pane_step::column(format!("{}-column-{at}", self.id), content);
             let content = match splitter {
                 Some(splitter) => {
                     let key = splitter.key;
@@ -569,6 +573,7 @@ impl Splitter {
             .h_full()
             .w(HAIRLINE_WIDTH + FOCUS_WIDTH)
             .track_focus(&focus)
+            .child(super::pane_step::not_first(&focus))
             .role(Role::Splitter)
             .aria_label(name.clone())
             .aria_description(KEY_HELP)

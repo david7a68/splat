@@ -12,7 +12,7 @@ use crate::{
     persistence::{Campaign, Module},
     world::{self, Go, Nav, Reader, Role, lines::Line},
 };
-use splat::content::{Entry, Reference};
+use splat::content::{Entry, Reference, creature_filter};
 use splat_content::matching::choices::ChoiceList;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -52,7 +52,7 @@ pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campai
 pub const PANEL_CLOSES: &str = "Press Escape to close.";
 
 /// Where something the DM wrote lives, so that it can open there.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WrittenIn {
     Session(Uuid),
     Event(String),
@@ -146,6 +146,8 @@ impl WrittenSearches {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub(crate) static RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The items whose match line was read (`ContentIndex::match_line`), for a cost check.
+    pub static MATCH_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// What the DM wrote that has these words: the title, then the text, as
@@ -380,8 +382,8 @@ pub struct ContentIndex {
     /// menu read. Found the first time a page asks; a file change makes a new index (FI2).
     note_faults: std::sync::OnceLock<world::NoteFaults>,
     /// The lists World's value pickers offer (Stat block, Place, Part of), made with the index on
-    /// the load's thread from the last load's (`WorldChoices::follow`).
-    world_choices: Arc<WorldChoices>,
+    /// the load's thread from the last load's (`WorldLists::follow`).
+    world_lists: Arc<WorldLists>,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Vec<String>>,
     /// World notes whose name another World note also has, found once when the index loads, so
@@ -401,6 +403,13 @@ pub struct ContentIndex {
     /// The world notes' words, made from the World list itself (`world`: a document is a place
     /// in it), so the World list's search reads only world notes (`world_groups`).
     world_words: matching::WordIndex,
+    /// The World notes' facts (type, status, tags), by their place in `world`, and the index of
+    /// them, made with `world_words`: the World filter's choices and its matches read these,
+    /// not the notes (`world_groups_filtered`, `world_choices`).
+    world_facets: Vec<creature_filter::Facets>,
+    world_facts: creature_filter::FactIndex,
+    /// The World filter's choices, counted once with the facts: the open menu reads them.
+    world_choices: Arc<creature_filter::Choices>,
     /// Every item's exact names (`exact_names`), made with the search's index: whether a typed
     /// name is new is one look-up, not a walk of the items.
     exact_names: HashSet<String>,
@@ -538,7 +547,7 @@ impl Item {
 
     /// The result detail with a fault mark (`⚠ Place not found`) before the optional summary,
     /// so a cut detail keeps the fault longest.
-    pub(crate) fn result_detail_marked(&self, fault: Option<&str>) -> String {
+    pub fn result_detail_marked(&self, fault: Option<&str>) -> String {
         let source = if self.private {
             Some("Campaign")
         } else if self.builtin {
@@ -837,11 +846,11 @@ impl ContentIndex {
     }
 
     /// `load`, after the index `before` was loaded: World's picker lists follow its lists, so
-    /// only the rows whose words or file changed are indexed again (`WorldChoices::follow`).
+    /// only the rows whose words or file changed are indexed again (`WorldLists::follow`).
     pub fn load_after(
         modules: &[Module],
         campaign: Option<&Campaign>,
-        before: Option<Arc<WorldChoices>>,
+        before: Option<Arc<WorldLists>>,
     ) -> Result<Self, String> {
         let catalogue = Catalogue::load(modules, campaign)?;
         let usable = campaign.map(|campaign| {
@@ -1148,7 +1157,7 @@ impl ContentIndex {
         let (in_loop, loops) = index.place_loops();
         index.place_loop = in_loop;
         index.errors.extend(loops);
-        index.world_choices = Arc::new(WorldChoices::follow(before.as_deref(), &index));
+        index.world_lists = Arc::new(WorldLists::follow(before.as_deref(), &index));
         Ok(index)
     }
 
@@ -1168,6 +1177,17 @@ impl ContentIndex {
             add(&item.lower);
             add(item.lower_body.as_str());
         });
+        self.world_facets = world
+            .iter()
+            .map(|&at| world::facets(&items[at].entry))
+            .collect();
+        self.world_facts = creature_filter::FactIndex::new(
+            self.world_facets
+                .iter()
+                .enumerate()
+                .map(|(doc, facets)| (doc as u32, facets)),
+        );
+        self.world_choices = Arc::new(creature_filter::choices(&self.world_facets));
         self.exact_names = items
             .iter()
             .flat_map(|item| exact_names(&item.entry.name))
@@ -1635,13 +1655,13 @@ impl ContentIndex {
     /// shared names are found when the index loads.
     /// The lists World's value pickers offer, each with its name index, made once for this
     /// index (the first time a picker opens): never at a frame or a key.
-    pub fn world_choices(&self) -> &WorldChoices {
-        &self.world_choices
+    pub fn world_lists(&self) -> &WorldLists {
+        &self.world_lists
     }
 
     /// The kept lists, for the next load to follow (`load_after`).
-    pub fn world_choices_kept(&self) -> Arc<WorldChoices> {
-        Arc::clone(&self.world_choices)
+    pub fn world_lists_kept(&self) -> Arc<WorldLists> {
+        Arc::clone(&self.world_lists)
     }
 
     pub(crate) fn shown_name(&self, at: usize) -> String {
@@ -1851,7 +1871,7 @@ impl ContentIndex {
 
     /// A campaign file has this name, in any folder. Obsidian then may not know which a
     /// bare link means.
-    pub(crate) fn has_file_named(&self, stem: &str) -> bool {
+    pub fn has_file_named(&self, stem: &str) -> bool {
         self.files.contains_key(&stem.to_lowercase())
     }
 
@@ -2133,56 +2153,101 @@ impl ContentIndex {
     /// hold the lower-case `search`. It reads only the world notes the search's words can match
     /// (`world_words`, the World list's own index), and no other item.
     pub fn world_groups(&self, search: &str) -> WorldGroups {
+        self.world_groups_filtered(search, &creature_filter::Filter::default())
+    }
+
+    /// `world_groups` of the notes that `filter` keeps too. It reads only the notes of the
+    /// narrower of the search's words (`world_words`) and the filter's narrowest fact
+    /// (`world_facts`), and no other item.
+    pub fn world_groups_filtered(
+        &self,
+        search: &str,
+        filter: &creature_filter::Filter,
+    ) -> WorldGroups {
         // The notes read, counted as the index gives them, before any other test.
         let read = |count: usize| {
             #[cfg(any(test, feature = "test-support"))]
             RANKED.with(|ranked| ranked.set(ranked.get() + count));
             let _ = count;
         };
-        if search.is_empty() {
+        let narrowest = [
+            self.world_words.phrase_postings(search),
+            self.world_facts.filter_candidates(filter),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(matching::Postings::bound);
+        let Some(postings) = narrowest else {
             read(self.world.len());
-            return self.world_groups_of(search, self.world.iter().copied());
-        }
-        let docs = self.world_words.holding_phrase(search);
+            return self.world_groups_of(search, filter, 0..self.world.len());
+        };
+        let docs = postings.read();
         read(docs.len());
-        self.world_groups_of(search, docs.into_iter().map(|doc| self.world[doc]))
+        self.world_groups_of(search, filter, docs.iter().map(|&doc| doc as usize))
     }
 
-    /// `world_groups` as it read every world note: the oracle the indexed one is held to.
+    /// `world_groups_filtered` as it read every world note: the oracle the indexed one is held
+    /// to.
     #[cfg(test)]
-    fn world_groups_every(&self, search: &str) -> WorldGroups {
-        self.world_groups_of(search, self.world.iter().copied())
+    fn world_groups_every(&self, search: &str, filter: &creature_filter::Filter) -> WorldGroups {
+        self.world_groups_of(search, filter, 0..self.world.len())
     }
 
-    /// `world_groups` of the world notes `world`, in order.
-    fn world_groups_of(&self, search: &str, world: impl Iterator<Item = usize>) -> WorldGroups {
+    /// The words around the first place `terms` are in an item's text (`matching::match_line`),
+    /// never its title again. A World note's text is the lines its reader shows (no comment, no
+    /// front matter), so a note that shows none has no line; a package entry's is its body. It
+    /// reads this one item; a result list asks only for the rows it draws, and keeps the answer.
+    pub fn match_line(&self, position: usize, terms: &[String]) -> Option<String> {
+        #[cfg(any(test, feature = "test-support"))]
+        MATCH_LINES.with(|read| read.set(read.get() + 1));
+        let item = &self.items[position];
+        let name = item.entry.name.trim();
+        if item.entry.kind == "world" || item.is_world_note() {
+            // The reader's lines hold no title heading (`world::lines::lines`).
+            matching::match_line(item.lines.iter().map(Line::words), terms)
+        } else {
+            matching::match_line(
+                item.entry.body.lines().filter(|line| {
+                    !(line.starts_with('#')
+                        && line
+                            .trim_start_matches('#')
+                            .trim()
+                            .eq_ignore_ascii_case(name))
+                }),
+                terms,
+            )
+        }
+    }
+
+    /// The World filter's choices: each fact's values among the World notes, with how many
+    /// have each, counted once for this index and shared with the open menu.
+    pub fn world_choices(&self) -> Arc<creature_filter::Choices> {
+        self.world_choices.clone()
+    }
+
+    /// `world_groups_filtered` of the world notes `docs` (places in `world`), in order.
+    fn world_groups_of(
+        &self,
+        search: &str,
+        filter: &creature_filter::Filter,
+        docs: impl Iterator<Item = usize>,
+    ) -> WorldGroups {
         let mut groups = WorldGroups::new();
         let mut locations = Vec::new();
-        for at in world {
+        for doc in docs {
+            let at = self.world[doc];
             let item = &self.items[at];
             if !item.lower.contains(search) && !item.lower_body.as_str().contains(search) {
                 continue;
             }
-            let entry = &item.entry;
-            let group = if entry.kind != "world" {
-                // A note in the campaign folder itself has the empty path: the root group
-                // (`design::FolderGroup::of_path` names it; no folder is called `Notes`).
-                let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-                (3, folder.to_owned())
-            } else {
-                let kind = world::world_type(entry);
-                // Whatever its type, a dated entry is history, and reads in date order.
-                if world::when(entry).is_some() {
-                    (2, HISTORY.to_owned())
-                } else if kind == world::WorldType::NPC {
-                    (0, world::type_group(&kind))
-                } else if kind == world::WorldType::LOCATION {
-                    locations.push(at);
-                    continue;
-                } else {
-                    (2, world::type_group(&kind))
-                }
-            };
+            if !filter.matches(&self.world_facets[doc]) {
+                continue;
+            }
+            let group = self.world_group_key(at);
+            if group.0 == 1 {
+                locations.push(at);
+                continue;
+            }
             groups.entry(group).or_default().push((at, 0));
         }
         if let Some(events) = groups.get_mut(&(2, HISTORY.to_owned())) {
@@ -2195,6 +2260,36 @@ impl ContentIndex {
             );
         }
         groups
+    }
+
+    /// The World list's group of the note at `position`: its folder for a plain note, History
+    /// for a dated entry, else its type (NPCs first, then Locations, then the rest).
+    pub fn world_group_key(&self, position: usize) -> (u8, String) {
+        let entry = &self.items[position].entry;
+        if entry.kind != "world" {
+            // A note in the campaign folder itself has the empty path: the root group
+            // (`design::FolderGroup::of_path` names it; no folder is called `Notes`).
+            let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            return (3, folder.to_owned());
+        }
+        let kind = world::world_type(entry);
+        // Whatever its type, a dated entry is history, and reads in date order.
+        if world::when(entry).is_some() {
+            (2, HISTORY.to_owned())
+        } else if kind == world::WorldType::NPC {
+            (0, world::type_group(&kind))
+        } else if kind == world::WorldType::LOCATION {
+            (1, world::type_group(&kind))
+        } else {
+            (2, world::type_group(&kind))
+        }
+    }
+
+    /// The World list's facts of the note at `position`, or None for a note the list does not
+    /// show.
+    pub fn world_facets_of(&self, position: usize) -> Option<&creature_filter::Facets> {
+        let doc = self.world.binary_search(&position).ok()?;
+        self.world_facets.get(doc)
     }
 
     fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
@@ -2240,6 +2335,17 @@ impl ContentIndex {
 
     pub fn position(&self, id: Uuid) -> Option<usize> {
         self.by_id.get(&id).copied()
+    }
+
+    /// The item of id `id` read from the file `path` (a heading's path, `Note.md#Heading`, for a
+    /// heading): two files can hold one id (a sync conflict's copy), and each is its own item.
+    /// O(the files of that id).
+    pub fn at_file(&self, id: Uuid, path: &str) -> Option<usize> {
+        let exact = |at: &usize| self.items[*at].entry.path == path;
+        self.id_files
+            .get(&id)
+            .and_then(|files| files.iter().copied().find(exact))
+            .or_else(|| self.position(id).filter(exact))
     }
 
     /// The entry a result at `position` reads: itself, or for a heading's result its note.
@@ -2308,6 +2414,30 @@ impl ContentIndex {
         self.ranked(&typed, query, candidates)
     }
 
+    /// The note editor's link picker: `search`'s best `best` results, best first, with session
+    /// notes among them (a link may name a session), and how many it found. Each candidate the
+    /// words can match is ranked once, and only the best are sorted: O(candidates + best ·
+    /// log best), never a sort of every match.
+    pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
+        let typed = Typed::new(query);
+        let mut candidates = self.words.candidates(&typed);
+        if let Some(section) = self.sections.get(query) {
+            candidates.extend_from_slice(section);
+            candidates.sort_unstable();
+            candidates.dedup();
+        }
+        let mut found = self.rank(&typed, query, candidates, |item| {
+            item.searched() || matches!(item.source, Source::Note(Role::Session))
+        });
+        let total = found.len();
+        if found.len() > best {
+            found.select_nth_unstable(best);
+            found.truncate(best);
+        }
+        found.sort_unstable();
+        (found.into_iter().map(|(_, _, at)| at).collect(), total)
+    }
+
     /// `search_typos` as it ranked every item: the oracle the indexed search is held to.
     #[cfg(test)]
     fn search_typos_every(&self, query: &str) -> Vec<(usize, bool)> {
@@ -2321,13 +2451,29 @@ impl ContentIndex {
         query: &str,
         candidates: impl IntoIterator<Item = usize>,
     ) -> Vec<(usize, bool)> {
-        let mut found: Vec<(Rank, Origin, usize)> = candidates
+        let mut found = self.rank(typed, query, candidates, Item::searched);
+        found.sort_unstable();
+        found
+            .into_iter()
+            .map(|(rank, _, index)| (index, rank.typo))
+            .collect()
+    }
+
+    /// The items of `candidates` that `typed` finds, among those `wanted` takes, unsorted.
+    fn rank(
+        &self,
+        typed: &Typed,
+        query: &str,
+        candidates: impl IntoIterator<Item = usize>,
+        wanted: impl Fn(&Item) -> bool,
+    ) -> Vec<(Rank, Origin, usize)> {
+        candidates
             .into_iter()
             .filter_map(|index| {
                 #[cfg(any(test, feature = "test-support"))]
                 RANKED.with(|ranked| ranked.set(ranked.get() + 1));
                 let item = &self.items[index];
-                if !item.searched() {
+                if !wanted(item) {
                     return None;
                 }
                 let name = item.name_rank(typed);
@@ -2336,11 +2482,6 @@ impl ContentIndex {
                 let rank = typed.with_text(name, &item.lower_body, 7)?;
                 Some((rank, item.origin(), index))
             })
-            .collect();
-        found.sort_unstable();
-        found
-            .into_iter()
-            .map(|(rank, _, index)| (index, rank.typo))
             .collect()
     }
 }
@@ -2428,6 +2569,27 @@ enum Shown {
     Card,
 }
 
+/// One of the entries this window opened last (`Lookup::recent`), by its place on Back's trail's
+/// identity: a press opens that entry wherever it now is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recent(Shown);
+
+/// A row of the recent entries (`Lookup::recent`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecentRow {
+    pub recent: Recent,
+    pub title: String,
+    /// The entry's type and source, or the note's session or date.
+    pub detail: String,
+    /// Another row has this title: the row shows `detail` too.
+    pub shared: bool,
+}
+
+/// The most recent entries an empty Lookup lists, and how far back on the trail it looks for
+/// them: a frame reads at most this many places, however long the trail grows.
+const RECENT_SHOWN: usize = 5;
+const RECENT_LOOKS: usize = 50;
+
 /// Where a step on the trail lands, found in the current index and notes.
 enum Landing {
     Entry(usize),
@@ -2496,6 +2658,9 @@ pub struct Lookup {
     written_stale: bool,
     /// `written` prepared for search once, not on each key.
     written_search: WrittenSearches,
+    /// Each found note's place in `written`, by where it lives and its title: Back's trail and
+    /// the recent entries find a note in one look-up.
+    written_at: HashMap<(WrittenIn, String), usize>,
     /// The note or event being read, in place of an entry.
     reading_written: Option<usize>,
     /// What was on screen, by identity, because a rebuilt index can change positions and the
@@ -2551,7 +2716,12 @@ pub struct Lookup {
 struct Matches {
     /// The text, trimmed and in lower case.
     query: String,
+    /// Its words, marked in each row (`matching::search_terms`).
+    terms: Vec<String>,
     hits: Vec<Hit>,
+    /// Each drawn row's match line, by its place in `hits`, read the first time the row is
+    /// drawn (`ContentIndex::match_line`): new words make new matches, so it is never stale.
+    lines: std::cell::RefCell<HashMap<usize, Option<String>>>,
     /// No entry and no note has the typed name: `New NPC “…”` and `New location “…”`.
     new_name: bool,
 }
@@ -2718,7 +2888,7 @@ impl Lookup {
             .filter(|index| {
                 index.campaign.as_ref().map(|c| c.id) == campaign.as_ref().map(|c| c.id)
             })
-            .map(|index| index.world_choices_kept());
+            .map(|index| index.world_lists_kept());
         std::thread::spawn(move || {
             let _ = tx.send(ContentIndex::load_after(
                 &modules,
@@ -2748,6 +2918,11 @@ impl Lookup {
             .and_then(|at| self.written.get(at))
             .map(|note| note.place.clone());
         self.written_search = WrittenSearches::new(&written);
+        self.written_at = written
+            .iter()
+            .enumerate()
+            .map(|(at, note)| ((note.place.clone(), note.title.clone()), at))
+            .collect();
         self.written = design::memo::Revised::new(written);
         self.written_stale = false;
         self.matches = None;
@@ -3054,6 +3229,80 @@ impl Lookup {
         }
     }
 
+    /// Where a place on the trail lands now: an entry by its id, a found note by its place and
+    /// title, the card while its NPC is held. None when it is gone.
+    fn landing_of(&self, place: &Shown) -> Option<Landing> {
+        match place {
+            Shown::Entry(id) => self.index.as_ref()?.position(*id).map(Landing::Entry),
+            Shown::Written(place, title) => self
+                .written_at
+                .get(&(place.clone(), title.clone()))
+                .copied()
+                .map(Landing::Written),
+            Shown::Card => self.held.is_held().then_some(Landing::Card),
+        }
+    }
+
+    /// The entries and found notes this window opened last, newest first, read from Back's
+    /// trail (the one record of what Lookup showed): each place once, none that is on screen or
+    /// gone, at most `RECENT_SHOWN`. Rows of one title (a copy in two packages) each say what
+    /// tells them apart: the entry's type and source, the note's session or date. An empty
+    /// search lists them.
+    pub fn recent(&self) -> Vec<RecentRow> {
+        let here = self.shown();
+        let mut found: Vec<RecentRow> = Vec::new();
+        for place in self.trail.ahead(Step::Back).take(RECENT_LOOKS) {
+            if found.len() == RECENT_SHOWN {
+                break;
+            }
+            if Some(place) == here.as_ref() || found.iter().any(|row| row.recent.0 == *place) {
+                continue;
+            }
+            let words = match self.landing_of(place) {
+                Some(Landing::Entry(at)) => self.index.as_ref().map(|index| {
+                    (
+                        index.name_of(&index.items[at]).to_owned(),
+                        index.result_detail(at),
+                    )
+                }),
+                Some(Landing::Written(at)) => self
+                    .written
+                    .get(at)
+                    .map(|note| (note.title.clone(), note.detail.clone())),
+                Some(Landing::Card) | None => None,
+            };
+            if let Some((title, detail)) = words {
+                found.push(RecentRow {
+                    recent: Recent(place.clone()),
+                    title,
+                    detail,
+                    shared: false,
+                });
+            }
+        }
+        for at in 0..found.len() {
+            found[at].shared = found
+                .iter()
+                .enumerate()
+                .any(|(other, row)| other != at && row.title == found[at].title);
+        }
+        found
+    }
+
+    /// A press on a recent entry: it opens, and what was on screen goes on Back's trail. From an
+    /// empty reader, the entry Back would open is that step itself, so Back goes on to the one
+    /// before it.
+    pub fn open_recent(&mut self, recent: &Recent) {
+        if self.shown().is_none() && self.trail.peek(Step::Back) == Some(&recent.0) {
+            self.step(Step::Back);
+            return;
+        }
+        if let Some(landing) = self.landing_of(&recent.0) {
+            self.show_now(landing);
+            self.results_open = false;
+        }
+    }
+
     /// With nothing that way, nothing changes, so a stray press keeps a written note open.
     fn step(&mut self, step: Step) {
         // Beside Trackers, Back returns to the entry that Lookup held.
@@ -3068,15 +3317,9 @@ impl Lookup {
         }
         // What is on screen takes the step's place, so the other way returns to it.
         let here = self.shown();
-        let (index, written, held) = (&self.index, &self.written, self.held.is_held());
-        let landed = self.trail.go(step, here, |place| match place {
-            Shown::Entry(id) => index.as_ref()?.position(*id).map(Landing::Entry),
-            Shown::Written(place, title) => written
-                .iter()
-                .position(|note| note.place == *place && note.title == *title)
-                .map(Landing::Written),
-            Shown::Card => held.then_some(Landing::Card),
-        });
+        let mut trail = std::mem::take(&mut self.trail);
+        let landed = trail.go(step, here, |place| self.landing_of(place));
+        self.trail = trail;
         if let Some((_, landing)) = landed {
             self.typed_shown = false;
             self.land(landing);
@@ -3269,18 +3512,18 @@ pub mod card;
 mod held;
 pub use held::{HeldEnd, HeldNpc};
 
-/// What World's value pickers offer (`ContentIndex::world_choices`): the campaign's World notes
+/// What World's value pickers offer (`ContentIndex::world_lists`): the campaign's World notes
 /// in index order (Part of), the same with locations first (Place), and the creatures (Stat
 /// block). Each row's key is its note's id; two of one name show their file, or a creature's
 /// owner.
 #[derive(Default)]
-pub struct WorldChoices {
+pub struct WorldLists {
     pub notes: Arc<ChoiceList<Uuid>>,
     pub places: Arc<ChoiceList<Uuid>>,
     pub creatures: Arc<ChoiceList<Uuid>>,
 }
 
-impl WorldChoices {
+impl WorldLists {
     /// The lists of `index`, made from `before` (the last load's): a list whose rows are the
     /// same is shared, one whose keys are the same sets only its changed rows
     /// (`ChoiceList::follow`), and only a list whose notes came, went or moved is made anew.
@@ -4957,7 +5200,7 @@ mod tests {
             let query = query.trim().to_lowercase();
             assert_eq!(
                 index.world_groups(&query),
-                index.world_groups_every(&query),
+                index.world_groups_every(&query, &creature_filter::Filter::default()),
                 "the World list for {query:?}"
             );
         }
@@ -5039,6 +5282,19 @@ mod tests {
             ] {
                 let (count, results) = ranked(query, &|query| index.search(query).len());
                 assert!(results > 0, "{query:?} finds the notes that have it");
+                // The note editor's link picker: the same matches ranked, all counted, and only
+                // its best kept, in the search's order.
+                let (best_count, all) = ranked(query, &|query| index.search_best(query, 2).1);
+                assert_eq!(
+                    (best_count, all),
+                    (count, results),
+                    "{query:?}: the link picker's search ranks the same matches"
+                );
+                assert_eq!(
+                    index.search_best(query, 2).0,
+                    index.search(query).into_iter().take(2).collect::<Vec<_>>(),
+                    "{query:?}: the link picker keeps the best, in order"
+                );
                 let (listed, groups) = ranked(query, &|query| {
                     index.world_groups(query).values().map(Vec::len).sum()
                 });
@@ -5085,6 +5341,117 @@ mod tests {
                 "{query:?} ranks its matches only: {small}, {w_small}"
             );
         }
+        // The World list's filter reads only the notes of its narrowest fact, and its choices
+        // come from the facts' index: lists of 100 and of 20,000 World notes that differ only in
+        // notes of another type, each with a tag of its own, read the same three notes, alone
+        // and with a search, and look up the same fact values. A status in three spellings is one
+        // value.
+        let mut reads = Vec::new();
+        let mut values_read = Vec::new();
+        let with = |mut item: Item, status: Option<&str>, tag: String| {
+            use serde_yaml_ng::{Mapping, Value};
+            let mut world = Mapping::new();
+            world.insert(
+                "type".into(),
+                crate::world::world_type(&item.entry).as_str().into(),
+            );
+            if let Some(status) = status {
+                world.insert("status".into(), status.into());
+            }
+            let mut fields = Mapping::new();
+            fields.insert("splat_world".into(), world.into());
+            fields.insert("tags".into(), vec![Value::from(tag)].into());
+            item.entry.fields = fields.into();
+            item
+        };
+        for others in [100, 20_000] {
+            let mut items: Vec<Item> = (0..others)
+                .map(|at| {
+                    let item = typed_item(&format!("Banner {at}"), "Keeps the gate.", "faction");
+                    with(item, None, format!("banner-{at}"))
+                })
+                .collect();
+            items.extend((0..3).map(|at| {
+                let item = typed_item(&format!("Guard {at}"), "Keeps the gate.", "npc");
+                let status = ["Missing", "missing ", "MISSING"][at];
+                with(item, Some(status), "guard".to_owned())
+            }));
+            let index = index_of(items);
+            let mut filter = creature_filter::Filter::default();
+            filter.toggle(creature_filter::Facet::WorldType, "NPC");
+            filter.toggle(creature_filter::Facet::WorldTag, "Guard");
+            let looked_up = || creature_filter::FACT_VALUES_READ.with(std::cell::Cell::get);
+            let from = looked_up();
+            let mut row = Vec::new();
+            for search in ["", "gate"] {
+                let (read, found) = ranked(search, &|search| {
+                    index
+                        .world_groups_filtered(search, &filter)
+                        .values()
+                        .map(Vec::len)
+                        .sum()
+                });
+                assert_eq!(found, 3, "{search:?}: the filter keeps the three guards");
+                assert_eq!(
+                    index.world_groups_filtered(search, &filter),
+                    index.world_groups_every(search, &filter),
+                    "{search:?}: the indexed filter finds what reading every note finds"
+                );
+                row.push(read);
+            }
+            assert_eq!(
+                index.world_choices()[&creature_filter::Facet::WorldType],
+                [("Faction".to_owned(), others), ("NPC".to_owned(), 3)],
+                "the choices count each type's notes"
+            );
+            assert_eq!(
+                *index.world_choices(),
+                creature_filter::choices(&index.world_facets),
+                "the index's choices are those of every note's facts"
+            );
+            values_read.push(looked_up() - from);
+            assert_eq!(
+                index.world_choices()[&creature_filter::Facet::WorldStatus],
+                [("Missing".to_owned(), 3)],
+                "one status in three spellings is one choice"
+            );
+            let mut missing = creature_filter::Filter::default();
+            missing.toggle(creature_filter::Facet::WorldStatus, "Missing");
+            assert_eq!(
+                index
+                    .world_groups_filtered("", &missing)
+                    .values()
+                    .map(Vec::len)
+                    .sum::<usize>(),
+                3,
+                "the one status keeps the three guards"
+            );
+            reads.push(row);
+        }
+        assert_eq!(
+            values_read[0], values_read[1],
+            "a chosen value is looked up, not found in a walk of every value: {values_read:?}"
+        );
+        assert_eq!(
+            reads[0], reads[1],
+            "notes of another type cost nothing more"
+        );
+        assert!(
+            reads[0].iter().all(|&read| read == 3),
+            "the filter reads its three notes: {reads:?}"
+        );
+    }
+
+    /// A World entry of type `kind` in memory, as the World list reads one.
+    fn typed_item(name: &str, body: &str, kind: &str) -> Item {
+        let mut item = note_item(name, body);
+        item.entry.kind = "world".into();
+        let mut world = serde_yaml_ng::Mapping::new();
+        world.insert("type".into(), kind.into());
+        let mut fields = serde_yaml_ng::Mapping::new();
+        fields.insert("splat_world".into(), world.into());
+        item.entry.fields = fields.into();
+        item
     }
 
     #[test]
@@ -5132,17 +5499,17 @@ mod tests {
             let first = ContentIndex::load(&[], Some(&campaign)).unwrap();
             let fresh = indexed() - at;
             let lists = |index: &ContentIndex| {
-                let choices = index.world_choices();
+                let choices = index.world_lists();
                 choices.notes.len() + choices.places.len() + choices.creatures.len()
             };
-            assert_eq!(first.world_choices().notes.len(), size);
+            assert_eq!(first.world_lists().notes.len(), size);
             let write = |name: &str, body: &str| {
                 std::fs::write(campaign.path.join("NPCs/Npc 3.md"), note(3, name, body)).unwrap();
             };
             write("Npc 3", "Keeps the gate now.");
             let at = indexed();
             let second =
-                ContentIndex::load_after(&[], Some(&campaign), Some(first.world_choices_kept()))
+                ContentIndex::load_after(&[], Some(&campaign), Some(first.world_lists_kept()))
                     .unwrap();
             assert_eq!(
                 fresh - (indexed() - at),
@@ -5154,14 +5521,14 @@ mod tests {
             write("Npc 3 Renamed", "Keeps the gate now.");
             let at = indexed();
             let third =
-                ContentIndex::load_after(&[], Some(&campaign), Some(second.world_choices_kept()))
+                ContentIndex::load_after(&[], Some(&campaign), Some(second.world_lists_kept()))
                     .unwrap();
             assert_eq!(
                 fresh - (indexed() - at),
                 lists(&third),
                 "{size}: a rename sets its rows and indexes no other name"
             );
-            let found = third.world_choices().notes.find("renamed", &[]);
+            let found = third.world_lists().notes.find("renamed", &[]);
             assert_eq!(found.len(), 1, "{size}: the new name is found");
         }
     }
