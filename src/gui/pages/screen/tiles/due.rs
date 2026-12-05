@@ -5,13 +5,15 @@
 //! with the changes as the DM ticked them on Trackers. `Dismiss` is the row's second act
 //! (`tile::Aside`), outside the row's ring, and Delete while the row has the keyboard. Both go
 //! through the trackers' own presses (`Trackers::press_done`, `press_dismiss`), so their result
-//! and its Undo are the trackers' one kept result, in this tile's footer while the newest act is
+//! and its Undo are the trackers' one kept result, in the shared footer while the newest act is
 //! on a notice (`super::trackers_footer`). With nothing due: `Nothing is due`.
 //!
 //! **Cost.** The list, its rows' identities and the result's owner are worked out once for each
 //! trackers revision (`Kept`); a frame with no change works out nothing, and only the rows in
 //! view are built.
-use super::super::tile::{self, Aside, Body, Room, RowContent, RowList, RowParts, View};
+use super::super::tile::{
+    self, Aside, Body, Room, RowContent, RowControls, RowList, RowParts, View,
+};
 use crate::design::memo::{Memo, Revision};
 use crate::gui::theme::{S, Type, colors};
 use crate::gui::{SplatRoot, kit};
@@ -52,7 +54,7 @@ fn row_key(notice: &NoticeRef) -> String {
 /// Each notice's row has `Done` as its act and `Dismiss` as its second act.
 const PARTS: RowParts = RowParts {
     act: true,
-    link: false,
+    link: true,
     aside: true,
 };
 
@@ -92,7 +94,10 @@ pub(super) fn owns_newest(
 
 /// A row's height: its words' lines and its changes' line.
 fn row_height() -> Pixels {
-    Type::Body.line() * WORD_LINES as f32 + Type::Small.line() + S
+    Type::Body.line() * WORD_LINES as f32
+        + Type::Small.line()
+        + S
+        + crate::gui::theme::Density::Read.control()
 }
 
 /// The tile.
@@ -118,12 +123,13 @@ pub(super) fn view(
     let rows = list.list.clone();
     // Each press carries the owner the rows were drawn for (`trackers::view::Asker`).
     let from = root.app.trackers.asker(super::asked_in(&room.key));
+    let (tab, revision) = (room.key.clone(), root.app.trackers.revision());
     View::body(tile::rows(
         root,
         room,
         rows,
         row_height(),
-        move |_, at, _, _, _| row(&list.rows, at, &from),
+        move |_, at, controls, _, cx| row(&list.rows, at, &from, &tab, controls, revision, cx),
         window,
         cx,
     ))
@@ -131,7 +137,15 @@ pub(super) fn view(
 
 /// One notice: its words over its proposed changes, `Done` as the row's act and `Dismiss` as its
 /// second, each pressed in this tile (`from`).
-fn row(rows: &[DueRow], at: usize, from: &Asker) -> RowContent {
+fn row(
+    rows: &[DueRow],
+    at: usize,
+    from: &Asker,
+    tab: &crate::screen::TabKey,
+    controls: &RowControls,
+    revision: Revision,
+    cx: &mut Context<SplatRoot>,
+) -> RowContent {
     let c = colors();
     let Some(due) = rows.get(at) else {
         return RowContent {
@@ -145,6 +159,22 @@ fn row(rows: &[DueRow], at: usize, from: &Asker) -> RowContent {
     };
     let parts = &due.parts;
     let changes = parts.checks.join(" · ");
+    let detail = super::super::settings::DueOpen {
+        tab: tab.clone(),
+        revision,
+        title: parts.short.clone(),
+        words: parts.words.clone(),
+        changes: parts.checks.clone(),
+    };
+    let read = controls.link(
+        "Read notice",
+        Rc::new(move |root, window, cx| {
+            if root.app.trackers.revision() == detail.revision {
+                super::super::mode(root, window, cx).open(super::super::Form::Due(detail.clone()));
+            }
+        }),
+        cx,
+    );
     let content = div()
         .flex()
         .flex_col()
@@ -158,7 +188,8 @@ fn row(rows: &[DueRow], at: usize, from: &Asker) -> RowContent {
         ))
         .when(!changes.is_empty(), |content| {
             content.child(kit::text::one_line(Type::Small, c.muted, changes))
-        });
+        })
+        .children(read);
     let (done, ticks) = (due.notice.clone(), parts.ticks.clone());
     let dismissed = due.notice.clone();
     let (done_in, dismissed_in) = (from.clone(), from.clone());

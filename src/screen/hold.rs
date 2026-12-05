@@ -14,7 +14,7 @@
 //!   that event. A hold that waits across events is owned by what waits: the mode's drag
 //!   (`Mode::Arrange`), a settings draft ([`SettingsDraft`]), a grid's rename ([`GridRename`]).
 //!   A refusal gives the hold back with its reason, so a dialog stays open.
-use super::write::{Answer, Checked, Footer, Said, Told, Why, write_checked};
+use super::write::{Answer, Checked, Said, Told, Why, write_checked};
 use super::{
     Change, DmScreen, Grid, GridId, GridKey, Kind, Place, Screen, ScreenKey, Span, Tab, TabId,
     TabKey, Tile, TileKey, file,
@@ -42,11 +42,6 @@ pub trait Target: sealed::Sealed + Sized {
     }
     /// Make `act` on `screen` (a copy): what the result line says, or why it does not apply.
     fn apply(&self, screen: &mut Screen, act: Self::Act) -> Result<Told, Why>;
-    /// The footer that shows `act`'s result and Undo: the page's, unless the act is a tile's
-    /// own change, which its tile's footer shows.
-    fn footer(&self, _act: &Self::Act) -> Footer {
-        Footer::Page
-    }
     /// What the screen shows again when `act`'s Undo puts the bytes back.
     fn shows_after_undo(&self, _act: &Self::Act, _was: &Self::Was) -> super::write::Shows {
         super::write::Shows::Nothing
@@ -107,7 +102,9 @@ impl OnTile {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum OnTab {
-    Close,
+    Remove,
+    Move(super::TabMove),
+    ReplaceEntry(super::Pin),
 }
 
 /// Settings of one tab kind. The hold and its edit carry the same Rust type.
@@ -226,6 +223,10 @@ pub struct Pending<T: Target, D> {
 }
 
 impl<T: Target, D> Pending<T, D> {
+    pub fn was(&self) -> Option<&T::Was> {
+        self.held.as_ref().map(Held::was)
+    }
+
     pub fn draft(&self) -> &D {
         &self.draft
     }
@@ -251,12 +252,6 @@ pub type SettingsDraft<T, D> = Pending<SettingsKey<T>, D>;
 pub struct SettingsKey<T> {
     tab: TabKey,
     kind: std::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> SettingsKey<T> {
-    pub fn tab(&self) -> &TabKey {
-        &self.tab
-    }
 }
 
 impl<T: TabSettings> sealed::Sealed for SettingsKey<T> {}
@@ -369,16 +364,6 @@ impl Target for TileKey {
         }
     }
 
-    fn footer(&self, act: &OnTile) -> Footer {
-        match act {
-            OnTile::AddTab(_) => Footer::Tile {
-                grid: self.grid().clone(),
-                tile: self.tile().clone(),
-            },
-            OnTile::Move { .. } | OnTile::Resize(_) | OnTile::Remove => Footer::Page,
-        }
-    }
-
     fn shows_after_undo(&self, act: &OnTile, was: &Tile) -> super::write::Shows {
         match act {
             OnTile::AddTab(AddTab { preferred, .. }) => {
@@ -412,27 +397,35 @@ impl Target for TabKey {
         self.tile_key().said(said)
     }
 
-    fn apply(&self, screen: &mut Screen, OnTab::Close: OnTab) -> Result<Told, Why> {
+    fn apply(&self, screen: &mut Screen, act: OnTab) -> Result<Told, Why> {
         let grid = grid_mut(screen, self.grid())?;
-        grid.edit_tabs(self.tile(), |tabs| {
-            let (closed, next) = tabs.close(self.tab()).ok_or(Why::NoChange)?;
-            Ok(Told::of(Verb::Close, closed.kind().title().words())
-                .select(self.tile_key().clone(), next))
+        grid.edit_tabs(self.tile(), |tabs| match act {
+            OnTab::Remove => {
+                let (closed, next) = tabs.close(self.tab()).ok_or(Why::NoChange)?;
+                Ok(Told::of(Verb::Remove, closed.kind().title().words())
+                    .select(self.tile_key().clone(), next))
+            }
+            OnTab::Move(direction) => {
+                tabs.move_tab(self.tab(), direction)?;
+                let tab = tabs.get(self.tab()).expect("the moved tab");
+                Ok(Told::of(Verb::Move, tab.kind().title().words()))
+            }
+            OnTab::ReplaceEntry(pin) => {
+                let name = pin.name.clone();
+                tabs.replace_entry(self.tab(), pin)?;
+                Ok(Told::of(Verb::Replace, &name))
+            }
         })
     }
 
-    fn shows_after_undo(&self, _: &OnTab, _: &Tab) -> super::write::Shows {
+    fn shows_after_undo(&self, act: &OnTab, _: &Tab) -> super::write::Shows {
+        if !matches!(act, OnTab::Remove) {
+            return super::write::Shows::Nothing;
+        }
         super::write::Shows::Tab(TabSelection {
             tile: self.tile_key().clone(),
             preferred: Some(self.tab().clone()),
         })
-    }
-
-    fn footer(&self, _: &OnTab) -> Footer {
-        Footer::Tile {
-            grid: self.grid().clone(),
-            tile: self.tile().clone(),
-        }
     }
 }
 
@@ -576,7 +569,6 @@ impl DmScreen {
             }
             Some(_) => {}
         }
-        let footer = target.footer(&act);
         let shows = target.shows_after_undo(&act, &was);
         let mut next = screen.clone();
         let mut told = match target.apply(&mut next, act) {
@@ -594,12 +586,11 @@ impl DmScreen {
                     .selection
                     .take()
                     .map_or(Committed::Written, Committed::TabsChanged);
-                self.wrote(path, footer, told, shows, read, bytes);
+                self.wrote(path, told, shows, read, bytes);
                 Ok(committed)
             }
             Checked::ChangedSince => {
                 self.answer = Some(Answer {
-                    footer,
                     said: Said::ChangedOutside,
                 });
                 self.read_file();
@@ -624,14 +615,12 @@ impl DmScreen {
             }
             Checked::Unread(cause) => {
                 self.answer = Some(Answer {
-                    footer,
                     said: Said::NotRead(cause),
                 });
                 refuse(Some(Held { target, was, said }), Reason::Unreadable)
             }
             Checked::NotSaved(error) => {
                 self.answer = Some(Answer {
-                    footer,
                     said: Said::NotSaved(error.clone()),
                 });
                 refuse(Some(Held { target, was, said }), Reason::NotSaved(error))

@@ -56,7 +56,7 @@ pub use dialog::Dialog;
 pub use edge::EdgeColumn;
 pub use empty::empty_state;
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
-pub use key_list::{KeyList, Keys};
+pub use key_list::{KeyList, Keys, ListKey};
 pub use link::{Link, link};
 pub use list::{Row, two_line_row};
 pub use markdown::{Markdown, markdown};

@@ -254,7 +254,7 @@ pub(crate) fn view(
                 .pt(S)
             });
             let mut pane = kit::Pane::new("lookup-nothing").flush().children(help);
-            for line in super::entry::gone_lines(root, cx) {
+            for line in super::entry::gone_lines(root, window, cx) {
                 pane = pane.footer(line);
             }
             pane.into_any_element()

@@ -31,7 +31,19 @@ use std::cell::Cell as Shared;
 use std::rc::Rc;
 
 /// `Arrange` cannot start in a stacked grid.
-pub(super) const STACKED: &str = "Make the window wider to arrange tiles.";
+pub(super) fn stacked_reason(root: &SplatRoot, window: &Window, cx: &gpui::App) -> &'static str {
+    let page_without_panel =
+        super::room_width(root, window, cx) + root.side_width(window, cx).unwrap_or_default();
+    if !super::stacked(page_without_panel) {
+        if root.app.lookup.place() == crate::lookup::Place::Panel {
+            return "Close Lookup to arrange tiles.";
+        }
+        if root.app.sessions.notes_open {
+            return "Close Notes to arrange tiles.";
+        }
+    }
+    "Make the window wider to arrange tiles."
+}
 
 /// The kinds `Add tile` offers: only the kinds this Splat has built.
 pub(super) const ADDABLE: &[fn() -> Kind] = &[
@@ -221,12 +233,15 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
 }
 
 /// The band's right end in Play: `Arrange`, blocked while the grid is stacked.
-pub(super) fn arrange_button(stacked: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn arrange_button(
+    blocked: Option<&'static str>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     kit::Button::quiet("screen-arrange", "Arrange")
         .density(Density::Read)
-        .blocked(stacked.then_some(STACKED))
+        .blocked(blocked)
         .on_click(cx.listener(move |root, _, window, cx| {
-            go(root, Move::Arrange { stacked }, window, cx);
+            go(root, Move::Arrange { stacked: false }, window, cx);
         }))
         .into_any_element()
 }
@@ -388,10 +403,14 @@ fn add(
     root: &mut SplatRoot,
     grid: &GridKey,
     kind: Option<Kind>,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     if !acts_on(root, window, cx, grid.grid()) {
+        return;
+    }
+    if matches!(kind, Some(Kind::Section(_))) {
+        settings::choose_section(root, settings::SectionFor::NewTile(grid), window, cx);
         return;
     }
     let Some(held) = root.app.screen.hold(grid.clone()) else {
@@ -748,7 +767,7 @@ pub(super) fn tile_actions(
         kit::IconButton::new(
             ElementId::Name(format!("screen-remove-{name}").into()),
             icons::CLOSE,
-            format!("Remove “{title}”"),
+            format!("Remove tile “{title}”"),
         )
         .on_click(cx.listener(move |root, _, window, cx| {
             on_tile(root, &key, OnTile::Remove, window, cx);

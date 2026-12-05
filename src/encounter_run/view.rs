@@ -384,6 +384,14 @@ pub const KEYS: [(&str, &str); 13] = [
 ];
 
 impl Run {
+    /// The last refused Undo as a message for the footer that shows the run's result.
+    pub fn undo_refusal_message<A>(&self) -> Option<crate::design::outcome::FaultMessage<A>> {
+        use crate::design::outcome::FaultMessage;
+
+        let refusal = self.undo_refused.as_ref()?;
+        Some(FaultMessage::new(&RunFault::Refused(refusal.clone())))
+    }
+
     pub fn run_command(&mut self, command: Command) {
         let follow = matches!(command, Command::Next | Command::Begin | Command::Continue);
         // A field that reports each key keeps the keyboard, or the next digit lands in the
@@ -630,13 +638,11 @@ impl Run {
         // #1020: a refused Undo of a step says what was not undone, why and the next step,
         // until its attempt ends. A changed file also stops saving, so it stands beside that
         // fault, whose choices are its next step.
-        if let Some(refusal) = &self.undo_refused {
-            messages.outcome(
-                FaultMessage::new(&RunFault::Refused(refusal.clone())).choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    RunPress::DismissRefusal,
-                )),
-            );
+        if let Some(refusal) = self.undo_refusal_message() {
+            messages.outcome(refusal.choice(Choice::new(
+                MessageChoice::Dismiss(Lost::Nothing),
+                RunPress::DismissRefusal,
+            )));
         }
         // Said once: the Log keeps the line, and the next save leaves the steps out.
         if !disk && self.undo_unread {

@@ -50,7 +50,10 @@ pub(super) fn render(
         );
         messages.into_plain()
     };
-    let footer = kit::messages::lines(
+    let footer = super::super::screen::embedded_results(
+        root,
+        window,
+        cx,
         ("lookup-reader-footer", id.as_u128() as u64),
         lines,
         cx.listener(
@@ -160,7 +163,11 @@ fn scroll_closes_results(body: impl IntoElement, cx: &mut Context<SplatRoot>) ->
 
 /// With no entry on show, the words of a Log line whose entry is gone still sit in Lookup's
 /// footer with `Copy text`, until the DM copies or dismisses them.
-pub(super) fn gone_lines(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
+pub(super) fn gone_lines(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
     let campaign = root.app.lookup.campaign().map(|campaign| campaign.id);
     let lines = {
         let frame = PaneFrame::new();
@@ -171,7 +178,10 @@ pub(super) fn gone_lines(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> V
             .gone_log_messages(&frame, &mut messages, campaign);
         messages.into_plain()
     };
-    kit::messages::lines(
+    super::super::screen::embedded_results(
+        root,
+        window,
+        cx,
         "lookup-footer",
         lines,
         cx.listener(

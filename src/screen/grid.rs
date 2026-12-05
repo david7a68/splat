@@ -256,11 +256,7 @@ impl Grid {
                 Kind::Lookup if tabs.has_lookup() => {
                     return Err(super::Why::Grid(Refused::SecondLookup));
                 }
-                Kind::Entry(pin)
-                    if tabs.as_slice().iter().any(
-                        |tab| matches!(tab.kind(), Kind::Entry(held) if held.entry == pin.entry),
-                    ) =>
-                {
+                Kind::Entry(pin) if tabs.entry_ref_taken(pin, None) => {
                     return Err(super::Why::Grid(Refused::SameEntry));
                 }
                 _ => {}

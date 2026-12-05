@@ -26,12 +26,11 @@ pub(crate) fn key_down(
     // The mode as the page is at this key (`PageMode::at`), not as the last frame left it.
     let view = super::view(root);
     let ground = super::ground_of(root, view.as_ref(), window, cx);
-    let arranging = root
-        .pages
-        .screen
-        .mode
-        .at(&ground, &root.app.screen)
-        .arranging();
+    let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
+    if mode.form().is_some() {
+        return;
+    }
+    let arranging = mode.arranging();
     let Some(View::Grid(shown)) = view else {
         return;
     };
@@ -75,23 +74,6 @@ pub(crate) fn key_down(
 /// Whether `key` types a character (`1`, `a`), not a named key (`up`, `enter`, `delete`).
 fn typed(key: &str) -> bool {
     key.chars().count() == 1
-}
-
-/// Ctrl+J while the DM screen is shown: the first section tile on this session's note in the
-/// grid shown takes the keyboard (`tiles::take_keyboard`), and the Notes panel does not open.
-/// False on a grid without one: Notes is the side panel, as on every page.
-pub(crate) fn notes_key(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    if root.app.page != crate::Page::Screen || super::mode(root, window, cx).arranging() {
-        return false;
-    }
-    let Some(View::Grid(shown)) = super::view(root) else {
-        return false;
-    };
-    tiles::take_keyboard(root, &shown.tiles(), window, cx)
 }
 
 /// Ctrl+S while the DM screen is shown and a tile's note has the keyboard: that note saves
