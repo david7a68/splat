@@ -168,10 +168,7 @@ impl Participant {
     pub fn shows_death_saves(&self) -> bool {
         // A linked player sheet makes death saves on any side name the DM chose.
         self.hp == Some(0)
-            && (self.side == "party"
-                || is_player(self)
-                || self.successes > 0
-                || self.failures > 0)
+            && (self.side == "party" || is_player(self) || self.successes > 0 || self.failures > 0)
     }
 
     #[cfg(any(test, feature = "test-support"))]
