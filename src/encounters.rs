@@ -1709,12 +1709,26 @@ struct Creature {
     source: Option<String>,
     party: bool,
     origin: crate::lookup::Origin,
-    /// A character whose sheet is on D&D Beyond. A sheet cannot be two participants.
+    /// Where a party member comes from (`members::source`); `None` for any other creature.
+    member: Option<splat_party::members::Source>,
+    /// A party member, or a character whose sheet is on D&D Beyond. A character cannot be two
+    /// participants, or an NPC's stat block.
     linked: bool,
     /// The D&D Beyond character a party copy is of.
     character: Option<String>,
     /// Habitat, type, size and the other facts that search and the filter use.
     facets: Option<Facets>,
+}
+
+impl Creature {
+    /// A copy of a D&D Beyond sheet: in a fight with combat sync on, the sheet decides its HP.
+    /// The one test of Begin combat (`start_run`) and the roster editor.
+    pub(crate) fn synced_sheet(&self) -> bool {
+        matches!(
+            self.member,
+            Some(splat_party::members::Source::Linked { .. })
+        )
+    }
 }
 
 const STILL_READING: &str = "Still reading this campaign.";
@@ -1736,7 +1750,11 @@ pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
     )
 }
 
-fn creature_detail(entry: &Entry, party: bool, changed: Option<&Resolved>) -> String {
+fn creature_detail(
+    entry: &Entry,
+    member: Option<&splat_party::members::Source>,
+    changed: Option<&Resolved>,
+) -> String {
     let stat = |name: &str| {
         entry
             .fields
@@ -1748,8 +1766,15 @@ fn creature_detail(entry: &Entry, party: bool, changed: Option<&Resolved>) -> St
     let cr = crate::library::presentation::challenge_text(entry)
         .and_then(|text| text.split_whitespace().next());
     let mut parts = Vec::new();
-    if party {
-        parts.push("Party copy".to_owned());
+    match member {
+        Some(splat_party::members::Source::Linked { .. }) => parts.push("Party copy".to_owned()),
+        Some(splat_party::members::Source::ByHand { guest: false }) => {
+            parts.push("Party".to_owned());
+        }
+        Some(splat_party::members::Source::ByHand { guest: true }) => {
+            parts.push("Guest".to_owned());
+        }
+        None => {}
     }
     if let Some(cr) = cr {
         parts.push(format!("CR {cr}"));
@@ -1794,10 +1819,13 @@ fn campaign_party(
     let unreadable = catalogue
         .unreadable
         .iter()
-        .filter(|(_, note)| !note.duplicate && note.path.starts_with(&campaign.path))
+        .filter(|(_, note)| !note.duplicate)
         .filter(|(_, note)| {
-            fs::read_to_string(&note.path)
-                .is_ok_and(|text| text.contains("splat_character") && text.contains("dndbeyond"))
+            // Its path in the campaign: a by-hand note counts only in the by-hand folder.
+            note.path.strip_prefix(&campaign.path).is_ok_and(|path| {
+                fs::read_to_string(&note.path)
+                    .is_ok_and(|text| splat_party::members::looks_like_member(path, &text))
+            })
         })
         .map(|(id, _)| (*id, None));
     readable.chain(unreadable).collect()
@@ -2564,22 +2592,23 @@ impl Snapshot {
                         || closure.required.contains_key(id))
             })
             .map(|(id, e)| {
-                let party = e.private
-                    && e.entry
-                        .fields
-                        .get("splat_external")
-                        .is_some_and(|external| {
-                            external.get("provider").and_then(Value::as_str) == Some("dndbeyond")
-                                && external.get("campaign_id").and_then(Value::as_str)
-                                    == campaign.dndbeyond_campaign_id.as_deref()
-                        });
+                let member = e
+                    .private
+                    .then(|| {
+                        splat_party::members::source(
+                            &e.entry,
+                            campaign.dndbeyond_campaign_id.as_deref(),
+                        )
+                    })
+                    .flatten();
+                let party = member.is_some();
                 Creature {
                     unavailable: None,
                     id: *id,
                     name: e.entry.name.clone(),
                     lower: e.entry.name.to_lowercase(),
                     facets: Facets::of(&e.entry),
-                    detail: creature_detail(&e.entry, party, None),
+                    detail: creature_detail(&e.entry, member.as_ref(), None),
                     hp_missing: max_hp(&e.entry, None).is_none(),
                     origin: crate::lookup::entry_origin(Some(&e.entry), e.private),
                     source: match (party, e.private) {
@@ -2589,15 +2618,14 @@ impl Snapshot {
                         (false, false) => Some(catalogue.package_name(e.owner)),
                     },
                     party,
-                    linked: e.entry.fields.contains_key("splat_external"),
-                    character: e
-                        .entry
-                        .fields
-                        .get("splat_external")
-                        .and_then(|external| external.get("character_id"))
-                        .and_then(Value::as_str)
-                        .filter(|_| party)
-                        .map(str::to_owned),
+                    linked: party || e.entry.fields.contains_key("splat_external"),
+                    character: match &member {
+                        Some(splat_party::members::Source::Linked { character_id }) => {
+                            Some(character_id.clone())
+                        }
+                        Some(splat_party::members::Source::ByHand { .. }) | None => None,
+                    },
+                    member,
                 }
             })
             .collect();
@@ -2642,6 +2670,7 @@ impl Snapshot {
                     origin: crate::lookup::entry_origin(Some(npc), entry.private),
                     source: None,
                     party: false,
+                    member: None,
                     linked: false,
                     character: None,
                 })
@@ -5133,8 +5162,11 @@ impl Encounters {
                     .insert("splat_run_npc_name".into(), name.into());
             }
             // A synced player's sheet decides these, so the run starts from its copy of the sheet.
-            let synced =
-                fresh.setup.combat_sync && snapshot.creatures.iter().any(|c| c.id == id && c.party);
+            let synced = fresh.setup.combat_sync
+                && snapshot
+                    .creatures
+                    .iter()
+                    .any(|c| c.id == id && c.synced_sheet());
             let starting = if synced {
                 Mapping::new()
             } else {
@@ -7961,6 +7993,237 @@ mod tests {
             (unreadable.xp, unreadable.rating.clone()),
             (250, None),
             "{unreadable:?}"
+        );
+        // Both kinds: a member made by hand joins the linked copies. Three at level 3 give
+        // 450 / 675 / 1200.
+        fs::write(&path, text).unwrap();
+        let mira = hand_member(dir.path(), "Mira", "3");
+        let both = Snapshot::load(&campaign, &[]).unwrap();
+        let kinds: Vec<_> = both
+            .creatures
+            .iter()
+            .filter_map(|c| c.member.clone())
+            .collect();
+        assert!(
+            kinds.contains(&splat_party::members::Source::ByHand { guest: false })
+                && kinds
+                    .iter()
+                    .any(|k| matches!(k, splat_party::members::Source::Linked { .. })),
+            "{kinds:?}"
+        );
+        assert_eq!(
+            weigh().rating.unwrap().budgets,
+            [450, 675, 1200],
+            "both kinds weigh the difficulty"
+        );
+        // Finding 9 of the review of PR 1110: with combat sync on, the linked copy's roster row
+        // leaves its HP to D&D Beyond, and the member made by hand keeps Starting HP and Temp
+        // HP: the roster asks the test Begin combat asks (`Creature::synced_sheet`).
+        let mut editor = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: Some(both),
+            ..Default::default()
+        };
+        editor.start_new_draft();
+        editor.draft.as_mut().unwrap().setup.combat_sync = true;
+        let ctx = StateContext::new();
+        let party = splat_party::party::Party::default();
+        let mut values = |id: Uuid| {
+            let snapshot = editor.snapshot.as_ref().unwrap();
+            let key = editor
+                .draft
+                .as_ref()
+                .unwrap()
+                .setup
+                .roster
+                .iter()
+                .find(|slot| {
+                    slot.creature
+                        .as_ref()
+                        .and_then(|r| snapshot.catalogue.resolve_ref(r).ok())
+                        == Some(id)
+                })
+                .map(|slot| slot.key.clone())
+                .unwrap();
+            editor.expanded = Some(key.clone());
+            editor
+                .roster_view(&ctx, &party, true)
+                .unwrap()
+                .rows
+                .into_iter()
+                .find(|row| row.key == key)
+                .and_then(|row| row.form)
+                .map(|form| form.values.len())
+        };
+        assert_eq!(
+            (values(pc), values(mira)),
+            (Some(0), Some(2)),
+            "only the linked copy's HP waits for D&D Beyond"
+        );
+    }
+
+    /// A member made on the Party page, as the page writes it.
+    fn hand_member(root: &std::path::Path, name: &str, level: &str) -> Uuid {
+        let form = splat_party::members::Form {
+            name: name.into(),
+            level: level.into(),
+            class: "Fighter".into(),
+            armor_class: "16".into(),
+            max_hp: "28".into(),
+            initiative: "+2".into(),
+            ..Default::default()
+        };
+        let (path, text) = splat_party::members::new_note(&form).unwrap();
+        fs::create_dir_all(root.join(splat_party::members::FOLDER)).unwrap();
+        fs::write(root.join(&path), &text).unwrap();
+        Entry::parse(&path, &text).unwrap().id
+    }
+
+    /// T7: a campaign with no D&D Beyond link and only members made by hand has a party: they
+    /// weigh the difficulty by their levels, a new fight starts with them, and Begin combat takes
+    /// their HP, AC and initiative bonus. A hand-made note outside the Characters folder is not
+    /// a member, as the Party page does not read it.
+    #[test]
+    fn a_party_made_by_hand_weighs_and_begins_a_fight() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut campaign = campaign(dir.path());
+        campaign.dndbeyond_campaign_id = None;
+        let ana = hand_member(dir.path(), "Ana", "3");
+        let bex = hand_member(dir.path(), "Bex", "3");
+        // Copies outside the folder: one at the top, one moved to a `Characters` folder
+        // elsewhere, and one there that Splat cannot read. None of them is a member.
+        let text = fs::read_to_string(dir.path().join("Characters/Ana.md")).unwrap();
+        let retired = dir.path().join("Retired/Characters");
+        fs::create_dir_all(&retired).unwrap();
+        for (path, text) in [
+            (dir.path().join("Stray.md"), text.clone()),
+            (retired.join("Cal.md"), text.clone()),
+            (
+                retired.join("Dee.md"),
+                text.replace("level: 3", "level: three"),
+            ),
+        ] {
+            fs::write(
+                path,
+                text.replace(&ana.to_string(), &Uuid::new_v4().to_string()),
+            )
+            .unwrap();
+        }
+        let monster = creature(dir.path(), "Monster", false);
+        let snapshot = Snapshot::load(&campaign, &[]).unwrap();
+        let party: Vec<_> = snapshot
+            .creatures
+            .iter()
+            .filter(|c| c.party)
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(party, [ana, bex], "the party made by hand");
+        assert_eq!(
+            snapshot
+                .scale
+                .party
+                .keys()
+                .copied()
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([ana, bex]),
+            "the party that weighs the difficulty, with no copy outside the folder"
+        );
+        assert_eq!(
+            snapshot
+                .scale
+                .weigh(&[], [Some(250)])
+                .rating
+                .unwrap()
+                .budgets,
+            [300, 450, 800]
+        );
+        let mut editor = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: Some(snapshot),
+            ..Default::default()
+        };
+        editor.start_new_draft();
+        let draft = editor.draft.as_mut().unwrap();
+        assert_eq!(
+            draft.setup.roster.len(),
+            2,
+            "a new fight starts with the party"
+        );
+        draft.add(monster, false);
+        draft.name = "Ambush".into();
+        draft.save(&campaign, &[]).unwrap();
+        let mut run = editor.start_run(&campaign, &[]).unwrap();
+        let first = &run.state.participants[0];
+        assert_eq!(
+            (
+                first.name.as_str(),
+                first.max_hp,
+                first.hp,
+                first.armor_class,
+                first.initiative_bonus
+            ),
+            ("Ana", Some(28), Some(28), Some(16), Some(2))
+        );
+
+        // Finding 2 of the review of PR 1110: in and after the fight she is a party member, as a
+        // linked copy is (`encounter_run::is_player`). Damage takes her to 7 HP.
+        use crate::encounter_run::Command;
+        for index in 0..run.state.participants.len() {
+            let total = 20 - i64::try_from(index).unwrap();
+            run.apply(Command::Initiative(index, Some(total))).unwrap();
+        }
+        run.apply(Command::Begin).unwrap();
+        let runs = dir.path().join("Runs");
+        fs::create_dir_all(&runs).unwrap();
+        run.configure_storage(campaign.id, &runs, Default::default())
+            .unwrap();
+        run.apply(Command::Damage(0, 21)).unwrap();
+        // The party bar and the DM screen's party tile read her HP from the fight.
+        let now = run.party_now();
+        let mut party = splat_party::party::Party::default();
+        party
+            .by_hand
+            .sync(Some((campaign.id, dir.path().to_path_buf())));
+        let glance = party.glances(&now).into_iter().find(|g| g.name == "Ana");
+        assert_eq!(
+            glance.map(|g| g.hp),
+            Some(Some(7)),
+            "the bar and the tile show the fight's HP"
+        );
+        run.apply(Command::End("Won".into())).unwrap();
+        run.save().unwrap();
+        let path = run.path().unwrap().to_path_buf();
+        let summary = crate::encounter_run::fight_summary(&path, campaign.id).unwrap();
+        assert!(
+            summary
+                .rows
+                .iter()
+                .any(|row| row.id == ana && row.player && row.hp == Some(7)),
+            "the summary names her as a player at 7 HP: {:?}",
+            summary.rows
+        );
+        // The next fight starts her where this one left her, by the rule of every player
+        // (`Participant::carry_over`): the HP at the end of the session's last fight, unless a
+        // long rest since restored everyone or the encounter sets a starting HP.
+        let values = crate::encounter_run::party_at_end(&path, campaign.id).unwrap();
+        assert_eq!(values.get(&ana), Some(&(7, 0)), "her HP at the end");
+        editor.carry = Some(crate::encounter_run::Carry {
+            rest_order: 0,
+            from: "Ambush".into(),
+            full: false,
+            values,
+            missing: Vec::new(),
+        });
+        let second = editor.start_run(&campaign, &[]).unwrap();
+        assert_eq!(
+            second
+                .state
+                .participants
+                .iter()
+                .find(|p| p.definition.id == ana)
+                .and_then(|p| p.hp),
+            Some(7),
+            "a second fight starts her at 7"
         );
     }
     /// X2, review 290: a typed reason with no name known still says what is not known.

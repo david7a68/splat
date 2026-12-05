@@ -1878,11 +1878,11 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .find(|name| name.starts_with("Session 0: The Old Road"))
             .expect("the older session's row");
         shell.click(&row);
-        if shell.bounds("id:plan-add-more-button").is_none() {
+        if shell.bounds("Add a scene").is_none() {
             shell.click("id:session-tabs-Plan");
         }
-        shell.click("id:plan-add-more-button");
-        shell.click("Scene");
+        // Scene is a button of the plan's Add strip; its field opens with the keyboard.
+        shell.click("Add a scene");
         shell.click("Plan a scene: words, a person or a place");
         shell.type_text("Meet the ferryman");
         shell.press("enter");
@@ -5719,7 +5719,7 @@ fn a_tile_kind_keeps_only_view_state() {
     const ALLOWED: &[&str] = &[
         // The party's inputs of its last projection, and the projection by their revisions.
         "Option<Revised<Inputs>>",
-        "Memo<(Revision, Revision, Revision), Arc<Projection>>",
+        "Memo<(Revision, Revision, Revision, Revision), Arc<Projection>>",
         // The quick actions and the Due list as they resolve, by revision.
         "Memo<(Revision, Revision), Arc<Chosen>>",
         "Memo<Revision, Arc<DueList>>",

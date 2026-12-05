@@ -1006,8 +1006,8 @@ pub(super) fn shown_name(block: &Mapping, name: String) -> String {
 
 /// A group's own reason when it has no member fault to show.
 const NONE_CAN_JOIN: &str = "No members can join.";
-/// Why a member with a D&D Beyond sheet cannot join from a group.
-const LINKED_CAUSE: &str = "it has a D&D Beyond sheet, so it joins from the roster";
+/// Why a party member or a D&D Beyond sheet cannot join from a group.
+const LINKED_CAUSE: &str = "it is a character, so it joins from the roster";
 /// Why a member with no maximum HP cannot join. Its Edit button sets one.
 pub const NO_MAX_HP_CAUSE: &str = "it has no maximum HP. Set it with this member’s Edit button";
 
@@ -1571,7 +1571,7 @@ pub(super) fn shown_detail(
 ) -> String {
     shown_changes(block, entry, side).map_or_else(
         || creature.detail.clone(),
-        |resolved| super::creature_detail(entry, creature.party, Some(&resolved)),
+        |resolved| super::creature_detail(entry, creature.member.as_ref(), Some(&resolved)),
     )
 }
 
