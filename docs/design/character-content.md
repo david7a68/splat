@@ -97,10 +97,19 @@ Splat)`. Its id follows the rules of any note, so a sync conflict's second copy 
 one id: the Party page names both files, and neither is a member until the DM keeps one. A note
 there that does not read is named and stops only itself.
 
+The form and the reader keep to one check (`members::Form::check`, the only maker of
+`members::Values`): a note whose value the form would refuse (a level of 21, hit points over
+9,999) is named with the form's reason and is not a member. Save changes only the values the DM
+changed, each on its own line(s) in the note (the properties, its own fence or the payload), and
+every other byte stays: comments, a stat's `unit` and `includes`, a class's subclass. A note with
+two or more classes shows its class and level, and they wait for the note (`Ana has two classes.
+Edit them in the note.`). A change Splat cannot make in place is refused with the reason.
+
 `splat_party::members::source` is the one test of "is this note a party member, and where is it
 from" (linked or by hand); readers of the party take `members::Facts`. Only what needs D&D Beyond
-(sync, Refresh) matches on the source. The Party page reads only the `Characters` folder, so a
-by-hand note moved elsewhere is not a member anywhere.
+(sync, Refresh) matches on the source. A by-hand note is a member only directly in the
+`Characters` folder of the campaign (its path in the campaign), so a note moved elsewhere
+(`Retired/Characters`) is not a member anywhere.
 
 This is a new note form; no campaign needs converting.
 

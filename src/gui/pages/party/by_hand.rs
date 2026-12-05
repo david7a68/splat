@@ -82,6 +82,8 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             draft.form.value(field).to_owned(),
         )
         .name(caption)
+        // Two classes: the class and level show what the note holds and wait for it.
+        .disabled(draft.locked.is_some() && matches!(field, Field::Level | Field::Class))
         .on_change(
             cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
                 root.app.party.by_hand.edit(field, words);
@@ -110,6 +112,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                         .child(text(Field::Class, "Class", None)),
                 ),
         )
+        .children(draft.locked.clone().map(kit::help))
         .child(
             line()
                 .child(text(Field::ArmorClass, "Armor class", Some(number)))

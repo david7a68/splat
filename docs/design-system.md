@@ -4357,7 +4357,9 @@ header's quiet `Add a character` shows on every Party page. A member made by han
 the list (`New character` or its name, `Made by hand`), with the save row of [The save row](#the-save-row):
 its reason on a line of its own under the row, `Ctrl+S` for Save, and the campaign switch locked
 while the form has changes; while it has changes, a press on another member or on `Add a character` leaves
-it open with its values and says `Save or discard this character first.` Its row in the list has no portrait and says `Guest` for a guest. A note in
+it open with its values and says `Save or discard this character first.` A note with two
+classes shows its class and level read-only, with `<name> has two classes. Edit them in the note.`
+under them. Its row in the list has no portrait and says `Guest` for a guest. A note in
 `Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party
