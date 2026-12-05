@@ -1795,7 +1795,7 @@ fn row_menu(
             }
         }
     }
-    Some(kit::menu::layer_for(id, content).into_any_element())
+    Some(kit::menu::layer_for(id, content, cx).into_any_element())
 }
 
 /// Hover words on an element with an id.

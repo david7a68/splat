@@ -35,6 +35,14 @@ This reference describes how Splat behaves across pages. The
 - The session note's Write draws the note as Read does, line for line, and
   shows the block with the caret as Markdown in its place. The keys and the
   mouse move through the whole note; Undo covers the whole note.
+- Ctrl+F finds where the keyboard is. In a note (Write or Read) or a Library or
+  Lookup entry, a find bar opens above the text: it marks every match, ignoring
+  case, and says `3 of 12`. Enter and Shift+Enter go to the next and previous
+  match and bring it into view; Escape closes the bar and gives the keyboard
+  back. After a press in a note or an entry, Ctrl+F finds in it. Elsewhere,
+  Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
+  Lookup has the keyboard), its words selected. While a dialog or a menu is
+  open, Ctrl+F finds only in it, and does nothing to the page under it.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a

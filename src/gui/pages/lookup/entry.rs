@@ -79,9 +79,11 @@ pub(super) fn render(
         window,
         cx,
     );
+    let find = root.pages.lookup.jump.find.clone();
     let mut pane = kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))
+        .find(&find, "Find in entry")
         .children(lock)
         .child(scroll_closes_results(body, cx));
     for line in footer {
@@ -131,10 +133,12 @@ fn without_campaign(
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_note(follow)
     .jump_in(&root.pages.lookup.jump.scroll(id))
-    .lands(root.pages.lookup.jump.asked.landing());
+    .lands(root.pages.lookup.jump.asked.landing())
+    .find(&root.pages.lookup.jump.find);
     kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))
+        .find(&root.pages.lookup.jump.find, "Find in entry")
         .child(crate::gui::pages::reader::entry::title_with_art(
             &item.entry.name,
             &index.result_detail(position),
