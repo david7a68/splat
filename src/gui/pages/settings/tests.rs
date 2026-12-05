@@ -451,15 +451,7 @@ fn recording_tab() {
     // Reset puts Splat's own instructions back, and the DM's words wait in a result with Undo.
     // A: the first pass; an unrelated B: the second pass. Undo of A brings A's words back on
     // screen and in the settings, and B's reset stays.
-    // (A window tall enough for both editors: the tab does not scroll yet.)
-    drop(shell);
-    let mut shell = Shell::with_size(
-        "settings-recording-tall",
-        Seed::Campaign,
-        size(px(1200.0), px(1600.0)),
-    );
-    shell.click("Settings");
-    shell.click("Recording and processing");
+    // The tab scrolls at 1200 × 800: each press below brings its control into view first.
     use crate::processing::settings::view::Prompt;
     let prompt = |shell: &mut Shell, which: Prompt| {
         shell.read(move |root| root.app.processing.prompt(which).to_owned())
@@ -469,8 +461,35 @@ fn recording_tab() {
         prompt(&mut shell, Prompt::Review),
     );
     shell.click("Transcript and summary instructions");
+    // A control that gains the keyboard by Tab comes whole into view, and the DM's own wheel
+    // is not pulled back: the wheel takes the speech model's field, which has the keyboard,
+    // out of view; each Tab after it brings the next control whole into view.
+    let beside = gpui::point(px(1150.0), px(400.0));
+    let wheel = |by: f32| gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(by)));
+    let whole = |shell: &mut Shell| {
+        shell.settle();
+        let (bounds, view) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
+        view.contains(&bounds.origin) && view.contains(&bounds.bottom_right())
+    };
+    shell.click("Speech model");
+    shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
+    assert!(
+        !whole(&mut shell),
+        "the wheel took the field out of view, and it stays out"
+    );
+    for _ in 0..3 {
+        shell.press("tab");
+        assert!(
+            whole(&mut shell),
+            "the control with the keyboard is whole in view: {:?}",
+            crate::gui::kit::probe::focused()
+        );
+    }
     shell.click("First pass: clean and mark");
     shell.type_text(" Keep the bard’s rhymes.");
+    // The first editor's long text takes the wheel over it, as any text with room to scroll
+    // does; beside the form, the wheel scrolls the tab.
+    shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
     shell.click("Second pass: check and summarize");
     shell.type_text(" Short.");
     let mine = prompt(&mut shell, Prompt::Clean);
@@ -479,12 +498,12 @@ fn recording_tab() {
     shell.click("Reset: Second pass: check and summarize");
     assert_eq!(prompt(&mut shell, Prompt::Clean), defaults.0);
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1);
-    shell.capture("settings-recording__02-instructions-reset__1200x1600");
+    shell.capture("settings-recording__02-instructions-reset__1200x800");
     shell.click("Undo change to first pass instructions");
     assert_eq!(prompt(&mut shell, Prompt::Clean), mine);
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1, "B stays");
     // The editor follows the setting (`kit::field`'s `follow`): A's words are back on screen.
-    shell.capture("settings-recording__03-reset-undone__1200x1600");
+    shell.capture("settings-recording__03-reset-undone__1200x800");
     assert!(
         shell
             .bounds("Undo change to first pass instructions")
@@ -514,7 +533,7 @@ fn recording_tab() {
         "an edit is not in use before Save"
     );
     assert!(rail(&mut shell), "the rail names the draft");
-    shell.capture("settings-recording__04-unsaved__1200x1600");
+    shell.capture("settings-recording__04-unsaved__1200x800");
     // Closing asks first, and Keep editing comes back to this tab, from another one.
     shell.click("Touchpad");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));

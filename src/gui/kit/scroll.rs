@@ -15,14 +15,31 @@ use gpui::{
 };
 use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 
-/// A column that fills its parent and scrolls its `content` up and down.
-pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
-    div()
-        .id(id.into())
-        .size_full()
-        .min_h_0()
-        .overflow_y_scrollbar()
-        .child(lane(content))
+/// A column that fills its parent and scrolls its `content` up and down. Its offset is kept
+/// under its id; a control in it that gains the keyboard comes into view (`scroll_column_with`).
+pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> ScrollColumn {
+    ScrollColumn {
+        id: id.into(),
+        content: content.into_any_element(),
+    }
+}
+
+/// The column `scroll_column` makes.
+#[derive(IntoElement)]
+pub struct ScrollColumn {
+    id: ElementId,
+    content: AnyElement,
+}
+
+impl RenderOnce for ScrollColumn {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "offset".into());
+        let handle = window
+            .use_keyed_state(key, cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        scroll_column_with(self.id, &handle, self.content).into_any_element()
+    }
 }
 
 /// A scroll column whose offset the page keeps and moves (`handle.scroll_to_item`,
@@ -30,12 +47,17 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> imp
 ///
 /// The bar is on a frame around the scroll, not on the scroll: GPUI moves every child of a scroll
 /// by its offset, so a bar inside it would move up with the words and leave the view.
+///
+/// It is the one place that keeps a control with the keyboard in view: a control that gains the
+/// keyboard by a key asks for it (`kit::reveal::on_focus`), and the column scrolls the least that
+/// shows it whole (`keep_focus_in_view`). It takes only its own content's ask.
 pub fn scroll_column_with(
     id: impl Into<ElementId>,
     handle: &ScrollHandle,
     content: impl IntoElement,
 ) -> impl IntoElement {
     let id = id.into();
+    let (before, after) = keep_focus_in_view(handle);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id.clone()),
@@ -44,6 +66,7 @@ pub fn scroll_column_with(
         .relative()
         .size_full()
         .min_h_0()
+        .child(before)
         .child(
             div()
                 .id(id)
@@ -52,7 +75,56 @@ pub fn scroll_column_with(
                 .track_scroll(handle)
                 .child(lane(content)),
         )
+        .child(after)
         .vertical_scrollbar(handle)
+}
+
+/// The two halves of a column's part in keeping the control with the keyboard in view: the
+/// first goes before the scroll in its frame and the second after it. An ask made before the
+/// scroll (a control outside it) is kept aside while the scroll lays out its content and given
+/// back after, so the column takes only an ask that its own content made (`kit::reveal::on_focus`,
+/// or a text field as it takes the keyboard): by a key, it scrolls the least that shows it whole.
+fn keep_focus_in_view(handle: &ScrollHandle) -> (impl IntoElement, impl IntoElement) {
+    let aside = std::rc::Rc::new(std::cell::Cell::new(None));
+    let before = {
+        let aside = aside.clone();
+        canvas(
+            move |_, window: &mut Window, _| aside.set(window.take_autoscroll()),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    };
+    let handle = handle.clone();
+    let after = canvas(
+        move |_, window: &mut Window, _| {
+            let target = window.take_autoscroll();
+            if let Some(outside) = aside.take() {
+                window.request_autoscroll(outside);
+            }
+            // A press that gives the keyboard moves nothing (a field asks too as it takes it).
+            let Some(target) = target.filter(|_| window.last_input_was_keyboard()) else {
+                return;
+            };
+            let view = handle.bounds();
+            let offset = handle.offset();
+            let y = super::reveal::offset_for(
+                target,
+                view,
+                offset.y,
+                handle.max_offset().y,
+                super::reveal::Align::Least,
+            );
+            if y != offset.y {
+                handle.set_offset(gpui::point(offset.x, y));
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0();
+    (before, after)
 }
 
 /// `scroll_column_with`, with the hairline at its foot while it can scroll further down

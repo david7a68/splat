@@ -67,7 +67,7 @@ impl Checkbox {
 }
 
 impl RenderOnce for Checkbox {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let size = px(16.0);
         let enabled = self.blocked.is_none();
@@ -90,13 +90,13 @@ impl RenderOnce for Checkbox {
                 mark.child(SharedString::new_static(phosphor::MINUS))
             });
         line(
+            (window, cx),
             self.id,
             self.label,
             self.name,
-            mark,
+            (mark, gpui::accesskit::Toggled::from(self.checked)),
             self.blocked,
             enabled.then_some(self.on_click).flatten(),
-            gpui::accesskit::Toggled::from(self.checked),
         )
     }
 }
@@ -137,7 +137,7 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let enabled = self.blocked.is_none();
         let track = div()
@@ -160,28 +160,39 @@ impl RenderOnce for Switch {
                 c.text
             }));
         line(
+            (window, cx),
             self.id,
             self.label,
             None,
-            track,
+            (track, gpui::accesskit::Toggled::from(self.on)),
             self.blocked,
             enabled.then_some(self.on_click).flatten(),
-            gpui::accesskit::Toggled::from(self.on),
         )
     }
 }
 
 fn line(
+    (window, cx): (&mut Window, &mut App),
     id: ElementId,
     label: SharedString,
     name: Option<SharedString>,
-    mark: gpui::Div,
+    (mark, toggled): (gpui::Div, gpui::accesskit::Toggled),
     blocked: Option<SharedString>,
     on_click: Option<OnClick>,
-    toggled: gpui::accesskit::Toggled,
 ) -> impl IntoElement {
     let c = colors();
     let enabled = blocked.is_none();
+    // Its own handle, kept under its id: a line that gains the keyboard comes into view
+    // (`reveal::on_focus`).
+    let keyboard = window
+        .use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone()
+        .tab_stop(enabled);
     let mut line = div()
         .id(id.clone())
         .flex()
@@ -191,8 +202,9 @@ fn line(
         .min_h(MIN_TARGET)
         .pr(XS)
         .rounded(RADIUS_CONTROL)
-        .focusable()
-        .tab_stop(enabled)
+        .relative()
+        .track_focus(&keyboard)
+        .child(super::reveal::on_focus(&id, &keyboard))
         .role(gpui::Role::CheckBox)
         .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .aria_label(name.clone().unwrap_or_else(|| label.clone()))

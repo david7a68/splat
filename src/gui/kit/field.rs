@@ -404,7 +404,10 @@ impl RenderOnce for TextField {
         // One line, one control high (the button beside it is too); the words start where a
         // drop-down's do, `S` in, or `XS` in a narrow field.
         let inset = if self.tight { XS } else { S };
+        let keyboard = input.read(cx).focus_handle(cx);
         let mut frame = frame(focused, CONTROL_HEIGHT)
+            .relative()
+            .child(super::reveal::on_focus(&self.id, &keyboard))
             .h(CONTROL_HEIGHT)
             .px(inset)
             .ty(ty)
@@ -824,7 +827,10 @@ impl RenderOnce for TextEditor {
             .name
             .clone()
             .unwrap_or_else(|| self.placeholder.clone());
+        let keyboard = input.read(cx).focus_handle(cx);
         let mut frame = frame(focused, ty.line() * self.rows as f32)
+            .relative()
+            .child(super::reveal::on_focus(&self.id, &keyboard))
             .ty(ty)
             .text_color(colors().text)
             .items_start()

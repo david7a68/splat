@@ -177,6 +177,21 @@ pub(crate) mod probe {
         static DRAWN: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
         /// The number of the next window on this thread.
         static NEXT_WINDOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The control with the keyboard in the last frame (`reveal::on_focus`): its bounds and
+        /// the part of the window it can be seen in.
+        static FOCUSED: std::cell::Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    /// Note the control with the keyboard (`reveal::on_focus`), as it is laid out.
+    pub(crate) fn note_focused(bounds: Bounds<Pixels>, view: Bounds<Pixels>) {
+        FOCUSED.with(|focused| focused.set(Some((bounds, view))));
+    }
+
+    /// The control with the keyboard in the last frame, and the part of the window it can be
+    /// seen in; `None` when no kit control with `reveal::on_focus` has it.
+    pub(crate) fn focused() -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+        FOCUSED.with(std::cell::Cell::get)
     }
 
     /// A number for a new window's root, its own on this thread.
@@ -288,6 +303,7 @@ pub(crate) mod probe {
     pub(crate) fn clear(window: u64) {
         TARGETS.with(|targets| targets.borrow_mut().clear());
         PAINTED.with(|painted| painted.borrow_mut().clear());
+        FOCUSED.with(|focused| focused.set(None));
         DRAWN.with(|drawn| drawn.set(Some(window)));
     }
 

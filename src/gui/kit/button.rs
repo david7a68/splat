@@ -367,6 +367,20 @@ impl RenderOnce for Button {
         let hover_words = self.blocked.clone().or(self.hint.clone());
         // A `line_start` action hangs its padding, and its icon, left of the text edge.
         let hang = self.hang();
+        // The caller's handle, or the button's own, kept under its id: a button that gains the
+        // keyboard comes into view (`reveal::on_focus`).
+        let keyboard = match self.focus.clone() {
+            Some(handle) => handle,
+            None => window
+                .use_keyed_state(
+                    ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "focus".into()),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone(),
+        }
+        .tab_stop(enabled);
         let mut button = div()
             .id(self.id.clone())
             .flex()
@@ -385,15 +399,12 @@ impl RenderOnce for Button {
             .text_color(look.words)
             .whitespace_nowrap()
             .overflow_hidden()
-            .focusable()
-            .tab_stop(enabled)
-            .when_some(self.focus.clone(), |button, handle| {
-                button
-                    .track_focus(&handle.tab_stop(enabled))
-                    .when(self.ring_always, |button| {
-                        button.focus(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
-                    })
+            .relative()
+            .track_focus(&keyboard)
+            .when(self.focus.is_some() && self.ring_always, |button| {
+                button.focus(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             })
+            .child(super::reveal::on_focus(&self.id, &keyboard))
             .role(gpui::Role::Button)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(name.clone())

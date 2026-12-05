@@ -938,7 +938,11 @@ impl SplatRoot {
             cx.notify();
         }));
         let body = match self.app.settings_tab {
-            SettingsTab::Touchpad => self.touchpad_tab(cx),
+            // Each tab is a pane, whose body scrolls (`kit::Pane`).
+            SettingsTab::Touchpad => kit::Pane::new("settings-touchpad")
+                .flush()
+                .child(self.touchpad_tab(cx))
+                .into_any_element(),
             SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
             SettingsTab::Account => pages::settings::render_account(self, window, cx),
         };

@@ -63,6 +63,38 @@ pub fn reveal(handle: &ScrollHandle, align: Align) -> impl IntoElement {
     .size_full()
 }
 
+/// Put in a focusable control (a `.relative()` parent, the control's own `id`): in the frame
+/// the control gains the keyboard by a key (Tab, Shift+Tab, an arrow), it asks the scroll column
+/// around it to show it whole (`window.request_autoscroll`, which `kit::scroll` takes). A press
+/// that gives the keyboard moves nothing, and the DM's own wheel is never pulled back: the ask is
+/// made once, as the keyboard comes.
+pub fn on_focus(id: &gpui::ElementId, handle: &gpui::FocusHandle) -> impl IntoElement {
+    let key = gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus-in-view".into());
+    let handle = handle.clone();
+    canvas(
+        move |bounds, window: &mut Window, cx| {
+            let focused = handle.is_focused(window);
+            #[cfg(test)]
+            if focused {
+                super::probe::note_focused(bounds, window.content_mask().bounds);
+            }
+            let seen = window.use_keyed_state(key, cx, |_, _| false);
+            if *seen.read(cx) == focused {
+                return;
+            }
+            seen.update(cx, |seen, _| *seen = focused);
+            if focused && window.last_input_was_keyboard() {
+                window.request_autoscroll(bounds);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// `element` with a reveal over it while `align` is given.
 pub fn revealed(
     element: impl IntoElement,
