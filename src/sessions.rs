@@ -1631,6 +1631,27 @@ pub struct PlanEntry {
     pub links: Vec<PlanLink>,
 }
 
+impl PlanEntry {
+    /// The line's form as the fight rule reads it (`PlanForm::is_fight_line`): a task line's
+    /// lead is the name its words start with when they start with a link.
+    pub fn form(&self) -> splat_session_records::encounters::PlanForm {
+        use splat_session_records::encounters::PlanForm;
+        let links = self.links.iter().map(|link| link.name.clone()).collect();
+        match &self.line {
+            PlanLine::Links(_) => PlanForm::Links(links),
+            PlanLine::Task(task) => PlanForm::Task {
+                lead: task
+                    .words
+                    .trim_start()
+                    .starts_with("[[")
+                    .then(|| each_linked_name(&task.words).into_iter().next())
+                    .flatten(),
+                links,
+            },
+        }
+    }
+}
+
 /// The plan's lines and links: the words of its `Plan for tonight` section (`Headings::section`)
 /// read by block (`Headings::blocks`). The ONE list of the plan's lines and links: the rows,
 /// Remove from tonight, the road days, the lines still to come and Carry over all take it, so no

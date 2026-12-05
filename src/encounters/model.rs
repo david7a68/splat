@@ -434,7 +434,8 @@ impl Encounters {
         let clock = inputs.clock;
         if story.revision.is_none() {
             // A story with no sources (a test's fixed lists): nothing can say it is unchanged.
-            return Arc::new(self.build_ledger(story, clock).0);
+            let names = self.plan_kept().names;
+            return Arc::new(self.build_ledger(story, clock, &names).0);
         }
         self.ledger_inputs.set(Some(inputs));
         let key = self.ledger_inputs.revision();
@@ -442,14 +443,20 @@ impl Encounters {
             return body.clone();
         }
         // Every age word is made at the input's clock, so the words are the ones it keys.
-        let (body, until) = self.build_ledger(story, clock);
+        let names = self.plan_kept().names;
+        let (body, until) = self.build_ledger(story, clock, &names);
         self.ledger_clock = crate::encounter_run::WordsClock::new(clock, until);
         self.ledger.get_or(key, || Arc::new(body)).clone()
     }
 
     /// The ledger's data, with its age words made at `now`, and the time the first of them
     /// changes (`None`: none does).
-    fn build_ledger(&self, story: &Story<'_>, now: u64) -> (Body, Option<u64>) {
+    fn build_ledger(
+        &self,
+        story: &Story<'_>,
+        now: u64,
+        names: &splat_session_records::encounters::PlanNames,
+    ) -> (Body, Option<u64>) {
         if self.reading.busy() && self.snapshot.is_none() {
             return (Body::Reading, None);
         }
@@ -492,7 +499,7 @@ impl Encounters {
             &snapshot.templates,
             &runs,
             live.as_ref(),
-            (start_blocked, story.planned),
+            (start_blocked, story.planned, names),
         );
         let groups = group_sets(snapshot, group_blocked);
         let read = self
@@ -599,9 +606,10 @@ fn ready_rows(
     templates: &Templates,
     runs: &super::runs::RunsNow<'_>,
     live: Option<&SavedRunInfo>,
-    (blocked, planned): (
+    (blocked, planned, names): (
         Option<&'static str>,
         &splat_session_records::encounters::PlannedIn,
+        &splat_session_records::encounters::PlanNames,
     ),
 ) -> Vec<ReadyRow> {
     page.ready
@@ -648,7 +656,7 @@ fn ready_rows(
                 start_blocked,
                 short_reason,
                 go_to_run: open && short_reason.is_some(),
-                planned: planned.words(&template.name),
+                planned: planned.words_of(template.id, &template.name, names),
                 remove_blocked: list::has_saved_run(templates, runs, row)
                     .then_some(list::KEPT_BY_RUNS),
             }

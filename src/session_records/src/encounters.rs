@@ -47,66 +47,298 @@ pub fn fight_of_run(fights: &[PlanFight]) -> std::collections::HashMap<Uuid, usi
     by_run
 }
 
-/// Which sessions plan each fight: the plan links of each session note (`plan_links_in`), by the
-/// fight's name in ASCII lower case (a plan link names its fight in any ASCII case), with the
-/// sessions' numbers, smallest first, once each. Made once for each read of the session folder
-/// that changed a note (`SessionFolder::planned`), never for a row or a frame: a row looks its
-/// name up.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A plan line's form, as the plan's fight rule reads it (`PlanForm::is_fight_line`): what a
+/// session note holds, before anyone knows the campaign's fights. Made from each plan line
+/// (`sessions::PlanEntry::form`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanForm {
+    /// A line with no box: every name it links.
+    Links(Vec<String>),
+    /// A task line (`- [ ] …`): `lead`, the name its words start with when they start with a
+    /// link, and every name it links.
+    Task {
+        lead: Option<String>,
+        links: Vec<String>,
+    },
+}
+
+impl PlanForm {
+    /// Whether the line is a fight line, by its own form, never by a link inside its words: a
+    /// line with no box lists fights and groups; a task line is a fight line only when it starts
+    /// with the link to a planned fight or a saved group (`- [ ] [[Bridge Ambush]] Bring
+    /// silver.`). A scene whose words link a fight (`- [ ] Warn [[Hobb]] of the [[Bridge
+    /// Ambush]]`) stays a scene. `known` says whether a fight or a group has a linked name. The
+    /// ONE rule: the plan's rows, Carry over and the Encounters list ask it.
+    pub fn is_fight_line(&self, known: impl Fn(&str) -> bool) -> bool {
+        match self {
+            Self::Links(names) => names.iter().any(|name| known(name)),
+            Self::Task { lead, .. } => lead.as_deref().is_some_and(known),
+        }
+    }
+
+    /// Whether the line can be a fight line for some fights: a list with links, or a task line
+    /// that starts with a link. A session's plan index keeps only these.
+    pub fn may_plan(&self) -> bool {
+        match self {
+            Self::Links(names) => !names.is_empty(),
+            Self::Task { lead, .. } => lead.is_some(),
+        }
+    }
+
+    fn links(&self) -> &[String] {
+        match self {
+            Self::Links(names) | Self::Task { links: names, .. } => names,
+        }
+    }
+}
+
+/// What a plan link names: a fight or a group, by its place in the lists that `PlanNames` was
+/// made from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanTarget {
+    Fight(usize),
+    Group(usize),
+}
+
+/// One kind's items by lower-case name and by id: no kind can name one copy of an id that two
+/// files claim.
+#[derive(Default)]
+struct Named {
+    names: std::collections::HashMap<String, Vec<usize>>,
+    ids: std::collections::HashMap<Uuid, Vec<usize>>,
+    id_of: Vec<Uuid>,
+}
+
+impl Named {
+    fn new<'a>(items: impl Iterator<Item = (&'a str, Uuid)>) -> Self {
+        let mut named = Self::default();
+        for (at, (name, id)) in items.enumerate() {
+            named.names.entry(name.to_lowercase()).or_default().push(at);
+            named.ids.entry(id).or_default().push(at);
+            named.id_of.push(id);
+        }
+        named
+    }
+
+    /// Every item of this lower-case name, and each item that shares an id with one of them,
+    /// in their order.
+    fn named(&self, name: &str) -> Vec<usize> {
+        let mut found: Vec<usize> = self
+            .names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .flat_map(|&at| self.ids[&self.id_of[at]].iter().copied())
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+/// The one way from a plan line's linked name to what it names (Obsidian links match in any
+/// case), over fights and groups at once: every encounter and every group of that name, each with
+/// the items that share an id with it (a sync conflict's copy). A name that an encounter and a
+/// group share, or two encounters share, is `Many`: it names none. Made once for each change of
+/// the lists, so a link costs its own matches. The Session plan and the Encounters list both
+/// resolve through it.
+#[derive(Default)]
+pub struct PlanNames {
+    fights: Named,
+    groups: Named,
+}
+
+impl PlanNames {
+    /// From the fights' and the groups' names and ids, in their lists' order.
+    pub fn new<'a>(
+        fights: impl Iterator<Item = (&'a str, Uuid)>,
+        groups: impl Iterator<Item = (&'a str, Uuid)>,
+    ) -> Self {
+        Self {
+            fights: Named::new(fights),
+            groups: Named::new(groups),
+        }
+    }
+
+    /// Whether a fight has this name (in any case).
+    pub fn has_fight(&self, name: &str) -> bool {
+        self.fights.names.contains_key(&name.to_lowercase())
+    }
+
+    /// Whether a fight or a group has this name (in any case): a fight line's `known`.
+    pub fn knows(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.fights.names.contains_key(&name) || self.groups.names.contains_key(&name)
+    }
+
+    /// Everything the linked name `name` names, of both kinds.
+    pub fn resolve(&self, name: &str) -> splat_design::design::resolved::Resolved<PlanTarget> {
+        let name = name.to_lowercase();
+        splat_design::design::resolved::Resolved::from_matches(
+            self.fights
+                .named(&name)
+                .into_iter()
+                .map(PlanTarget::Fight)
+                .chain(self.groups.named(&name).into_iter().map(PlanTarget::Group)),
+        )
+    }
+
+    /// The fight `name` names when it names exactly one: its id.
+    pub fn one_fight(&self, name: &str) -> Option<Uuid> {
+        match self.resolve(name).one()? {
+            PlanTarget::Fight(at) => Some(self.fights.id_of[*at]),
+            PlanTarget::Group(_) => None,
+        }
+    }
+}
+
+/// Which sessions plan each fight, kept for each session note: a note's fight lines
+/// (`PlanForm::may_plan`), by the names they link in ASCII lower case. The session folder puts a
+/// note's lines when its file changed and takes them out when the note goes (`put`, `keep_only`),
+/// so one edited note costs its own lines. A fight's words (`words_of`) resolve its name as the
+/// plan does (`PlanNames`): an ambiguous name, or one that names another fight or a group, gives
+/// none, and a task line counts only when it starts with the link to a fight or a group.
+#[derive(Clone, Debug, Default)]
 pub struct PlannedIn {
-    by_name: std::collections::HashMap<String, Vec<u32>>,
+    /// Each note's number and fight lines, as last put.
+    notes: std::collections::HashMap<Uuid, (u32, std::sync::Arc<[PlanForm]>)>,
+    /// A name that a list line links, or that a task line starts with: its sessions, with the
+    /// count of such lines.
+    direct: std::collections::HashMap<String, std::collections::BTreeMap<u32, usize>>,
+    /// A name that a task line links after its lead: its sessions and the lead, with the count.
+    led: std::collections::HashMap<String, std::collections::BTreeMap<(u32, String), usize>>,
 }
 
 impl PlannedIn {
-    /// From each session's number and the names its plan links.
-    pub fn new<'a>(sessions: impl IntoIterator<Item = (u32, &'a [String])>) -> Self {
-        let mut by_name: std::collections::HashMap<String, Vec<u32>> =
-            std::collections::HashMap::new();
-        for (number, names) in sessions {
-            for name in names {
-                by_name
-                    .entry(name.to_ascii_lowercase())
-                    .or_default()
-                    .push(number);
-            }
+    /// Note `note` (session `number`) holds the lines `forms` now. Whether that changed anything.
+    pub fn put(&mut self, note: Uuid, number: u32, forms: std::sync::Arc<[PlanForm]>) -> bool {
+        if self
+            .notes
+            .get(&note)
+            .is_some_and(|(was, lines)| *was == number && *lines == forms)
+        {
+            return false;
         }
-        for numbers in by_name.values_mut() {
-            numbers.sort_unstable();
-            numbers.dedup();
-        }
-        Self { by_name }
+        self.take_out(note);
+        self.count(number, &forms, 1);
+        self.notes.insert(note, (number, forms));
+        true
     }
 
-    /// The numbers of the sessions whose plan links the fight `name`.
-    pub fn of(&self, name: &str) -> &[u32] {
-        self.by_name
-            .get(&name.to_ascii_lowercase())
-            .map_or(&[], Vec::as_slice)
+    /// Keep only the notes `keep` says yes to. Whether any went.
+    pub fn keep_only(&mut self, keep: impl Fn(&Uuid) -> bool) -> bool {
+        let gone: Vec<Uuid> = self.notes.keys().filter(|id| !keep(id)).copied().collect();
+        for note in &gone {
+            self.take_out(*note);
+        }
+        !gone.is_empty()
     }
 
-    /// `Planned in Session 4`, `Planned in Sessions 4 and 7`, `Planned in Sessions 4, 7, 9
-    /// and 2 more`; `None` when no plan links the fight.
-    pub fn words(&self, name: &str) -> Option<String> {
-        const NAMED: usize = 3;
-        let numbers = self.of(name);
-        let list =
-            |numbers: &[u32]| -> Vec<String> { numbers.iter().map(u32::to_string).collect() };
-        match numbers {
-            [] => None,
-            [one] => Some(format!("Planned in Session {one}")),
-            _ if numbers.len() <= NAMED => {
-                let (last, first) = numbers.split_last()?;
-                Some(format!(
-                    "Planned in Sessions {} and {last}",
-                    list(first).join(", ")
-                ))
-            }
-            _ => Some(format!(
-                "Planned in Sessions {} and {} more",
-                list(&numbers[..NAMED]).join(", "),
-                numbers.len() - NAMED
-            )),
+    /// No note: the folder is gone. Whether any was kept.
+    pub fn clear(&mut self) -> bool {
+        let had = !self.notes.is_empty();
+        *self = Self::default();
+        had
+    }
+
+    fn take_out(&mut self, note: Uuid) {
+        if let Some((number, forms)) = self.notes.remove(&note) {
+            self.count(number, &forms, -1);
         }
+    }
+
+    /// Add (`by` 1) or take out (`by` -1) one note's lines. Each name once per line.
+    fn count(&mut self, number: u32, forms: &[PlanForm], by: isize) {
+        fn step<K: Ord>(map: &mut std::collections::BTreeMap<K, usize>, key: K, by: isize) {
+            let count = map.entry(key).or_default();
+            *count = count.saturating_add_signed(by);
+            map.retain(|_, count| *count > 0);
+        }
+        for form in forms {
+            let mut seen = std::collections::HashSet::new();
+            let lead = match form {
+                PlanForm::Task {
+                    lead: Some(lead), ..
+                } => {
+                    let lead = lead.to_ascii_lowercase();
+                    seen.insert(lead.clone());
+                    step(self.direct.entry(lead.clone()).or_default(), number, by);
+                    Some(lead)
+                }
+                _ => None,
+            };
+            for name in form.links() {
+                let name = name.to_ascii_lowercase();
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                match &lead {
+                    None => step(self.direct.entry(name.clone()).or_default(), number, by),
+                    Some(lead) => step(
+                        self.led.entry(name.clone()).or_default(),
+                        (number, lead.clone()),
+                        by,
+                    ),
+                }
+            }
+        }
+        self.direct.retain(|_, sessions| !sessions.is_empty());
+        self.led.retain(|_, sessions| !sessions.is_empty());
+    }
+
+    /// The numbers of the sessions whose fight lines link `name`, smallest first, once each:
+    /// `known` says whether a fight or a group has a name (a task line's lead must).
+    pub fn sessions_of(&self, name: &str, known: impl Fn(&str) -> bool) -> Vec<u32> {
+        let name = name.to_ascii_lowercase();
+        let mut numbers: Vec<u32> = self
+            .direct
+            .get(&name)
+            .into_iter()
+            .flat_map(|sessions| sessions.keys().copied())
+            .chain(
+                self.led
+                    .get(&name)
+                    .into_iter()
+                    .flatten()
+                    .filter(|((_, lead), _)| known(lead))
+                    .map(|((number, _), _)| *number),
+            )
+            .collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        numbers
+    }
+
+    /// `Planned in Session 4`, `Planned in Sessions 4 and 7`, `Planned in Sessions 4, 7, 9 and
+    /// 2 more` for the fight `fight` named `name`; `None` when no plan links it, or when its
+    /// name names no fight, another fight, a group or more than one item (`PlanNames`).
+    pub fn words_of(&self, fight: Uuid, name: &str, names: &PlanNames) -> Option<String> {
+        if names.one_fight(name) != Some(fight) {
+            return None;
+        }
+        planned_words(&self.sessions_of(name, |lead| names.knows(lead)))
+    }
+}
+
+/// The words for the sessions `numbers` (smallest first).
+fn planned_words(numbers: &[u32]) -> Option<String> {
+    const NAMED: usize = 3;
+    let list = |numbers: &[u32]| -> Vec<String> { numbers.iter().map(u32::to_string).collect() };
+    match numbers {
+        [] => None,
+        [one] => Some(format!("Planned in Session {one}")),
+        _ if numbers.len() <= NAMED => {
+            let (last, first) = numbers.split_last()?;
+            Some(format!(
+                "Planned in Sessions {} and {last}",
+                list(first).join(", ")
+            ))
+        }
+        _ => Some(format!(
+            "Planned in Sessions {} and {} more",
+            list(&numbers[..NAMED]).join(", "),
+            numbers.len() - NAMED
+        )),
     }
 }
 

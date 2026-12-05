@@ -3423,6 +3423,9 @@ pub struct PlanKept {
     /// Each fight by its saved run's id, as its position in `fights` (the first fight with it):
     /// a played event's row looks its fight up (issue #1041).
     pub fight_of_run: Arc<std::collections::HashMap<Uuid, usize>>,
+    /// What a plan link names over `fights` and `groups` (`PlanNames`): the Encounters list's
+    /// `Planned in Session N` resolves a fight's name through it, as the plan does.
+    pub names: Arc<splat_session_records::encounters::PlanNames>,
 }
 
 /// The token that makes a run the window's open run (`Run::hold_file`). Its field is private, so
@@ -4149,10 +4152,16 @@ impl Encounters {
             self.plan_kept_builds += 1;
             let fights = self.plan_fights();
             let fight_of_run = splat_session_records::encounters::fight_of_run(&fights);
+            let groups = self.plan_groups();
+            let names = splat_session_records::encounters::PlanNames::new(
+                fights.iter().map(|fight| (fight.name.as_str(), fight.id)),
+                groups.iter().map(|group| (group.name.as_str(), group.id)),
+            );
             let built = PlanKept {
                 fights: fights.into(),
-                groups: self.plan_groups().into(),
+                groups: groups.into(),
                 fight_of_run: fight_of_run.into(),
+                names: names.into(),
             };
             let _ = self.plan_kept.get_or(revision, || built);
         }

@@ -138,8 +138,9 @@ fn encounter_list() {
         "Escape clears the search and every row comes back"
     );
     // A Ready row says which sessions plan it, from the plans' index, which follows a change
-    // of one note: a link in any case, two sessions, then one. Session 3 also plans a fight
-    // that is no Ready row.
+    // of one note. Only a fight line plans a fight, by the plan's own rule: a list's link (in
+    // any case), or a task line that starts with the fight's link; a scene line that names it
+    // does not. A name that two Ready encounters share names neither, as in the plan.
     let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
     let folder = crate::sessions::folder(&campaign).unwrap();
     let session = |shell: &mut Shell, number: u32, plan: &str| {
@@ -161,17 +162,60 @@ fn encounter_list() {
     session(
         &mut shell,
         3,
-        "- [[Shrine of Cinders]]\n- [[Scale fight 7]]",
+        "- [ ] [[Shrine of Cinders]] Bring silver.\n- [[Scale fight 7]]",
     );
-    assert!(
-        shown(&mut shell, "Planned in Sessions 2 and 3"),
-        "Shrine of Cinders is planned in two sessions"
+    session(
+        &mut shell,
+        4,
+        "- [ ] Warn the scout about [[Shrine of Cinders]]",
+    );
+    let plans = |shell: &mut Shell| -> Vec<String> {
+        shell.settle();
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.starts_with("Planned in "))
+            .collect()
+    };
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in Sessions 2 and 3"],
+        "a list's link and a task line that starts with the link plan the fight; a scene does not"
     );
     session(&mut shell, 3, "- [ ] Rest at the inn");
-    assert!(
-        shown(&mut shell, "Planned in Session 2"),
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in Session 2"],
         "a plan that no longer links it leaves its row"
     );
+    let encounters = campaign.path.join("Encounters");
+    let source = std::fs::read_to_string(encounters.join("Shrine of Cinders.md")).unwrap();
+    let id_line = source
+        .lines()
+        .find(|line| line.starts_with("splat_id:"))
+        .unwrap()
+        .to_owned();
+    std::fs::write(
+        encounters.join("Shrine of Cinders again.md"),
+        source.replace(
+            &id_line,
+            &format!("splat_id: {}", uuid::Uuid::from_u128(9_100)),
+        ),
+    )
+    .unwrap();
+    reload(&mut shell);
+    assert_eq!(
+        (
+            plans(&mut shell),
+            shell.bounds("Open Shrine of Cinders").is_some()
+        ),
+        (Vec::<String>::new(), true),
+        "a name that two encounters share plans neither"
+    );
+    std::fs::remove_file(encounters.join("Shrine of Cinders again.md")).unwrap();
+    reload(&mut shell);
+    assert_eq!(plans(&mut shell), ["Planned in Session 2"]);
     shell.capture("encounter-build__01b-search-and-plans__1200x800");
     let mut shell = small("encounter-build", Seed::Campaign);
     ready(&mut shell);
