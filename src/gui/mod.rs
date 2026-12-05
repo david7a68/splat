@@ -286,7 +286,9 @@ impl SplatRoot {
                     if pages::sessions::takes_escape(root, window, cx) {
                         return false;
                     }
-                    let took = pages::screen::take_escape(root, window, cx)
+                    // A link's card first, over a tile's own Escape (`kit::link_card`).
+                    let took = kit::link_card::escape(window, cx)
+                        || pages::screen::take_escape(root, window, cx)
                         || root.take_escape(window, cx);
                     cx.notify();
                     took
@@ -681,13 +683,17 @@ impl SplatRoot {
         }
     }
 
-    /// The root's Escape, before any page's (`watch_keys`): an open menu first; then the notes
+    /// The root's Escape, before any page's (`watch_keys`): a link's card first
+    /// (`kit::link_card`); then an open menu; then the notes
     /// panel (not on Sessions, not over the run footer's second step); then Lookup, unless its
     /// view takes Escape itself or a Library form is open. A dialog takes Escape before all of
     /// these but the menu (`kit::Dialog`); under the close prompt or the copy dialog nothing
     /// else gets it. True when the root took it.
     fn take_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if kit::menu::escape_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
+        if kit::link_card::escape(window, cx)
+            || kit::menu::escape_open_popup(window, cx)
+            || kit::dialog::escape_open_dialog(window, cx)
+        {
             cx.notify();
             return true;
         }

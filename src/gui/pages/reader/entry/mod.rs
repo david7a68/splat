@@ -540,8 +540,12 @@ impl Out<'_> {
         let ring = keys
             .ring
             .then(|| SharedString::from(format!("{}{words}", kit::markdown::FOCUSED)));
-        kit::Link::new(parts::child(&self.id, name), words)
-            .keyboard(keys.focus, keys.reveal, ring)
+        let link = kit::Link::new(parts::child(&self.id, name), words);
+        let link = match &id {
+            Some(entry) => link.opens(kit::link_card::Subject::Entry(entry.id)),
+            None => link,
+        };
+        link.keyboard(keys.focus, keys.reveal, ring)
             .on_click(move |_, window, cx| {
                 if let (Some(on_open), Some(id)) = (&on_open, &id) {
                     on_open(id, window, cx);

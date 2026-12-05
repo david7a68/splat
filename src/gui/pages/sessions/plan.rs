@@ -826,6 +826,11 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
         let target = target.split('#').next().unwrap_or(target).to_owned();
         let link = kit::Link::new(id(format!("plan-scene-link-{line}-{at}")), shown.to_owned())
             .wrap()
+            // A scene's link opens as the session note's own links do: from no note.
+            .opens(kit::link_card::Subject::Written {
+                target: target.clone(),
+                from: None,
+            })
             .on_click(on(cx, PlanAct::ReadEncounter(target)));
         at += 1;
         rest = &rest[start + end + 2..];
@@ -1452,6 +1457,7 @@ fn fight_row(
                 .flex()
                 .child(
                     kit::Link::new(id(format!("plan-read-encounter-{path}")), "Read encounter")
+                        .opens(kit::link_card::Subject::Entry(row_id))
                         .on_click(on(cx, PlanAct::ReadEntry(row_id))),
                 )
                 .into_any_element(),
