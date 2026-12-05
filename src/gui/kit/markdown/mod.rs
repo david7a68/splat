@@ -950,7 +950,10 @@ struct Folds {
     /// closes.
     shut: HashSet<ControlId>,
     /// The find's words and the blocks `found` was made for.
-    found_for: Option<(crate::design::memo::Revision, Option<crate::design::memo::Revision>)>,
+    found_for: Option<(
+        crate::design::memo::Revision,
+        Option<crate::design::memo::Revision>,
+    )>,
     /// A press or the find changed a callout: the blocks are made again.
     changed: bool,
 }
@@ -1104,13 +1107,7 @@ impl RenderOnce for Markdown {
         let embeds: Option<Rc<[uuid::Uuid]>> = self
             .document
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact) && !self.written)
-            .map(|document| {
-                self.embedded_in
-                    .iter()
-                    .copied()
-                    .chain([document])
-                    .collect()
-            });
+            .map(|document| self.embedded_in.iter().copied().chain([document]).collect());
         let key = WordsKey {
             words: PreparedWords(self.source.clone()),
             mode,
@@ -2379,12 +2376,7 @@ impl Draw {
     /// (`embedded`), read by a reader of their own inside the notes shown around this one, or a
     /// compact warning that says why it shows nothing. The words' reader is kept under the
     /// embed's identity, so it keeps its state while the embed stays.
-    fn embed(
-        &self,
-        at: usize,
-        embed: &parse::Embed,
-        cx: &mut App,
-    ) -> AnyElement {
+    fn embed(&self, at: usize, embed: &parse::Embed, cx: &mut App) -> AnyElement {
         let (id, label, words) = match &embed.shown {
             parse::Embedded::Fault(words) => {
                 return super::Message::new(super::Tone::Warning, words.clone())

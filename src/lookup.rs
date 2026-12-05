@@ -1001,13 +1001,12 @@ impl ContentIndex {
                         })
                         .and(folder.text(&item.entry.path))
                         .map(text_hash);
-                    item.entry.body =
-                        world::with_named_links_keeping_embeds(
-                            &item.entry.body,
-                            &scan.images,
-                            &session_names,
-                        )
-                        .into();
+                    item.entry.body = world::with_named_links_keeping_embeds(
+                        &item.entry.body,
+                        &scan.images,
+                        &session_names,
+                    )
+                    .into();
                 }
             }
             let owner = owner_name(campaign.id, true);

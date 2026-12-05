@@ -2063,7 +2063,10 @@ fn plain_note_folds_and_embeds() {
         // Space closes it.
         let focused = format!("{}{fold}", crate::gui::kit::markdown::FOCUSED);
         shell.press("shift-tab");
-        assert!(shell.bounds(&focused).is_none(), "{host}: the keyboard left it");
+        assert!(
+            shell.bounds(&focused).is_none(),
+            "{host}: the keyboard left it"
+        );
         let mut reached = false;
         for _ in 0..40 {
             shell.press("tab");

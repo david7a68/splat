@@ -1318,7 +1318,9 @@ fn embedded(words: &str, inputs: &Inputs<'_>) -> Option<Embedded> {
             words: words.into(),
         }),
         crate::lookup::embed::Shown::Fault(fault) => Some(Embedded::Fault(
-            crate::design::outcome::fault_words(&fault).as_str().to_owned(),
+            crate::design::outcome::fault_words(&fault)
+                .as_str()
+                .to_owned(),
         )),
         crate::lookup::embed::Shown::Link => None,
     }
@@ -1916,9 +1918,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     let line_end = range.start + found.line_end;
                     // A foldable callout (`-` or `+`) in Read: the DM opens and closes it by its
                     // fold control, which is its marker's bytes. Write draws it whole.
-                    let foldable = found.fold != callout::Fold::None
-                        && !inputs.source.written()
-                        && drawn;
+                    let foldable =
+                        found.fold != callout::Fold::None && !inputs.source.written() && drawn;
                     let marker = range.start + found.marker.start..range.start + found.marker.end;
                     let state = if foldable {
                         (inputs.folds)(marker.start)
@@ -2537,7 +2538,11 @@ mod tests {
             },
         ] {
             let open = tracked_held(callouts, false, &|at| {
-                if at == tip { held } else { FoldState::default() }
+                if at == tip {
+                    held
+                } else {
+                    FoldState::default()
+                }
             });
             assert!(
                 kinds(&open.blocks).contains(&"Tip\nHidden words.".to_owned()),
@@ -2549,7 +2554,10 @@ mod tests {
         }
         // `+` opens one as written, and the DM can close it; the state is read at its marker.
         let open = "> [!faq]+ The toll\n> Two silver.\n";
-        assert_eq!(kinds(&tracked(open, false).blocks)[1], "Faq \u{b7} The toll\nTwo silver.");
+        assert_eq!(
+            kinds(&tracked(open, false).blocks)[1],
+            "Faq \u{b7} The toll\nTwo silver."
+        );
         let closed = tracked_held(open, false, &|at| FoldState {
             flipped: at == 2,
             found: false,
@@ -2561,7 +2569,10 @@ mod tests {
             "Write draws a folded callout whole: {:?}",
             kinds(&written.blocks)
         );
-        assert!(folds(&written.blocks).is_empty(), "Write has no fold control");
+        assert!(
+            folds(&written.blocks).is_empty(),
+            "Write has no fold control"
+        );
         // A block id (` ^id`) is a landing for `[[Note#^id]]`, as a heading is: Read leaves
         // the id out, Write draws it as written.
         let marked = "The ford is deep. ^ford-1\n\n- Bring rope ^rope\n\nNo id^here.\n";
@@ -3026,7 +3037,7 @@ mod tests {
         assert!(shown.contains("already shown"), "{shown}");
         // One level deeper than `DEPTH`, among other words, in a list, or with no chain: a
         // link, by the one link rule.
-        let deep = vec![me; crate::lookup::embed::DEPTH + 1];
+        let deep = [me; crate::lookup::embed::DEPTH + 1];
         for (source, chain) in [
             ("![[Ferry]]", Some(&deep[..])),
             ("See ![[Ferry]] at dawn.", Some(&top[..])),
