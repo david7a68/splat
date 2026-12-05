@@ -153,7 +153,14 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
 
 /// The page's keys as the Keys panel shows them.
 pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
-    vec![kit::key_table::Section::new("On the Session page", KEYS)]
+    vec![
+        kit::key_table::Section::new("On the Session page", KEYS),
+        kit::key_table::Section::in_mode(
+            "On a row of the plan",
+            "a row of the plan has the keyboard",
+            plan::ORDER_KEYS,
+        ),
+    ]
 }
 
 /// Once per frame, before anything draws.
