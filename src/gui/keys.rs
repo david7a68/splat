@@ -168,6 +168,12 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
 /// shows them without a scroll, then the app's.
 pub(crate) fn sections(page: Page) -> Vec<Section> {
     let mut all = page_sections(page);
+    // Only while a tab has the keyboard: a place of its own, as a mode is.
+    all.push(Section::in_mode(
+        "On a row of tabs",
+        "a tab has the keyboard",
+        kit::tabs::KEYS,
+    ));
     all.push(Section::new("On every page", APP_KEYS));
     all
 }

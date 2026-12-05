@@ -507,6 +507,11 @@ fn the_kit_parts_work() {
         "2",
         "Left on the first tab wrapped to the last"
     );
+    // Ctrl+Tab and Ctrl+Shift+Tab do the same, from the same table.
+    shell.press("ctrl-tab");
+    assert_eq!(tab(&mut shell), "0", "Ctrl+Tab on the last tab wrapped to the first");
+    shell.press("ctrl-shift-tab");
+    assert_eq!(tab(&mut shell), "2", "Ctrl+Shift+Tab chose the tab before");
     // A text field keeps its own Left and Right: Left moves its caret, and chooses no tab.
     shell.click("Campaign name");
     shell.press("end left");

@@ -264,9 +264,9 @@ pub struct Line {
     chords: &'static [Chord],
 }
 
-/// A table as the Keys panel shows it, under a heading. `mode` names when its rows act, for a
-/// page whose keys change with its mode (the DM screen's Arrange): rows of two different modes are
-/// never live together. `None`: whenever the page is shown.
+/// A table as the Keys panel shows it, under a heading. `mode` names when its rows act: a page's
+/// mode (the DM screen's Arrange), or a place the keyboard must be (a row of tabs). Rows of two
+/// different modes are never live together. `None`: whenever the page is shown.
 #[derive(Clone, Debug)]
 pub struct Section {
     pub heading: &'static str,
