@@ -288,7 +288,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, cx.processor(\|root, range, window, cx\| Vec<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (World's headings and notes; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state |
 | Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, cx.processor(\|root, range, window, cx\| Vec<Row::listed()>), cx)`, `keys.active(root)`, `keys.act(root, row, window, cx)`; the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | A long list with a search, walked by the keyboard (an Add menu's names, Packages' needed entries). One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. The active row comes into view. Tab leaves the list. Its rows are `Row::listed()`, which take no focus of their own |
-| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scope(&UndoScope).scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
+| Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
 | Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the note beside the plan (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
@@ -765,17 +766,25 @@ wherever it fits, and else gives up its whole object. An Undo with no object (`U
 for each file. A result whose object comes first (`“…” ticked in Horn Rings.`) is
 `Done::new(Verb::Tick, …).object_first().within(name)`.
 
-**Ctrl+Z.** With no text field on the keyboard, Ctrl+Z presses the newest kept result's Undo that is drawn
-where the keyboard is, as a press on it does: the same press, so the same refusal and its reason when a file
-changed since (`kit::undo_key`). Where the keyboard is: in a `kit::Pane`, that pane's lines only, never
-another pane's; on the page itself (no control has it) or a control of the page outside every pane, the
-page's lines; anywhere else (the rail), none. A text field or a note editor keeps Ctrl+Z for its own edits;
-an open menu, dialog or other layer takes none; the Run page keeps its own Ctrl+Z (the run's one Undo)
-while the run runs, so no result line on it takes the key. A line out of view (scrolled away) is never
-pressed, and a waiting Undo takes the key and does nothing, as its button does. The line the key presses
-shows `Ctrl+Z` after its Undo's words. A page gets this by drawing its results with `kit::messages` in a
-`kit::Pane`: it adds no key handler. One function (`undo_key::target`) chooses the line, for the key and for
-the label, from the lines the last frame painted. Ctrl+Shift+Z does nothing here: no Undo leaves a Redo.
+**Ctrl+Z.** Ctrl+Z presses an Undo only when the control that has the keyboard and the Undo share one
+explicit scope (`kit::UndoScope`): no shared scope, no act. A focus surface (a pane, a column, a tile's box, a
+side panel, the run strip, a form) takes part only through `UndoScope::surface` (or `kit::Pane::scope`), and
+an Undo only as a `kit::Undo`, which takes its scope when it is made; `kit::messages` takes the scope of its
+lines the same way, so a result drawn away from its surface (a DM screen tile's result in the shared footer)
+keeps its surface's scope. Nothing is derived from the nearest pane or the page. The key presses the
+newest Undo of the keyboard's scope, as a press on it does: the same press, so the same refusal and its
+reason when a file changed since. Where the keyboard is: a control inside a surface, that surface's scope
+(the innermost); the page itself (no control has it), the innermost surface still drawn that the last press
+on the page landed in (a press on a menu or a dialog does not count); else none. A text field, a note editor
+or an open find bar keeps Ctrl+Z for its own edits; an open menu, dialog or other layer takes none; the Run
+page claims the key while the run runs (`UndoScope::surface_claimed`): the run's one Undo, and no other
+there. A held key acts once until it comes up, and a key for a page or modal state that the last frame did
+not draw acts on nothing. An Undo out of view (scrolled away) is never pressed, and a waiting Undo takes the
+key and does nothing, as its button does. The Undo the key presses shows `Ctrl+Z` after its words, by its
+button's element id, so two views of one result never both show it; a measured Undo (the run's header) keeps
+its width and shows its own `U`. Every Undo is a `kit::Undo` or a kept line drawn by `kit::messages`: the
+Undo icon anywhere else is the design lint's `undo-by-hand`. Ctrl+Shift+Z does nothing here: no Undo leaves
+a Redo.
 
 **Choices and locks.** Choices follow `L` after the Undo on its line when all fit, else on the lines under
 it from the words. A `Choice` is bordered, a `Primary` filled, a `Lose` red with exactly `L` before it, a
