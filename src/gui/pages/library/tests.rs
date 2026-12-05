@@ -503,9 +503,12 @@ fn library_scope() {
     // A read-only file stays, as it does for Save, and the reason says so.
     set_mode(&file, 0o444);
     shell.click("Delete entry");
-    set_mode(&file, 0o644);
+    let kept = file.is_file();
+    if kept {
+        set_mode(&file, 0o644);
+    }
     assert!(
-        file.is_file() && says(&mut shell, "This file is read only."),
+        kept && says(&mut shell, "This file is read only."),
         "Delete entry keeps a read-only file"
     );
     // A file that changed after the Library showed it keeps the other words.
@@ -987,14 +990,9 @@ fn library_keys() {
     shell.press("enter");
     shell.press("alt-left");
     shell.settle();
+    // In one scope the row stays in view, so the list does not move either way. The proof of
+    // the place is Back into another scope: Forward, a scope with another place, then Back.
     assert_eq!(open(&mut shell), left, "Back opens the entry left");
-    assert_eq!(
-        top(&mut shell),
-        place,
-        "Back keeps the list where the DM left it, not the entry centred"
-    );
-    // Back into another scope keeps that scope's place too: Forward, a scope with another
-    // place, then Back.
     shell.press("alt-right");
     shell.settle();
     scope(&mut shell, "Ashen Marches");
