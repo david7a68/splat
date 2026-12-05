@@ -5749,7 +5749,9 @@ fn find_in_the_note() {
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
-        &long_note(&words).replace("Lantern line 7 ", "LANTERN line 7 "),
+        &long_note(&words)
+            .replace("Lantern line 7 ", "LANTERN line 7 ")
+            .replace("Gulls circle the mast.", "Gulls **circle** the mast."),
     );
     shell.press("ctrl-s");
     if shell.bounds("Note text").is_none() {
@@ -5814,7 +5816,7 @@ fn find_in_the_note() {
     let line = shell
         .texts()
         .into_iter()
-        .find(|(text, _)| text == "Gulls circle the mast.")
+        .find(|(text, _)| text == "The ferryman waits by the reeds.")
         .map(|(_, at)| at.center())
         .expect("the Read view's words");
     shell.click_at(line);
@@ -5834,6 +5836,14 @@ fn find_in_the_note() {
         "the current match comes into Read's view"
     );
     capture(&mut shell, "session-find__02-read__960x1080");
+    // Read finds the words it shows: a phrase across a bold mark is found.
+    shell.press("ctrl-a");
+    shell.type_text("gulls circle the");
+    assert!(
+        painted(&mut shell, "1 of 1"),
+        "a phrase across a mark is found: {:?}",
+        shell.texts()
+    );
     shell.type_text("nothing like it");
     assert!(painted(&mut shell, "No matches"), "{:?}", shell.texts());
     shell.press("escape");

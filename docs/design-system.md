@@ -867,7 +867,10 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   (a `kit::Pane` with `find`, the session note) draws a `FindBar` above its scroll and gives its documents
   the same `FindHandle` (`Markdown::find`, `NoteEditor::find`, `EntryView::find`). The bar is one control
   high: the `Find` field, the count (`3 of 12`, `No matches`) in muted `Small`, then `Previous match`
-  (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. Matches are tinted
+  (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. A find searches the
+  words the document shows (`markdown::found`): each drawn block's words through its source map, so a match
+  may cross a mark that is not drawn, and a link's target or a hidden comment is never found; the note
+  editor's open block shows its source, so there the source is searched. Matches are tinted
   behind their words (`found`), the current one stronger (`found_current`), only on the rows built; the
   current one comes into the column's view a third of the way down. Escape closes the bar and gives the
   keyboard back where it was at the last Ctrl+F from outside the bar; the bar keeps its words for the next
@@ -883,8 +886,7 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 The GPUI app does not yet meet these rules:
 
 - Find marks only what the Reader draws: the note editor's open block (its source) and an entry's
-  headings, stat block numbers and tiles show no mark, and a match in hidden source (a link's target)
-  counts with no mark. A DM screen tile has no find bar.
+  headings, stat block numbers and tiles show no mark. A DM screen tile has no find bar.
 - Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
   (`Markdown::selection`), and a table's tint takes whole rows, not cells. A sheet's roll
   numbers and attack tiles (Party, the Run's linked sheet) are not Tab stops: no reader column there brings
@@ -3215,6 +3217,10 @@ moves the blocks below it.
   Undo step, and Undo gives back the words and the selection from before it. While the input
   method holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition
   goes on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
+  Ctrl+V of one web or mail address over selected words on one line makes them a link,
+  `[words](url)` (`markdown_keys::link_over`; a URL with a bracket goes in `<…>`), one Undo step, the caret
+  after it; in code, a table, HTML or a comment, with no selection, or for any other text, the paste
+  puts the text in. Ctrl+Shift+V puts the clipboard's text in as typed words, a URL too.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - While the left button is held, no block opens or closes: the rows under the pointer stay where they are
   from the press to the release (the hold). The note's frame keeps its words in place when it takes the

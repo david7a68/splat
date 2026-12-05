@@ -208,15 +208,19 @@ gpui::actions!(
         ToggleStrong,
         /// Ctrl+I in Markdown source: emphasis marks around the words, or taken away.
         ToggleEmphasis,
+        /// Ctrl+Shift+V in Markdown source: the clipboard's text goes in as it is, as typed
+        /// words (a URL over selected words stays a URL).
+        PastePlain,
     ]
 );
 
 /// The Markdown keys' bindings, in any text area; only Markdown source acts on them (the note
 /// editor's key table, and `keys` here for a plain source field). And Ctrl+Shift+Z, Redo in any
 /// text area, as Ctrl+Y is.
-pub(crate) fn bindings() -> [gpui::KeyBinding; 3] {
+pub(crate) fn bindings() -> [gpui::KeyBinding; 4] {
     [
         gpui::KeyBinding::new("ctrl-b", ToggleStrong, Some("Input")),
+        gpui::KeyBinding::new("ctrl-shift-v", PastePlain, Some("Input")),
         gpui::KeyBinding::new("ctrl-i", ToggleEmphasis, Some("Input")),
         gpui::KeyBinding::new("ctrl-shift-z", library::Redo, Some("Input")),
     ]
@@ -229,21 +233,61 @@ pub(crate) fn bindings() -> [gpui::KeyBinding; 3] {
 pub(crate) fn keys(frame: gpui::Div, input: &gpui::Entity<TextareaState>) -> gpui::Div {
     use gpui::InteractiveElement as _;
     let (enter, strong, emphasis) = (input.clone(), input.clone(), input.clone());
+    let (plain, paste) = (input.clone(), input.clone());
     frame
+        .capture_action(move |_: &library::Paste, window, cx| {
+            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            if text.is_some_and(|text| rewrite(&paste, Rule::Link(&text), window, cx)) {
+                cx.stop_propagation();
+            }
+        })
+        .capture_action(move |_: &PastePlain, window, cx| {
+            paste_plain(&plain, window, cx);
+            cx.stop_propagation();
+        })
         .capture_action(move |action: &library::Enter, window, cx| {
-            if !action.secondary && !action.shift && rewrite(&enter, MarkdownKey::Enter, window, cx)
+            if !action.secondary
+                && !action.shift
+                && rewrite(&enter, Rule::Key(MarkdownKey::Enter), window, cx)
             {
                 cx.stop_propagation();
             }
         })
         .capture_action(move |_: &ToggleStrong, window, cx| {
-            rewrite(&strong, MarkdownKey::Strong, window, cx);
+            rewrite(&strong, Rule::Key(MarkdownKey::Strong), window, cx);
             cx.stop_propagation();
         })
         .capture_action(move |_: &ToggleEmphasis, window, cx| {
-            rewrite(&emphasis, MarkdownKey::Emphasis, window, cx);
+            rewrite(&emphasis, Rule::Key(MarkdownKey::Emphasis), window, cx);
             cx.stop_propagation();
         })
+}
+
+/// Ctrl+Shift+V: the clipboard's text into `input` as typed words, over the selection, with
+/// `\n` line breaks. Nothing while the input method holds marked text or the field cannot be
+/// edited.
+pub(crate) fn paste_plain(
+    input: &gpui::Entity<TextareaState>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    use gpui::EntityInputHandler as _;
+    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        return;
+    };
+    let text = text.replace("\r\n", "\n");
+    input.update(cx, |input, cx| {
+        if input.is_editable() && input.marked_text_range(window, cx).is_none() {
+            input.replace_text_in_range(None, &text, window, cx);
+        }
+    });
+}
+
+/// A rule that rewrites a plain source field's words: a Markdown key, or a URL pasted over
+/// selected words (`markdown_keys::link_over`).
+enum Rule<'a> {
+    Key(MarkdownKey),
+    Link(&'a str),
 }
 
 /// One Markdown key on a plain source field's text area: its rule's edit as one replace, then
@@ -251,7 +295,7 @@ pub(crate) fn keys(frame: gpui::Div, input: &gpui::Entity<TextareaState>) -> gpu
 /// field cannot be edited, or the input method holds marked text.
 fn rewrite(
     input: &gpui::Entity<TextareaState>,
-    key: MarkdownKey,
+    key: Rule<'_>,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) -> bool {
@@ -262,16 +306,35 @@ fn rewrite(
         }
         let words = input.value();
         let (selection, reversed) = (input.selected_range(), input.is_selection_reversed());
-        let Some(proposal) = markdown_key(key, &words, selection.clone(), reversed) else {
-            return false;
+        let edit = match key {
+            Rule::Key(key) => {
+                let Some(proposal) = markdown_key(key, &words, selection.clone(), reversed) else {
+                    return false;
+                };
+                // The Reader decides whether the rule's edit is what it declares
+                // (`kit::markdown::keys`).
+                if !crate::gui::kit::markdown::KeyReader::of(cx)
+                    .accepts(&words, &proposal, None, None)
+                {
+                    return false;
+                }
+                proposal.edit
+            }
+            Rule::Link(pasted) => {
+                let Some(edit) = splat_content_ui::note_editor::markdown_keys::link_over(
+                    &words,
+                    selection.clone(),
+                    reversed,
+                    pasted,
+                ) else {
+                    return false;
+                };
+                edit
+            }
         };
-        // The Reader decides whether the rule's edit is what it declares (`kit::markdown::keys`).
-        if !crate::gui::kit::markdown::KeyReader::of(cx).accepts(&words, &proposal, None, None) {
-            return false;
-        }
         let Edit::Replace {
             range, text, after, ..
-        } = proposal.edit
+        } = edit
         else {
             return false;
         };

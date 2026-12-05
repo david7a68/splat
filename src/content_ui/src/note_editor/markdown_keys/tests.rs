@@ -204,3 +204,35 @@ fn select_drawn_cuts_no_construct_in_fixed_notes() {
         }
     }
 }
+
+#[test]
+fn a_url_over_words_links_them() {
+    let link = |words: &str, selected: &str, pasted: &str| {
+        let start = words.find(selected).unwrap();
+        link_over(words, start..start + selected.len(), false, pasted).map(|edit| {
+            let Edit::Replace { range, text, .. } = edit else {
+                unreachable!("a link is one replace");
+            };
+            let mut words = words.to_owned();
+            words.replace_range(range, &text);
+            words
+        })
+    };
+    let url = "https://example.com/gate";
+    assert_eq!(
+        link("The old gate.", "old gate", url).as_deref(),
+        Some("The [old gate](https://example.com/gate).")
+    );
+    // A bracket in the URL: angle brackets keep the link whole.
+    assert_eq!(
+        link("The gate.", "gate", " https://w.example/Gate_(ruin) ").as_deref(),
+        Some("The [gate](<https://w.example/Gate_(ruin)>).")
+    );
+    // Not a link: no address, words around the address, no selection, a line break, a code
+    // block.
+    assert_eq!(link("The gate.", "gate", "gate notes"), None);
+    assert_eq!(link("The gate.", "gate", "see https://example.com"), None);
+    assert!(link_over("The gate.", 4..4, false, url).is_none());
+    assert_eq!(link("The\ngate.", "The\ngate", url), None);
+    assert_eq!(link("```\nthe gate\n```", "the gate", url), None);
+}
