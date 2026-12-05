@@ -52,6 +52,8 @@ pub struct States {
     pub timeline: timeline::State,
     pub trackers: trackers::State,
     pub world: world::State,
+    /// Each list's place in this window (`kit::list_place`).
+    pub lists: crate::gui::kit::ListPlaces,
 }
 
 /// Each area's `init`, once, when the root is built.
