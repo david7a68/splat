@@ -2589,6 +2589,11 @@ mod tests {
             let text = note_text("Watch Orders", kind, None);
             assert!(!text.contains(&format!("## {word}\n")), "{text}");
             assert!(text.contains("\n# Watch Orders\n\nDescribe "), "{text}");
+            // Edit Markdown's caret goes to the entry's own words, past properties and title.
+            assert!(
+                text[model::body_start(&text)..].starts_with("Describe "),
+                "the caret starts at the entry's words: {text}"
+            );
         }
         let base = Entry::parse("Rule.md", &note_text("Rule", "rule", None)).unwrap();
         let mut loaded = Loaded::default();

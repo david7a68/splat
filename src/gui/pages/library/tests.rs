@@ -236,6 +236,13 @@ fn library_author() {
     shell.click("Manage packages…");
     assert!(shell.read(|root| root.app.library.forms().0));
     shell.capture("library-author__09-manage-packages__1200x800");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == crate::library::presentation::PACKAGE_MEANS),
+        "Manage packages says what a package is"
+    );
     shell.press("escape");
     assert!(
         !shell.read(|root| root.app.library.forms().0),
@@ -303,6 +310,13 @@ fn library_author() {
     shell.click("Suggestions for Folder");
     shell.click("Creatures");
     shell.capture("library-author__10-new-entry-form__1200x800");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "A monster or NPC with a stat block."),
+        "the Kind field says what the chosen kind is"
+    );
     shell.click("Create entry");
     loaded(&mut shell);
     assert_eq!(
@@ -311,6 +325,11 @@ fn library_author() {
     );
     assert!(shell.read(|root| root.app.library.source_open()));
     shell.capture("library-author__11-new-entry-created__1200x800");
+    // A package creature offers Make NPC note, waiting with the step that makes it possible.
+    assert!(
+        shell.bounds("Make NPC note").is_some(),
+        "a creature the campaign does not own shows Make NPC note"
+    );
     // The new entry leaves its result, with Undo: Undo takes its file away.
     let made = package_folder(&mut shell).join("Creatures/Cinder Hound.md");
     assert!(made.is_file(), "Create entry wrote {}", made.display());
@@ -369,6 +388,11 @@ fn library_scope() {
     search(&mut shell, "fireball");
     // The built-in Fireball, by its row's whole name: a row that shares its name with the
     // campaign's own Fireball says its source, SRD.
+    assert!(
+        shell.bounds("Fireball · Spell · Level 3 · SRD").is_some(),
+        "the built-in row says its source: {:?}",
+        names_starting("Fireball")
+    );
     shell.click("Fireball · Spell · Level 3 · SRD");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     assert!(
@@ -463,6 +487,16 @@ fn library_scope() {
     assert_ne!(
         shell.read(|root| root.app.library.open_name().map(str::to_owned)),
         Some("Ashen Marches".to_owned())
+    );
+    // An encounter of the campaign opens on its own page.
+    scope(&mut shell, "Everything");
+    search(&mut shell, crate::fixtures::RUN);
+    open_row(&mut shell, &format!("{} · ", crate::fixtures::RUN));
+    shell.click("Open in Encounters");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        Page::Encounters,
+        "Open in Encounters opens the encounter there"
     );
 }
 
