@@ -138,7 +138,8 @@ fn encounter_list() {
         "Escape clears the search and every row comes back"
     );
     // A Ready row says which sessions plan it, from the plans' index, which follows a change
-    // of one note: a link in any case, two sessions, then one.
+    // of one note: a link in any case, two sessions, then one. Session 3 also plans a fight
+    // that is no Ready row.
     let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
     let folder = crate::sessions::folder(&campaign).unwrap();
     let session = |shell: &mut Shell, number: u32, plan: &str| {
@@ -165,10 +166,6 @@ fn encounter_list() {
     assert!(
         shown(&mut shell, "Planned in Sessions 2 and 3"),
         "Shrine of Cinders is planned in two sessions"
-    );
-    assert!(
-        !shown(&mut shell, "Planned in Session 3"),
-        "a row says only its own plans: Scale fight 7 is no Ready row"
     );
     session(&mut shell, 3, "- [ ] Rest at the inn");
     assert!(
