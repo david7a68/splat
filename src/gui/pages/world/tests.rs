@@ -192,7 +192,14 @@ fn world_list_and_new_npc() {
         shell.read(|root| root.app.world_page.new_kind()),
         Some("npc")
     );
-    shell.click("Name");
+    // The form opens with the keyboard in Name, and Escape there cancels it.
+    shell.press("escape");
+    assert!(
+        shell.read(|root| root.app.world_page.new_kind().is_none()),
+        "Escape in Name cancels the New form"
+    );
+    shell.click("New ▾");
+    shell.click("NPC…");
     shell.type_text("Watchkeeper");
     assert_eq!(
         shell.read(|root| root.app.world_page.new_fields().0.to_owned()),
@@ -509,11 +516,11 @@ fn world_edit_round_trip() {
     shell.capture("world-edit-round-trip__02-after-disk-edit__1200x800");
     shell.click("New ▾");
     shell.click("Note…");
-    shell.click("Name");
     shell.type_text("Ashfall Faction");
     shell.click("Type (optional)");
-    shell.type_text("faction");
-    shell.click("Create note");
+    // The DM's words become the stored type in lower case, and Enter in Type creates the note.
+    shell.type_text(" Faction ");
+    shell.press("enter");
     let path = root(&mut shell).join("Factions/Ashfall Faction.md");
     assert!(
         std::fs::read_to_string(&path)

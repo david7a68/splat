@@ -176,6 +176,8 @@ pub struct WorldPage {
     pub reload: bool,
     pub run_open: bool,
     new_kind: Option<&'static str>,
+    /// A New form that just opened asks once for the keyboard in its Name.
+    focus_new_name: bool,
     new_name: String,
     note_type: String,
     repair: Option<crate::world::repair::Repair>,
@@ -451,6 +453,7 @@ impl WorldPage {
         self.keep_repair();
         self.new_kind = (kind != "generate").then_some(kind);
         if kind != "generate" {
+            self.focus_new_name = true;
             self.leave_card();
         } else if let Some(index) = index {
             self.roll(index);
@@ -970,7 +973,12 @@ impl WorldPage {
         words.clone_into(&mut self.note_type);
     }
 
-    /// The form's Cancel.
+    /// Whether the New form's Name asked for the keyboard (the form just opened), once.
+    pub fn take_focus_new_name(&mut self) -> bool {
+        std::mem::take(&mut self.focus_new_name)
+    }
+
+    /// The form's Cancel, or Escape in one of its fields.
     pub fn cancel_new(&mut self) {
         self.new_kind = None;
     }
@@ -988,12 +996,13 @@ impl WorldPage {
         if self.new_name.trim().is_empty() {
             return;
         }
-        let kind = if kind == "note" {
-            self.note_type.trim()
-        } else {
-            kind
+        let kind = match kind {
+            "note" => crate::world::WorldType::from_words(&self.note_type),
+            "npc" => crate::world::WorldType::NPC,
+            "location" => crate::world::WorldType::LOCATION,
+            other => crate::world::WorldType::from_words(other),
         };
-        let made = crate::world::create_entry(campaign, &self.new_name, kind);
+        let made = crate::world::create_entry(campaign, &self.new_name, &kind);
         self.made(made);
     }
 
@@ -1026,7 +1035,7 @@ impl WorldPage {
             npc: npc.clone(),
             problems: self.generator_problems.clone(),
             sources: self.generator_sources.clone(),
-            save_path: crate::world::new_entry_path(Some(index), &npc.name, "npc"),
+            save_path: crate::world::new_entry_path(Some(index), &npc.name, &crate::world::WorldType::NPC),
             kept_in_lookup: self
                 .lookup_npc
                 .as_ref()

@@ -860,7 +860,7 @@ impl Reader {
                 if name.is_empty() {
                     return None;
                 }
-                match create_entry(campaign, &name, "location") {
+                match create_entry(campaign, &name, &crate::world::WorldType::LOCATION) {
                     Ok(id) => {
                         let mut target = EntryRef::id(id);
                         target.link = Some(name);
@@ -1022,7 +1022,12 @@ impl Reader {
     }
 
     /// `Make NPC`, `Make location` or `Make <type>`: the plain note becomes an entry.
-    pub fn make_type(&mut self, campaign: &Campaign, item: &Item, kind: &str) -> Option<Nav> {
+    pub fn make_type(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        kind: &crate::world::WorldType,
+    ) -> Option<Nav> {
         match make_entry(&self.held.texts, campaign, item, kind) {
             Ok(id) => self.settle(Go::Reload(id)),
             Err(error) => {

@@ -3807,7 +3807,11 @@ impl Sessions {
         let campaign = self.campaign.as_ref().ok_or("Open a campaign first.")?;
         crate::world::create_generated(campaign, generated)?;
         self.wants_content_refresh = true;
-        Ok(crate::world::new_entry_link(index, &generated.name, "npc"))
+        Ok(crate::world::new_entry_link(
+            index,
+            &generated.name,
+            &crate::world::WorldType::NPC,
+        ))
     }
 }
 

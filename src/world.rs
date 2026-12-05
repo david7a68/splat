@@ -867,6 +867,33 @@ fn creature(entry: &Entry) -> Option<Reference> {
     reference(world_field(entry, "creature")?)
 }
 
+/// The type a new or changed World note is written with. Only `from_words` and the named types
+/// make one, so the words the DM types (`NPC`, ` Faction `) become the stored form (`npc`,
+/// `faction`) on every path that writes a type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldType(std::borrow::Cow<'static, str>);
+
+impl WorldType {
+    /// A note with no type: it keeps no front matter.
+    pub const NONE: Self = Self(std::borrow::Cow::Borrowed(""));
+    pub const NPC: Self = Self(std::borrow::Cow::Borrowed("npc"));
+    pub const LOCATION: Self = Self(std::borrow::Cow::Borrowed("location"));
+
+    /// The type the DM typed: trimmed, in lower case, with single spaces between its words.
+    pub fn from_words(words: &str) -> Self {
+        let words = words
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        Self(words.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A world entry's type, as a heading and a list say it.
 pub fn type_group(kind: &str) -> String {
     match kind {
@@ -926,8 +953,8 @@ fn frontmatter(id: Uuid, name: &str, kind: &str) -> Result<String, String> {
 }
 
 /// A new NPC or location from a name typed at the table. Nothing else is required.
-pub fn create_entry(campaign: &Campaign, name: &str, kind: &str) -> Result<Uuid, String> {
-    create_with_details(campaign, name, kind, "")
+pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result<Uuid, String> {
+    create_with_details(campaign, name, kind.as_str(), "")
 }
 
 /// A link on a world note that the DM must fix: its note is missing, or it waits for a choice.
@@ -1141,7 +1168,7 @@ pub fn create_generated(
     campaign: &Campaign,
     npc: &crate::npc_generator::Generated,
 ) -> Result<Uuid, String> {
-    create_with_details(campaign, &npc.name, "npc", &npc.details())
+    create_with_details(campaign, &npc.name, WorldType::NPC.as_str(), &npc.details())
 }
 
 /// The folder that holds most entries of this type, from each entry's path and type. Folders
@@ -1176,7 +1203,8 @@ fn path_in(folder: &str, name: &str) -> String {
 
 /// Where a new entry of this kind and name will be written, from the campaign's notes as the
 /// index read them. It uses the folder rule of the write, so a card can promise the real path.
-pub fn new_entry_path(index: Option<&ContentIndex>, name: &str, kind: &str) -> String {
+pub fn new_entry_path(index: Option<&ContentIndex>, name: &str, kind: &WorldType) -> String {
+    let kind = kind.as_str();
     let folder = index
         .and_then(|index| index.type_folder(kind))
         .unwrap_or_else(|| default_folder(kind));
@@ -1208,7 +1236,8 @@ fn folder_for(campaign: &Campaign, kind: &str) -> String {
 
 /// The link to an entry just made by `create_entry` or `create_generated`, before the index
 /// reads it. Its bare name serves when that is the file's name and nothing else has it.
-pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &str) -> String {
+pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType) -> String {
+    let kind = kind.as_str();
     let name = name.trim();
     let stem = sessions::file_safe(name);
     let taken = index.is_some_and(|index| {
@@ -1301,8 +1330,9 @@ pub fn make_entry(
     texts: &texts::Texts,
     campaign: &Campaign,
     item: &Item,
-    kind: &str,
+    kind: &WorldType,
 ) -> Result<Uuid, String> {
+    let kind = kind.as_str();
     let relative = &item.entry.path;
     let id = crate::hermetic::new_uuid();
     let name = &item.entry.name;
@@ -1543,7 +1573,7 @@ pub fn make_npc_note(
     campaign: &Campaign,
     entry: &Entry,
 ) -> Result<Uuid, String> {
-    let (id, path) = create_at(campaign, &entry.name, "npc", "")?;
+    let (id, path) = create_at(campaign, &entry.name, WorldType::NPC.as_str(), "")?;
     let text = file_fault::read_note(&campaign.path, &path)?;
     let npc = Entry::parse(&path, &text)?;
     set_world_field(
@@ -3689,7 +3719,7 @@ mod tests {
             ] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
-                let id = create_entry(&campaign, "Rook", "npc").unwrap();
+                let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
                 let path = dir.path().join("NPCs/Rook.md");
                 let field = if key == "creature" {
                     "splat_stat_block"
@@ -3717,7 +3747,7 @@ mod tests {
     fn iter12_d_fd1_a_place_with_two_matches_needs_fixing() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let id = create_entry(&campaign, "Rook", "npc").unwrap();
+        let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
         for folder in ["Locations", "Other"] {
             fs::create_dir_all(dir.path().join(folder)).unwrap();
             fs::write(
@@ -3754,20 +3784,20 @@ mod tests {
         // Round 29 FI2: one fault record per note, found once per index. The row's words, the
         // header's count and the count's menu read the same records. Rook keeps `[[Nowhere]]`;
         // a renamed note and a duplicate join it, and a plain note has none.
-        let mara = create_entry(&campaign, "Mara", "npc").unwrap();
+        let mara = create_entry(&campaign, "Mara", &WorldType::NPC).unwrap();
         fs::rename(
             dir.path().join("NPCs/Mara.md"),
             dir.path().join("NPCs/Vell.md"),
         )
         .unwrap();
-        let gate = create_entry(&campaign, "Gate", "location").unwrap();
+        let gate = create_entry(&campaign, "Gate", &WorldType::LOCATION).unwrap();
         let gate_path = {
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
             dir.path()
                 .join(&index.items[index.position(gate).unwrap()].entry.path)
         };
         fs::copy(&gate_path, gate_path.with_file_name("Gate copy.md")).unwrap();
-        let plain = create_entry(&campaign, "Hob", "npc").unwrap();
+        let plain = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let scans = crate::lookup::FAULT_SCANS.with(std::cell::Cell::get);
         let faults = index.note_faults();
@@ -3821,7 +3851,7 @@ mod tests {
     fn iter13_d_sd2_mixed_link_problems_need_fixing_and_missing_ones_are_broken() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let id = create_entry(&campaign, "Rook", "npc").unwrap();
+        let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
         for folder in ["Locations", "Other"] {
             fs::create_dir_all(dir.path().join(folder)).unwrap();
             fs::write(
@@ -3831,7 +3861,7 @@ mod tests {
             .unwrap();
         }
         // Round 23 FG2: a place whose `In` leads back to Rook makes a loop.
-        let loop_two = create_entry(&campaign, "Loop Two", "location").unwrap();
+        let loop_two = create_entry(&campaign, "Loop Two", &WorldType::LOCATION).unwrap();
         let loop_path = {
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
             dir.path()
@@ -3921,8 +3951,8 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let campaign = sample_campaign(dir.path());
-            let id = create_entry(&campaign, "Rook", "npc").unwrap();
-            create_entry(&campaign, "Arena Guild", "faction").unwrap();
+            let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
+            create_entry(&campaign, "Arena Guild", &WorldType::from_words("faction")).unwrap();
             let path = dir.path().join("NPCs/Rook.md");
             let file = fs::read_to_string(&path).unwrap().replacen(
                 "---\n",
@@ -3951,7 +3981,7 @@ mod tests {
     fn r9_status_shows_in_the_status_row_or_on_the_kind_line_never_both() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let id = create_entry(&campaign, "Rook", "npc").unwrap();
+        let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(id).unwrap()];
         assert_eq!(
@@ -3985,7 +4015,7 @@ mod tests {
             for (value, warning) in [("''", false), ("'  '", false), ("'[[Nowhere]]'", true)] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
-                let id = create_entry(&campaign, "Rook", "npc").unwrap();
+                let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
                 let path = dir.path().join("NPCs/Rook.md");
                 let file = fs::read_to_string(&path).unwrap().replacen(
                     "---\n",
@@ -4030,10 +4060,10 @@ mod tests {
     fn s30_both_readers_show_the_same_value_rows_and_change() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        create_entry(&campaign, "Gate", "location").unwrap();
-        create_entry(&campaign, "Ash Guild", "faction").unwrap();
+        create_entry(&campaign, "Gate", &WorldType::LOCATION).unwrap();
+        create_entry(&campaign, "Ash Guild", &WorldType::from_words("faction")).unwrap();
         let rows = |head: &str, unread: bool| {
-            let id = create_entry(&campaign, "Rook", "npc").unwrap();
+            let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
             let path = dir.path().join("NPCs/Rook.md");
             let file =
                 fs::read_to_string(&path)
@@ -4363,7 +4393,7 @@ mod tests {
             dndbeyond_campaign_id: None,
             dndbeyond_campaign_name: None,
         };
-        let id = create_entry(&campaign, "Ashori: Deepcut", "npc").unwrap();
+        let id = create_entry(&campaign, "Ashori: Deepcut", &WorldType::NPC).unwrap();
         let path = "NPCs/Ashori Deepcut.md";
         let text = fs::read_to_string(dir.path().join(path)).unwrap();
         let entry = Entry::parse(path, &text).unwrap();
@@ -4371,8 +4401,8 @@ mod tests {
         assert_eq!(entry.name, "Ashori: Deepcut");
         assert_eq!(world_type(&entry), "npc");
         assert_eq!(status(&entry), "alive");
-        assert!(create_entry(&campaign, "Ashori: Deepcut", "npc").is_err());
-        assert!(create_entry(&campaign, " :: ", "npc").is_err());
+        assert!(create_entry(&campaign, "Ashori: Deepcut", &WorldType::NPC).is_err());
+        assert!(create_entry(&campaign, " :: ", &WorldType::NPC).is_err());
         set_world_field(
             &crate::world::texts::Texts::new(),
             &campaign,
@@ -4444,7 +4474,7 @@ mod tests {
                 fs::write(file, npc_at(path, &name)).unwrap();
             }
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-            let promised = new_entry_path(Some(&index), "Wren Hallam", "npc");
+            let promised = new_entry_path(Some(&index), "Wren Hallam", &WorldType::NPC);
             assert_eq!(promised, expected, "AD2-promise: {existing:?}");
             let npc = crate::npc_generator::Generated {
                 name: "Wren Hallam".into(),
@@ -4471,11 +4501,11 @@ mod tests {
     fn plain_note_creation_uses_a_stable_path_identity_and_never_replaces_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let id = create_entry(&campaign, "Watch notes", "").unwrap();
+        let id = create_entry(&campaign, "Watch notes", &WorldType::NONE).unwrap();
         assert_eq!(id, note_id("Notes/Watch notes.md"));
         let path = dir.path().join("Notes/Watch notes.md");
         assert_eq!(fs::read_to_string(&path).unwrap(), "# Watch notes\n");
-        assert!(create_entry(&campaign, "Watch notes", "").is_err());
+        assert!(create_entry(&campaign, "Watch notes", &WorldType::NONE).is_err());
         assert_eq!(
             scan(dir.path(), &dir.path().join("Sessions")).notes.len(),
             1
@@ -4486,7 +4516,7 @@ mod tests {
     fn undo_restores_exact_bytes_and_refuses_a_later_disk_edit() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        create_entry(&campaign, "Rook", "npc").unwrap();
+        create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
         let path = "NPCs/Rook.md";
         let before = fs::read_to_string(dir.path().join(path)).unwrap();
         // The change's Undo is made from what the writer did (`WriteUndo::of`), never by hand.
@@ -4541,7 +4571,7 @@ mod tests {
         // Lead re-check of b09391df3, Y2: with the note's text open, the Undo still looks at the
         // file and puts back exactly the bytes the writer replaced; unsaved words refuse it.
         let notes = ["Reed Bay", "Amber Hull", "Coral Gate", "Salt Row"]
-            .map(|name| create_entry(&campaign, name, "npc").unwrap());
+            .map(|name| create_entry(&campaign, name, &WorldType::NPC).unwrap());
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = |id: Uuid| &index.items[index.position(id).unwrap()];
         let file = |id: Uuid| campaign.path.join(&item(id).entry.path);
@@ -4671,8 +4701,8 @@ mod tests {
         for writer in ["status", "place", "log line", "form", "rename"] {
             let dir = tempfile::tempdir().unwrap();
             let campaign = sample_campaign(dir.path());
-            let hob = create_entry(&campaign, "Hob", "npc").unwrap();
-            let arena = create_entry(&campaign, "The Arena", "location").unwrap();
+            let hob = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
+            let arena = create_entry(&campaign, "The Arena", &WorldType::LOCATION).unwrap();
             let mut reader = Reader {
                 played: Some("[[Session 1]]".into()),
                 day: Some(2),
@@ -4810,7 +4840,7 @@ mod tests {
         // Overwrite, an act with unsaved words), and the draft keeps its words and says why.
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let hob = create_entry(&campaign, "Hob", "npc").unwrap();
+        let hob = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
         let path = dir.path().join(&item.entry.path);
@@ -4870,7 +4900,7 @@ mod tests {
         read_only(false);
         // X5: separating a copy (World's repair and Encounters' alike call `new_identity` with
         // the app's one store) saves the note's unsaved words first, then writes the new identity.
-        let reed = create_entry(&campaign, "Reed", "npc").unwrap();
+        let reed = create_entry(&campaign, "Reed", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(reed).unwrap()];
         let words = texts.view(&campaign, item, Place::World).unwrap().words;
@@ -4909,7 +4939,7 @@ mod tests {
             "Salt Row",
             "Tern Point",
         ]
-        .map(|name| create_entry(&campaign, name, "npc").unwrap());
+        .map(|name| create_entry(&campaign, name, &WorldType::NPC).unwrap());
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = |id: Uuid| &index.items[index.position(id).unwrap()];
         let file = |id: Uuid| campaign.path.join(&item(id).entry.path);
@@ -4966,12 +4996,12 @@ mod tests {
         );
         // Z1: a draft is made for the note the DM opened. Sync put another note's bytes at its
         // path before the first open: no draft is made of them, and typing writes nothing there.
-        let lime = create_entry(&campaign, "Lime Reach", "npc").unwrap();
-        let copper = create_entry(&campaign, "Copper Mill", "npc").unwrap();
-        let wick = create_entry(&campaign, "Grey Wick", "npc").unwrap();
-        let moss = create_entry(&campaign, "Moss Gate", "npc").unwrap();
-        let clay = create_entry(&campaign, "Clay Port", "npc").unwrap();
-        let elm = create_entry(&campaign, "Elm Pier", "npc").unwrap();
+        let lime = create_entry(&campaign, "Lime Reach", &WorldType::NPC).unwrap();
+        let copper = create_entry(&campaign, "Copper Mill", &WorldType::NPC).unwrap();
+        let wick = create_entry(&campaign, "Grey Wick", &WorldType::NPC).unwrap();
+        let moss = create_entry(&campaign, "Moss Gate", &WorldType::NPC).unwrap();
+        let clay = create_entry(&campaign, "Clay Port", &WorldType::NPC).unwrap();
+        let elm = create_entry(&campaign, "Elm Pier", &WorldType::NPC).unwrap();
         let later = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let later_item = |id: Uuid| &later.items[later.position(id).unwrap()];
         let later_file = |id: Uuid| campaign.path.join(&later_item(id).entry.path);
@@ -5195,8 +5225,8 @@ mod tests {
         use texts::Place;
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let hob = create_entry(&campaign, "Hob", "npc").unwrap();
-        let twin = create_entry(&campaign, "Twin", "npc").unwrap();
+        let hob = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
+        let twin = create_entry(&campaign, "Twin", &WorldType::NPC).unwrap();
         let path = dir.path().join("NPCs/Hob.md");
         let lf = fs::read_to_string(&path).unwrap();
         let body = "Keeps the gate.\n\n## Wants\n\nA warm cloak.\n";
@@ -5367,9 +5397,9 @@ mod tests {
     fn a_change_in_play_writes_the_field_and_a_log_line_and_one_undo_removes_both() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let hob = create_entry(&campaign, "Hob", "npc").unwrap();
-        let arena = create_entry(&campaign, "The Arena", "location").unwrap();
-        let cart = create_entry(&campaign, "Harvest Cart", "team").unwrap();
+        let hob = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
+        let arena = create_entry(&campaign, "The Arena", &WorldType::LOCATION).unwrap();
+        let cart = create_entry(&campaign, "Harvest Cart", &WorldType::from_words("team")).unwrap();
         let session = format!(
             "---\nsession_id: {}\nsession_title: ''\nsession_date: 2026-01-01\nsession_number: 1\n---\n# Session 1\n",
             Uuid::new_v4()
@@ -5484,7 +5514,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
         // W3: each kind of value, written in the file by an outside editor after the index read
         // it, then chosen in play: decided from the bytes, nothing is written and no Log line.
-        let guild = create_entry(&campaign, "Tow Guild", "faction").unwrap();
+        let guild = create_entry(&campaign, "Tow Guild", &WorldType::from_words("faction")).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
         let groups = Value::Sequence(vec![index.link_to(index.position(guild).unwrap()).into()]);
@@ -5540,7 +5570,7 @@ mod tests {
     fn a_change_result_reads_its_file_only_at_a_new_index_load() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let hob = create_entry(&campaign, "Hob", "npc").unwrap();
+        let hob = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
         let path = dir.path().join("NPCs/Hob.md");
         let load = |campaign: &Campaign| {
             std::sync::Arc::new(ContentIndex::load(&[], Some(campaign)).unwrap())
@@ -5595,8 +5625,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
-        let hob = create_entry(&campaign, "Hob", "npc").unwrap();
-        let oren = create_entry(&campaign, "Oren", "npc").unwrap();
+        let hob = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
+        let oren = create_entry(&campaign, "Oren", &WorldType::NPC).unwrap();
         let path = dir.path().join("NPCs/Hob.md");
         let reader = || Reader {
             played: Some("[[Session 1]]".into()),
