@@ -372,11 +372,20 @@ pub enum RowClick {
 }
 
 /// The run's keyboard commands.
-pub const KEYS: [(&str, &str); 13] = [
+pub const KEYS: [(&str, &str); 16] = [
     ("N", "Next turn"),
-    ("Enter", "Damage the selected rows by the amount"),
+    (
+        "Enter",
+        "Damage the selected rows by the amount. +5 heals, \u{2212}7 damages, =20 sets HP",
+    ),
     ("Shift+Enter", "Heal the selected rows by the amount"),
-    ("Ctrl+click", "Add a row to the targets of one amount"),
+    (
+        "Ctrl+click",
+        "Add a row to the targets of one amount. With an action armed, roll with disadvantage",
+    ),
+    ("Shift+click", "With an action armed, roll with advantage"),
+    ("I", "If it hits: put the offered damage in the amount"),
+    ("E", "Effect"),
     ("Escape", "Select the current turn again"),
     ("U or Ctrl+Z", "Undo"),
     ("Up, Down", "Select another row"),

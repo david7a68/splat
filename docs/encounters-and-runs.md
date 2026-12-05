@@ -78,10 +78,12 @@ death and recovery. Splat records your decisions.
 | Key | Command |
 | --- | --- |
 | N | Next turn |
-| Enter or Shift+Enter | Damage or heal by the typed amount |
+| Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides |
 | U or Ctrl+Z | Undo |
 | Up or Down | Select another row |
-| Ctrl+click | Add a row to the targets |
+| Ctrl+click | Add a row to the targets; with an action armed, roll with disadvantage |
+| Shift+click | With an action armed, roll with advantage |
+| I | Put the offered damage (**If it hits**) in the amount |
 | Escape | Select the current turn |
 | A | Focus the amount |
 | C | Conditions |
