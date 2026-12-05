@@ -2456,7 +2456,11 @@ fn clean_up(
                         });
                     }
                     Ok(note) => {
-                        match notes.complete().and_then(|complete| complete.users(old.id)) {
+                        // A broken file with its id may be its only other copy: it stays.
+                        match notes.complete().and_then(|complete| {
+                            complete.absent(old.id)?;
+                            complete.users(old.id)
+                        }) {
                             Err(unreadable) => {
                                 kept.get_or_insert_with(|| unreadable.words());
                             }
@@ -3914,6 +3918,41 @@ mod tests {
             Some(None),
             "nothing requires Orb: its removal is free: {rows:?}"
         );
+        let mut forced = reviewed[0].clone();
+        forced.blocked = None;
+        let _ = apply(campaign.path(), &none(), &records, &[forced]);
+        assert!(campaign.path().join(&wand.path).exists(), "Wand stays");
+        // A broken note whose reading dropped an item (the number in its list), or that
+        // requires Wand by key or by link, is not known: every removal waits for its file,
+        // and Apply leaves Wand.
+        for spelling in [
+            format!("splat_requires:\n- {}\n- 5\n", wand.id),
+            "splat_needs:\n  key: test:items/wand\n".to_owned(),
+            "splat_requires:\n- \"[[Wand]]\"\n".to_owned(),
+        ] {
+            let lines = format!("---\nsplat_stats: 3\n{spelling}");
+            fs::write(&custom, valid.replacen("---\n", &lines, 1)).unwrap();
+            let read = crate::content::read_folder(campaign.path()).unwrap();
+            assert!(read.known("Custom.md").is_none(), "{spelling}");
+            let rows: Vec<_> = check(campaign.path(), &none(), &records)
+                .unwrap()
+                .into_iter()
+                .filter(|p| p.change == Move::Forget)
+                .collect();
+            let wand_row = rows.iter().find(|p| p.name == "Wand").unwrap().clone();
+            assert_eq!(
+                wand_row.blocked.as_deref(),
+                Some(unreadable_words("Custom.md").as_str()),
+                "{spelling}"
+            );
+            let mut unblocked = wand_row.clone();
+            unblocked.blocked = None;
+            let applied = apply(campaign.path(), &none(), &records, &[wand_row, unblocked]);
+            assert!(
+                campaign.path().join(&wand.path).exists(),
+                "Wand stays: {spelling} {applied:?}"
+            );
+        }
 
         // R3, at the clean-up itself: a note that parses but whose references cannot all be
         // read stops a removal, and so does a route that changed since the review. Nothing is
@@ -4046,6 +4085,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(&Move::Unknown, Some(unreadable_words(&relative).as_str()))],
             "the copy never stands for the broken holder: {rows:?}"
+        );
+        // The broken file at the route's path has another id, and the sheet still uses the
+        // route. Nothing may act on that file: the move names its path and waits.
+        fs::remove_file(holder.with_file_name("Wand copy.md")).unwrap();
+        assert!(original.contains(&holder_id.to_string()));
+        fs::write(
+            &holder,
+            original
+                .replace(&holder_id.to_string(), &Uuid::from_u128(77).to_string())
+                .replacen("---\n", "---\nsplat_stats: 3\n", 1),
+        )
+        .unwrap();
+        let read = crate::content::read_folder(campaign.path()).unwrap();
+        assert!(read.known(&relative).is_some(), "{:?}", read.errors);
+        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|p| (&p.change, p.blocked.as_deref()))
+                .collect::<Vec<_>>(),
+            [(&to_rod(), Some(unreadable_words(&relative).as_str()))],
+            "a broken note of another id at the route's path blocks the move"
         );
     }
 
@@ -4250,11 +4310,13 @@ mod tests {
                 fs::write(
                     &broken,
                     format!(
-                        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_name: Example\nsplat_kind: world\nsplat_world: {{}}\nsplat_stats: 3\n---\n",
+                        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_name: Example\nsplat_kind: world\nsplat_type: place\nsplat_stats: 3\n---\n",
                         records[0].definition.splat_id
                     ),
                 )
                 .unwrap();
+                let read = crate::content::read_folder(campaign.path()).unwrap();
+                assert!(read.known("Broken.md").is_some(), "{:?}", read.errors);
                 let now = check(campaign.path(), &none(), &records).unwrap();
                 assert_eq!(
                     now[0].blocked.as_deref(),
@@ -4382,6 +4444,9 @@ mod tests {
         Plain,
         /// One old note gets personal notes before the clean-up (R4).
         Edited,
+        /// A copy of one old note that fails a check appears elsewhere before the clean-up: the
+        /// readable note at its path may be its only readable copy (#973).
+        Copied,
         /// The package is not enabled when the move finishes (R7).
         Away,
         /// The target note is gone from its enabled package before the first owed save (R15).
@@ -4398,6 +4463,7 @@ mod tests {
         for then in [
             Then::Plain,
             Then::Edited,
+            Then::Copied,
             Then::Away,
             Then::Gone,
             Then::Retried,
@@ -4604,6 +4670,16 @@ mod tests {
                 let text = fs::read_to_string(edited).unwrap();
                 fs::write(edited, format!("{text}Mine.\n")).unwrap();
             }
+            if then == Then::Copied {
+                let text = fs::read_to_string(edited).unwrap();
+                fs::write(
+                    campaign.path().join("Copy.md"),
+                    text.replacen("---\n", "---\nsplat_stats: 3\n", 1),
+                )
+                .unwrap();
+                let folder = crate::content::read_folder(campaign.path()).unwrap();
+                assert!(folder.known("Copy.md").is_some(), "{:?}", folder.errors);
+            }
             let now = match then {
                 Then::Away => none(),
                 _ => enabled(&folder),
@@ -4709,6 +4785,17 @@ mod tests {
                         "its route stays"
                     );
                     assert_eq!(routes.len(), 2, "the moved route and the kept one");
+                }
+                Then::Copied => {
+                    assert_eq!(
+                        outcomes(&applied, &rows),
+                        [Outcome::Moved {
+                            archived: vec![archive(&olds[1])],
+                            kept: Some(unreadable_words("Copy.md"))
+                        }],
+                        "a broken copy with its id keeps the readable note"
+                    );
+                    assert!(edited.exists() && !archive(edited).exists());
                 }
                 Then::Retried => {
                     assert_eq!(
