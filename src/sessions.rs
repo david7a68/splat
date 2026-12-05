@@ -854,13 +854,15 @@ impl Clone for Template {
 
 /// The headings whose lines Carry over takes to the next session as its open threads, in the
 /// order it looks for them. Each built-in template holds one of them, so what the DM writes there
-/// carries (a test checks every template).
+/// carries (a test checks every template). `Secrets and clues` is not one: Carry over puts what
+/// it carries under the next note's threads heading, where the players' open threads are, and
+/// the DM chooses again in each prep which secrets stay.
 pub const THREAD_HEADINGS: [&str; 2] = ["Open threads", "Next time"];
 
 pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     (
         "Standard session",
-        "# Session {{number}}: {{title}}\n\n{{date}}, {{campaign}}\n\n## Recap of last time\n\n## Plan for tonight\n\n## What happened\n\n## People and places\n\n## Loot and rewards\n\n## Open threads\n\n",
+        "# Session {{number}}: {{title}}\n\n{{date}}, {{campaign}}\n\n## Recap of last time\n\n## Plan for tonight\n\n## Secrets and clues\n\n## What happened\n\n## People and places\n\n## Loot and rewards\n\n## Open threads\n\n",
     ),
     (
         "Short notes",
@@ -925,6 +927,24 @@ pub fn restore_template(path: &Path, name: &str, body: &str) -> Result<(), Strin
             Err(format!("A template named “{name}” already exists."))
         }
         Err(error) => Err(not_created(&error)),
+    }
+}
+
+/// A deleted session's file that did not come back from the Trash (`file_batch::take_back`), in
+/// words that name it and say what to do.
+pub(crate) fn not_put_back(path: &Path, refusal: &file_batch::Refusal) -> String {
+    let name = path_name(path);
+    match refusal {
+        file_batch::Refusal::Exists => {
+            format!("Not put back. A file named “{name}” is in its place now. Look at it first.")
+        }
+        file_batch::Refusal::Changed => format!(
+            "Not put back. “{name}” is no longer in the Trash as Splat left it. Look for it in the Trash."
+        ),
+        _ => match refusal.fault(name.clone()) {
+            Some(fault) => format!("Not put back. {}", fault.message()),
+            None => refusal.words(path),
+        },
     }
 }
 
@@ -1497,6 +1517,33 @@ pub fn section_text_in(body: &str, headings: &Headings, heading: &str) -> Option
 
 /// The heading of a session's plan.
 pub const PLAN: &str = "Plan for tonight";
+
+/// The heading of the DM's secrets (the Standard template has it): its words are for the DM
+/// only (`shareable_words`).
+pub const SECRETS: &str = "Secrets and clues";
+
+/// The note's words that may be shown to players or sent out: the recap the next session shows
+/// as `Last time`, and a recording's context for the outside service that reads it. Each section
+/// under `Secrets and clues` (`SECRETS`), heading and all, is left out; every such reader takes
+/// the note's words from here.
+pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
+    let found = headings(body);
+    let mut kept = String::new();
+    let mut at = 0;
+    for section in found.sections(body, SECRETS) {
+        // A secret section inside one already left out is out already.
+        if section.heading.start < at {
+            continue;
+        }
+        kept.push_str(&body[at..section.heading.start]);
+        at = section.words.end;
+    }
+    if at == 0 {
+        return std::borrow::Cow::Borrowed(body);
+    }
+    kept.push_str(&body[at..]);
+    std::borrow::Cow::Owned(kept)
+}
 
 /// Add a line to a note's plan: at the end of its `Plan for tonight` section (`section`), or
 /// where other words go.
@@ -2908,6 +2955,20 @@ pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     matching.next().is_none() && text[line..block.range.end] == written.block
 }
 
+/// Where a link in a session's note or plan goes (`[[target]]`): a Timeline reference to its
+/// event, any other to the searched entry whose name is exactly the target
+/// (`ContentIndex::exact_name`). Its press opens that (`page::open_note_link`, `Lookup::open_name`)
+/// and its card shows it.
+pub fn note_link_destination(
+    index: &crate::lookup::ContentIndex,
+    target: &str,
+) -> crate::lookup::card::Destination {
+    match target.strip_prefix("Timeline#^") {
+        Some(id) => crate::lookup::card::Destination::Timeline(id.to_owned()),
+        None => index.exact_name(target),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -3974,7 +4035,10 @@ mod tests {
                 reads.push(folder_read::file_reads() - before);
             };
             let mut scan = |folder: &mut folder_read::SessionFolder| scan_at(folder, later());
+            let work = folder_read::index_work();
             scan(&mut folder);
+            let after = folder_read::index_work();
+            assert_eq!(after - work, size, "the first scan follows each note once");
             assert_eq!(
                 folder.notes().len(),
                 size,
@@ -3995,6 +4059,33 @@ mod tests {
                     .clone()
             };
             assert_eq!(title(&folder, ids[7]), "Ford at night", "the changed note");
+            // The list's search follows the read: by a note's words, name and date.
+            let found = |folder: &folder_read::SessionFolder, words: &str| {
+                let mut found: Vec<Uuid> = folder
+                    .search(words)
+                    .expect("words to look for")
+                    .into_iter()
+                    .collect();
+                found.sort();
+                found
+            };
+            assert_eq!(found(&folder, "night"), [ids[7]], "the changed name");
+            assert_eq!(
+                folder_read::index_work() - after,
+                1,
+                "the index followed only the changed note"
+            );
+            assert_eq!(
+                found(&folder, "what happened").len(),
+                size,
+                "every note's words"
+            );
+            assert_eq!(found(&folder, "2026-11").len(), size, "every date");
+            assert_eq!(
+                folder.search("  -- "),
+                None,
+                "no letters or digits: no search"
+            );
             fs::write(
                 dir.path().join("Session new.md"),
                 note_text(Uuid::new_v4(), size, "Ford"),
@@ -4005,6 +4096,24 @@ mod tests {
             fs::remove_file(dir.path().join("Session 3.md")).unwrap();
             scan(&mut folder);
             assert_eq!(folder.notes().len(), size, "the removed note left");
+            assert!(
+                !folder.search("ford").expect("words").contains(&ids[3]),
+                "the removed note's words left the search"
+            );
+            // A new note takes the removed note's place in the index, with other words: the
+            // removed note's words are not the new note's.
+            let quiet = Uuid::new_v4();
+            fs::write(
+                dir.path().join("Session quiet.md"),
+                note_text(quiet, size + 2, "Quiet road"),
+            )
+            .unwrap();
+            scan(&mut folder);
+            assert_eq!(found(&folder, "quiet"), [quiet], "the new note's words");
+            assert!(
+                !folder.search("ford").expect("words").contains(&quiet),
+                "the place's words before are not the new note's"
+            );
             let saved = folder
                 .notes()
                 .iter()
@@ -4035,8 +4144,8 @@ mod tests {
         let small = counts(150);
         assert_eq!(
             small,
-            [150, 0, 1, 1, 0, 1, 1, 1, 1, 0],
-            "first, quiet, changed, new, removed, saved; \
+            [150, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0],
+            "first, quiet, changed, new, removed, new in its place, saved; \
              a new note, inside its tick, after the tick, settled"
         );
         assert_eq!(

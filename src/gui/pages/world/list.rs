@@ -39,6 +39,22 @@ enum Flat {
     Draft(String),
 }
 
+impl Flat {
+    /// The row's id in the list, for the place the window keeps (`kit::list_place`).
+    fn key(&self) -> kit::RowKey {
+        match self {
+            Self::Nothing => kit::RowKey::of(&"nothing"),
+            Self::Check(_, label, _) => kit::RowKey::of(&("check", label)),
+            Self::Heading { title, folder, .. } => kit::RowKey::of(&("heading", title, folder)),
+            Self::Note(row) => kit::RowKey::of(&row.id),
+            Self::BrokenHeading(_) => kit::RowKey::of(&"broken"),
+            Self::Broken { path, .. } => kit::RowKey::of(&("broken", path)),
+            Self::DraftHeading(_) => kit::RowKey::of(&"drafts"),
+            Self::Draft(path) => kit::RowKey::of(&("draft", path)),
+        }
+    }
+}
+
 /// A note's row words.
 #[derive(Clone, PartialEq)]
 struct ListRowData {
@@ -130,8 +146,12 @@ pub(super) fn render(
         search: root.app.world_page.search().to_owned(),
         small: before.iter().chain(&after).cloned().collect(),
     };
+    let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
+        .view(&root.app.world_page.search());
     let cache = &mut root.pages.world.list;
     if cache.key.as_ref() != Some(&key) {
+        // The splice below moves the list to its top: its kept place comes back.
+        root.pages.lists.rebuilt(&place);
         let groups = root.app.world_page.list_groups(index);
         let mut rows = before;
         if groups.is_empty() && index.broken_world.is_empty() {
@@ -160,6 +180,10 @@ pub(super) fn render(
     }
     let rows = cache.rows.clone();
     let state = cache.state.clone();
+    // The list's place in the window, by the row at its top: a change to the notes keeps it.
+    root.pages
+        .lists
+        .keep(&place, &state, rows.len(), |at| rows.get(at).map(Flat::key));
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
     let page = &root.app.world_page;
@@ -277,7 +301,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             }
             vec![
                 kit::RowCommand::keyed(
-                    kit::RowKey::CopyLink,
+                    kit::RowAction::CopyLink,
                     "Copy link",
                     move |root: &mut SplatRoot, _, cx| {
                         let Some((_, index)) = super::world(root) else {
@@ -290,7 +314,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     },
                 ),
                 kit::RowCommand::keyed(
-                    kit::RowKey::Beside,
+                    kit::RowAction::Beside,
                     "Open in Lookup",
                     move |root: &mut SplatRoot, _, cx| {
                         root.app.open_in_lookup(id);
@@ -378,10 +402,14 @@ fn row(
             }
         }
         Flat::Note(note) => {
-            let selected = entity
-                .upgrade()
-                .is_some_and(|root| root.read(cx).app.world_page.row_selected(note.id));
-            note_row(note, selected, press(entity, keys, at)).into_any_element()
+            let (selected, unsaved) = entity.upgrade().map_or((false, false), |root| {
+                let app = &root.read(cx).app;
+                (
+                    app.world_page.row_selected(note.id),
+                    app.world_note_unsaved(note.id),
+                )
+            });
+            note_row(note, (selected, unsaved), press(entity, keys, at)).into_any_element()
         }
         Flat::BrokenHeading(count) => kit::heading(
             kit::Heading::Group {
@@ -419,7 +447,7 @@ fn row(
 /// colour. A row with no detail is one `Read` row tall. Each level of depth sets it in by `S`.
 fn note_row(
     note: &ListRowData,
-    selected: bool,
+    (selected, unsaved): (bool, bool),
     press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let c = theme::colors();
@@ -442,6 +470,7 @@ fn note_row(
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
         .listed()
         .selected(selected)
+        .unsaved(unsaved)
         .on_click(press);
     let row = if note.detail.is_empty() {
         row.height(theme::Density::Read.row()).child(title)

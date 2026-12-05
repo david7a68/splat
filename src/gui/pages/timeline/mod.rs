@@ -153,6 +153,14 @@ pub(crate) fn render(
             };
         }
         page.campaign = Some(campaign);
+        // A filter by a session with no note (deleted, or gone in a sync) shows every session:
+        // the filter and its control read this one value, so they never disagree.
+        if page
+            .session
+            .is_some_and(|id| app.sessions.gv_note_of(id).is_none())
+        {
+            page.session = None;
+        }
         // A pending reveal is its journey's: a changed selection drops it before any draw.
         if page
             .reveal_checks

@@ -46,6 +46,21 @@ pub(crate) fn render(
         )
         .into_any_element();
     }
+    // The list's place in the window, by the event at its top; then the page's own move.
+    {
+        let events = root.app.timeline.events();
+        let key = kit::PlaceKey::new("timeline-list", root.app.campaigns.active_id())
+            .view(root.app.timeline_page.list_filters());
+        root.pages.lists.keep(
+            &key,
+            root.pages.timeline.list.scroll(),
+            view.rows.len(),
+            |row| {
+                let event = events.get(*view.rows.get(row)?)?;
+                Some(kit::RowKey::of(&event.id))
+            },
+        );
+    }
     // The row before the target comes to the top, as the list opened before.
     if let Some(target) = root.app.timeline_page.scroll_to.take()
         && let Some(row) = view.rows.iter().position(|&index| index == target)
@@ -171,7 +186,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let (copied, removed) = (event.id.clone(), event.id.clone());
     vec![
         kit::RowCommand::keyed(
-            kit::RowKey::CopyLink,
+            kit::RowAction::CopyLink,
             "Copy link",
             move |root: &mut SplatRoot, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
@@ -181,7 +196,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             },
         ),
         kit::RowCommand::keyed(
-            kit::RowKey::Delete,
+            kit::RowAction::Delete,
             "Remove",
             move |root: &mut SplatRoot, _, cx| {
                 let acts = crate::timeline::page::DetailActs {

@@ -11,7 +11,7 @@ use crate::design::{
 use std::time::Instant;
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Filter {
     #[default]
     All,
@@ -742,6 +742,13 @@ impl TimelinePage {
         self.selected = selected;
     }
 
+    /// The one value the list view is made from (`ListView::make`): the filter, the words and
+    /// the session. The list's place in the window is kept for each (`kit::PlaceKey::view`), so
+    /// a filter added here is in that key too. As of the last `view`.
+    pub fn list_filters(&self) -> &(Filter, String, Option<Uuid>) {
+        &self.filters.0
+    }
+
     /// Why Place after last refused to move event `id`, while it is the event's last Place
     /// after (`apply_detail`) and the event stays open.
     pub fn place_refused(&self, id: &str) -> Option<&'static str> {
@@ -1224,21 +1231,22 @@ pub fn saving_blocked(book: &Book) -> Option<String> {
 /// The open event's save state's four words, in the room of the widest: Saved, Saving…,
 /// Unsaved and Saving blocked.
 pub fn saving_states() -> [Status<'static>; 4] {
+    use crate::design::save_row::SaveWord;
     let c = colors();
     [
         Status {
             icon: icons::OK,
-            word: "Saved",
+            word: SaveWord::Saved.words(),
             color: c.document.clean,
         },
         Status {
             icon: icons::BUSY,
-            word: "Saving…",
+            word: SaveWord::Saving.words(),
             color: c.muted,
         },
         Status {
             icon: icons::WARN,
-            word: "Unsaved",
+            word: SaveWord::Unsaved.words(),
             color: c.document.external,
         },
         Status {

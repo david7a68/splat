@@ -291,8 +291,9 @@ pub const OPEN_NEEDS_ONE_FILE: &str =
 pub enum ListMove {
     /// The selected row comes into view, centred: it arrived by a link, a search or a create.
     Reveal,
-    /// The list goes back to this scroll offset (Back or Forward): where the DM left it.
-    Restore(f32),
+    /// Back or Forward: the list shows the place the window kept for its view
+    /// (`kit::list_place`), and the selected row only comes into view.
+    Restore,
 }
 
 /// A reader toolbar extra.
@@ -561,10 +562,12 @@ impl Library {
         &self.search
     }
 
-    /// The list's scroll offset as the list drew it: the place a trail step records, so Back
-    /// shows the list where the DM left it.
-    pub fn note_list_top(&mut self, top: f32) {
-        self.list_top = top;
+    /// The file of row `row` of the list's matches, in one step: the row's id for the place the
+    /// window keeps.
+    pub fn row_file(&self, row: usize) -> Option<(OwnerKey, &str)> {
+        let loaded = self.loaded.as_ref()?;
+        let note = &loaded.notes[self.matches.as_ref()?.1.note(row)?];
+        Some((note.owner.key(), note.path.as_str()))
     }
 
     /// The facts the list filters by now, and the entries they find: in a search every fact
@@ -824,21 +827,22 @@ impl Library {
         let query = self.search.trim().to_lowercase();
         let filter = self.filter();
         let filtering = !filter.is_empty();
+        let found_for = |kept: &ListQuery| {
+            kept.scope == scope
+                && kept.section == self.section
+                && kept.unreadable_kind == self.unreadable_kind
+                && kept.words == query
+                && kept.filter == filter
+        };
         if self.matches_scope != Some(scope)
             || self
                 .matches
                 .as_ref()
-                .is_none_or(|(section, cached_query, found)| {
-                    *section != self.section || *cached_query != query || !found.of(notes)
-                })
-            || self.matched_filter != filter
+                .is_none_or(|(kept, found)| !found_for(kept) || !found.of(notes))
         {
-            self.matched_filter = filter.clone();
             // A new scope shows the selected row, unless Back or Forward already asked for the
             // place the DM left (`ListMove::Restore`).
-            if self.matches_scope != Some(scope)
-                && !matches!(self.list_move, Some(ListMove::Restore(_)))
-            {
+            if self.matches_scope != Some(scope) && self.list_move != Some(ListMove::Restore) {
                 self.list_move = Some(ListMove::Reveal);
             }
             self.matches_scope = Some(scope);
@@ -848,7 +852,14 @@ impl Library {
                 &query,
                 &filter,
             );
-            self.matches = Some((self.section, query.clone(), found));
+            let kept = ListQuery {
+                scope,
+                section: self.section,
+                unreadable_kind: self.unreadable_kind,
+                words: query.clone(),
+                filter,
+            };
+            self.matches = Some((kept, found));
         }
         let mut groups = Vec::new();
         for &(group, sections) in Section::GROUPS {
@@ -888,10 +899,10 @@ impl Library {
                     let found = self
                         .matches
                         .as_ref()
-                        .filter(|(_, kept, _)| {
-                            searching && *kept == query && self.matches_scope == Some(scope)
+                        .filter(|(kept, _)| {
+                            searching && kept.words == query && self.matches_scope == Some(scope)
                         })
-                        .map(|(.., found)| found.len());
+                        .map(|(_, found)| found.len());
                     (found.unwrap_or(count), found.is_some())
                 } else {
                     (count, true)
@@ -917,7 +928,7 @@ impl Library {
             .filter(|section| count_of(*section) > 0)
             .map(|section| (section, section.label()))
             .collect();
-        let matches = &self.matches.as_ref().unwrap().2;
+        let matches = &self.matches.as_ref().unwrap().1;
         // Keep the reader in sync with the visible list without dropping an unsaved draft.
         let whole_catalogue = self.section == Section::All && query.is_empty();
         let mut select = None;
@@ -982,7 +993,7 @@ impl Library {
         }
         let selected = self.selected();
         let selected_row = selected.and_then(|selected| {
-            let matches = &self.matches.as_ref()?.2;
+            let matches = &self.matches.as_ref()?.1;
             if let Some(row) = self
                 .selected_row
                 .filter(|&row| matches.note(row) == Some(selected))
@@ -997,7 +1008,7 @@ impl Library {
         });
         let list_move = self.list_move.take().filter(|step| match step {
             ListMove::Reveal => selected_row.is_some(),
-            ListMove::Restore(_) => true,
+            ListMove::Restore => true,
         });
         self.list_hidden = list_hidden;
         let _ = index;
@@ -1024,7 +1035,7 @@ impl Library {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> Option<EntryRow> {
         let loaded = self.loaded.as_ref()?;
-        let i = self.matches.as_ref()?.2.note(row)?;
+        let i = self.matches.as_ref()?.1.note(row)?;
         let note = &loaded.notes[i];
         let subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
         Some(EntryRow {
@@ -2389,25 +2400,46 @@ impl Library {
         let Some(index) = index else {
             return false;
         };
+        use crate::lookup::card::Destination;
+        self.link_choices.clear();
+        match self.note_destination(target, index) {
+            Destination::Object { id, path, .. } => self.open_link_to(id, &path, None),
+            Destination::Several { mut ids, .. } => {
+                // Two files of one id and path are no choice: the link opens neither.
+                ids.dedup();
+                if ids.len() > 1 {
+                    self.link_choices = ids;
+                }
+                false
+            }
+            Destination::Nothing { .. } | Destination::Timeline(_) => false,
+        }
+    }
+
+    /// Where a note link in the open note goes, for its press (`follow_link`) and its card: the
+    /// link index's destination, where an object whose id and path two loaded files have is
+    /// those files, which the link cannot choose between.
+    pub fn note_destination(
+        &self,
+        target: &str,
+        index: &crate::lookup::ContentIndex,
+    ) -> crate::lookup::card::Destination {
+        use crate::lookup::card::Destination;
         let from = self
             .open_note()
             .and_then(|note| note.entry.as_ref().map(|entry| entry.id));
-        self.link_choices = match index.resolve_link(target, from) {
-            crate::world::Go::Item(at, _) => vec![index.items[at].entry.id],
-            crate::world::Go::Many(positions) => positions
-                .iter()
-                .map(|&at| index.items[at].entry.id)
-                .collect(),
-            _ => Vec::new(),
+        let to = index.note_link(target, from);
+        let files = match (&to, self.loaded.as_ref()) {
+            (Destination::Object { id, path, .. }, Some(loaded)) => loaded.files_of(*id, path),
+            _ => 0,
         };
-        if self.link_choices.len() == 1
-            && let crate::world::Go::Item(at, _) = index.resolve_link(target, from)
-        {
-            self.link_choices.clear();
-            let entry = &index.items[at].entry;
-            return self.open_link_to(entry.id, &entry.path, None);
+        match to {
+            Destination::Object { id, .. } if files > 1 => Destination::Several {
+                ids: vec![id; files],
+                words: target.to_owned(),
+            },
+            to => to,
         }
-        false
     }
 
     /// The one way a link opens a Library entry (an entry link, a wiki link, a link's choice):

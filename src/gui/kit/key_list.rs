@@ -229,7 +229,7 @@ type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
 /// What a key, a row's menu or a pointer gesture asks of a key list's row: the rows of
 /// [`ROW_KEYS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowKey {
+pub enum RowAction {
     /// Up, Down, Page Up, Page Down, Home and End: the active row moves ([`KeyList::key`]).
     Move,
     /// Enter, or Space in the list: the row's own act (`Keys::new`).
@@ -248,9 +248,9 @@ pub enum RowKey {
 
 /// The one table of a key list's row keys (`kit::key_table`): every list built by [`Keys`]
 /// takes them, and a Keys panel lists them from here.
-pub const ROW_KEYS: &[KeyRow<RowKey>] = &[
+pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
     KeyRow {
-        action: RowKey::Move,
+        action: RowAction::Move,
         chords: &[
             Chord::Plain("up"),
             Chord::Plain("down"),
@@ -262,39 +262,39 @@ pub const ROW_KEYS: &[KeyRow<RowKey>] = &[
         words: "Move in the list",
     },
     KeyRow {
-        action: RowKey::Open,
+        action: RowAction::Open,
         chords: &[Chord::Plain("enter"), Chord::Plain("space")],
         words: "Open the row",
     },
     KeyRow {
-        action: RowKey::Menu,
+        action: RowAction::Menu,
         chords: &[Chord::Shift("f10"), Chord::Plain("menu")],
         words: "The row’s menu (or a right-click)",
     },
     KeyRow {
-        action: RowKey::Rename,
+        action: RowAction::Rename,
         chords: &[Chord::Plain("f2")],
         words: "Rename",
     },
     KeyRow {
-        action: RowKey::CopyLink,
+        action: RowAction::CopyLink,
         chords: &[Chord::Ctrl("c")],
         words: "Copy a link to it",
     },
     KeyRow {
-        action: RowKey::Delete,
+        action: RowAction::Delete,
         chords: &[Chord::Plain("delete")],
         words: "Remove or delete it",
     },
     KeyRow {
-        action: RowKey::Beside,
+        action: RowAction::Beside,
         chords: &[Chord::Click(Held::Ctrl)],
         words: "Open it beside, in Lookup (or a middle click)",
     },
 ];
 
 /// The keys of `key` as a menu item shows them (`Shift+F10 or Menu`).
-fn keys_of(key: RowKey) -> Option<String> {
+fn keys_of(key: RowAction) -> Option<String> {
     ROW_KEYS
         .iter()
         .find(|row| row.action == key)
@@ -302,9 +302,9 @@ fn keys_of(key: RowKey) -> Option<String> {
 }
 
 /// One thing a row's object can do, as the page already offers it (a button, a menu item): its
-/// words in the row's menu, the key that does it (`RowKey`), and why it cannot now.
+/// words in the row's menu, the key that does it (`RowAction`), and why it cannot now.
 pub struct RowCommand<V> {
-    key: Option<RowKey>,
+    key: Option<RowAction>,
     words: SharedString,
     blocked: Option<SharedString>,
     destructive: bool,
@@ -317,7 +317,7 @@ type CommandAct<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 impl<V: 'static> RowCommand<V> {
     /// A command that `key` does from the list, and that the row's menu lists with its key.
     pub fn keyed(
-        key: RowKey,
+        key: RowAction,
         words: impl Into<SharedString>,
         act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
@@ -634,7 +634,7 @@ impl<V: 'static> Keys<V> {
     fn command(
         &self,
         view: &mut V,
-        key: RowKey,
+        key: RowAction,
         id: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<V>,
@@ -649,7 +649,7 @@ impl<V: 'static> Keys<V> {
             return false;
         };
         let mut commands = (rows.commands)(view, &id);
-        if key == RowKey::Menu {
+        if key == RowAction::Menu {
             if commands.is_empty() {
                 return false;
             }
@@ -734,8 +734,8 @@ impl<V: 'static> Keys<V> {
             // the active row): Delete, F2 and Ctrl+C are the field's.
             let ctrl = keystroke.modifiers.secondary(cx);
             let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
-                .filter(|key| !matches!(key, RowKey::Move | RowKey::Open))
-                .filter(|key| !from_field || *key == RowKey::Menu);
+                .filter(|key| !matches!(key, RowAction::Move | RowAction::Open))
+                .filter(|key| !from_field || *key == RowAction::Menu);
             if let Some(key) = found {
                 if keys.command(view, key, None, window, cx) {
                     cx.stop_propagation();
@@ -854,7 +854,7 @@ impl<V: 'static> Keys<V> {
                     let Some(object) = index.as_ref().and_then(|index| index.id(at)) else {
                         return frame.into_any_element();
                     };
-                    let gesture = |key: RowKey| {
+                    let gesture = |key: RowAction| {
                         let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
                         move |window: &mut Window, cx: &mut App| {
                             let _ = entity.update(cx, |view, cx| {
@@ -865,9 +865,9 @@ impl<V: 'static> Keys<V> {
                         }
                     };
                     let (menu, beside, held) = (
-                        gesture(RowKey::Menu),
-                        gesture(RowKey::Beside),
-                        gesture(RowKey::Beside),
+                        gesture(RowAction::Menu),
+                        gesture(RowAction::Beside),
+                        gesture(RowAction::Beside),
                     );
                     frame = frame
                         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {

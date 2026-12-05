@@ -5,8 +5,8 @@ use crate::gui::kit::{self, Row, WithTooltip as _};
 use crate::gui::theme::{M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
-    prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
 
 const AC_WIDTH: Pixels = px(34.0);
@@ -33,7 +33,12 @@ fn numbers(cells: impl IntoIterator<Item = (Pixels, AnyElement)>) -> gpui::Div {
 }
 
 /// The list's header, its rule and its rows, in a column that scrolls.
-pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn list(
+    root: &mut SplatRoot,
+    width: Pixels,
+    _window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let wide = width - crate::gui::theme::M >= COMPARE_FROM;
     let label = |words: &'static str| kit::text(Type::Label, c.muted, words).into_any_element();
@@ -75,6 +80,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     let reader = &party.reader;
     // One member is open: a member made by hand, else a linked member's sheet.
     let hand_selected = party.by_hand.selected;
+    let unsaved = party.by_hand.unsaved();
     let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
     let mut rows = Vec::new();
     for member in &reader.members {
@@ -111,6 +117,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             local_edits: reader.conflicts.contains_key(&member.id),
             guest: false,
             selected: selected.as_deref() == Some(member.id.as_str()),
+            unsaved: false,
         };
         rows.push(data);
     }
@@ -139,6 +146,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             local_edits: false,
             guest: member.guest,
             selected: hand_selected == Some(member.id),
+            unsaved: unsaved == Some(splat_party::members::FormOf::Member(member.id)),
         };
         rows.push(data);
     }
@@ -153,6 +161,15 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     ));
     let opened = index.clone();
     let rows = std::rc::Rc::new(rows);
+    // The list's place in the window, by the row at its top (`kit::ListPlaces`).
+    let place = kit::PlaceKey::new("party_members_list", root.app.campaigns.active_id());
+    let placed = index.clone();
+    root.pages.lists.keep(
+        &place,
+        root.pages.party.members.scroll(),
+        rows.len(),
+        |at| placed.id(at).map(|id| kit::RowKey::of(&id.to_string())),
+    );
     // The members as a key list (`kit::Keys`): Up and Down move, Enter opens the sheet. A
     // member has no row command of its own, so its row opens no menu.
     let keys = kit::Keys::new(
@@ -220,6 +237,8 @@ struct RowData {
     local_edits: bool,
     guest: bool,
     selected: bool,
+    /// Its form has values that are not saved (`ByHand::unsaved`).
+    unsaved: bool,
 }
 
 /// One member's row, with its rule under it.
@@ -244,6 +263,7 @@ fn row(
         local_edits,
         guest,
         selected,
+        unsaved,
     } = data;
     let compared = COMPARE_WORDS
         .iter()
@@ -364,6 +384,7 @@ fn row(
         })
         .listed()
         .selected(selected)
+        .unsaved(unsaved)
         .on_click({
             let keys = keys.clone();
             cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx))

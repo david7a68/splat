@@ -459,12 +459,15 @@ fn form(
         PlaceHelp::None => {}
         PlaceHelp::Exact(place, name) => {
             help = help.child(
-                kit::Link::new(part(id, "read-place"), format!("Read {name}")).on_click(
-                    cx.listener(move |root, _, _, cx| {
-                        root.app.timeline_page.open_place = Some(place);
-                        cx.notify();
-                    }),
-                ),
+                kit::Link::object(
+                    part(id, "read-place"),
+                    format!("Read {name}"),
+                    kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(place)),
+                )
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    root.app.timeline_page.open_place = Some(place);
+                    cx.notify();
+                })),
             );
         }
         PlaceHelp::Close(names) => {

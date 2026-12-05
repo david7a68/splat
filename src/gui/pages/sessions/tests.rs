@@ -91,6 +91,19 @@ fn load_note(shell: &mut Shell, words: &str) {
     assert_eq!(note_words(shell), words, "the disk check loaded the words");
 }
 
+/// The open note without the standard template's Secrets and clues section, saved, so the
+/// note's end is where it was before that section: for tests that write at the note's end and
+/// look at it at 1200 × 800.
+fn without_secrets(shell: &mut Shell) {
+    let words = note_words(shell);
+    assert!(
+        words.contains("## Secrets and clues\n\n"),
+        "the standard template"
+    );
+    set_note(shell, &words.replace("## Secrets and clues\n\n", ""));
+    shell.update(|root, _, _| root.app.sessions.flush());
+}
+
 /// The open note's words, as the DM's edit in the editor would leave them.
 fn set_note(shell: &mut Shell, words: &str) {
     shell.update(|root, _, cx| {
@@ -1896,6 +1909,172 @@ fn list_toggle_key_and_button() {
         shell.bounds("id:session-tabs-Plan").is_some(),
         "the saved list width leaves the pane its tabs"
     );
+    shell.update(|_, _, cx| {
+        crate::gui::kit::edge::set_column_width("session_list_panel", None, cx);
+    });
+
+    // A longer list: sixty sessions, and two notes with one label and one date (a sync's copy
+    // with a new id), one of them with the ferryman in its words.
+    let folder = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_selected_note()
+                .and_then(|note| note.path.parent().map(std::path::Path::to_path_buf))
+        })
+        .expect("the session folder");
+    let note = |id: u128, number: usize, title: &str, words: &str| {
+        format!(
+            "---\nsession_id: {}\nsession_number: {number}\nsession_title: {title}\n\
+             session_date: 2026-02-01\n---\n\n## What happened\n\n{words}\n",
+            uuid::Uuid::from_u128(id)
+        )
+    };
+    for number in 2..62 {
+        std::fs::write(
+            folder.join(format!("Session {number}.md")),
+            note(1_000 + number as u128, number, "Watch", "Lantern light."),
+        )
+        .unwrap();
+    }
+    let (ford, copy) = (uuid::Uuid::from_u128(70), uuid::Uuid::from_u128(71));
+    std::fs::write(
+        folder.join("Session 70.md"),
+        note(70, 70, "Mill", "The ferryman waits."),
+    )
+    .unwrap();
+    let copy_file = folder.join("Session 70 (copy).md");
+    std::fs::write(&copy_file, note(71, 70, "Mill", "Gulls.")).unwrap();
+    shell.update(|root, _, cx| {
+        root.app.sessions.refresh();
+        cx.notify();
+    });
+    let twin = |file: &str| format!("Session 70: Mill · 2026-02-01 · {file}");
+    // A row by its name; the newest session's row ends with ` · Playing`.
+    let shows = |shell: &mut Shell, name: &str| {
+        shell.bounds(name).is_some() || shell.bounds(&format!("{name} · Playing")).is_some()
+    };
+    assert!(
+        shows(&mut shell, &twin("Session 70.md"))
+            && shows(&mut shell, &twin("Session 70 (copy).md")),
+        "#1092: two notes with one label and date each show their file"
+    );
+    // #1092: a frame where nothing changed makes no list, and makes only the rows in view: the
+    // rows of ten more frames, over a settled run of the same frames.
+    let made = |shell: &mut Shell, frames: u32| {
+        crate::sessions::page::gpui_facade::LIST_MADE.with(|made| made.set((0, 0)));
+        shell.frame_cost(frames);
+        crate::sessions::page::gpui_facade::LIST_MADE.with(std::cell::Cell::get)
+    };
+    let (one, eleven) = (made(&mut shell, 1), made(&mut shell, 11));
+    let list = shell.bounds("id:session-list-keys").expect("the list");
+    let in_view = (f32::from(list.size.height) / 44.0).ceil() as usize + 1;
+    assert_eq!(
+        (one.0, eleven.0),
+        (0, 0),
+        "a quiet frame makes no list model"
+    );
+    let per_frame = (eleven.1 - one.1) / 10;
+    assert!(
+        per_frame > 0 && per_frame <= in_view && in_view < 30,
+        "a quiet frame makes the rows in view ({per_frame} rows, {in_view} fit), not all 63"
+    );
+
+    // The search: by the words of a note, by name, and by date.
+    shell.click("Search the sessions");
+    shell.type_text("ferryman");
+    assert!(shows(&mut shell, &twin("Session 70.md")));
+    assert!(
+        !shows(&mut shell, &twin("Session 70 (copy).md")),
+        "the search shows only the note whose words hold it"
+    );
+    assert!(
+        !shows(&mut shell, "Session 61: Watch · 2026-02-01"),
+        "a note without the words is not listed"
+    );
+    capture(&mut shell, "session-list-toggle__01-search__1200x800");
+    // Down goes from the search into the list; Enter opens its row's session.
+    shell.press("down");
+    capture(&mut shell, "session-list-toggle__02-search-keys__1200x800");
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_selected()),
+        Some(ford),
+        "Down, then Enter, opens the found session"
+    );
+    // The keyboard's row is a place in the list: a list that changes under it starts with no
+    // row, so Enter never opens another session.
+    shell.click("Search the sessions");
+    shell.press("down");
+    assert_eq!(
+        shell.update(|root, _, _| root.pages.sessions.list_keys.active(1)),
+        Some(0),
+        "Down put the keyboard on the row"
+    );
+    std::fs::write(
+        folder.join("Session 80.md"),
+        note(80, 80, "Ferry", "The ferryman sleeps."),
+    )
+    .unwrap();
+    shell.update(|root, _, cx| {
+        root.app.sessions.refresh();
+        cx.notify();
+    });
+    assert!(shows(&mut shell, "Session 80: Ferry · 2026-02-01"));
+    assert_eq!(
+        shell.update(|root, _, _| root.pages.sessions.list_keys.active(2)),
+        None,
+        "a new list has no keyboard row"
+    );
+    // The index follows an outside change of one note: the copy now holds the words too.
+    std::fs::write(&copy_file, note(71, 70, "Mill", "The ferryman rows back.")).unwrap();
+    shell.update(|root, _, cx| {
+        root.app.sessions.refresh();
+        cx.notify();
+    });
+    assert!(
+        shows(&mut shell, &twin("Session 70 (copy).md")),
+        "the copy's new words are found"
+    );
+    // Escape in the search clears it: the whole list again.
+    shell.click("Search the sessions");
+    shell.press("escape");
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_list_search().to_owned()),
+        "",
+        "Escape clears the search"
+    );
+    assert!(
+        shows(&mut shell, &twin("Session 70 (copy).md"))
+            && shows(&mut shell, "Session 61: Watch · 2026-02-01"),
+        "the whole list shows again"
+    );
+    // Page Down from the search starts at the open session's row, as Down does.
+    shell.click("Search the sessions");
+    shell.press("pagedown");
+    let (open_row, active) = shell.update(|root, _, _| {
+        let model = root.app.sessions.gv_list();
+        let open = root.app.sessions.gv_list_selected(&model);
+        (open, root.pages.sessions.list_keys.active(model.len()))
+    });
+    assert!(
+        open_row.is_some() && active == open_row,
+        "Page Down from the search starts at the open session's row: {active:?}, {open_row:?}"
+    );
+    shell.click("Search the sessions");
+    shell.type_text("nothing here");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "No session holds these words."),
+        "a search that finds nothing says so"
+    );
+    capture(
+        &mut shell,
+        "session-list-toggle__03-nothing-found__1200x800",
+    );
+    let _ = copy;
 }
 
 /// The plan's Add strip adds an event, and the footer's Undo takes it back.
@@ -2217,8 +2396,28 @@ fn plan_scene_add_and_tick() {
         "the failed save says so: {:?}",
         shell.texts()
     );
+    // The open session's row ends with the draft mark while its work waits.
+    let row = shell.read(|root| {
+        let id = root
+            .app
+            .sessions
+            .gv_selected_note()
+            .expect("the open session")
+            .id;
+        format!("id:session-row-{id}")
+    });
+    let row = shell.bounds(&row).expect("the open session's row");
+    let mark = shell.bounds("Unsaved").expect("the row's draft mark");
+    assert!(
+        row.contains(&mark.center()),
+        "the draft mark is on the open session's row"
+    );
     shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
     shell.click("Try to save again");
+    assert!(
+        shell.bounds("Unsaved").is_none(),
+        "a saved note's row has no draft mark"
+    );
     let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
     assert_eq!(read(), ticked, "the save holds the tick");
     assert!(
@@ -2241,6 +2440,352 @@ fn plan_scene_add_and_tick() {
         "the refusal says why: {:?}",
         shell.texts()
     );
+}
+
+/// Delete session in Session details: the note goes to the Trash, with `Undo delete` that
+/// takes back its exact bytes. What points at it (here a Timeline event) stays, and the dialog
+/// says so first. A session with nothing that points at it goes at once. Each Undo is its own
+/// session's: B's delete keeps A's Undo, and A's Undo refuses, with the reason, while another
+/// file stands at its path. Back never opens a deleted session, the DM screen never plays one,
+/// a Timeline filter by one shows every session, and a new note that takes its name gets none
+/// of its events. A file that a sync changed after the read stays. The last session's delete
+/// keeps its Undo on the empty page.
+#[test]
+fn session_delete_and_undo() {
+    let mut shell = Shell::new("session-delete", Seed::Campaign);
+    shell.click("Session");
+    new_session(&mut shell, "Ford");
+    shell.click("Long rest");
+    new_session(&mut shell, "Mill");
+    new_session(&mut shell, "Gate");
+    shell.click("Long rest");
+    let session = |shell: &mut Shell, title: &str| {
+        shell.read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == title)
+                .map(|note| (note.id, note.path.clone()))
+        })
+    };
+    let (ford, ford_path) = session(&mut shell, "Ford").expect("Ford");
+    let (mill, mill_path) = session(&mut shell, "Mill").expect("Mill");
+    let (gate, gate_path) = session(&mut shell, "Gate").expect("Gate");
+    let open = |shell: &mut Shell, id: uuid::Uuid| {
+        shell.update(|root, _, cx| {
+            root.app.sessions.gv_choose(id);
+            cx.notify();
+        });
+    };
+    let said =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let selected = |shell: &mut Shell| shell.read(|root| root.app.sessions.selected());
+    let in_trash = |shell: &Shell, path: &std::path::Path| {
+        std::fs::read(
+            shell
+                .home()
+                .join(".data/Trash/files")
+                .join(path.file_name().expect("a file name")),
+        )
+        .ok()
+    };
+    // The kept results the deleted sessions' footer visits (`projection_work`): each kept
+    // delete once, and no note.
+    let looked = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let before = crate::design::results::projection_work().looked;
+            let lines = root.app.sessions.gv_deleted_footer().len();
+            (
+                crate::design::results::projection_work().looked - before,
+                lines,
+            )
+        })
+    };
+    open(&mut shell, gate);
+    open(&mut shell, ford);
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let ford_bytes = std::fs::read(&ford_path).expect("Ford's file");
+    // A: Ford has an event, so the dialog asks, and says what stays.
+    shell.click("Details");
+    shell.click("Delete session");
+    assert!(
+        said(
+            &mut shell,
+            "This moves the note of Session 1: Ford to the Trash."
+        ) && said(&mut shell, "This stays: 1 Timeline event."),
+        "the dialog says where the note goes and what stays: {:?}",
+        shell.texts()
+    );
+    capture(&mut shell, "session-delete__01-ask__1200x800");
+    shell.click("Keep the session");
+    assert!(ford_path.exists(), "Keep the session keeps it");
+    shell.click("Delete session");
+    shell.click("id:delete-session-confirm");
+    assert!(!ford_path.exists(), "the note's file went");
+    assert_eq!(
+        in_trash(&shell, &ford_path).as_deref(),
+        Some(ford_bytes.as_slice()),
+        "the Trash holds its words"
+    );
+    assert!(
+        session(&mut shell, "Ford").is_none(),
+        "the list has no row for it"
+    );
+    // The row before it in the list opens: the list is newest first, and Ford is last.
+    assert_eq!(selected(&mut shell), Some(mill), "another session opens");
+    assert!(
+        shell.read(|root| root
+            .app
+            .timeline
+            .events()
+            .iter()
+            .any(|e| e.is_in(Some(ford)))),
+        "its event stays"
+    );
+    // The window's trail does not go back to it: Back from Mill passes over Ford to Gate,
+    // shown before it.
+    shell.press("alt-left");
+    assert_eq!(
+        selected(&mut shell),
+        Some(gate),
+        "Back skips the deleted session"
+    );
+    capture(&mut shell, "session-delete__02-deleted__1200x800");
+    assert_eq!(
+        looked(&mut shell),
+        (1, 1),
+        "one kept delete: one visit, one line"
+    );
+    // A sync changed Mill's file after the read that listed it: Delete keeps the synced words.
+    open(&mut shell, mill);
+    shell.click("Details");
+    let synced = "---\nsession_id: 7\n---\n\nAnother note's words.\n";
+    let target = mill_path.clone();
+    let mill_bytes = std::fs::read(&mill_path).expect("Mill's file");
+    shell.update(move |root, _, _| {
+        std::fs::write(&target, synced).expect("the synced file");
+        root.app.sessions.press_delete_session(&root.app.timeline);
+    });
+    shell.settle();
+    assert_eq!(
+        std::fs::read_to_string(&mill_path).ok().as_deref(),
+        Some(synced),
+        "a delete never removes words it did not read"
+    );
+    assert!(said(&mut shell, "changed on disk"), "{:?}", shell.texts());
+    std::fs::write(&mill_path, &mill_bytes).expect("Mill's words again");
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    // B: Mill has nothing that points at it, so it goes at once; A's Undo stays.
+    open(&mut shell, mill);
+    shell.click("Details");
+    shell.click("Delete session");
+    assert!(
+        !mill_path.exists(),
+        "a session with nothing linked goes at once"
+    );
+    assert!(
+        shell.bounds("Undo delete Session 1: Ford").is_some(),
+        "B's delete keeps A's Undo"
+    );
+    assert_eq!(
+        looked(&mut shell),
+        (2, 2),
+        "the footer visits each kept delete once, and reads no note"
+    );
+    // A file at A's path holds A's Undo back, with the reason; once it goes, the Undo works.
+    std::fs::write(&ford_path, "Other words.\n").expect("an outside file");
+    shell.click("Undo delete Session 1: Ford");
+    assert_eq!(
+        std::fs::read(&ford_path).expect("the outside file"),
+        b"Other words.\n",
+        "a refused Undo keeps the file that is there"
+    );
+    assert!(
+        said(&mut shell, "is in its place now"),
+        "the refusal says why: {:?}",
+        shell.texts()
+    );
+    std::fs::remove_file(&ford_path).expect("the outside file goes");
+    shell.click("Undo delete Session 1: Ford");
+    assert_eq!(
+        std::fs::read(&ford_path).expect("Ford's file is back"),
+        ford_bytes,
+        "Undo puts back the exact bytes"
+    );
+    assert_eq!(in_trash(&shell, &ford_path), None, "it left the Trash");
+    assert_eq!(selected(&mut shell), Some(ford), "Undo opens the session");
+    assert!(
+        shell.bounds("Undo delete Session 2: Mill").is_some(),
+        "A's Undo keeps B's"
+    );
+    assert!(!mill_path.exists(), "B stays deleted");
+    shell.click("Undo delete Session 2: Mill");
+    assert!(mill_path.exists(), "B's Undo");
+    // A sync left a second copy of Mill. Its delete stops at the copy when a sync changed it
+    // after the read: the first file is in the Trash, and its Undo stays.
+    let copy_path = mill_path.with_file_name("Session 2 - Mill (copy).md");
+    std::fs::write(&copy_path, &mill_bytes).expect("the copy");
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    let copies = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.id == mill)
+                .map_or(0, |note| 1 + note.also.len())
+        })
+    };
+    assert_eq!(copies(&mut shell), 2, "the copy claims Mill");
+    // The delete takes the row's file first, then the other copy.
+    let (first, second) = shell.read(|root| {
+        let note = root
+            .app
+            .sessions
+            .gv_notes()
+            .iter()
+            .find(|note| note.id == mill)
+            .expect("Mill");
+        (note.path.clone(), note.also[0].clone())
+    });
+    open(&mut shell, mill);
+    shell.click("Details");
+    let changed = second.clone();
+    shell.update(move |root, _, _| {
+        std::fs::write(&changed, "The copy's words, changed.\n").expect("the changed copy");
+        root.app.sessions.press_delete_session(&root.app.timeline);
+    });
+    shell.settle();
+    assert!(
+        !first.exists() && second.exists(),
+        "the first file went, the changed one stayed"
+    );
+    assert!(said(&mut shell, "changed on disk"), "{:?}", shell.texts());
+    shell.click("Undo delete Session 2: Mill");
+    assert_eq!(
+        std::fs::read(&first).expect("the first file is back"),
+        mill_bytes,
+        "the Undo of the file that went"
+    );
+    std::fs::write(&second, &mill_bytes).expect("the copy as it was");
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    // Both go; a file at the second path stops the Undo there: the first comes back, the
+    // second stays in the Trash with the Undo, and comes back once the path is free.
+    open(&mut shell, mill);
+    shell.click("Details");
+    shell.click("Delete session");
+    assert!(!first.exists() && !second.exists(), "both files went");
+    std::fs::write(&second, "In the way.\n").expect("a file in the way");
+    shell.click("Undo delete Session 2: Mill");
+    assert!(first.exists(), "the first file is back");
+    assert_eq!(
+        std::fs::read(&second).expect("the file in the way"),
+        b"In the way.\n",
+        "the file in the way stays"
+    );
+    assert!(
+        said(&mut shell, "is in its place now"),
+        "{:?}",
+        shell.texts()
+    );
+    std::fs::remove_file(&second).expect("the file in the way goes");
+    shell.click("Undo delete Session 2: Mill");
+    assert_eq!(
+        std::fs::read(&second).expect("the second file is back"),
+        mill_bytes,
+        "the Undo takes back the rest"
+    );
+    std::fs::remove_file(&copy_path).expect("the copy goes");
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    // C: Gate, the session being played and the newest, with a fight's rest in it. A Timeline
+    // filter by it shows every session once it is gone, and the DM screen plays another.
+    shell.update(move |root, _, _| root.app.timeline_page.session = Some(gate));
+    open(&mut shell, gate);
+    shell.click("Details");
+    shell.click("Delete session");
+    shell.click("id:delete-session-confirm");
+    assert!(!gate_path.exists(), "Gate went");
+    assert_eq!(
+        shell.update(|root, _, _| root.app.sessions.played_session()),
+        crate::sessions::page::Played::Session(mill),
+        "the DM screen plays the newest session left"
+    );
+    shell.click("Timeline");
+    assert_eq!(
+        shell.read(|root| root.app.timeline_page.session),
+        None,
+        "a filter by a deleted session shows every session"
+    );
+    shell.click("Session");
+    // A new session takes Gate's number and name; after a Timeline reload, Gate's event keeps
+    // Gate's id.
+    new_session(&mut shell, "Gate");
+    let (new_gate, new_gate_path) = session(&mut shell, "Gate").expect("the new Gate");
+    assert_eq!(new_gate_path, gate_path, "the same name");
+    shell.update(|root, _, _| {
+        root.app.timeline.save();
+        root.app.timeline.reload();
+    });
+    shell.settle();
+    let owners = shell.read(|root| {
+        root.app
+            .timeline
+            .events()
+            .iter()
+            .map(|event| event.own_session())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        owners.contains(&Some(gate)) && !owners.contains(&Some(new_gate)),
+        "a new note with a deleted session's name gets none of its events: {owners:?}"
+    );
+    // On a disk with no Trash, a delete asks first even with nothing linked, says it is for
+    // good, and its button says so.
+    open(&mut shell, new_gate);
+    shell.click("Details");
+    splat_campaign::file_batch::trash::set_test_trash(Default::default());
+    shell.click("Delete session");
+    assert!(
+        said(
+            &mut shell,
+            "This disk has no Trash, so this deletes the note of Session 3: Gate for good."
+        ) && shell.bounds("Delete for good").is_some(),
+        "the dialog says the delete is for good: {:?}",
+        shell.texts()
+    );
+    shell.click("Keep the session");
+    assert!(new_gate_path.exists(), "Keep the session keeps it");
+    shell.click("Cancel");
+    splat_campaign::file_batch::trash::set_test_trash(
+        splat_campaign::file_batch::trash::TestTrash {
+            data: Some(shell.home().join(".data")),
+            top: None,
+        },
+    );
+    // The last session: its delete keeps its result and Undo on the empty page.
+    for (id, title) in [(new_gate, "Gate"), (mill, "Mill"), (ford, "Ford")] {
+        open(&mut shell, id);
+        shell.click("Details");
+        shell.click("Delete session");
+        if shell.bounds("id:delete-session-confirm").is_some() {
+            shell.click("id:delete-session-confirm");
+        }
+        assert!(session(&mut shell, title).is_none(), "{title} went");
+    }
+    assert!(said(&mut shell, "No session notes yet"), "the empty page");
+    capture(&mut shell, "session-delete__03-empty-undo__1200x800");
+    shell.click("Undo delete Session 1: Ford");
+    assert_eq!(
+        std::fs::read(&ford_path).expect("Ford's file is back"),
+        ford_bytes,
+        "the empty page's Undo puts back the exact bytes"
+    );
+    assert_eq!(selected(&mut shell), Some(ford), "and opens it");
 }
 
 /// A template deleted from its menu comes back with the footer's Undo.
@@ -3497,6 +4042,38 @@ fn slash_menu_in_the_note() {
     });
     shell.click("Session");
     new_session(&mut shell, TITLE);
+    // A new note of the whole Standard template at this size: the menu opens under a `/` typed
+    // at Write's caret (under What happened), where there is room below it.
+    let standard = note_words(&mut shell);
+    shell.click("Read");
+    shell.click("Write");
+    shell.type_text("/");
+    let (slash, first) = shell
+        .update(|root, _, cx| {
+            let words = root
+                .app
+                .sessions
+                .gv_note_words(&super::NoteView::Page)
+                .unwrap_or_default();
+            let at = words.find('/').expect("the /");
+            super::note::bounds_at(root, &super::NoteView::Page, at, cx)
+        })
+        .zip(
+            [shell.bounds("Search"), shell.bounds("Generate NPC")]
+                .into_iter()
+                .flatten()
+                .min_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top()))),
+        )
+        .expect("the / and the menu are drawn");
+    assert!(
+        first.top() >= slash.bottom() && first.top() - slash.bottom() < px(40.0),
+        "on a new Standard note, the menu opens under the /: {first:?} under {slash:?}"
+    );
+    shell.press("escape");
+    set_note(&mut shell, &standard);
+    // The note's end stays in view at this size: the test writes at its end, and the standard
+    // template's Secrets and clues section would push those lines below the window.
+    without_secrets(&mut shell);
     shell.click("Note text");
     shell.press("ctrl-end");
     shell.type_text("Met /");
@@ -3816,6 +4393,7 @@ fn slash_menu_in_the_note() {
     {
         shell.click("Session");
         new_session(&mut shell, "East of the moss gate");
+        without_secrets(&mut shell);
         shell.click("Note text");
         shell.press("ctrl-end");
         shell.type_text("Birch /");
@@ -4062,15 +4640,28 @@ fn travel_checks_in_the_plan() {
                     crate::sessions::page::gpui_facade::PlanRow::Fight(fight)
                         if fight.name == "Shrine of Cinders" =>
                     {
-                        Some(fight.day)
+                        let second = match fight.second(false) {
+                            crate::sessions::page::gpui_facade::SecondLine::Words {
+                                words, ..
+                            } => words,
+                            crate::sessions::page::gpui_facade::SecondLine::State(state) => {
+                                state.to_owned()
+                            }
+                        };
+                        Some((fight.day, second))
                     }
                     _ => None,
                 })
         })
         .flatten()
-        .flatten()
     });
+    let (day, second) = day.expect("the fight's row");
     assert_eq!(day.as_deref(), Some("Day 2 of Travel"));
+    // The plan rows' one order: the day first, then the fight's own facts.
+    assert!(
+        second.starts_with("Day 2 of Travel · "),
+        "the day starts the second line: {second:?}"
+    );
     capture(
         &mut shell,
         "travel-checks-plan__04-plan-answer-in-session-plan__1200x800",
@@ -5301,6 +5892,29 @@ fn the_note_editor_on_the_page() {
     let mut shell = Shell::new("session-note-editor", Seed::Campaign);
     shell.click("Session");
     new_session(&mut shell, TITLE);
+    // B4 on a new note of the whole Standard template at this size: a write into a block in
+    // view that is not open is drawn at once.
+    let standard = note_words(&mut shell);
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(2, window, cx));
+    set_note(
+        &mut shell,
+        &standard.replace(
+            "## Secrets and clues\n",
+            "## Secrets and clues\n\nThe keeper lit the beacon.\n",
+        ),
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(drawn, _)| drawn.contains("The keeper lit the beacon.")),
+        "the written line is drawn on a new Standard note"
+    );
+    set_note(&mut shell, &standard);
+    // The note's end stays in view at this size: the test writes at its end, and the standard
+    // template's Secrets and clues section would push those lines below the window.
+    without_secrets(&mut shell);
     let path = shell
         .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the note's file");
@@ -5324,9 +5938,9 @@ fn the_note_editor_on_the_page() {
         shell
             .texts()
             .iter()
-            .any(|(drawn, _)| drawn.contains("Notes saved"))
+            .any(|(drawn, _)| drawn.as_str() == "Saved")
     };
-    assert!(saved(&mut shell), "Notes saved shows before the walk");
+    assert!(saved(&mut shell), "Saved shows before the walk");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
         note.set_caret(0, window, cx);
@@ -5339,7 +5953,7 @@ fn the_note_editor_on_the_page() {
         shell.press("up");
     }
     assert_eq!(note_words(&mut shell), words, "the walk changed no word");
-    assert!(saved(&mut shell), "Notes saved stays");
+    assert!(saved(&mut shell), "Saved stays");
     shell.wait(std::time::Duration::from_secs(3));
     assert_eq!(
         std::fs::read_to_string(&path).expect("the note's file"),
