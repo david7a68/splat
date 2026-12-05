@@ -875,6 +875,19 @@ fn library_to_encounter_copy() {
                 .and_then(|dialog| dialog.completed()?.1.map(std::path::Path::to_path_buf))
         })
         .expect("the copy's file");
+    // Row 19: the copy keeps the book's printed stat block, and says at the block that Splat
+    // reads the table above it, not the printed lines.
+    let copy_text = std::fs::read_to_string(&copied).unwrap();
+    let block = copy_text
+        .find("> [!quote]- Printed stat block (not read; edit the table above)")
+        .expect("the copy says which text Splat reads");
+    assert!(
+        copy_text
+            .find("## Stat block")
+            .is_some_and(|table| table < block)
+            && copy_text[block..].contains("> AC 17"),
+        "the note sits at the printed block, below the table it names"
+    );
     let before = shell.read(|root| {
         root.app
             .encounters
