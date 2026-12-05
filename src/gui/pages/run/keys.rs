@@ -49,6 +49,14 @@ fn take(
         run.close_lookup = true;
         return true;
     }
+    // Ctrl+Z while it runs: the run's one Undo, wherever the keyboard is on the page, beside
+    // Lookup too. The page claims the key there (`page_keys`), so no other Undo takes it; a
+    // field's Ctrl+Z is the field's.
+    if ctrl && key == "z" && !in_field && run.state.phase == Phase::Running {
+        run.undo();
+        run.follow_with_keyboard();
+        return true;
+    }
     // Another field's keys are its own; beside a panel only Amount's are the run's.
     if in_field || (run.lookup_open && !in_amount) {
         return false;
@@ -91,11 +99,6 @@ fn take(
     // Ctrl+1 to Ctrl+9 arm the panel's actions, as a game's action bar does.
     if ctrl && let Some(number) = key.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) {
         run.arm_by_number(number);
-        return true;
-    }
-    if ctrl && key == "z" {
-        run.undo();
-        run.follow_with_keyboard();
         return true;
     }
     if !plain {

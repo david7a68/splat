@@ -120,6 +120,7 @@ pub(super) fn footer(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Ve
     let (messages, _) = run.reference_messages(index);
     kit::messages::lines(
         ElementId::Name(format!("run-reference-footer-{index}").into()),
+        &super::page_scope(),
         messages.into_plain(),
         cx.listener(
             |root: &mut SplatRoot,

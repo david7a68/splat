@@ -192,6 +192,7 @@ pub(super) fn messages(run: &Run, setup: bool, cx: &mut Context<SplatRoot>) -> V
     let lines = run.run_messages(&frame, setup).into_plain();
     kit::messages::lines(
         "run-messages",
+        &super::page_scope(),
         lines,
         cx.listener(
             |root: &mut SplatRoot, pressed: &kit::messages::Pressed<view::RunPress>, _, cx| {

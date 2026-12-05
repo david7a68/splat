@@ -250,6 +250,7 @@ fn arrivals_footer(
 ) -> Vec<AnyElement> {
     kit::messages::lines(
         "run-arrivals-footer",
+        &super::page_scope(),
         lines,
         cx.listener(
             |root: &mut SplatRoot, pressed: &kit::messages::Pressed<view::ArrivalPress>, _, cx| {
@@ -1968,6 +1969,7 @@ fn group_row(
         for (at, line) in faults.into_iter().enumerate() {
             row = row.child(kit::messages::message(
                 ElementId::Name(format!("run-arrival-fault-{id}-{at}").into()),
+                &super::page_scope(),
                 line,
                 on_press.clone(),
                 true,
