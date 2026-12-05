@@ -305,6 +305,62 @@ fn add_name_rule_remove_and_save() {
     shell.settle();
     assert_eq!(title(&mut shell).as_deref(), Some("Rest at the mill"));
 
+    // The list's keys (`kit::Keys`): Down, Down and Enter open the second row's event, known by
+    // its id. Shift+F10 opens that row's menu with its first item (Copy link) on the keyboard,
+    // and Enter copies the row's link. A right-click on the first row opens the same menu there.
+    // Delete removes the active row's event (the first), and the open one stays open; its Undo
+    // puts it back.
+    let rows = shell.update(|root, _, _| {
+        let view = root.app.timeline_page.view(&root.app.timeline);
+        let days = crate::timeline::day_numbers(root.app.timeline.events());
+        view.rows
+            .iter()
+            .map(|&index| {
+                let event = &root.app.timeline.events()[index];
+                (
+                    event.id.clone(),
+                    crate::timeline::reference(event, days[index]),
+                    event.label(days[index]),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(rows.len() >= 2, "two rows at least: {}", rows.len());
+    shell.update(|root, window, cx| {
+        root.app.timeline_page.select(None);
+        let list = root.pages.timeline.list.focus_handle(cx);
+        window.focus(&list, cx);
+        cx.notify();
+    });
+    shell.settle();
+    shell.press("down down enter");
+    assert_eq!(selected(&mut shell), Some(rows[1].0.clone()), "Enter opened row 2");
+    shell.press("shift-f10");
+    assert!(shell.bounds("Remove").is_some(), "the row’s menu is open");
+    shell.press("enter");
+    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(clipboard, Some(rows[1].1.clone()), "Copy link had the keyboard");
+    assert!(shell.bounds("Remove").is_none(), "the choice closed the menu");
+    shell.right_click(&format!("id:timeline-row-{}", rows[0].0));
+    assert!(shell.bounds("Remove").is_some(), "a right-click opens the row’s menu");
+    shell.press("escape");
+    assert!(shell.bounds("Remove").is_none(), "Escape closed it");
+    let first = rows[0].0.clone();
+    let gone = move |shell: &mut Shell| {
+        let first = first.clone();
+        shell.read(move |root| root.app.timeline.events().iter().all(|e| e.id != first))
+    };
+    shell.update(|root, window, cx| {
+        let list = root.pages.timeline.list.focus_handle(cx);
+        window.focus(&list, cx);
+    });
+    shell.press("delete");
+    assert!(gone(&mut shell), "Delete removed the active row’s event");
+    assert_eq!(selected(&mut shell), Some(rows[1].0.clone()), "the open event stays open");
+    shell.click(&format!("Undo remove {}", rows[0].2));
+    shell.settle();
+    assert!(!gone(&mut shell), "its Undo puts it back");
+
     // A filter: the header says how many show.
     shell.click("Days");
     shell.settle();
@@ -405,6 +461,13 @@ fn an_open_event_at_the_smallest_window() {
         &mut shell,
         "session-notes__18-timeline-event__960x640",
     );
+    // A row's menu at the narrowest window: under its row, inside the list's column.
+    let open = shell
+        .read(|root| root.app.timeline_page.selected.clone())
+        .expect("the new event is open");
+    shell.right_click(&format!("id:timeline-row-{open}"));
+    assert!(shell.bounds("Remove").is_some(), "the row’s menu is open");
+    crate::gui::pages::sessions::tests::capture(&mut shell, "timeline__row-menu__960x640");
 }
 
 /// F9: a journey's encounter checks on Timeline: `Roll for encounters` from its menu, a table,

@@ -54,6 +54,8 @@ pub struct ListView {
     pub flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
     pub days: std::sync::Arc<Vec<u32>>,
     pub rows: Vec<usize>,
+    /// Each shown event's row, by its id: the list finds an event's row from it.
+    pub row_of: std::collections::HashMap<String, usize>,
     pub road: std::sync::Arc<std::collections::HashMap<String, String>>,
     pub now: Option<u64>,
 }
@@ -219,11 +221,17 @@ impl ListView {
                     made.days[index],
                 )
             })
+            .collect::<Vec<_>>();
+        let row_of = rows
+            .iter()
+            .enumerate()
+            .map(|(row, &index)| (book.events()[index].id.clone(), row))
             .collect();
         Self {
             flagged: made.flagged.clone(),
             days: made.days.clone(),
             rows,
+            row_of,
             road: made.road.clone(),
             now: made.now,
         }
@@ -1085,7 +1093,10 @@ impl TimelinePage {
                 .filter(|session| session.mentions.contains(&id))
                 .count();
             book.remove_linked(&id, mentions);
-            self.select(None);
+            // A row's Delete can remove another event than the open one, which stays open.
+            if self.selected.as_deref() == Some(id.as_str()) {
+                self.select(None);
+            }
         }
     }
 }

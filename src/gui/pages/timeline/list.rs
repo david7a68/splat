@@ -53,14 +53,40 @@ pub(crate) fn render(
         root.pages
             .timeline
             .list
+            .scroll()
             .scroll_to_item(row.saturating_sub(1), ScrollStrategy::Top);
     }
     let count = view.rows.len();
-    kit::uniform_column(
-        "timeline-list",
-        &root.pages.timeline.list,
+    let open = root
+        .app
+        .timeline_page
+        .selected
+        .as_ref()
+        .and_then(|id| view.row_of.get(id).copied());
+    let page = root.pages.timeline.list.page(ROW + ROW_GAP, 10);
+    let keys = kit::Keys::new(
         count,
-        cx.processor(|root, range: std::ops::Range<usize>, _window, cx| {
+        page,
+        |root: &mut SplatRoot| &mut root.pages.timeline.list,
+        |root: &mut SplatRoot, row, _, cx| {
+            if let Some(id) = event_id(root, row) {
+                open_event(root, id);
+                cx.notify();
+            }
+        },
+    )
+    .start_at(open)
+    .rows(
+        |root: &mut SplatRoot, row| event_id(root, row).map(SharedString::from),
+        |root: &mut SplatRoot, id| position(root, id),
+        commands,
+    );
+    let row_keys = keys.clone();
+    keys.fill(
+        "timeline-list",
+        "Events",
+        root,
+        cx.processor(move |root, range: std::ops::Range<usize>, _window, cx| {
             let view = root.app.timeline_page.view(&root.app.timeline);
             let sessions = root.app.sessions.links();
             range
@@ -85,13 +111,70 @@ pub(crate) fn render(
                         event.kind,
                         words,
                         selected,
+                        (&row_keys, row),
                         cx,
                     ))
                 })
                 .collect::<Vec<_>>()
         }),
+        cx,
     )
-    .into_any_element()
+}
+
+/// The id of the event on row `row` of the list.
+fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
+    let view = root.app.timeline_page.view(&root.app.timeline);
+    let index = *view.rows.get(row)?;
+    Some(root.app.timeline.events().get(index)?.id.clone())
+}
+
+/// The row of the event `id` now, if the filters show it.
+fn position(root: &mut SplatRoot, id: &str) -> Option<usize> {
+    let view = root.app.timeline_page.view(&root.app.timeline);
+    view.row_of.get(id).copied()
+}
+
+/// Open the event `id`, as a press on its row does.
+fn open_event(root: &mut SplatRoot, id: String) {
+    let page = &mut root.app.timeline_page;
+    if page.selected.as_ref() != Some(&id) {
+        page.reset_detail = true;
+        root.pages.timeline.form_top = true;
+    }
+    page.select(Some(id));
+    page.focus_title = false;
+}
+
+/// What an event's row offers from its keys and its menu: the open event's Copy link and
+/// Remove, for any row.
+fn commands(root: &mut SplatRoot, row: usize) -> Vec<kit::RowCommand<SplatRoot>> {
+    let view = root.app.timeline_page.view(&root.app.timeline);
+    let Some(&index) = view.rows.get(row) else {
+        return Vec::new();
+    };
+    let Some(event) = root.app.timeline.events().get(index) else {
+        return Vec::new();
+    };
+    let link = crate::timeline::reference(event, view.days[index]);
+    let open_run = event.run.is_some() && event.run == root.app.timeline_page.open_run;
+    let (copied, removed) = (event.id.clone(), event.id.clone());
+    vec![
+        kit::RowCommand::keyed(kit::RowKey::CopyLink, "Copy link", move |root: &mut SplatRoot, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+            root.app.timeline_page.copied = Some((copied.clone(), std::time::Instant::now()));
+            root.ctx.request_repaint_after(super::detail::COPIED_FOR);
+            cx.notify();
+        }),
+        kit::RowCommand::keyed(kit::RowKey::Delete, "Remove", move |root: &mut SplatRoot, _, cx| {
+            let acts = crate::timeline::page::DetailActs {
+                removed: true,
+                ..crate::timeline::page::DetailActs::default()
+            };
+            super::detail::apply(root, &removed, acts, cx);
+        })
+        .blocked(open_run.then_some("This run is open. Close it first."))
+        .destructive(),
+    ]
 }
 
 /// The second line's words from byte `from`, muted, with each status part in its own colour.
@@ -144,6 +227,7 @@ fn row_element(
     kind: Kind,
     words: RowWords,
     selected: bool,
+    (keys, at): (&kit::Keys<SplatRoot>, usize),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -234,23 +318,15 @@ fn row_element(
             );
         }
     }
-    let open = id.clone();
+    let keys = keys.clone();
     let row = kit::Row::new(
         ElementId::Name(format!("timeline-row-{id}").into()),
         words.name.clone(),
     )
+    .listed()
     .height(ROW)
     .selected(selected)
-    .on_click(cx.listener(move |root, _, _, cx| {
-        let page = &mut root.app.timeline_page;
-        if page.selected.as_ref() != Some(&open) {
-            page.reset_detail = true;
-            root.pages.timeline.form_top = true;
-        }
-        page.select(Some(open.clone()));
-        page.focus_title = false;
-        cx.notify();
-    }))
+    .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
     .child(icon)
     .child(text);
     let row = div().h(ROW + ROW_GAP).pb(ROW_GAP).child(row);
