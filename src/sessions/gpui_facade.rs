@@ -402,14 +402,18 @@ impl Sessions {
     /// `Details`: the same fields for this session.
     pub fn gv_edit_details(&mut self) {
         if let Some(note) = self.gv_selected_note().cloned() {
-            self.form = Some(Form {
-                editing: Some(note.id),
-                number: note.number.to_string(),
-                title: note.title.clone(),
-                date: note.date.clone(),
-                template: String::new(),
-                error: None,
-            });
+            self.form = Some(
+                Form {
+                    editing: Some(note.id),
+                    number: note.number.to_string(),
+                    title: note.title.clone(),
+                    date: note.date.clone(),
+                    template: String::new(),
+                    error: None,
+                    opened: Default::default(),
+                }
+                .opened(),
+            );
         }
     }
 

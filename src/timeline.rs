@@ -406,6 +406,13 @@ fn render(events: &[Event], sessions: &BTreeMap<Uuid, String>) -> Result<String,
     Ok(formats::render(events, sessions))
 }
 
+/// Where Place after puts an event: first, or straight after another (its id).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Start,
+    After(String),
+}
+
 fn new_id() -> String {
     let id = crate::hermetic::new_uuid().simple().to_string();
     format!("t-{}", &id[id.len() - 10..])
@@ -1356,20 +1363,33 @@ impl Book {
         }
     }
 
-    /// Put an event straight after another, or first. The list is the story's order.
-    pub fn place_after(&mut self, id: &str, after: Option<&str>) {
+    /// Put event `id` where `place` says: first, or straight after another. The list is the
+    /// story's order. Refused with its reason, and nothing moves, when either event is gone (a
+    /// sync removed it) or the event would go after itself.
+    pub fn place_after(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
         let Some(index) = self.events.iter().position(|event| event.id == id) else {
-            return;
+            return Err("This event is no longer in the timeline. Nothing moved.");
+        };
+        let at = match place {
+            Place::Start => 0,
+            Place::After(after) if after == id => {
+                return Err("An event cannot go after itself. Nothing moved.");
+            }
+            Place::After(after) => {
+                let Some(before) = self.events.iter().position(|event| event.id == *after) else {
+                    return Err("That event is no longer in the timeline. Nothing moved.");
+                };
+                // Its place once the moved event is out of the list, then one on.
+                if before < index { before + 1 } else { before }
+            }
         };
         let event = self.events.remove(index);
-        let at = after
-            .and_then(|after| self.events.iter().position(|event| event.id == after))
-            .map_or(0, |index| index + 1);
         self.events.insert(at, event);
         if at != index && !self.reordered.iter().any(|event| event == id) {
             self.reordered.push(id.to_owned());
         }
         self.touch();
+        Ok(())
     }
 
     /// One press and one step of undo, not a dialog.
@@ -1706,7 +1726,10 @@ impl Book {
         id
     }
 
+    /// One event, to change: the book's revision moves first, so nothing kept by it (the page's
+    /// list, its pickers' events) keeps the old words. A change to save is `touch`'s.
     pub fn event_mut(&mut self, id: &str) -> Option<&mut Event> {
+        self.revision.advance();
         self.events.iter_mut().find(|event| event.id == id)
     }
 }
@@ -2115,7 +2138,9 @@ mod tests {
         assert!(timeline.event_unsaved(&event));
         timeline.save();
         assert!(!timeline.event_unsaved(&event));
-        timeline.place_after(&rest, Some(&event));
+        timeline
+            .place_after(&rest, &Place::After(event.clone()))
+            .unwrap();
         assert!(timeline.event_unsaved(&rest));
         assert!(!timeline.event_unsaved(&event));
         timeline.save();
@@ -2490,10 +2515,10 @@ mod tests {
         book.add(Kind::LongRest, None);
         book.add(Kind::Day, None);
         assert_eq!(day_numbers(&book.events), [0, 1, 1, 2]);
-        book.place_after(&first, None);
+        book.place_after(&first, &Place::Start).unwrap();
         assert_eq!(day_numbers(&book.events), [1, 1, 1, 2]);
         let order: Vec<_> = book.events.iter().map(|event| event.id.clone()).collect();
-        book.place_after(&first, None);
+        book.place_after(&first, &Place::Start).unwrap();
         assert_eq!(
             book.events
                 .iter()
@@ -3231,7 +3256,7 @@ mod tests {
         let rest = book.add(Kind::LongRest, one);
         book.remove(&rest);
         let other = book.add(Kind::Day, two);
-        book.place_after(&other, None);
+        book.place_after(&other, &Place::Start).unwrap();
         assert_eq!(book.events[0].id, other, "B's edit happened");
         assert_eq!(book.removed(), Some("Long rest"), "B's edit keeps A's Undo");
         assert_eq!(
@@ -3431,12 +3456,33 @@ mod tests {
         let first = book.add(Kind::Day, None);
         let second = book.add(Kind::Day, None);
         let third = book.add(Kind::LongRest, None);
-        book.place_after(&third, Some(&first));
+        book.place_after(&third, &Place::After(first.clone()))
+            .unwrap();
         assert_eq!(book.events[1].id, third);
-        book.place_after(&second, None);
+        book.place_after(&second, &Place::Start).unwrap();
         assert_eq!(book.events[0].id, second);
-        // Named after itself, or after what is gone, it goes first and is not lost.
-        book.place_after(&first, Some("gone"));
-        assert_eq!(book.events.len(), 3);
+        // Later in the list: straight after it.
+        book.place_after(&second, &Place::After(third.clone()))
+            .unwrap();
+        let order = |book: &Book| -> Vec<String> {
+            book.events.iter().map(|event| event.id.clone()).collect()
+        };
+        assert_eq!(order(&book), [first.clone(), third.clone(), second.clone()]);
+        // After what is gone, or after itself, it is refused with its reason, and nothing moves.
+        let changes = book.changes;
+        assert_eq!(
+            book.place_after(&second, &Place::After("gone".to_owned())),
+            Err("That event is no longer in the timeline. Nothing moved.")
+        );
+        assert_eq!(
+            book.place_after(&first, &Place::After(first.clone())),
+            Err("An event cannot go after itself. Nothing moved.")
+        );
+        assert!(book.place_after("gone", &Place::Start).is_err());
+        assert_eq!(order(&book), [first, third, second]);
+        assert_eq!(
+            book.changes, changes,
+            "a refused move changes nothing to save"
+        );
     }
 }

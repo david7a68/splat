@@ -513,11 +513,18 @@ pub(super) fn key(
         .row_focus
         .as_ref()
         .is_some_and(|focus| focus.is_focused(window));
+    // The list's keys are the rows of its table (`super::KEYS`), which the Keys panel lists.
+    let ctrl = keystroke.modifiers.secondary(cx);
+    let Some(entry) = kit::key_table::find(super::KEYS, &keystroke.key, keystroke.modifiers, ctrl)
+    else {
+        return false;
+    };
+    use super::EntryKey;
     // In the field only the moves are the list's: Enter and the caret keys stay the field's.
     if from_field
         && !matches!(
-            keystroke.key.as_str(),
-            "down" | "up" | "pagedown" | "pageup"
+            entry,
+            EntryKey::Down | EntryKey::Up | EntryKey::PageDown | EntryKey::PageUp
         )
     {
         return false;
@@ -525,16 +532,16 @@ pub(super) fn key(
     let page = library.keys.page(px(crate::design::ENTRY_ROW_HEIGHT), 10);
     let moved = if held {
         library.keys.key(keystroke, count, page, false)
-    } else if count == 0 || keystroke.modifiers.modified() {
+    } else if count == 0 {
         None
     } else {
-        match keystroke.key.as_str() {
-            "home" | "end" => library.keys.key(keystroke, count, page, false),
-            "down" | "up" | "pagedown" | "pageup" => {
+        match entry {
+            EntryKey::First | EntryKey::Last => library.keys.key(keystroke, count, page, false),
+            EntryKey::Down | EntryKey::Up | EntryKey::PageDown | EntryKey::PageUp => {
                 library.keys.select(selected.unwrap_or(0).min(count - 1));
                 Some(kit::ListKey::Moved)
             }
-            _ => None,
+            EntryKey::Open => None,
         }
     };
     match moved {

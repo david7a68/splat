@@ -123,6 +123,39 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     note::init(root, window, cx);
 }
 
+/// What a key of the Session page does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionKey {
+    List,
+}
+
+/// The Session page's keys: GPUI binds each row to its action (`bindings`).
+const KEYS: &[kit::KeyRow<SessionKey>] = &[kit::KeyRow {
+    action: SessionKey::List,
+    chords: &[kit::Chord::Ctrl("\\")],
+    words: "Show or hide the session list",
+}];
+
+/// GPUI's bindings of the page's keys (`gui::keys::bind`). The action acts only on this page
+/// (`SplatRoot::toggle_session_list`).
+pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
+    kit::key_table::bindings(
+        KEYS,
+        |key| match key {
+            SessionKey::List => vec![(
+                Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
+                None,
+            )],
+        },
+        cx,
+    )
+}
+
+/// The page's keys as the Keys panel shows them.
+pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
+    vec![kit::key_table::Section::new("On the Session page", KEYS)]
+}
+
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     // The width test of the page as it will draw, for `Ctrl+\` (`list_toggle_key`).
