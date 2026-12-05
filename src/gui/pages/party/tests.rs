@@ -299,6 +299,42 @@ fn a_party_made_by_hand() {
             "4",
             "Undo discard puts the typed level back"
         );
+
+        // Finding 10 of the review of PR 1110: at 960 px with Lookup open, the form takes the
+        // list's place with the page's width, and `Back to the party` gives the list back once
+        // the form holds no unsaved values.
+        if w < 1000.0 {
+            shell.press("ctrl-k");
+            assert!(
+                shell.update(|root, window, cx| root.side_width(window, cx).is_some()),
+                "Lookup is beside the page"
+            );
+            let name = shell.bounds("Name").expect("the form's Name field");
+            assert!(
+                name.size.width >= gpui::px(280.0),
+                "the form has room beside Lookup: {name:?}"
+            );
+            shell.capture(&format!("party__17-lookup-open__{w}x{h}"));
+            shell.click("Back to the party");
+            assert_eq!(
+                shell.read(|root| root
+                    .app
+                    .party
+                    .by_hand
+                    .form
+                    .as_ref()
+                    .and_then(|d| d.error.clone())),
+                Some(splat_party::members::SAVE_OR_DISCARD.to_owned()),
+                "Back waits for the unsaved level"
+            );
+            shell.click("Discard");
+            shell.click("Back to the party");
+            assert!(
+                shell.read(|root| root.app.party.by_hand.form.is_none()),
+                "Back gives the list back"
+            );
+            shell.capture(&format!("party__18-lookup-list__{w}x{h}"));
+        }
     }
 }
 

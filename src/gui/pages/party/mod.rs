@@ -168,11 +168,26 @@ fn body(
             Button::primary(id, words)
         }
     };
+    // The list takes about half the page beside its portraits: the page's own width, which
+    // the side panel and the rail's drag change.
+    let room = root.page_width(window, cx);
+    let list_width = (room * 0.46 + px(54.0)).clamp(px(384.0), px(624.0));
+    // The sheet's room: the page less the list at its drawn width (the DM's, when dragged)
+    // and the sheet's left gap.
+    let drawn = kit::edge::column_width("party_members", cx)
+        .map_or(list_width, px)
+        .clamp(px(384.0), px(694.0));
+    let sheet_room = room - drawn - crate::gui::theme::M;
+    // Too narrow for the form beside the list (Lookup open in a small window): the open form
+    // takes the list's place, and `Back to the party` gives the list back.
+    let narrow = sheet_room < FORM_LEAST;
     let by_hand = &mut root.app.party.by_hand;
     let hand_members = !by_hand.members().is_empty();
     let hand_open = by_hand.form.is_some();
-    // With no linked sheet open, the first member made by hand opens.
-    if !hand_open
+    // With no linked sheet open, the first member made by hand opens, where it has room beside
+    // the list.
+    if !narrow
+        && !hand_open
         && hand_members
         && (root.app.party.reader.selected.is_none() || root.app.party.reader.members.is_empty())
     {
@@ -258,17 +273,36 @@ fn body(
         return div().into_any_element();
     }
     let tonight = splat_party_page::tonight_words(&root.app.party).map(kit::help);
-    // The list takes about half the page beside its portraits: the page's own width, which
-    // the side panel and the rail's drag change.
-    let room = root.page_width(window, cx);
-    let list_width = (room * 0.46 + px(54.0)).clamp(px(384.0), px(624.0));
+    if narrow && let Some(pane) = by_hand::pane(root, cx) {
+        let back = kit::Button::quiet("party-hand-back", "Back to the party")
+            .icon(icons::HISTORY_BACK)
+            .line_start()
+            .on_click(cx.listener(|root, _, _, cx| {
+                root.app.party.by_hand.leave();
+                cx.notify();
+            }));
+        return div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(tonight)
+            .child(back)
+            .child(div().flex_1().min_h_0().child(pane))
+            .into_any_element();
+    }
+    if narrow && root.app.party.reader.members.is_empty() {
+        // Only members made by hand, and no room for a form beside them: the list alone, and
+        // a row opens its form in the list's place.
+        let list = list::list(root, room, cx);
+        return div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(tonight)
+            .child(div().flex_1().min_h_0().child(list))
+            .into_any_element();
+    }
     let list = list::list(root, list_width, cx);
-    // The sheet's room: the page less the list at its drawn width (the DM's, when dragged)
-    // and the sheet's left gap.
-    let drawn = kit::edge::column_width("party_members", cx)
-        .map_or(list_width, px)
-        .clamp(px(384.0), px(694.0));
-    let sheet_room = room - drawn - crate::gui::theme::M;
     let sheet = match by_hand::pane(root, cx) {
         Some(pane) => pane,
         None => sheet::view(root, connected, sheet_room, window, cx),
@@ -286,6 +320,9 @@ fn body(
         )
         .into_any_element()
 }
+
+/// The least room of the form made by hand beside the list: its widest line of numbers.
+const FORM_LEAST: gpui::Pixels = px(320.0);
 
 /// The party bar on the Session page while a session is played (`Splat::party_bar`), or `None`.
 /// It also sets `sessions.party_hidden`.

@@ -1267,6 +1267,14 @@ impl ByHand {
         }
     }
 
+    /// Close the open form for the list (`Back to the party`), unless it has unsaved values.
+    pub fn leave(&mut self) {
+        if self.may_leave() {
+            self.form = None;
+            self.selected = None;
+        }
+    }
+
     /// Close a new character's form that holds nothing typed (`Cancel`).
     pub fn cancel(&mut self) {
         if self.form.as_ref().is_some_and(|draft| draft.of.is_none()) && self.may_leave() {

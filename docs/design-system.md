@@ -4363,7 +4363,10 @@ under them. While two notes hold the character (a sync conflict), Save refuses w
 <name>. Keep one and delete the other, then save.`, and the values and both files stay. Discard puts the saved values back and says `Draft discarded.` with
 `Undo discard of <name>` (`new character` for a new one) under the save row, until the next edit, Save or Discard
 of that form or a change of its note; a Discard of another member leaves it. A new character's Discard empties the
-form, and Cancel closes it. Its row in the list has no portrait and says `Guest` for a guest. A note in
+form, and Cancel closes it. Where less than 320 px would stay for the form beside the list (Lookup open in a
+small window), the open form takes the list's place, with the quiet `Back to the party` at the line start above it,
+which waits like `Add a character` for unsaved values; with only members made by hand, the list then takes the
+page's width. Its row in the list has no portrait and says `Guest` for a guest. A note in
 `Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party
