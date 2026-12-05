@@ -144,9 +144,13 @@ pub(crate) fn page_empty(
 /// context and its key and action listeners. They hear a key while the page area holds the
 /// keyboard and while a control inside the page does. A new page does not compile until it says
 /// here which keys it has.
-pub(crate) fn keys(page: Page, area: Stateful<Div>, cx: &mut Context<SplatRoot>) -> Stateful<Div> {
-    match page {
-        Page::Run => run::page_keys(area, cx),
+pub(crate) fn keys(
+    root: &SplatRoot,
+    area: Stateful<Div>,
+    cx: &mut Context<SplatRoot>,
+) -> Stateful<Div> {
+    match root.app.page {
+        Page::Run => run::page_keys(root, area, cx),
         Page::Library => library::page_keys(area, cx),
         // The DM screen's keys are the root's, wherever the keyboard is (`screen::key_down`);
         // the others have keys only in their own controls (a field's Escape, a list's arrows),
@@ -178,10 +182,9 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         Page::Library => library::save_key(root, cx),
         Page::Campaign => campaigns::save_key(root, cx),
         Page::Party => party::save_key(root, cx),
-        // The campaign details form, while it is open.
-        Page::Settings => {
-            settings::campaign_list::save_details_key(root);
-        }
+        // The shown tab's form: the campaign details form while it is open, or Recording and
+        // processing's settings.
+        Page::Settings => settings::save_key(root),
         // No draft that Ctrl+S saves.
         Page::Screen | Page::Run => {}
     }

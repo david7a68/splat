@@ -110,8 +110,12 @@ pub(super) fn render(
             .into_any_element(),
         Body::Ledger(ledger) => ledger_body(root, ledger, window, cx),
     };
-    let mut pane = kit::Pane::new("encounters-list").flush().child(content);
-    for line in footer("encounters-list-footer", lines, cx) {
+    let scope = kit::UndoScope::new("encounters-list");
+    let mut pane = kit::Pane::new("encounters-list")
+        .flush()
+        .scope(&scope)
+        .child(content);
+    for line in footer("encounters-list-footer", &scope, lines, cx) {
         pane = pane.footer(line);
     }
     div()
