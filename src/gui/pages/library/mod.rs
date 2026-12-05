@@ -92,7 +92,7 @@ pub(crate) enum EntryKey {
 
 /// The Library list's keys: GPUI binds each row to its action in the `Library` context
 /// (`bindings`). A text field or the editor binds these keys in its own, deeper context first.
-const KEYS: &[kit::KeyRow<EntryKey>] = &[
+pub(super) const KEYS: &[kit::KeyRow<EntryKey>] = &[
     kit::KeyRow {
         action: EntryKey::Up,
         chords: &[kit::Chord::Plain("up")],

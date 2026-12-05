@@ -1026,6 +1026,24 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/gui/pages/world/mod.rs", 1),
         ],
     ),
+    // Ctrl+S has one owner, the app table's `Save` row, which binds the root's `Save`. A second
+    // Ctrl+S would save under a modal or save two drafts.
+    (
+        "KeyBinding::new(\"ctrl-s\"",
+        "Ctrl+S has one owner, the app table's `Save` row (`gui::keys::APP_KEYS`). Give the area a `save_key` that `gui::pages::save_key` calls.",
+        &[],
+    ),
+    (
+        "Chord::Ctrl(\"s\")",
+        "Ctrl+S has one owner, the app table's `Save` row (`gui::keys::APP_KEYS`). Give the area a `save_key` that `gui::pages::save_key` calls.",
+        &[("src/gui/keys.rs", 1)],
+    ),
+    // `key_table::bindings` is the one place that makes a binding from a row.
+    (
+        "KeyBinding::load(",
+        "A key is a row of a key table (`kit::key_table`): bind it with `key_table::bindings`.",
+        &[("src/gui/kit/key_table.rs", 1)],
+    ),
 ];
 
 #[cfg(test)]
