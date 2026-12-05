@@ -3304,13 +3304,20 @@ impl Sessions {
                 }
                 let destination = (destination_at == Some(index))
                     .then(|| super::recording_destination(settings, recording));
-                let confirm_again = (self
+                let confirm_again = self
                     .confirm_again
                     .as_ref()
-                    .is_some_and(|replace| replace.recording() == recording.path))
-                    .then(|| {
+                    .filter(|replace| replace.recording() == recording.path)
+                    .map(|replace| {
+                        // Where a review or warning goes that the new result has no place
+                        // for: the words come from the same `Bin` the job uses.
+                        let gone = if replace.to_trash() {
+                            "A review or warning that the new result does not have goes to the Trash."
+                        } else {
+                            "This disk has no Trash, so a review or warning that the new result does not have is deleted for good. You cannot undo this."
+                        };
                         format!(
-                            "This sends the raw transcript, this session’s name, notes and events to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. Events you added stay on the timeline.",
+                            "This sends the raw transcript, this session’s name, notes and events to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. {gone} Events you added stay on the timeline.",
                             super::processing_llm(settings)
                         )
                     });
@@ -3621,15 +3628,9 @@ impl Sessions {
             self.job_done = false;
             self.job_warned = false;
         }
-        let (tone, words) = match crate::sessions::delete_recording(&shown) {
-            Ok(deleted) if deleted.kept.is_empty() => {
-                (crate::design::Tone::Success, deleted.words())
-            }
-            // A file that changed since the ask keeps its words, and the DM reads its name.
-            Ok(deleted) => (crate::design::Tone::Warning, deleted.words()),
-            Err(error) => (crate::design::Tone::Error, error),
-        };
-        self.say(tone, words, None);
+        // The words name what became of each file: what went, what stayed and why.
+        let deleted = crate::sessions::delete_recording(&shown);
+        self.say(deleted.tone(), deleted.words(), None);
         self.refresh_recordings();
     }
 }

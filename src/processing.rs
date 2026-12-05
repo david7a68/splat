@@ -407,6 +407,9 @@ fn result_paths(recording: &Path) -> [PathBuf; 5] {
 pub struct Replace {
     recording: PathBuf,
     shown: Vec<(PathBuf, Option<splat_campaign::file_batch::Print>)>,
+    /// Where a result file goes that the new result has no place for (a review, a warning):
+    /// decided at the press, and the dialog's words come from it.
+    bin: splat_campaign::file_batch::trash::Bin,
 }
 
 impl Replace {
@@ -414,6 +417,9 @@ impl Replace {
     pub fn of(recording: &Path) -> Self {
         Self {
             recording: recording.to_owned(),
+            bin: splat_campaign::file_batch::trash::Bin::of(
+                recording.parent().unwrap_or(recording),
+            ),
             shown: result_paths(recording)
                 .into_iter()
                 .map(|path| {
@@ -431,6 +437,12 @@ impl Replace {
         &self.recording
     }
 
+    /// Whether a result file the new result has no place for goes to the Trash (else it is
+    /// deleted for good, and the dialog says so).
+    pub fn to_trash(&self) -> bool {
+        self.bin.is_trash()
+    }
+
     /// The print of the file at `path` as the dialog showed it, when it showed one.
     fn agreed(&self, path: &Path) -> Option<&splat_campaign::file_batch::Print> {
         self.shown
@@ -444,8 +456,12 @@ impl Replace {
 enum Base {
     /// No file when the job read it: the job may make one, only while none is there.
     Absent,
-    /// A file the DM agreed to replace, as the Process again dialog showed it.
-    Agreed(splat_campaign::file_batch::Print),
+    /// A file the DM agreed to replace, as the Process again dialog showed it, and where it goes
+    /// when the new result has no place for it.
+    Agreed(
+        splat_campaign::file_batch::Print,
+        splat_campaign::file_batch::trash::Bin,
+    ),
     /// The bytes this job last wrote there.
     Wrote(Vec<u8>),
     /// The job leaves the file as it is.
@@ -476,8 +492,12 @@ impl Output {
     fn read(path: PathBuf, replace: Option<&Replace>) -> (Self, Option<String>) {
         let (base, text) = match read_file(&path) {
             Ok(None) => (Base::Absent, None),
-            Ok(Some((_, text))) => match replace.and_then(|replace| replace.agreed(&path)) {
-                Some(print) => (Base::Agreed(*print), Some(text)),
+            Ok(Some((_, text))) => match replace.and_then(|replace| {
+                replace
+                    .agreed(&path)
+                    .map(|print| (*print, replace.bin.clone()))
+            }) {
+                Some((print, bin)) => (Base::Agreed(print, bin), Some(text)),
                 None => (Base::Kept(Kept::There), Some(text)),
             },
             Err(words) => (Base::Kept(Kept::Fault(format!("{words}."))), None),
@@ -492,7 +512,7 @@ impl Output {
 
     /// `text` at the file's path (`None`: no file there), as `base` allows.
     fn put(&mut self, text: Option<&str>) {
-        use splat_campaign::file_batch::{Refusal, Written, replace_seen, write};
+        use splat_campaign::file_batch::{Refusal, Written, discard_seen, replace_seen, write};
         let after = text.map(str::as_bytes);
         let written = match &self.base {
             Base::Kept(_) => {
@@ -502,7 +522,12 @@ impl Output {
             Base::Absent if after.is_none() => return,
             Base::Absent => write(&self.path, None, after),
             Base::Wrote(bytes) => write(&self.path, Some(bytes), after),
-            Base::Agreed(print) => replace_seen(&self.path, print, after),
+            Base::Agreed(print, bin) => match after {
+                Some(bytes) => replace_seen(&self.path, print, bytes),
+                // The DM's file (a review edited by hand) goes to the Trash, or for good as
+                // the dialog said.
+                None => discard_seen(&self.path, print, bin),
+            },
         };
         self.base = match written {
             // A folder the system did not confirm is not shown: a result file has no notice
@@ -1992,6 +2017,29 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("count")).unwrap().trim(),
             "2"
+        );
+        // Process again with a reply that has no review: the review the DM edited by hand goes
+        // to the Trash that the dialog's press found, with the DM's words.
+        let data = dir.path().join("data");
+        splat_campaign::file_batch::trash::set_test_trash(
+            splat_campaign::file_batch::trash::TestTrash {
+                data: Some(data.clone()),
+                top: None,
+            },
+        );
+        let review = review_path(&request.recording);
+        fs::write(&review, "My own review.").unwrap();
+        fs::write(dir.path().join("count"), "0").unwrap();
+        const NO_REVIEW: &str = "# Summary\n\n## Recap\n\nThe wolves came.\n\n# Marked transcript\n\n## 00:00:00\n\nThe wolves came.\n";
+        request.codex_program = fake_codex(dir.path(), &["Cleaned again.", NO_REVIEW], 0);
+        request.replace = Some(Replace::of(&request.recording));
+        assert!(request.replace.as_ref().unwrap().to_trash());
+        splat_campaign::file_batch::trash::set_test_trash(Default::default());
+        assert!(go(&request).is_ok());
+        assert!(!review.exists(), "the new result has no review");
+        assert_eq!(
+            fs::read_to_string(data.join("Trash/files").join(review.file_name().unwrap())).unwrap(),
+            "My own review."
         );
     }
 
