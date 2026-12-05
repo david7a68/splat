@@ -1011,12 +1011,20 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/screen/write.rs", 1),
         ],
     ),
-    // One owner of Ctrl+S: the root's `Save` binding, which asks the area shown
-    // (`gui::pages::save_key`). A page's own binding would save under a modal or save two drafts.
+    // A key exists only as a row of a key table (`kit::key_table`): GPUI binds the rows
+    // (`key_table::bindings`), and the Keys panel lists the same rows, so a key cannot work unseen.
+    // A hand-made binding is a key the panel does not name (and a second Ctrl+S would save under a
+    // modal or save two drafts). Left: a part's own keys in its own context (an open find bar, the
+    // Markdown source's marks, a form's Escape, a step of the ordered Escape).
     (
-        "KeyBinding::new(\"ctrl-s\"",
-        "Ctrl+S has one owner, the root's `Save` binding. Give the area a `save_key` that `gui::pages::save_key` calls.",
-        &[("src/gui/mod.rs", 1)],
+        "KeyBinding::new(",
+        "A key is a row of a key table (`kit::key_table`): bind it with `key_table::bindings` and list it in the page's `key_sections`, so the Keys panel names it.",
+        &[
+            ("src/gui/kit/find.rs", 3),
+            ("src/gui/kit/markdown_source.rs", 3),
+            ("src/gui/pages/sessions/form.rs", 1),
+            ("src/gui/pages/world/mod.rs", 1),
+        ],
     ),
 ];
 

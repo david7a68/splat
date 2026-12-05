@@ -191,7 +191,7 @@ pub(crate) fn render_account(
         let mut account_pane = Pane::new("settings-account")
             .flush()
             .child(account)
-            .child(version_line());
+            .child(about(cx));
         for line in footer("settings-account-footer", account_lines, cx) {
             account_pane = account_pane.footer(line);
         }
@@ -226,7 +226,7 @@ pub(crate) fn render_account(
                 .child(campaign_list::list(root, session, blocked, window, cx))
                 .child(account::compact(root, false, window, cx));
         }
-        column = column.child(version_line());
+        column = column.child(about(cx));
         let mut pane = Pane::new("settings-narrow")
             .flush()
             .scroll(&root.pages.settings.scroll)
@@ -246,11 +246,39 @@ pub(crate) fn render_account(
         .into_any_element()
 }
 
-/// `Splat 0.1.0`: one quiet line at the end of the account column.
-fn version_line() -> AnyElement {
+/// About Splat, at the end of the account column: `Splat 0.1.0`, then `Keys` (the Keys panel,
+/// as F1 opens it) and `Report a problem` (`gui::keys`), with what the report does.
+fn about(cx: &mut Context<SplatRoot>) -> AnyElement {
     div()
         .pt(L)
+        .flex()
+        .flex_col()
+        .gap(crate::gui::theme::XS)
         .child(kit::help(format!("Splat {}", crate::commands::VERSION)))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(L)
+                .child(
+                    kit::Button::quiet("settings-keys", "Keys")
+                        .icon(crate::gui::icons::KEYS)
+                        .density(crate::gui::theme::Density::Read)
+                        .line_start()
+                        .key("F1")
+                        .hint("The keys of each page and of every page")
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            crate::gui::keys::toggle(root, window, cx);
+                        })),
+                )
+                .child(crate::gui::keys::report_button(
+                    "settings-report-problem",
+                    cx,
+                )),
+        )
+        .child(kit::help(crate::gui::keys::REPORT_HINT))
         .into_any_element()
 }
 

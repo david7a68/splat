@@ -237,6 +237,25 @@ fn the_global_keys_open_and_close_panels() {
     );
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
+    // F1 opens the Keys panel and closes it; Escape closes it too. It lists the app's keys.
+    let keys_open = |shell: &mut Shell| shell.update(|_, _, cx| super::keys::open(cx));
+    shell.press("f1");
+    assert!(keys_open(&mut shell), "F1 opens the Keys panel");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Show or hide these keys"),
+        "the panel lists the app's keys"
+    );
+    shell.press("f1");
+    assert!(!keys_open(&mut shell), "F1 closes it");
+    shell.press("f1");
+    shell.press("escape");
+    assert!(!keys_open(&mut shell), "Escape closes it");
+    // Ctrl+, opens Settings.
+    shell.press("ctrl-,");
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Settings);
 }
 
 /// Escape: the root's order (an open menu, then Lookup) runs before a page's own Escape binding.
@@ -1617,6 +1636,15 @@ fn dialogs() {
         !shell.read(|root| root.app.confirm_close),
         "Enter keeps editing"
     );
+    assert!(shell.read(|root| root.app.library.dirty()));
+    // Ctrl+Q takes the close button's path: the same prompt, and the draft stays.
+    shell.press("ctrl-q");
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "Ctrl+Q asks first"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.confirm_close));
     assert!(shell.read(|root| root.app.library.dirty()));
     // Save and close writes the draft to its file and closes the window.
     let file = file_holding(shell.home(), "Ash Exposure");

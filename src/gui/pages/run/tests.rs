@@ -457,7 +457,8 @@ fn encounter_run_small() {
         "I puts the offer in Amount"
     );
 
-    // The Keys panel lists the key table at the narrowest window.
+    // The Keys panel lists the run's key table first at the narrowest window (the app's keys
+    // follow it), and Escape closes it.
     shell.click("Keys");
     assert!(
         shell
@@ -467,6 +468,11 @@ fn encounter_run_small() {
         "the panel names the row menu's keys"
     );
     shell.capture("encounter-run__09b-keys-panel__960x640");
+    shell.press("escape");
+    assert!(
+        shell.texts().iter().all(|(text, _)| text != "Shift+F10 or Menu"),
+        "Escape closes the Keys panel"
+    );
 }
 
 /// Setup: rows with their initiative, Roll NPCs, Begin combat waits for initiative, and typed

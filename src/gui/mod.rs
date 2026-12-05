@@ -29,6 +29,7 @@ pub mod icons;
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod kit;
+pub(crate) mod keys;
 pub mod pages;
 mod places;
 mod rail;
@@ -45,7 +46,7 @@ use crate::state_context::StateContext;
 use crate::{CampaignTab, Page, SettingsTab, Splat};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Render, Styled, Task, TitlebarOptions, Window, WindowBounds,
+    ParentElement, Render, Styled, Task, TitlebarOptions, Window, WindowBounds,
     WindowOptions, actions, div, prelude::*, px, size,
 };
 use std::time::Duration;
@@ -153,14 +154,8 @@ pub(crate) fn window_title(campaign: Option<&str>, page: Page) -> String {
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
     theme::install(cx);
-    cx.bind_keys([
-        KeyBinding::new("ctrl-k", ToggleLookup, None),
-        KeyBinding::new("ctrl-j", ToggleNotes, None),
-        KeyBinding::new("ctrl-t", ToggleTrackers, None),
-        KeyBinding::new("ctrl-\\", ToggleSessionList, None),
-        KeyBinding::new("escape", Dismiss, Some("SplatRoot")),
-        KeyBinding::new("ctrl-s", Save, Some("SplatRoot")),
-    ]);
+    // The app's keys and the page tables GPUI binds, from their rows only (`keys`).
+    keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings());
 }
@@ -243,7 +238,6 @@ impl SplatRoot {
         // Before the pages' own interceptors, so the root sees a key before they act on it.
         root._keys = root.watch_keys(window, cx);
         pages::init(&mut root, window, cx);
-        places::init(cx);
         root.watch_close(window, cx);
         root._poll = Some(root.start_poll(window, cx));
         root
@@ -1117,6 +1111,10 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_session_list))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(keys::toggle_keys))
+            .on_action(cx.listener(keys::quit))
+            .on_action(cx.listener(keys::open_settings))
+            .on_action(cx.listener(keys::full_screen))
             .on_action(cx.listener(places::back))
             .on_action(cx.listener(places::forward))
             // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).
@@ -1168,6 +1166,7 @@ impl Render for SplatRoot {
                 cx,
             ))
             .child(main)
+            .children(keys::layer(self, window, cx))
             .children(dialogs.into_iter().flatten())
     }
 }

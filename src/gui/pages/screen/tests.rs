@@ -5435,19 +5435,19 @@ fn arrange_mode_grids_tiles_and_row_height() {
         shell.bounds("tile Party").is_some(),
         "a press on the line under `Party` adds a Party tile"
     );
-    // `Keys` lists every key of the page's one table, the one the keys dispatch by.
-    shell.click("DM screen keys");
+    // `Keys` lists every key of the page's tables, the ones the keys dispatch by, and the app's.
+    shell.click("Keys");
     let words = painted(&mut shell);
-    for row in super::keys::KEYS {
-        assert!(
-            words.contains(row.keys) && words.contains(row.words),
-            "`Keys` lists {} ({}): {words}",
-            row.keys,
-            row.words
-        );
+    for section in crate::gui::keys::sections(crate::Page::Screen) {
+        for (keys, row) in section.lines() {
+            assert!(
+                words.contains(keys) && words.contains(row),
+                "`Keys` lists {keys} ({row}): {words}"
+            );
+        }
     }
     shell.capture("screen-arrange-band__01c-keys__1920x1080");
-    shell.click("DM screen keys");
+    shell.click("Keys");
     let added = shell.read(|root| {
         root.app.screen.screen().unwrap().grids()[1]
             .tiles()

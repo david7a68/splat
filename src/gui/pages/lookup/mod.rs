@@ -11,7 +11,7 @@ pub(crate) mod tests;
 use crate::gui::SplatRoot;
 use crate::history::Step;
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, MouseButton,
+    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, MouseButton,
     NavigationDirection, ParentElement, Styled, Window, actions, div,
 };
 
@@ -125,14 +125,10 @@ impl State {
 }
 
 /// Once, when the root is built. Alt+Left and Alt+Right are Lookup's only while the keyboard is
-/// inside it: the panel's frame and the DM screen's Lookup tile hold the `Lookup` context, and
-/// the root takes the action (`back`). Elsewhere the keys reach the window's history
-/// (`gui::places`).
+/// inside it: the app's key table binds them to `Back` and `Forward` in the `Lookup` context,
+/// which the panel's frame and the DM screen's Lookup tile hold, and the root takes the action
+/// (`back`). Elsewhere the keys reach the window's history (`gui::places`).
 pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    cx.bind_keys([
-        KeyBinding::new("alt-left", Back, Some("Lookup")),
-        KeyBinding::new("alt-right", Forward, Some("Lookup")),
-    ]);
     root.pages.lookup.panel_focus = Some(cx.focus_handle());
 }
 

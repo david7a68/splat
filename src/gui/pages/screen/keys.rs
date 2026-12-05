@@ -1,23 +1,20 @@
-//! The DM screen's keys, from one table ([`KEYS`]): the page dispatches each key by its row,
-//! and the band's `Keys` list ([`list`]) shows the same rows, so a key cannot work unseen or be
-//! shown and not work. F6 and Shift+F6 move the keyboard to the next and the previous tile in
+//! The DM screen's keys, from its tables ([`KEYS`], [`TILE_KEYS`], [`ARRANGE_KEYS`]): the page
+//! dispatches each key by its row, and the app's Keys panel (`gui::keys`) shows the same rows
+//! ([`sections`]), so a key cannot work unseen or be shown and not work. F6 and Shift+F6 move the keyboard to the next and the previous tile in
 //! reading order, and wrap; Alt+1 to Alt+9 go to tile N. Ctrl+PageDown and Ctrl+PageUp show the
 //! next and the previous grid and stop at the ends; Ctrl+1 to Ctrl+9 show grid N. Up and Down
 //! move between a tile's rows (`tile::step_rows`); any other key goes to the tile that holds the
 //! keyboard (`tiles::key`), but a character typed while a field has the keyboard is the field's.
-//! A row the tile dispatches ([`Chord::Tile`]) is in the table for the list only.
+//! A row the tile dispatches ([`Chord::Part`]) is in the table for the list only.
 //!
 //! The root's key listener calls [`key_down`] wherever the keyboard is (a rail item just
 //! pressed, Lookup beside the page). The keys act only on the grid the page shows: each takes
 //! the [`ShownGrid`] of the page's one [`View`], so with the empty state or a fault no key acts.
 use super::{tile, tiles};
-use crate::gui::theme::{Type, XS, colors};
+use crate::gui::kit::{Chord, KeyRow, key_table::Section};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{ShownGrid, TileKey, View};
-use gpui::{
-    AnyElement, Context, IntoElement, KeyDownEvent, Modifiers, ParentElement, Styled, Window, div,
-    px,
-};
+use gpui::{Context, KeyDownEvent, Window};
 
 /// What a key of the DM screen does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,256 +33,86 @@ pub(crate) enum Act {
     InTile,
 }
 
-/// When a row of the table acts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum When {
-    Always,
-    Play,
-    Arrange,
-}
-
-/// The keystroke a row takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Chord {
-    /// One named key with exactly these modifiers (Ctrl, Alt, Shift).
-    Key(&'static str, bool, bool, bool),
-    /// A digit 1 to 9 with exactly these modifiers (Ctrl, Alt).
-    Digit(bool, bool),
-    /// One of `keys`, with Shift or without (`shift`).
-    Any(&'static [&'static str], bool),
-    /// The tile dispatches it: the page passes it on.
-    Tile,
-}
-
-impl Chord {
-    fn takes(self, key: &str, m: Modifiers) -> bool {
-        let only = |control: bool, alt: bool, shift: bool| {
-            m.control == control && m.alt == alt && m.shift == shift && !m.platform && !m.function
-        };
-        match self {
-            Self::Key(named, control, alt, shift) => key == named && only(control, alt, shift),
-            Self::Digit(control, alt) => digit(key).is_some() && only(control, alt, false),
-            Self::Any(keys, shift) => keys.contains(&key) && only(false, false, shift),
-            Self::Tile => false,
-        }
-    }
-}
-
-/// One key of the DM screen: what it does, when, the keystroke, and its words in the list.
-pub(crate) struct Key {
-    pub act: Act,
-    pub when: When,
-    pub chord: Chord,
-    pub keys: &'static str,
-    pub words: &'static str,
-}
-
-const fn key(act: Act, when: When, chord: Chord, keys: &'static str, words: &'static str) -> Key {
-    Key {
-        act,
-        when,
-        chord,
-        keys,
+const fn row(action: Act, chords: &'static [Chord], words: &'static str) -> KeyRow<Act> {
+    KeyRow {
+        action,
+        chords,
         words,
     }
 }
 
-const ARROWS: &[&str] = &["left", "right", "up", "down"];
+/// The DM screen's keys in Play and in Arrange, in the order the page tries them.
+pub(crate) const KEYS: &[KeyRow<Act>] = &[
+    row(Act::NextTile, &[Chord::Plain("f6")], "Next tile"),
+    row(Act::PreviousTile, &[Chord::Shift("f6")], "Previous tile"),
+    row(Act::Tile, &[Chord::AltDigit], "Go to tile N"),
+    row(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
+    row(Act::PreviousGrid, &[Chord::Ctrl("pageup")], "Previous grid"),
+    row(Act::Grid, &[Chord::CtrlDigit], "Show grid N"),
+];
 
-/// The DM screen's keys, in the order the page tries them and the list shows them.
-pub(crate) const KEYS: &[Key] = &[
-    key(
-        Act::NextTile,
-        When::Always,
-        Chord::Key("f6", false, false, false),
-        "F6",
-        "Next tile",
-    ),
-    key(
-        Act::PreviousTile,
-        When::Always,
-        Chord::Key("f6", false, false, true),
-        "Shift+F6",
-        "Previous tile",
-    ),
-    key(
-        Act::Tile,
-        When::Always,
-        Chord::Digit(false, true),
-        "Alt+1 to Alt+9",
-        "Go to tile N",
-    ),
-    key(
-        Act::NextGrid,
-        When::Always,
-        Chord::Key("pagedown", true, false, false),
-        "Ctrl+PageDown",
-        "Next grid",
-    ),
-    key(
-        Act::PreviousGrid,
-        When::Always,
-        Chord::Key("pageup", true, false, false),
-        "Ctrl+PageUp",
-        "Previous grid",
-    ),
-    key(
-        Act::Grid,
-        When::Always,
-        Chord::Digit(true, false),
-        "Ctrl+1 to Ctrl+9",
-        "Show grid N",
-    ),
-    key(
+/// The keys of the tile that holds the keyboard, in Play: the tile takes them itself, and the
+/// page passes on every key that no row of [`KEYS`] took.
+pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
+    row(
         Act::InTile,
-        When::Play,
-        Chord::Tile,
-        "Up, Down",
+        &[Chord::Part("Up, Down")],
         "Move between a tile\u{2019}s rows",
     ),
-    key(
+    row(
         Act::InTile,
-        When::Play,
-        Chord::Tile,
-        "Enter",
+        &[Chord::Part("Enter")],
         "Do the row\u{2019}s action",
     ),
-    key(
+    row(
         Act::InTile,
-        When::Play,
-        Chord::Tile,
-        "Ctrl+Tab",
+        &[Chord::Part("Ctrl+Tab")],
         "Next tab; with Shift, the previous tab",
     ),
-    key(
-        Act::InTile,
-        When::Play,
-        Chord::Tile,
-        "Alt+N",
-        "Pin an entry as a tab",
-    ),
-    key(
-        Act::InTile,
-        When::Play,
-        Chord::Tile,
-        "1 to 9",
-        "Press quick action N",
-    ),
-    key(
-        Act::InTile,
-        When::Play,
-        Chord::Tile,
-        "Delete",
-        "Dismiss a Due notice",
-    ),
-    key(
+    row(Act::InTile, &[Chord::Part("Alt+N")], "Pin an entry as a tab"),
+    row(Act::InTile, &[Chord::Part("1 to 9")], "Press quick action N"),
+    row(Act::InTile, &[Chord::Part("Delete")], "Dismiss a Due notice"),
+];
+
+/// The keys of Arrange, for the tile that holds the keyboard (`arrange::key`).
+pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
+    row(Act::Arrange, &[Chord::Arrows], "Move the tile"),
+    row(
         Act::Arrange,
-        When::Arrange,
-        Chord::Any(ARROWS, false),
-        "Arrows",
-        "Move the tile",
-    ),
-    key(
-        Act::Arrange,
-        When::Arrange,
-        Chord::Any(ARROWS, true),
-        "Shift+arrows",
+        &[Chord::ShiftArrows],
         "Change the tile\u{2019}s size",
     ),
-    key(
+    row(Act::Arrange, &[Chord::Plain("delete")], "Remove the tile"),
+    row(Act::Arrange, &[Chord::Plain("enter")], "Done"),
+    row(
         Act::Arrange,
-        When::Arrange,
-        Chord::Key("delete", false, false, false),
-        "Delete",
-        "Remove the tile",
-    ),
-    key(
-        Act::Arrange,
-        When::Arrange,
-        Chord::Key("enter", false, false, false),
-        "Enter",
-        "Done",
-    ),
-    key(
-        Act::Arrange,
-        When::Arrange,
-        Chord::Key("escape", false, false, false),
-        "Escape",
+        &[Chord::Plain("escape")],
         "Drop the drag; with none, Done",
     ),
 ];
+
+/// The DM screen's keys as the Keys panel shows them: the page's, a tile's in Play, Arrange's.
+pub(crate) fn sections() -> Vec<Section> {
+    vec![
+        Section::new("On the DM screen", KEYS),
+        Section::in_mode("In a tile", "play", TILE_KEYS),
+        Section::in_mode("In Arrange", "arrange", ARRANGE_KEYS),
+    ]
+}
 
 /// The digit 1 to 9 a key names.
 fn digit(key: &str) -> Option<usize> {
     key.parse::<usize>().ok().filter(|n| (1..=9).contains(n))
 }
 
-/// The row of [`KEYS`] that takes `key` in this mode, if any.
-fn row_for(key: &str, m: Modifiers, arranging: bool) -> Option<&'static Key> {
-    KEYS.iter().find(|row| {
-        let now = match row.when {
-            When::Always => true,
-            When::Play => !arranging,
-            When::Arrange => arranging,
-        };
-        now && row.chord.takes(key, m)
-    })
-}
-
-/// The band's `Keys`: a quiet button that opens the list of [`KEYS`] in a raised layer.
-pub(super) fn button() -> AnyElement {
-    kit::Popover::new(
-        "screen-keys",
-        kit::Button::quiet("screen-keys-button", "Keys")
-            .icon(crate::gui::icons::KEYS)
-            .density(crate::gui::theme::Density::Read)
-            .name("DM screen keys"),
-        list(),
-    )
-    .into_any_element()
-}
-
-/// The `Keys` list: every row of [`KEYS`], by when it acts.
-fn list() -> AnyElement {
-    let c = colors();
-    let group = |when: When, heading: &'static str| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .child(kit::text(Type::Small, c.muted, heading))
-            .children(KEYS.iter().filter(move |row| row.when == when).map(|row| {
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap(XS)
-                    .child(div().w(px(144.0)).flex_none().child(kit::text(
-                        Type::Strong,
-                        c.text,
-                        row.keys,
-                    )))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(kit::text(Type::Body, c.text, row.words)),
-                    )
-            }))
-    };
-    kit::target(
-        div()
-            .flex()
-            .flex_col()
-            .gap(XS)
-            .p(XS)
-            .w(px(400.0))
-            .child(group(When::Always, "On the DM screen"))
-            .child(group(When::Play, "In a tile"))
-            .child(group(When::Arrange, "In Arrange")),
-        "Keys of the DM screen",
-    )
-    .into_any_element()
+/// The action of the row of the DM screen's tables that takes this key in this mode, if any.
+fn act_for(key: &str, m: gpui::Modifiers, arranging: bool) -> Option<Act> {
+    let ctrl = m.control && !m.platform && !m.function;
+    if m.function {
+        return None;
+    }
+    kit::key_table::find(KEYS, key, m, ctrl)
+        .or_else(|| arranging.then(|| kit::key_table::find(ARRANGE_KEYS, key, m, ctrl)).flatten())
 }
 
 /// The page's keys, while it is shown.
@@ -315,7 +142,7 @@ pub(crate) fn key_down(
     let number = digit(key);
     // A character typed in a field is the field's (`kit::field::typing`), wherever it is.
     let field_types = || typed(key) && !m.control && !m.alt && kit::field::typing(window);
-    let took = match row_for(key, m, arranging).map(|row| row.act) {
+    let took = match act_for(key, m, arranging) {
         Some(Act::NextTile) => step_tile(root, &shown, 1, window, cx),
         Some(Act::PreviousTile) => step_tile(root, &shown, -1, window, cx),
         Some(Act::Tile) => focus_tile(root, &shown, number.unwrap_or(1) - 1, window, cx),

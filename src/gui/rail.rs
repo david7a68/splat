@@ -1,6 +1,6 @@
 //! The rail (`Splat::rail`): the app's name, the campaign switcher, the DM screen, the Run slot,
 //! the pages, then at the bottom edge the status slot (it grows upward), Lookup, Notes, Settings
-//! and the account line. No rail target moves when a state comes or goes: the Run slot keeps one height in every
+//! with Keys at its end, and the account line. No rail target moves when a state comes or goes: the Run slot keeps one height in every
 //! state, and the bottom group keeps its place whatever the statuses say
 //! (`docs/design-system.md`, Space, shape and density).
 use super::{SplatRoot, icons, kit, theme};
@@ -483,7 +483,7 @@ fn rail_status(
         .into_any_element()
 }
 
-/// Lookup, Notes, Settings and the account line, at the rail's bottom edge.
+/// Lookup, Notes, Settings with Keys, and the account line, at the rail's bottom edge.
 fn lower_group(
     root: &mut SplatRoot,
     page: Option<Page>,
@@ -518,10 +518,31 @@ fn lower_group(
             .hint("This session’s notes, beside this page (Ctrl+J)")
             .on_click(cx.listener(|root, _, _, cx| root.notes_key(cx))),
         )
+        // Settings, and at its end `Keys`: the Keys panel opens from here on every page
+        // (`gui::keys`), in the same row, so the rail keeps its height.
         .child(
-            kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())
-                .selected(page == Some(Page::Settings))
-                .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Settings, cx))),
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(XS)
+                .child(
+                    div().flex_1().min_w_0().child(
+                        kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())
+                            .selected(page == Some(Page::Settings))
+                            .on_click(
+                                cx.listener(|root, _, _, cx| root.show_page(Page::Settings, cx)),
+                            ),
+                    ),
+                )
+                .child(
+                    kit::IconButton::new("nav-keys", icons::KEYS, "Keys")
+                        .hint("Keys of this page and of every page (F1)")
+                        .toggled(super::keys::open(cx))
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            super::keys::toggle(root, window, cx);
+                        })),
+                ),
         );
     // The account slot holds two `Small` lines, so a status that wraps never moves the others.
     let account = account.map(|account| rail_status(root, "rail-account", account, true, cx));

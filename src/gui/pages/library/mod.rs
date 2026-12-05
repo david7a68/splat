@@ -19,8 +19,7 @@ mod tests;
 use crate::Page;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
-    ParentElement, Styled, Window, actions, div, px,
+    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, Window, actions, div, px,
 };
 use std::sync::Arc;
 
@@ -76,18 +75,83 @@ pub struct State {
 }
 
 /// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    cx.bind_keys([
-        // A text field or the editor binds these keys in its own, deeper context first.
-        KeyBinding::new("up", RowUp, Some("Library")),
-        KeyBinding::new("down", RowDown, Some("Library")),
-        KeyBinding::new("pageup", RowPageUp, Some("Library")),
-        KeyBinding::new("pagedown", RowPageDown, Some("Library")),
-        KeyBinding::new("home", RowFirst, Some("Library")),
-        KeyBinding::new("end", RowLast, Some("Library")),
-        KeyBinding::new("enter", RowOpen, Some("Library")),
-        KeyBinding::new("space", RowOpen, Some("Library")),
-    ]);
+pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
+
+/// A key of the Library's entry list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntryKey {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    First,
+    Last,
+    Open,
+}
+
+/// The Library list's keys: GPUI binds each row to its action in the `Library` context
+/// (`bindings`). A text field or the editor binds these keys in its own, deeper context first.
+const KEYS: &[kit::KeyRow<EntryKey>] = &[
+    kit::KeyRow {
+        action: EntryKey::Up,
+        chords: &[kit::Chord::Plain("up")],
+        words: "The entry above",
+    },
+    kit::KeyRow {
+        action: EntryKey::Down,
+        chords: &[kit::Chord::Plain("down")],
+        words: "The entry below",
+    },
+    kit::KeyRow {
+        action: EntryKey::PageUp,
+        chords: &[kit::Chord::Plain("pageup")],
+        words: "A page of entries up",
+    },
+    kit::KeyRow {
+        action: EntryKey::PageDown,
+        chords: &[kit::Chord::Plain("pagedown")],
+        words: "A page of entries down",
+    },
+    kit::KeyRow {
+        action: EntryKey::First,
+        chords: &[kit::Chord::Plain("home")],
+        words: "The first entry",
+    },
+    kit::KeyRow {
+        action: EntryKey::Last,
+        chords: &[kit::Chord::Plain("end")],
+        words: "The last entry",
+    },
+    kit::KeyRow {
+        action: EntryKey::Open,
+        chords: &[kit::Chord::Plain("enter"), kit::Chord::Plain("space")],
+        words: "Open the entry",
+    },
+];
+
+/// GPUI's bindings of the list's keys (`gui::keys::bind`).
+pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
+    kit::key_table::bindings(
+        KEYS,
+        |key| {
+            let action: Box<dyn gpui::Action> = match key {
+                EntryKey::Up => Box::new(RowUp),
+                EntryKey::Down => Box::new(RowDown),
+                EntryKey::PageUp => Box::new(RowPageUp),
+                EntryKey::PageDown => Box::new(RowPageDown),
+                EntryKey::First => Box::new(RowFirst),
+                EntryKey::Last => Box::new(RowLast),
+                EntryKey::Open => Box::new(RowOpen),
+            };
+            vec![(action, Some("Library"))]
+        },
+        cx,
+    )
+}
+
+/// The Library's keys as the Keys panel shows them.
+pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
+    vec![kit::key_table::Section::new("In the Library list", KEYS)]
 }
 
 /// The entry the page shows in its reader, from the Library's state (`pages::end_heading_asks`):
