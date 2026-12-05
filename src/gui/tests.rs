@@ -308,17 +308,24 @@ fn the_kit_parts_work() {
     shell.click("id:g-kind");
     shell.click("Spell");
     assert_eq!(gallery(&mut shell, |g| format!("{:?}", g.kind)), "Some(1)");
-    // A press on another menu's trigger while one is open closes the first and opens the second
-    // with the same press.
+    // A press outside an open menu closes it and does nothing else: on another menu's trigger it
+    // opens nothing, and on a control it does not press it.
     shell.click("Packages");
     assert!(shell.bounds("Rename").is_some(), "the menu is open");
     shell.click("id:g-kind");
     assert!(shell.bounds("Rename").is_none(), "the menu closed");
     assert!(
-        shell.bounds("Spell").is_some(),
-        "the drop-down opened with the same press"
+        shell.bounds("Spell").is_none(),
+        "the press that closed the menu opened nothing"
     );
-    shell.press("escape");
+    shell.click("Packages");
+    shell.click("Remember my sign-in");
+    assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    assert_eq!(
+        gallery(&mut shell, |g| g.remember.to_string()),
+        "false",
+        "the press that closed the menu pressed nothing"
+    );
     // A pane that overflows shows its scroll bar all the time.
     assert_eq!(
         shell.update(|_, _, cx| gpui_component::Theme::global(cx).scrollbar_mode),
@@ -329,6 +336,42 @@ fn the_kit_parts_work() {
     shell.click("Rename");
     assert_eq!(gallery(&mut shell, |g| g.pressed.join(",")), "rename");
     assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    // A menu's keys: the first enabled item has the keyboard as it opens; Down and Up skip a
+    // blocked item and wrap; End and Home go to the ends; a letter goes to the next item that
+    // starts with it; Enter acts and closes the menu.
+    for (keys, acted) in [
+        ("down enter", "remove"),
+        ("up enter", "remove"),
+        ("end up enter", "rename"),
+        ("r enter", "remove"),
+        ("end home enter", "rename"),
+    ] {
+        shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").pressed.clear());
+        shell.click("Packages");
+        shell.press(keys);
+        assert_eq!(
+            gallery(&mut shell, |g| g.pressed.join(",")),
+            acted,
+            "{keys} in the menu"
+        );
+        assert!(shell.bounds("Rename").is_none(), "{keys} closed the menu");
+    }
+    // Escape gives the keyboard back to the button that opened the menu: Enter opens it again.
+    shell.click("Packages");
+    shell.press("down");
+    shell.capture("gpui-kit__02b-menu-keys__1200x800");
+    shell.press("escape");
+    assert!(shell.bounds("Rename").is_none(), "Escape closed the menu");
+    shell.press("enter");
+    assert!(
+        shell.bounds("Rename").is_some(),
+        "Enter on its button opened it"
+    );
+    shell.press("escape");
+    // A drop-down opens on its chosen item: Down goes to the one after it.
+    shell.click("id:g-kind");
+    shell.press("down enter");
+    assert_eq!(gallery(&mut shell, |g| format!("{:?}", g.kind)), "Some(2)");
     shell.click("Remember my sign-in");
     assert_eq!(gallery(&mut shell, |g| g.remember.to_string()), "true");
     shell.click("Rules and runs");

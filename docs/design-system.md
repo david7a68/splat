@@ -268,7 +268,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws the partly-chosen dash. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().on_click(f))` | A row's `⋯`, `New ▾`. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().key(words).on_click(f))` | A row's `⋯`, `New ▾`. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button |
@@ -301,6 +301,17 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 Menus, drop-downs and popovers keep which one is open in a GPUI global (`kit::menu`), so there is no
 open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, cx)` and
 `close_open_popup` exist for keys.
+
+- A press outside an open layer closes it and does nothing else: it presses no control under it and
+  opens no other menu. Every close (a choice, a press outside, Escape, the trigger) gives the keyboard
+  back to what had it when the layer opened.
+- A menu's keys (`MenuButton`, `Dropdown`, `StatusMenu`): as it opens, its chosen item, else its first
+  enabled one, has the keyboard. Down and Up move over the enabled items and wrap at the ends; Home and
+  End go to the first and the last; a typed letter or digit goes to the next enabled item whose words
+  start with it. Enter or Space acts and closes the menu. These keys come before a page's own keys
+  (the Library's Up, Down and Space). A blocked item takes no keyboard.
+- A menu item may show the key that does the same outside the menu (`MenuItem::key`, `F2`): faint
+  `Small` at the row's end, as a button's key.
 
 - A layer opens under its trigger, or above it when it does not fit below and there is more room above.
   It stays inside the pane body (above the footer, clear of the scroll bar's lane) or the side column that
@@ -348,7 +359,7 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   `Read` height and wrap their words inside the list. Groups of choices have a rule between them
   (`All`, then `D&D 2024` and the packages). One command may follow the choices below a rule
   (`Add campaign`).
-- With the keyboard: Enter or Space opens the list on the chosen row; the arrow keys and Tab move, and
+- With the keyboard: Enter or Space opens the list on the chosen row; the menu's keys above move, and
   the focused row is always in view; Enter or Space chooses; Escape closes. Focus then goes back to the
   control. A blocked drop-down closes its list, takes no choice or command, shows a lock and says why on
   hover and in its accessible description.

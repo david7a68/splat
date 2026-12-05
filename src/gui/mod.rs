@@ -251,7 +251,9 @@ impl SplatRoot {
                 cx.notify();
             }
         });
-        vec![lost, escape, activation]
+        // An open menu's keys (`kit::menu::watch_keys`).
+        let menu = kit::menu::watch_keys(cx);
+        vec![lost, escape, activation, menu]
     }
 
     /// The timer task between frames: when background work reported a change through the

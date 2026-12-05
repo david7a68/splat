@@ -7,8 +7,15 @@
 //!
 //! One layer is open at a time. The kit keeps which one in a GPUI global (`OpenPopup`), so a
 //! caller keeps no open flag: a press on the trigger opens or closes it, a press outside closes
-//! it, a choice closes it, and the root's Escape closes it (`escape_open_popup`; a layer with
-//! levels of its own closes its inner one first, `on_inner_escape`). The layer opens
+//! it and does nothing else, a choice closes it, and the root's Escape closes it
+//! (`escape_open_popup`; a layer with levels of its own closes its inner one first,
+//! `on_inner_escape`). Each close gives the keyboard back to what had it when the layer opened.
+//!
+//! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
+//! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
+//! the first and the last, a typed letter or digit goes to the next item whose words start with
+//! it, and Enter or Space acts. Each item keeps its own focus under its key, so the keyboard stays
+//! on the same item when the items around it change. The layer opens
 //! under its trigger, or above it when there is more room there, inside the pane or column that
 //! holds the trigger (`kit::layer`); a long one scrolls.
 use super::{OnClick, button::element_name, target, tooltip::tip};
@@ -18,25 +25,29 @@ use crate::gui::theme::{
     TypeExt, XS, colors,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Global, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Global, InteractiveElement,
+    IntoElement, KeyboardButton, KeyboardClickEvent, Keystroke, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 
 /// The drop-down frame's padding above and below its words (a two-line name fills 39 px).
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
-/// Which layer is open, and the layer that the last press outside closed with that press's
-/// place (so that press, when it lands on the same layer's trigger, does not open it again; on
-/// another trigger it opens that one).
+/// Which layer is open, what had the keyboard when it opened, and the open menu's keys.
 #[derive(Default)]
 pub struct OpenPopup {
     open: Option<ElementId>,
     /// What Escape closes first inside the open layer, as the layer last drew it
     /// (`on_inner_escape`).
     inner_escape: Option<(ElementId, InnerEscape)>,
-    closed: Option<(ElementId, Point<Pixels>)>,
+    /// What had the keyboard as the layer opened: it gets the keyboard back when the layer
+    /// closes (`close_layer`).
+    opener: Option<FocusHandle>,
+    /// The layer opened and its menu has not yet given the keyboard to an item (`items`).
+    focus_in: bool,
+    /// The open menu's enabled items, as the menu last drew them (`watch_keys`).
+    rows: Option<(ElementId, Rc<[MenuRow]>)>,
     /// The open layer was drawn from its trigger, in view, in the last frame.
     drawn: bool,
     /// The open layer opened since the last frame began, so it has not been drawn yet.
@@ -60,8 +71,9 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     }
     popup.drawn = false;
     popup.fresh = false;
-    // The open layer gives its inner Escape again as it draws.
+    // The open layer gives its inner Escape and its rows again as it draws.
     popup.inner_escape = None;
+    popup.rows = None;
 }
 
 /// While the open layer `id` draws: what Escape closes inside it first (a filter menu's open
@@ -118,59 +130,144 @@ pub fn any_open(cx: &App) -> bool {
 
 /// Close the open layer, if any; true when one closed. The root calls it on Escape first.
 pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
+    close_layer(window, cx)
+}
+
+/// Open the layer of `id` from code (a key that opens a menu).
+pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
+    open_layer(id.into(), window, cx);
+}
+
+/// The one way a layer opens: it keeps what had the keyboard, and its menu takes the keyboard
+/// as it draws.
+fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
+    let opener = window.focused(cx);
+    let popup = cx.default_global::<OpenPopup>();
+    popup.open = Some(id);
+    popup.opener = opener;
+    popup.focus_in = true;
+    popup.rows = None;
+    popup.fresh = true;
+    window.refresh();
+}
+
+/// The one way a layer closes on the DM's act (a choice, a press outside, Escape, its trigger):
+/// what had the keyboard as it opened gets it back. True when a layer was open.
+fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     let popup = cx.default_global::<OpenPopup>();
     let closed = popup.open.take().is_some();
+    let opener = popup.opener.take();
+    popup.focus_in = false;
+    popup.rows = None;
     if closed {
+        if let Some(opener) = opener {
+            window.focus(&opener, cx);
+        }
         window.refresh();
     }
     closed
 }
 
-/// Open the layer of `id` from code (a key that opens a menu).
-pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
-    let popup = cx.default_global::<OpenPopup>();
-    popup.open = Some(id.into());
-    popup.fresh = true;
-    window.refresh();
-}
-
-fn toggle(id: &ElementId, event: &ClickEvent, window: &mut Window, cx: &mut App) {
-    let popup = cx.default_global::<OpenPopup>();
-    let this_press = event.down_position();
-    if popup
-        .closed
-        .take()
-        .is_some_and(|(closed, at)| closed == *id && Some(at) == this_press)
-    {
-        // The press that closed this layer: it stays closed.
-        window.refresh();
-        return;
-    }
-    popup.open = if popup.open.as_ref() == Some(id) {
-        None
+fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
+    if is_open(id, cx) {
+        close_layer(window, cx);
     } else {
-        popup.fresh = true;
-        Some(id.clone())
-    };
-    window.refresh();
-}
-
-fn close(window: &mut Window, cx: &mut App) {
-    cx.default_global::<OpenPopup>().open = None;
-    window.refresh();
-}
-
-trait DownPosition {
-    fn down_position(&self) -> Option<Point<Pixels>>;
-}
-
-impl DownPosition for ClickEvent {
-    fn down_position(&self) -> Option<Point<Pixels>> {
-        match self {
-            ClickEvent::Mouse(mouse) => Some(mouse.down.position),
-            _ => None,
-        }
+        open_layer(id.clone(), window, cx);
     }
+}
+
+/// One enabled item of the open menu, for its keys.
+struct MenuRow {
+    focus: FocusHandle,
+    /// The first letter or digit of its words, in lower case (type-ahead).
+    initial: Option<char>,
+    act: Option<OnClick>,
+}
+
+/// The open menu's keys, before any binding of a page or a part (so the Library's Up, Down and
+/// Space, or the run's letters, do not take them): only while one of its items has the keyboard.
+/// The root keeps the subscription.
+pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
+    cx.intercept_keystrokes(|event, window, cx| {
+        if menu_key(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    })
+}
+
+/// The open menu's answer to `keystroke`; true when it took the key.
+fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+    let Some(rows) = cx
+        .try_global::<OpenPopup>()
+        .and_then(|popup| popup.rows.as_ref().map(|(_, rows)| rows.clone()))
+    else {
+        return false;
+    };
+    let Some(at) = rows.iter().position(|row| row.focus.is_focused(window)) else {
+        return false;
+    };
+    let mods = keystroke.modifiers;
+    if mods.control || mods.alt || mods.platform || mods.function {
+        return false;
+    }
+    let count = rows.len();
+    let to = match keystroke.key.as_str() {
+        "down" if !mods.shift => (at + 1) % count,
+        "up" if !mods.shift => (at + count - 1) % count,
+        "home" if !mods.shift => 0,
+        "end" if !mods.shift => count - 1,
+        key @ ("enter" | "space") if !mods.shift => {
+            let button = if key == "enter" {
+                KeyboardButton::Enter
+            } else {
+                KeyboardButton::Space
+            };
+            if let Some(act) = rows[at].act.clone() {
+                let event = ClickEvent::Keyboard(KeyboardClickEvent {
+                    button,
+                    bounds: gpui::Bounds::default(),
+                });
+                act(&event, window, cx);
+            }
+            return true;
+        }
+        _ => {
+            let Some(typed) = keystroke
+                .key_char
+                .as_deref()
+                .or(Some(keystroke.key.as_str()))
+                .and_then(single_char)
+                .filter(|c| c.is_alphanumeric())
+            else {
+                return false;
+            };
+            let typed = typed.to_lowercase().next().unwrap_or(typed);
+            let Some(to) = (1..=count)
+                .map(|step| (at + step) % count)
+                .find(|index| rows[*index].initial == Some(typed))
+            else {
+                // A letter no item starts with: the menu keeps it, so it acts on nothing under it.
+                return true;
+            };
+            to
+        }
+    };
+    window.focus(&rows[to].focus, cx);
+    window.refresh();
+    true
+}
+
+fn single_char(words: &str) -> Option<char> {
+    let mut chars = words.chars();
+    chars.next().filter(|_| chars.next().is_none())
+}
+
+/// The first letter or digit of `words`, in lower case.
+fn initial(words: &str) -> Option<char> {
+    words
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .and_then(|c| c.to_lowercase().next())
 }
 
 /// The raised surface of a layer over the page (a menu, a popover, the note's `/` menu): the
@@ -201,11 +298,13 @@ fn frame(id: ElementId, content: AnyElement, widest: Pixels, tallest: Pixels) ->
         .p(XS)
         .occlude()
         .role(gpui::Role::Menu)
-        .on_mouse_down_out(move |event, window, cx| {
-            let popup = cx.default_global::<OpenPopup>();
-            popup.open = None;
-            popup.closed = Some((layer.clone(), event.position));
-            window.refresh();
+        // A press outside closes the layer and does nothing else: it reaches no control under
+        // it (it stops in the capture phase, before any control's press).
+        .on_mouse_down_out(move |_, window, cx| {
+            if is_open(&layer, cx) {
+                close_layer(window, cx);
+                cx.stop_propagation();
+            }
         })
         .child(content)
         .into_any_element()
@@ -238,6 +337,7 @@ pub struct MenuItem {
     blocked: Option<SharedString>,
     destructive: bool,
     rule_before: bool,
+    key: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
@@ -257,8 +357,16 @@ impl MenuItem {
             blocked: None,
             destructive: false,
             rule_before: false,
+            key: None,
             on_click: None,
         }
+    }
+
+    /// The key that does the same outside the menu (`Ctrl+S`), shown at the row's end in faint
+    /// `Small`, as a button's key is.
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 
     /// A rule above this item: it starts a new group.
@@ -298,10 +406,31 @@ impl MenuItem {
         self
     }
 
-    fn render(self, menu: &ElementId, icon_slot: bool) -> AnyElement {
+    /// The item's element, and its row for the menu's keys while it is enabled.
+    fn render(
+        self,
+        menu: &ElementId,
+        icon_slot: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (AnyElement, Option<MenuRow>) {
         let c = colors();
         let enabled = self.blocked.is_none();
         let id = ElementId::NamedChild(std::sync::Arc::new(menu.clone()), self.id.clone());
+        // The item's own keyboard focus, kept under its key, so the menu's keys move it by the
+        // item and not by its place.
+        let focus = window
+            .use_keyed_state(
+                ElementId::NamedChild(
+                    std::sync::Arc::new(id.clone()),
+                    SharedString::new_static("focus"),
+                ),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone()
+            .tab_stop(enabled);
         let words_color = if !enabled {
             c.disabled
         } else if self.destructive {
@@ -322,8 +451,7 @@ impl MenuItem {
             .px(S)
             .rounded(RADIUS_CONTROL)
             .text_color(words_color)
-            .focusable()
-            .tab_stop(enabled)
+            .track_focus(&focus)
             .role(gpui::Role::MenuItem)
             .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.label.clone())
@@ -350,16 +478,38 @@ impl MenuItem {
                     .min_w_0()
                     .ty(Type::Body)
                     .child(self.label.clone()),
-            );
+            )
+            .when_some(self.key, |row, key| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .pl(S)
+                        .ty(Type::Small)
+                        .text_color(c.faint)
+                        .child(key),
+                )
+            });
+        // A choice closes the menu (the keyboard goes back to its opener), then acts: by a
+        // press, or by Enter or Space from the menu's keys.
+        let act: Option<OnClick> = self.on_click.map(|on_click| {
+            Rc::new(
+                move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    close_layer(window, cx);
+                    on_click(event, window, cx);
+                },
+            ) as OnClick
+        });
         if enabled {
             row = row.cursor_pointer().hover(|s| s.bg(c.hover));
-            if let Some(on_click) = self.on_click {
-                row = row.on_click(move |event, window, cx| {
-                    close(window, cx);
-                    on_click(event, window, cx);
-                });
+            if let Some(act) = act.clone() {
+                row = row.on_click(move |event, window, cx| act(event, window, cx));
             }
         }
+        let keys = enabled.then(|| MenuRow {
+            focus,
+            initial: initial(&self.label),
+            act,
+        });
         let mut item = div()
             .flex()
             .flex_col()
@@ -382,19 +532,41 @@ impl MenuItem {
             Some(true) => target(item, format!("{} (checked)", self.label)),
             _ => item,
         };
-        target(item, element_name(&id)).into_any_element()
+        (target(item, element_name(&id)).into_any_element(), keys)
     }
 }
 
-/// The menu's column of items.
-fn items(menu: &ElementId, items: Vec<MenuItem>) -> Div {
+/// The menu's column of items. While the menu is open, it gives its enabled items to the menu's
+/// keys (`watch_keys`), and as it opens its chosen item, else its first enabled one, takes the
+/// keyboard.
+fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> Div {
     let icon_slot = items
         .iter()
         .any(|item| item.icon.is_some() || item.checked.is_some());
-    div()
-        .flex()
-        .flex_col()
-        .children(items.into_iter().map(|item| item.render(menu, icon_slot)))
+    let mut elements = Vec::with_capacity(items.len());
+    let mut rows = Vec::new();
+    let mut chosen = None;
+    for item in items {
+        let checked = item.checked == Some(true);
+        let (element, row) = item.render(menu, icon_slot, window, cx);
+        elements.push(element);
+        if let Some(row) = row {
+            if checked && chosen.is_none() {
+                chosen = Some(rows.len());
+            }
+            rows.push(row);
+        }
+    }
+    let popup = cx.default_global::<OpenPopup>();
+    if popup.open.as_ref() == Some(menu) {
+        let take = std::mem::take(&mut popup.focus_in);
+        let first = rows.get(chosen.unwrap_or(0)).map(|row| row.focus.clone());
+        popup.rows = Some((menu.clone(), rows.into()));
+        if take && let Some(first) = first {
+            window.focus(&first, cx);
+        }
+    }
+    div().flex().flex_col().children(elements)
 }
 
 /// A button that opens a menu under it.
@@ -459,12 +631,11 @@ impl MenuButton {
 }
 
 impl RenderOnce for MenuButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
         let id = self.id.clone();
-        let toggle = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-            toggle(&id, event, window, cx)
-        };
+        let toggle =
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let trigger = match self.trigger {
             MenuTrigger::Button(button) => button.on_click(toggle).into_any_element(),
             MenuTrigger::Icon(button) => button.on_click(toggle).into_any_element(),
@@ -487,7 +658,7 @@ impl RenderOnce for MenuButton {
                     .flex()
                     .flex_col()
                     .children(heading)
-                    .child(items(&self.id, self.items)),
+                    .child(items(&self.id, self.items, window, cx)),
             )
         } else {
             menu
@@ -699,7 +870,7 @@ impl RenderOnce for Dropdown {
             trigger = trigger
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
-                .on_click(move |event, window, cx| toggle(&toggle_id, event, window, cx));
+                .on_click(move |_, window, cx| toggle(&toggle_id, window, cx));
         }
         let trigger = target(trigger, self.name.clone());
         let trigger = target(trigger, element_name(&self.id));
@@ -738,7 +909,7 @@ impl RenderOnce for Dropdown {
             .when(self.width.is_none(), |column| column.w_full())
             .child(trigger);
         if open && enabled {
-            open_from(column, &self.id, true, items(&self.id, choices))
+            open_from(column, &self.id, true, items(&self.id, choices, window, cx))
         } else {
             column
         }
@@ -803,9 +974,8 @@ impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
         let id = self.id.clone();
-        let toggle = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-            toggle(&id, event, window, cx)
-        };
+        let toggle =
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let trigger = match self.trigger {
             Trigger::Button(button) => button.on_click(toggle).into_any_element(),
             Trigger::Status(link) => link.on_click(toggle).into_any_element(),
@@ -849,17 +1019,22 @@ impl StatusMenu {
 }
 
 impl RenderOnce for StatusMenu {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
         let id = self.id.clone();
         let trigger = super::status_link(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "trigger".into()),
             self.status,
         )
-        .on_click(move |event, window, cx| toggle(&id, event, window, cx));
+        .on_click(move |_, window, cx| toggle(&id, window, cx));
         let menu = div().flex().flex_col().child(trigger);
         if open {
-            open_from(menu, &self.id, false, items(&self.id, self.items))
+            open_from(
+                menu,
+                &self.id,
+                false,
+                items(&self.id, self.items, window, cx),
+            )
         } else {
             menu
         }

@@ -149,13 +149,15 @@ pub(crate) fn render(
             .item(
                 kit::MenuItem::new("Rename")
                     .icon(icons::EDIT)
+                    .key("F2")
                     .on_click(cx.listener(press("rename"))),
             )
             .item(kit::MenuItem::new("Move up").blocked(Some("Already first.")))
             .item(
                 kit::MenuItem::new("Remove")
                     .icon(icons::REMOVE)
-                    .destructive(),
+                    .destructive()
+                    .on_click(cx.listener(press("remove"))),
             ),
         );
     let messages = div()
