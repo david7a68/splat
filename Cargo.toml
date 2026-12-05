@@ -83,6 +83,9 @@ gpui-component = "0.11"
 # window's text selection that the Reader's words join (`kit::markdown::select`).
 gpui-base = "0.11"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+tikv-jemallocator = "0.7.0"
+
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "0.3.14", features = ["test-support"] }
 gpui_platform = { package = "gpui-pre-platform", version = "0.3.14", features = ["wayland", "x11", "test-support"] }
@@ -107,10 +110,17 @@ proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 proptest-state-machine = "0.3"
 
-# Test builds only. jemalloc returns freed memory and scales across the visual
-# suite's workers; it does not build with MSVC.
-[target.'cfg(not(target_env = "msvc"))'.dev-dependencies]
+# The visual suite also uses jemalloc on other platforms that support it.
+[target.'cfg(all(not(target_os = "linux"), not(target_env = "msvc")))'.dev-dependencies]
 tikv-jemallocator = "0.7.0"
+
+# Minimize code pages for the desktop shell and catalogue. Parsers and the renderer
+# keep their regular release settings.
+[profile.release.package.splat]
+opt-level = "s"
+
+[profile.release.package.splat-content-ui]
+opt-level = "s"
 
 # Keep clean project builds small; preserve dependency runtime performance.
 [profile.dev]

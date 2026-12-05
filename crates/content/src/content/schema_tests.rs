@@ -123,8 +123,8 @@ fn writer_keeps_models_and_exact_output_for_every_note_kind() {
             assert_eq!(fields, *after.fields, "{}", path.display());
         }
         assert_eq!(
-            serde_json::to_value(before.inventory).unwrap(),
-            serde_json::to_value(after.inventory).unwrap()
+            serde_json::to_value(&before.inventory).unwrap(),
+            serde_json::to_value(&after.inventory).unwrap()
         );
     }
     assert_eq!(

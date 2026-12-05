@@ -71,7 +71,10 @@ impl Party {
     fn tick_combat(&mut self, ctx: &StateContext, session: Option<Session>, visible: bool) {
         self.combat.keep_all_unsent();
         let Some((id, campaign)) = self.reader.selected.clone().and_then(|id| {
-            let campaign = self.reader.sheets.get(&id)?.source.campaign_id.clone();
+            if !self.reader.sheets.contains_key(&id) {
+                return None;
+            }
+            let campaign = self.reader.remote_campaign()?.to_owned();
             Some((id, campaign))
         }) else {
             self.combat.stop();
@@ -104,7 +107,9 @@ impl Party {
                     }
                     self.reader.save_campaign_copy(&id, &record);
                 }
-                self.reader.sheets.insert(id, record);
+                self.reader
+                    .sheets
+                    .insert(id, crate::party_sync::StoredSheet::live(record));
                 self.reader.glances_changed();
             }
             self.combat.updated = false;
@@ -146,7 +151,7 @@ impl Party {
 
     /// The Party page's copy of a character, for the run's side panel.
     pub fn sheet(&self, id: &str) -> Option<&EntitySnapshot> {
-        self.reader.sheets.get(id)
+        self.reader.sheet(id)
     }
 
     /// Where tonight's fights left this character, if they did.
@@ -169,7 +174,7 @@ impl Party {
         self.reader
             .members
             .iter()
-            .filter_map(|member| self.reader.sheets.get(&member.id))
+            .filter_map(|member| self.reader.sheet(&member.id))
             .map(|record| record.definition.splat_id)
             .collect()
     }
@@ -197,7 +202,7 @@ impl Party {
             .members
             .iter()
             .map(|member| {
-                let record = self.reader.sheets.get(&member.id);
+                let record = self.reader.sheet(&member.id);
                 let in_run = record.and_then(|r| run.get(&r.definition.splat_id));
                 let (hp, temp) = in_run
                     .map(|row| (row.hp, row.temporary_hp))

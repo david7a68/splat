@@ -4,7 +4,6 @@ use include_dir::{Dir, File};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use splat_assets::{CONTRACTS, COVERAGE};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -71,6 +70,9 @@ fn hash(text: &str) -> String {
 
 /// Validate authored status declarations; neither status grants execution.
 pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
+    if let Some(report) = entry.fields.validated_conversion() {
+        return report.map(Some);
+    }
     let Some(value) = field(&entry.fields, "splat_conversion") else {
         if field(&entry.fields, "splat_clauses").is_some() {
             return Err("splat_clauses requires splat_conversion".into());
@@ -238,7 +240,7 @@ fn parse_entries() -> Result<Vec<Entry>, String> {
             files
                 .par_iter()
                 .map(|file| {
-                    Entry::parse(
+                    Entry::parse_embedded(
                         &format!("definitions/{}", file.path().display()),
                         file.contents_utf8().ok_or("Definition must be UTF-8")?,
                     )
@@ -248,8 +250,8 @@ fn parse_entries() -> Result<Vec<Entry>, String> {
         },
         || {
             let (coverage, registry) = rayon::join(
-                || serde_json::from_str::<serde_json::Value>(COVERAGE),
-                || read_registry(CONTRACTS),
+                || serde_json::from_str::<serde_json::Value>(&splat_assets::coverage()),
+                || read_registry(&splat_assets::contracts()),
             );
             Ok::<_, String>((
                 coverage.map_err(|e| e.to_string())?,
@@ -314,6 +316,7 @@ fn attach_reports(
     if interfaces.len() != registry.contracts.len() {
         return Err("Duplicate contract definition".into());
     }
+    let fields = super::fields::FieldPool::default();
     entries.par_iter_mut().try_for_each(|entry| {
         let record = entry
             .key
@@ -347,6 +350,7 @@ fn attach_reports(
             contract.validate(entry)?;
         }
         conversion(entry)?;
+        entry.fields.pack(&fields, true);
         Ok(())
     })
 }

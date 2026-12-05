@@ -32,6 +32,8 @@ mod reading;
 #[cfg(any(test, feature = "test-support"))]
 pub mod work;
 pub use reading::Reading;
+mod fields;
+pub use fields::{ConversionHeading, Fields};
 pub mod formats;
 pub mod layout;
 pub mod list_formats;
@@ -41,6 +43,8 @@ mod model;
 pub mod spell_rolls;
 pub use markdown::{body_text, inline_text};
 mod shared;
+mod shared_text;
+pub use shared_text::SharedText;
 pub mod stat_blocks;
 pub use shared::validate_with_builtin;
 mod table_mapping;
@@ -54,14 +58,18 @@ mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "EntryWire")]
-pub struct Entry {
+pub struct Entry(Arc<EntryData>);
+
+/// All views of a parsed note share one record. Editing a view gives it a private copy.
+#[derive(Debug, Clone, Serialize)]
+pub struct EntryData {
     pub path: String,
     pub id: Uuid,
     pub key: Option<String>,
     pub name: String,
     pub kind: String,
     pub fields: Fields,
-    pub body: String,
+    pub body: SharedText,
     /// Physical source line of the body, for flags resolved after all notes load.
     #[serde(skip)]
     pub body_line: usize,
@@ -69,6 +77,26 @@ pub struct Entry {
     pub inventory_containers: Vec<String>,
     #[serde(default)]
     pub flags: Vec<layout::Flag>,
+}
+
+impl From<EntryData> for Entry {
+    fn from(data: EntryData) -> Self {
+        Self(Arc::new(data))
+    }
+}
+
+impl std::ops::Deref for Entry {
+    type Target = EntryData;
+
+    fn deref(&self) -> &EntryData {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Entry {
+    fn deref_mut(&mut self) -> &mut EntryData {
+        Arc::make_mut(&mut self.0)
+    }
 }
 
 // Saved runs contain parsed entry copies. They obey the same schema boundary as notes.
@@ -80,7 +108,7 @@ struct EntryWire {
     name: String,
     kind: String,
     fields: Fields,
-    body: String,
+    body: SharedText,
     inventory: Vec<InventoryRow>,
     inventory_containers: Vec<String>,
     #[serde(default)]
@@ -93,7 +121,7 @@ impl TryFrom<EntryWire> for Entry {
             Some(2) => {}
             _ => return Err("Unsupported content schema; expected 2".into()),
         }
-        let entry = Self {
+        let entry = Self::from(EntryData {
             path: wire.path,
             id: wire.id,
             key: wire.key,
@@ -105,35 +133,9 @@ impl TryFrom<EntryWire> for Entry {
             inventory: wire.inventory,
             inventory_containers: wire.inventory_containers,
             flags: wire.flags,
-        };
+        });
         entry.validate_shape()?;
         Ok(entry)
-    }
-}
-
-/// Parsed fields are read repeatedly by independent catalogues and app views.
-/// Share their nested YAML values until a caller edits its own entry.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Fields(Arc<Mapping>);
-
-impl From<Mapping> for Fields {
-    fn from(fields: Mapping) -> Self {
-        Self(Arc::new(fields))
-    }
-}
-
-impl std::ops::Deref for Fields {
-    type Target = Mapping;
-
-    fn deref(&self) -> &Mapping {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Fields {
-    fn deref_mut(&mut self) -> &mut Mapping {
-        Arc::make_mut(&mut self.0)
     }
 }
 
@@ -268,17 +270,20 @@ fn identity(fields: &Mapping) -> Result<Identity, String> {
 }
 
 /// A note's text with one line ending, its properties, and where they end after the first line.
-struct Front {
-    text: String,
+struct Front<'a> {
+    text: std::borrow::Cow<'a, str>,
     fields: Mapping,
     end: usize,
 }
 
-fn front(text: &str) -> Result<Front, String> {
-    let text = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .replace("\r\n", "\n");
+fn front(text: &str) -> Result<Front<'_>, String> {
+    use std::borrow::Cow;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = if text.as_bytes().contains(&b'\r') {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(text)
+    };
     let rest = text
         .strip_prefix("---\n")
         .ok_or("Missing YAML frontmatter")?;
@@ -303,6 +308,15 @@ pub fn note_id(text: &str) -> Option<Uuid> {
 
 impl Entry {
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
+        Self::parse_text(path, text, None)
+    }
+
+    fn parse_embedded(path: &str, text: &'static str) -> Result<Self, String> {
+        let source = SharedText::embedded(text);
+        Self::parse_text(path, text, Some(&source))
+    }
+
+    fn parse_text(path: &str, text: &str, source: Option<&SharedText>) -> Result<Self, String> {
         #[cfg(any(test, feature = "test-support"))]
         work::entry_work(work::EntryWork::Parse);
         let Front {
@@ -321,25 +335,22 @@ impl Entry {
             kind,
             key,
         } = identity(&fields)?;
-        let body = rest.get(end + 5..).unwrap_or("").to_owned();
+        let body = rest.get(end + 5..).unwrap_or("");
         let tables = stat_blocks::owns(
             &kind,
             fields.contains_key("splat_character") || body.contains("path=splat_payload"),
         );
         if tables {
-            markdown::read(
-                &stat_blocks::without_marked_stats(&body, &kind),
-                &mut fields,
-            )?;
+            markdown::read(&stat_blocks::without_marked_stats(body, &kind), &mut fields)?;
         } else {
-            markdown::read(&body, &mut fields)?;
+            markdown::read(body, &mut fields)?;
         }
         let flags = formats::read(&text, &mut fields);
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
-        let (inventory, inventory_containers) = inventory(&body)?;
-        let entry = Self {
+        let (inventory, inventory_containers) = inventory(body)?;
+        let entry = Self::from(EntryData {
             path: path.into(),
             id,
             key,
@@ -351,11 +362,16 @@ impl Entry {
                 .filter(|b| *b == b'\n')
                 .count()
                 + 1,
-            body,
+            body: match source {
+                Some(source) if matches!(&text, std::borrow::Cow::Borrowed(_)) => {
+                    source.suffix(body.len())
+                }
+                _ => body.into(),
+            },
             inventory,
             inventory_containers,
             flags,
-        };
+        });
         entry.validate_shape()?;
         entry.reading()?;
         character::validate(&entry)?;
@@ -363,7 +379,9 @@ impl Entry {
         Ok(entry)
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
-        field(&self.fields, "splat_reference").and_then(Value::as_mapping)
+        self.fields
+            .get("splat_reference")
+            .and_then(Value::as_mapping)
     }
     pub fn category(&self) -> &str {
         self.reference_metadata()
@@ -692,8 +710,13 @@ fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
 /// Required content references, excluding provenance and optional selections.
 /// Engine contract names are not content entry references.
 pub fn required_references(entry: &Entry) -> Result<Vec<Reference>, String> {
-    if let Some(raw) = entry
-        .fields
+    let mut result = entry.fields.references()?;
+    result.extend(entry.inventory.iter().map(|row| row.item.clone()));
+    Ok(result)
+}
+
+fn field_references(fields: &Mapping) -> Result<Vec<Reference>, String> {
+    if let Some(raw) = fields
         .get("splat_requires")
         .and_then(Value::as_sequence)
         .and_then(|values| values.iter().find_map(Value::as_str))
@@ -701,7 +724,7 @@ pub fn required_references(entry: &Entry) -> Result<Vec<Reference>, String> {
         return Err(format!("Requirement {raw} needs a catalogue match"));
     }
     let mut result = Vec::new();
-    for (_, value) in entry.fields.iter().filter(|(key, _)| {
+    for (_, value) in fields.iter().filter(|(key, _)| {
         key.as_str().is_some_and(|key| {
             key.starts_with("splat_")
                 && ![
@@ -719,7 +742,6 @@ pub fn required_references(entry: &Entry) -> Result<Vec<Reference>, String> {
         // The fields are named splat_*, so the top level is never a reference itself.
         references(value, &mut result)?;
     }
-    result.extend(entry.inventory.iter().map(|r| r.item.clone()));
     Ok(result)
 }
 
@@ -753,7 +775,12 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             error(&e.path, format!("Duplicate key {key}"))
         }
         if ["package", "campaign"].contains(&e.kind.as_str()) {
-            match string(&e.fields, "splat_namespace") {
+            match e
+                .fields
+                .get("splat_namespace")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "splat_namespace must be a string".to_owned())
+            {
                 Ok(ns) => {
                     if !namespaces.insert(ns) {
                         error(&e.path, format!("Duplicate namespace {ns}"))
@@ -769,38 +796,39 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
     };
     for &e in entries {
         let mut refs = Vec::new();
-        let mut required_fields: Vec<_> = e
-            .fields
-            .iter()
-            .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
-            .collect();
-        // Provenance is optional: deleting the original must not invalidate a copy.
-        // These removals keep Mapping::remove's order: the last field takes the gap.
-        for name in ["splat_optional", "splat_reading", "splat_origin"] {
-            if let Some(at) = required_fields
+        e.fields.inspect(|fields| {
+            let mut required_fields: Vec<_> = fields
                 .iter()
-                .position(|(key, _)| key.as_str() == Some(name))
-            {
-                required_fields.swap_remove(at);
+                .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
+                .collect();
+            // Provenance is optional: deleting the original must not invalidate a copy.
+            // These removals keep Mapping::remove's order: the last field takes the gap.
+            for name in ["splat_optional", "splat_reading", "splat_origin"] {
+                if let Some(at) = required_fields
+                    .iter()
+                    .position(|(key, _)| key.as_str() == Some(name))
+                {
+                    required_fields.swap_remove(at);
+                }
             }
-        }
-        if let Some(origin) = field(&e.fields, "splat_origin")
-            && let Err(msg) = references(origin, &mut Vec::new())
-        {
-            error(&e.path, msg);
-        }
-        if let Some(optional) = field(&e.fields, "splat_optional")
-            && let Err(msg) = references(optional, &mut Vec::new())
-        {
-            error(&e.path, msg);
-        }
-        // The fields are named splat_*, so the top level is never a reference itself.
-        if let Err(msg) = required_fields
-            .into_iter()
-            .try_for_each(|(_, value)| references(value, &mut refs))
-        {
-            error(&e.path, msg)
-        }
+            if let Some(origin) = field(fields, "splat_origin")
+                && let Err(msg) = references(origin, &mut Vec::new())
+            {
+                error(&e.path, msg);
+            }
+            if let Some(optional) = field(fields, "splat_optional")
+                && let Err(msg) = references(optional, &mut Vec::new())
+            {
+                error(&e.path, msg);
+            }
+            // The fields are named splat_*, so the top level is never a reference itself.
+            if let Err(msg) = required_fields
+                .into_iter()
+                .try_for_each(|(_, value)| references(value, &mut refs))
+            {
+                error(&e.path, msg)
+            }
+        });
         refs.extend(e.inventory.iter().map(|r| r.item.clone()));
         for r in refs {
             if resolve(&r).is_none() {
@@ -827,7 +855,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                 );
             }
         }
-        if let Some(character) = field(&e.fields, "splat_character") {
+        if let Some(character) = e.fields.get("splat_character") {
             match serde_yaml_ng::from_value::<character::Sheet>(character.clone()) {
                 Ok(sheet) => {
                     for spell in sheet.spells.values() {
@@ -868,7 +896,9 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                             "Referenced setup and local contents cannot merge".into(),
                         )
                     }
-                    if field(&item.fields, "splat_item")
+                    if item
+                        .fields
+                        .get("splat_item")
                         .and_then(Value::as_mapping)
                         .and_then(|m| field(m, "containment"))
                         .is_none()
@@ -878,7 +908,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                 }
             }
         }
-        if let Some(details) = field(&e.fields, "splat_inventory_details") {
+        if let Some(details) = e.fields.get("splat_inventory_details") {
             if let Some(details) = details.as_mapping() {
                 for (key, detail) in details {
                     let Some(row) = key
@@ -913,7 +943,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                     };
                     if item.kind == "container" {
                         let mut underlying = Vec::new();
-                        if let Some(value) = field(&item.fields, "splat_item") {
+                        if let Some(value) = item.fields.get("splat_item") {
                             let _ = references(value, &mut underlying);
                         }
                         let Some(definition) = underlying.first().and_then(&resolve) else {
@@ -921,7 +951,10 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                         };
                         item = definition;
                     }
-                    let pools = field(&item.fields, "splat_resources").and_then(Value::as_mapping);
+                    let pools = item
+                        .fields
+                        .get("splat_resources")
+                        .and_then(Value::as_mapping);
                     for (pool, amount) in resources {
                         let definition =
                             pools.and_then(|m| m.get(pool)).and_then(Value::as_mapping);
@@ -980,7 +1013,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             error(&entry.path, "Container setup reference cycle".into());
         }
         let mut underlying = Vec::new();
-        if let Some(value) = field(&entry.fields, "splat_item")
+        if let Some(value) = entry.fields.get("splat_item")
             && let Err(message) = references(value, &mut underlying)
         {
             error(&entry.path, message);
@@ -988,7 +1021,8 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
         if underlying.len() != 1
             || underlying.first().and_then(&resolve).is_none_or(|e| {
                 e.kind != "item"
-                    || field(&e.fields, "splat_item")
+                    || e.fields
+                        .get("splat_item")
                         .and_then(Value::as_mapping)
                         .and_then(|m| field(m, "containment"))
                         .is_none()
@@ -1295,7 +1329,7 @@ pub struct Folder {
 /// A vault can hold thousands of ordinary notes that Splat never shows.
 #[derive(Debug, PartialEq)]
 enum Text {
-    Kept(String),
+    Kept(Arc<str>),
     Digest(u64, usize),
 }
 
@@ -1322,9 +1356,15 @@ impl Folder {
 
     /// The text of a note, or of a file with a problem, as this reading saw it.
     pub fn text(&self, path: &str) -> Option<&str> {
-        self.by_path
-            .get(path)
-            .and_then(|at| self.texts[*at].1.as_str())
+        self.texts[*self.by_path.get(path)?].1.as_str()
+    }
+
+    /// Share the original bytes with a reader that keeps this note after the folder load.
+    pub fn shared_text(&self, path: &str) -> Option<Arc<str>> {
+        match &self.texts[*self.by_path.get(path)?].1 {
+            Text::Kept(text) => Some(Arc::clone(text)),
+            Text::Digest(..) => None,
+        }
     }
 }
 
@@ -1444,7 +1484,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                 };
                 // A problem names this file, and a repair needs its text.
                 let text = if note || errors.len() != problems {
-                    Text::Kept(text)
+                    Text::Kept(text.into())
                 } else {
                     Text::digest(&text)
                 };
@@ -1466,13 +1506,20 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     if let Some(found) = read_cache::find(&key, &texts, &walked) {
         return Ok(found);
     }
-    let files: Vec<_> = texts.iter().filter(|(_, _, note)| *note).collect();
+    let files: Vec<_> = texts
+        .iter()
+        .filter_map(|(path, text, note)| match (text, note) {
+            (Text::Kept(text), true) => Some((path, text)),
+            _ => None,
+        })
+        .collect();
     // Parallel parsing preserves traversal order for entries and diagnostics.
     let parsed: Vec<_> = files
         .par_iter()
-        .map(|(path, text, _)| {
-            Entry::parse(path, text.as_str().unwrap_or_default()).map_err(|message| Diagnostic {
-                path: path.clone(),
+        .map(|(path, text)| {
+            let source = SharedText::from(Arc::clone(text));
+            Entry::parse_text(path, text, Some(&source)).map_err(|message| Diagnostic {
+                path: (*path).clone(),
                 message,
             })
         })
@@ -1494,6 +1541,11 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     for entry in &mut entries {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
         list_formats::resolve(entry, &catalogue, source);
+    }
+    drop(catalogue);
+    let fields = fields::FieldPool::default();
+    for entry in &mut entries {
+        entry.fields.pack(&fields, false);
     }
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let folder = Arc::new(Folder {

@@ -249,19 +249,19 @@ pub fn note_id(path: &str) -> Uuid {
 }
 
 pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
-    Entry {
+    Entry::from(splat::content::EntryData {
         path: path.to_owned(),
         id: note_id(path),
         key: None,
         name: name.to_owned(),
         kind: NOTE_KIND.to_owned(),
         fields: Mapping::new().into(),
-        body,
+        body: body.into(),
         body_line: 1,
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
-    }
+    })
 }
 
 fn outside_code(body: &str, mut plain: impl FnMut(&str, &mut String)) -> String {

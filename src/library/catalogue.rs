@@ -27,7 +27,7 @@ use crate::{
 };
 use presentation::Section;
 use splat::content::{
-    self, Entry,
+    self, Entry, SharedText,
     creature_filter::{Facets, Query},
 };
 use std::{
@@ -783,7 +783,7 @@ pub struct Note {
     pub path: String,
     /// The file's text, with its revision (layout PR 9b-C): set when the note loads, saves or
     /// follows the disk, so an open draft's compare with it is two revisions on a quiet frame.
-    pub text: crate::design::memo::Revised<String>,
+    pub text: crate::design::memo::Revised<SharedText>,
     pub entry: Option<Entry>,
     pub error: Option<String>,
     /// Why the file could not be read at all, from the system error's kind. Such a note has no
@@ -1393,7 +1393,7 @@ impl Loaded {
             .is_some_and(|at| {
                 let note = &self.notes[at];
                 note.path == offer.source.path
-                    && *note.text == offer.source.text
+                    && note.text.as_str() == offer.source.text
                     && note
                         .entry
                         .as_ref()
@@ -2272,15 +2272,12 @@ impl Loaded {
             .collect();
         // Imported sections share a broad parent. Use the closest named subsection
         // before a repeated heading, from the source spans, rather than a page number.
-        let parent_of = |note: &Note| {
+        fn parent_of(note: &Note) -> &str {
             note.entry
                 .as_ref()
-                .and_then(|entry| entry.fields.get("splat_conversion"))
-                .and_then(|meta| meta.get("parent_name"))
-                .and_then(|v| v.as_str())
+                .and_then(|entry| entry.fields.conversion_heading().parent)
                 .unwrap_or("")
-                .to_owned()
-        };
+        }
         let mut name_counts = std::collections::HashMap::new();
         for note in &self.notes {
             *name_counts
@@ -2295,15 +2292,9 @@ impl Loaded {
             let Some(entry) = &note.entry else {
                 continue;
             };
-            let Some(meta) = entry.fields.get("splat_conversion") else {
-                continue;
-            };
-            let parent = meta.get("parent_name").and_then(|v| v.as_str());
-            let first = meta
-                .get("line_span")
-                .and_then(|span| span.get("first"))
-                .and_then(|v| v.as_u64());
-            let Some(first) = first else {
+            let heading = entry.fields.conversion_heading();
+            let parent = heading.parent;
+            let Some(first) = heading.first_line else {
                 continue;
             };
             let context = self
@@ -2311,13 +2302,13 @@ impl Loaded {
                 .iter()
                 .filter(|other| other.owner == note.owner)
                 .filter_map(|other| {
-                    let meta = other.entry.as_ref()?.fields.get("splat_conversion")?;
-                    if meta.get("parent_name").and_then(|v| v.as_str()) != parent
+                    let heading = other.entry.as_ref()?.fields.conversion_heading();
+                    if heading.parent != parent
                         || name_counts[&(parent_of(other), other.name())] > 1
                     {
                         return None;
                     }
-                    let start = meta.get("line_span")?.get("first")?.as_u64()?;
+                    let start = heading.first_line?;
                     (if parent.is_some_and(|parent| parent.eq_ignore_ascii_case(note.name())) {
                         start > first
                     } else {
@@ -3257,6 +3248,17 @@ pub fn write_note_bytes(
 /// A note that the folder reading reported a problem with. A file the system will not read keeps
 /// its fault, from the error's kind, so the reader names the real cause and never offers a
 /// repair of text it does not have. Nothing here changes the file.
+/// A loaded note's text: the bytes the folder load kept, or the file read again.
+fn loaded_text(root: &Path, folder: &content::Folder, path: &str) -> Result<SharedText, String> {
+    let full = note_path(root, path)?;
+    match folder.shared_text(path) {
+        Some(text) => Ok(text.into()),
+        None => fs::read_to_string(full)
+            .map(SharedText::from)
+            .map_err(|e| FileFault::read(path, &e).message()),
+    }
+}
+
 fn problem_note(
     root: &Path,
     folder: &content::Folder,
@@ -3264,15 +3266,18 @@ fn problem_note(
     owner: Owner,
 ) -> Result<Note, String> {
     let full = note_path(root, &error.path)?;
-    let read = match folder.text(&error.path) {
-        Some(text) => Ok(text.to_owned()),
+    let read = match folder.shared_text(&error.path) {
+        Some(text) => Ok(text.into()),
         // A folder that could not be listed: its own error kind says why.
-        None if full.is_dir() => fs::read_dir(&full).map(|_| String::new()),
-        None => fs::read_to_string(&full),
+        None if full.is_dir() => fs::read_dir(&full).map(|_| SharedText::default()),
+        None => fs::read_to_string(&full).map(SharedText::from),
     };
     let (text, fault) = match read {
         Ok(text) => (text, None),
-        Err(e) => (String::new(), Some(FileFault::read(&error.path, &e))),
+        Err(e) => (
+            SharedText::default(),
+            Some(FileFault::read(&error.path, &e)),
+        ),
     };
     Ok(Note {
         error: Some(
@@ -3300,13 +3305,7 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
         let missing_manifest = !has_manifest
             && !crate::content_workspace::manifest_file_exists(module, &manifest_path);
         // The folder was just read; its texts are the ones these entries came from.
-        let text_of = |path: &str| -> Result<String, String> {
-            let full = note_path(&module.path, path)?;
-            match folder.text(path) {
-                Some(text) => Ok(text.to_owned()),
-                None => fs::read_to_string(full).map_err(|e| FileFault::read(path, &e).message()),
-            }
-        };
+        let text_of = |path: &str| loaded_text(&module.path, &folder, path);
         if !has_manifest
             && !missing_manifest
             && !errors.iter().any(|error| error.path == manifest_path)
@@ -3355,12 +3354,11 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
         }
     } else {
         for entry in content::definitions::entries()?.iter().cloned() {
-            let text = content::definitions::source_file(&entry.path)
-                .ok_or("Missing built-in note")?
-                .to_owned();
+            let text =
+                content::definitions::source_file(&entry.path).ok_or("Missing built-in note")?;
             notes.push(Note {
                 path: entry.path.clone(),
-                text: crate::design::memo::Revised::new(text),
+                text: crate::design::memo::Revised::new(SharedText::embedded(text)),
                 entry: Some(entry),
                 error: None,
                 fault: None,
@@ -3410,14 +3408,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         match content::read_folder(&campaign.path) {
             Ok(folder) => {
                 let (entries, errors) = (folder.entries.clone(), folder.errors.clone());
-                let text_of = |path: &str| -> Result<String, String> {
-                    let full = note_path(&campaign.path, path)?;
-                    match folder.text(path) {
-                        Some(text) => Ok(text.to_owned()),
-                        None => fs::read_to_string(full)
-                            .map_err(|e| FileFault::read(path, &e).message()),
-                    }
-                };
+                let text_of = |path: &str| loaded_text(&campaign.path, &folder, path);
                 for entry in entries.into_iter().filter(|e| {
                     e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)
                 }) {

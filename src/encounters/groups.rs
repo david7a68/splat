@@ -509,7 +509,7 @@ impl GroupDraft {
             revision: next_revision(),
             members_saved: None,
             saved_name: entry.name.clone(),
-            name: entry.name,
+            name: entry.name.clone(),
             saved_setup: setup.clone(),
             setup,
             saved_notes: Revised::new(notes.clone()),
@@ -981,7 +981,7 @@ impl GroupDraft {
         self.recovery = Default::default();
         self.source = text.to_owned();
         if let Ok(entry) = Entry::parse(&self.path, text) {
-            self.flags = entry.flags;
+            self.flags = entry.flags.clone();
         }
         self.reread_lines();
         self.baseline = Some(text.to_owned());
@@ -2939,7 +2939,7 @@ mod tests {
         .unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let names: Vec<_> = snapshot
-            .run_creatures
+            .run_creatures()
             .iter()
             .map(|creature| creature.entry.name.as_str())
             .collect();

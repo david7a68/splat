@@ -875,7 +875,27 @@ pub struct IndexedEntry {
     pub owner: Uuid,
     pub private: bool,
 }
-#[derive(Clone, Default)]
+
+/// The original file of an entry copied into a fight.
+#[derive(Debug)]
+pub struct RunSource {
+    path: String,
+    owner: String,
+}
+
+impl RunSource {
+    pub fn snapshot(&self, mut entry: Entry) -> Entry {
+        entry
+            .fields
+            .insert("splat_run_source_path".into(), self.path.clone().into());
+        entry
+            .fields
+            .insert("splat_run_source_owner".into(), self.owner.clone().into());
+        entry
+    }
+}
+#[derive(Default)]
+#[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
 pub struct Catalogue {
     pub modules: Vec<ModuleIndex>,
     pub entries: BTreeMap<Uuid, IndexedEntry>,
@@ -890,7 +910,7 @@ pub struct Catalogue {
     /// or world notes names both files in place of an entry that would vanish or of one copy.
     claimed: Vec<IndexedEntry>,
     duplicate_ids: BTreeSet<Uuid>,
-    files: BTreeMap<Uuid, (PathBuf, String)>,
+    files: BTreeMap<Uuid, (PathBuf, Arc<str>)>,
     namespaces: BTreeSet<String>,
     neighbours: BTreeMap<String, String>,
 }
@@ -912,7 +932,7 @@ pub fn duplicate_repair_path(paths: impl IntoIterator<Item = PathBuf>) -> Option
         let copied = fs::read_to_string(path)
             .ok()
             .and_then(|text| Entry::parse("note.md", &text).ok())
-            .and_then(|entry| entry.key)
+            .and_then(|entry| entry.key.clone())
             .is_some_and(|key| {
                 let key = key.rsplit(['/', ':']).next().unwrap_or(&key);
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -942,7 +962,7 @@ fn neighbouring_packages(modules: &[Module]) -> BTreeMap<String, String> {
             let text = fs::read_to_string(folder.path().join("Package.md")).ok()?;
             let manifest = Entry::parse("Package.md", &text).ok()?;
             let namespace = manifest.fields.get("splat_namespace")?.as_str()?.to_owned();
-            (manifest.kind == "package").then_some((namespace, manifest.name))
+            (manifest.kind == "package").then_some((namespace, manifest.name.clone()))
         })
         .collect()
 }
@@ -1096,19 +1116,19 @@ impl Catalogue {
 
     /// Run copies keep enough provenance to distinguish a removed package from a deleted file.
     pub fn run_entry(&self, id: Uuid) -> Entry {
-        let indexed = &self.entries[&id];
-        let mut entry = indexed.entry.clone();
-        if let Some((path, _)) = self.files.get(&id) {
-            entry.fields.insert(
-                "splat_run_source_path".into(),
-                path.to_string_lossy().to_string().into(),
-            );
-            entry.fields.insert(
-                "splat_run_source_owner".into(),
-                self.package_name(indexed.owner).into(),
-            );
+        let entry = self.entries[&id].entry.clone();
+        match self.run_source(id) {
+            Some(source) => source.snapshot(entry),
+            None => entry,
         }
-        entry
+    }
+
+    pub fn run_source(&self, id: Uuid) -> Option<RunSource> {
+        let (path, _) = self.files.get(&id)?;
+        Some(RunSource {
+            path: path.to_string_lossy().into_owned(),
+            owner: self.package_name(self.entries[&id].owner),
+        })
     }
 
     /// `text` is the file's text as its folder was read, when known.
@@ -1118,7 +1138,7 @@ impl Catalogue {
         owner: Uuid,
         private: bool,
         root: &Path,
-        text: Option<&str>,
+        text: Option<Arc<str>>,
     ) -> Result<(), String> {
         let path = note_path(root, &entry.path)?;
         if self.entries.contains_key(&entry.id) || self.duplicate_ids.contains(&entry.id) {
@@ -1179,8 +1199,8 @@ impl Catalogue {
             return Ok(());
         }
         let text = match text {
-            Some(text) => text.to_owned(),
-            None => fs::read_to_string(&path).map_err(|e| e.to_string())?,
+            Some(text) => text,
+            None => fs::read_to_string(&path).map_err(|e| e.to_string())?.into(),
         };
         self.files.insert(entry.id, (path.clone(), text));
         self.insert(entry, owner, private)
@@ -1284,7 +1304,7 @@ impl Catalogue {
     pub fn text_of(&self, id: Uuid) -> Option<String> {
         self.files
             .get(&id)
-            .map(|(_, text)| text.clone())
+            .map(|(_, text)| text.to_string())
             .or_else(|| {
                 content::definitions::source_file(&self.entries.get(&id)?.entry.path)
                     .map(str::to_owned)
@@ -1336,7 +1356,7 @@ impl Catalogue {
     }
     /// Every page builds this catalogue from the same folders, often at the same time.
     /// The last one built is reused while its inputs are unchanged.
-    pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
+    pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Arc<Self>, String> {
         type Folders = Vec<Result<Arc<content::Folder>, String>>;
         type Key = (
             Vec<Module>,
@@ -1371,10 +1391,15 @@ impl Catalogue {
                 && *n == neighbours
                 && same(f, &folders)
         }) {
-            return Ok((**catalogue).clone());
+            return Ok(Arc::clone(catalogue));
         }
         drop(built);
-        let catalogue = Self::build(modules, campaign, neighbours.clone(), &folders)?;
+        let catalogue = Arc::new(Self::build(
+            modules,
+            campaign,
+            neighbours.clone(),
+            &folders,
+        )?);
         // Which duplicate a repair names depends on file times, not texts. Build it again.
         if !catalogue.duplicate_ids.is_empty() {
             return Ok(catalogue);
@@ -1386,7 +1411,7 @@ impl Catalogue {
         }
         built.push((
             (modules.to_vec(), campaign.cloned(), neighbours, folders),
-            Arc::new(catalogue.clone()),
+            Arc::clone(&catalogue),
         ));
         Ok(catalogue)
     }
@@ -1481,7 +1506,7 @@ impl Catalogue {
                 manifest
                     .fields
                     .insert("splat_namespace".into(), namespace.into());
-                manifest.body.clear();
+                manifest.body = Default::default();
                 entries.push(manifest);
             }
             result.remember_unreadable(&module.path, &errors, folder);
@@ -1517,7 +1542,7 @@ impl Catalogue {
                 if entry.kind == "package" && result.manifest_problems.contains_key(&module.id) {
                     result.insert(entry, module.id, false)?;
                 } else {
-                    let text = folder.text(&entry.path);
+                    let text = folder.shared_text(&entry.path);
                     result.insert_file(entry, module.id, false, &module.path, text)?;
                 }
             }
@@ -1565,7 +1590,7 @@ impl Catalogue {
                     .filter(|_| campaign_package::in_folder(&entry.path))
                     .map(|(id, _)| *id);
                 package_entries.extend(package.map(|_| entry.id));
-                let text = folder.text(&entry.path);
+                let text = folder.shared_text(&entry.path);
                 result.insert_file(
                     entry,
                     package.unwrap_or(campaign.id),
@@ -1588,7 +1613,7 @@ impl Catalogue {
             let source = result
                 .files
                 .get(&indexed.entry.id)
-                .map_or("", |(_, source)| source.as_str());
+                .map_or("", |(_, source)| source.as_ref());
             content::list_formats::resolve(&mut indexed.entry, &list_entries, source);
             if indexed.entry.kind == "campaign"
                 && let Some((_, source)) = result.files.get(&indexed.entry.id)
@@ -2067,7 +2092,7 @@ impl CampaignDocument {
                     "splat_packages",
                     Some(
                         serde_yaml_ng::to_value(vec![PackageSelection {
-                            name: Some(builtin_manifest().name),
+                            name: Some(builtin_manifest().name.clone()),
                             package: EntryRef::id(builtin_manifest().id),
                             selection: Selection::All,
                         }])
@@ -2148,23 +2173,27 @@ impl CampaignDocument {
         Ok(document)
     }
     fn resolve_packages(&mut self, modules: &[Module]) {
-        let manifests: Vec<_> = std::iter::once(builtin_manifest())
-            .chain(modules.iter().filter_map(|module| {
-                content::read_folder(&module.path)
-                    .ok()?
-                    .entries
-                    .iter()
-                    .find(|e| e.kind == "package")
-                    .cloned()
-            }))
-            .collect();
+        let mut manifests = None;
         for selection in &mut self.selections {
             if selection.package.id.is_none()
                 && selection.package.key.is_none()
                 && let Some(raw) = selection.package.link.as_deref()
-                && let Ok(id) = content::formats::resolve_readable(raw, &manifests)
             {
-                selection.package = EntryRef::id(id);
+                let manifests = manifests.get_or_insert_with(|| {
+                    std::iter::once(builtin_manifest())
+                        .chain(modules.iter().filter_map(|module| {
+                            content::read_folder(&module.path)
+                                .ok()?
+                                .entries
+                                .iter()
+                                .find(|entry| entry.kind == "package")
+                                .cloned()
+                        }))
+                        .collect::<Vec<_>>()
+                });
+                if let Ok(id) = content::formats::resolve_readable(raw, manifests.iter()) {
+                    selection.package = EntryRef::id(id);
+                }
             }
         }
         self.selections
@@ -2385,7 +2414,7 @@ pub struct CopyPlan {
     pub text: String,
     source_path: Option<PathBuf>,
     source_text: String,
-    dependency_files: Vec<(PathBuf, String)>,
+    dependency_files: Vec<(PathBuf, Arc<str>)>,
     pub dependencies: Vec<String>,
     pub shared: Vec<CopyPlan>,
 }
@@ -2486,7 +2515,7 @@ impl CopyPlan {
                 .ok_or("Required note folder is missing")?;
             let dependency = CopySource {
                 entry: entry.clone(),
-                text: text.clone(),
+                text: text.to_string(),
                 root: Some(root.into()),
                 campaign: None,
             };
@@ -2665,7 +2694,7 @@ impl CopyPlan {
             dependency.validate()?;
         }
         for (path, original) in &self.dependency_files {
-            if fs::read_to_string(path).map_err(|e| e.to_string())? != *original {
+            if fs::read_to_string(path).map_err(|e| e.to_string())? != original.as_ref() {
                 return Err("A required entry changed after review. Close the dialog and review a new copy.".into());
             }
         }
@@ -3205,7 +3234,9 @@ mod tests {
         ] {
             let path = source_root.join(&entry.path);
             fs::write(&path, text).unwrap();
-            catalogue.files.insert(entry.id, (path, text.clone()));
+            catalogue
+                .files
+                .insert(entry.id, (path, text.as_str().into()));
             catalogue.insert(entry.clone(), owner, true).unwrap();
         }
         let source = CopySource {
@@ -3654,7 +3685,7 @@ mod tests {
     }
     #[test]
     fn private_character_pulls_shared_rules_without_explicit_package_selection() {
-        let mut cat = Catalogue::load(&[], None).unwrap();
+        let mut cat = Catalogue::build(&[], None, BTreeMap::new(), &[]).unwrap();
         let campaign = Uuid::new_v4();
         let spell = cat
             .resolve(&Reference::Key("dnd2024:spells/fire_bolt".into()))

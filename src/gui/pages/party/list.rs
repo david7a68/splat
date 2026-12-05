@@ -64,7 +64,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     let selected = reader.selected.clone();
     let mut rows = div().flex().flex_col();
     for member in &reader.members {
-        let record = reader.sheets.get(&member.id);
+        let record = reader.sheet(&member.id);
         let portrait = record.and_then(|record| {
             splat_party::party_sync::portrait_path(reader.local_scope()?, record)
         });

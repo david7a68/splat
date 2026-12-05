@@ -3081,7 +3081,7 @@ fn package_folder_copied() {
         let (entries, _) = splat::content::read_directory(folder).unwrap();
         let mut ids: Vec<_> = entries
             .into_iter()
-            .map(|entry| (entry.path, entry.id))
+            .map(|entry| (entry.path.clone(), entry.id))
             .collect();
         ids.sort();
         ids
