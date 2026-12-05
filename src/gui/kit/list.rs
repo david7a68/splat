@@ -1,9 +1,11 @@
 //! List rows (`design::row`, `two_line_row`): a fixed-height row with a hover fill, the selected
-//! fill when chosen, and a focus ring. Use `Row` for any list whose rows are chosen by a press
+//! fill and mark when chosen (`selected_mark`), and a focus ring. Use `Row` for any list whose rows are chosen by a press
 //! (Library entries, sessions, events); put the row's facts and actions in its `child`ren. A row's
 //! actions go in one column `L` after its widest facts (`docs/design-system.md`, Action rows).
 use super::{OnClick, button::element_name, target};
-use crate::gui::theme::{Density, FOCUS_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, colors};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, colors,
+};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
@@ -117,7 +119,8 @@ impl RenderOnce for Row {
                     .border(FOCUS_WIDTH)
                     .border_color(gpui::transparent_black())
             })
-            .when(self.selected, |row| row.bg(c.selected))
+            .relative()
+            .when(self.selected, selected_look)
             .aria_label(self.name.clone())
             .aria_selected(self.selected)
             .children(self.children)
@@ -138,6 +141,28 @@ impl RenderOnce for Row {
         let row = target(row, self.name.clone());
         target(row, element_name(&self.id))
     }
+}
+
+/// The selected state's mark: a bar at the start of a selected row, over its fill. The fill alone
+/// differs from a hovered row's by little (faint words on it keep 4.5:1); the mark carries the
+/// state. Every list row that is selected draws it, through [`selected_look`]; a fight's turn row
+/// draws it beside its turn bar. The parent is `relative`.
+pub fn selected_mark() -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .h_full()
+        .w(MARK_WIDTH)
+        .rounded(gpui::px(1.0))
+        .bg(colors().selected_mark)
+}
+
+/// A selected row's look: the selected fill and its mark ([`selected_mark`]). A row that is not
+/// a [`Row`] (a fight's roster and setup rows) takes it here; the design lint bans a selected
+/// fill written by hand on a page (`selected-fill`). The row is `relative`.
+pub fn selected_look<E: Styled + ParentElement>(row: E) -> E {
+    row.bg(colors().selected).child(selected_mark())
 }
 
 /// How far a [`Row::steady`] row's content starts in from its edge: its padding, with its ring's

@@ -1691,7 +1691,7 @@ impl Sessions {
     }
 
     pub fn gv_panel_press(&mut self, press: FooterPress) {
-        self.panel_press(press.id);
+        self.panel_press(press);
     }
 }
 
@@ -3287,7 +3287,7 @@ impl Sessions {
                         act: RecordingAct::Process,
                     });
                     if let Some(reason) = reason.as_ref().filter(|_| !live && self.job.is_none()) {
-                        let speech = crate::processing::host(&settings.config.speech_url);
+                        let speech = crate::processing::host(&settings.in_use().speech_url);
                         let key = reason.starts_with("Save an API key for this speech service");
                         let named = if key {
                             format!(

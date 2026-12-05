@@ -4327,7 +4327,8 @@ fn plan_group_assembly() {
         shell.bounds("Back to the plan").is_none(),
         "the plan is back"
     );
-    shell.click("Undo discard of Ash Pack");
+    // The Undo is the plan's, and the keyboard is in the plan: Ctrl+Z presses it.
+    shell.press("ctrl-z");
     assert!(shell.read(|root| root.app.encounters.group_open_in_plan()));
 
     // The session list stays beside the plan.

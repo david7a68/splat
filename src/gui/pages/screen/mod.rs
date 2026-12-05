@@ -604,21 +604,29 @@ pub(crate) fn render(
             (area, Some(band), tiles)
         }
     };
-    let mut lines = std::mem::take(&mut root.pages.screen.embedded_results);
-    lines.extend(encounter_result(root, window, cx));
-    lines.extend(tiles);
+    // A result a tile asked for is in that tile's scope: Lookup's copy of it (Trackers beside the
+    // grid shows the same result) gives way, so Ctrl+Z in the tile reaches it.
+    let mut asked = tiles;
     if let Some(from @ crate::trackers::view::AskedIn::Tile { .. }) =
         root.app.trackers.result_origin().cloned()
     {
-        lines.extend(tracker_result(root, from, window, cx));
+        asked.extend(tracker_result(root, from, window, cx));
     }
+    let mut lines: Vec<_> = std::mem::take(&mut root.pages.screen.embedded_results)
+        .into_iter()
+        .filter(|line| {
+            line.order
+                .is_none_or(|order| asked.iter().all(|tile| tile.order != Some(order)))
+        })
+        .collect();
+    lines.extend(encounter_result(root, window, cx));
+    lines.extend(asked);
     let results = footer(root, lines, window, cx);
     let dialog = settings::dialog(root, window, cx)
         .or_else(|| arrange::rename_dialog(root, cx))
         .or_else(|| settings::due_dialog(root, window, cx));
-    div()
-        .id("screen-page")
-        .key_context("DmScreen")
+    page_scope()
+        .surface_in(div().id("screen-page"), "DmScreen")
         .flex()
         .flex_col()
         .size_full()
@@ -791,11 +799,20 @@ fn fault_message(root: &SplatRoot, unreadable: &screen::Unreadable) -> kit::Mess
     message
 }
 
+/// The Undo scope of the page outside every tile (the Arrange band, the page itself): the page's
+/// own results are in it (`kit::undo_key`).
+fn page_scope() -> kit::UndoScope {
+    kit::UndoScope::new("screen-page")
+}
+
+/// `scope`: the scope the lines belong to (a tile's, `tile::scope`; Lookup's; the page's),
+/// whose Ctrl+Z presses their Undo though they are drawn in the page's footer.
 fn result_elements<A: Clone + 'static>(
     root: &mut SplatRoot,
     window: &Window,
     cx: &gpui::App,
     id: impl Into<gpui::ElementId>,
+    scope: &kit::UndoScope,
     lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
     press: impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static,
 ) -> Vec<tile::PageLine> {
@@ -803,10 +820,14 @@ fn result_elements<A: Clone + 'static>(
     let width = root.page_width(window, cx).min(theme::LIST_MEASURE);
     let rendered = kit::messages::lines_in(
         id,
+        scope,
         lines,
-        width,
-        &mut root.pages.screen.undo_widths,
+        kit::messages::Room {
+            width,
+            widths: &mut root.pages.screen.undo_widths,
+        },
         window,
+        cx,
         press,
     );
     orders
@@ -821,7 +842,9 @@ pub(crate) fn begin_results(root: &mut SplatRoot) {
     root.pages.screen.undo_widths.frame();
 }
 
-/// Send lines from Lookup or Trackers to the shared footer while the DM screen is open.
+/// Send lines from Lookup or Trackers to the shared footer while the DM screen is open. They are
+/// in Lookup's scope where Lookup is drawn (`lookup::State::undo_scope`): its tile's, or its
+/// panel's.
 pub(crate) fn embedded_results<A: Clone + 'static>(
     root: &mut SplatRoot,
     window: &Window,
@@ -830,12 +853,13 @@ pub(crate) fn embedded_results<A: Clone + 'static>(
     lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
     press: impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static,
 ) -> Vec<AnyElement> {
+    let scope = root.pages.lookup.undo_scope();
     if root.app.page == crate::Page::Screen {
-        let lines = result_elements(root, window, cx, id, lines, press);
+        let lines = result_elements(root, window, cx, id, &scope, lines, press);
         root.pages.screen.embedded_results.extend(lines);
         Vec::new()
     } else {
-        kit::messages::lines(id, lines, press)
+        kit::messages::lines(id, &scope, lines, press)
     }
 }
 
@@ -866,6 +890,7 @@ fn encounter_result(
         window,
         cx,
         "screen-encounter-result",
+        &page_scope(),
         messages.into_plain(),
         cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
             if root.app.page == crate::Page::Screen
@@ -887,7 +912,13 @@ fn tracker_result(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<tile::PageLine> {
     use crate::design::outcome::{Messages, PaneFrame};
-    use crate::trackers::view::{self, TrackerPress};
+    use crate::trackers::view::{self, AskedIn, TrackerPress};
+
+    // The tile that asked: Ctrl+Z in it presses this result's Undo.
+    let scope = match &from {
+        AskedIn::Tile { grid, tile } => tile::scope_of(grid, tile),
+        _ => return Vec::new(),
+    };
 
     let frame = PaneFrame::new();
     let Some(line) = view::kept(&frame, &root.app.trackers, view::Room::Short) else {
@@ -901,6 +932,7 @@ fn tracker_result(
         window,
         cx,
         "screen-tracker-result",
+        &scope,
         lines,
         cx.listener(
             move |root, pressed: &kit::messages::Pressed<TrackerPress>, _, cx| {
@@ -944,6 +976,7 @@ fn footer(
         window,
         cx,
         "screen-footer",
+        &page_scope(),
         lines,
         cx.listener(
             |root, pressed: &kit::messages::Pressed<screen::FooterAct>, window, cx| {

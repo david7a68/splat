@@ -23,7 +23,8 @@ pub(super) fn view(
     cx: &mut Context<SplatRoot>,
 ) -> View {
     if root.app.lookup.on_trackers() {
-        let body = crate::gui::pages::lookup::in_tile(root, None, room.width, window, cx);
+        let scope = super::super::tile::scope(&room.key);
+        let body = crate::gui::pages::lookup::in_tile(root, None, (room.width, scope), window, cx);
         return View::body(Body::Fills(body));
     }
     let lookup = &root.app.lookup;
@@ -64,7 +65,7 @@ pub(super) fn view(
     let body = crate::gui::pages::lookup::in_tile(
         root,
         Some(Host::Tile { open_line }),
-        room.width,
+        (room.width, super::super::tile::scope(&room.key)),
         window,
         cx,
     );
