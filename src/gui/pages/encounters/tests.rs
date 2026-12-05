@@ -211,12 +211,38 @@ fn a_new_encounter_is_built_saved_and_removed() {
         before + 2,
         "Enter adds the best match"
     );
+    // Down from the search goes into the results (`kit::Keys`); Enter adds the active result,
+    // not the best match. Shift+F10 opens the active result's menu, and a right-click on
+    // another result opens that one's.
+    let found = shell.update(|root, _, _| {
+        let filter = super::editor::filter(&root.ctx);
+        root.app.encounters.add_view(filter).map_or_else(Vec::new, |add| {
+            add.results
+                .iter()
+                .map(|row| (row.name.clone(), !row.in_roster && row.unavailable.is_none()))
+                .collect::<Vec<_>>()
+        })
+    });
+    assert!(found.len() >= 2 && found[1].1, "a second result to add: {found:?}");
+    shell.press("down down");
+    shell.press("shift-f10");
+    assert!(shell.bounds("Open in Lookup").is_some(), "the active result’s menu");
+    shell.press("escape");
+    shell.press("enter");
+    let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    assert_eq!(names.len(), before + 3, "Enter adds the active result: {names:?}");
+    assert_eq!(names.last(), Some(&found[1].0), "the second result: {names:?}");
+    shell.right_click(&format!("Add {}", found[0].0));
+    assert!(shell.bounds("Open in Lookup").is_some(), "a right-click opens the same menu");
+    shell.press("escape");
     // The search keeps the keyboard with its words selected: typing replaces them.
+    shell.click("Find a creature or party member");
+    shell.press("ctrl-a");
     shell.type_text("cultist");
     let add = first_target(&mut shell, "id:add:");
     shell.click(&add);
     let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
-    assert_eq!(names.len(), before + 3, "{names:?}");
+    assert_eq!(names.len(), before + 4, "{names:?}");
     assert_eq!(
         names.last().map(String::as_str),
         Some("Cultist"),
@@ -1071,7 +1097,8 @@ fn the_editors_at_the_smallest_window() {
         f32::from(
             root.pages
                 .encounters
-                .results_scroll
+                .results
+                .scroll()
                 .0
                 .borrow()
                 .base_handle

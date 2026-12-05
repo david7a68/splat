@@ -71,7 +71,6 @@ pub(super) fn render(
         focus_name,
         cx,
     );
-    let handle = root.pages.encounters.results_scroll.clone();
     let repairs = {
         let ctx = root.ctx.clone();
         root.app.encounters.duplicate_repairs(&ctx)
@@ -97,7 +96,7 @@ pub(super) fn render(
                         (&[], &repairs),
                         choices.as_ref(),
                         (focus_search, false, Some(&summary)),
-                        (&handle, columns),
+                        (root, columns),
                         cx,
                     );
                     narrow_body(root, &view, members, side.into_any_element(), cx)
@@ -120,7 +119,7 @@ pub(super) fn render(
                                 (&[], &repairs),
                                 choices.as_ref(),
                                 (focus_search, true, None),
-                                (&handle, columns),
+                                (root, columns),
                                 cx,
                             ),
                         ))
