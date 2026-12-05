@@ -275,6 +275,25 @@ pub struct Mention {
     pub line: Option<usize>,
 }
 
+/// Counts each text that the mention scan reads, so a test can hold its cost to the size of
+/// the campaign (`find_mentions`).
+fn text_read() {
+    #[cfg(test)]
+    TEXTS_READ.with(|count| count.set(count.get() + 1));
+}
+
+/// Counts each target that the mention scan visits for a text (`find_mentions`).
+fn target_visited() {
+    #[cfg(test)]
+    TARGETS_VISITED.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEXTS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TARGETS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A hash of a file's whole text, for comparing a file with the one the index read.
 pub(crate) fn text_hash(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -338,6 +357,8 @@ pub struct ContentIndex {
     groups: HashMap<Uuid, Vec<(String, Option<usize>)>>,
     /// The world entries that are part of each entry.
     members: HashMap<Uuid, Vec<usize>>,
+    /// The world entries whose place (`In`) is each entry, in World order.
+    inside: HashMap<Uuid, Vec<usize>>,
     /// The dated entries that concern each entry, oldest first.
     history: HashMap<Uuid, Vec<usize>>,
     /// World entries whose `In` chain leads back to themselves. Each one's list row shows
@@ -923,6 +944,10 @@ impl ContentIndex {
         index.mentions = index.find_mentions();
         // Relations and history are read once, so a reader does no search on each frame.
         for at in index.world.clone() {
+            if let Some(place) = index.parent(at) {
+                let id = index.items[place].entry.id;
+                index.inside.entry(id).or_default().push(at);
+            }
             let groups = index.find_groups(&index.items[at].entry);
             for group in groups.iter().filter_map(|(_, group)| *group) {
                 if group != at {
@@ -1086,55 +1111,154 @@ impl ContentIndex {
             .clone()
     }
 
-    /// The lines that link to each note or entry, and that name each world entry in whole
-    /// words.
+    /// Every line that links to or names each note, by note (`lines_about`).
+    ///
+    /// The targets are the World entries (`world`) and the session notes, in that order. A
+    /// target's link keys are its path from the campaign root without `.md` and its file stem,
+    /// both in lower case (`Item::file_keys`). A World note of kind `world` also has names: its
+    /// name and each alias, in lower case (`str::to_lowercase`), found in whole words
+    /// (`matching::whole_words_at`). Every item with a lower-case body is a source.
+    ///
+    /// A source mentions a target, never itself, when a link in its body (`world::links_in`)
+    /// equals one of the target's keys, or its body names the target. Then each of its lines
+    /// that links to a key (`Line::links_to`) or names the target (`Line::names`) is a
+    /// mention, in line order. With no such line (the name is in code), the page alone is one.
+    /// A target's mentions run by source; two targets with one id (a second copy of a note)
+    /// share one list, in target order.
+    ///
+    /// The cost follows the text, not the number of names: one matcher holds every name, and
+    /// each body, and each line of a body that mentions something, is read once.
     fn find_mentions(&self) -> HashMap<Uuid, Vec<Mention>> {
-        let mut found: HashMap<Uuid, Vec<Mention>> = HashMap::new();
-        let sources: Vec<(usize, Vec<String>)> = (0..self.items.len())
-            .filter(|&at| !self.items[at].lower_body.is_empty())
-            .map(|at| (at, world::links_in(&self.items[at].lower_body)))
-            .collect();
+        use aho_corasick::AhoCorasick;
         // A session is a target too, so a Log line shows on the session it names.
         let sessions =
             (0..self.items.len()).filter(|&at| self.items[at].note_role() == Some(Role::Session));
-        for target in self.world.iter().copied().chain(sessions) {
-            let item = &self.items[target];
-            let keys = item.file_keys();
-            let mut names = Vec::new();
-            if item.entry.kind == "world" {
-                names.push(item.entry.name.to_lowercase());
-                names.extend(world::aliases(&item.entry).iter().map(|a| a.to_lowercase()));
+        let targets: Vec<usize> = self.world.iter().copied().chain(sessions).collect();
+        // Which targets each link key and each name stands for, by the target's place in
+        // `targets`, each once and in order.
+        let add = |to: &mut Vec<usize>, target: usize| {
+            if to.last() != Some(&target) {
+                to.push(target);
             }
-            for &(source, ref links) in &sources {
-                let from = &self.items[source];
-                if source == target
-                    || !(links.iter().any(|link| keys.contains(link))
-                        || names
-                            .iter()
-                            .any(|name| names_lower_word(&from.lower_body, name)))
-                {
-                    continue;
+        };
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut by_name: Vec<Vec<usize>> = Vec::new();
+        let mut name_at: HashMap<String, usize> = HashMap::new();
+        for (target, &at) in targets.iter().enumerate() {
+            let item = &self.items[at];
+            for key in item.file_keys() {
+                add(by_key.entry(key).or_default(), target);
+            }
+            if item.entry.kind != "world" {
+                continue;
+            }
+            let aliases = world::aliases(&item.entry);
+            let own = std::iter::once(item.entry.name.as_str()).chain(aliases);
+            for name in own.map(str::to_lowercase).filter(|name| !name.is_empty()) {
+                let next = names.len();
+                let at = *name_at.entry(name.clone()).or_insert(next);
+                if at == next {
+                    names.push(name);
+                    by_name.push(Vec::new());
                 }
-                let mentions = found.entry(item.entry.id).or_default();
-                let before = mentions.len();
-                mentions.extend(
-                    from.lines
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, line)| {
-                            line.links_to(&keys) || names.iter().any(|name| line.names(name))
-                        })
-                        .map(|(line, _)| Mention {
+                add(&mut by_name[at], target);
+            }
+        }
+        // Equal target lists are one group, so a name and a key of the same notes (`Inn` and
+        // `[[Inn]]`) are one walk.
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut group_of: HashMap<Vec<usize>, usize> = HashMap::new();
+        let mut group = |targets: Vec<usize>| {
+            let next = groups.len();
+            *group_of.entry(targets).or_insert_with_key(|targets| {
+                groups.push(targets.clone());
+                next
+            })
+        };
+        let key_group: HashMap<String, usize> = by_key
+            .into_iter()
+            .map(|(key, targets)| (key, group(targets)))
+            .collect();
+        let name_group: Vec<usize> = by_name.into_iter().map(&mut group).collect();
+        #[allow(
+            clippy::expect_used,
+            reason = "a matcher fails only past its size limits, far above the names of a campaign"
+        )]
+        let matcher = AhoCorasick::new(&names).expect("the names make one matcher");
+        // The text each group was last walked for, so a name or link said many times in one
+        // text walks its targets once.
+        let mut walked = vec![usize::MAX; groups.len()];
+        let mut texts = 0;
+        // Every target that `text` names in whole words, or that one of `links` stands for.
+        let mut each_target = |text: &str, links: &[String], found: &mut dyn FnMut(usize)| {
+            text_read();
+            texts += 1;
+            let mut walk = |group: usize| {
+                if walked[group] != texts {
+                    walked[group] = texts;
+                    for &target in &groups[group] {
+                        target_visited();
+                        found(target);
+                    }
+                }
+            };
+            for link in links {
+                key_group.get(link).into_iter().for_each(|&g| walk(g));
+            }
+            for hit in matcher.find_overlapping_iter(text) {
+                if matching::whole_words_at(text, hit.range()) {
+                    walk(name_group[hit.pattern().as_usize()]);
+                }
+            }
+        };
+        let mut found: Vec<Vec<Mention>> = vec![Vec::new(); targets.len()];
+        // The last source that mentions each target, and the last line, so each counts once.
+        let mut page_of = vec![usize::MAX; targets.len()];
+        let mut line_of = vec![(usize::MAX, usize::MAX); targets.len()];
+        for (source, from) in self.items.iter().enumerate() {
+            if from.lower_body.is_empty() {
+                continue;
+            }
+            let mut page = Vec::new();
+            each_target(
+                &from.lower_body,
+                &world::links_in(&from.lower_body),
+                &mut |target| {
+                    if targets[target] != source && page_of[target] != source {
+                        page_of[target] = source;
+                        page.push((target, found[target].len()));
+                    }
+                },
+            );
+            if page.is_empty() {
+                continue;
+            }
+            for (number, line) in from.lines.iter().enumerate() {
+                each_target(line.lower(), line.links(), &mut |target| {
+                    if page_of[target] == source && line_of[target] != (source, number) {
+                        line_of[target] = (source, number);
+                        found[target].push(Mention {
                             source,
-                            line: Some(line),
-                        }),
-                );
-                if mentions.len() == before {
-                    mentions.push(Mention { source, line: None });
+                            line: Some(number),
+                        });
+                    }
+                });
+            }
+            for (target, before) in page {
+                if found[target].len() == before {
+                    found[target].push(Mention { source, line: None });
                 }
             }
         }
-        found
+        let mut by_id: HashMap<Uuid, Vec<Mention>> = HashMap::new();
+        for (target, mentions) in found.into_iter().enumerate() {
+            if !mentions.is_empty() {
+                let id = self.items[targets[target]].entry.id;
+                by_id.entry(id).or_default().extend(mentions);
+            }
+        }
+        by_id
     }
 
     fn parent(&self, position: usize) -> Option<usize> {
@@ -1737,19 +1861,12 @@ impl ContentIndex {
             .collect()
     }
 
-    /// World entries whose place is this one.
+    /// World entries whose place is this one, read once with the index.
     pub fn inside(&self, entry: &Entry) -> Vec<usize> {
         if entry.kind != "world" {
             return Vec::new();
         }
-        self.world
-            .iter()
-            .copied()
-            .filter(|&at| {
-                self.parent(at)
-                    .is_some_and(|p| self.items[p].entry.id == entry.id)
-            })
-            .collect()
+        self.inside.get(&entry.id).cloned().unwrap_or_default()
     }
 
     /// The pages that link to this one or name it, each once.
@@ -4827,5 +4944,227 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The mention rule read the plain way: each target against each source. Too slow for a
+    /// campaign (O(targets × sources)); it holds `find_mentions` to the same results.
+    fn mentions_by_pairs(index: &ContentIndex) -> HashMap<Uuid, Vec<Mention>> {
+        let mut found: HashMap<Uuid, Vec<Mention>> = HashMap::new();
+        let sources: Vec<(usize, Vec<String>)> = (0..index.items.len())
+            .filter(|&at| !index.items[at].lower_body.is_empty())
+            .map(|at| (at, world::links_in(&index.items[at].lower_body)))
+            .collect();
+        let sessions =
+            (0..index.items.len()).filter(|&at| index.items[at].note_role() == Some(Role::Session));
+        for target in index.world.iter().copied().chain(sessions) {
+            let item = &index.items[target];
+            let keys = item.file_keys();
+            let mut names = Vec::new();
+            if item.entry.kind == "world" {
+                names.push(item.entry.name.to_lowercase());
+                names.extend(world::aliases(&item.entry).iter().map(|a| a.to_lowercase()));
+            }
+            for &(source, ref links) in &sources {
+                text_read();
+                let from = &index.items[source];
+                if source == target
+                    || !(links.iter().any(|link| keys.contains(link))
+                        || names
+                            .iter()
+                            .any(|name| names_lower_word(&from.lower_body, name)))
+                {
+                    continue;
+                }
+                let mentions = found.entry(item.entry.id).or_default();
+                let before = mentions.len();
+                mentions.extend(
+                    from.lines
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, line)| {
+                            line.links_to(&keys) || names.iter().any(|name| line.names(name))
+                        })
+                        .map(|(line, _)| Mention {
+                            source,
+                            line: Some(line),
+                        }),
+                );
+                if mentions.len() == before {
+                    mentions.push(Mention { source, line: None });
+                }
+            }
+        }
+        found
+    }
+
+    /// A World entry of kind `world` at `path`, with its lines and `aliases`, as a load makes
+    /// one.
+    fn world_item(path: &str, name: &str, aliases: &[&str], body: &str) -> Item {
+        let mut item = note_item(name, body);
+        item.entry = world::note_entry(path, name, body.to_owned());
+        item.entry.kind = "world".into();
+        let mut fields = serde_yaml_ng::Mapping::new();
+        let aliases: Vec<serde_yaml_ng::Value> = aliases.iter().map(|&a| a.into()).collect();
+        fields.insert("aliases".into(), aliases.into());
+        item.entry.fields = fields.into();
+        item.lines = world::lines::lines(body, name, &HashMap::new());
+        item
+    }
+
+    /// R1: the mention scan reads each text once, whatever the number of names. At the
+    /// product bound (20,000 World notes with short bodies) it reads each body and each line of
+    /// a body that mentions something once; a scan of each body for each name reads 4×10⁸.
+    /// On a generated campaign whose names overlap (`Gate`, `Gatehouse`, `The Gate`), with
+    /// aliases, two notes with one name, a second copy of a note (one id), sessions, package
+    /// entries and names in other scripts, it finds what the plain rule finds, in its order.
+    #[test]
+    fn mentions_cost_the_text_and_match_the_plain_rule() {
+        const NAMES: [&str; 12] = [
+            "Gate",
+            "Gatehouse",
+            "The Gate",
+            "Gate-Gate",
+            "Æther Spire",
+            "Café Noir",
+            "Öl",
+            "Здание",
+            "Ash",
+            "Ashen Keep",
+            "keep",
+            "x",
+        ];
+        const WORDS: [&str; 14] = [
+            "the",
+            "gate",
+            "GATE",
+            "gatehouse",
+            "gates",
+            "-",
+            "æther",
+            "spire",
+            "café",
+            "noir",
+            "öl",
+            "здание",
+            "ash",
+            "keep",
+        ];
+        let mut seed = Seed(1060);
+        let body = |seed: &mut Seed, sessions: usize| {
+            let mut text = String::new();
+            for _ in 0..1 + seed.next(6) {
+                let line = match seed.next(9) {
+                    0 => format!("- [[{}]] fell.", seed.pick(&NAMES)),
+                    1 => format!("See [[Places/{}#Hall|it]].", seed.pick(&NAMES)),
+                    2 => format!("[[{}.md]] and {}.", seed.pick(&NAMES), seed.pick(&NAMES)),
+                    3 => format!("```\n{}\n```", seed.pick(&NAMES)),
+                    4 => format!("[[Session {}]] went well.", seed.next(sessions.max(1))),
+                    5 => format!("| {} | {} |", seed.pick(&NAMES), seed.pick(&WORDS)),
+                    _ => (0..2 + seed.next(6))
+                        .map(|_| match seed.next(3) {
+                            0 => seed.pick(&NAMES),
+                            _ => seed.pick(&WORDS),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(if seed.next(2) == 0 { " " } else { "-" }),
+                };
+                text.push_str(&line);
+                text.push_str("\n\n");
+            }
+            text
+        };
+        let mut items = Vec::new();
+        for (at, name) in NAMES.iter().enumerate() {
+            let aliases: &[&str] = match at {
+                0 => &["The Old Gate", "Gate"],
+                4 => &["Spire"],
+                7 => &["Ӂар", ""],
+                _ => &[],
+            };
+            let text = body(&mut seed, 4);
+            items.push(world_item(
+                &format!("Places/{name}.md"),
+                name,
+                aliases,
+                &text,
+            ));
+            // Two notes with one name, in two folders.
+            let text = body(&mut seed, 4);
+            items.push(world_item(&format!("{name}.md"), name, &[], &text));
+        }
+        // A second copy of a note: one id, two files.
+        let mut copy = world_item("Copies/Gate.md", "Gate", &[], &body(&mut seed, 4));
+        copy.entry.id = items[0].entry.id;
+        items.push(copy);
+        for number in 0..4 {
+            let name = format!("Session {number}");
+            let mut session = note_item(&name, &body(&mut seed, 4));
+            session.source = Source::Note(Role::Session);
+            session.lines = world::lines::lines(&session.entry.body, &name, &HashMap::new());
+            items.push(session);
+        }
+        for number in 0..40 {
+            items.push(entry_item(&format!("Entry {number}"), &body(&mut seed, 4)));
+        }
+        let index = index_of(items);
+        let found = index.find_mentions();
+        assert_eq!(
+            found,
+            mentions_by_pairs(&index),
+            "the mentions of the plain rule"
+        );
+        let gate = &found[&index.items[0].entry.id];
+        assert!(
+            gate.iter().any(|m| m.line.is_none()) && gate.iter().any(|m| m.line.is_some()),
+            "the campaign has mentions in lines and in code"
+        );
+
+        // A name and a link said many times in one text walk their notes once: 100 notes
+        // called Inn, and a session paragraph that says `Inn [[Inn]]` 100 times.
+        let mut items: Vec<Item> = (0..100)
+            .map(|at| world_item(&format!("Inn {at}/Inn.md"), "Inn", &[], "A room.\n"))
+            .collect();
+        let mut session = note_item("Session 1", &"Inn [[Inn]] ".repeat(100));
+        session.source = Source::Note(Role::Session);
+        session.lines = world::lines::lines(&session.entry.body, "Session 1", &HashMap::new());
+        items.push(session);
+        let index = index_of(items);
+        TARGETS_VISITED.with(|visited| visited.set(0));
+        let found = index.find_mentions();
+        let visited = TARGETS_VISITED.with(std::cell::Cell::get);
+        assert_eq!(
+            found,
+            mentions_by_pairs(&index),
+            "the mentions of the plain rule"
+        );
+        assert_eq!(found.len(), 100, "the paragraph mentions each Inn");
+        assert!(
+            visited <= 200,
+            "a repeated name walks its notes once a text: {visited} visits for one body and one line"
+        );
+
+        // The product bound: 20,000 World notes, each naming two others and linking one.
+        let count = 20_000;
+        let items: Vec<Item> = (0..count)
+            .map(|at| {
+                let text = format!(
+                    "Near Hall {} and Hall {}.\n\nSee [[Hall {}]].\n",
+                    seed.next(count),
+                    seed.next(count),
+                    seed.next(count)
+                );
+                world_item(&format!("Hall {at}.md"), &format!("Hall {at}"), &[], &text)
+            })
+            .collect();
+        let lines: usize = items.iter().map(|item| item.lines.len()).sum();
+        let index = index_of(items);
+        TEXTS_READ.with(|read| read.set(0));
+        let found = index.find_mentions();
+        let read = TEXTS_READ.with(std::cell::Cell::get);
+        assert!(found.len() > count / 2, "the notes mention each other");
+        assert!(
+            count <= read && read <= count + lines,
+            "the scan reads each text once: {read} reads for {count} bodies and {lines} lines"
+        );
     }
 }
