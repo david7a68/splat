@@ -935,7 +935,8 @@ fn session_carry_over_offered() {
         "nothing offers to rewrite the DM's own recap"
     );
     // The window's Back and Forward go between the two sessions' notes. Words that could not
-    // be saved hold the note: Back refuses, and the history does not move.
+    // be saved hold the note: Forward refuses, and the history does not move, so The Crossing
+    // stays ahead.
     let session = |shell: &mut Shell, title: &str| {
         shell.read(|root| {
             root.app
@@ -953,6 +954,8 @@ fn session_carry_over_offered() {
     assert_eq!(open(&mut shell), road, "Alt+Left opens the last session");
     shell.press("alt-right");
     assert_eq!(open(&mut shell), crossing, "Alt+Right opens The Crossing");
+    shell.press("alt-left");
+    assert_eq!(open(&mut shell), road);
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
@@ -963,28 +966,22 @@ fn session_carry_over_offered() {
         root.app.sessions.flush();
         cx.notify();
     });
-    shell.press("alt-left");
+    shell.press("alt-right");
     assert_eq!(
         open(&mut shell),
-        crossing,
-        "Back keeps the note whose words wait"
+        road,
+        "Forward keeps the note whose words wait"
     );
     assert!(
         note_words(&mut shell).ends_with("Words during the conflict.\n"),
         "the words stay"
     );
-    shell.press("alt-right");
-    assert_eq!(
-        open(&mut shell),
-        crossing,
-        "the refused Back left nothing ahead to go Forward to"
-    );
     assert!(
         shell.read(|root| root
             .places
-            .destination(crate::history::Step::Back, &root.app)
+            .destination(crate::history::Step::Forward, &root.app)
             .is_some()),
-        "The Road to the Burning Shrine is still Back's place"
+        "the refused Forward kept The Crossing ahead"
     );
 }
 

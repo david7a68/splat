@@ -400,7 +400,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         "Ctrl+S saves"
     );
     // The window's Back and Forward go between two saved encounters and the list. Unsaved
-    // words hold the editor: Back refuses, says why, and the history does not move.
+    // words hold the editor: a step refuses, says why, and the history does not move.
     let open = |shell: &mut Shell| shell.read(|root| root.app.encounters.open_encounter());
     let first = open(&mut shell).expect("the saved encounter");
     shell.click("id:encounter-back");
@@ -432,26 +432,34 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         Some(second),
         "Alt+Right returns to the second"
     );
+    // Back to the first, with the list and the second ahead; unsaved words hold it.
+    shell.press("alt-left");
+    shell.press("alt-left");
+    assert_eq!(
+        open(&mut shell),
+        Some(first),
+        "Back twice returns to the first"
+    );
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
     shell.click("Move down");
     assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
-    shell.press("alt-left");
+    shell.press("alt-right");
     assert_eq!(
         open(&mut shell),
-        Some(second),
-        "Back keeps the encounter with unsaved changes"
+        Some(first),
+        "Forward keeps the encounter with unsaved changes"
     );
     assert!(
         shell.read(|root| root.app.encounters.encounter_dirty()),
         "the changes stay"
     );
     shell.press("ctrl-s");
-    shell.press("alt-left");
+    shell.press("alt-right");
     assert_eq!(
         open(&mut shell),
         None,
-        "after the save, Back goes where it would have: the list"
+        "after the save, Forward goes where it would have: the list"
     );
 }
 
