@@ -53,8 +53,9 @@ enum Page {
     /// Not one of the DM's entries: a plain note, a package's copy, or a second file with one
     /// identity (it has its own repair).
     Other,
-    /// The DM's entry with nothing written in it yet (a new note: a title and no words). Waiting
-    /// to be written is no fault, so no check of an entry's text or ties reads it.
+    /// The DM's entry with nothing written in it yet: its body is still what New wrote
+    /// (`world::is_unwritten`). Waiting to be written is no fault, so no check of an entry's
+    /// text or ties reads it.
     Unwritten,
     /// The DM's entry with words of its own: every check reads it.
     Written,
@@ -66,11 +67,7 @@ fn page(index: &ContentIndex, item: &Item) -> Page {
         || index.duplicate_world.contains_key(&item.entry.path)
     {
         Page::Other
-    } else if item
-        .lines
-        .iter()
-        .all(|line| line.kind == super::lines::Kind::Heading)
-    {
+    } else if super::is_unwritten(&item.entry.name, &item.entry.body) {
         Page::Unwritten
     } else {
         Page::Written
@@ -288,6 +285,15 @@ mod tests {
                 "Places/Empty Keep.md",
                 entry_note("Empty Keep", "splat_type: location", ""),
             ),
+            // A picture alone and a heading the DM added are words of the DM's: written.
+            (
+                "Places/Painted Hall.md",
+                entry_note("Painted Hall", "splat_type: location", "![[hall.png]]\n"),
+            ),
+            (
+                "Places/Watch Post.md",
+                entry_note("Watch Post", "splat_type: location", "## Guards\n"),
+            ),
         ];
         for (path, text) in &notes {
             let path = dir.path().join(path);
@@ -359,14 +365,14 @@ mod tests {
         assert_eq!(names(&checks.wanted[0].2), ["Kabrigar", "The Revolt"]);
         assert_eq!(
             names(&checks.no_summary),
-            ["Rook"],
-            "a new note with no words has no summary to want"
+            ["Painted Hall", "Rook", "Watch Post"],
+            "a new note with no words has no summary to want; a written one does"
         );
         // Ash and Rook share a name, so each names the other. The revolt names Kabrigar, so
         // it shows in that page's History. The new note is not alone: it is not written yet.
         assert_eq!(
             names(&checks.alone),
-            ["Hidden Shrine"],
+            ["Hidden Shrine", "Painted Hall", "Watch Post"],
             "only a written note that nothing leads to is alone"
         );
         assert_eq!(checks.shared_names.len(), 1);
@@ -377,6 +383,6 @@ mod tests {
         // A date on an event's page has its home. A Log line records play, not history.
         let dates: Vec<_> = checks.loose_dates.iter().map(|f| name(&f.page)).collect();
         assert_eq!(dates, ["Kabrigar"]);
-        assert_eq!(checks.problems(), 6);
+        assert_eq!(checks.problems(), 10);
     }
 }

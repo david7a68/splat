@@ -154,34 +154,64 @@ fn search_open_and_back() {
         crate::lookup::panel_view::Showing::Nothing
     )));
     // With no words, Lookup lists the entries this window opened last, newest first, each
-    // once: the one Clear took off the screen leads. A press opens one again.
-    let recent: Vec<String> = shell.read(|root| {
-        root.app
-            .lookup
-            .recent()
-            .into_iter()
-            .map(|(_, title)| title)
-            .collect()
-    });
+    // place once: the one Clear took off the screen leads. A press opens one again.
+    let recent = shell.read(|root| root.app.lookup.recent());
+    let titles: Vec<&str> = recent.iter().map(|row| row.title.as_str()).collect();
     assert_eq!(
-        recent.first(),
-        goblin.as_ref(),
-        "the entry Clear took away leads the recent entries: {recent:?}"
+        titles.first().copied(),
+        goblin.as_deref(),
+        "the entry Clear took away leads the recent entries: {titles:?}"
     );
-    let mut once = recent.clone();
-    once.sort();
-    once.dedup();
     assert!(
-        recent.len() >= 2 && recent.len() <= 5 && once.len() == recent.len(),
-        "a few recent entries, each once: {recent:?}"
+        (2..=5).contains(&recent.len())
+            && recent
+                .iter()
+                .enumerate()
+                .all(|(at, row)| recent[..at].iter().all(|other| other.recent != row.recent)),
+        "a few recent entries, each place once: {titles:?}"
+    );
+    // Two entries of one title (Fire Bolt, opened from two packages) both stay, and each drawn
+    // row says what tells it apart.
+    let shared: Vec<String> = recent
+        .iter()
+        .filter(|row| titles.iter().filter(|title| **title == row.title).count() > 1)
+        .map(|row| format!("{} · {}", row.title, row.detail))
+        .collect();
+    assert!(
+        shared.len() >= 2
+            && shared
+                .iter()
+                .enumerate()
+                .all(|(at, name)| !shared[..at].contains(name) && shell.bounds(name).is_some()),
+        "rows of one title each show what tells them apart: {shared:?} of {titles:?}"
     );
     assert!(shell.bounds("id:lookup-recent-1").is_some());
     shell.capture("run-lookup__01-recent-entries__1200x800");
     shell.click("id:lookup-recent-1");
     assert_eq!(
         shell.read(entry_name),
-        recent.get(1).cloned(),
+        Some(recent[1].title.clone()),
         "a recent entry opens"
+    );
+    // The entry Back would open, picked from an empty reader, is that step: Back then goes on
+    // to the one before it, and Forward returns.
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("goblin");
+    shell.click("Clear");
+    let recent = shell.read(|root| root.app.lookup.recent());
+    shell.click("id:lookup-recent-0");
+    assert_eq!(shell.read(entry_name), Some(recent[0].title.clone()));
+    shell.update(|root, _, _| root.app.lookup.go(crate::history::Step::Back));
+    assert_eq!(
+        shell.read(entry_name),
+        Some(recent[1].title.clone()),
+        "Back after a recent entry goes to the one before it"
+    );
+    shell.update(|root, _, _| root.app.lookup.go(crate::history::Step::Forward));
+    assert_eq!(
+        shell.read(entry_name),
+        Some(recent[0].title.clone()),
+        "Forward returns to the recent entry"
     );
     // Back to an empty reader for Generate NPC.
     shell.click(crate::lookup::SEARCH_NAME);

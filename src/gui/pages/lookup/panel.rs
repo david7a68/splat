@@ -585,15 +585,33 @@ fn recent(lookup: &crate::lookup::Lookup, cx: &mut Context<SplatRoot>) -> Option
         .flex_col()
         .pt(S)
         .child(kit::text(Type::Label, c.muted, "Recent").pb(XS));
-    for (at, (place, title)) in recent.into_iter().enumerate() {
+    for (at, row) in recent.into_iter().enumerate() {
+        // Two rows of one title each say what tells them apart.
+        let detail = row.shared.then_some(row.detail);
+        let name = match &detail {
+            Some(detail) => format!("{} · {detail}", row.title),
+            None => row.title.clone(),
+        };
+        let place = row.recent;
         list = list.child(
-            Row::new(("lookup-recent", at), title.clone())
+            Row::new(("lookup-recent", at), name)
                 .height(Density::Read.row())
                 .on_click(cx.listener(move |root, _, _, cx| {
                     root.app.lookup.open_recent(&place);
                     cx.notify();
                 }))
-                .child(kit::text(Type::Body, c.text, title).truncate()),
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap(XS)
+                        .min_w_0()
+                        .child(kit::text(Type::Body, c.text, row.title).flex_none())
+                        .when_some(detail, |line, detail| {
+                            line.child(kit::text(Type::Small, c.muted, detail).truncate())
+                        }),
+                ),
         );
     }
     Some(list.into_any_element())

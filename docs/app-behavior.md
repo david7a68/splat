@@ -78,8 +78,9 @@ This reference describes how Splat behaves across pages. The
 - The World list's groups fold: press a group's heading, or use Left and
   Right, Enter or Space on it. Each window keeps its folds for each campaign
   until it closes; a search shows every group open. **Filter notes** keeps
-  the notes of a type, a status or a tag. While a search has words, each row
-  shows the words around its match.
+  the notes of a type, a status or a tag. A note you open from anywhere shows
+  its row: the filter lets it in and says so, and its group opens. While a
+  search has words, each row shows the words around its match.
 - A note you just made, with no words yet, raises no suggestion in **Things to
   check**.
 - A value's **Change** in World's or Lookup's reader writes the note at once,

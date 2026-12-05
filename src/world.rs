@@ -861,21 +861,31 @@ pub fn tags(entry: &Entry) -> Vec<String> {
 }
 
 /// A World note's facts for the World list's filter: its type (none for a plain note or a
-/// note with no type), its status as written and its tags.
+/// note with no type), its status and its tags, each in one spelling (`fact_word`), so the
+/// filter counts, chooses and matches `Missing` and `missing ` as one value.
 pub fn facets(entry: &Entry) -> splat::content::creature_filter::Facets {
     use splat::content::creature_filter::{Facet, Facets};
     let kind = (entry.kind == "world")
         .then(|| world_type(entry))
         .filter(|kind| !kind.is_none())
         .map(|kind| (Facet::WorldType, type_label(&kind)));
-    let status = Some(status(entry).trim())
-        .filter(|status| !status.is_empty())
-        .map(|status| (Facet::WorldStatus, status.to_owned()));
+    let status = fact_word(status(entry)).map(|status| (Facet::WorldStatus, status));
     Facets::from_values(
-        kind.into_iter()
-            .chain(status)
-            .chain(tags(entry).into_iter().map(|tag| (Facet::WorldTag, tag))),
+        kind.into_iter().chain(status).chain(
+            tags(entry)
+                .iter()
+                .filter_map(|tag| fact_word(tag))
+                .map(|tag| (Facet::WorldTag, tag)),
+        ),
     )
+}
+
+/// A World fact's words in the one spelling the filter shows: the type's normal form
+/// (`WorldType::from_words`: trimmed, single spaces, lower case) as a type is labelled
+/// (`type_label`). None for no words.
+fn fact_word(words: &str) -> Option<String> {
+    let normal = WorldType::from_words(words);
+    (!normal.is_none()).then(|| type_label(&normal))
 }
 
 pub fn status(entry: &Entry) -> &str {
@@ -1408,6 +1418,18 @@ pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType
     }
 }
 
+/// The body New writes for a note: its title and nothing else. A note whose body is still this
+/// (white space aside) has nothing written in it yet (`checks`).
+pub fn new_body(name: &str) -> String {
+    format!("# {name}\n")
+}
+
+/// Whether a note's body is still what New wrote: its title alone, or nothing.
+pub fn is_unwritten(name: &str, body: &str) -> bool {
+    let body = body.trim();
+    body.is_empty() || body == new_body(name).trim()
+}
+
 fn create_with_details(
     campaign: &Campaign,
     name: &str,
@@ -1439,9 +1461,9 @@ fn create_at(
     }
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
-        format!("# {name}\n")
+        new_body(name)
     } else {
-        format!("{}\n# {name}\n", frontmatter(id, name, kind)?)
+        format!("{}\n{}", frontmatter(id, name, kind)?, new_body(name))
     };
     if !details.is_empty() {
         text.push('\n');

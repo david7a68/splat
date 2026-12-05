@@ -52,15 +52,26 @@ struct ListRowData {
     detail: String,
     depth: usize,
     path: String,
+    /// The fault or file that stays beside the match line (`ListRow::kept`).
+    kept: String,
     /// The search's words, marked in the name and the match line.
     terms: Rc<Vec<String>>,
-    /// The words around the match in the note's text, read the first time the row is drawn
-    /// (`ContentIndex::match_line`): rows are made again for new words, so it is never stale.
+    /// The second line with the words around the match in the note's text, read the first time
+    /// the row is drawn (`ContentIndex::match_line`): rows are made again for new words, so it
+    /// is never stale.
     line: std::cell::OnceCell<Option<String>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Note rows made (`ListRowData::new`), for a check that a fold makes only its group's.
+    pub(super) static ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl ListRowData {
     fn new(row: ListRow, terms: &Rc<Vec<String>>) -> Self {
+        #[cfg(test)]
+        ROWS_MADE.with(|made| made.set(made.get() + 1));
         Self {
             id: row.id,
             position: row.position,
@@ -68,19 +79,25 @@ impl ListRowData {
             detail: row.detail,
             depth: row.depth,
             path: row.path,
+            kept: row.kept,
             terms: terms.clone(),
             line: std::cell::OnceCell::new(),
         }
     }
 
-    /// The row's second line: the words around the search's match in the note's text, else its
-    /// detail (a fault, dates or status).
+    /// The row's second line: while a search has words, the words around its match in the
+    /// note's text after the fault or file the row keeps (`kept`); else its detail (a fault,
+    /// dates or status).
     fn second_line(&self, index: Option<&ContentIndex>) -> Option<&str> {
         let line = self.line.get_or_init(|| {
             if self.terms.is_empty() {
                 return None;
             }
-            index.and_then(|index| index.match_line(self.position, &self.terms))
+            let line = index.and_then(|index| index.match_line(self.position, &self.terms))?;
+            Some(match self.kept.as_str() {
+                "" => line,
+                kept => format!("{kept} · {line}"),
+            })
         });
         line.as_deref()
             .or((!self.detail.is_empty()).then_some(self.detail.as_str()))
@@ -93,13 +110,14 @@ struct Key {
     generation: u64,
     search: String,
     filter: Filter,
-    folds: Vec<(u8, String)>,
     small: Vec<Flat>,
 }
 
 /// The list's rows and its virtual state.
 pub(super) struct ListCache {
     key: Option<Key>,
+    /// The page's fold count the rows were made at (`WorldPage::fold_count`).
+    folds: u64,
     rows: Rc<Vec<Flat>>,
     state: ListState,
 }
@@ -108,6 +126,7 @@ impl Default for ListCache {
     fn default() -> Self {
         Self {
             key: None,
+            folds: 0,
             rows: Rc::new(Vec::new()),
             state: ListState::new(0, ListAlignment::Top, px(400.0)),
         }
@@ -146,17 +165,22 @@ pub(super) fn render(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    // A note opened by any way in shows its row: the filter lets it in, its group opens.
+    let reveal = root.app.world_page.take_reveal(index);
     let (before, after) = small_rows(root, index);
     let page = &root.app.world_page;
     let key = Key {
         generation: index.generation(),
         search: page.search().to_owned(),
         filter: page.filter(),
-        folds: page.folds(),
         small: before.iter().chain(&after).cloned().collect(),
     };
-    let cache = &mut root.pages.world.list;
-    if cache.key.as_ref() != Some(&key) {
+    let folds = page.fold_count();
+    let same = root.pages.world.list.key.as_ref() == Some(&key);
+    if same && root.pages.world.list.folds != folds {
+        refold(root, index);
+    } else if !same {
+        let cache = &mut root.pages.world.list;
         let searching = !key.search.trim().is_empty();
         let terms = Rc::new(crate::matching::search_terms(&key.search, true));
         let groups = root.app.world_page.list_groups(index);
@@ -186,6 +210,16 @@ pub(super) fn render(
         cache.state.splice(0..old, rows.len());
         cache.rows = Rc::new(rows);
         cache.key = Some(key);
+        cache.folds = folds;
+    }
+    let cache = &root.pages.world.list;
+    if let Some(id) = reveal
+        && let Some(at) = cache
+            .rows
+            .iter()
+            .position(|row| matches!(row, Flat::Note(note) if note.id == id))
+    {
+        cache.state.scroll_to_reveal_item(at);
     }
     let rows = cache.rows.clone();
     let state = cache.state.clone();
@@ -239,12 +273,76 @@ pub(super) fn render(
                 }),
         )
         .child(div().pb(theme::XS).child(filter_bar))
+        .when_some(
+            root.app.world_page.widened().map(str::to_owned),
+            |column, name| {
+                column.child(
+                    kit::text(
+                        theme::Type::Small,
+                        theme::colors().muted,
+                        format!("The filter now lets in \u{201c}{name}\u{201d} to show it."),
+                    )
+                    .pb(theme::XS),
+                )
+            },
+        )
         .child(div().flex_1().min_h_0().child(kit::measured_column(
             "world-list",
             &state,
             move |at, _, cx| row(&rows[at], at, &entity, cx),
         )))
         .into_any_element()
+}
+
+/// The page's folds changed and nothing else did: each group whose fold changed loses its rows
+/// or gets them, made for that group only; every other row stays as it is.
+fn refold(root: &mut SplatRoot, index: &ContentIndex) {
+    let cache = &mut root.pages.world.list;
+    let page = &mut root.app.world_page;
+    let terms = Rc::new(crate::matching::search_terms(page.search(), true));
+    let mut rows = std::mem::take(Rc::make_mut(&mut cache.rows));
+    let mut at = 0;
+    while at < rows.len() {
+        let Flat::Heading {
+            key,
+            open: Some(open),
+            ..
+        } = &rows[at]
+        else {
+            at += 1;
+            continue;
+        };
+        let now = !page.folded(key);
+        if now == *open {
+            at += 1;
+            continue;
+        }
+        let key = key.clone();
+        if let Flat::Heading { open, .. } = &mut rows[at] {
+            *open = Some(now);
+        }
+        let from = at + 1;
+        let to = from
+            + rows[from..]
+                .iter()
+                .take_while(|row| matches!(row, Flat::Note(_)))
+                .count();
+        let made: Vec<Flat> = if now {
+            page.group_rows(index, &key)
+                .into_iter()
+                .map(|row| Flat::Note(Rc::new(ListRowData::new(row, &terms))))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        cache.state.splice(from..to, made.len());
+        // The heading takes part in the state's splice: its height may change with its caret.
+        cache.state.splice(at..at + 1, 1);
+        at = from + made.len();
+        rows.splice(from..to, made);
+    }
+    cache.rows = Rc::new(rows);
+    cache.folds = page.fold_count();
 }
 
 /// A press handler on a row: it acts on the root with the open campaign and notes.

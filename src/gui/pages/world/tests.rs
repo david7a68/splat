@@ -276,12 +276,28 @@ fn list_tools(mut shell: Shell, size: &str) {
         "The smugglers hide crates under the floor.\n",
     );
     // A second note with Lookup's words, so its result list stays open.
-    flat_entry(
+    let ferry = flat_entry(
         &mut shell,
         "Places/Ferry.md",
         "Ferry",
         "splat_type: location",
         "The ferryman saw the smugglers hide a boat.\n",
+    );
+    // A note whose place is missing keeps its fault beside a match line; a note whose only
+    // words are a comment shows none of it.
+    flat_entry(
+        &mut shell,
+        "Places/Cellar.md",
+        "Cellar",
+        "splat_type: location\nsplat_in: Nowhere",
+        "Crates rot in the cellar.\n",
+    );
+    flat_entry(
+        &mut shell,
+        "Places/Vault.md",
+        "Vault",
+        "splat_type: location",
+        "%% a private clue %%\n",
     );
     // More notes with the search's word than the list can show at once.
     for at in 0..60 {
@@ -300,11 +316,18 @@ fn list_tools(mut shell: Shell, size: &str) {
         .find(|name| name.starts_with("NPCs "))
         .expect("the NPCs heading");
     assert!(row_shown(&mut shell, "Mill Keeper") && row_shown(&mut shell, "Old Mill"));
+    // A fold makes no row and copies nothing on the next quiet frame; an open makes its own
+    // group's rows only.
+    let made = || super::list::ROWS_MADE.with(std::cell::Cell::get);
+    let before = made();
     shell.click(&npcs);
     assert!(
         !row_shown(&mut shell, "Mill Keeper"),
         "a press folds the group"
     );
+    shell.update(|_, window, _| window.refresh());
+    shell.settle();
+    assert_eq!(made() - before, 0, "a fold makes no row");
     assert!(
         row_shown(&mut shell, "Old Mill"),
         "another group stays open"
@@ -317,8 +340,14 @@ fn list_tools(mut shell: Shell, size: &str) {
         ("space", false, "Space folds it"),
         ("right", true, "Right opens it again"),
     ] {
+        let before = made();
         shell.press(key);
         assert_eq!(row_shown(&mut shell, "Mill Keeper"), open, "{what}");
+        assert_eq!(
+            made() - before,
+            usize::from(open),
+            "{what}: only the group's one row is made"
+        );
     }
     // The filter: Status: Missing keeps the missing keeper only.
     shell.click("Filter notes");
@@ -363,27 +392,83 @@ fn list_tools(mut shell: Shell, size: &str) {
         drawn,
         "a frame that draws again reads no note"
     );
+    // The fault stays beside the match line.
+    assert!(
+        crate::gui::kit::probe::names().iter().any(|name| {
+            name.starts_with("Cellar · ")
+                && name.contains("Place not found")
+                && name.ends_with("Crates rot in the cellar.")
+        }),
+        "the fault stays beside the match: {:?}",
+        crate::gui::kit::probe::names()
+    );
     shell.capture(&format!("world-list__04-search-line__{size}"));
     // Lookup's result shows the same line under its title.
     shell.click("Lookup");
     shell.insert_text("smugglers hide");
     shell.settle();
-    let lines: Vec<_> = shell.read(|root| {
-        root.app
-            .lookup
-            .result_rows()
-            .into_iter()
-            .map(|row| (row.title, row.line))
-            .collect()
-    });
+    let rows: Vec<_> = (0..2)
+        .filter_map(|at| shell.bounds(&format!("id:lookup-result-{at}")))
+        .collect();
+    let texts = shell.texts();
     assert!(
-        lines.contains(&(
-            "Old Mill".to_owned(),
-            Some("The smugglers hide crates under the floor.".to_owned())
-        )),
-        "Lookup's row shows the line with the words: {lines:?}"
+        texts.iter().any(|(text, place)| {
+            text == "The smugglers hide crates under the floor."
+                && rows.iter().any(|row| row.contains(&place.center()))
+        }),
+        "Lookup's drawn row shows the line with the words: {texts:?}"
     );
     shell.capture(&format!("world-list__05-lookup-search-line__{size}"));
+    // A comment is not a line to show, and a title is not one either.
+    shell.click("Search the world");
+    shell.update(|root, _, _| root.app.world_page.set_search("clue"));
+    assert!(
+        row_shown(&mut shell, "Vault")
+            && !crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with("Vault · ") && name.contains("clue")),
+        "a comment's words never show"
+    );
+    shell.update(|root, _, _| root.app.world_page.set_search("keeper"));
+    assert!(
+        crate::gui::kit::probe::names().contains(&"Mill Keeper · Missing".to_owned()),
+        "a title is not its own match line: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    // Open in World of a note the filter hides: the filter lets it in and says so, and the row
+    // shows.
+    shell.update(|root, _, _| {
+        root.app.world_page.set_search("");
+        let mut filter = splat::content::creature_filter::Filter::default();
+        filter.toggle(
+            splat::content::creature_filter::Facet::WorldStatus,
+            "Missing",
+        );
+        root.app.world_page.set_filter(filter);
+    });
+    // Lookup's result rows also start with the name: the World row is found by its id.
+    let ferry_row = format!("id:world-note-{}", ferry.as_u128() as u64);
+    shell.settle();
+    assert!(
+        shell.bounds(&ferry_row).is_none(),
+        "the filter hides the ferry"
+    );
+    shell.click("Open in World");
+    shell.settle();
+    assert!(
+        shell.bounds(&ferry_row).is_some(),
+        "Open in World shows the note's row"
+    );
+    assert!(
+        shell
+            .bounds("The filter now lets in \u{201c}Ferry\u{201d} to show it.")
+            .is_some()
+            || shell
+                .texts()
+                .iter()
+                .any(|(text, _)| text.contains("lets in \u{201c}Ferry")),
+        "the page says the filter let the note in"
+    );
 }
 
 /// An NPC's place and stat block, a change with its Undo (scenario `world-places`).
