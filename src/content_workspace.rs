@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
 pub use splat::content::patch_fields;
-use splat::content::{self, Entry, Reference};
+use splat::content::{self, Entry, Reference, uses::UseTarget};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
@@ -827,46 +827,93 @@ impl PackageSelection {
             .unwrap_or("A package that is no longer on this computer")
     }
 
-    /// The campaign's notes that use this package's entries: through a reference field, a body
-    /// link or an embed (`Catalogue::campaign_uses`). The one answer for the Remove question, its
-    /// result and the package list. It reads the index for the package's entries only, never
-    /// every note. A note does not count as its own user.
-    pub fn campaign_users(&self, catalogue: &Catalogue) -> Vec<(Uuid, String)> {
-        let references: Vec<_> = match &self.selection {
+    /// What can open this selection's entries (`UseTarget::of_entry`), with their ids: None
+    /// when the catalogue does not have the package (moved or gone).
+    pub fn targets(&self, catalogue: &Catalogue) -> Option<Arc<[UseTarget]>> {
+        let module = catalogue
+            .modules
+            .iter()
+            .find(|module| Some(module.id) == self.package.id)?;
+        let entries: Vec<&Entry> = match &self.selection {
             Selection::Selected { entries } => entries
                 .iter()
-                .filter_map(|entry| entry.reference().ok())
+                .filter_map(|entry| catalogue.resolve(&entry.reference().ok()?).ok())
+                .filter_map(|id| Some(&catalogue.entries.get(&id)?.entry))
                 .collect(),
-            Selection::All => catalogue
-                .modules
+            Selection::All => module
+                .entries
                 .iter()
-                .find(|module| Some(module.id) == self.package.id)
-                .map(|module| module.entries.iter().map(|id| Reference::Id(*id)).collect())
-                .unwrap_or_default(),
+                .filter_map(|id| Some(&catalogue.entries.get(id)?.entry))
+                .collect(),
         };
-        let uses = catalogue.campaign_uses();
-        let mut users = BTreeSet::new();
-        let mut used = BTreeSet::new();
-        for reference in &references {
-            let mut targets = vec![UseTarget::of(reference)];
-            if let Ok(id) = catalogue.resolve(reference) {
-                used.insert(id);
-                targets.push(UseTarget::Id(id));
-                if let Some(entry) = catalogue.entries.get(&id) {
-                    targets.extend(UseTarget::links_to(&entry.entry));
+        let mut targets: Vec<UseTarget> =
+            entries.into_iter().flat_map(UseTarget::of_entry).collect();
+        targets.sort_unstable();
+        targets.dedup();
+        Some(targets.into())
+    }
+
+    /// The campaign's notes and files that use this selection's entries: through a reference
+    /// field, a visible link or an embed, as a reader follows it (`Folder::users`). The one
+    /// answer for the Remove question, its result, the unavailable package's message and the
+    /// package list. It reads `files`' index for the entries' targets only, never every note.
+    /// `known` is what could open the package's entries when it was last seen: the answer for
+    /// a package the catalogue does not have. With neither, the answer says it is partial.
+    pub fn campaign_users(
+        &self,
+        catalogue: &Catalogue,
+        files: Option<&content::Folder>,
+        known: Option<&[UseTarget]>,
+    ) -> PackageUsers {
+        let found = self.targets(catalogue);
+        let (targets, partial): (std::borrow::Cow<[UseTarget]>, bool) = match (&found, known) {
+            (Some(targets), _) => (std::borrow::Cow::Borrowed(&**targets), false),
+            (None, Some(known)) => (std::borrow::Cow::Borrowed(known), false),
+            // The selection names its entries by id or key; a link by name is not known.
+            (None, None) => (
+                match &self.selection {
+                    Selection::Selected { entries } => entries
+                        .iter()
+                        .filter_map(|entry| Some(UseTarget::of_reference(&entry.reference().ok()?)))
+                        .collect(),
+                    Selection::All => Vec::new(),
                 }
-            }
-            for target in &targets {
-                users.extend(uses.0.get(target).into_iter().flatten().copied());
-            }
-        }
-        let mut users: Vec<(Uuid, String)> = users
-            .difference(&used)
-            .filter_map(|id| Some((*id, catalogue.entries.get(id)?.entry.name.clone())))
+                .into(),
+                true,
+            ),
+        };
+        let Some(files) = files else {
+            return PackageUsers {
+                notes: Vec::new(),
+                partial: true,
+            };
+        };
+        // An entry of the package is not its own user.
+        let own: BTreeSet<Uuid> = targets
+            .iter()
+            .filter_map(|target| match target {
+                UseTarget::Id(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let paths: BTreeSet<&str> = targets
+            .iter()
+            .flat_map(|target| files.users(target))
+            .collect();
+        let mut notes: Vec<(Option<Uuid>, String)> = paths
+            .into_iter()
+            .filter_map(|path| match files.note(path) {
+                Some(entry) if own.contains(&entry.id) => None,
+                Some(entry) => Some((Some(entry.id), entry.name.clone())),
+                None => {
+                    let stem = path.trim_end_matches(".md");
+                    Some((None, stem.rsplit('/').next().unwrap_or(stem).to_owned()))
+                }
+            })
             .collect();
         // By name, as the words list them.
-        users.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-        users
+        notes.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        PackageUsers { notes, partial }
     }
 
     pub fn unavailable_message(&self) -> String {
@@ -921,47 +968,26 @@ pub struct Catalogue {
     /// package, so Save selections is locked while it stands. `CampaignDocument::save` asks the
     /// files again at the write.
     pub unknown_note: Option<String>,
-    /// What the campaign's notes use (`campaign_uses`).
-    campaign_uses: std::sync::OnceLock<CampaignUses>,
+    /// The campaign folder's reading this catalogue was built from: what its files use
+    /// (`Folder::users`).
+    pub campaign_files: Option<Arc<content::Folder>>,
 }
 
-/// What a campaign note may point at: an entry's id or key as a field names it, or a link's
-/// words in lower case (`world::links_in`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum UseTarget {
-    Id(Uuid),
-    Key(String),
-    Link(String),
+/// The campaign's notes that use a package's entries (`PackageSelection::campaign_users`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PackageUsers {
+    /// Each note or file, by name: with its id when it is an entry.
+    pub notes: Vec<(Option<Uuid>, String)>,
+    /// Splat cannot see all of the package's entries (it cannot find the package and never
+    /// saw it), so other notes may use them too.
+    pub partial: bool,
 }
 
-impl UseTarget {
-    fn of(reference: &Reference) -> Self {
-        match reference {
-            Reference::Id(id) => Self::Id(*id),
-            Reference::Key(key) => Self::Key(key.clone()),
-        }
+impl PackageUsers {
+    /// No note uses the entries, as far as Splat can know.
+    pub fn none(&self) -> bool {
+        self.notes.is_empty() && !self.partial
     }
-
-    /// The words a link to `entry` can use: its name, its file name, its path.
-    fn links_to(entry: &Entry) -> impl Iterator<Item = Self> {
-        let path = entry.path.trim_end_matches(".md").to_lowercase();
-        let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        [entry.name.to_lowercase(), stem, path]
-            .into_iter()
-            .map(Self::Link)
-    }
-}
-
-/// The campaign's notes by what they use: each campaign entry's reference fields (as written and
-/// as they resolve) and the links and embeds in its body. Made once for a catalogue, the first time
-/// a page asks (`Catalogue::campaign_uses`); a new catalogue (a load after a change) makes it again.
-#[derive(Clone, Default)]
-pub struct CampaignUses(std::collections::HashMap<UseTarget, BTreeSet<Uuid>>);
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// How many times the campaign's uses were indexed (tests): once per catalogue.
-    pub static CAMPAIGN_USES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone)]
@@ -1149,32 +1175,6 @@ fn missing_reference_context(
 
 impl Catalogue {
     /// What the campaign's notes use, indexed the first time a page asks.
-    fn campaign_uses(&self) -> &CampaignUses {
-        self.campaign_uses.get_or_init(|| {
-            #[cfg(any(test, feature = "test-support"))]
-            CAMPAIGN_USES_MADE.with(|made| made.set(made.get() + 1));
-            let mut uses = CampaignUses::default();
-            for indexed in self.entries.values().filter(|entry| entry.private) {
-                let user = indexed.entry.id;
-                let mut add = |target| {
-                    uses.0.entry(target).or_default().insert(user);
-                };
-                if let Ok(references) = content::required_references(&indexed.entry) {
-                    for reference in &references {
-                        if let Ok(id) = self.resolve(reference) {
-                            add(UseTarget::Id(id));
-                        }
-                        add(UseTarget::of(reference));
-                    }
-                }
-                for link in crate::world::links_in(&indexed.entry.body) {
-                    add(UseTarget::Link(link));
-                }
-            }
-            uses
-        })
-    }
-
     /// Each file of a campaign entry of one of `kinds` whose id two files claim (`claimed`).
     pub fn claimed<'a>(
         &'a self,
@@ -1497,6 +1497,9 @@ impl Catalogue {
         let mut result = Self {
             namespaces: BTreeSet::from(["dnd2024".to_owned()]),
             neighbours,
+            campaign_files: campaign
+                .and(folders.last())
+                .and_then(|read| read.as_ref().ok().cloned()),
             ..Self::default()
         };
         let builtin = builtin_manifest();
@@ -4131,6 +4134,12 @@ mod tests {
 
     #[test]
     fn missing_package_counts_campaign_entries_once_not_individual_references() {
+        let names = |users: &PackageUsers| -> Vec<String> {
+            users.notes.iter().map(|(_, name)| name.clone()).collect()
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let campaign = temp.path();
+        let write = |path: &str, text: &str| fs::write(campaign.join(path), text).unwrap();
         let package = Uuid::new_v4();
         let needed = Uuid::new_v4();
         let selection = PackageSelection {
@@ -4140,7 +4149,6 @@ mod tests {
                 entries: vec![EntryRef::id(needed)],
             },
         };
-        let mut catalogue = Catalogue::default();
         for number in 0..3 {
             let text = note_text(&format!("Entry {number}"), "rule", None);
             let text = patch_fields(
@@ -4154,19 +4162,18 @@ mod tests {
                 )],
             )
             .unwrap();
-            catalogue
-                .insert(
-                    Entry::parse(&format!("Entry {number}.md"), &text).unwrap(),
-                    Uuid::nil(),
-                    true,
-                )
-                .unwrap();
+            write(&format!("Entry {number}.md"), &text);
         }
+        let files = content::read_folder(campaign).unwrap();
+        let catalogue = Catalogue::default();
         assert_eq!(
             selection.unavailable_message(),
             "Splat cannot find Ashen Marches."
         );
-        assert_eq!(selection.campaign_users(&catalogue).len(), 3);
+        // A package Splat never saw: the entries the selection names by id count, once each,
+        // and the answer says it cannot know the rest.
+        let users = selection.campaign_users(&catalogue, Some(&files), None);
+        assert_eq!((users.notes.len(), users.partial), (3, true));
         assert!(
             catalogue
                 .closure(&[selection], Uuid::nil())
@@ -4174,16 +4181,21 @@ mod tests {
                 .iter()
                 .all(|error| !error.contains(&package.to_string()))
         );
+        for number in 0..3 {
+            fs::remove_file(campaign.join(format!("Entry {number}.md"))).unwrap();
+        }
 
-        // #1117: a body link (by name or by path) and an embed use a package's entry as a
-        // reference field does; a link to another name does not, and the entry is not its own
-        // user. One index for the catalogue answers every question.
+        // #1117: every link a reader follows uses a package's entry, as a reference field does:
+        // by name, by path, an embed, and the links Lookup inserts, by key and by id; in a plain
+        // note too. A link the reader hides, or to another name, does not; the entry is not its
+        // own user.
         let mut linked = Catalogue::default();
-        let wolf = Entry::parse(
-            "creatures/Cinder Wolf.md",
+        let wolf_text = patch_fields(
             &note_text("Cinder Wolf", "creature", None),
+            &[("splat_key", Some("ashen:creatures/cinder_wolf".into()))],
         )
         .unwrap();
+        let wolf = Entry::parse("creatures/Cinder Wolf.md", &wolf_text).unwrap();
         let wolf_id = wolf.id;
         linked.insert(wolf, package, false).unwrap();
         linked.modules.push(ModuleIndex {
@@ -4193,40 +4205,65 @@ mod tests {
             private: false,
         });
         for (name, body) in [
-            ("Ambush", "Two [[Cinder Wolf]] wait."),
-            ("Den", "![[cinder wolf#Stat block]]"),
-            ("Path", "See [[creatures/Cinder Wolf|the wolf]]."),
-            ("Shrine", "A nest of [[Cinder Wolves]]."),
+            ("Ambush", "Two [[Cinder Wolf]] wait.".to_owned()),
+            ("Den", "![[cinder wolf#Stat block]]".to_owned()),
+            ("Path", "See [[creatures/Cinder Wolf|the wolf]].".to_owned()),
+            (
+                "Pass",
+                "[[ashen:creatures/cinder_wolf|Cinder Wolf]] guards it.".to_owned(),
+            ),
+            ("Ridge", format!("[[{wolf_id}|Cinder Wolf]] howls.")),
+            ("Shrine", "A nest of [[Cinder Wolves]].".to_owned()),
+            ("Vault", "%% [[Cinder Wolf]] %%".to_owned()),
         ] {
-            let text = format!("{}\n{body}\n", note_text(name, "world", None));
-            linked
-                .insert(
-                    Entry::parse(&format!("{name}.md"), &text).unwrap(),
-                    Uuid::nil(),
-                    true,
-                )
-                .unwrap();
+            write(
+                &format!("{name}.md"),
+                &format!("{}\n{body}\n", note_text(name, "world", None)),
+            );
         }
+        write(
+            "Session 3.md",
+            "# Session 3\n\nThe party met a [[Cinder Wolf]].\n",
+        );
+        let files = content::read_folder(campaign).unwrap();
         let whole = PackageSelection {
             name: Some("Ashen Marches".into()),
             package: EntryRef::id(package),
             selection: Selection::All,
         };
-        let made = CAMPAIGN_USES_MADE.with(std::cell::Cell::get);
-        let names = |users: Vec<(Uuid, String)>| -> Vec<String> {
-            users.into_iter().map(|(_, name)| name).collect()
-        };
+        let users = whole.campaign_users(&linked, Some(&files), None);
         assert_eq!(
-            names(whole.campaign_users(&linked)),
-            ["Ambush", "Den", "Path"],
-            "a link, an embed and a path link count; another name does not"
+            (names(&users), users.partial),
+            (
+                ["Ambush", "Den", "Pass", "Path", "Ridge", "Session 3"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                false
+            ),
+            "every link a reader follows counts; a hidden link and another name do not"
         );
-        assert_eq!(names(whole.campaign_users(&linked)).len(), 3);
+        // One outside edit: the next reading reads that file only, and the answer follows it.
+        write(
+            "Shrine.md",
+            &format!(
+                "{}\nA nest of [[Cinder Wolf]].\n",
+                note_text("Shrine", "world", None)
+            ),
+        );
+        let files = content::read_folder(campaign).unwrap();
+        assert_eq!(files.uses_read(), 1, "one changed file is read again");
+        let users = whole.campaign_users(&linked, Some(&files), None);
+        assert!(names(&users).contains(&"Shrine".to_owned()), "{users:?}");
+        // The package is gone: what it held when it was last seen answers, else the words say
+        // the answer is partial; never that nothing uses it.
+        let known = whole.targets(&linked).unwrap();
+        let gone = Catalogue::default();
         assert_eq!(
-            CAMPAIGN_USES_MADE.with(std::cell::Cell::get) - made,
-            1,
-            "two questions read one index"
+            whole.campaign_users(&gone, Some(&files), Some(&known)),
+            users
         );
+        let unknown = whole.campaign_users(&gone, Some(&files), None);
+        assert!(unknown.partial && !unknown.none(), "{unknown:?}");
     }
 }
 

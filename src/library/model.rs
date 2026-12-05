@@ -1739,7 +1739,9 @@ impl Library {
         }
         // The reason shows once, first, when an action waits for it.
         if let Some(reason) = one_file
-            && actions.iter().any(|(_, _, why)| why.as_deref() == Some(reason))
+            && actions
+                .iter()
+                .any(|(_, _, why)| why.as_deref() == Some(reason))
         {
             reasons.insert(0, reason.to_owned());
         }
@@ -3409,12 +3411,14 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
         package: crate::content_workspace::EntryRef::id(module.id),
         selection: crate::content_workspace::Selection::Selected { entries: entry_ids },
     };
-    let users = selection.campaign_users(&catalogue);
+    let users = selection
+        .campaign_users(&catalogue, catalogue.campaign_files.as_deref(), None)
+        .notes;
     if users.is_empty() {
         return None;
     }
     let mut names = Vec::new();
-    for (id, _) in &users {
+    for id in users.iter().filter_map(|(id, _)| id.as_ref()) {
         if let Some(user) = catalogue.entries.get(id) {
             for reference in content::required_references(&user.entry).unwrap_or_default() {
                 if let Ok(id) = catalogue.resolve(&reference)
@@ -3429,10 +3433,16 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
     names.sort();
     names.dedup();
     let users: Vec<_> = users.into_iter().map(|(_, name)| name).collect();
+    // A link names no field: then the entries are the package's.
+    let used = if names.is_empty() {
+        "its entries".to_owned()
+    } else {
+        name_list(&names)
+    };
     Some(format!(
         "{} uses {}, in {}.",
         campaign.name,
-        name_list(&names),
+        used,
         name_list(&users)
     ))
 }

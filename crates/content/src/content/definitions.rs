@@ -375,11 +375,23 @@ mod tests {
         assert_eq!(numbered, Vec::<&str>::new());
         // Each step keeps its printed name as an alias, on its own id, so a link by it opens it.
         for (old, id) in [
-            ("1: Choose Abilities", "00f66409-316e-5ce6-805a-8f00df17b893"),
+            (
+                "1: Choose Abilities",
+                "00f66409-316e-5ce6-805a-8f00df17b893",
+            ),
             ("2: Choose a Feat", "a8237060-0ccc-59a5-8e75-f13f410956f1"),
-            ("3: Choose Skill Proficiencies", "cf3565a4-1d71-5569-b07d-9bc6b80a4329"),
-            ("4: Choose a Tool Proficiency", "7ee7b424-c870-5191-9014-f20da4182cf3"),
-            ("5: Choose Equipment", "26ea07ed-dd70-53d2-909f-323829f0c8fb"),
+            (
+                "3: Choose Skill Proficiencies",
+                "cf3565a4-1d71-5569-b07d-9bc6b80a4329",
+            ),
+            (
+                "4: Choose a Tool Proficiency",
+                "7ee7b424-c870-5191-9014-f20da4182cf3",
+            ),
+            (
+                "5: Choose Equipment",
+                "26ea07ed-dd70-53d2-909f-323829f0c8fb",
+            ),
         ] {
             let named: Vec<_> = entries()
                 .unwrap()
@@ -389,7 +401,10 @@ mod tests {
                 .collect();
             assert_eq!(named.len(), 1, "{old}: {named:?}");
             assert_eq!(named[0].0, id, "{old}");
-            assert!(named[0].1.starts_with("Creating a Background, Step "), "{old}");
+            assert!(
+                named[0].1.starts_with("Creating a Background, Step "),
+                "{old}"
+            );
         }
     }
 

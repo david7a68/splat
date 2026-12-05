@@ -223,6 +223,7 @@ impl CampaignContent {
             self.reload(ctx, campaigns, active.clone());
         }
         self.take_load(campaigns, &active);
+        self.uses.follow(ctx, &active);
         if self.dirty() {
             self.end_plain(PageResult::Saved);
         }
@@ -393,7 +394,7 @@ impl CampaignContent {
             .collect();
         let shown = self.repairs.is_empty()
             && !missing_package(catalogue, document)
-            && removal_of(&self.results, active.id).is_none_or(|removed| removed.users.is_empty());
+            && removal_of(&self.results, active.id).is_none_or(|removed| removed.users.none());
         let heading = if affected.is_empty() {
             crate::content_actions::content_issue_count(errors.len() + flags.len())
         } else {
@@ -487,19 +488,14 @@ impl CampaignContent {
                 });
                 let note = (count == 0 && required > 0)
                     .then(|| {
-                        counts?
-                            .users
-                            .get_or_init(|| {
-                                let selection = PackageSelection {
-                                    name: Some(module.name.clone()),
-                                    package: EntryRef::id(module.id),
-                                    selection: Selection::All,
-                                };
-                                let users = selection.campaign_users(catalogue);
-                                super::users_words(&users, false)
-                                    .map(|words| words.as_str().to_owned())
-                            })
-                            .clone()
+                        counts?;
+                        let selection = PackageSelection {
+                            name: Some(module.name.clone()),
+                            package: EntryRef::id(module.id),
+                            selection: Selection::All,
+                        };
+                        let users = self.uses.of(&selection, catalogue);
+                        super::users_words(&users, false).map(|words| words.as_str().to_owned())
                     })
                     .flatten();
                 PackageRow {

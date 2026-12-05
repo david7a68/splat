@@ -1832,10 +1832,12 @@ choice that loses something: it comes last (ruling R21), exactly `L` after the c
 their line, or on a line of its own `M` below them when it wraps. Each package fault is one typed message in the page's footer (`FaultMessage`), so the package
 list keeps one place. Show one warning naming the old and new folders, `It was in <folder>/.`, and the
 campaign notes that use its entries in its words (`Bridge Ambush and Shrine of Cinders use its entries.`); each
-note is a safe choice of the message, `Open <name>`, which opens it in Lookup. A note uses an entry through a
-reference field, a body link or an embed; one function answers which notes use a package
-(`PackageSelection::campaign_users`, from an index of the campaign's uses) for this message, the package list and
-the removal's warning. After `Remove from this
+note is a safe choice of the message, `Open <name>`, which opens it in Lookup (a plain file is named only). A
+note or a plain file uses an entry through a reference field, or a link or an embed that its reader shows (by
+name, path, key or id); one function answers which notes use a package (`PackageSelection::campaign_users`, from
+the campaign folder's index, `Folder::users`) for this message, the package list and the removal's warning. For a
+package Splat cannot find, it answers from what the package held when the page last saw it; when it never saw
+it, the words say Splat cannot tell which notes use it, never that none do. After `Remove from this
 campaign`, the result says what was done first, a success with its Undo (`Ashen Marches removed from this
 campaign.` with `Undo remove Ashen Marches`); the warning about the notes that still use its entries
 follows it (`Bridge Ambush and Shrine of Cinders now use entries Splat cannot find.`), with one `Open <name>`
