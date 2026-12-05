@@ -255,7 +255,11 @@ fn the_global_keys_open_and_close_panels() {
     assert!(!keys_open(&mut shell), "Escape closes it");
     // Ctrl+, opens Settings.
     shell.press("ctrl-,");
-    assert_eq!(shell.read(|root| root.app.page), crate::Page::Settings);
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        crate::Page::Settings,
+        "Ctrl+, opens Settings"
+    );
 }
 
 /// Escape: the root's order (an open menu, then Lookup) runs before a page's own Escape binding.
