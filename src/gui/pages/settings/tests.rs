@@ -279,14 +279,15 @@ fn remove_asks_first() {
     shell.capture("settings__15-campaign-removed__1200x800");
     // B's folder: an editor renames B in its Campaign.md after the removal.
     let manifest = second.path.join("Campaign.md");
-    let renamed = std::fs::read_to_string(&manifest)
-        .unwrap()
-        .replacen(
-            &format!("splat_name: {}", second.name),
-            "splat_name: Renamed By Hand",
-            1,
-        );
-    assert!(renamed.contains("Renamed By Hand"), "the fixture holds the name");
+    let renamed = std::fs::read_to_string(&manifest).unwrap().replacen(
+        &format!("splat_name: {}", second.name),
+        "splat_name: Renamed By Hand",
+        1,
+    );
+    assert!(
+        renamed.contains("Renamed By Hand"),
+        "the fixture holds the name"
+    );
     std::fs::write(&manifest, &renamed).unwrap();
     // Undo of A: its registration comes back at its place, open again; B stays removed.
     shell.click(&format!("Undo remove {}", first.name));
@@ -311,6 +312,29 @@ fn remove_asks_first() {
         renamed,
         "Undo writes no campaign file"
     );
+    // After Splat's own later save, Undo puts back only that campaign's entry: the later save
+    // stays (a third campaign opened since), and the removed one does not open over it.
+    shell.click(&format!("id:campaign-more-{}", first.id));
+    shell.click("Remove…");
+    shell.click("Remove from Splat");
+    let third = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .find(|c| c.id != second.id && Some(c.id) != root.app.campaigns.active_id())
+            .map(|c| c.id)
+            .expect("a third campaign")
+    });
+    shell.update(|root, _, _| root.app.campaigns.open_campaign(third));
+    assert_eq!(active(&mut shell), Some(third));
+    shell.click(&format!("Undo remove {}", first.name));
+    assert!(
+        shell.read(|root| root.app.campaigns.all().iter().any(|c| c.id == first.id)),
+        "the removed campaign is back"
+    );
+    assert_eq!(active(&mut shell), Some(third), "the later save stays");
+    shell.update(|root, _, _| root.app.campaigns.open_campaign(first.id));
     // A Campaign.md gone since the removal: Undo refuses, and makes no file.
     shell.click(&format!("id:campaign-more-{}", second.id));
     shell.click("Remove…");
