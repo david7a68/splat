@@ -11,7 +11,6 @@ use crate::encounter_run::rolling::RowChoice;
 use crate::encounter_run::view::{self, RowColumns};
 use crate::encounter_run::{Command, Condition, Participant, Phase, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::rolls::Mode;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, SharedString, Styled, Window, div, prelude::*, px,
@@ -281,7 +280,7 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
         p.present.hash(&mut hash);
         p.initiative.is_some().hash(&mut hash);
         p.concentration.hash(&mut hash);
-        (p.hp, p.max_hp).hash(&mut hash);
+        (p.hp(), p.max_hp).hash(&mut hash);
         p.conditions.hash(&mut hash);
         p.npc_identity().hash(&mut hash);
         p.definition.name.hash(&mut hash);
@@ -529,7 +528,7 @@ fn parts(
         joined: false,
     };
     let mut parts = Vec::new();
-    if inline && let Some((icon, word, color)) = hp_word(p.hp, p.max_hp) {
+    if inline && let Some((icon, word, color)) = hp_word(p.hp(), p.max_hp) {
         parts.push(part(
             format!("{icon} {word}"),
             theme::color(color),
@@ -890,14 +889,14 @@ fn fit_line(
 /// state's colour, `/max` muted, a bar under it.
 fn hp_block(p: &Participant, scale: RunScale, width: Pixels, line: Pixels) -> impl IntoElement {
     let c = colors();
-    let state = hp_state(p.hp, p.max_hp);
+    let state = hp_state(p.hp(), p.max_hp);
     let current_color = kit::hp::current_color(state);
     let fill_color = kit::hp::hp_color(state);
-    let current = p.hp.map_or_else(|| "?".to_owned(), |hp| hp.to_string());
+    let current = p.hp().map_or_else(|| "?".to_owned(), |hp| hp.to_string());
     let max = p
         .max_hp
         .map_or_else(|| "?".to_owned(), |max| max.to_string());
-    let fraction = match (p.hp, p.max_hp) {
+    let fraction = match (p.hp(), p.max_hp) {
         (Some(hp), Some(max)) if max > 0 => (hp as f32 / max as f32).clamp(0.0, 1.0),
         _ => 0.0,
     };
@@ -1123,7 +1122,7 @@ fn row_name(p: &Participant, turn: TurnMark, sync: Option<SyncState>) -> String 
         p.side.clone(),
         format!(
             "HP {}",
-            crate::design::fraction(display(p.hp), display(p.max_hp))
+            crate::design::fraction(display(p.hp()), display(p.max_hp))
         ),
         format!("Temp {}", p.temporary_hp),
         format!("AC {}", display(p.armor_class)),
@@ -1137,7 +1136,7 @@ fn row_name(p: &Participant, turn: TurnMark, sync: Option<SyncState>) -> String 
     if !p.present {
         parts.push("Absent".into());
     }
-    if let Some((_, word, _)) = hp_word(p.hp, p.max_hp) {
+    if let Some((_, word, _)) = hp_word(p.hp(), p.max_hp) {
         parts.push(word.into());
     }
     if p.concentration {
@@ -1412,7 +1411,7 @@ pub(super) fn row(
             .w(px(columns.state_width))
             .min_h(name_line)
             .flex_none();
-        if let Some((icon, word, color)) = hp_word(p.hp, p.max_hp) {
+        if let Some((icon, word, color)) = hp_word(p.hp(), p.max_hp) {
             let color = if current && word == "HP unknown" {
                 c.muted
             } else {
@@ -1571,11 +1570,26 @@ pub(super) fn row(
         })
         .child(first)
         .children(second)
-        .children(badge);
+        .children(badge)
+        // The keyboard's row, when Ctrl+Up or Ctrl+Down moved it off the selected row: the
+        // focus ring inside the row's edge, with no fill and no bar, so it reads apart from the
+        // turn (fill, bar and border) and from the targets (fill).
+        .when(run.keyboard_mark() == Some(index), |row| {
+            row.child(kit::target(
+                div()
+                    .absolute()
+                    .inset(theme::XS / 2.0)
+                    .border(theme::FOCUS_WIDTH)
+                    .border_color(c.focus)
+                    .rounded(theme::RADIUS_CONTROL),
+                format!("Keyboard on {}", p.name),
+            ))
+        });
     if selected && !run.also.is_empty() {
         let half = run.halved.contains(&index);
         let key = p.key.clone();
-        row = row.child(
+        let mark_name = format!("Half damage for {}", p.name);
+        row = row.child(kit::target(
             div()
                 .id(ElementId::Name(format!("run-row-{}-half", p.key).into()))
                 .absolute()
@@ -1593,18 +1607,20 @@ pub(super) fn row(
                 } else {
                     kit::icon(icons::OK, Type::Heading, c.accent)
                 })
-                .on_click(on_run(cx, move |run| {
-                    let Some(index) = run.state.participants.iter().position(|p| p.key == key)
-                    else {
-                        return;
-                    };
-                    if !run.halved.remove(&index) {
-                        run.halved.insert(index);
-                    }
-                    run.focus_amount = true;
-                }))
+                // The mark acts on the mark only: the row under it must not also take the
+                // click, which would select the row and clear every target and half.
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.toggle_half(&key);
+                        }
+                        cx.notify();
+                    }),
+                )
                 .with_tooltip_words("This target saved, so it takes half, rounded down."),
-        );
+            mark_name,
+        ));
     }
     // A name cut short is whole in hover; the effects' whole words and the save's DC too.
     let effects: Vec<String> = p
@@ -1622,7 +1638,15 @@ pub(super) fn row(
     } else {
         format!("{}\n{}", p.side, effects.join(" · "))
     };
-    let row = row.with_tooltip_words(format!("{}\n{side}", p.name));
+    let row = if live {
+        row.with_tooltip_words(format!(
+            "{}\n{side}\n{}",
+            p.name,
+            run.row_click_words(index)
+        ))
+    } else {
+        row.with_tooltip_words(format!("{}\n{side}", p.name))
+    };
     let name_words = row_name(p, turn, sync);
     if live {
         let key = p.key.clone();
@@ -1640,25 +1664,20 @@ pub(super) fn row(
                     run.live_initiative = None;
                 }
                 let modifiers = event.modifiers();
-                let ctrl = modifiers.secondary(cx);
-                let mode = if ctrl {
-                    Some(Mode::Disadvantage)
-                } else if modifiers.shift {
-                    Some(Mode::Advantage)
-                } else {
-                    None
-                };
-                if !run.target(index, mode) {
-                    if ctrl {
-                        run.toggle_target(index);
+                run.row_click(
+                    index,
+                    if modifiers.secondary(cx) {
+                        view::RowClick::Ctrl
+                    } else if modifiers.shift {
+                        view::RowClick::Shift
                     } else {
-                        run.select(index);
-                    }
-                }
+                        view::RowClick::Plain
+                    },
+                );
                 cx.notify();
             },
         ));
-        let menu_id = ElementId::Name(format!("run-row-menu-{}", p.key).into());
+        let menu_id = row_menu_id(&p.key);
         let sections = run.row_menu_sections(index);
         let asking = run
             .asking
@@ -1673,7 +1692,7 @@ pub(super) fn row(
         } else {
             row
         };
-        let menu = row_menu(&menu_id, index, sections, asking, cx);
+        let menu = row_menu(&menu_id, &p.key, index, sections, asking, cx);
         let row = kit::target(kit::target(row, name_words), p.name.clone());
         return div()
             .flex()
@@ -1727,41 +1746,32 @@ fn state_word_owned(
 
 /// The row's menu: the armed action's rolls against it, a reroll with inspiration, or the
 /// question that waits on it (`row_menu`). Open from a right-click, or by itself while it asks.
+/// The id of a row's menu, by the participant's key: the right-click, Shift+F10 and a question
+/// all open this one.
+pub(super) fn row_menu_id(key: &str) -> ElementId {
+    ElementId::Name(format!("run-row-menu-{key}").into())
+}
+
 fn row_menu(
     id: &ElementId,
+    key: &str,
     index: usize,
     sections: Vec<(String, Vec<(String, RowChoice)>)>,
     asking: Option<crate::encounter_run::rolling::Asking>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let c = colors();
-    let open = kit::menu::is_open(id, cx) || asking.is_some();
-    if !open {
+    if !kit::menu::is_open(id, cx) {
         return None;
     }
-    let mut content = div().flex().flex_col().min_w(px(240.0));
-    let choice = |content: gpui::Div,
-                  at: String,
-                  words: String,
-                  choice: RowChoice,
-                  cx: &mut Context<SplatRoot>| {
-        content.child(
-            kit::Button::quiet(ElementId::Name(at.into()), words)
-                .plain()
-                .density(Density::Read)
-                .full_width()
-                .on_click({
-                    // A choice closes the menu.
-                    let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
-                    move |event, window, cx| {
-                        kit::menu::close_open_popup(window, cx);
-                        act(event, window, cx);
-                    }
-                }),
-        )
+    let c = colors();
+    // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
+    let choice = |at: String, words: String, choice: RowChoice, cx: &mut Context<SplatRoot>| {
+        let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
+        kit::MenuItem::keyed(at, words).on_click(move |event, window, cx| act(event, window, cx))
     };
+    let mut menu = kit::LayerMenu::new(id.clone());
     if let Some(asking) = asking {
-        content = content.child(
+        menu = menu.top(
             div()
                 .px(theme::S)
                 .py(theme::XS)
@@ -1769,40 +1779,32 @@ fn row_menu(
                 .child(kit::text(Type::Body, c.text, asking.question.clone())),
         );
         for (at, (words, _)) in asking.choices.iter().enumerate() {
-            content = choice(
-                content,
-                format!("run-ask-{index}-{at}"),
+            menu = menu.item(choice(
+                format!("{key}:{words}"),
                 words.clone(),
                 RowChoice::Damage(at),
                 cx,
-            );
+            ));
         }
-        content = choice(
-            content,
-            format!("run-ask-{index}-cancel"),
+        menu = menu.item(choice(
+            format!("{key}:Cancel"),
             "Cancel".into(),
             RowChoice::Cancel,
             cx,
-        );
+        ));
     } else {
-        for (section, (heading, items)) in sections.into_iter().enumerate() {
-            content = content.child(div().px(theme::S).py(theme::XS).child(kit::text(
-                Type::Small,
-                c.muted,
-                heading,
-            )));
+        for (heading, items) in sections {
             for (at, (words, row_choice)) in items.into_iter().enumerate() {
-                content = choice(
-                    content,
-                    format!("run-menu-{index}-{section}-{at}"),
-                    words,
-                    row_choice,
-                    cx,
-                );
+                let item = choice(format!("{key}:{heading}:{words}"), words, row_choice, cx);
+                menu = menu.item(if at == 0 {
+                    item.heading_before(heading.clone())
+                } else {
+                    item
+                });
             }
         }
     }
-    Some(kit::menu::layer_for(id, content, cx).into_any_element())
+    Some(menu.into_any_element())
 }
 
 /// Hover words on an element with an id.

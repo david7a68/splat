@@ -82,14 +82,14 @@ impl ArtIndex {
         if !meta.is_file() || meta.len() > MAX_FILE {
             return Err(format!("{ART_FILE} is not a file of a usable size."));
         }
-        let text = fs::read_to_string(&path).map_err(|e| format!("{ART_FILE}: {e}"))?;
+        let text = fs::read_to_string(&path).map_err(crate::file_fault::on_read(&path))?;
         let block = json_block(&text).ok_or_else(|| format!("{ART_FILE}: no JSON block."))?;
         let file: ArtFile = serde_json::from_str(block).map_err(|e| format!("{ART_FILE}: {e}"))?;
         if file.splat_art != 1 {
             return Err(format!("{ART_FILE}: unsupported version."));
         }
         // Many targets share an image, and a slow sync can leave images still to arrive.
-        let package = fs::canonicalize(root).map_err(|e| format!("{ART_FILE}: {e}"))?;
+        let package = fs::canonicalize(root).map_err(crate::file_fault::on_read(root))?;
         let mut present = HashMap::new();
         let mut rejected = HashSet::new();
         for (targets, offers) in [
