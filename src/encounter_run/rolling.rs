@@ -281,7 +281,9 @@ fn mode_words(mode: Mode) -> Option<&'static str> {
 pub(crate) fn damage_shares(command: &Command) -> Vec<(usize, i64)> {
     match command {
         Command::Damage(row, amount) => vec![(*row, *amount)],
-        Command::Several(commands) => commands.iter().flat_map(damage_shares).collect(),
+        Command::Several(commands) | Command::FromSheets(commands) => {
+            commands.iter().flat_map(damage_shares).collect()
+        }
         _ => Vec::new(),
     }
 }

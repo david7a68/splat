@@ -742,6 +742,8 @@ pub enum Command {
     AddCreature(Arc<RunGroup>, Option<i64>),
     /// One amount on several targets, as one step of undo.
     Several(Vec<Command>),
+    /// HP and temporary HP put back as the sheets or the saved setup hold them, as one step.
+    FromSheets(Vec<Command>),
     /// Record a row's pending concentration save: made, or failed (concentration ends).
     ConcSave(usize, bool),
     /// A roll on a marked table in a note, on this run's dice, with its row in the log.
@@ -1203,7 +1205,7 @@ impl Run {
             commands.push(Command::TempHp(*index, *temp));
         }
         let start = self.state.log.len();
-        self.apply(Command::Several(commands))?;
+        self.apply(Command::FromSheets(commands))?;
         // One summary names the step before each hero's line. Undo takes the whole state back,
         // so the summary goes with it, like the long rest's own line.
         self.state.log.insert(start, SAVED_HP_USED.into());
@@ -1236,7 +1238,7 @@ impl Run {
                 commands.push(Command::TempHp(*index, *temp));
             }
         }
-        (!commands.is_empty()).then(|| (carried.from.clone(), Command::Several(commands)))
+        (!commands.is_empty()).then(|| (carried.from.clone(), Command::FromSheets(commands)))
     }
     /// The fights whose HP could not be read, in words.
     pub fn carry_missing(&self) -> Option<String> {
@@ -2115,7 +2117,7 @@ impl Run {
                 }
                 format!("{ONE_ADDED}{added}. {initiative}.")
             }
-            Command::Several(commands) => {
+            Command::Several(commands) | Command::FromSheets(commands) => {
                 let mut lines = commands
                     .into_iter()
                     .map(|command| Self::participant_command(&mut next, command, roster_ties))
@@ -2860,9 +2862,10 @@ impl Run {
                     format!("add {}", group.name)
                 }
             }
+            Command::FromSheets(_) => "HP from the sheets".to_owned(),
             Command::Several(commands) => {
                 let word = match commands.first() {
-                    Some(Command::Health(..)) => return "HP from the sheets".to_owned(),
+                    Some(Command::Health(_, hp, _)) => format!("HP set to {} on", display(*hp)),
                     Some(Command::RemoveCondition(i, at)) => {
                         let old = self
                             .state

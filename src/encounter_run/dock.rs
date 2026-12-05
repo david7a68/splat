@@ -263,6 +263,7 @@ mod tests {
         run.use_amount(Press::Enter);
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(8), Some(8)));
         assert_eq!(hp(&run, 2), Some(start));
+        assert_eq!(run.undo_label(), "Undo: HP set to 8 on 2 participants");
         run.undo();
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(start - 5), Some(start)));
         // A refused press changes nothing and keeps the words; the reason lasts while they do.
