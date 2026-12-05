@@ -4374,6 +4374,13 @@ fn log_from_play() {
         &mut shell,
         "log-from-play__01-done-scene-add-to-log__1200x800",
     );
+    assert!(
+        !shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("Logged this session")),
+        "no row says Logged before the Log holds a line"
+    );
     shell.click(&format!("More actions for {VARRA}: {WORDS}"));
     assert!(
         shell.bounds("Add to Log").is_some(),
@@ -4403,17 +4410,26 @@ fn log_from_play() {
         &mut shell,
         "log-from-play__02-log-line-added-in-lookup__1200x800",
     );
-    // Back on the plan, the scene's row says it is logged, and its menu keeps Add to Log.
+    // Back on the plan, the entry's facts say its Log holds a line of this session, on both of
+    // its rows (a Log line does not say which scene it came from), and Add to Log stays.
     shell.click("Close Lookup");
     crate::gui::pages::trackers::tests::read_content_again(&mut shell);
     shell.settle();
-    assert!(
-        shell.texts().iter().any(|(text, _)| text == "Logged"),
-        "the logged scene's row says Logged"
+    let logged_rows = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .filter(|(text, _)| text.ends_with("· Logged this session"))
+            .count()
+    };
+    assert_eq!(
+        logged_rows(&mut shell),
+        2,
+        "both rows of the logged entry say Logged this session"
     );
     assert!(
-        shell.bounds(&short).is_none(),
-        "Add to Log leaves the logged row for its menu"
+        shell.bounds(&short).is_some(),
+        "Add to Log stays on the row for another line"
     );
     capture(&mut shell, "log-from-play__03-scene-logged__1200x800");
 }

@@ -1590,7 +1590,6 @@ fn scene_row(
         not_found,
         start,
         log,
-        logged,
         ..
     } = row;
     let plain = crate::sessions::plain_links(&words);
@@ -1621,19 +1620,7 @@ fn scene_row(
     // A done scene's `Add to Log` stands on its row while the scene's words keep their line
     // breaks beside it, else it is a line of the row's menu (`log_keeps_rows`): no word moves for
     // it.
-    let on_row = log && !logged && log_keeps_rows(window, &plain, width);
-    if logged {
-        // `Add to Log` acted (or the Log holds this session's line): the row says so, and the
-        // menu keeps `Add to Log` for another line.
-        actions.push(
-            kit::status(&kit::Status::new(
-                icons::OK,
-                "Logged",
-                colors().document.saved,
-            ))
-            .into_any_element(),
-        );
-    }
+    let on_row = log && log_keeps_rows(window, &plain, width);
     if on_row {
         actions.push(
             kit::Button::quiet(id(format!("plan-scene-log-{line}")), "Add to Log")

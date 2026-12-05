@@ -1815,8 +1815,6 @@ pub struct SceneRow {
     pub start: Option<String>,
     /// A done scene's `Add to Log`.
     pub log: bool,
-    /// The scene's entry's Log already holds a line of this session: the row says `Logged`.
-    pub logged: bool,
 }
 
 impl FightRow {
@@ -2200,7 +2198,6 @@ impl Sessions {
                         .filter(|_| plan.open_run.is_none())
                         .map(|fight| fight.name.clone()),
                     log: scene.task.done && entry.and_then(|e| e.log.as_ref()).is_some(),
-                    logged: scene.task.done && entry.is_some_and(|e| e.logged),
                 }));
             }
         };

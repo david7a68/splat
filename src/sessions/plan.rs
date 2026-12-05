@@ -270,8 +270,6 @@ pub(super) struct SceneEntry {
     pub(super) start: Option<crate::world::StartFight>,
     /// The entry's ID, when it is a campaign World entry whose Log takes a line (F6).
     pub(super) log: Option<(Uuid, String)>,
-    /// The entry's Log holds a line that links this session's note (`PlanModel::mark_logged`).
-    pub(super) logged: bool,
 }
 
 /// A World entry's kind, status and place, as a scene's second line and a suggestion say it.
@@ -357,7 +355,6 @@ fn scene_entry(index: &ContentIndex, words: &str) -> Option<SceneEntry> {
         detail: is_world(index, at).then(|| world_detail(index, at)),
         start: crate::world::start_fight(item, index),
         log: crate::world::takes_log(item, index).then(|| (item.entry.id, item.entry.name.clone())),
-        logged: false,
     })
 }
 
@@ -490,6 +487,8 @@ impl PlanModel {
     /// Mark each scene whose entry's Log already holds a line of this session (the note at
     /// `note`): its row says `Logged` once `Add to Log` acted. Read from the campaign's index, so
     /// a Log line written by hand counts too, and one removed stops counting.
+    /// Each scene's entry whose Log holds a line that links this session's note: its facts
+    /// say so (`LOGGED`).
     fn mark_logged(&mut self, index: Option<&ContentIndex>, note: Option<&std::path::Path>) {
         let (Some(index), Some(note)) = (index, note) else {
             return;
@@ -504,10 +503,18 @@ impl PlanModel {
                 entry: Some(entry), ..
             }) = line
             {
-                entry.logged = entry
+                // A fact of the entry, not of one scene: a Log line does not say which scene
+                // it came from, so every row of the entry says it, and Add to Log stays.
+                if entry
                     .log
                     .as_ref()
-                    .is_some_and(|(id, _)| logged.contains(id));
+                    .is_some_and(|(id, _)| logged.contains(id))
+                {
+                    entry.detail = Some(match entry.detail.take() {
+                        Some(facts) if !facts.trim().is_empty() => format!("{facts} · {LOGGED}"),
+                        _ => LOGGED.to_owned(),
+                    });
+                }
             }
         }
     }
@@ -866,6 +873,9 @@ impl PlayedPlan {
         Ok((projection, self.projection.revision()))
     }
 }
+
+/// The words a scene's entry facts end with once its Log holds a line of this session.
+pub(super) const LOGGED: &str = "Logged this session";
 
 impl PlanModelCache {
     /// The plan model of `note`, built again only when what it reads changes: the session,

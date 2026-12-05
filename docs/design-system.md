@@ -3519,8 +3519,9 @@ Enter keeps them; a field that already holds typed words keeps them, and the ses
 line names the scene's own session, also when the DM adds it while a later session is played (then with no
 day). The field shows the stamp its Enter writes (one function), and a rename of that session's note while the
 field is open renames both. Once that entry's Log
-holds a line that links this session's note, the row says `Logged` (`icons::OK`, the saved colour) in the
-action place, and `Add to Log` moves to the menu for another line. The menu holds, for a scene that links
+holds a line that links this session's note, the entry's facts end with `Logged this session` on every row of
+that entry: a Log line does not say which scene it came from, so it is a fact of the entry, and `Add to Log`
+stays where it was for another line. The menu holds, for a scene that links
 exactly one NPC or creature while no run is open, `Start fight` first (`icons::RUN`, accessible name `Start a
 fight with <name>`), blocked as the editor's is; then `Add to Log` when it is not on the row; and Remove from
 tonight last (`icons::REMOVE`). Remove from tonight says `Removed “<words>” from tonight.` with `Undo remove <words>`
