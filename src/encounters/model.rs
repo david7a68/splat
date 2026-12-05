@@ -773,7 +773,7 @@ fn ready_rows(
                 start_blocked,
                 short_reason,
                 go_to_run: open && short_reason.is_some(),
-                planned: planned.words_of(template.id, &template.name, names),
+                planned: planned.words_of(template.id, &template.name, &template.path, names),
                 remove_blocked: list::has_saved_run(templates, runs, row)
                     .then_some(list::KEPT_BY_RUNS),
             }

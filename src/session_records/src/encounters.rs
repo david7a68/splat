@@ -100,33 +100,46 @@ pub enum PlanTarget {
     Group(usize),
 }
 
-/// One kind's items by lower-case name and by id: no kind can name one copy of an id that two
-/// files claim.
+/// A link's target as a file's path from the campaign's root, in lower case, with no heading
+/// and no `.md` (`Encounters/Bridge Ambush.md#Notes` → `encounters/bridge ambush`).
+fn bare_path(target: &str) -> String {
+    let target = target.split('#').next().unwrap_or(target).trim();
+    target.strip_suffix(".md").unwrap_or(target).to_lowercase()
+}
+
+/// One kind's items by lower-case name, by path and by id: no kind can name one copy of an id
+/// that two files claim.
 #[derive(Default)]
 struct Named {
     names: std::collections::HashMap<String, Vec<usize>>,
+    paths: std::collections::HashMap<String, Vec<usize>>,
     ids: std::collections::HashMap<Uuid, Vec<usize>>,
     id_of: Vec<Uuid>,
 }
 
 impl Named {
-    fn new<'a>(items: impl Iterator<Item = (&'a str, Uuid)>) -> Self {
+    fn new<'a>(items: impl Iterator<Item = (&'a str, &'a str, Uuid)>) -> Self {
         let mut named = Self::default();
-        for (at, (name, id)) in items.enumerate() {
+        for (at, (name, path, id)) in items.enumerate() {
             named.names.entry(name.to_lowercase()).or_default().push(at);
+            named.paths.entry(bare_path(path)).or_default().push(at);
             named.ids.entry(id).or_default().push(at);
             named.id_of.push(id);
         }
         named
     }
 
-    /// Every item of this lower-case name, and each item that shares an id with one of them,
-    /// in their order.
-    fn named(&self, name: &str) -> Vec<usize> {
+    /// Every item that the link target `target` names, by its name (in any case) or by its path
+    /// from the campaign's root (with or without `.md`, as the link picker writes a link that one
+    /// name cannot make sure of), and each item that shares an id with one of them, in their
+    /// order.
+    fn named(&self, target: &str) -> Vec<usize> {
+        let target = target.split('#').next().unwrap_or(target).trim();
         let mut found: Vec<usize> = self
             .names
-            .get(name)
+            .get(&target.to_lowercase())
             .into_iter()
+            .chain(self.paths.get(&bare_path(target)))
             .flatten()
             .flat_map(|&at| self.ids[&self.id_of[at]].iter().copied())
             .collect();
@@ -150,9 +163,10 @@ pub struct PlanNames {
 
 impl PlanNames {
     /// From the fights' and the groups' names and ids, in their lists' order.
+    /// Each item is its name, its path from the campaign's root, and its id.
     pub fn new<'a>(
-        fights: impl Iterator<Item = (&'a str, Uuid)>,
-        groups: impl Iterator<Item = (&'a str, Uuid)>,
+        fights: impl Iterator<Item = (&'a str, &'a str, Uuid)>,
+        groups: impl Iterator<Item = (&'a str, &'a str, Uuid)>,
     ) -> Self {
         Self {
             fights: Named::new(fights),
@@ -160,26 +174,24 @@ impl PlanNames {
         }
     }
 
-    /// Whether a fight has this name (in any case).
+    /// Whether the link target `name` names a fight (by its name or its path).
     pub fn has_fight(&self, name: &str) -> bool {
-        self.fights.names.contains_key(&name.to_lowercase())
+        !self.fights.named(name).is_empty()
     }
 
-    /// Whether a fight or a group has this name (in any case): a fight line's `known`.
+    /// Whether the link target `name` names a fight or a group: a fight line's `known`.
     pub fn knows(&self, name: &str) -> bool {
-        let name = name.to_lowercase();
-        self.fights.names.contains_key(&name) || self.groups.names.contains_key(&name)
+        self.has_fight(name) || !self.groups.named(name).is_empty()
     }
 
-    /// Everything the linked name `name` names, of both kinds.
+    /// Everything the link target `name` names, of both kinds.
     pub fn resolve(&self, name: &str) -> splat_design::design::resolved::Resolved<PlanTarget> {
-        let name = name.to_lowercase();
         splat_design::design::resolved::Resolved::from_matches(
             self.fights
-                .named(&name)
+                .named(name)
                 .into_iter()
                 .map(PlanTarget::Fight)
-                .chain(self.groups.named(&name).into_iter().map(PlanTarget::Group)),
+                .chain(self.groups.named(name).into_iter().map(PlanTarget::Group)),
         )
     }
 
@@ -260,7 +272,7 @@ impl PlannedIn {
                 PlanForm::Task {
                     lead: Some(lead), ..
                 } => {
-                    let lead = lead.to_ascii_lowercase();
+                    let lead = bare_path(lead);
                     seen.insert(lead.clone());
                     step(self.direct.entry(lead.clone()).or_default(), number, by);
                     Some(lead)
@@ -268,7 +280,7 @@ impl PlannedIn {
                 _ => None,
             };
             for name in form.links() {
-                let name = name.to_ascii_lowercase();
+                let name = bare_path(name);
                 if !seen.insert(name.clone()) {
                     continue;
                 }
@@ -289,7 +301,7 @@ impl PlannedIn {
     /// The numbers of the sessions whose fight lines link `name`, smallest first, once each:
     /// `known` says whether a fight or a group has a name (a task line's lead must).
     pub fn sessions_of(&self, name: &str, known: impl Fn(&str) -> bool) -> Vec<u32> {
-        let name = name.to_ascii_lowercase();
+        let name = bare_path(name);
         let mut numbers: Vec<u32> = self
             .direct
             .get(&name)
@@ -310,13 +322,24 @@ impl PlannedIn {
     }
 
     /// `Planned in Session 4`, `Planned in Sessions 4 and 7`, `Planned in Sessions 4, 7, 9 and
-    /// 2 more` for the fight `fight` named `name`; `None` when no plan links it, or when its
-    /// name names no fight, another fight, a group or more than one item (`PlanNames`).
-    pub fn words_of(&self, fight: Uuid, name: &str, names: &PlanNames) -> Option<String> {
-        if names.one_fight(name) != Some(fight) {
-            return None;
-        }
-        planned_words(&self.sessions_of(name, |lead| names.knows(lead)))
+    /// 2 more` for the fight `fight` named `name` in the file `path`, linked by either; `None`
+    /// when no plan links it. A link counts only where it names this one fight (`PlanNames`):
+    /// not where its name names another fight, a group or more than one item.
+    pub fn words_of(
+        &self,
+        fight: Uuid,
+        name: &str,
+        path: &str,
+        names: &PlanNames,
+    ) -> Option<String> {
+        let mut numbers: Vec<u32> = [name, path]
+            .into_iter()
+            .filter(|target| names.one_fight(target) == Some(fight))
+            .flat_map(|target| self.sessions_of(target, |lead| names.knows(lead)))
+            .collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        planned_words(&numbers)
     }
 }
 

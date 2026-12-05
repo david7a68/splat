@@ -4,15 +4,15 @@
 //! draws the same view ([`view`]) under the tile's own title line, which holds Back and the open
 //! action, with no Close.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
-use crate::gui::theme::{Density, L, M, PANEL_MIN_WIDTH, S, Type, XS, XXL, colors};
+use crate::gui::theme::{Density, L, M, PANEL_MIN_WIDTH, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::lookup::panel_view::{Showing, search_hint};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
 
-/// A result row's height (`RESULT_ROW`).
-const RESULT_ROW: gpui::Pixels = XXL;
+/// A result row's height (`RESULT_ROW`): its title line and its quiet match line.
+const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 
 /// Where Lookup's view is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -217,6 +217,8 @@ pub(crate) fn view(
     }
     if lookup.results_shown() {
         column = column.child(results(root, width, cx));
+    } else if !has_words {
+        column = column.children(recent(&root.app.lookup, cx));
     }
     column = column.children(creation(root, cx));
     let lookup = &root.app.lookup;
@@ -558,16 +560,75 @@ fn result_row(
             .child(
                 div()
                     .flex()
-                    .flex_row()
-                    .items_baseline()
+                    .flex_col()
                     .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(kit::text(Type::Body, c.text, row.title.clone()).flex_none())
-                    .when(!fitted.is_empty(), |line| line.child(detail_line(&fitted))),
+                    .flex_1()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(
+                                kit::marked(Type::Body, c.text, row.title.clone(), &row.terms)
+                                    .flex_none(),
+                            )
+                            .when(!fitted.is_empty(), |line| line.child(detail_line(&fitted))),
+                    )
+                    // The words around the match in the text, quiet, with the match marked.
+                    .when_some(row.line.clone(), |column, line| {
+                        column.child(kit::marked(Type::Small, c.muted, line, &row.terms))
+                    }),
             )
             .into_any_element(),
     )
+}
+
+/// With no words in the field: the entries this window opened last (`Lookup::recent`, read from
+/// Back's trail), under a `Recent` label. A press opens one. None when there is none.
+fn recent(lookup: &crate::lookup::Lookup, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let c = colors();
+    let recent = lookup.recent();
+    if recent.is_empty() {
+        return None;
+    }
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .pt(S)
+        .child(kit::text(Type::Label, c.muted, "Recent").pb(XS));
+    for (at, row) in recent.into_iter().enumerate() {
+        // Two rows of one title each say what tells them apart.
+        let detail = row.shared.then_some(row.detail);
+        let name = match &detail {
+            Some(detail) => format!("{} · {detail}", row.title),
+            None => row.title.clone(),
+        };
+        let place = row.recent;
+        list = list.child(
+            Row::new(("lookup-recent", at), name)
+                .height(Density::Read.row())
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    root.app.lookup.open_recent(&place);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap(XS)
+                        .min_w_0()
+                        .child(kit::text(Type::Body, c.text, row.title).flex_none())
+                        .when_some(detail, |line, detail| {
+                            line.child(kit::text(Type::Small, c.muted, detail).truncate())
+                        }),
+                ),
+        );
+    }
+    Some(list.into_any_element())
 }
 
 /// Scroll the result list just enough that `row` is in view (after an arrow key chose it).

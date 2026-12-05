@@ -245,6 +245,18 @@ fn encounter_list() {
     std::fs::remove_file(encounters.join("Shrine of Cinders again.md")).unwrap();
     reload(&mut shell);
     assert_eq!(plans(&mut shell), ["Planned in Session 2"]);
+    // A link by the fight's path from the campaign's root (as the link picker writes one that
+    // its name cannot make sure of) plans it too.
+    session(
+        &mut shell,
+        5,
+        "- [ ] [[Encounters/Shrine of Cinders.md|the shrine]] Bring rope.",
+    );
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in Sessions 2 and 5"],
+        "a task line that starts with the fight's path link plans it"
+    );
     shell.capture("encounter-build__01b-search-and-plans__1200x800");
     let mut shell = small("encounter-build", Seed::Campaign);
     ready(&mut shell);
@@ -1843,6 +1855,29 @@ fn an_encounters_own_groups() {
         "Save encounter saves its groups"
     );
     shell.capture("encounter-owned-groups__07-encounter-and-group-saved__1200x1800");
+    // F6 into a pane not visited yet gives its first control, not the column splitter on its
+    // edge: back from the roster into the editor around it.
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    shell.update(|_, window, cx| window.blur(cx));
+    for _ in 0..12 {
+        shell.press("shift-f6");
+        if pane(&mut shell).is_some_and(|name| name.starts_with("encounter-roster")) {
+            break;
+        }
+    }
+    assert!(
+        pane(&mut shell).is_some_and(|name| name.starts_with("encounter-roster")),
+        "Shift+F6 reaches the roster"
+    );
+    shell.press("shift-f6");
+    assert_eq!(pane(&mut shell).as_deref(), Some("encounter-editor"));
+    assert!(
+        !shell
+            .update(|_, window, cx| crate::gui::kit::pane_step::splitter_has_keyboard(window, cx)),
+        "the editor's first control has the keyboard, not the splitter"
+    );
     shell.click("More actions for Ash Hounds");
     shell.capture("encounter-owned-groups__08-move-encounter-group-menu__1200x1800");
     shell.click("Make available to any encounter");

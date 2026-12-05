@@ -4345,8 +4345,12 @@ impl Encounters {
             let fight_of_run = splat_session_records::encounters::fight_of_run(&fights);
             let groups = self.plan_groups();
             let names = splat_session_records::encounters::PlanNames::new(
-                fights.iter().map(|fight| (fight.name.as_str(), fight.id)),
-                groups.iter().map(|group| (group.name.as_str(), group.id)),
+                fights
+                    .iter()
+                    .map(|fight| (fight.name.as_str(), fight.path.as_str(), fight.id)),
+                groups
+                    .iter()
+                    .map(|group| (group.name.as_str(), group.path.as_str(), group.id)),
             );
             let built = PlanKept {
                 fights: fights.into(),
