@@ -356,6 +356,31 @@ mod tests {
     use super::*;
     use serde_yaml_ng::Value;
 
+    /// The Library lists built-in entries by name: a numbered step of a section
+    /// (`1: Choose Abilities`) carries its section's name, so no bare number leads the list.
+    #[test]
+    fn every_builtin_name_starts_with_a_word() {
+        let numbered: Vec<&str> = entries()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            // A quoted title (`“The Next Dawn”`) starts with its first word.
+            .filter(|name| {
+                !name
+                    .chars()
+                    .find(|c| c.is_alphanumeric())
+                    .is_some_and(char::is_alphabetic)
+            })
+            .collect();
+        assert_eq!(numbered, Vec::<&str>::new());
+        assert!(
+            entries()
+                .unwrap()
+                .iter()
+                .any(|entry| entry.name == "Creating a Background, Step 1: Choose Abilities")
+        );
+    }
+
     #[test]
     fn cannot_hide_unconverted_clauses() {
         let mut entry = entries()
