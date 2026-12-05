@@ -2500,6 +2500,8 @@ struct Snapshot {
     /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
     plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
     run_creatures: Arc<Vec<Arc<crate::encounter_run::RunCreature>>>,
+    /// The party members (`members::source`) a run can let join late, from Arrivals.
+    run_party: Arc<Vec<Arc<crate::encounter_run::RunCreature>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
 }
@@ -2775,12 +2777,27 @@ impl Snapshot {
                 })
                 .collect(),
         );
+        let run_party = Arc::new(
+            creatures
+                .iter()
+                .filter(|creature| creature.member.is_some())
+                .map(|creature| {
+                    Arc::new(crate::encounter_run::RunCreature {
+                        entry: Arc::new(catalogue.run_entry(creature.id)),
+                        lower: creature.lower.clone(),
+                        detail: creature.detail.clone(),
+                        hp_missing: creature.hp_missing,
+                    })
+                })
+                .collect(),
+        );
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
             groups,
             plan_groups,
             known_creature_names,
             run_creatures,
+            run_party,
             scale: Arc::new(scale),
             options: options.clone(),
             saved_options: options,
@@ -5292,6 +5309,7 @@ impl Encounters {
             run.set_roster_names(snapshot.revision, &snapshot.known_creature_names);
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
             run.creatures = Some(snapshot.run_creatures.clone());
+            run.party = Some(snapshot.run_party.clone());
         }
         run.planned.clone_from(&self.planned_groups);
     }

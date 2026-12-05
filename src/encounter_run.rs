@@ -151,9 +151,13 @@ fn group_member(
             crate::encounters::NO_MAX_HP_CAUSE,
         )
     })?;
-    participant.set_hp(Some(max));
-    if let Some(started) = &mut participant.started {
-        started.hp = Some(max);
+    // A creature joins at full HP. A party member joins with the HP of their note, which the
+    // session's carry may then change (`Command::MemberJoins`).
+    if !is_player(&participant) || participant.hp().is_none() {
+        participant.set_hp(Some(max));
+        if let Some(started) = &mut participant.started {
+            started.hp = Some(max);
+        }
     }
     participant.initiative_group = Some(instance.to_owned());
     participant.added_from = Some(AddedFrom {
@@ -440,6 +444,11 @@ pub struct Run {
     pub effect_in_dock: bool,
     /// The Conditions tab's `Other effect…` field takes focus on its next frame.
     pub focus_other_effect: bool,
+    /// Setup's `Heal` amounts in Correct, by the key of the row they are for (`heal_in_setup`).
+    /// A heal that runs, or Escape in its field, ends its row's words.
+    pub heal_fields: BTreeMap<String, String>,
+    /// Correct's `Heal` field takes focus on its next frame.
+    pub focus_heal: bool,
     pub roster_height: f32,
     pub sync_to_restore: Vec<String>,
     /// Sync starts by itself for each linked player, and again after a connection comes back.
@@ -542,6 +551,11 @@ pub struct Run {
     pub ad_hoc: ad_hoc::AdHoc,
     /// The total typed beside each group in the panel, until it is used.
     pub group_totals: BTreeMap<Uuid, String>,
+    /// The campaign's party members (`members::source`), once they have been read. Arrivals
+    /// offers each one who is not present in the fight (`members_to_join`).
+    pub party: Option<Arc<Vec<Arc<RunCreature>>>>,
+    /// The total typed beside each party member in Arrivals, by the member's id, until used.
+    pub member_totals: BTreeMap<Uuid, String>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Panel {
@@ -558,6 +572,8 @@ pub enum Panel {
 const GROUP_ADDED: &str = "Encounter group ";
 /// How one creature's log line starts, with no group to name.
 const ONE_ADDED: &str = "Added by hand: ";
+/// How the log line of a party member who joins late starts.
+const MEMBER_JOINED: &str = "Joins the fight: ";
 /// How a step on several rows names them, after its count: `8 damage to 3 participants`. A
 /// tight Undo gives these words up, and the half count after them, before it says `Undo` alone.
 const SEVERAL_TARGETS: &str = " participants";
@@ -742,6 +758,9 @@ pub enum Command {
     AddGroup(Arc<RunGroup>, Option<i64>),
     /// One line of creatures with no group behind them.
     AddCreature(Arc<RunGroup>, Option<i64>),
+    /// A party member who was not in the fight joins it (`member_joins`): a group of one, on
+    /// this total or by rolling, with the HP the session carries (`Participant::carry_over`).
+    MemberJoins(Arc<RunGroup>, Option<i64>, Option<Carry>),
     /// One amount on several targets, as one step of undo.
     Several(Vec<Command>),
     /// HP and temporary HP put back as the sheets or the saved setup hold them, as one step.
@@ -944,6 +963,8 @@ impl Run {
             effect_fields: BTreeMap::new(),
             effect_in_dock: false,
             focus_other_effect: false,
+            heal_fields: BTreeMap::new(),
+            focus_heal: false,
             roster_height: 0.0,
             sync_to_restore: Vec::new(),
             keep_party_synced: false,
@@ -997,6 +1018,8 @@ impl Run {
             planned: Vec::new(),
             ad_hoc: ad_hoc::AdHoc::default(),
             group_totals: BTreeMap::new(),
+            party: None,
+            member_totals: BTreeMap::new(),
         })
     }
     /// Opened for this fight and closed again with nothing done.
@@ -2118,6 +2141,21 @@ impl Run {
                 }
                 format!("{ONE_ADDED}{added}. {initiative}.")
             }
+            Command::MemberJoins(group, total, carry) => {
+                let first = next.participants.len();
+                let (added, initiative) =
+                    Self::join_group(&mut next, &group, total, &self.initiative)?;
+                for p in &mut next.participants[first..] {
+                    if let Some(from) = &mut p.added_from {
+                        from.group.clear();
+                        from.round = next.round;
+                    }
+                    if let Some(carry) = &carry {
+                        p.carry_over(carry);
+                    }
+                }
+                format!("{MEMBER_JOINED}{added}. {initiative}.")
+            }
             Command::Several(commands) | Command::FromSheets(commands) => {
                 let mut lines = commands
                     .into_iter()
@@ -2853,7 +2891,9 @@ impl Run {
                 }
             }
             Command::Note(i, _) => format!("note on {}", name(i)),
-            Command::AddGroup(group, _) => format!("add {}", group.name),
+            Command::AddGroup(group, _) | Command::MemberJoins(group, ..) => {
+                format!("add {}", group.name)
+            }
             // Every row it adds is named: `add 2 × Wolf`, as its button said.
             Command::AddCreature(group, _) => {
                 let count: u64 = group.members.iter().map(|member| member.count).sum();
@@ -4628,6 +4668,8 @@ impl Run {
             effect_fields: BTreeMap::new(),
             effect_in_dock: false,
             focus_other_effect: false,
+            heal_fields: BTreeMap::new(),
+            focus_heal: false,
             roster_height: 0.0,
             sync_to_restore: Vec::new(),
             keep_party_synced: saved.keep_party_synced,
@@ -4681,6 +4723,8 @@ impl Run {
             planned: Vec::new(),
             ad_hoc: ad_hoc::AdHoc::default(),
             group_totals: BTreeMap::new(),
+            party: None,
+            member_totals: BTreeMap::new(),
         };
         Ok((run, saved_undo))
     }
@@ -9255,6 +9299,61 @@ mod tests {
         assert!(run.back_to_sheets().is_none());
         run.undo();
         assert_eq!(run.state.participants[0].hp(), Some(41));
+
+        // The hero joins a fight they were not in, late, from Arrivals: with the HP the session
+        // carries, on the typed total, as one step that Undo takes back. A hero who is here is
+        // not offered again, and one marked absent arrives by the same press.
+        let definition = run.state.participants[0].definition.clone();
+        let mut late = super::tests::run();
+        for at in 0..3 {
+            late.apply(Command::Initiative(at, Some(10))).unwrap();
+        }
+        late.apply(Command::Begin).unwrap();
+        late.party = Some(Arc::new(vec![Arc::new(RunCreature {
+            entry: definition,
+            lower: "hero".into(),
+            detail: String::new(),
+            hp_missing: false,
+        })]));
+        let offered = |run: &Run| -> Vec<Option<usize>> {
+            run.members_to_join()
+                .iter()
+                .map(|join| join.absent)
+                .collect()
+        };
+        assert_eq!(offered(&late), [None], "the hero is not in the fight");
+        late.member_totals.insert(id, "12".into());
+        late.member_joins(id, Some(&carry));
+        assert_eq!(late.error, None);
+        let hero = late.state.participants.last().unwrap();
+        assert_eq!(
+            (
+                hero.name.as_str(),
+                hero.hp(),
+                hero.temporary_hp,
+                hero.initiative,
+                hero.present,
+                hero.npc
+            ),
+            ("Hero", Some(7), 2, Some(12), true, false),
+            "the hero joins with the carried HP, on the typed total"
+        );
+        assert_eq!(late.undo_label(), "Undo: add Hero");
+        assert!(
+            offered(&late).is_empty(),
+            "a hero who is here is not offered"
+        );
+        late.member_joins(id, Some(&carry));
+        assert_eq!(late.state.participants.len(), 4, "nor joins twice");
+        late.apply(Command::Presence(3, false)).unwrap();
+        assert_eq!(offered(&late), [Some(3)], "absent, at their row");
+        late.member_joins(id, None);
+        assert!(late.state.participants[3].present, "and arrives");
+        for _ in 0..3 {
+            late.undo();
+        }
+        assert_eq!(late.state.participants.len(), 3, "Undo takes the join back");
+        assert_eq!(offered(&late), [None]);
     }
     #[test]
     fn a_monster_does_not_carry_anything() {

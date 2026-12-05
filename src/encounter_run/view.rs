@@ -13,6 +13,8 @@ use splat::content::{Entry, Reference};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Why Setup's `Heal` did nothing.
+pub const HEAL_AMOUNT: &str = "Type a whole number above 0 to heal.";
 pub const READ_ALOUD: &str = "Read-aloud and notes";
 /// FI10: Arrivals says what the fight becomes when a group joins.
 pub const FIGHT_AFTER: &str = "Fight after: ";
@@ -101,7 +103,7 @@ pub fn other_effect_command(p: &Participant, index: usize, typed: String) -> Com
 }
 
 /// Blank means roll; invalid text must never silently request a roll.
-fn arrival_total(text: &str) -> Result<Option<i64>, &'static str> {
+pub(super) fn arrival_total(text: &str) -> Result<Option<i64>, &'static str> {
     let text = text.trim();
     if text.is_empty() {
         Ok(None)
@@ -1678,7 +1680,28 @@ impl Run {
         }
     }
 
-    /// The same step for the button and for a drop: the total typed beside it, or a roll.
+    /// A heal before combat (a short rest): the amount typed in Correct's `Heal` for the row
+    /// with this key, by the one heal step (`Command::Heal`, which sets HP through `set_hp`
+    /// and stops at the maximum). The run's Undo takes it back. Words that are not a whole
+    /// number above 0 heal nothing, and the footer says why.
+    pub fn heal_in_setup(&mut self, key: &str) {
+        let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
+            return;
+        };
+        let typed = self.heal_fields.get(key).map_or("", |words| words.trim());
+        let Some(amount) = typed.parse::<i64>().ok().filter(|amount| *amount > 0) else {
+            self.error = Some(HEAL_AMOUNT.to_owned());
+            return;
+        };
+        self.run_command(Command::Heal(index, amount));
+        if self.error.is_none() {
+            self.heal_fields.remove(key);
+            self.return_focus = self.lookup_open;
+        }
+    }
+
+    /// The one step for the button, a drop and Enter in the total: the total typed beside it,
+    /// or a roll. A group whose Add waits (`add_waits`) does not join, and the footer says why.
     pub fn add_group_from_panel(&mut self, id: Uuid) {
         let Some(group) = self
             .groups
@@ -1689,6 +1712,10 @@ impl Run {
         else {
             return;
         };
+        if let Some(waits) = self.add_waits_words(&group) {
+            self.error = Some(waits);
+            return;
+        }
         let total = match arrival_total(self.group_totals.get(&id).map_or("", String::as_str)) {
             Ok(total) => total,
             Err(reason) => {

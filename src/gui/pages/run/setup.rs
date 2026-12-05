@@ -458,6 +458,13 @@ fn row(
             run.close_lookup = true;
         })),
     )
+    // A heal before combat (a short rest): Correct, with the keyboard in its `Heal` field.
+    .item(kit::MenuItem::new("Heal…").on_click(on_run(cx, move |run| {
+        run.selected = index;
+        run.panel = Panel::Record;
+        run.close_lookup = true;
+        run.focus_heal = true;
+    })))
     .item(
         kit::MenuItem::new(if expanded {
             "Hide NPC and roll mode"
