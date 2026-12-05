@@ -39,23 +39,8 @@ fn stable_id(line: &Line) -> String {
 }
 fn event(kind: Kind, id: String, title: String) -> Event {
     Event {
-        id,
-        kind,
         title,
-        duration: String::new(),
-        place: String::new(),
-        notes: String::new(),
-        result: String::new(),
-        session: None,
-        run: None,
-        marker: String::new(),
-        restores: false,
-        continued_in: None,
-        played_order: 0,
-        checks_table: None,
-        checks: Vec::new(),
-        within: None,
-        extra: Default::default(),
+        ..Event::new(id, kind, None)
     }
 }
 fn kind(raw: &str) -> Option<Kind> {
