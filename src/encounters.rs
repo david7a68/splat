@@ -7905,17 +7905,78 @@ mod tests {
         draft.add(monster, false);
         draft.name = "Ambush".into();
         draft.save(&campaign, &[]).unwrap();
-        let run = editor.start_run(&campaign, &[]).unwrap();
-        let ana = &run.state.participants[0];
+        let mut run = editor.start_run(&campaign, &[]).unwrap();
+        let first = &run.state.participants[0];
         assert_eq!(
             (
-                ana.name.as_str(),
-                ana.max_hp,
-                ana.hp,
-                ana.armor_class,
-                ana.initiative_bonus
+                first.name.as_str(),
+                first.max_hp,
+                first.hp,
+                first.armor_class,
+                first.initiative_bonus
             ),
             ("Ana", Some(28), Some(28), Some(16), Some(2))
+        );
+
+        // Finding 2 of the review of PR 1110: in and after the fight she is a party member, as a
+        // linked copy is (`encounter_run::is_player`). Damage takes her to 7 HP.
+        use crate::encounter_run::Command;
+        for index in 0..run.state.participants.len() {
+            let total = 20 - i64::try_from(index).unwrap();
+            run.apply(Command::Initiative(index, Some(total))).unwrap();
+        }
+        run.apply(Command::Begin).unwrap();
+        let runs = dir.path().join("Runs");
+        fs::create_dir_all(&runs).unwrap();
+        run.configure_storage(campaign.id, &runs, Default::default())
+            .unwrap();
+        run.apply(Command::Damage(0, 21)).unwrap();
+        // The party bar and the DM screen's party tile read her HP from the fight.
+        let now = run.party_now();
+        let mut party = splat_party::party::Party::default();
+        party
+            .by_hand
+            .sync(Some((campaign.id, dir.path().to_path_buf())));
+        let glance = party.glances(&now).into_iter().find(|g| g.name == "Ana");
+        assert_eq!(
+            glance.map(|g| g.hp),
+            Some(Some(7)),
+            "the bar and the tile show the fight's HP"
+        );
+        run.apply(Command::End("Won".into())).unwrap();
+        run.save().unwrap();
+        let path = run.path().unwrap().to_path_buf();
+        let summary = crate::encounter_run::fight_summary(&path, campaign.id).unwrap();
+        assert!(
+            summary
+                .rows
+                .iter()
+                .any(|row| row.id == ana && row.player && row.hp == Some(7)),
+            "the summary names her as a player at 7 HP: {:?}",
+            summary.rows
+        );
+        // The next fight starts her where this one left her, by the rule of every player
+        // (`Participant::carry_over`): the HP at the end of the session's last fight, unless a
+        // long rest since restored everyone or the encounter sets a starting HP.
+        let values = crate::encounter_run::party_at_end(&path, campaign.id).unwrap();
+        assert_eq!(values.get(&ana), Some(&(7, 0)), "her HP at the end");
+        editor.carry = Some(crate::encounter_run::Carry {
+            rest_order: 0,
+            from: "Ambush".into(),
+            full: false,
+            values,
+            missing: Vec::new(),
+        });
+        let second = editor.start_run(&campaign, &[]).unwrap();
+        assert_eq!(
+            second
+                .state
+                .participants
+                .iter()
+                .find(|p| p.definition.id == ana)
+                .and_then(|p| p.hp),
+            Some(7),
+            "a second fight starts her at 7"
         );
     }
     /// X2, review 290: a typed reason with no name known still says what is not known.
