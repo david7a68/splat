@@ -98,11 +98,21 @@ fn encounter_list() {
          {other_walks} for {rows} rows"
     );
     // The list's search keeps the rows whose names hold its words, in Ready and in Groups,
-    // from each list's name index: a frame with words tests only the names they can be in,
-    // never each of the 600 rows (200 encounters, 200 groups and 200 runs).
+    // from one index of the rows' names: a key tests only the names its words can be in, never
+    // each of the 600 rows (200 encounters, 200 groups and 200 runs), and the frame after it,
+    // with nothing changed, searches nothing.
+    let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
     shell.click("Groups section");
     shell.click("Search encounters, groups and runs by name");
-    shell.type_text("group 19");
+    shell.type_text("group 1");
+    tested();
+    shell.type_text("9");
+    let names = tested();
+    assert!(
+        (1..=150).contains(&names),
+        "a key of the search tests the names its words can be in, not a quarter of the rows: \
+         {names} of 600"
+    );
     for name in ["Scale group 19", "Scale group 190", "Scale group 199"] {
         assert!(
             shell.bounds(&format!("Edit group {name}")).is_some(),
@@ -115,14 +125,33 @@ fn encounter_list() {
             "the search leaves out {name}"
         );
     }
-    let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
     shell.settle();
     tested();
     shell.frame_cost(1);
-    let names = tested();
-    assert!(
-        (1..=60).contains(&names),
-        "a frame of the search tests the names its words can be in: {names} of 600"
+    assert_eq!(
+        tested(),
+        0,
+        "a frame where nothing changed searches nothing"
+    );
+    // One changed note costs the index its own entry, at 600 rows and at 1,200: a renamed
+    // encounter is indexed once in the page's list and once in the list's search.
+    let indexed = || splat_content::matching::NAMES_INDEXED.with(|indexed| indexed.replace(0));
+    let rename = |shell: &mut Shell, from: &str, to: &str| {
+        shell.settle();
+        indexed();
+        shell.update(|root, _, _| root.app.encounters.simulate_encounter_rename(from, to));
+        shell.settle();
+        indexed()
+    };
+    let small_cost = rename(&mut shell, "Shrine of Cinders", "Shrine of Embers");
+    shell.update(|root, _, _| {
+        let _ = root.app.encounters.simulate_scale(200, 200);
+    });
+    let large_cost = rename(&mut shell, "Shrine of Embers", "Shrine of Cinders");
+    assert_eq!(
+        (small_cost, large_cost),
+        (2, 2),
+        "a rename indexes its one name, whatever the count of rows"
     );
     shell.press("escape");
     shell.click("Search encounters, groups and runs by name");

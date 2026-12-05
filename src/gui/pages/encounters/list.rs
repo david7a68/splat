@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::model::{
-    Body, GroupRow, History, Ledger, LedgerShown, PastRow, ReadRun, ReadyRow, RunRow,
+    Body, GroupRow, GroupSet, History, Ledger, LedgerFound, PastRow, ReadRun, ReadyRow, RunRow,
 };
 use splat_encounters_ui::encounters::{Encounters, ListAction, Story};
 
@@ -279,11 +279,34 @@ fn ledger_body(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let columns = columns(window, ledger);
+    let words = root.pages.encounters.search.clone();
+    // Kept by the words and the index (`Encounters::ledger_search`): a quiet frame searches nothing.
+    let found = root.app.encounters.ledger_search(&words);
+    let searching = found.searching();
     let state = &root.pages.encounters;
     let (groups_open, history_open) = (state.groups_open, state.history_open);
-    let words = state.search.clone();
-    let shown = ledger.search(&words);
-    let searching = !words.trim().is_empty();
+    let in_progress: Vec<&RunRow> = ledger
+        .in_progress
+        .iter()
+        .filter(|row| found.keeps_run(&row.path))
+        .collect();
+    let ready: Vec<&ReadyRow> = ledger
+        .ready
+        .iter()
+        .filter(|row| found.keeps_encounter(&row.path))
+        .collect();
+    let groups: Vec<(&GroupSet, Vec<&GroupRow>)> = ledger
+        .groups
+        .iter()
+        .map(|set| {
+            let rows = set
+                .rows
+                .iter()
+                .filter(|row| found.keeps_group(&row.path))
+                .collect();
+            (set, rows)
+        })
+        .collect();
     let c = colors();
     let mut body = div()
         .flex()
@@ -293,7 +316,7 @@ fn ledger_body(
         .child(search_line(&words, cx));
 
     // In progress.
-    let mut heading = kit::label("In progress", shown.in_progress.len());
+    let mut heading = kit::label("In progress", in_progress.len());
     if let Some(order) = ledger.in_progress_order {
         heading = heading.child(kit::text(Type::Label, c.muted, format!("· {order}")));
     }
@@ -301,27 +324,23 @@ fn ledger_body(
     if let Some(words) = &ledger.in_progress_reason {
         body = body.child(reason(words.clone()));
     }
-    for &at in &shown.in_progress {
-        body = body.child(run_row(&ledger.in_progress[at], &columns, cx));
+    for row in in_progress {
+        body = body.child(run_row(row, &columns, cx));
     }
     body = body.child(kit::gap(L));
 
     // Ready to run.
-    body = body.child(
-        div()
-            .pb(XS)
-            .child(kit::label("Ready to run", shown.ready.len())),
-    );
+    body = body.child(div().pb(XS).child(kit::label("Ready to run", ready.len())));
     if let Some(blocked) = ledger.ready_blocked {
         body = body.child(reason(blocked));
     }
     if ledger.ready.is_empty() {
         body = body.child(reason("None ready. Select New encounter."));
-    } else if shown.ready.is_empty() {
+    } else if ready.is_empty() {
         body = body.child(reason("No encounter name holds these words."));
     }
-    for at in (0..shown.ready.len()).filter_map(|row| shown.ready.at(row)) {
-        body = body.child(ready_row(&ledger.ready[at], &columns, cx));
+    for row in ready {
+        body = body.child(ready_row(row, &columns, cx));
     }
     body = body.child(kit::gap(L));
 
@@ -335,7 +354,7 @@ fn ledger_body(
             "encounters-groups-section",
             "Groups",
             if searching {
-                shown.group_count()
+                groups.iter().map(|(_, rows)| rows.len()).sum()
             } else {
                 ledger.group_count
             },
@@ -348,19 +367,19 @@ fn ledger_body(
         if groups_open {
             let mut sets = div().flex().flex_col().pl(L);
             let mut first = true;
-            for (set, kept) in ledger.groups.iter().zip(&shown.groups) {
-                if kept.is_empty() {
+            for (set, rows) in &groups {
+                if rows.is_empty() {
                     continue;
                 }
                 sets = sets.child(kit::heading(
                     kit::Heading::Group {
                         title: &set.title,
-                        count: kept.len(),
+                        count: rows.len(),
                     },
                     std::mem::take(&mut first),
                 ));
-                for at in (0..kept.len()).filter_map(|row| kept.at(row)) {
-                    sets = sets.child(group_row(&set.rows[at], &columns, cx));
+                for row in rows {
+                    sets = sets.child(group_row(row, &columns, cx));
                 }
             }
             body = body.child(sets);
@@ -382,7 +401,7 @@ fn ledger_body(
     let names = names.min((columns.facts - L * 2.0).max(px(80.0)));
     body = body.child(history_block(
         &ledger.history,
-        (&shown, searching),
+        &found,
         &columns,
         history_open,
         names,
@@ -789,7 +808,7 @@ type Repair = Box<dyn Fn(&mut SplatRoot)>;
 
 fn history_block(
     history: &History,
-    (shown, searching): (&LedgerShown, bool),
+    found: &LedgerFound,
     columns: &Columns,
     open: bool,
     names: Pixels,
@@ -807,8 +826,19 @@ fn history_block(
         .flat_map(|(_, runs)| runs)
         .any(|run| run.read.is_some());
     let open = open || forced;
-    let count = if searching {
-        shown.history.iter().map(|kept| kept.len()).sum()
+    let kept: Vec<(&String, Vec<&PastRow>)> = history
+        .sessions
+        .iter()
+        .map(|(label, runs)| {
+            let rows = runs
+                .iter()
+                .filter(|run| found.keeps_run(&run.path))
+                .collect();
+            (label, rows)
+        })
+        .collect();
+    let count = if found.searching() {
+        kept.iter().map(|(_, rows)| rows.len()).sum()
     } else {
         history.count
     };
@@ -827,21 +857,18 @@ fn history_block(
     }
     let mut sessions = div().flex().flex_col().pl(L);
     let mut first = true;
-    for ((label, runs), kept) in history.sessions.iter().zip(&shown.history) {
-        if kept.is_empty() {
+    for (label, runs) in kept {
+        if runs.is_empty() {
             continue;
         }
         sessions = sessions.child(kit::heading(
             kit::Heading::Group {
                 title: label,
-                count: kept.len(),
+                count: runs.len(),
             },
             std::mem::take(&mut first),
         ));
-        for run in (0..kept.len())
-            .filter_map(|row| kept.at(row))
-            .map(|at| &runs[at])
-        {
+        for run in runs {
             sessions = sessions.child(past_row(run, columns, cx));
             if let Some(read) = &run.read {
                 sessions = sessions

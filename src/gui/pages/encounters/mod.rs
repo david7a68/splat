@@ -28,7 +28,7 @@ pub struct State {
     /// The list's Groups section is open (it starts closed).
     pub groups_open: bool,
     /// The words in the list's search: it keeps the rows whose names hold them
-    /// (`Ledger::search`).
+    /// (`Encounters::ledger_search`).
     pub search: String,
     /// The list's content issues are open (they start closed).
     pub issues_open: bool,

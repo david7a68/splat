@@ -3463,6 +3463,8 @@ pub struct Encounters {
     /// The clock the kept ledger's age words (`Saved 5 min ago`) were made at, and the time the
     /// first of them changes: while the clock is between the two, it stays an unchanged input.
     ledger_clock: crate::encounter_run::WordsClock,
+    /// The list's search: its index of the rows' names and its last result (`LedgerSearch`).
+    ledger_search: model::LedgerSearch,
     /// G118: the Ready rows' difficulty lines, by template id, each under its `Roster::key`,
     /// room, font and scale. The page owns them; a new key replaces an entry, and a template
     /// that leaves the snapshot loses its entry at the next snapshot revision.
@@ -3882,6 +3884,29 @@ impl Encounters {
             .as_mut()
             .expect("an open run")
             .simulate_sync_conflict(name);
+    }
+
+    /// The encounter named `from` is saved as `to`, as a save of its file puts it
+    /// (`Templates::put`): a test of what one changed note costs the list.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_encounter_rename(&mut self, from: &str, to: &str) {
+        let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
+        let (path, id) = snapshot
+            .templates
+            .iter()
+            .find(|template| template.name == from)
+            .map(|template| (template.path.clone(), template.id))
+            .expect("an encounter of that name");
+        snapshot.templates.put(Template {
+            path,
+            id,
+            name: to.to_owned(),
+            summary: None,
+            difficulty: Default::default(),
+            repeatable: false,
+            seen: None,
+        });
+        snapshot.revision = Uuid::new_v4();
     }
 
     /// Issue #1048: `encounters` more encounters, each with a group of its own, and `runs` saved

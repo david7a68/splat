@@ -440,45 +440,23 @@ fn indexed(count: usize) {
     let _ = count;
 }
 
-/// A search of the rows' names that a save keeps. A read of the rows indexes every name once
-/// (`index`, by the file of each of its entries). A save that keeps a row's name changes nothing
-/// here; one that gives a row a new name, or adds one, puts that one row beside the index
-/// (`since`) and leaves its old entry out (`stale`), so a save costs O(1) here. A search reads
-/// the index and tests the few rows saved since one by one. The next read builds it whole.
+/// A search of the rows' names that a save keeps (`KeyedNames`, by each row's file). A read of
+/// the rows indexes every name once. A save that keeps a row's name changes nothing here; one
+/// that gives a row a new name, or adds one, changes that one entry, so a save costs O(1) here.
+/// The next read builds it whole.
 #[derive(Default)]
 struct NameSearch {
-    /// The names as the read found them, by their entries.
-    index: splat_content::matching::NameList,
-    /// Each entry's file.
-    files: Vec<Box<str>>,
-    /// The entry of each file.
-    entries: std::collections::HashMap<Box<str>, u32>,
-    /// Entries whose row has another name now.
-    stale: std::collections::HashSet<u32>,
-    /// Rows given a new name, or added, since the read: each file's name in lower case.
-    since: std::collections::HashMap<Box<str>, Box<str>>,
+    names: splat_content::matching::KeyedNames<Box<str>>,
 }
 
 impl NameSearch {
     fn new(rows: &[Template]) -> Self {
         indexed(rows.len());
-        let files: Vec<Box<str>> = rows.iter().map(|row| row.path.as_str().into()).collect();
-        let entries = files
-            .iter()
-            .enumerate()
-            .map(|(at, file)| {
-                (
-                    file.clone(),
-                    u32::try_from(at).expect("fewer than 2^32 rows"),
-                )
-            })
-            .collect();
         Self {
-            index: splat_content::matching::NameList::new(rows.iter().map(|row| row.name.as_str())),
-            files,
-            entries,
-            stale: std::collections::HashSet::new(),
-            since: std::collections::HashMap::new(),
+            names: splat_content::matching::KeyedNames::new(
+                rows.iter()
+                    .map(|row| (Box::from(row.path.as_str()), row.name.as_str())),
+            ),
         }
     }
 
@@ -488,25 +466,12 @@ impl NameSearch {
             return;
         }
         indexed(1);
-        if let Some(&entry) = self.entries.get(file) {
-            self.stale.insert(entry);
-        }
-        self.since.insert(file.into(), name.to_lowercase().into());
+        self.names.put(file.into(), name);
     }
 
     /// The files whose names hold `words` (lower case, not empty).
     fn files_holding<'a>(&'a self, words: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        let found = self.index.holding(words);
-        (0..found.len())
-            .filter_map(move |row| found.at(row))
-            .filter(|&entry| !self.stale.contains(&(entry as u32)))
-            .map(|entry| &*self.files[entry])
-            .chain(
-                self.since
-                    .iter()
-                    .filter(move |(_, name)| name.contains(words))
-                    .map(|(file, _)| &**file),
-            )
+        self.names.holding(words).map(|file| &**file)
     }
 }
 
