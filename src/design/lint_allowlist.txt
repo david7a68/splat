@@ -110,3 +110,25 @@ src/gui/pages/world/reader.rs page-focus 3
 # test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
 src/commands.rs raw-io-error 1
 src/fixtures.rs raw-io-error 16
+# Drop-downs whose choices are built from data (`dropdown-from-data`, audit T3): each list stays
+# small, so it is not a `kit::Picker`. A fixed set behind a local name: the run settings' rules
+# (2), a change's ways (`changes.rs`), the Library's kinds and scopes (`forms.rs` 1, `list.rs` 1),
+# the initiative modes (`run/setup.rs`). Small data: an encounter's sides (`common.rs`, World's
+# `reader.rs`, `run/panel.rs`), the Library's places and sections (`copy.rs`, `forms.rs` 1,
+# `list.rs` 1), the session templates (`form.rs`), a recording's parts (`recordings.rs`), the
+# machine's inputs and services (`recording.rs` 3), the D&D Beyond campaigns (`campaign_list.rs`)
+# and the DM's campaigns (`rail.rs`).
+src/gui/pages/campaigns/run_settings.rs dropdown-from-data 2
+src/gui/pages/encounters/changes.rs dropdown-from-data 1
+src/gui/pages/encounters/common.rs dropdown-from-data 1
+src/gui/pages/library/copy.rs dropdown-from-data 1
+src/gui/pages/library/forms.rs dropdown-from-data 2
+src/gui/pages/library/list.rs dropdown-from-data 2
+src/gui/pages/run/panel.rs dropdown-from-data 1
+src/gui/pages/run/setup.rs dropdown-from-data 1
+src/gui/pages/sessions/form.rs dropdown-from-data 1
+src/gui/pages/sessions/recordings.rs dropdown-from-data 1
+src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
+src/gui/pages/settings/recording.rs dropdown-from-data 3
+src/gui/pages/world/reader.rs dropdown-from-data 1
+src/gui/rail.rs dropdown-from-data 1
