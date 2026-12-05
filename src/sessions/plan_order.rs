@@ -566,8 +566,11 @@ mod tests {
         ]);
         // Gate down: it takes Ford's place with its nested lines.
         assert_eq!(
-            reorder(body, &plan, &[1, 0, 2]).unwrap(),
-            "## Plan\n\n- [[Ford fight]]\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n\n- [ ] Mill\n\n## What happened\n- [ ] Gate\n"
+            reorder(body, &plan, &[1, 0, 2]).as_deref(),
+            Some(
+                "## Plan\n\n- [[Ford fight]]\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n\n- [ ] Mill\n\n## What happened\n- [ ] Gate\n"
+            ),
+            "Gate moves with its nested lines, and no other byte changes"
         );
         // Mill to the top (a drop): the rows between step aside; the Log's Gate is not touched.
         assert_eq!(
@@ -627,7 +630,8 @@ mod tests {
                     line: "- [ ] Rest".into(),
                     nth: 1
                 }
-            )
+            ),
+            "two rows with one line are two rows"
         );
         assert_eq!(order(3).row, order(4).row, "the rows of one item are one");
         // The second Rest up: past the fights' item; one Rest is still above it.
