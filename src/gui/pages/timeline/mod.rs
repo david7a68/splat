@@ -704,9 +704,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
             })),
         );
     let wide = page_width >= LIST_MEASURE;
-    let row = kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    let row = kit::wrapping_row()
         .gap(S)
         .when(wide, |row| row.child(tabs_box(tabs.into_any_element())))
         .child(search)

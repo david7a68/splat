@@ -1,23 +1,15 @@
 //! The recording settings' reads and acts, free of any toolkit, for the GPUI tab
 //! (`src/gui/pages/settings/recording.rs`).
+pub use super::super::Setting;
 use super::{
-    Config, HeldKey, KeySlot, LLM_CHOICES, OTHER_SERVICE, ProcessingSettings, Provider, Reply,
-    SPEECH_CHOICES, SettingsFault, Text, key_service_name,
+    Config, HeldKey, KeySlot, LLM_CHOICES, OPENAI_COMPATIBLE, OTHER_SERVICE, Preset,
+    ProcessingSettings, Provider, Reply, SPEECH_CHOICES, SettingsFault, key_service_name,
 };
 use crate::credentials;
 use crate::design::outcome::{Fault as _, plain::PlainLine};
 use crate::recording::Probe;
 use crate::state_context::StateContext;
 use zeroize::{Zeroize as _, Zeroizing};
-
-/// Which text setting a page edits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting {
-    SpeechUrl,
-    SpeechModel,
-    LlmUrl,
-    LlmModel,
-}
 
 /// Which of the two prompts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,14 +160,10 @@ pub struct KeyView {
     pub not_kept: Option<String>,
 }
 
-impl From<Setting> for Text {
-    fn from(setting: Setting) -> Self {
-        match setting {
-            Setting::SpeechUrl => Self::SpeechUrl,
-            Setting::SpeechModel => Self::SpeechModel,
-            Setting::LlmUrl => Self::LlmUrl,
-            Setting::LlmModel => Self::LlmModel,
-        }
+fn presets(slot: KeySlot) -> &'static [Preset] {
+    match slot {
+        KeySlot::Speech => &SPEECH_CHOICES,
+        KeySlot::Llm => &LLM_CHOICES,
     }
 }
 
@@ -240,60 +228,47 @@ impl ProcessingSettings {
         self.edit(|draft| draft.input = input);
     }
 
+    fn selected_service(&self, slot: KeySlot) -> &'static str {
+        let (provider, address) = match slot {
+            KeySlot::Speech => (OPENAI_COMPATIBLE, &self.draft.speech_url),
+            KeySlot::Llm => (self.draft.provider, &self.draft.llm_url),
+        };
+        presets(slot)
+            .iter()
+            .find(|(_, kind, url, _)| provider == *kind && address == url)
+            .map_or(OTHER_SERVICE, |(name, ..)| name)
+    }
+
     /// The service names a choice lists, and the one chosen now.
-    pub fn speech_services(&self) -> (Vec<&'static str>, &'static str) {
-        let current = SPEECH_CHOICES
+    pub fn services(&self, slot: KeySlot) -> (Vec<&'static str>, &'static str) {
+        let names = presets(slot)
             .iter()
-            .find(|(_, url, _)| self.draft.speech_url == *url)
-            .map_or(OTHER_SERVICE, |(name, ..)| name);
-        let mut names: Vec<_> = SPEECH_CHOICES.iter().map(|(name, ..)| *name).collect();
-        names.push(OTHER_SERVICE);
-        (names, current)
+            .map(|(name, ..)| *name)
+            .chain([OTHER_SERVICE])
+            .collect();
+        (names, self.selected_service(slot))
     }
 
-    pub fn llm_services(&self) -> (Vec<&'static str>, &'static str) {
-        let current = LLM_CHOICES
-            .iter()
-            .find(|(_, provider, url, _)| {
-                self.draft.provider == *provider && self.draft.llm_url == *url
-            })
-            .map_or(OTHER_SERVICE, |(name, ..)| name);
-        let mut names: Vec<_> = LLM_CHOICES.iter().map(|(name, ..)| *name).collect();
-        names.push(OTHER_SERVICE);
-        (names, current)
-    }
-
-    /// The DM chose a speech service: its address and model fill in.
-    pub fn choose_speech_service(&mut self, chosen: &str) {
-        if chosen == self.speech_services().1 {
+    /// The DM chose a service: its address and model fill in.
+    pub fn choose_service(&mut self, slot: KeySlot, chosen: &str) {
+        if chosen == self.selected_service(slot) {
             return;
         }
-        let (url, model) = SPEECH_CHOICES
+        let (_, provider, url, model) = presets(slot)
             .iter()
             .find(|(name, ..)| *name == chosen)
-            .map_or(("", ""), |(_, url, model)| (*url, *model));
-        self.edit(|draft| {
-            draft.speech_url = url.to_owned();
-            draft.speech_model = model.to_owned();
-        });
-    }
-
-    /// The DM chose a transcript and summary service.
-    pub fn choose_llm_service(&mut self, chosen: &str) {
-        if chosen == self.llm_services().1 {
-            return;
-        }
-        let (provider, url, model) = LLM_CHOICES
-            .iter()
-            .find(|(name, ..)| *name == chosen)
-            .map_or(
-                (Provider::OpenAiCompatible, "", ""),
-                |(_, provider, url, model)| (*provider, *url, *model),
-            );
-        self.edit(|draft| {
-            draft.provider = provider;
-            draft.llm_url = url.to_owned();
-            draft.llm_model = model.to_owned();
+            .copied()
+            .unwrap_or((OTHER_SERVICE, OPENAI_COMPATIBLE, "", ""));
+        self.edit(|draft| match slot {
+            KeySlot::Speech => {
+                draft.speech_url = url.to_owned();
+                draft.speech_model = model.to_owned();
+            }
+            KeySlot::Llm => {
+                draft.provider = provider;
+                draft.llm_url = url.to_owned();
+                draft.llm_model = model.to_owned();
+            }
         });
     }
 
@@ -308,22 +283,21 @@ impl ProcessingSettings {
     }
 
     pub fn setting(&self, setting: Setting) -> &str {
-        match Text::from(setting) {
-            Text::SpeechUrl => &self.draft.speech_url,
-            Text::SpeechModel => &self.draft.speech_model,
-            Text::LlmUrl => &self.draft.llm_url,
-            Text::LlmModel => &self.draft.llm_model,
-        }
+        setting.read(&self.draft)
+    }
+
+    pub fn setting_is_blank(&self, setting: Setting) -> bool {
+        setting.is_blank(&self.draft)
     }
 
     /// An edit of a text setting changes the draft.
     pub fn set_setting(&mut self, setting: Setting, words: &str) {
         self.edit(|draft| {
-            *match Text::from(setting) {
-                Text::SpeechUrl => &mut draft.speech_url,
-                Text::SpeechModel => &mut draft.speech_model,
-                Text::LlmUrl => &mut draft.llm_url,
-                Text::LlmModel => &mut draft.llm_model,
+            *match setting {
+                Setting::SpeechUrl => &mut draft.speech_url,
+                Setting::SpeechModel => &mut draft.speech_model,
+                Setting::LlmUrl => &mut draft.llm_url,
+                Setting::LlmModel => &mut draft.llm_model,
             } = words.to_owned();
         });
     }

@@ -174,7 +174,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
         column = column.child(links);
     }
     if !actions.is_empty() || reason_link.is_some() {
-        let mut line = kit::flex_row().flex_wrap().items_center().gap(S);
+        let mut line = kit::wrapping_row().gap(S);
         // A blocked choice says why beside it (`Stop recording first.`), unless the reason is a
         // link of its own.
         let why = actions
@@ -245,7 +245,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
             ));
         for marker in markers {
             let index = marker.index;
-            let mut facts = kit::flex_row().flex_wrap().items_center().gap(S);
+            let mut facts = kit::wrapping_row().gap(S);
             if let Some(at) = marker.at.clone() {
                 facts = facts.child(
                     kit::Link::new(id(format!("marker-at-{key}-{index}")), at)

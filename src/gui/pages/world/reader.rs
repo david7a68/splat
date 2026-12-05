@@ -844,13 +844,7 @@ fn title_line(
                 ),
             ),
         )
-        .child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(theme::XS)
-                .children(actions),
-        )
+        .child(kit::wrapping_row().gap(theme::XS).children(actions))
         .into_any_element()
 }
 
@@ -909,9 +903,7 @@ fn log_field(
             host.reader(root).log_cancel(campaign_id, id);
         }));
     Some(
-        kit::flex_row()
-            .flex_wrap()
-            .items_center()
+        kit::wrapping_row()
             .gap(theme::S)
             .pt(theme::S)
             .max_w(theme::READER_MEASURE)
@@ -947,9 +939,7 @@ fn faults(
         let edit = obsidian_link(&path);
         let show = file_link(&path);
         column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap_x(theme::S)
                 .pt(theme::XS)
                 .child(
@@ -1146,9 +1136,7 @@ fn values(
                 kit::text(theme::Type::Small, c.result.warning, "not read").into_any_element()
             }
             ValueShown::Words(words) => kit::body_text(words).into_any_element(),
-            ValueShown::Groups(groups) => kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            ValueShown::Groups(groups) => kit::wrapping_row()
                 .gap_x(theme::S)
                 .children(groups.into_iter().enumerate().map(|(n, (name, target))| {
                     match target {
@@ -1264,9 +1252,7 @@ fn place_chooser(
         let path = index.items[at].entry.path.clone();
         let to = index.items[at].entry.id;
         column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .child(
                     // The file fills the value column, so its action starts in the Change
                     // column. Where the row has no room for both (Lookup's panel), the action
@@ -1990,9 +1976,7 @@ fn related(
         column = column.child(section.default_open(group.open));
     }
     if !facts.also.is_empty() {
-        let mut line = kit::flex_row()
-            .flex_wrap()
-            .items_center()
+        let mut line = kit::wrapping_row()
             .gap_x(theme::S)
             .child(kit::secondary_text("Also linked from"));
         for (source, name) in facts.also {

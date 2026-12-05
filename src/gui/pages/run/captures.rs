@@ -286,10 +286,7 @@ fn run_rolls() {
         shell.read_run(|run| run.asking.is_some()),
         "the attack asks its question"
     );
-    assert!(
-        shell.has_target("Cancel"),
-        "the question opens its menu under the row"
-    );
+    shell.expect_bounds("Cancel", "the question opens its menu under the row");
     shell.capture("run-rolls__06-damage-question__1200x800");
     // Escape closes the question's menu, and the question with it.
     shell.press("escape");

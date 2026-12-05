@@ -297,10 +297,7 @@ fn escape_in_the_field_closes() {
         once - before
     );
     // Only the rows in view are made: the last row is not, until the list scrolls to it.
-    assert!(
-        shell.has_target("id:lookup-result-5"),
-        "a row in view is made"
-    );
+    shell.expect_bounds("id:lookup-result-5", "a row in view is made");
     assert!(
         !shell.has_target(&format!("id:lookup-result-{}", rows - 1)),
         "Show all makes only the rows in view"
@@ -577,10 +574,7 @@ fn npc_in_lookup() {
     // The stat block link opens the Guard, a creature, with its stat block, and adds nothing.
     shell.click("Guard");
     assert_eq!(shell.read(entry_name).as_deref(), Some("Guard"));
-    assert!(
-        shell.has_target("Source and identifiers"),
-        "the Guard reads as an entry"
-    );
+    shell.expect_bounds("Source and identifiers", "the Guard reads as an entry");
     shell.capture("npc-in-lookup__02-npc-stat-block-link__1200x800");
     shell.click_through(&["id:lookup-back", "Watch House"]);
     assert_eq!(shell.read(entry_name).as_deref(), Some("Watch House"));
@@ -600,14 +594,14 @@ fn npc_in_lookup() {
     // read; then Save changes, which writes both, and its Undo, which takes back the place and
     // keeps the typed words (they are the text's own).
     shell.click("Edit Rook Ambry");
-    assert!(shell.has_target("Save changes"), "the edit form shows");
+    shell.expect_bounds("Save changes", "the edit form shows");
     shell.type_in("Change Place", "North");
     shell.click_through(&["North Gate", "Text"]);
     shell.press("ctrl-end enter");
     shell.type_text("Never names the captain. Owes Nell a favour.");
-    assert!(
-        !shell.has_target("id:lookup-world-pick-cancel"),
-        "the place is chosen and the picker closed"
+    shell.expect_no_target(
+        "id:lookup-world-pick-cancel",
+        "the place is chosen and the picker closed",
     );
     shell.capture("npc-in-lookup__04-npc-edit-form-in-lookup__1200x800");
     let save = shell.bounds("Save changes").unwrap();

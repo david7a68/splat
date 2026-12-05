@@ -106,7 +106,7 @@ pub fn tile_row(
             if let Some(parts) = plain::preview_parts(ctx, entry, &links) {
                 // Each total in Strong with its dice (and a run change) in hover, its name the
                 // Log's words; the natural words in Body.
-                let mut line = kit::flex_row().flex_wrap().items_center().gap(S);
+                let mut line = kit::wrapping_row().gap(S);
                 for (at, part) in parts.into_iter().enumerate() {
                     if at > 0 {
                         line = line.child(kit::text(Type::Body, c.muted, "·"));

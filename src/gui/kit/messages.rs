@@ -23,7 +23,7 @@ use super::{Button, IconButton, Link, Message};
 use crate::design::outcome::Press;
 use crate::design::outcome::plain::{ChoiceForm, PlainLine};
 use crate::gui::icons;
-use crate::gui::kit::flex_row;
+use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{Density, Type, colors};
 use gpui::{
     AnyElement, App, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window,
@@ -293,9 +293,7 @@ fn message_in<A: Clone + 'static>(
         message = message.small();
     }
     if let Some(file) = &line.file {
-        let mut row = flex_row()
-            .flex_wrap()
-            .items_center()
+        let mut row = wrapping_row()
             .gap(crate::gui::theme::S)
             .child(super::text::secondary_text(file.shown.clone()));
         if let Some(path) = file.path.clone() {

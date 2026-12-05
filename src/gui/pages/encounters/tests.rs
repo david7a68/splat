@@ -41,8 +41,8 @@ fn small(name: &str, seed: Seed) -> Shell {
 fn encounter_list() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     ready(&mut shell);
-    assert!(shell.has_target("Start fight"), "a Ready row's Start fight");
-    assert!(shell.has_target("Resume"), "the paused run's Resume");
+    shell.expect_bounds("Start fight", "a Ready row's Start fight");
+    shell.expect_bounds("Resume", "the paused run's Resume");
     // Issue #1048: the ledger's data is kept by the revisions of what it is made from, so a
     // frame where none changed makes none: it walks no saved run, and no encounter, group or
     // Timeline event.
@@ -76,9 +76,9 @@ fn encounter_list() {
                 .run = Some(run);
         }
     });
-    assert!(
-        shell.has_target("More actions for Scale fight 198"),
-        "the ledger lists the new encounters"
+    shell.expect_bounds(
+        "More actions for Scale fight 198",
+        "the ledger lists the new encounters",
     );
     let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
     let rows = encounters + runs;
@@ -205,10 +205,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         names.iter().any(|name| name == "Brannoch Vale"),
         "{names:?}"
     );
-    assert!(
-        !shell.has_target("Add party"),
-        "no Add party while the party is in"
-    );
+    shell.expect_no_target("Add party", "no Add party while the party is in");
     shell.capture("encounter-build__04-creatures-added__1200x800");
     assert!(shell.read_app(|app| app.encounters.encounter_dirty()));
     shell.click("Save encounter");
@@ -357,14 +354,11 @@ fn a_new_encounter_is_built_saved_and_removed() {
         !shown(&mut shell, "Close the open run first."),
         "the editor of the open run's encounter offers Go to the run"
     );
-    assert!(shell.has_target("Go to the run"), "a clean draft goes back");
+    shell.expect_bounds("Go to the run", "a clean draft goes back");
     // Keep in Ready brings it to Ready during its run. A changed draft is saved on the way,
     // and the word says so.
     shell.click("Keep in Ready when played");
-    assert!(
-        !shell.has_target("Go to the run"),
-        "a changed draft does not only go back"
-    );
+    shell.expect_no_target("Go to the run", "a changed draft does not only go back");
     shell.click("Save and go to the run");
     shell.settle();
     assert_eq!(shell.read_app(|app| app.page), crate::Page::Run);
@@ -662,9 +656,9 @@ fn a_group_is_edited_and_saved() {
         shell.read_app(|app| app.encounters.group_open()),
         Some(false)
     );
-    assert!(
-        shell.has_target("Changed · 1 to add by hand"),
-        "a member's changes stay in one summary until their editor opens"
+    shell.expect_bounds(
+        "Changed · 1 to add by hand",
+        "a member's changes stay in one summary until their editor opens",
     );
     shell.capture("encounter-groups__02-group-editor__1200x800");
     let members = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
@@ -754,10 +748,7 @@ fn a_group_is_edited_and_saved() {
     let belongs = shell.target_starting("id:group-belongs:");
     shell.click(&belongs);
     shell.type_text("cind");
-    assert!(
-        !shell.has_target("Bridge Ambush"),
-        "the search filters the encounters"
-    );
+    shell.expect_no_target("Bridge Ambush", "the search filters the encounters");
     shell.capture("encounter-groups__11-belongs-to-search__1200x800");
     shell.press("enter");
     shell.click("Save group");
@@ -787,7 +778,7 @@ fn a_new_group_needs_a_creature() {
     let mut shell = Shell::new("encounter-groups", Seed::Groups);
     ready(&mut shell);
     shell.type_in("New group", "Ash Pack");
-    assert!(shell.has_target("Save group"), "the group editor is open");
+    shell.expect_bounds("Save group", "the group editor is open");
     shell.click("Save group");
     assert_eq!(
         shell.read_app(|app| app.encounters.group_members()),
@@ -1197,10 +1188,7 @@ fn a_rows_changes_are_edited_in_its_form() {
     };
     let (title, _, before) = form(&mut shell).expect("the row's changes are open");
     assert!(title.starts_with("Changes for "), "{title}");
-    assert!(
-        shell.has_target("Done with changes"),
-        "the form shows its Done"
-    );
+    shell.expect_bounds("Done with changes", "the form shows its Done");
     shell.capture("run-overrides__03-slot-changes-open__1200x800");
     // The open row's `Other…` side keeps the words typed one key at a time: one side, `night watch`,
     // and no side for each letter.
@@ -1248,10 +1236,7 @@ fn a_rows_changes_are_edited_in_its_form() {
     assert_eq!(title, "Changes for Captain Rook");
     shell.click("Done with changes");
     assert!(form(&mut shell).is_some(), "the block stays");
-    assert!(
-        !shell.has_target("Done with changes"),
-        "Done closes the form"
-    );
+    shell.expect_no_target("Done with changes", "Done closes the form");
     let rows = roster_lines(&mut shell);
     assert!(
         rows.iter().any(|(name, _)| name == "Captain Rook"),
@@ -1334,10 +1319,7 @@ fn a_members_changes_and_its_replacement() {
     let replace = shell.target_starting("Replace ");
     shell.click(&replace);
     shell.type_in("Replacement creature", "Ember");
-    assert!(
-        shell.has_target("Use Ember Cultist"),
-        "the picker offers it"
-    );
+    shell.expect_bounds("Use Ember Cultist", "the picker offers it");
     shell.capture("encounter-groups__12-group-member-replacement-search__1200x800");
     shell.click("Use Ember Cultist");
     let replaced = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
@@ -1685,9 +1667,9 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
     shell.capture("column-resize__09-roster-follows-add-panel__900x640");
     let add = shell.target_starting("Add participants");
     shell.click(&add);
-    assert!(
-        shell.has_target("Find a creature or party member"),
-        "the Add tab shows the search"
+    shell.expect_bounds(
+        "Find a creature or party member",
+        "the Add tab shows the search",
     );
     let mut shell = Shell::new("column-resize", Seed::Campaign);
     ready(&mut shell);
@@ -1747,9 +1729,9 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
         None,
         "Home forgets the kept width"
     );
-    assert!(
-        shell.has_target("Resize creature search column (focused)"),
-        "the splitter keeps the keyboard"
+    shell.expect_bounds(
+        "Resize creature search column (focused)",
+        "the splitter keeps the keyboard",
     );
     let home = shell.expect_bounds("column encounter_add", "Add participants");
     let mut fresh = Shell::with_size("column-resize-wide-natural", Seed::Campaign, wide);
@@ -1927,9 +1909,9 @@ fn an_npc_is_found_and_added_by_its_name() {
     reload(&mut shell);
     shell.type_in("New encounter", "Rook's ambush");
     shell.type_in("Find a creature or party member", "Rook Ambry");
-    assert!(
-        shell.has_target("NPC · as Guard"),
-        "the result says it is an NPC and whose stat block it uses"
+    shell.expect_bounds(
+        "NPC · as Guard",
+        "the result says it is an NPC and whose stat block it uses",
     );
     shell.capture("npc-in-encounter__01-npc-result__1200x800");
     shell.click("Add Rook Ambry");
@@ -1938,10 +1920,7 @@ fn an_npc_is_found_and_added_by_its_name() {
         names.iter().any(|name| name == "Rook Ambry"),
         "one Add uses the stat block under the NPC's name: {names:?}"
     );
-    assert!(
-        !shell.has_target("Add Rook Ambry"),
-        "the NPC on the roster says In roster"
-    );
+    shell.expect_no_target("Add Rook Ambry", "the NPC on the roster says In roster");
     shell.capture("npc-in-encounter__02-npc-in-roster__1200x800");
 
     // FF8: a copy of the note claims the same identity. The search says so with each file's
@@ -2035,10 +2014,7 @@ fn use_it_offers_a_creature_from_an_unused_package() {
         "the search names the unused package's creature: {unused:?}"
     );
     // The page says one thing: the offer, with no empty state that nothing matched.
-    assert!(
-        !shell.has_target("No creatures match"),
-        "Use it and the empty state both show"
-    );
+    shell.expect_no_target("No creatures match", "Use it and the empty state both show");
     shell.capture("encounter-build__17-use-it__1200x800");
     let use_it = shell.target_starting("Use it: Gloam Stalker");
     shell.click(&use_it);

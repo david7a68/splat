@@ -182,8 +182,13 @@ fn string(fields: &Mapping, root: &str, key: &str) -> String {
         .unwrap_or("")
         .into()
 }
-fn numeric(fields: &Mapping, key: &str) -> Option<i64> {
-    val(fields, "splat_stats", key)?.get("value")?.as_i64()
+/// The value as written, including a value an editor must show for repair.
+pub fn stat_value<'a>(fields: &'a Mapping, key: &str) -> Option<&'a Value> {
+    val(fields, "splat_stats", key)?.get("value")
+}
+
+pub(super) fn numeric(fields: &Mapping, key: &str) -> Option<i64> {
+    stat_value(fields, key)?.as_i64()
 }
 
 /// Remove marked data blocks for the stat roots, and the headings they leave empty.

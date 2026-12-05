@@ -147,7 +147,7 @@ fn library_author() {
         shell.read_app(|app| app.library.dirty()),
         "typing makes a draft"
     );
-    assert!(shell.has_target("Discard"), "a draft offers Discard");
+    shell.expect_bounds("Discard", "a draft offers Discard");
     shell.capture("library-author__03-dirty__1200x800");
     // Ctrl+S saves the draft to its file.
     shell.press("ctrl-s");
@@ -273,10 +273,7 @@ fn library_author() {
     shell.click("id:library-new-folder");
     shell.press("ctrl-a backspace");
     shell.click("Suggestions for Folder");
-    assert!(
-        shell.has_target("Beasts/Ash"),
-        "a folder made outside Splat is suggested"
-    );
+    shell.expect_bounds("Beasts/Ash", "a folder made outside Splat is suggested");
     shell.press("escape");
     shell.type_in("id:library-new-folder", "ash");
     shell.click("Suggestions for Folder");
@@ -311,9 +308,9 @@ fn library_author() {
     assert!(shell.read_app(|app| app.library.source_open()));
     shell.capture("library-author__11-new-entry-created__1200x800");
     // A package creature offers Make NPC note, waiting with the step that makes it possible.
-    assert!(
-        shell.has_target("Make NPC note"),
-        "a creature the campaign does not own shows Make NPC note"
+    shell.expect_bounds(
+        "Make NPC note",
+        "a creature the campaign does not own shows Make NPC note",
     );
     // The new entry leaves its result, with Undo: Undo takes its file away.
     let made = package_folder(&mut shell).join("Creatures/Cinder Hound.md");
@@ -429,9 +426,9 @@ fn library_scope() {
     );
     shell.click("Fireball · Spell · Level 3 · SRD");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
-    assert!(
-        !shell.has_target("Show file"),
-        "the built-in Fireball is open, which has no file"
+    shell.expect_no_target(
+        "Show file",
+        "the built-in Fireball is open, which has no file",
     );
     shell.click("id:library-scope");
     shell.capture("library-scope__01-scope-menu__1200x800");
@@ -446,20 +443,11 @@ fn library_scope() {
         "fireball"
     );
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
-    assert!(
-        !shell.has_target("Show file"),
-        "the built-in Fireball stays open"
-    );
+    shell.expect_no_target("Show file", "the built-in Fireball stays open");
     shell.capture("library-scope__02-scope-everything__1200x800");
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
-    assert!(
-        shell.has_target("Show file"),
-        "the campaign's Fireball is open"
-    );
-    assert!(
-        shell.has_target("id:library-back"),
-        "Back returns to the built-in Fireball"
-    );
+    shell.expect_bounds("Show file", "the campaign's Fireball is open");
+    shell.expect_bounds("id:library-back", "Back returns to the built-in Fireball");
     shell.capture("library-scope__03-campaign-fireball__1200x800");
     // Delete entry takes the campaign's Fireball away, with Undo; Undo puts its exact bytes back.
     let file = shell
@@ -719,7 +707,7 @@ fn library_file_fault() {
             .expect("the unreadable file's row, named by its path");
     shell.click(&row);
     // The reader names the fault, with Try again; Edit Markdown waits.
-    assert!(shell.has_target("Try again"), "the fault offers Try again");
+    shell.expect_bounds("Try again", "the fault offers Try again");
     shell.click("Edit Markdown");
     assert!(
         !shell.read_app(|app| app.library.source_open()),
@@ -730,7 +718,7 @@ fn library_file_fault() {
     std::fs::write(&path, &text).unwrap();
     shell.click("Try again");
     loaded(&mut shell);
-    assert!(!shell.has_target("Try again"), "the entry reads again");
+    shell.expect_no_target("Try again", "the entry reads again");
     assert_eq!(
         shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some("Cinder Wolf".to_owned())
@@ -767,10 +755,7 @@ fn package_manifest_broken() {
     // Fixed outside Splat: Reload from disk reads it, and the count goes.
     std::fs::write(&manifest, text).unwrap();
     reload(&mut shell);
-    assert!(
-        !shell.has_target("1 file needs fixing"),
-        "the fault ends with the reload"
-    );
+    shell.expect_no_target("1 file needs fixing", "the fault ends with the reload");
 }
 
 /// Scenario `library-to-encounter`: an encounter draft open, a creature copied from the Library
@@ -1077,10 +1062,7 @@ fn library_find() {
         .expect("the spell's prose");
     shell.click_at(gpui::point(prose.left() + px(4.0), prose.top() + px(4.0)));
     shell.press("ctrl-f");
-    assert!(
-        shell.has_target("Find"),
-        "Ctrl+F after a press in the entry opens its bar"
-    );
+    shell.expect_bounds("Find", "Ctrl+F after a press in the entry opens its bar");
     shell.type_text("THE");
     let count = |shell: &mut Shell| shell.visible_words().find(|words| words.contains(" of "));
     let first = count(&mut shell).expect("the count");
@@ -1101,12 +1083,12 @@ fn library_find() {
     );
     shell.capture("library-find__01-entry__960x1080");
     shell.press("escape");
-    assert!(!shell.has_target("Find"), "Escape closes the bar");
+    shell.expect_no_target("Find", "Escape closes the bar");
     // The keyboard on a list row: Ctrl+F goes to the search field, its words selected, so
     // typing replaces them.
     open_row(&mut shell, "Fireball · ");
     shell.press("ctrl-f");
-    assert!(!shell.has_target("Find"), "the entry's bar stays closed");
+    shell.expect_no_target("Find", "the entry's bar stays closed");
     shell.type_text("ash");
     assert_eq!(
         shell.read_app(|app| app.library.search_text().to_owned()),
@@ -1341,13 +1323,10 @@ fn creature_filter() {
     shell.capture("creature-filter__00-menu-open__1200x800");
     // Filter again closes the menu.
     shell.click("Filter creatures");
-    assert!(
-        !shell.has_target("Filter Habitat: Underdark"),
-        "the menu closed"
-    );
+    shell.expect_no_target("Filter Habitat: Underdark", "the menu closed");
     assert!(shell.has_target("Remove filter Habitat: Underdark"));
     assert!(shell.has_target("Remove filter Type: Aberration"));
-    assert!(shell.has_target("Clear filters"), "two values chosen");
+    shell.expect_bounds("Clear filters", "two values chosen");
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
     assert!(shell.has_target("Aboleth · Creature · CR 10"));
     shell.capture("creature-filter__01-underdark-aberrations__1200x800");
@@ -1355,7 +1334,7 @@ fn creature_filter() {
     // Removing the Type chip keeps the habitat; Clear filters goes away with one value left.
     shell.click("Remove filter Type: Aberration");
     assert!(!shell.has_target("Remove filter Type: Aberration"));
-    assert!(!shell.has_target("Clear filters"), "one value chosen");
+    shell.expect_no_target("Clear filters", "one value chosen");
     let underdark = list_heading(&mut shell).1;
     assert!(
         underdark > 9,
@@ -1366,10 +1345,7 @@ fn creature_filter() {
 
     // The facts open again as the DM left them: Type is open.
     shell.click("Filter creatures");
-    assert!(
-        shell.has_target("Filter Type: Aberration"),
-        "Type is still open"
-    );
+    shell.expect_bounds("Filter Type: Aberration", "Type is still open");
     // Escape closes one level: the last opened fact, then the next, then the menu.
     shell.click("Challenge");
     assert!(shell.has_target("Lowest CR 17"));
@@ -1384,7 +1360,7 @@ fn creature_filter() {
         "the second Escape closes Type, and the menu stays"
     );
     shell.press("escape");
-    assert!(!shell.has_target("Habitat"), "the third closes the menu");
+    shell.expect_no_target("Habitat", "the third closes the menu");
 
     // The challenge: a lowest bound is a chip of its own; a second press removes it.
     shell.click_through(&["Filter creatures", "Challenge", "Lowest CR 17"]);
@@ -1713,9 +1689,9 @@ fn package_about() {
         "the About is saved"
     );
     assert!(!shell.read_app(|app| app.library.dirty()));
-    assert!(
-        shell.has_target("Use Emberfall Watch"),
-        "the first heading still says the old name, and its fix is offered"
+    shell.expect_bounds(
+        "Use Emberfall Watch",
+        "the first heading still says the old name, and its fix is offered",
     );
     shell.capture("package-about__04-package-about-edited__1200x800");
     // 05: Campaign → Packages lists it by its new name.
@@ -2348,7 +2324,7 @@ fn package_delete_entry() {
     shell.settle();
     shell.click_through(&["id:roster-edit:actor_wolf_1", "Replacement creature"]);
     shell.type_text("Guard");
-    assert!(shell.has_target("Use Guard"), "the picker offers Guard");
+    shell.expect_bounds("Use Guard", "the picker offers Guard");
     shell.capture("package-delete-entry__05-deleted-package-entry-choose-replacement__1200x800");
     // 06: Use replaces both rows in the draft, with an Undo; it does not save.
     shell.click("Use Guard");
@@ -2615,10 +2591,7 @@ fn package_duplicate_id() {
     let before_choice = std::fs::read(&campaign_file).unwrap();
     shell.click("Choose for this campaign");
     loaded(&mut shell);
-    assert!(
-        !shell.has_target("Choose for this campaign"),
-        "the copy is chosen"
-    );
+    shell.expect_no_target("Choose for this campaign", "the copy is chosen");
     shell.click("Undo package choice");
     loaded(&mut shell);
     assert!(
@@ -3438,10 +3411,7 @@ fn book_to_package() {
         shell.update_app(move |app| app.library.edit_draft(&words));
     };
     edit(&mut shell, archived.clone());
-    assert!(
-        !shell.has_target("Use 180"),
-        "the printed record's HP is not checked"
-    );
+    shell.expect_no_target("Use 180", "the printed record's HP is not checked");
     // The printed record is near the end of the note: the caret goes to it, and the editor
     // shows it with its changed HP.
     shell.click("Markdown editor");
@@ -3554,9 +3524,9 @@ fn package_folder_copied() {
         1,
         "the copy waits"
     );
-    assert!(
-        shell.has_target("id:library-copy-technical"),
-        "the copy's id is under a closed Technical details"
+    shell.expect_bounds(
+        "id:library-copy-technical",
+        "the copy's id is under a closed Technical details",
     );
     shell.capture("package-folder-copied__01-copied-package-names-duplicate-identity__1200x800");
     let before = std::fs::read(copied.join("Module.md")).unwrap();
@@ -4101,10 +4071,7 @@ fn package_to_table() {
         shell.read_app(|app| app.library.draft_text().contains("Describe the spell.")),
         "the spell's template words"
     );
-    assert!(
-        !shell.has_target("Markdown editor"),
-        "Read closed the editor"
-    );
+    shell.expect_no_target("Markdown editor", "Read closed the editor");
     assert!(
         reader_shows(&mut shell, "Describe the spell."),
         "the reader lays out the spell's words in view: {:?}",

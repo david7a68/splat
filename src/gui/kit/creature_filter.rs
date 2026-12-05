@@ -15,7 +15,7 @@
 use super::button::element_name;
 use super::{Button, Checkbox, Popover, target};
 use crate::gui::icons;
-use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, RADIUS_CONTROL, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
@@ -190,11 +190,10 @@ impl RenderOnce for FilterBar {
             }
             None => div().into_any_element(),
         };
-        let mut bar = flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(S)
-            .child(Popover::new(Self::menu_id(&self.id), trigger, menu));
+        let mut bar =
+            wrapping_row()
+                .gap(S)
+                .child(Popover::new(Self::menu_id(&self.id), trigger, menu));
         for (facet, value, label) in chips(filter) {
             let id = child(&self.id, format!("chip:{}:{value}", facet.label()));
             bar = bar.child(chip(id, &label).on_click(press(

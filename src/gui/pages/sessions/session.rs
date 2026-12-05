@@ -339,9 +339,7 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
                     }))
             });
             Some(
-                kit::flex_row()
-                    .flex_wrap()
-                    .items_center()
+                kit::wrapping_row()
                     .gap(S)
                     .min_h(Density::Read.control() + XS)
                     .child(

@@ -193,11 +193,7 @@ pub(crate) fn render_in(
                 cx.listener(move |root, _, _, cx| act(root, host, &owner, Act::Choose(None), cx)),
             ),
     );
-    let mut line = kit::flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(S)
-        .child(menu);
+    let mut line = kit::wrapping_row().gap(S).child(menu);
     if let Some(dice) = dice {
         line = line.child(kit::secondary_text(format!("· {dice}")));
     }

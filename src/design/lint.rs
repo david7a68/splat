@@ -152,7 +152,7 @@ fn violations(line: &str) -> Vec<&'static str> {
 /// Blocked reasons without an end mark, read by `syn`: the last non-empty string literal in the
 /// arguments of a `.blocked(…)` or `.blocked_if(…)` method call or a `blocked_reason(…)` call,
 /// on lines up to `last_line`.
-fn reasons_without_end_mark(text: &str, last_line: usize) -> usize {
+fn reasons_without_end_mark(file: &syn::File, last_line: usize) -> usize {
     use syn::visit::{self, Visit};
     struct Literals(Vec<String>);
     impl<'ast> Visit<'ast> for Literals {
@@ -208,11 +208,8 @@ fn reasons_without_end_mark(text: &str, last_line: usize) -> usize {
             visit::visit_expr_call(self, call);
         }
     }
-    let Ok(file) = syn::parse_file(text) else {
-        return 0;
-    };
     let mut reasons = Reasons { last_line, bad: 0 };
-    reasons.visit_file(&file);
+    reasons.visit_file(file);
     reasons.bad
 }
 
@@ -275,7 +272,7 @@ fn arrow_argument(argument: Option<&syn::Expr>) -> bool {
 /// `Link::new` and `link`, and the icon of `IconButton::new(id, icon, name)`, when it is a
 /// literal of arrows alone or names an arrow glyph (`icons::phosphor::ARROW_LEFT`). Limit: an
 /// arrow behind another name (a local `const` or binding) passes.
-fn arrow_labels(text: &str, last_line: usize) -> usize {
+fn arrow_labels(file: &syn::File, last_line: usize) -> usize {
     use syn::{
         spanned::Spanned,
         visit::{self, Visit},
@@ -312,11 +309,8 @@ fn arrow_labels(text: &str, last_line: usize) -> usize {
             visit::visit_expr_call(self, call);
         }
     }
-    let Ok(file) = syn::parse_file(text) else {
-        return 0;
-    };
     let mut labels = Labels { last_line, bad: 0 };
-    labels.visit_file(&file);
+    labels.visit_file(file);
     labels.bad
 }
 
@@ -355,7 +349,7 @@ fn phrase_owner(path: &str, words: &str) -> bool {
 /// - `arrow-label`: a control whose label is only an arrow, as a literal or by the glyph's name
 ///   (`Button::quiet(id, "←")`, `IconButton::new(id, icons::phosphor::ARROW_LEFT, name)`; see
 ///   `arrow_labels`). A back control always shows its word (K4b, R38).
-fn message_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> {
+fn message_rules(path: &str, text: &str, file: &syn::File, last_line: usize) -> Vec<&'static str> {
     let mut found = Vec::new();
     for line in text.lines().take(last_line) {
         let line = line.split("//").next().unwrap_or("");
@@ -366,8 +360,8 @@ fn message_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> 
             found.push("phrase-owner");
         }
     }
-    found.extend((0..reasons_without_end_mark(text, last_line)).map(|_| "reason-end-mark"));
-    found.extend((0..arrow_labels(text, last_line)).map(|_| "arrow-label"));
+    found.extend((0..reasons_without_end_mark(file, last_line)).map(|_| "reason-end-mark"));
+    found.extend((0..arrow_labels(file, last_line)).map(|_| "arrow-label"));
     found
 }
 
@@ -395,7 +389,7 @@ fn message_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> 
 /// not find a join made in another function and returned (`fn joined() -> String`), nor a
 /// label made in a closure and passed through another function (`label()`) into `stat_tile`.
 /// Review finds those; `docs/design-system.md` (Party) names them too.
-fn format_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> {
+fn format_rules(path: &str, file: &syn::File, last_line: usize) -> Vec<&'static str> {
     use syn::spanned::Spanned;
     use syn::visit::Visit;
     /// The stat tile calls whose second argument is the tile's label.
@@ -768,7 +762,7 @@ fn format_rules(path: &str, text: &str, last_line: usize) -> Vec<&'static str> {
         found: Vec::new(),
         fact: Fact::default(),
     };
-    formats.visit_file(&syn::parse_file(text).expect("format lint source parses"));
+    formats.visit_file(file);
     formats.found
 }
 
@@ -846,7 +840,7 @@ fn design_or_capture(path: &str) -> bool {
 ///   or `warnings` anywhere. It frees calls that no one reviewed, so none is allowed.
 ///
 /// The scan does not read an attribute that a macro makes.
-fn allow_rules(text: &str, last_line: usize) -> Vec<&'static str> {
+fn allow_rules(file: &syn::File, last_line: usize) -> Vec<&'static str> {
     use syn::spanned::Spanned;
     use syn::visit::Visit;
 
@@ -953,7 +947,7 @@ fn allow_rules(text: &str, last_line: usize) -> Vec<&'static str> {
         bans: 0,
         wide: 0,
     };
-    allows.visit_file(&syn::parse_file(text).expect("allow lint source parses"));
+    allows.visit_file(file);
     let mut found = vec!["ban-allow"; allows.bans];
     found.extend(vec!["ban-allow-wide"; allows.wide]);
     found
@@ -972,7 +966,7 @@ fn allow_rules(text: &str, last_line: usize) -> Vec<&'static str> {
 /// (`on_read`, `on_write`, `on_make_folder`, `FileFault`, `Failed`, `program_fault`, `cause`).
 /// The lint reads the syntax only: an error that left its call (a returned `io::Error` formatted
 /// by a caller) is not found.
-fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
+fn raw_io_error_rules(file: &syn::File, last_line: usize) -> Vec<&'static str> {
     use quote::ToTokens;
     use syn::spanned::Spanned;
     use syn::visit::Visit;
@@ -1095,11 +1089,11 @@ fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
         last_line,
         found: 0,
     };
-    raw.visit_file(&syn::parse_file(text).expect("raw io error lint source parses"));
+    raw.visit_file(file);
     vec!["raw-io-error"; raw.found]
 }
 
-fn raw_write_rules(text: &str, last_line: usize) -> Vec<&'static str> {
+fn raw_write_rules(file: &syn::File, last_line: usize) -> Vec<&'static str> {
     use syn::spanned::Spanned;
     use syn::visit::Visit;
 
@@ -1232,7 +1226,7 @@ fn raw_write_rules(text: &str, last_line: usize) -> Vec<&'static str> {
         last_line,
         found: 0,
     };
-    raw.visit_file(&syn::parse_file(text).expect("raw write lint source parses"));
+    raw.visit_file(file);
     vec!["raw-write"; raw.found]
 }
 
@@ -1253,68 +1247,49 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
             // Unit tests may name colours and sizes. They do not ship.
             // `mod tests;` near the top names a file of its own, so only an inline module ends it.
             let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap_or("");
+            let last_line = code.lines().count();
+            let file = syn::parse_file(&text)
+                .unwrap_or_else(|error| panic!("{key} does not parse: {error}"));
+            let mut count = |rule, amount| {
+                if amount > 0 {
+                    *counts.entry(format!("{key} {rule}")).or_default() += amount;
+                }
+            };
             // Design code owns raw drawing values. The popup marker belongs to its own part.
             if design_or_capture(key) {
-                for rule in format_rules(key, &text, code.lines().count())
+                let markers = format_rules(key, &file, last_line)
                     .into_iter()
                     .filter(|rule| *rule == "popup-marker-owner")
-                {
-                    *counts.entry(format!("{key} {rule}")).or_default() += 1;
-                }
+                    .count();
+                count("popup-marker-owner", markers);
                 continue;
             }
-            // The GPUI theme turns the tokens into GPUI colours and sizes.
             let theme = key == "src/gui/theme.rs";
-            for line in code.lines().filter(|_| !theme) {
-                for rule in violations(line) {
-                    *counts.entry(format!("{key} {rule}")).or_default() += 1;
-                }
-            }
-            // Every file, the theme too, makes its fonts through the theme's one owner.
             let owner = font_owner(key, code);
-            let by_hand = code
-                .lines()
-                .enumerate()
-                .filter(|(at, line)| !owner.contains(at) && font_by_hand(line))
-                .count();
-            if by_hand > 0 {
-                *counts
-                    .entry(format!("{key} font-without-fallbacks"))
-                    .or_default() += by_hand;
+            for (at, line) in code.lines().enumerate() {
+                if !theme {
+                    for rule in violations(line) {
+                        count(rule, 1);
+                    }
+                    count("selected-fill", selected_fill(key, line));
+                }
+                count(
+                    "font-without-fallbacks",
+                    usize::from(!owner.contains(&at) && font_by_hand(line)),
+                );
+                count("page-focus", page_focus(key, line));
+                count("undo-by-hand", undo_by_hand(key, line));
             }
-            let fills: usize = code.lines().map(|line| selected_fill(key, line)).sum();
-            if fills > 0 && !theme {
-                *counts.entry(format!("{key} selected-fill")).or_default() += fills;
-            }
-            let focus: usize = code.lines().map(|line| page_focus(key, line)).sum();
-            if focus > 0 {
-                *counts.entry(format!("{key} page-focus")).or_default() += focus;
-            }
-            let undo: usize = code.lines().map(|line| undo_by_hand(key, line)).sum();
-            if undo > 0 {
-                *counts.entry(format!("{key} undo-by-hand")).or_default() += undo;
-            }
-            for rule in message_rules(key, &text, code.lines().count()) {
-                *counts.entry(format!("{key} {rule}")).or_default() += 1;
-            }
-            for rule in format_rules(key, &text, code.lines().count()) {
-                *counts.entry(format!("{key} {rule}")).or_default() += 1;
-            }
-            for rule in allow_rules(&text, code.lines().count()) {
-                *counts.entry(format!("{key} {rule}")).or_default() += 1;
-            }
-            for rule in raw_write_rules(&text, code.lines().count()) {
-                *counts.entry(format!("{key} {rule}")).or_default() += 1;
-            }
-            for rule in raw_io_error_rules(&text, code.lines().count()) {
-                *counts.entry(format!("{key} {rule}")).or_default() += 1;
-            }
-            // A renaming of a banned owner or function, a `CreateReasons` impl by hand (the
-            // syntax tree).
-            for rule in super::layout::bans::syntax_rules(&text)
-                .unwrap_or_else(|error| panic!("{key} does not parse: {error}"))
-            {
-                *counts.entry(format!("{key} {rule}")).or_default() += 1;
+            let rules = [
+                message_rules(key, &text, &file, last_line),
+                format_rules(key, &file, last_line),
+                allow_rules(&file, last_line),
+                raw_write_rules(&file, last_line),
+                raw_io_error_rules(&file, last_line),
+                super::layout::bans::syntax_rules(&file),
+            ];
+            for rule in rules.into_iter().flatten() {
+                count(rule, 1);
             }
         }
     }
@@ -1399,9 +1374,14 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+fn syntax(code: &str) -> syn::File {
+    syn::parse_file(code).expect("lint fixture parses")
+}
+
 #[test]
 fn the_message_rules_find_what_they_should() {
-    let rules = |path: &str, code: &str| message_rules(path, code, code.lines().count());
+    let rules =
+        |path: &str, code: &str| message_rules(path, code, &syntax(code), code.lines().count());
     let reason = |code: &str| rules("src/a.rs", &format!("fn f() {{\n{code}\n}}"));
     assert_eq!(
         reason("Action::quiet(\"Save\").blocked(Some(\"Stop recording first\"));"),
@@ -1624,7 +1604,7 @@ fn the_lint_finds_what_it_should() {
     assert!(violations("\"splat_in: '[[Undercroft]]'\"").is_empty());
 
     // A suppression of the Clippy bans: counted on one function, never wider.
-    let allows = |code: &str| allow_rules(code, code.lines().count());
+    let allows = |code: &str| allow_rules(&syntax(code), code.lines().count());
     for narrow in [
         "#[allow(clippy::disallowed_methods, reason = \"x\")]\nfn f() {}",
         "#[expect(\n    clippy::disallowed_methods,\n    reason = \"x\"\n)]\nfn f() {}",
@@ -1657,14 +1637,14 @@ fn the_lint_finds_what_it_should() {
     // Test code after the last line of shipped code is not counted.
     assert!(
         allow_rules(
-            "fn f() {}\n#[allow(clippy::disallowed_methods)]\nfn t() {}",
+            &syntax("fn f() {}\n#[allow(clippy::disallowed_methods)]\nfn t() {}"),
             1
         )
         .is_empty()
     );
 
     // A raw file write counts by its spelling, under any `allow`.
-    let raw = |code: &str| raw_write_rules(code, code.lines().count()).len();
+    let raw = |code: &str| raw_write_rules(&syntax(code), code.lines().count()).len();
     for one in [
         "fn f() { std::fs::write(p, b); }",
         "#[allow(clippy::disallowed_methods)]\nfn f() { fs::write(p, b); }",
@@ -1695,12 +1675,12 @@ fn the_lint_finds_what_it_should() {
         assert_eq!(raw(none), 0, "{none}");
     }
     assert_eq!(
-        raw_write_rules("fn f() {}\nfn t() { fs::write(p, b); }", 1).len(),
+        raw_write_rules(&syntax("fn f() {}\nfn t() { fs::write(p, b); }"), 1).len(),
         0
     );
 
     // A system error formatted into words counts at its `map_err`.
-    let io = |code: &str| raw_io_error_rules(code, code.lines().count()).len();
+    let io = |code: &str| raw_io_error_rules(&syntax(code), code.lines().count()).len();
     for one in [
         "fn f() { fs::read(p).map_err(|e| e.to_string())?; }",
         "fn f() { std::fs::read_to_string(p).map_err(|error| format!(\"{}: {error}\", p))?; }",
@@ -1733,7 +1713,7 @@ fn the_lint_finds_what_it_should() {
     }
     assert_eq!(
         raw_io_error_rules(
-            "fn f() {}\nfn t() { fs::read(p).map_err(|e| e.to_string()); }",
+            &syntax("fn f() {}\nfn t() { fs::read(p).map_err(|e| e.to_string()); }"),
             1
         )
         .len(),
@@ -1780,7 +1760,7 @@ fn no_lint_level_frees_raw_calls_outside_the_source() {
 
 #[test]
 fn format_owners_reject_old_fractions_and_sheet_separators() {
-    let rules = |path: &str, code: &str| format_rules(path, code, usize::MAX);
+    let rules = |path: &str, code: &str| format_rules(path, &syntax(code), usize::MAX);
     for code in [
         r#"fn f() { let _ = Dropdown::CHOICES_ROLE; }"#,
         r#"fn f() { let _ = "Dropdown choices"; }"#,

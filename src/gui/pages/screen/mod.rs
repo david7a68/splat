@@ -665,7 +665,7 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         )
     });
     let resumes = paused.is_some();
-    let mut steps = kit::flex_row().flex_wrap().items_center().gap(S);
+    let mut steps = kit::wrapping_row().gap(S);
     if let Some((path, name, fights)) = paused {
         let words = if fights == 1 {
             format!("Resume “{name}”")

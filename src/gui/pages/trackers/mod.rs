@@ -660,9 +660,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
     for (slot, ((label, reason), table)) in parts.rolls.iter().zip(&row.tables).enumerate() {
         let (notice, table, rolled_by) = (row.notice.clone(), table.clone(), asker.clone());
         block = block.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(S)
                 .child(
                     kit::Button::secondary(id(&format!("roll-{slot}")), label.clone())

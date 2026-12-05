@@ -13,7 +13,7 @@
 use super::{tile, tiles};
 use crate::gui::theme::{Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::{ShownGrid, TileKey, View};
+use crate::screen::{ShownGrid, Tile, TileKey, View};
 use gpui::{
     AnyElement, Context, IntoElement, KeyDownEvent, Modifiers, ParentElement, Styled, Window, div,
     px,
@@ -307,7 +307,7 @@ pub(crate) fn key_down(
     let took = match row_for(key, m, arranging).map(|row| row.act) {
         Some(Act::NextTile) => step_tile(root, &shown, 1, window, cx),
         Some(Act::PreviousTile) => step_tile(root, &shown, -1, window, cx),
-        Some(Act::Tile) => focus_tile(root, &shown, number.unwrap_or(1) - 1, window, cx),
+        Some(Act::Tile) => focus_tile(root, &shown.tiles(), number.unwrap_or(1) - 1, window, cx),
         Some(Act::NextGrid) => show_grid(root, &shown, shown.at + 1),
         Some(Act::PreviousGrid) => match shown.at.checked_sub(1) {
             Some(at) => show_grid(root, &shown, at),
@@ -349,20 +349,16 @@ pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &mut Context<S
 /// The tile of the shown grid that holds the keyboard, by its place in reading order.
 fn holding(
     root: &SplatRoot,
-    order: &[TileKey],
+    tiles: &[(TileKey, &Tile)],
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<usize> {
-    order.iter().position(|key| {
+    tiles.iter().position(|(key, _)| {
         root.pages
             .screen
             .tile_if(key)
             .is_some_and(|state| state.focus.contains_focused(window, cx))
     })
-}
-
-fn order(shown: &ShownGrid) -> Vec<TileKey> {
-    shown.tiles().into_iter().map(|(key, _)| key).collect()
 }
 
 /// F6 (`step` 1) and Shift+F6 (`step` -1): the next or previous tile, wrapping; from no tile,
@@ -374,28 +370,28 @@ fn step_tile(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    let order = order(shown);
-    if order.is_empty() {
+    let tiles = shown.tiles();
+    if tiles.is_empty() {
         return true;
     }
-    let count = order.len() as isize;
-    let next = match holding(root, &order, window, cx) {
+    let count = tiles.len() as isize;
+    let next = match holding(root, &tiles, window, cx) {
         Some(at) => (at as isize + step).rem_euclid(count),
         None if step > 0 => 0,
         None => count - 1,
     };
-    focus_tile(root, shown, next as usize, window, cx)
+    focus_tile(root, &tiles, next as usize, window, cx)
 }
 
 /// Give tile `at` (in reading order) the keyboard; a number past the last tile does nothing.
 fn focus_tile(
     root: &mut SplatRoot,
-    shown: &ShownGrid,
+    tiles: &[(TileKey, &Tile)],
     at: usize,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if let Some(key) = order(shown).get(at) {
+    if let Some((key, _)) = tiles.get(at) {
         let focus = root.pages.screen.tile(key, cx).focus.clone();
         window.focus(&focus, cx);
     }
@@ -424,12 +420,11 @@ fn arrange_key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let tiles = shown.tiles();
-    let order: Vec<TileKey> = tiles.iter().map(|(key, _)| key.clone()).collect();
-    let held = holding(root, &order, window, cx);
-    let own = held.is_some_and(|at| {
+    let held = holding(root, &tiles, window, cx).map(|at| (&tiles[at].0, tiles[at].1));
+    let own = held.is_some_and(|(key, _)| {
         root.pages
             .screen
-            .tile_if(&order[at])
+            .tile_if(key)
             .is_some_and(|state| state.focus.is_focused(window))
     });
     let on_no_control = window
@@ -438,8 +433,7 @@ fn arrange_key(
     if key == "enter" && !own && !on_no_control {
         return false;
     }
-    let tile = held.map(|at| (&tiles[at].0, tiles[at].1));
-    super::arrange::key(root, tile, key, shift, window, cx)
+    super::arrange::key(root, held, key, shift, window, cx)
 }
 
 /// A plain key for the tile that holds the keyboard: Up and Down in its rows, else its kind's.
@@ -451,8 +445,7 @@ fn tile_key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let tiles = shown.tiles();
-    let order: Vec<TileKey> = tiles.iter().map(|(key, _)| key.clone()).collect();
-    let Some(at) = holding(root, &order, window, cx) else {
+    let Some(at) = holding(root, &tiles, window, cx) else {
         return false;
     };
     let (held, tile) = &tiles[at];

@@ -659,9 +659,7 @@ impl SpellLinks<'_> {
         if targets.is_empty() {
             return;
         }
-        let mut line = kit::flex_row()
-            .flex_wrap()
-            .items_center()
+        let mut line = kit::wrapping_row()
             .gap_x(S)
             .child(kit::secondary_text("Spell descriptions:"));
         for (at, target) in targets.into_iter().enumerate() {

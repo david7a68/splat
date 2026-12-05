@@ -366,14 +366,7 @@ pub(super) fn view(
         kit::v_flex()
             .gap(S)
             .w_full()
-            .child(
-                kit::flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(S)
-                    .w_full()
-                    .children(buttons),
-            )
+            .child(kit::wrapping_row().gap(S).w_full().children(buttons))
             .children(more)
             .into_any_element(),
     ));

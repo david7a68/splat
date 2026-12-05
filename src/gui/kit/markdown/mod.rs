@@ -47,7 +47,7 @@ mod viewer;
 pub(crate) use viewer::FULL_SIZE;
 
 use crate::gui::icons;
-use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{
     FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S,
     Type, TypeExt, XL, XS, colors,
@@ -2716,9 +2716,7 @@ impl Draw {
         v_flex()
             .pt(S)
             .child(
-                flex_row()
-                    .flex_wrap()
-                    .items_center()
+                wrapping_row()
                     .gap(S)
                     // The typed roll field keeps its own pointer (its own drag selects its
                     // words); the Roll button is a control of the document.

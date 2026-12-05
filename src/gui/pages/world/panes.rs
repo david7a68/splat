@@ -42,9 +42,7 @@ pub(super) fn render(
 /// status `Unsaved NPC`, then `Show`.
 fn held_row(name: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = theme::colors();
-    let row = kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    let row = kit::wrapping_row()
         .gap(theme::S)
         .pb(theme::S)
         .child(kit::body_text(name.to_owned()))
@@ -308,9 +306,7 @@ fn card_view(
         };
         let path = path.to_owned();
         column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(theme::XS)
                 .child(kit::secondary_text(format!("{label} from")))
                 .child(
@@ -479,9 +475,7 @@ fn checks(
         ))
         .child(note(crate::world::page::PROBLEMS_INTRO.to_owned()));
     let pages = |cx: &mut Context<SplatRoot>, pages: &[usize]| {
-        kit::flex_row()
-            .flex_wrap()
-            .items_center()
+        kit::wrapping_row()
             .gap_x(theme::S)
             .children(pages.iter().map(|&page| {
                 kit::Link::new(
@@ -505,9 +499,7 @@ fn checks(
             .child(note("A link names each of these, and no note has the name. The note that most lines want is first.".to_owned()));
         for (name, lines, from) in checks.wanted.iter().take(ROWS) {
             column = column.child(
-                kit::flex_row()
-                    .flex_wrap()
-                    .items_center()
+                kit::wrapping_row()
                     .gap_x(theme::S)
                     .child(kit::body_text(name.clone()))
                     .child(note(format!(
@@ -569,9 +561,7 @@ fn checks(
                 .child(note(words.to_owned()));
             for (said, on) in found.iter().take(ROWS) {
                 column = column.child(
-                    kit::flex_row()
-                        .flex_wrap()
-                        .items_center()
+                    kit::wrapping_row()
                         .gap_x(theme::S)
                         .child(kit::text(theme::Type::Small, c.text, said.clone()))
                         .child(pages(cx, on)),

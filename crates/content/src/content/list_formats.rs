@@ -257,6 +257,28 @@ fn table(text: &str, section: &str, headers: &[&str]) -> Option<super::layout::T
         })
 }
 
+/// The section and columns go together on every read of these two tables.
+fn member_layout(group: bool) -> (&'static str, &'static [&'static str]) {
+    if group {
+        ("Members", GROUP)
+    } else {
+        ("Roster", ROSTER)
+    }
+}
+
+fn member_table(text: &str, group: bool) -> Option<super::layout::Table> {
+    let (section, headers) = member_layout(group);
+    table(text, section, headers)
+}
+
+fn model_key(group: bool) -> &'static str {
+    if group {
+        "splat_encounter_group"
+    } else {
+        "splat_encounter"
+    }
+}
+
 /// A rejected table row stays visible without becoming a runnable member.
 pub struct UnreadGroupMember {
     pub before: usize,
@@ -270,7 +292,7 @@ pub struct UnreadGroupMember {
 pub fn unread_group_members(text: &str, flags: &[Flag]) -> Vec<UnreadGroupMember> {
     let mut before = 0;
     let mut unread = Vec::new();
-    if let Some(table) = table(text, "Members", GROUP) {
+    if let Some(table) = member_table(text, true) {
         for row in table.rows {
             if let Some(flag) = flags.iter().find(|flag| {
                 row.first().is_some_and(|c| c.line == flag.line)
@@ -309,7 +331,7 @@ pub fn unread_group_members(text: &str, flags: &[Flag]) -> Vec<UnreadGroupMember
 /// matter. A member with no line of its own (flow-style front matter) is left out, so a caller
 /// matches by index and finds no line for it.
 pub fn group_member_lines(text: &str, flags: &[Flag]) -> Vec<usize> {
-    if let Some(table) = table(text, "Members", GROUP) {
+    if let Some(table) = member_table(text, true) {
         return table
             .rows
             .iter()
@@ -504,13 +526,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     if row.len() != 2 {
                         return Err(Flag::new(line, "Rule: missing or extra cells".into()));
                     }
-                    let slot = machine(&row[1].value, "rule").unwrap_or_else(|| {
-                        if row[0].value.eq_ignore_ascii_case("Combat initiative") {
-                            "dnd2024:rules/combat_initiative".into()
-                        } else {
-                            row[0].value.clone()
-                        }
-                    });
+                    let slot = rule_slot(&row[0].value, &row[1].value);
                     if !super::resource_key(&slot) {
                         return Err(Flag::new(line, "Rule not found; default used".into()));
                     }
@@ -541,11 +557,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         return;
     }
     let group = kind == "encounter_group";
-    let key = if group {
-        "splat_encounter_group"
-    } else {
-        "splat_encounter"
-    };
+    let key = model_key(group);
     let mut model = data
         .remove(key)
         .and_then(|v| v.as_mapping().cloned())
@@ -627,11 +639,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     let mut rows = Vec::new();
     let mut keys = std::collections::BTreeSet::new();
     let mut party_slots = std::collections::BTreeSet::new();
-    if let Some(table) = table(
-        text,
-        if group { "Members" } else { "Roster" },
-        if group { GROUP } else { ROSTER },
-    ) {
+    if let Some(table) = member_table(text, group) {
         for (index, row) in table.rows.into_iter().enumerate() {
             let parsed = (|| {
                 if row.len() != 5 {
@@ -811,6 +819,16 @@ fn header(headers: &[&str]) -> String {
         row(&headers.iter().map(|_| "---".into()).collect::<Vec<_>>())
     )
 }
+fn rule_slot(label: &str, choice: &str) -> String {
+    machine(choice, "rule").unwrap_or_else(|| {
+        if label.eq_ignore_ascii_case("Combat initiative") {
+            "dnd2024:rules/combat_initiative".into()
+        } else {
+            label.into()
+        }
+    })
+}
+
 fn choice_name(choice: &Value) -> &str {
     choice
         .get("link")
@@ -899,11 +917,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         return Ok((front, body, data));
     }
     let group = kind == "encounter_group";
-    let key = if group {
-        "splat_encounter_group"
-    } else {
-        "splat_encounter"
-    };
+    let key = model_key(group);
     let mut model = fields
         .get(key)
         .and_then(Value::as_mapping)
@@ -928,12 +942,9 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         });
         front.push(("splat_encounter", flat));
     }
-    body.push_str(if group {
-        "\n## Members\n"
-    } else {
-        "\n## Roster\n"
-    });
-    body.push_str(&header(if group { GROUP } else { ROSTER }));
+    let (section, headers) = member_layout(group);
+    body.push_str(&format!("\n## {section}\n"));
+    body.push_str(&header(headers));
     let mut slots = Mapping::new();
     let mut members_data = Vec::new();
     for member in members.as_sequence().into_iter().flatten() {
@@ -1001,13 +1012,9 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             }
             if let Some(initial) = extra.get_mut("initial").and_then(Value::as_mapping_mut) {
                 initial.remove("hp");
-            }
-            if extra
-                .get("initial")
-                .and_then(Value::as_mapping)
-                .is_some_and(Mapping::is_empty)
-            {
-                extra.remove("initial");
+                if initial.is_empty() {
+                    extra.remove("initial");
+                }
             }
             if !extra.is_empty() {
                 slots.insert(key.into(), extra.into());
@@ -1059,14 +1066,6 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             }
         }
         // Defaults have no separate source in schema 2.
-        if model.get("limits")
-            == Some(&map(&[
-                ("rounds", 20.into()),
-                ("resolution_events", 10000.into()),
-            ]))
-        {
-            model.remove("limits");
-        }
         if model.get("completion") == Some(&map(&[("mode", "manual".into())])) {
             model.remove("completion");
         }
@@ -1204,7 +1203,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
     let mut after = text.to_owned();
     for (key, value) in changes {
         let needs_slot_keys = *key == "splat_encounter"
-            && table(text, "Roster", ROSTER).is_some_and(|table| {
+            && member_table(text, false).is_some_and(|table| {
                 table
                     .rows
                     .iter()
@@ -1408,25 +1407,20 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             }
         } else if ["splat_encounter_group", "splat_encounter"].contains(key) {
             let group = original.kind == "encounter_group";
-            let section = if group { "Members" } else { "Roster" };
-            let headers = if group { GROUP } else { ROSTER };
             let (front, body, data) = render(&expected)?;
             let proposed = format!("# Note\n{body}");
-            let old = table(&after, section, headers).ok_or("Member table not found")?;
-            let next = table(&proposed, section, headers).ok_or("Member table not found")?;
+            let old = member_table(&after, group).ok_or("Member table not found")?;
+            let next = member_table(&proposed, group).ok_or("Member table not found")?;
             if !original.flags.is_empty() {
                 return Err("Repair flagged table rows before saving this list.".into());
             }
-            let old_model = original.fields[*key]
-                .get(if group { "members" } else { "roster" })
-                .and_then(Value::as_sequence)
-                .cloned()
-                .unwrap_or_default();
-            let new_model = expected[*key]
-                .get(if group { "members" } else { "roster" })
-                .and_then(Value::as_sequence)
-                .cloned()
-                .unwrap_or_default();
+            let members = if group { "members" } else { "roster" };
+            let [old_model, new_model] = [&original.fields[*key], &expected[*key]].map(|model| {
+                model
+                    .get(members)
+                    .and_then(Value::as_sequence)
+                    .map_or(&[][..], Vec::as_slice)
+            });
             let mut patches = Vec::new();
             for (index, (old, new)) in old.rows.iter().zip(&next.rows).enumerate() {
                 if old.len() != 5 || new.len() != 5 {
@@ -1483,13 +1477,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                 &after,
                 &front
                     .into_iter()
-                    .filter(|(key, _)| {
-                        *key != if group {
-                            "splat_encounter_group"
-                        } else {
-                            "splat_encounter"
-                        }
-                    })
+                    .filter(|(key, _)| *key != model_key(group))
                     .collect::<Vec<_>>(),
             )?;
             after = patch_data(&after, &data)?;
@@ -1603,11 +1591,7 @@ pub fn write_references<'a>(
     let mut patches = Vec::new();
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
         let group = entry.kind == "encounter_group";
-        if let Some(table) = table(
-            text,
-            if group { "Members" } else { "Roster" },
-            if group { GROUP } else { ROSTER },
-        ) {
+        if let Some(table) = member_table(text, group) {
             for row in table.rows {
                 let Some(cell) = row.get(1).filter(|cell| !cell.value.is_empty()) else {
                     continue;
@@ -1761,11 +1745,7 @@ pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
     }
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
         let group = entry.kind == "encounter_group";
-        if let Some(table) = table(
-            source,
-            if group { "Members" } else { "Roster" },
-            if group { GROUP } else { ROSTER },
-        ) {
+        if let Some(table) = member_table(source, group) {
             for row in table.rows {
                 if let Some(cell) = row.get(1)
                     && let Ok(reference) = reference(&cell.value)
@@ -1790,13 +1770,7 @@ pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
             let rules: Vec<_> = entries.iter().filter(|e| e.kind == "rule").collect();
             let mut seen = std::collections::BTreeSet::new();
             for row in table.rows.into_iter().filter(|row| row.len() == 2) {
-                let slot = machine(&row[1].value, "rule").unwrap_or_else(|| {
-                    if row[0].value.eq_ignore_ascii_case("Combat initiative") {
-                        "dnd2024:rules/combat_initiative".into()
-                    } else {
-                        row[0].value.clone()
-                    }
-                });
+                let slot = rule_slot(&row[0].value, &row[1].value);
                 if !super::resource_key(&slot) || !seen.insert(slot.clone()) {
                     continue;
                 }
@@ -1864,9 +1838,9 @@ pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
 }
 
 fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
-    let section = if group { "Members" } else { "Roster" };
+    let (section, headers) = member_layout(group);
     let mut ranges = Vec::new();
-    if let Some(table) = table(body, section, if group { GROUP } else { ROSTER }) {
+    if let Some(table) = table(body, section, headers) {
         let start = table.header[0].line_range(body).start;
         let end = table.end(body);
         let heading = format!("## {section}");
@@ -1897,8 +1871,8 @@ fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
 /// only mentions an id, and any other table, is not a member.
 pub fn row_linking(entry: &Entry, target: &super::Reference) -> Option<usize> {
     let (section, headers) = match entry.kind.as_str() {
-        "encounter_group" => ("Members", GROUP),
-        "encounter" => ("Roster", ROSTER),
+        "encounter_group" => member_layout(true),
+        "encounter" => member_layout(false),
         _ => return None,
     };
     table(&entry.body, section, headers)?

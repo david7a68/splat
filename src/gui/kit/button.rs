@@ -12,7 +12,7 @@
 //! - Words that may not fit (a name the DM typed, in `line`) are the button's: `fit()` cuts them
 //!   with `…` in the room its parent gives, and the whole words are its hover and its name.
 use super::{OnClick, target, tooltip::tip};
-use crate::gui::kit::flex_row;
+use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
     TypeExt, XS, colors,
@@ -533,25 +533,20 @@ pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
     // hang: at a line's start the action stands where `line_start` puts it, and after another
     // it stands `reach - hang` (at least `S`) after that one's frame.
     let reach = actions.iter().map(Button::hang).fold(px(0.0), Pixels::max) + S;
-    flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_y(S)
-        .ml(-reach)
-        .children(
-            actions
-                .into_iter()
-                // An action shrinks only when it is alone on its line and still too wide.
-                // (A flex box, so the action shrinks with it; its own hang stays a margin.)
-                .map(|action| {
-                    div()
-                        .flex()
-                        .flex_shrink(1.0)
-                        .min_w_0()
-                        .ml(reach)
-                        .child(action)
-                }),
-        )
+    wrapping_row().gap_y(S).ml(-reach).children(
+        actions
+            .into_iter()
+            // An action shrinks only when it is alone on its line and still too wide.
+            // (A flex box, so the action shrinks with it; its own hang stays a margin.)
+            .map(|action| {
+                div()
+                    .flex()
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .ml(reach)
+                    .child(action)
+            }),
+    )
 }
 
 /// A disabled control is drawn at this opacity.

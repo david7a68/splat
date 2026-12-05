@@ -107,22 +107,15 @@ fn leading_number(text: &str) -> Option<i64> {
 }
 impl Base {
     pub fn of(entry: &Entry, side: &str) -> Self {
-        let stat = |name: &str| {
-            entry
-                .fields
-                .get("splat_stats")?
-                .get(name)?
-                .get("value")?
-                .as_i64()
-        };
         Self {
             name: entry.name.clone(),
             side: side.to_owned(),
-            max_hp: stat("max_hp").filter(|hp| *hp > 0),
-            armor_class: stat("armor_class"),
-            initiative_bonus: stat("initiative"),
+            max_hp: entry.stat("max_hp").filter(|hp| *hp > 0),
+            armor_class: entry.stat("armor_class"),
+            initiative_bonus: entry.stat("initiative"),
             // A creature can have its speed only in its text.
-            speed: stat("speed")
+            speed: entry
+                .stat("speed")
                 .or_else(|| {
                     entry
                         .fields

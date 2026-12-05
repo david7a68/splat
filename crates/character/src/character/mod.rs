@@ -43,14 +43,7 @@ fn source_actions(raw: &Value) -> impl Iterator<Item = (&str, &Value)> {
 fn feature_definition(feature: &Value) -> &Value {
     feature.get("definition").unwrap_or(feature)
 }
-pub const ABILITIES: [&str; 6] = [
-    "strength",
-    "dexterity",
-    "constitution",
-    "intelligence",
-    "wisdom",
-    "charisma",
-];
+pub use splat_content::combat::ABILITIES;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -117,6 +117,11 @@ pub fn flex_row() -> gpui::Div {
     gpui::div().flex().flex_row()
 }
 
+/// A horizontal row that wraps and centers the items on each line.
+pub fn wrapping_row() -> gpui::Div {
+    flex_row().flex_wrap().items_center()
+}
+
 /// An overlay that measures its parent during layout without taking up space of its own.
 pub(crate) fn on_prepaint(
     observe: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,

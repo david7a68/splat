@@ -42,7 +42,7 @@ mod tests;
 pub mod theme;
 mod touchpad;
 
-use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::state_context::StateContext;
 use crate::{CampaignTab, Page, SettingsTab, Splat};
 use gpui::{
@@ -867,9 +867,7 @@ impl SplatRoot {
                 root.app.settings_tab = SettingsTab::Account;
                 root.show_page(Page::Settings, cx);
             }));
-            flex_row()
-                .flex_wrap()
-                .items_center()
+            wrapping_row()
                 .gap(theme::L)
                 .child(first)
                 .child(library)
@@ -1162,7 +1160,7 @@ impl Render for SplatRoot {
             // The DM screen's keys, wherever the keyboard is while it is shown.
             .on_key_down(cx.listener(pages::screen::key_down))
             // The run's letters while the keyboard is beside the run page (Lookup's entry).
-            .on_key_down(pages::run::side_listener(cx))
+            .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
             // Ctrl+Z that no field, page or part took (`kit::undo_key`).
             .on_key_down(cx.listener(Self::undo_key))
             .on_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))

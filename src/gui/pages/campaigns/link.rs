@@ -194,9 +194,7 @@ fn dndbeyond(
     );
     if session.is_none() {
         block = block.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(XS)
                 .child(kit::secondary_text("Connect your account in"))
                 .child(
@@ -230,7 +228,7 @@ fn dndbeyond(
         .as_ref()
         .and_then(|c| c.dndbeyond_campaign_id.clone())
     {
-        let mut facts = kit::flex_row().flex_wrap().items_center().gap(S);
+        let mut facts = kit::wrapping_row().gap(S);
         if let Some(remote) = root.app.dndbeyond.remotes().find(|remote| remote.id == id) {
             if let Some(dm) = remote.dm {
                 facts = facts.child(kit::body_text(format!("DM: {dm}")));

@@ -1159,6 +1159,22 @@ struct Parsed {
 }
 
 impl Parsed {
+    fn new(tracked: bool) -> Self {
+        Self {
+            blocks: Vec::new(),
+            source: tracked.then(Vec::new),
+            lines: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, block: Block, source: Option<BlockSource>, line: Option<usize>) {
+        self.blocks.push(block);
+        self.lines.push(line);
+        if let Some(sources) = &mut self.source {
+            sources.push(source);
+        }
+    }
+
     fn rows(self) -> PreparedBlocks {
         let rows = rows::rows(&self.blocks, &self.lines, self.source.as_deref());
         PreparedBlocks {
@@ -1177,10 +1193,7 @@ struct Blocks {
     /// The controls made so far (`Controls::at`).
     controls: Controls,
     offsets: Option<Map>,
-    lines: Option<Lines>,
-    /// The parsed words' lines, when the blocks keep no source: a block's row is found by
-    /// them.
-    parsed_lines: Option<Lines>,
+    lines: Lines,
     written: bool,
 }
 
@@ -1191,7 +1204,7 @@ impl Blocks {
     }
 
     fn mapped_lines(&self, at: Range<usize>) -> Option<(source::SourceRange, usize)> {
-        Some(self.lines.as_ref()?.whole(self.offsets.as_ref()?.range(at)))
+        Some(self.lines.whole(self.offsets.as_ref()?.range(at)))
     }
 
     fn quote(&mut self, block: Block, at: Range<usize>) {
@@ -1209,11 +1222,7 @@ impl Blocks {
                     lines: Vec::new(),
                 }
             });
-        self.prepared.blocks.push(block);
-        self.prepared.lines.push(None);
-        if let Some(source) = &mut self.prepared.source {
-            source.push(anchor);
-        }
+        self.prepared.push(block, anchor, None);
     }
 
     fn push_at(&mut self, block: Block, at: Option<Range<usize>>) {
@@ -1228,30 +1237,18 @@ impl Blocks {
     ) {
         let parsed_line = at
             .as_ref()
-            .zip(self.parsed_lines.as_ref())
-            .map(|(at, lines)| lines.line_start(at.start));
+            .filter(|_| self.offsets.is_none())
+            .map(|at| self.lines.line_start(at.start));
         let mapped = at
             .and_then(|at| self.mapped_lines(at))
             .map(|(range, line_count)| BlockSource {
-                lines: self
-                    .lines
-                    .as_ref()
-                    .map(|lines| lines.starts_of(&range, line_count))
-                    .unwrap_or_default(),
+                lines: self.lines.starts_of(&range, line_count),
                 range,
                 line_count,
                 rows,
             });
-        self.prepared.blocks.push(block);
-        self.prepared.lines.push(
-            mapped
-                .as_ref()
-                .map(|mapped| mapped.range.start.0)
-                .or(parsed_line),
-        );
-        if let Some(source) = &mut self.prepared.source {
-            source.push(mapped);
-        }
+        let line = mapped.as_ref().map(|mapped| mapped.range.start.0);
+        self.prepared.push(block, mapped, line.or(parsed_line));
     }
 }
 
@@ -1324,14 +1321,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut blocks = Blocks {
         anchors,
         controls: Controls::default(),
-        prepared: Parsed {
-            blocks: Vec::new(),
-            source: inputs.source.tracked().then(Vec::new),
-            lines: Vec::new(),
-        },
+        prepared: Parsed::new(inputs.source.tracked()),
         offsets,
-        lines: inputs.source.tracked().then(|| Lines::new(markdown)),
-        parsed_lines: (!inputs.source.tracked()).then(|| Lines::new(parsed)),
+        lines: Lines::new(markdown),
         written: inputs.source.written(),
     };
     let mark_look = Look::plain(prose, c.muted);
@@ -1580,13 +1572,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::TableHead | Tag::TableRow) => {
                 if let Some(rows) = &mut table {
                     rows.push(Vec::new());
-                    if let Some((offsets, lines)) =
-                        blocks.offsets.as_ref().zip(blocks.lines.as_ref())
-                    {
+                    if let Some(offsets) = &blocks.offsets {
                         let at = offsets
                             .at(ShownByte(range.start), false)
                             .unwrap_or(source::SourceByte(0));
-                        row_starts.push(lines.start_at(at));
+                        row_starts.push(blocks.lines.start_at(at));
                     }
                 }
             }
@@ -2030,10 +2020,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     figures_block(&mut blocks, &mut figures, &words, target.span.clone());
     paragraph(&mut blocks, &mut words, &mut target, size);
     let spans = Spans(blocks.controls.0);
-    let mut prepared = if inputs.source.written()
-        && let Some(lines) = blocks.lines
-    {
-        fill_source_lines(blocks.prepared, markdown, &lines, inputs.managed).rows()
+    let mut prepared = if inputs.source.written() {
+        fill_source_lines(blocks.prepared, markdown, &blocks.lines, inputs.managed).rows()
     } else {
         blocks.prepared.rows()
     };
@@ -2054,54 +2042,40 @@ fn fill_source_lines(
     managed: Option<splat_content_ui::note_editor::Managed>,
 ) -> Parsed {
     use splat_content_ui::note_editor::{BlockKind, segments_with};
-    let mut blocks = Vec::new();
-    let mut sources = Vec::new();
-    let mut starts = Vec::new();
     let mut covered = 0;
     let Some(original) = prepared.source else {
         return prepared;
     };
-    // Each line's segment, and whether that segment is a blank run.
+    let mut filled = Parsed::new(true);
+    let segments = segments_with(text, managed);
+    // Each line's segment supplies its kind, bounds and any item mark.
     let mut segment_of = Vec::with_capacity(lines.len());
-    let mut blank_segment = Vec::new();
-    // Each item's mark, by the line it starts on: its words' first byte (`Paragraph::words_at`).
-    let mut marks = std::collections::HashMap::new();
-    for (n, segment) in segments_with(text, managed).iter().enumerate() {
-        let last = lines.line(source::SourceByte(segment.text.end));
-        while segment_of.len() <= last {
-            segment_of.push(n);
-        }
-        blank_segment.push(segment.kind == BlockKind::Blank);
-        if let Some(mark) = &segment.mark {
-            marks.insert(segment.text.start, mark.end);
-        }
+    for segment in &segments {
+        let last = lines.line(SourceByte(segment.text.end));
+        segment_of.resize(last + 1, segment);
     }
-    let fill = |end: usize,
-                covered: &mut usize,
-                blocks: &mut Vec<Block>,
-                sources: &mut Vec<Option<BlockSource>>,
-                starts: &mut Vec<Option<usize>>| {
+    let fill = |end: usize, covered: &mut usize, filled: &mut Parsed| {
         while *covered < end {
             let start = *covered;
             let segment = segment_of[start];
-            let empty = blank_segment[segment];
             *covered += 1;
-            while *covered < end && segment_of[*covered] == segment {
+            while *covered < end && segment_of[*covered].text.start == segment.text.start {
                 *covered += 1;
             }
-            blocks.push(if empty {
+            let block = if segment.kind == BlockKind::Blank {
                 Block::Blank
             } else {
                 Block::Hidden { comment: false }
-            });
+            };
             let range = lines.bytes(start..*covered);
-            starts.push(Some(range.start.0));
-            sources.push(Some(BlockSource {
+            let line = Some(range.start.0);
+            let source = BlockSource {
                 lines: lines.starts_of(&range, *covered - start),
                 range,
                 line_count: *covered - start,
                 rows: Vec::new(),
-            }));
+            };
+            filled.push(block, Some(source), line);
         }
     };
     for ((mut block, source), start) in prepared
@@ -2110,32 +2084,25 @@ fn fill_source_lines(
         .zip(original)
         .zip(prepared.lines)
     {
-        if let (Block::Paragraph(paragraph), Some(source)) = (&mut block, &source)
-            && paragraph.lead.is_some()
-        {
-            paragraph.words_at = marks.get(&source.range.start.0).copied();
-        }
         if let Some(source) = &source {
             let first = lines.line(source.range.start);
-            fill(first, &mut covered, &mut blocks, &mut sources, &mut starts);
+            let segment = segment_of[first];
+            if let Block::Paragraph(paragraph) = &mut block
+                && paragraph.lead.is_some()
+            {
+                paragraph.words_at = segment
+                    .mark
+                    .as_ref()
+                    .filter(|_| segment.text.start == source.range.start.0)
+                    .map(|mark| mark.end);
+            }
+            fill(first, &mut covered, &mut filled);
             covered = covered.max(first + source.line_count);
         }
-        blocks.push(block);
-        sources.push(source);
-        starts.push(start);
+        filled.push(block, source, start);
     }
-    fill(
-        lines.len(),
-        &mut covered,
-        &mut blocks,
-        &mut sources,
-        &mut starts,
-    );
-    Parsed {
-        blocks,
-        source: Some(sources),
-        lines: starts,
-    }
+    fill(lines.len(), &mut covered, &mut filled);
+    filled
 }
 
 fn borrowed_range(text: &CowStr<'_>, parsed: &str) -> Option<Range<usize>> {

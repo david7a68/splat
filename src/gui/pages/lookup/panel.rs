@@ -157,9 +157,7 @@ pub(crate) fn view(
     }
     if let Some((count, _)) = lookup.broken() {
         column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(S)
                 .child(kit::status(&kit::Status::new(
                     icons::ERROR,
@@ -213,9 +211,7 @@ pub(crate) fn view(
     let lookup = &root.app.lookup;
     if let Some(npc) = lookup.generated() {
         column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(S)
                 .pb(S)
                 .child(kit::body_text(npc.name.clone()))
@@ -594,9 +590,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     }
     if sources.is_empty() && problems.is_empty() {
         column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(S)
                 .child(kit::secondary_text(crate::lookup::BUILT_IN_NAMES))
                 .child(
@@ -617,9 +611,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         };
         let path = path.to_owned();
         column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(XS)
                 .child(kit::secondary_text(format!("{label} from")))
                 .child(

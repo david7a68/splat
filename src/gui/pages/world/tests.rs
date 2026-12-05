@@ -401,15 +401,15 @@ fn world_held_npc_row_discard_and_undo() {
     )
     .unwrap();
     reload(&mut shell, wren);
-    assert!(
-        shell.has_target("1 note cannot be read"),
-        "the fixture has a note that cannot be read"
+    shell.expect_bounds(
+        "1 note cannot be read",
+        "the fixture has a note that cannot be read",
     );
     shell.click_through(&["New ▾", "Generate NPC"]);
     let name = shell
         .read_app(|app| app.world_page.held_npc().map(str::to_owned))
         .expect("a held NPC");
-    assert!(shell.has_target("Save NPC"), "the card shows");
+    shell.expect_bounds("Save NPC", "the card shows");
     shell.capture("world-held-npc__01-held-npc-card__1200x800");
     let row = format!("{}: {name}", crate::world::UNSAVED_NPC);
     shell.click_starting("Things to check · ");
@@ -417,7 +417,7 @@ fn world_held_npc_row_discard_and_undo() {
     shell.capture("world-held-npc__02-held-npc-row-over-problems__1200x800");
     shell.click_starting("Wren · ");
     assert!(shell.has_target(&row), "the held NPC keeps its row");
-    assert!(!shell.has_target("Save NPC"), "the note took the pane");
+    shell.expect_no_target("Save NPC", "the note took the pane");
     shell.capture("world-held-npc__03-held-npc-row-over-note__1200x800");
     shell.click_through(&["Show", "Discard"]);
     assert!(shell.read_app(|app| app.world_page.held_npc().is_none()));
@@ -456,7 +456,7 @@ fn world_held_npc_row_discard_and_undo() {
             .is_some_and(|(words, _)| words.contains("Change the name"))),
         "the clash says what to change"
     );
-    assert!(shell.has_target("Save NPC"), "the card stays");
+    shell.expect_bounds("Save NPC", "the card stays");
     shell.capture("world-held-npc__05-name-clash__1200x800");
     shell.click("NPC name");
     shell.press("ctrl-a");
@@ -520,7 +520,7 @@ fn world_edit_round_trip() {
     );
     shell.capture("world-edit-round-trip__03-new-faction-note__1200x800");
     // The new note is empty: `Write` puts the keyboard in its text, and then goes.
-    assert!(shell.has_target("Write"), "an empty note offers Write");
+    shell.expect_bounds("Write", "an empty note offers Write");
     shell.click("Write");
     assert!(
         shell.update(|_, window, _| crate::gui::kit::field::typing(window)),
@@ -602,9 +602,9 @@ fn world_edit_round_trip() {
     std::fs::write(&path, &outside).unwrap();
     reload(&mut shell, None);
     shell.press("ctrl-s");
-    assert!(
-        shell.has_target("Reload and lose my draft"),
-        "a disk edit waits for the DM's choice"
+    shell.expect_bounds(
+        "Reload and lose my draft",
+        "a disk edit waits for the DM's choice",
     );
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -620,9 +620,9 @@ fn world_edit_round_trip() {
         baseline,
         "Ctrl+S writes nothing under the choices"
     );
-    assert!(
-        shell.has_target("Reload and lose my draft"),
-        "the choices stay until the DM picks one"
+    shell.expect_bounds(
+        "Reload and lose my draft",
+        "the choices stay until the DM picks one",
     );
     std::fs::write(&path, &outside).unwrap();
     shell.click("Reload and lose my draft");
@@ -830,10 +830,7 @@ fn world_text_is_written_where_it_is_read() {
             .is_some_and(|disk| disk.contains("Another outside line.")),
         "X1: the view shows the new bytes"
     );
-    assert!(
-        shell.has_target("Overwrite with my draft"),
-        "X1: the choice stays"
-    );
+    shell.expect_bounds("Overwrite with my draft", "X1: the choice stays");
     shell.click("Overwrite with my draft");
     let overwritten = std::fs::read_to_string(&path).unwrap();
     assert!(
@@ -942,13 +939,10 @@ fn world_text_is_written_where_it_is_read() {
     // the keyboard to the Log field, so the next words go there and not into the note.
     shell.click("Text");
     shell.press("ctrl-f");
-    assert!(
-        shell.has_target("Find"),
-        "13: Ctrl+F in the text opens its bar"
-    );
+    shell.expect_bounds("Find", "13: Ctrl+F in the text opens its bar");
     shell.click("Add to Log");
     shell.press("ctrl-f escape");
-    assert!(!shell.has_target("Find"), "13: Escape closes the bar");
+    shell.expect_no_target("Find", "13: Escape closes the bar");
     let before = std::fs::read_to_string(&path).unwrap();
     shell.type_text("Fed the horses.");
     assert!(
@@ -1272,10 +1266,7 @@ fn world_note_duplicated_offers_each_repair() {
         crate::gui::icons::WARN
     ));
     shell.settle();
-    assert!(
-        shell.has_target("Guard"),
-        "10: the second copy's reader is open"
-    );
+    shell.expect_bounds("Guard", "10: the second copy's reader is open");
     assert!(
         std::fs::read_to_string(&original)
             .unwrap()
@@ -2325,10 +2316,7 @@ fn world_empty_links() {
         reload(&mut shell, Some(id));
         shell.click_starting(&format!("{name} · "));
         assert!(shell.has_target("Change Stat block"));
-        assert!(
-            !shell.has_target("Change Place"),
-            "an unset place stays hidden"
-        );
+        shell.expect_no_target("Change Place", "an unset place stays hidden");
         shell.click(&format!("Edit {name}"));
         let order = [
             "Change Stat block",
@@ -2511,7 +2499,7 @@ fn world_note_moved() {
     std::fs::rename(&npc_path, folder.join("Locations/Moved/Rook Ambry.md")).unwrap();
     reload(&mut shell, Some(npc));
     shell.click_starting("Rook Ambry · ");
-    assert!(shell.has_target("Watch House"), "the place is kept");
+    shell.expect_bounds("Watch House", "the place is kept");
     // One match left: no chooser, and no words that ask for a choice, in either reader.
     let chooser_open = |shell: &mut Shell, host: crate::gui::pages::world::reader::Host| {
         shell.update(|root, _, _| {
@@ -2628,7 +2616,7 @@ fn world_note_deleted() {
     reload(&mut shell, None);
     shell.type_in("Search the world", "Watchkeeper");
     shell.settle();
-    assert!(shell.has_target("Clear"), "the search offers Clear");
+    shell.expect_bounds("Clear", "the search offers Clear");
     shell.capture("world-note-deleted__04-npc-stat-block-deleted-in-world__1200x800");
     look_up(&mut shell, "Watchkeeper");
     // Lookup opened again on its last words keeps the result list: the one match, with its
@@ -2709,7 +2697,7 @@ fn world_note_deleted() {
         "9: the footer says so: {:?}",
         crate::gui::kit::probe::names()
     );
-    assert!(shell.has_target("Copy draft text"), "9: Copy draft text");
+    shell.expect_bounds("Copy draft text", "9: Copy draft text");
     shell.capture("world-note-deleted__06-text-of-a-deleted-note-waits__1200x800");
     // X4: discard A (Bellkeeper, first by name), then B (Gatekeeper): each keeps its own Undo,
     // and the Undo of A gives A's words back and leaves B's Undo.
@@ -2822,10 +2810,7 @@ fn world_note_deleted() {
         returned,
         "Z3: the returned words are not replaced"
     );
-    assert!(
-        shell.has_target("Overwrite with my draft"),
-        "Z3: the conflict choice shows"
-    );
+    shell.expect_bounds("Overwrite with my draft", "Z3: the conflict choice shows");
     shell.click("Overwrite with my draft");
     let chosen = std::fs::read_to_string(&ferry_path).unwrap();
     assert!(

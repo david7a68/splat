@@ -25,7 +25,7 @@ fn selected(shell: &mut Shell) -> Option<String> {
 /// The first day: on an empty Timeline `Start with day 1`, else `Add Day`.
 fn first_day(shell: &mut Shell) {
     if events(shell).is_empty() {
-        assert!(shell.has_target("Start with day 1"), "the empty state");
+        shell.expect_bounds("Start with day 1", "the empty state");
         shell.click("Start with day 1");
     } else {
         shell.click("Add Day");
@@ -173,10 +173,7 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
     )
     .unwrap();
     shell.press("ctrl-s");
-    assert!(
-        shell.has_target("Overwrite with my timeline"),
-        "the choice waits"
-    );
+    shell.expect_bounds("Overwrite with my timeline", "the choice waits");
     // The rail says it in words its column holds (as `Notes changed`); the hover has them all.
     let names = crate::gui::kit::probe::names();
     assert!(
@@ -234,10 +231,7 @@ fn add_name_rule_remove_and_save() {
         Some(rest.id.clone()),
         "the new event opens"
     );
-    assert!(
-        shell.has_target("Undo add Long rest"),
-        "its result has its Undo"
-    );
+    shell.expect_bounds("Undo add Long rest", "its result has its Undo");
     // The Title has the keyboard.
     shell.type_text("Rest at the mill");
     shell.settle();
@@ -434,7 +428,7 @@ fn a_journeys_checks() {
         })
     };
     assert!(event(&mut shell).checks_table.is_some(), "the block shows");
-    assert!(shell.has_target("Undo checks"), "its result has its Undo");
+    shell.expect_bounds("Undo checks", "its result has its Undo");
     // Several tables: the DM chooses one.
     if event(&mut shell).checks_table.as_deref() == Some("") {
         shell.click(&format!("id:timeline-checks-{journey}-table-button"));
@@ -490,7 +484,7 @@ fn the_add_strip_shares_more_when_short() {
     for kept in ["Add Fight event", "Add Long rest"] {
         assert!(shell.has_target(kept), "{kept} stays on the line");
     }
-    assert!(!shell.has_target("Add Day"), "Day goes to More");
+    shell.expect_no_target("Add Day", "Day goes to More");
     shell.click("More Add actions");
     shell.capture("timeline-add-strip__01-more-add-actions__960x640");
     let before = events(&mut shell).len();

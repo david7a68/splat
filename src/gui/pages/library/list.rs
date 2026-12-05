@@ -543,9 +543,7 @@ pub(super) fn empty_scope(
             .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
             .child(kit::text(Type::Title, c.text, "No entries of your own yet"))
             .child(
-                kit::flex_row()
-                    .flex_wrap()
-                    .items_center()
+                kit::wrapping_row()
                     .child(kit::text(Type::Body, c.muted, "Copy an "))
                     .child(kit::link("library-can-use", "entry you can use").on_click(
                         kit::clicked(cx, |root| {

@@ -213,9 +213,9 @@ fn the_global_keys_open_and_close_panels() {
     shell.type_in("Note text", "Ash");
     // The note's `/` menu takes its own Escape: the menu closes and the panel stays.
     shell.type_text(" /");
-    assert!(shell.has_target("Search"), "the / menu is open");
+    shell.expect_bounds("Search", "the / menu is open");
     shell.press("escape");
-    assert!(!shell.has_target("Search"), "Escape closed the / menu");
+    shell.expect_no_target("Search", "Escape closed the / menu");
     assert!(
         shell.read_app(|app| app.sessions.notes_open),
         "and not the notes panel"
@@ -481,15 +481,12 @@ fn the_kit_parts_work() {
     // A press outside an open menu closes it and does nothing else: on another menu's trigger it
     // opens nothing, and on a control it does not press it.
     shell.click("Packages");
-    assert!(shell.has_target("Rename"), "the menu is open");
+    shell.expect_bounds("Rename", "the menu is open");
     shell.click("id:g-kind");
-    assert!(!shell.has_target("Rename"), "the menu closed");
-    assert!(
-        !shell.has_target("Spell"),
-        "the press that closed the menu opened nothing"
-    );
+    shell.expect_no_target("Rename", "the menu closed");
+    shell.expect_no_target("Spell", "the press that closed the menu opened nothing");
     shell.click_through(&["Packages", "Remember my sign-in"]);
-    assert!(!shell.has_target("Rename"), "the menu closed");
+    shell.expect_no_target("Rename", "the menu closed");
     assert_eq!(
         gallery(&mut shell, |g| g.remember.to_string()),
         "false",
@@ -499,7 +496,7 @@ fn the_kit_parts_work() {
     let rail = |shell: &mut Shell| shell.update(|root, window, cx| root.rail_width(window, cx));
     let before = rail(&mut shell);
     shell.click_through(&["Packages", "Resize navigation column"]);
-    assert!(!shell.has_target("Rename"), "the menu closed");
+    shell.expect_no_target("Rename", "the menu closed");
     shell.press("right");
     assert_eq!(
         rail(&mut shell),
@@ -515,7 +512,7 @@ fn the_kit_parts_work() {
     shell.capture("gpui-kit__02-menu__1200x800");
     shell.click("Rename");
     assert_eq!(gallery(&mut shell, |g| g.pressed.join(",")), "rename");
-    assert!(!shell.has_target("Rename"), "the menu closed");
+    shell.expect_no_target("Rename", "the menu closed");
     // A menu that opens from code (`LayerMenu`, a row's Shift+F10): the same keys. Its first
     // item has the keyboard; Enter picks by key and closes it; Escape closes it.
     for (keys, acted) in [
@@ -525,7 +522,7 @@ fn the_kit_parts_work() {
     ] {
         shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").pressed.clear());
         shell.click("Row actions");
-        assert!(shell.has_target("Skip the bite"), "the menu opened");
+        shell.expect_bounds("Skip the bite", "the menu opened");
         shell.press(keys);
         assert_eq!(
             gallery(&mut shell, |g| g.pressed.join(",")),
@@ -536,7 +533,7 @@ fn the_kit_parts_work() {
     }
     shell.click("Row actions");
     shell.press("escape");
-    assert!(!shell.has_target("Skip the bite"), "Escape closed it");
+    shell.expect_no_target("Skip the bite", "Escape closed it");
     // A menu's keys: the first enabled item has the keyboard as it opens; Down and Up skip a
     // blocked item and wrap; End and Home go to the ends; a letter goes to the next item that
     // starts with it; Enter acts and closes the menu.
@@ -562,9 +559,9 @@ fn the_kit_parts_work() {
     shell.press("down");
     shell.capture("gpui-kit__02b-menu-keys__1200x800");
     shell.press("escape");
-    assert!(!shell.has_target("Rename"), "Escape closed the menu");
+    shell.expect_no_target("Rename", "Escape closed the menu");
     shell.press("enter");
-    assert!(shell.has_target("Rename"), "Enter on its button opened it");
+    shell.expect_bounds("Rename", "Enter on its button opened it");
     shell.press("escape");
     // A drop-down opens on its chosen item: Down goes to the one after it.
     shell.click("id:g-kind");
@@ -698,7 +695,7 @@ fn the_picker_works(shell: &mut Shell) {
         shell.has_target(north) && shell.has_target(south),
         "two fights of one name are two rows, told apart by their folders"
     );
-    assert!(!shell.has_target("Fight 7"), "typing filters");
+    shell.expect_no_target("Fight 7", "typing filters");
     shell.capture("gpui-kit__04-picker-matches__1200x800");
     shell.press("down enter");
     assert_eq!(
@@ -765,9 +762,9 @@ fn the_picker_works(shell: &mut Shell) {
         "the chosen row is in view: {chosen:?} in {list:?}"
     );
     shell.press("pagedown");
-    assert!(
-        shell.has_target("Fight 4998"),
-        "Page Down moved the active row a page and kept it in view"
+    shell.expect_bounds(
+        "Fight 4998",
+        "Page Down moved the active row a page and kept it in view",
     );
     shell.press("pageup pageup enter");
     assert_eq!(
@@ -799,9 +796,9 @@ fn the_picker_works(shell: &mut Shell) {
     shell.type_in("id:g-picker", "ambush");
     shell.press("escape");
     shell.click("id:g-picker-rematch");
-    assert!(
-        shell.has_target("Fight 2"),
-        "the second picker's rows are not filtered by the first's words"
+    shell.expect_bounds(
+        "Fight 2",
+        "the second picker's rows are not filtered by the first's words",
     );
     shell.type_text("fight 3");
     shell.press("enter");
@@ -815,10 +812,7 @@ fn the_picker_works(shell: &mut Shell) {
         "Enter picked into the second"
     );
     shell.click("id:g-picker");
-    assert!(
-        shell.has_target("Fight 2"),
-        "the first opens afresh, with no words"
-    );
+    shell.expect_bounds("Fight 2", "the first opens afresh, with no words");
     shell.press("escape");
     // The cost of an open, typing, a redraw and an arrow does not grow with the rows: 5,000,
     // then 10,000, counted from before the open.
@@ -957,12 +951,9 @@ fn columns_keep_the_widths_the_dm_drags() {
     assert_eq!(saved(&mut shell, "navigation"), None);
     // Lookup beside the page at the window's share; dragged wider; Left on its splitter. Its
     // rail toggle gives its state apart from its name.
-    assert!(!shell.has_target("Lookup (open)"), "Lookup is closed");
+    shell.expect_no_target("Lookup (open)", "Lookup is closed");
     shell.press("ctrl-k");
-    assert!(
-        shell.has_target("Lookup (open)"),
-        "the toggle's state is open"
-    );
+    shell.expect_bounds("Lookup (open)", "the toggle's state is open");
     assert_eq!(
         shell.update(|root, window, cx| root.side_width(window, cx)),
         Some(px(432.0))
@@ -1012,23 +1003,23 @@ fn columns_keep_the_widths_the_dm_drags() {
     );
     // The page splitter has the keyboard after the press: it shows the focus colour, Right moves it
     // by L, and Home gives the list back its default width.
-    assert!(
-        shell.has_target("Resize Library entries column (focused)"),
-        "the pressed splitter shows the focus ring"
+    shell.expect_bounds(
+        "Resize Library entries column (focused)",
+        "the pressed splitter shows the focus ring",
     );
     shell.capture("gpui-columns__03-page-splitter-focused__1200x800");
     // Tab order follows the page: the splitter left of the entries comes before their search,
     // the one left of the reader after the list.
     shell.click("id:library-search");
     shell.press("shift-tab");
-    assert!(
-        shell.has_target("Resize Library categories column (focused)"),
-        "Shift+Tab from the search reaches the splitter on its left"
+    shell.expect_bounds(
+        "Resize Library categories column (focused)",
+        "Shift+Tab from the search reaches the splitter on its left",
     );
     shell.press("tab");
-    assert!(
-        !shell.has_target("Resize Library categories column (focused)"),
-        "and Tab goes back to the search"
+    shell.expect_no_target(
+        "Resize Library categories column (focused)",
+        "and Tab goes back to the search",
     );
     let list = shell.expect_bounds("column library_entries", "the list");
     shell.click_at(point(list.right(), list.center().y));
@@ -1561,7 +1552,7 @@ fn a_menu_closes_when_its_trigger_goes() {
         cx.notify();
     });
     shell.click("More");
-    assert!(shell.has_target("Rename"), "the menu is open");
+    shell.expect_bounds("Rename", "the menu is open");
     shown.set(false);
     shell.update(|_, _, cx| cx.notify());
     assert!(
@@ -1574,10 +1565,7 @@ fn a_menu_closes_when_its_trigger_goes() {
     focus.set(true);
     shell.update(|_, _, cx| cx.notify());
     shell.press("enter");
-    assert!(
-        shell.has_target("Spell"),
-        "the focused drop-down opened on Enter"
-    );
+    shell.expect_bounds("Spell", "the focused drop-down opened on Enter");
     shell.press("escape");
     // Two items of one name are two: Down and Enter act on the second one's encounter.
     shell.click("Move");
@@ -1605,10 +1593,7 @@ fn a_menu_closes_when_its_trigger_goes() {
     shell.press("down");
     sessions.borrow_mut().remove(1);
     shell.update(|_, _, cx| cx.notify());
-    assert!(
-        !shell.has_target("Session 2"),
-        "the menu closed when its focused choice went"
-    );
+    shell.expect_no_target("Session 2", "the menu closed when its focused choice went");
     shell.press("enter");
     assert!(
         !acted.borrow().iter().any(|id| id.starts_with('s')),
@@ -1806,9 +1791,9 @@ fn dialogs() {
     let before = width(&mut shell);
     let foot = list.bottom() - px(4.0);
     shell.click_at(point(list.right(), foot));
-    assert!(
-        !shell.has_target("Resize Library entries column (focused)"),
-        "the splitter under the backdrop did not take the keyboard"
+    shell.expect_no_target(
+        "Resize Library entries column (focused)",
+        "the splitter under the backdrop did not take the keyboard",
     );
     shell.press("right");
     assert_eq!(width(&mut shell), before, "Right moved no splitter");
@@ -1822,10 +1807,7 @@ fn dialogs() {
         "the chevron {chevron:?} is inside the Folder field {field:?}"
     );
     shell.click("Suggestions for Folder");
-    assert!(
-        shell.has_target("Main folder"),
-        "the Folder's menu offers Main folder"
-    );
+    shell.expect_bounds("Main folder", "the Folder's menu offers Main folder");
     shell.click("Main folder");
     assert_eq!(
         shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
@@ -2128,10 +2110,7 @@ fn nav_state() {
         )),
         "the editor shows the paused run's encounter, with Resume and its state"
     );
-    assert!(
-        shell.has_target("id:encounter-start"),
-        "its Resume is drawn"
-    );
+    shell.expect_bounds("id:encounter-start", "its Resume is drawn");
     shell.capture("nav-state__03-encounters-set-up__1200x800");
     shell.click_through(&["Campaign", "Rules and runs", "Settings"]);
     shell.capture("nav-state__04-settings__1200x800");
@@ -2144,10 +2123,7 @@ fn nav_state() {
     assert!(shell.has_target(&first_named("Adult Black Dragon ·")));
     // Issue #1041: the rail offers the paused run from the index of the run read, so a quiet
     // frame walks no run row.
-    assert!(
-        shell.has_target("Paused run"),
-        "the rail offers the paused run"
-    );
+    shell.expect_bounds("Paused run", "the rail offers the paused run");
     shell.settle();
     let walked = crate::encounters::rows_walked();
     shell.frame_cost(5);

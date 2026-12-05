@@ -511,10 +511,7 @@ fn party_sync_editor() {
         (more.center().y - overview.center().y).abs() < px(1.0) && more.right() <= px(960.0),
         "one line of tabs, in the window: {overview:?} {more:?}"
     );
-    assert!(
-        !shell.has_target("Background"),
-        "the last page is in the menu"
-    );
+    shell.expect_no_target("Background", "the last page is in the menu");
     // A page from the menu: the menu names it, and its accent underline shows it is chosen.
     let before = more;
     shell.click_through(&["More sheet pages", "Background"]);
@@ -577,11 +574,8 @@ fn party_sync_editor() {
     assert!(shell.texts().iter().any(
         |(text, _)| text == "No characters yet" || text == "This campaign has no party members"
     ));
-    assert!(
-        !shell.has_target("Connect D&D Beyond"),
-        "connected: no Connect"
-    );
-    assert!(shell.has_target("Refresh party"), "Refresh reads it again");
+    shell.expect_no_target("Connect D&D Beyond", "connected: no Connect");
+    shell.expect_bounds("Refresh party", "Refresh reads it again");
     shell.capture("signed-in__08-party-empty__960x640");
 }
 
@@ -794,7 +788,7 @@ fn technical_details() {
     shell.poll_until(400, |shell| shell.read(sheet_ready));
     shell.click("Technical details");
     assert!(shell.read(|root| root.pages.party.checked.is_some()));
-    assert!(shell.has_target("Character check"), "the character check");
+    shell.expect_bounds("Character check", "the character check");
     shell.click("Character check");
     shell.capture("party__09-source-and-parity__1200x2000");
 }
@@ -809,10 +803,7 @@ fn party_bar_holds_through_a_fight() {
     shell.capture("party-bar-crowded__01-three-bloodied__1200x800");
     // The items are measured as they are drawn, so the room after them holds the source's
     // full words.
-    assert!(
-        shell.has_target("From the open fight"),
-        "the source shows in full"
-    );
+    shell.expect_bounds("From the open fight", "the source shows in full");
     // A member out of the fight: its own hover names its own source, and the bar's source
     // says the members' sources differ.
     shell.read_app(|app| {

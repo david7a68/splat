@@ -341,9 +341,7 @@ fn form(
         let restores = event.restores;
         let owner = id.to_owned();
         form = form.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(L)
                 .pb(S)
                 .child(kit::status(&status))

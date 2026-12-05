@@ -35,7 +35,7 @@ use gpui::{
 };
 use theme::{Type, colors};
 
-pub(crate) use keys::side_listener;
+pub(crate) use keys::{KeySource, key_listener};
 pub(crate) use strip::render_strip;
 
 impl State {
@@ -146,7 +146,7 @@ pub(crate) fn page_keys(
 ) -> gpui::Stateful<gpui::Div> {
     page_scope()
         .surface_claimed(area, "RunPage", claims_undo_key(root))
-        .on_key_down(keys::listener(cx, keys::key_down))
+        .on_key_down(key_listener(cx, KeySource::Page))
 }
 
 /// The page.

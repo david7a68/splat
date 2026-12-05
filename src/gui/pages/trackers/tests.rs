@@ -208,17 +208,14 @@ fn quick_actions_notices_and_amounts() {
     the_race_session(&mut shell);
     shell.press("ctrl-t");
     show_plan(&mut shell);
-    assert!(shell.has_target("Enter room"), "the pinned trackers show");
+    shell.expect_bounds("Enter room", "the pinned trackers show");
     shell.capture("trackers__02-trackers-beside-the-plan__1200x800");
 
     // A quick action and its Undo.
     shell.click("Enter room");
     shell.settle();
     assert_eq!(value(&mut shell, "race_clock", None), 10);
-    assert!(
-        shell.has_target("Undo: Enter room"),
-        "the result has its Undo"
-    );
+    shell.expect_bounds("Undo: Enter room", "the result has its Undo");
     // Trackers is in Lookup's side panel, one scope: Ctrl+Z with the keyboard on the action
     // presses its result's Undo.
     shell.press("ctrl-z");
@@ -237,7 +234,7 @@ fn quick_actions_notices_and_amounts() {
     // The Due row came above the held action: back to the view's top to reach its Done.
     view_top(&mut shell);
     assert_eq!(shell.read_app(|app| app.trackers.due()), 1);
-    assert!(shell.has_target("Done: Bell"), "the Bell is due");
+    shell.expect_bounds("Done: Bell", "the Bell is due");
     shell.capture("trackers__03-trackers-a-notice__1200x800");
     // A Due row's controls are named by its notice, not its place in the list.
     let names = crate::gui::kit::probe::names();

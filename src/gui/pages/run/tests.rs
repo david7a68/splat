@@ -253,7 +253,7 @@ fn encounter_run_live() {
         (1, 1, "9")
     );
     shell.click("Record the concentration save of Ember Cultist");
-    assert!(shell.has_target("Save made"), "the DC opens the row menu");
+    shell.expect_bounds("Save made", "the DC opens the row menu");
     shell.press("escape");
     assert!(!shell.has_target("Save made"));
     assert_eq!(work(&mut shell), kept, "the menu keeps the DM's work");
@@ -276,7 +276,7 @@ fn encounter_run_live() {
     let before = participant(&mut shell, "Ember Cultist").hp();
     shell.type_text("6");
     shell.press("shift-f10");
-    assert!(shell.has_target("Save made"), "the row menu is open");
+    shell.expect_bounds("Save made", "the row menu is open");
     shell.press("ctrl-z");
     assert_eq!(
         participant(&mut shell, "Ember Cultist").hp(),
@@ -284,7 +284,7 @@ fn encounter_run_live() {
         "no Undo behind the menu"
     );
     shell.press("enter");
-    assert!(!shell.has_target("Save made"), "the choice closed the menu");
+    shell.expect_no_target("Save made", "the choice closed the menu");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), before);
     assert!(conc(&mut shell), "the save is made, concentration stays");
     shell.press("ctrl-a backspace");
@@ -805,9 +805,9 @@ fn run_strip_on_another_page() {
     );
     shell.capture("run-long-names__02-long-name-on-the-strip__1200x800");
     // The newest step is the Bless, not a Next turn: the strip offers no Undo for it.
-    assert!(
-        !shell.has_target("id:run-strip-undo"),
-        "the strip's Undo takes back only a Next turn"
+    shell.expect_no_target(
+        "id:run-strip-undo",
+        "the strip's Undo takes back only a Next turn",
     );
     let before = current_name(&mut shell);
     shell.click("id:run-strip-next-turn");
@@ -966,10 +966,7 @@ fn run_sync_conflict() {
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     // 04: Review conflict closes the prompt and selects the character.
     shell.click("Review conflict");
-    assert!(
-        !shell.has_target("Keep running"),
-        "the close prompt is gone"
-    );
+    shell.expect_no_target("Keep running", "the close prompt is gone");
     assert_eq!(
         shell.read_run(|run| { run.state.participants[run.selected].name.clone() }),
         "Brannoch Vale",
@@ -1032,7 +1029,7 @@ fn run_sync_conflict() {
             "{name}’s row says its sync state: {words:?}"
         );
     }
-    assert!(shell.has_target("Stop party sync"), "sync can be stopped");
+    shell.expect_bounds("Stop party sync", "sync can be stopped");
     shell.capture("run-sync-conflict__07-party-sync-on__1200x800");
 
     // 08: a sheet read takes the character's Undo step away, and the notice under the roster
@@ -1095,10 +1092,7 @@ fn run_sync_conflict() {
         conflict.right() < undo.left(),
         "the conflict {conflict:?} ends before Undo {undo:?}"
     );
-    assert!(
-        !shell.has_target("Review"),
-        "the conflict’s words are its one review link"
-    );
+    shell.expect_no_target("Review", "the conflict’s words are its one review link");
     // Beside Lookup at 1200 the reminders' count has no room between the conflict and Undo:
     // they give way, never cut (their room counts the line's gaps).
     assert!(
@@ -1230,10 +1224,7 @@ fn run_correct_sync_editor() {
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
     // The Sheet tab: the party sheet's pages.
     shell.click("Sheet");
-    assert!(
-        shell.has_target("id:run-sheet-pages-Overview"),
-        "the sheet's page tabs"
-    );
+    shell.expect_bounds("id:run-sheet-pages-Overview", "the sheet's page tabs");
     shell.capture("party-from-run__02-sheet-beside-run__1200x1600");
     let check = shell.read_run(|run| {
         run.sheet
@@ -1828,13 +1819,10 @@ fn run_keys_after_lookup_and_notes() {
     // next press moves the turn.
     shell.press("enter");
     shell.type_text("/");
-    assert!(shell.has_target("Generate NPC"), "the / menu is open");
+    shell.expect_bounds("Generate NPC", "the / menu is open");
     let turn = current_name(&mut shell);
     shell.click("Next turn");
-    assert!(
-        !shell.has_target("Generate NPC"),
-        "the press closed the / menu"
-    );
+    shell.expect_no_target("Generate NPC", "the press closed the / menu");
     assert_eq!(
         turn,
         current_name(&mut shell),

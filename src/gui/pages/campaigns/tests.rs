@@ -94,10 +94,7 @@ fn link_and_folder() {
         Some(active.id),
         "Ctrl+S did not press the unchanged details form's Save"
     );
-    assert!(
-        !shell.has_target("id:session-folder-discard"),
-        "Ctrl+S saved the folder"
-    );
+    shell.expect_no_target("id:session-folder-discard", "Ctrl+S saved the folder");
     assert_eq!(
         shell.read_app(|app| app.sessions.folder_text().to_owned()),
         format!("{saved} more")
@@ -375,7 +372,7 @@ fn packages_choose_and_discard() {
             .heading
     });
     shell.click(&heading);
-    assert!(!shell.has_target("Choose in Rules and runs"), "closed");
+    shell.expect_no_target("Choose in Rules and runs", "closed");
     let text = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(
         &manifest,
@@ -399,10 +396,7 @@ fn packages_choose_and_discard() {
             .is_some_and(|(words, flags)| *words != heading && *flags == 2),
         "a second flag changes the heading: {now:?}"
     );
-    assert!(
-        !shell.has_target("Choose in Rules and runs"),
-        "the list stays closed"
-    );
+    shell.expect_no_target("Choose in Rules and runs", "the list stays closed");
     // Re-check 3, finding 2: each value of flag presence keeps its own setting. Two files of
     // the package claim one entry: an error that stays throughout.
     let package = shell.read_app(|app| {
@@ -460,10 +454,7 @@ fn packages_choose_and_discard() {
     if shell.has_target("Choose in Rules and runs") {
         shell.click(&heading);
     }
-    assert!(
-        !shell.has_target("Choose in Rules and runs"),
-        "the flagged list is closed"
-    );
+    shell.expect_no_target("Choose in Rules and runs", "the flagged list is closed");
     // The flag repaired: the error-only list is open as the DM left it, with no press.
     std::fs::write(&manifest, &flagless).unwrap();
     shell.click("Reload from disk");
@@ -560,13 +551,10 @@ fn packages_repair_an_invalid_note() {
     let rows = open(&mut shell);
     assert_eq!(rows.len(), 1, "the invalid note is in repair");
     assert!(rows[0].words.starts_with("Notes/Broken.md cannot be read."));
-    assert!(!shell.has_target("Save repaired note"), "closed, no editor");
+    shell.expect_no_target("Save repaired note", "closed, no editor");
     shell.capture("campaign-content__11-repair-needed__1200x800");
     shell.click("Repair");
-    assert!(
-        shell.has_target("Save repaired note"),
-        "Repair opens the editor"
-    );
+    shell.expect_bounds("Save repaired note", "Repair opens the editor");
     assert!(shell.has_target("Close repair"));
     shell.capture("campaign-content__12-repair-open__1200x800");
     // A draft Save accepts: Unsaved, Save is the primary.
@@ -722,16 +710,13 @@ fn packages_review_and_apply() {
         Some("2 to review".to_owned()),
         "the rail counts both"
     );
-    assert!(
-        shell.has_target("Apply 1 change"),
-        "the list shows with its Apply"
-    );
+    shell.expect_bounds("Apply 1 change", "the list shows with its Apply");
     // The save row above names its own subject, so it does not read as the review's.
     assert!(shell.shows_text("Selections saved"));
     assert!(!shell.shows_text("No changes"));
-    assert!(
-        !shell.has_target("Kept Rod (item): remove; no current entry uses it"),
-        "a blocked change has no box"
+    shell.expect_no_target(
+        "Kept Rod (item): remove; no current entry uses it",
+        "a blocked change has no box",
     );
     shell.capture("campaign-content__19-package-changes-to-review__1200x800");
     // Unticked, Apply has nothing to do; ticked again, it has one change.
@@ -1487,7 +1472,7 @@ fn data_integrity() {
         "the lists say the folder cannot be found: {:?}",
         all_texts(&mut shell)
     );
-    assert!(!shell.has_target("Resume"), "no Resume");
+    shell.expect_no_target("Resume", "no Resume");
     shell.capture("data-integrity__06-run-folder-gone__1200x800");
     // The folder back, its runs show again, byte for byte.
     fs::rename(&moved, &run_folder).unwrap();

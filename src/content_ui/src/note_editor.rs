@@ -36,7 +36,8 @@
 //! Two offset types keep the two texts apart: a [`NoteByte`] is a byte of the whole note, a
 //! [`SeatByte`] a byte of the seat's text (what the view holds). Only a [`Seat`] turns one into
 //! the other.
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Event, HeadingLevel, Tag};
+pub use splat_content::content::note_events as parse;
 use std::ops::Range;
 
 pub mod callout;
@@ -45,27 +46,6 @@ pub mod history;
 pub mod markdown_keys;
 pub mod structure;
 use history::{Change, Edit, Joining};
-
-/// The options of a note's one parse (`parse`). Private: no other parse of a note's words can
-/// choose others.
-const OPTIONS: Options = Options::ENABLE_TABLES
-    .union(Options::ENABLE_STRIKETHROUGH)
-    .union(Options::ENABLE_TASKLISTS)
-    .union(Options::ENABLE_WIKILINKS);
-
-/// The one parse of a note's words, with source offsets: the Reader draws from it
-/// (`kit::markdown::parse::prepare`), and the model's segments (`split`), the headings
-/// (`note_draft::headings`) and the Markdown keys (`markdown_keys`) read it. It reads the words
-/// as they are: a `[[link]]` is one inline unit of the parse (a link, or an embed as an image),
-/// and the Reader resolves it at its event with the campaign's index. No step before it rewrites
-/// the words, so the blocks, the tables, the headings and the code are the same with any index
-/// or none: a `|` inside a `[[link]]` in a table cuts the cell, as Obsidian reads it (Obsidian
-/// writes `\|` there).
-pub fn parse(
-    words: &str,
-) -> pulldown_cmark::OffsetIter<'_, pulldown_cmark::DefaultBrokenLinkCallback> {
-    Parser::new_ext(words, OPTIONS).into_offset_iter()
-}
 
 /// Whether a link's destination is a web address the Reader follows (`https://` or `http://`,
 /// as written). The one rule, for the Reader's links and for a pasted link.
@@ -552,26 +532,17 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
         in_run = blank;
     }
     let mut starts = Starts::with_capacity(leaf_starts.len() + runs.len() + 1);
-    let (mut leaves, mut runs) = (
-        leaf_starts.into_iter().peekable(),
-        runs.into_iter().peekable(),
-    );
-    loop {
-        let next = match (leaves.peek(), runs.peek()) {
-            (Some(leaf), Some(run)) if leaf.0 < run.0 => leaves.next(),
-            (Some(leaf), Some(run)) if leaf.0 > run.0 => runs.next(),
-            // A leaf on the line after a run: the leaf's kind.
-            (Some(_), Some(_)) => {
-                runs.next();
-                leaves.next()
-            }
-            (Some(_), None) => leaves.next(),
-            (None, Some(_)) => runs.next(),
-            (None, None) => break,
-        };
-        if let Some((start, kind)) = next {
-            starts.push(start, kind);
+    let mut runs = runs.into_iter().peekable();
+    for (start, kind) in leaf_starts {
+        while let Some((at, run)) = runs.next_if(|run| run.0 < start) {
+            starts.push(at, run);
         }
+        // A leaf on the line after a run: the leaf's kind.
+        runs.next_if(|run| run.0 == start);
+        starts.push(start, kind);
+    }
+    for (start, kind) in runs {
+        starts.push(start, kind);
     }
     if starts.0.is_empty() {
         starts.push(0, BlockKind::Paragraph);

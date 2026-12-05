@@ -175,6 +175,30 @@ pub struct Config {
     pub review_prompt: String,
 }
 
+/// A service field edited in Settings and required for processing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    SpeechUrl,
+    SpeechModel,
+    LlmUrl,
+    LlmModel,
+}
+
+impl Setting {
+    fn read(self, config: &Config) -> &str {
+        match self {
+            Self::SpeechUrl => &config.speech_url,
+            Self::SpeechModel => &config.speech_model,
+            Self::LlmUrl => &config.llm_url,
+            Self::LlmModel => &config.llm_model,
+        }
+    }
+
+    fn is_blank(self, config: &Config) -> bool {
+        self.read(config).trim().is_empty()
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -247,16 +271,16 @@ impl Config {
 
     /// The first thing that stops Process, in the words the DM reads.
     pub fn problem(&self) -> Option<String> {
-        if self.speech_url.trim().is_empty() {
+        if Setting::SpeechUrl.is_blank(self) {
             return Some("Enter the speech service’s address in Settings.".into());
         }
-        if self.speech_model.trim().is_empty() {
+        if Setting::SpeechModel.is_blank(self) {
             return Some("Enter the speech model’s name in Settings.".into());
         }
-        if self.provider != Provider::CodexCli && self.llm_url.trim().is_empty() {
+        if self.provider != Provider::CodexCli && Setting::LlmUrl.is_blank(self) {
             return Some("Enter the transcript and summary service’s address in Settings.".into());
         }
-        if self.llm_model.trim().is_empty() {
+        if Setting::LlmModel.is_blank(self) {
             return Some("Enter the transcript and summary model’s name in Settings.".into());
         }
         service_url(&self.speech_url).err().or_else(|| {

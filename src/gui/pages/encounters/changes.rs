@@ -215,28 +215,23 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
     let chosen = hows.iter().position(|(how, _)| *how == row.how);
     let picked: Vec<ChangeHow> = hows.iter().map(|(how, _)| *how).collect();
     let how_of = of.clone();
-    let mut line = kit::flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(S)
-        .child(label(label_words))
-        .child(
-            kit::Dropdown::new(
-                ElementId::Name(format!("changes-how:{label_words}:{key}").into()),
-                format!("{label_words}: how it changes"),
-                hows.iter().map(|(_, words)| *words).collect::<Vec<_>>(),
-                chosen,
-            )
-            .width(px(86.0))
-            .density(Density::Read)
-            .on_select(kit::on_edit(cx, move |root, at: &usize| {
-                if let Some(how) = picked.get(*at) {
-                    root.app
-                        .encounters
-                        .edit_changes(&how_of, ChangeEdit::How(label_words, *how));
-                }
-            })),
-        );
+    let mut line = kit::wrapping_row().gap(S).child(label(label_words)).child(
+        kit::Dropdown::new(
+            ElementId::Name(format!("changes-how:{label_words}:{key}").into()),
+            format!("{label_words}: how it changes"),
+            hows.iter().map(|(_, words)| *words).collect::<Vec<_>>(),
+            chosen,
+        )
+        .width(px(86.0))
+        .density(Density::Read)
+        .on_select(kit::on_edit(cx, move |root, at: &usize| {
+            if let Some(how) = picked.get(*at) {
+                root.app
+                    .encounters
+                    .edit_changes(&how_of, ChangeEdit::How(label_words, *how));
+            }
+        })),
+    );
     if row.how != ChangeHow::Same {
         let word = if row.how == ChangeHow::Set {
             "value"

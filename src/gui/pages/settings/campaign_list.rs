@@ -74,9 +74,7 @@ pub(super) fn list(
     for campaign in &all {
         let is_active = active == Some(campaign.id);
         let mut block = kit::v_flex().flex_1().min_w_0().child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(S)
                 .child(kit::text(Type::Name, c.text, campaign.name.clone()))
                 .when(is_active, |line| {
@@ -186,9 +184,7 @@ pub(super) fn list(
 /// `To import from D&D Beyond, connect your account first.`, under the open add form in the
 /// narrow tab (`DndBeyond::import_hint`).
 fn import_hint(cx: &mut Context<SplatRoot>) -> AnyElement {
-    kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    kit::wrapping_row()
         .gap(XS)
         .child(kit::body_text("To import from D&D Beyond,"))
         .child(
@@ -281,7 +277,7 @@ pub(crate) fn add_form(
         .on_click(kit::clicked(cx, |root| {
             root.app.campaigns.browse_folder();
         }));
-    let mut kept = kit::flex_row().flex_wrap().items_center().gap(S);
+    let mut kept = kit::wrapping_row().gap(S);
     if cancel {
         kept = kept.child(
             Button::quiet("campaign-add-cancel", "Cancel")

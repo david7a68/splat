@@ -665,6 +665,11 @@ impl Shell {
     }
 
     #[track_caller]
+    pub(crate) fn expect_no_target(&mut self, name: &str, reason: &str) {
+        assert!(!self.has_target(name), "{reason}: found target {name:?}");
+    }
+
+    #[track_caller]
     pub(crate) fn expect_bounds(&mut self, name: &str, reason: &str) -> Bounds<Pixels> {
         self.bounds(name)
             .unwrap_or_else(|| panic!("{reason}: no target named {name:?}"))

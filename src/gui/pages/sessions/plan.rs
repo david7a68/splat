@@ -495,9 +495,7 @@ fn add_strip(
                 .on_click(on(cx, PlanAct::Add(kind))),
         );
     }
-    kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    kit::wrapping_row()
         .py(XS)
         .child(kit::secondary_text("Add").pr(XS))
         .child(fight)
@@ -762,7 +760,7 @@ fn title_link(
 
 /// A scene's words: its links underlined (each opens its entry in Lookup), the rest plain.
 fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let mut row = kit::flex_row().flex_wrap().items_center().gap_x(XS);
+    let mut row = kit::wrapping_row().gap_x(XS);
     let mut rest = words;
     let mut at = 0;
     while let Some(start) = rest.find("[[") {
@@ -1200,9 +1198,7 @@ fn fight_block(
                 kit::target(cell_div, cell.detail.clone())
             }));
     let dot = || kit::secondary_text("·");
-    let mut links = kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    let mut links = kit::wrapping_row()
         .gap_x(XS)
         .child(
             kit::Link::new(id(format!("plan-fight-log-{event}")), "Log")

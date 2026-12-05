@@ -77,11 +77,7 @@ impl Table {
             if column.kind == Kind::Section && column.path.is_some() {
                 return Err("Section links cannot supply game data".into());
             }
-            let expected = match column.kind {
-                Kind::Range | Kind::Quantity => 2,
-                Kind::Dice => 3,
-                _ => 0,
-            };
+            let expected = column.kind.default_fields().len();
             if let Some(fields) = &column.fields
                 && (fields.len() != expected
                     || expected == 0
@@ -96,7 +92,7 @@ impl Table {
         for column in self.columns.values() {
             if let Some(path) = &column.path {
                 if path.is_empty() {
-                    if ![Kind::Range, Kind::Quantity, Kind::Dice].contains(&column.kind) {
+                    if column.kind.default_fields().is_empty() {
                         return Err("Root columns require a compound codec".into());
                     }
                     owned_paths.extend(column.names());
@@ -175,25 +171,30 @@ fn number(raw: &str) -> Result<Value, String> {
     serde_yaml_ng::to_value(n).map_err(|e| e.to_string())
 }
 
-impl Column {
-    pub fn names(&self) -> Vec<String> {
-        let defaults: &[&str] = match self.kind {
+impl Kind {
+    fn default_fields(&self) -> &'static [&'static str] {
+        match self {
             Kind::Range => &["min", "max"],
             Kind::Quantity => &["value", "unit"],
             Kind::Dice => &["count", "sides", "add"],
             _ => &[],
-        };
-        self.fields
-            .clone()
-            .unwrap_or_else(|| defaults.iter().map(|s| (*s).into()).collect())
+        }
     }
-    fn compound(&self, values: Vec<Value>, defaults: &[&str]) -> Value {
-        let names = self
-            .fields
-            .clone()
-            .unwrap_or_else(|| defaults.iter().map(|s| (*s).into()).collect());
+}
+
+impl Column {
+    pub fn names(&self) -> Vec<String> {
+        self.fields.clone().unwrap_or_else(|| {
+            self.kind
+                .default_fields()
+                .iter()
+                .map(|s| (*s).into())
+                .collect()
+        })
+    }
+    fn compound<const N: usize>(&self, values: [Value; N]) -> Value {
         Value::Mapping(
-            names
+            self.names()
                 .into_iter()
                 .zip(values)
                 .map(|(name, value)| (Value::String(name), value))
@@ -252,10 +253,7 @@ impl Column {
                 if !local_key(&unit) {
                     return Err("Invalid quantity unit".into());
                 }
-                Ok(self.compound(
-                    vec![number(amount)?, Value::String(unit)],
-                    &["value", "unit"],
-                ))
+                Ok(self.compound([number(amount)?, unit.into()]))
             }
             Kind::Dice => {
                 let raw = raw.replace(' ', "");
@@ -277,14 +275,7 @@ impl Column {
                 if count == 0 || sides < 2 {
                     return Err("Invalid dice dimensions".into());
                 }
-                Ok(self.compound(
-                    vec![
-                        Value::Number(count.into()),
-                        Value::Number(sides.into()),
-                        Value::Number(add.into()),
-                    ],
-                    &["count", "sides", "add"],
-                ))
+                Ok(self.compound([count.into(), sides.into(), add.into()]))
             }
             Kind::Range => {
                 let parts: Vec<_> = raw.split(['–', '-']).collect();
@@ -304,10 +295,7 @@ impl Column {
                 if min > max {
                     return Err("Range start exceeds end".into());
                 }
-                Ok(self.compound(
-                    vec![Value::Number(min.into()), Value::Number(max.into())],
-                    &["min", "max"],
-                ))
+                Ok(self.compound([min.into(), max.into()]))
             }
         }
     }

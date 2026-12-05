@@ -290,9 +290,7 @@ pub(super) fn head_name(column: Pixels) -> Div {
 /// `NAME_LEAST`, else they take a line of their own at the text edge. Widths alone decide it, so
 /// nothing moves while the DM types.
 pub(super) fn head_row(name: Div, actions: impl IntoElement) -> Div {
-    kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    kit::wrapping_row()
         .gap_x(L)
         .gap_y(XS)
         .child(name)
@@ -1025,7 +1023,7 @@ fn row_form(
             cx,
         ));
     let group_key = key.clone();
-    let mut values = kit::flex_row().flex_wrap().items_center().gap(S).child(
+    let mut values = kit::wrapping_row().gap(S).child(
         kit::TextField::new(
             ElementId::Name(format!("roster-group:{}:{key}", view.draft).into()),
             form.group.clone(),

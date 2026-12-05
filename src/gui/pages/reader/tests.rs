@@ -90,7 +90,7 @@ fn gallery_markdown() {
             .into_any_element()
     });
     shell.show_preview(preview);
-    assert!(shell.has_target("Markdown"), "the tab strip shows");
+    shell.expect_bounds("Markdown", "the tab strip shows");
     shell.capture("gallery__07-markdown__1200x800");
 }
 
@@ -268,14 +268,11 @@ fn a_note_link_opens_its_note_in_lookup() {
         crate::library::note_text("Oaken Gate", "rule", None),
     )
     .unwrap();
-    assert!(!shell.has_target("Oaken Gate"), "a bold name, not a link");
+    shell.expect_no_target("Oaken Gate", "a bold name, not a link");
     let road = shell.expect_bounds("the home road", "the second link's target");
     shell.mouse(Down, road.center(), none);
     shell.new_index_in_one_frame();
-    assert!(
-        shell.has_target("Oaken Gate"),
-        "the new index makes the bold name a link"
-    );
+    shell.expect_bounds("Oaken Gate", "the new index makes the bold name a link");
     shell.settle();
     shell.mouse(Up, road.center(), none);
     assert_eq!(
@@ -1539,9 +1536,9 @@ fn tab_reaches_links_far_from_the_view() {
     // At the document's end: the first link is far above the view, a middle one is not built.
     scroll.set_offset(gpui::point(px(0.0), px(-100_000.0)));
     shell.settle();
-    assert!(
-        !shell.has_target("Ford 90"),
-        "a link row far from the view and from the keyboard is not built"
+    shell.expect_no_target(
+        "Ford 90",
+        "a link row far from the view and from the keyboard is not built",
     );
     shell.click("Before");
     shell.press("tab");
@@ -1829,10 +1826,7 @@ fn control_state_follows_its_control_through_a_change() {
         cx.notify();
     });
     shell.settle();
-    assert!(
-        !shell.has_target("image"),
-        "the new art drew a figure in the link's place"
-    );
+    shell.expect_no_target("image", "the new art drew a figure in the link's place");
     shell.press("enter");
     let result = || {
         crate::gui::kit::probe::first_name(|name| {
@@ -1895,7 +1889,7 @@ fn control_state_follows_its_control_through_a_change() {
         cx.notify();
     });
     shell.settle();
-    assert!(!shell.has_target("plan"), "the new art drew a figure");
+    shell.expect_no_target("plan", "the new art drew a figure");
     assert_eq!(ring(), None, "a link that became a figure leaves no ring");
     let before = opened.borrow().len();
     shell.press("enter");

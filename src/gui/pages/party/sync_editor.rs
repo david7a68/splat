@@ -142,9 +142,7 @@ pub(crate) fn panel(
         // step.
         return column
             .child(
-                kit::flex_row()
-                    .flex_wrap()
-                    .items_center()
+                kit::wrapping_row()
                     .max_w(READER_MEASURE)
                     .child(kit::secondary_text(
                         "If the first sheet read does not come, check the connection in ",

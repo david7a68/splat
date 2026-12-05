@@ -6,7 +6,7 @@
 //! in its footer (`kit::Pane::footer`); a notice that came by itself sits at the top of the pane's
 //! body; a row's fault sits on its row. The tone comes from what happened (`Tone`), never from the
 //! caller's taste: Error for a failure, Warning for a risk, Success for a done act, Info otherwise.
-use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, L, LIST_MEASURE, MARK_WIDTH, S, Type, TypeExt, XS, colors};
 use gpui::{
@@ -227,17 +227,9 @@ fn actions_band(actions: Vec<AnyElement>, destructive: Option<AnyElement>) -> Op
     if actions.is_empty() && destructive.is_none() {
         return None;
     }
-    let safe = (!actions.is_empty()).then(|| {
-        flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(S)
-            .children(actions)
-    });
+    let safe = (!actions.is_empty()).then(|| wrapping_row().gap(S).children(actions));
     Some(
-        flex_row()
-            .flex_wrap()
-            .items_center()
+        wrapping_row()
             .gap_x(L)
             .gap_y(S)
             .children(safe)

@@ -1,6 +1,7 @@
 //! Markdown source, styled where it is typed, in the Reader's faces. Only the look changes:
 //! every character stays, markup included, so the file holds exactly what was typed.
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Event, HeadingLevel, Tag};
+use splat_content::content::source_events;
 use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,14 +32,10 @@ pub struct Look {
 
 pub type Runs = Arc<Vec<(Range<usize>, Look)>>;
 
-const OPTIONS: Options = Options::ENABLE_TABLES
-    .union(Options::ENABLE_STRIKETHROUGH)
-    .union(Options::ENABLE_WIKILINKS);
-
 /// The look of each stretch of a text. Together they cover all of it.
 fn looks(text: &str) -> Runs {
     let mut bytes = vec![Look::default(); text.len()];
-    for (event, range) in Parser::new_ext(text, OPTIONS).into_offset_iter() {
+    for (event, range) in source_events(text) {
         // A block's own line break stays plain, or the empty line after it takes its height.
         let end = range.start + text[range.clone()].trim_end_matches(['\n', '\r']).len();
         let range = range.start..end;

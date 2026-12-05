@@ -57,7 +57,7 @@ mod markdown;
 mod model;
 pub mod spell_rolls;
 pub mod uses;
-pub use markdown::{body_text, inline_text};
+pub use markdown::{body_text, inline_text, note_events, source_events};
 mod shared;
 pub mod stat_blocks;
 pub use shared::validate_with_builtin;
@@ -339,6 +339,11 @@ impl Failed {
 }
 
 impl Entry {
+    /// The whole number in a stat, when the note supplies one.
+    pub fn stat(&self, key: &str) -> Option<i64> {
+        stat_blocks::numeric(&self.fields, key)
+    }
+
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
         Self::read(path, text).map_err(|failed| failed.message)
     }

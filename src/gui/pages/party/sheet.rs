@@ -97,9 +97,7 @@ pub(super) fn view(
                 )),
         )
         .child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(L)
                 .min_h(px(24.0))
                 .child(kit::secondary_text(splat_party_page::class_line(record)))

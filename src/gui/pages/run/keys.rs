@@ -189,49 +189,39 @@ pub(crate) fn listener(
     )
 }
 
-/// The run page's keys.
-pub(super) fn key_down(
-    root: &mut SplatRoot,
-    event: &KeyDownEvent,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    take_key(root, event, false, window, cx);
+/// The two places that hear the run's keys.
+#[derive(Clone, Copy)]
+pub(crate) enum KeySource {
+    Page,
+    Beside,
 }
 
-/// The run's keys while the keyboard is outside the run's page area (Lookup beside the run, a
-/// panel's control): on the root, so N still moves the turn there.
-pub(crate) fn side_listener(
+/// The page hears its own keys. The root hears keys from beside it (such as N in Lookup),
+/// but only while the Run is shown and the keyboard is outside the page area.
+pub(crate) fn key_listener(
     cx: &mut Context<SplatRoot>,
+    source: KeySource,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
-    listener(cx, side_key_down)
-}
-
-fn side_key_down(
-    root: &mut SplatRoot,
-    event: &KeyDownEvent,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if root.app.page != crate::Page::Run
-        || window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains("RunPage"))
-    {
-        return;
-    }
-    take_key(root, event, true, window, cx);
+    listener(cx, move |root, event, window, cx| {
+        take_key(root, event, source, window, cx);
+    })
 }
 
 fn take_key(
     root: &mut SplatRoot,
     event: &KeyDownEvent,
-    beside: bool,
+    source: KeySource,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
+    let beside = matches!(source, KeySource::Beside);
+    if beside && root.app.page != crate::Page::Run {
+        return;
+    }
     let stack = window.context_stack();
+    if beside && stack.iter().any(|context| context.contains("RunPage")) {
+        return;
+    }
     let in_amount = stack.iter().any(|context| context.contains("RunAmount"));
     let place = Place {
         typing: kit::field::typing(window) && !in_amount,

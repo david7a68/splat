@@ -7,10 +7,10 @@ use crate::{
 use serde_yaml_ng::Value;
 use splat::content::Entry;
 use splat::content::inspiration::{self, Inspiration};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use splat_campaign::campaign::StorageFolder;
+#[cfg(test)]
+use std::path::Path;
+use std::{fs, path::PathBuf};
 use uuid::Uuid;
 
 const MECHANIC: &str = "dnd2024:rules/combat_initiative";
@@ -201,22 +201,7 @@ impl Options {
         rule.map(|rule| rule.effect)
     }
     pub fn directory(&self, campaign: &Campaign) -> Result<PathBuf, String> {
-        let name = self.folder.trim();
-        if name.is_empty() {
-            return Err("Enter a run folder.".into());
-        }
-        let path = Path::new(name);
-        if path
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-        {
-            return Err("Run folders cannot contain “..”.".into());
-        }
-        Ok(if path.is_absolute() {
-            path.into()
-        } else {
-            campaign.path.join(path)
-        })
+        campaign.storage_folder(&self.folder, StorageFolder::Runs)
     }
     /// Existing run files that a folder change would hide, including unreadable saves.
     pub fn runs_left_in(&self, old: &Self, campaign: &Campaign) -> Result<Vec<PathBuf>, String> {

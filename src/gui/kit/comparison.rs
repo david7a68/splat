@@ -11,7 +11,7 @@
 use super::button::Button;
 use super::text::{label, text};
 use crate::design::{Aligned, aligned};
-use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use gpui::{
@@ -167,9 +167,7 @@ impl RenderOnce for DraftComparison {
                 });
             }
         });
-        let mut line = flex_row()
-            .flex_wrap()
-            .items_center()
+        let mut line = wrapping_row()
             .gap(S)
             .min_h(Density::Read.control())
             .child(crate::gui::kit::secondary_text(summary(&aligned, current)));

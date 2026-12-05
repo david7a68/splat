@@ -16,7 +16,8 @@ use crate::gui::theme::{Type, colors};
 use crate::markdown_view::LinkTarget;
 use gpui::{HighlightStyle, StrikethroughStyle, px};
 use gpui_component::input::{self as library, TextDecoration, TextareaState};
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Tag};
+use splat_content::content::source_events;
 use splat_content_ui::markdown_source::{Role, source_looks};
 use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
@@ -28,14 +29,9 @@ pub(crate) struct SourceStyle {
     pub(crate) rules: Vec<usize>,
 }
 
-const OPTIONS: Options = Options::ENABLE_TABLES
-    .union(Options::ENABLE_STRIKETHROUGH)
-    .union(Options::ENABLE_WIKILINKS);
-
 /// Where each link that can be followed is in a text, markup included, and where it goes.
 pub(crate) fn links(text: &str) -> Vec<(Range<usize>, LinkTarget)> {
-    Parser::new_ext(text, OPTIONS)
-        .into_offset_iter()
+    source_events(text)
         .filter_map(|(event, range)| {
             let Event::Start(Tag::Link {
                 link_type,

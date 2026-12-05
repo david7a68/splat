@@ -3,7 +3,7 @@
 //! menu, a dialog). `Shell::update(|root, ..| root.gallery = Some(Gallery::default()))` shows it.
 use super::{SplatRoot, icons, kit, theme};
 use crate::design::outcome::plain::PlainLine;
-use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use theme::{L, colors};
@@ -188,7 +188,7 @@ pub(crate) fn render(
         return div().into_any_element();
     };
     let c = colors();
-    let row = || flex_row().flex_wrap().items_center().gap(theme::S);
+    let row = || wrapping_row().gap(theme::S);
     let buttons = row()
         .child(
             kit::Button::primary("g-primary", "Start fight")

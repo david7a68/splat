@@ -107,9 +107,7 @@ fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             .into_any_element(),
         None => mode.into_any_element(),
     };
-    let mut line = kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    let mut line = kit::wrapping_row()
         .gap(S)
         .min_h(Density::Read.control())
         .child(mode);
@@ -749,9 +747,7 @@ fn comparison(
         .w_full()
         .gap(S)
         .child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(S)
                 .child(kit::target(kit::secondary_text(summary.clone()), summary))
                 .children(next),

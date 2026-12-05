@@ -2,6 +2,7 @@ use crate::content_workspace::CampaignDocument;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
 use splat::content::Entry;
+use splat_campaign::campaign::StorageFolder;
 pub use splat_campaign::note::split_note;
 use std::{
     fs,
@@ -32,22 +33,7 @@ pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
 }
 
 pub fn resolve(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("Enter a session folder.".into());
-    }
-    let path = Path::new(name);
-    if path
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err("Session folders cannot contain “..”.".into());
-    }
-    Ok(if path.is_absolute() {
-        path.into()
-    } else {
-        campaign.path.join(path)
-    })
+    campaign.storage_folder(name, StorageFolder::Sessions)
 }
 
 pub fn folder(campaign: &Campaign) -> Result<PathBuf, String> {

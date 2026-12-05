@@ -186,10 +186,10 @@ impl Form {
             _ => String::new(),
         };
         let stat = |key: &str| {
-            raw(entry
-                .fields
-                .get("splat_stats")
-                .and_then(|stats| stats.get(key)?.get("value")))
+            raw(splat_content::content::stat_blocks::stat_value(
+                &entry.fields,
+                key,
+            ))
         };
         let sheet = entry.fields.get("splat_character");
         let initiative = stat("initiative");

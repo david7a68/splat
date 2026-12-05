@@ -88,17 +88,11 @@ impl Fault for SettingsFault<'_> {
     }
 }
 
-/// Which text setting a [`ProcessingSettings::setting_field`] edits.
-#[derive(Clone, Copy)]
-enum Text {
-    SpeechUrl,
-    SpeechModel,
-    LlmUrl,
-    LlmModel,
-}
-
 /// Common services, to fill the address. The DM can still enter any other.
-const LLM_CHOICES: [(&str, Provider, &str, &str); 6] = [
+type Preset = (&'static str, Provider, &'static str, &'static str);
+const OPENAI_COMPATIBLE: Provider = Provider::OpenAiCompatible;
+
+const LLM_CHOICES: [Preset; 6] = [
     (
         "Codex CLI, GPT-6.1 Sol",
         Provider::CodexCli,
@@ -111,31 +105,37 @@ const LLM_CHOICES: [(&str, Provider, &str, &str); 6] = [
         ANTHROPIC_URL,
         ANTHROPIC_MODEL,
     ),
-    ("OpenAI", Provider::OpenAiCompatible, OPENAI_URL, ""),
+    ("OpenAI", OPENAI_COMPATIBLE, OPENAI_URL, ""),
     (
         "Google Gemini",
-        Provider::OpenAiCompatible,
+        OPENAI_COMPATIBLE,
         "https://generativelanguage.googleapis.com/v1beta/openai",
         "",
     ),
     (
         "OpenRouter",
-        Provider::OpenAiCompatible,
+        OPENAI_COMPATIBLE,
         "https://openrouter.ai/api/v1",
         "",
     ),
     (
         "Ollama on this computer",
-        Provider::OpenAiCompatible,
+        OPENAI_COMPATIBLE,
         "http://localhost:11434/v1",
         "",
     ),
 ];
-const SPEECH_CHOICES: [(&str, &str, &str); 3] = [
-    ("OpenAI", OPENAI_URL, OPENAI_SPEECH_MODEL),
-    ("Groq", "https://api.groq.com/openai/v1", ""),
+const SPEECH_CHOICES: [Preset; 3] = [
+    ("OpenAI", OPENAI_COMPATIBLE, OPENAI_URL, OPENAI_SPEECH_MODEL),
+    (
+        "Groq",
+        OPENAI_COMPATIBLE,
+        "https://api.groq.com/openai/v1",
+        "",
+    ),
     (
         "whisper.cpp on this computer",
+        OPENAI_COMPATIBLE,
         "http://localhost:8080/v1",
         "",
     ),
@@ -1114,7 +1114,8 @@ mod tests {
         let path = dir.path().join("session-processing.json");
         let ctx = StateContext::new();
         let mut settings = ProcessingSettings::in_file(path.clone());
-        settings.choose_speech_service(SPEECH_CHOICES[0].0);
+        let (first, _, first_url, _) = SPEECH_CHOICES[0];
+        settings.choose_service(KeySlot::Speech, first);
         settings.save_settings();
         settings.set_key_typing(KeySlot::Speech, "key-of-a");
         settings.save_key(KeySlot::Speech, &ctx);
@@ -1125,10 +1126,10 @@ mod tests {
         // The DM chooses another service in the form and types its key; the write fails.
         let other = SPEECH_CHOICES
             .iter()
-            .find(|(_, url, _)| *url != SPEECH_CHOICES[0].1)
+            .find(|(_, _, url, _)| *url != first_url)
             .expect("two speech services")
             .0;
-        settings.choose_speech_service(other);
+        settings.choose_service(KeySlot::Speech, other);
         settings.set_key_typing(KeySlot::Speech, "key-of-b");
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
@@ -1139,6 +1140,6 @@ mod tests {
             "the key in use is still A's, for A's service"
         );
         assert_eq!(settings.key_view(KeySlot::Speech).typing, "key-of-b");
-        assert_eq!(settings.in_use().speech_key_for, SPEECH_CHOICES[0].1);
+        assert_eq!(settings.in_use().speech_key_for, first_url);
     }
 }

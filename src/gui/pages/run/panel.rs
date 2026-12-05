@@ -1505,9 +1505,7 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
         return column
             .child(kit::label("Encounter groups", 0))
             .child(
-                kit::flex_row()
-                    .flex_wrap()
-                    .items_center()
+                kit::wrapping_row()
                     .gap(theme::XS)
                     .child(kit::secondary_text(
                         "No groups yet. Make one on Encounters with",
@@ -2103,9 +2101,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                 )),
         )
         .child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(theme::M)
                 .child(field(
                     "run-creature-total",

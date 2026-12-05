@@ -120,7 +120,7 @@ fn session_notes_main_states() {
     // Read with nothing written says so, with Write.
     shell.click("Read");
     shell.capture("session-notes__05-empty-note-read__1200x800");
-    assert!(shell.has_target("Write"), "an empty Read view offers Write");
+    shell.expect_bounds("Write", "an empty Read view offers Write");
     shell.click("Write");
     let words = note_words(&mut shell);
     set_note(
@@ -133,12 +133,9 @@ fn session_notes_main_states() {
         cx.notify();
     });
     // The DM reads and dismisses the `is processed.` notice.
-    assert!(shell.has_target("Dismiss this message"), "the notice shows");
+    shell.expect_bounds("Dismiss this message", "the notice shows");
     shell.click("Dismiss this message");
-    assert!(
-        !shell.has_target("Dismiss this message"),
-        "Dismiss ends the notice"
-    );
+    shell.expect_no_target("Dismiss this message", "Dismiss ends the notice");
     shell.capture("session-notes__06-session-written__1200x800");
     shell.click("Read");
     shell.capture("session-notes__07-session-read__1200x800");
@@ -401,14 +398,11 @@ fn session_notes_small_window() {
     shell.press("ctrl-end");
     shell.type_text(" /");
     shell.click("Search");
-    assert!(
-        shell.has_target("Search to link"),
-        "the note's search field stays drawn in the tab layout"
+    shell.expect_bounds(
+        "Search to link",
+        "the note's search field stays drawn in the tab layout",
     );
-    assert!(
-        shell.has_target("Note text"),
-        "the note stays, not the plan"
-    );
+    shell.expect_bounds("Note text", "the note stays, not the plan");
 }
 
 #[test]
@@ -682,9 +676,9 @@ fn session_recording_states() {
     shell.capture("session-recording__03-recording-hearing__1200x800");
     shell.click("id:session-tabs-Recordings 1");
     shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Hearing));
-    assert!(
-        shell.has_target("Stop recording first."),
-        "the blocked Process says why beside it"
+    shell.expect_bounds(
+        "Stop recording first.",
+        "the blocked Process says why beside it",
     );
     shell.capture("session-recording__04-recording-listed__1200x800");
     // Steps 05 and 06: the input goes silent; on the run, 7 damage to a cultist and its Undo; the
@@ -715,14 +709,11 @@ fn session_recording_states() {
         shell.settle();
         shell.has_text(|text| text.contains(words))
     };
-    assert!(
-        shell.has_target("Save an OpenAI key in Settings"),
-        "with no key saved, Process says where to save one"
+    shell.expect_bounds(
+        "Save an OpenAI key in Settings",
+        "with no key saved, Process says where to save one",
     );
-    assert!(
-        shell.has_target("Last fight"),
-        "the party strip’s state is the last fight’s"
-    );
+    shell.expect_bounds("Last fight", "the party strip’s state is the last fight’s");
     shell.capture("session-recording__11-recording-saved-no-key__1200x800");
     // Both keys are saved by this step, so Process is ready.
     shell.update(|root, _, cx| {
@@ -758,9 +749,9 @@ fn session_recording_states() {
         .expect("the recording's Process");
     shell.click(&process);
     shell.settle();
-    assert!(
-        shell.has_target("Events marked in this recording 2"),
-        "the processing finished with its marked events"
+    shell.expect_bounds(
+        "Events marked in this recording 2",
+        "the processing finished with its marked events",
     );
     shell.click_through(&[
         "id:session-tabs-Plan and notes",
@@ -788,9 +779,9 @@ fn session_recording_states() {
     if !shell.has_target("Events marked in this recording 2") {
         shell.click("id:session-tabs-Recordings 1");
     }
-    assert!(
-        !shell.has_target("Undo add Rest at the mill"),
-        "the marker's result ended when the DM left the tab"
+    shell.expect_no_target(
+        "Undo add Rest at the mill",
+        "the marker's result ended when the DM left the tab",
     );
     // The recording is processed again, with a warning, before the DM deletes it.
     shell.update(|root, _, cx| {
@@ -950,10 +941,7 @@ fn session_carry_over_offered() {
     shell.update_app(|app| app.sessions.flush());
     new_session(&mut shell, "The Crossing");
     shell.capture("session-carry-over__01-carry-over-offered__1200x800");
-    assert!(
-        shell.has_target("Carry over"),
-        "a prepared session offers Carry over"
-    );
+    shell.expect_bounds("Carry over", "a prepared session offers Carry over");
     // `Carry over` follows the preview's words on the Last time line, not the line's far end.
     let preview = shell.update(|_, window, _| {
         crate::gui::pages::trackers::measure::width(
@@ -1026,9 +1014,9 @@ fn session_carry_over_offered() {
             .any(|name| name.starts_with("The ferry waits under")),
         "Read draws the embedded words: {names:?}"
     );
-    assert!(
-        !shell.has_target("Update the link"),
-        "nothing offers to rewrite the DM's own recap"
+    shell.expect_no_target(
+        "Update the link",
+        "nothing offers to rewrite the DM's own recap",
     );
     // The window's Back and Forward go between the two sessions' notes. Words that could not
     // be saved hold the note: Forward refuses, and the history does not move, so The Crossing
@@ -1129,9 +1117,9 @@ fn recording_banner_priority() {
     // ...then the DM records another session and leaves it unprocessed.
     new_session(&mut shell, "Unprocessed recording");
     record(&mut shell);
-    assert!(
-        shell.has_target("Continue processing"),
-        "the failed session's banner offers Continue processing"
+    shell.expect_bounds(
+        "Continue processing",
+        "the failed session's banner offers Continue processing",
     );
     assert_eq!(
         shell.read_app(|app| app.sessions.gv_recording_count()),
@@ -1763,17 +1751,14 @@ fn list_toggle_key_and_button() {
     assert!(!shell.read_app(|app| app.sessions.list_hidden));
     // The list dragged to its widest: the pane left is too narrow for the plan beside the note,
     // so the page takes its tabs.
-    assert!(
-        !shell.has_target("id:session-tabs-Plan"),
-        "plan beside the note"
-    );
+    shell.expect_no_target("id:session-tabs-Plan", "plan beside the note");
     shell.update(|_, _, cx| {
         crate::gui::kit::edge::set_column_width("session_list_panel", Some(420.0), cx);
     });
     shell.settle();
-    assert!(
-        shell.has_target("id:session-tabs-Plan"),
-        "the saved list width leaves the pane its tabs"
+    shell.expect_bounds(
+        "id:session-tabs-Plan",
+        "the saved list width leaves the pane its tabs",
     );
 }
 
@@ -1954,9 +1939,9 @@ fn plan_scene_add_and_tick() {
     assert_eq!(read(), outside, "a second tick takes the first back");
     // B9: a press on the box in the drawn note changes the same byte, saves as any edit does, the
     // plan shows it, and Ctrl+Z puts the byte back. Each box's name says its line.
-    assert!(
-        shell.has_target("Open task: Pay the toll"),
-        "the drawn note shows the outside line's box"
+    shell.expect_bounds(
+        "Open task: Pay the toll",
+        "the drawn note shows the outside line's box",
     );
     shell.click("Open task: Meet the ferryman");
     assert!(note_words(&mut shell).contains("- [x] Meet the ferryman"));
@@ -2227,9 +2212,9 @@ fn template_delete_and_undo() {
     shell.click_through(&["id:template-row-Downtime", "Template text"]);
     shell.press("ctrl-end");
     shell.type_text(" Edited.");
-    assert!(
-        shell.has_target("Undo delete Town  notes"),
-        "an edit of another template keeps this template’s Undo"
+    shell.expect_bounds(
+        "Undo delete Town  notes",
+        "an edit of another template keeps this template’s Undo",
     );
     shell.click("Undo delete Town  notes");
     assert_eq!(
@@ -3102,10 +3087,7 @@ fn notes_panel_beside_another_page() {
         root.app.sessions.simulate_conflict();
         cx.notify();
     });
-    assert!(
-        !shell.has_target("Note text"),
-        "no editor while the draft cannot save"
-    );
+    shell.expect_no_target("Note text", "no editor while the draft cannot save");
     shell.capture("session-notes-panel__02-conflict__1200x800");
     shell.click("Close notes");
     assert!(!shell.read_app(|app| app.sessions.notes_open));
@@ -3350,11 +3332,8 @@ fn slash_menu_in_the_note() {
     shell.click("Note text");
     shell.press("ctrl-end");
     shell.type_text("Met /");
-    assert!(
-        shell.has_target("Generate NPC"),
-        "the / menu lists Generate NPC"
-    );
-    assert!(shell.has_target("Search"), "the / menu lists Search");
+    shell.expect_bounds("Generate NPC", "the / menu lists Generate NPC");
+    shell.expect_bounds("Search", "the / menu lists Search");
     // The menu opens at the `/`: under it, from its left edge.
     let slash = shell
         .update(|root, _, cx| {
@@ -3397,7 +3376,7 @@ fn slash_menu_in_the_note() {
     shell.click("Note text");
     shell.press("ctrl-end backspace");
     shell.type_text("/");
-    assert!(shell.has_target("Search"), "the menu opens again");
+    shell.expect_bounds("Search", "the menu opens again");
     // With only the `/`, Enter ends the line, and the menu goes.
     shell.press("enter");
     assert!(
@@ -3412,12 +3391,9 @@ fn slash_menu_in_the_note() {
     shell.press("backspace backspace");
     shell.type_text("/");
     shell.type_text("se");
-    assert!(
-        !shell.has_target("Generate NPC"),
-        "the letters narrow the menu"
-    );
+    shell.expect_no_target("Generate NPC", "the letters narrow the menu");
     shell.press("escape");
-    assert!(!shell.has_target("Search"), "Escape closes the menu");
+    shell.expect_no_target("Search", "Escape closes the menu");
     assert!(
         note_words(&mut shell).ends_with("Met /se"),
         "Escape leaves the words"
@@ -3425,12 +3401,9 @@ fn slash_menu_in_the_note() {
     // No command starts with these letters: the menu goes and the words stay. In a word, a
     // slash is only a slash.
     shell.type_text(" /zz");
-    assert!(!shell.has_target("Search"), "no command: no menu");
+    shell.expect_no_target("Search", "no command: no menu");
     shell.type_text(" and/");
-    assert!(
-        !shell.has_target("Search"),
-        "a slash in a word opens no menu"
-    );
+    shell.expect_no_target("Search", "a slash in a word opens no menu");
     assert!(note_words(&mut shell).ends_with("Met /se /zz and/"));
     // Search: the command's words go, and Tab in the search field stays there. The search
     // and the NPC's tables read Lookup's index, a background read: wait on its result.
@@ -3451,10 +3424,7 @@ fn slash_menu_in_the_note() {
         before,
         "Tab in the search stays there"
     );
-    assert!(
-        shell.has_target("id:slash-result-0"),
-        "the search finds the entry"
-    );
+    shell.expect_bounds("id:slash-result-0", "the search finds the entry");
     // Enter links the chosen entry where the `/` was, and the note goes on after the link.
     shell.press("enter");
     shell.type_text(" today");
@@ -3475,10 +3445,7 @@ fn slash_menu_in_the_note() {
     // Escape after a command goes back to the note with no link.
     shell.type_text(" /se");
     shell.press("enter escape");
-    assert!(
-        !shell.has_target("id:slash-result-0"),
-        "Escape closes the search"
-    );
+    shell.expect_no_target("id:slash-result-0", "Escape closes the search");
     shell.type_text("x");
     let words = note_words(&mut shell);
     assert!(
@@ -3513,10 +3480,7 @@ fn slash_menu_in_the_note() {
     let made = count();
     shell.type_text(" /gen");
     shell.press("enter");
-    assert!(
-        shell.has_target("Save to World"),
-        "the NPC card offers Save to World"
-    );
+    shell.expect_bounds("Save to World", "the NPC card offers Save to World");
     shell.press("enter");
     assert_eq!(count(), made + 1, "the NPC is written to the World");
     shell.type_text(" joined");
@@ -3543,7 +3507,7 @@ fn slash_menu_in_the_note() {
     shell.press("backspace backspace backspace backspace");
     shell.type_text("/gen");
     shell.press("enter");
-    assert!(shell.has_target("Save to World"), "the NPC card");
+    shell.expect_bounds("Save to World", "the NPC card");
     shell.press("escape");
     let words = note_words(&mut shell);
     assert!(
@@ -3800,9 +3764,9 @@ fn travel_checks_in_the_plan() {
             .find(|event| event.id == journey)
             .unwrap()
     };
-    assert!(
-        !shell.has_target("Enter a roll for Day 1"),
-        "a Travel row shows no checks until the DM asks"
+    shell.expect_no_target(
+        "Enter a roll for Day 1",
+        "a Travel row shows no checks until the DM asks",
     );
     shell.click_through(&["More actions for Travel", "Roll for encounters"]);
     assert!(event(&mut shell).checks_table.is_some(), "the block shows");
@@ -3838,16 +3802,13 @@ fn travel_checks_in_the_plan() {
     shell.type_text(" days");
     shell.press("enter");
     assert_eq!(event(&mut shell).duration, "2 days");
-    assert!(
-        shell.has_target("Enter a roll for Day 2"),
-        "a line for each day"
-    );
+    shell.expect_bounds("Enter a roll for Day 2", "a line for each day");
     // A roll, its result with Undo, and the Undo.
     shell.click(&format!("id:plan-checks-{journey}-roll-0"));
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     // Its short words show, its whole words are its name (`Undo roll`).
     assert!(shell.has_target("Undo roll 1 travel check"));
-    assert!(shell.has_target("Undo roll"), "the short form shows");
+    shell.expect_bounds("Undo roll", "the short form shows");
     shell.click("Undo roll 1 travel check");
     assert!(
         event(&mut shell).checks.is_empty(),
@@ -4068,7 +4029,7 @@ fn travel_checks_in_the_plan() {
             "panel link resolves against its session note"
         );
         close(&mut shell);
-        assert!(shell.has_target("Note text"), "the panel is visible");
+        shell.expect_bounds("Note text", "the panel is visible");
         let at = shell.update(|root, window, cx| {
             let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
             let at = note.read(cx).words.find("alder trail").unwrap() + 2;
@@ -4100,7 +4061,7 @@ fn travel_checks_in_the_plan() {
             note.set_caret(0, window, cx);
             note.focus(window, cx);
         });
-        assert!(shell.has_target("Note text"), "the panel is visible");
+        shell.expect_bounds("Note text", "the panel is visible");
         let point = shell
             .update(|root, _, cx| {
                 super::note::handle(root, &super::NoteView::Panel)
@@ -4158,17 +4119,11 @@ fn plan_fight_picker_search() {
     wait_for_fights(&mut shell);
     shell.click("id:plan-add-fight-button");
     assert!(shell.has_target("Plan Bridge Ambush"));
-    assert!(
-        !shell.has_target("Find a fight"),
-        "two fights need no search"
-    );
+    shell.expect_no_target("Find a fight", "two fights need no search");
     shell.press("escape");
     more_fights(&mut shell, 9);
     shell.click("id:plan-add-fight-button");
-    assert!(
-        shell.has_target("Find a fight"),
-        "eleven fights get a search"
-    );
+    shell.expect_bounds("Find a fight", "eleven fights get a search");
     // #979: the list is one Tab stop with one active row. Down in the search makes the first
     // row active; Tab moves to the list (not to a row), End brings the last row into view, and
     // Enter chooses the active row.
@@ -4203,7 +4158,7 @@ fn plan_fight_picker_search() {
         "the chosen fight joins the plan"
     );
     shell.click("id:plan-add-fight-button");
-    assert!(shell.has_target("Plan Bridge Ambush"), "the search emptied");
+    shell.expect_bounds("Plan Bridge Ambush", "the search emptied");
     shell.press("escape");
     // T4: a picker's line has no result line and no Undo of its own: it is the note's own write,
     // so Ctrl+Z takes it back, and then the typing before it.
@@ -4275,7 +4230,7 @@ fn plan_group_assembly() {
     // Discard closes it; the plan's footer has its Undo, which opens it again.
     shell.click("Discard");
     assert!(!shell.read_app(|app| app.encounters.group_open_in_plan()));
-    assert!(!shell.has_target("Back to the plan"), "the plan is back");
+    shell.expect_no_target("Back to the plan", "the plan is back");
     // The Undo is the plan's, and the keyboard is in the plan: Ctrl+Z presses it.
     shell.press("ctrl-z");
     assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
@@ -4302,9 +4257,9 @@ fn plan_group_assembly() {
     // the save): wait on the read's own result.
     shell.update_app(|app| app.encounters.wait_for_load());
     shell.settle();
-    assert!(
-        shell.has_target("Edit group Ash Pack"),
-        "the saved group is a row of the plan"
+    shell.expect_bounds(
+        "Edit group Ash Pack",
+        "the saved group is a row of the plan",
     );
     shell.capture("session-plan-groups__03-plan-group-saved__1200x800");
 
@@ -4416,10 +4371,7 @@ fn log_from_play() {
         shell.has_target(&short),
         "a done scene with one entry has Add to Log on its row"
     );
-    assert!(
-        !shell.has_target("Add to Log: Ashfall Keep"),
-        "a scene still to come has none"
-    );
+    shell.expect_no_target("Add to Log: Ashfall Keep", "a scene still to come has none");
     // The fit rule: beside the longer scene's words the action would move them, so it is a line of
     // that row's menu, and its words keep the row's width.
     let long = format!("Add to Log: {VARRA}: {WORDS}");
@@ -4434,7 +4386,7 @@ fn log_from_play() {
         "no row says Logged before the Log holds a line"
     );
     shell.click(&format!("More actions for {VARRA}: {WORDS}"));
-    assert!(shell.has_target("Add to Log"), "its menu offers Add to Log");
+    shell.expect_bounds("Add to Log", "its menu offers Add to Log");
     shell.press("escape");
     shell.click(&short);
     let field = format!("Log line for {VARRA}");
@@ -5493,9 +5445,9 @@ fn find_in_the_note() {
     }
     shell.click("Note text");
     let note = note_handle(&mut shell);
-    assert!(!shell.has_target("Find"), "the bar is closed");
+    shell.expect_no_target("Find", "the bar is closed");
     shell.press("ctrl-f");
-    assert!(shell.has_target("Find"), "Ctrl+F in the note opens its bar");
+    shell.expect_bounds("Find", "Ctrl+F in the note opens its bar");
     shell.type_text("lantern");
     assert!(
         painted(&mut shell, "1 of 40"),
@@ -5529,7 +5481,7 @@ fn find_in_the_note() {
     shell.capture("session-find__01-write__960x1080");
     crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
     shell.press("escape");
-    assert!(!shell.has_target("Find"), "Escape closes the bar");
+    shell.expect_no_target("Find", "Escape closes the bar");
     assert!(
         shell.update(move |_, window, cx| note.focused(window, cx)),
         "the keyboard is back in the note"
@@ -5549,7 +5501,7 @@ fn find_in_the_note() {
         .expect("the Read view's words");
     shell.click_at(line);
     shell.press("ctrl-f");
-    assert!(shell.has_target("Find"), "Ctrl+F in Read opens the bar");
+    shell.expect_bounds("Find", "Ctrl+F in Read opens the bar");
     assert!(
         painted(&mut shell, "1 of 40"),
         "the bar keeps its words: {:?}",
@@ -5595,7 +5547,7 @@ fn find_in_the_note() {
     shell.type_text("nothing like it");
     assert!(painted(&mut shell, "No matches"), "{:?}", shell.texts());
     shell.press("escape");
-    assert!(!shell.has_target("Find"), "Escape closes the bar in Read");
+    shell.expect_no_target("Find", "Escape closes the bar in Read");
     // Cost, in Read with the bar open. A link near each end of the note keeps a row built at
     // each end (for Tab): a frame that changes nothing visits only the matches of the rows
     // built, so 300 more matches between them add none, and a scroll adds only the rows it

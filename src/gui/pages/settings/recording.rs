@@ -45,9 +45,9 @@ pub(super) fn render(
         ));
     column = column.child(input_section(root, cx));
     column = column.child(kit::group_heading("Speech service", 0, false));
-    column = column.child(speech_section(root, cx));
+    column = column.child(service_section(root, KeySlot::Speech, cx));
     column = column.child(kit::group_heading("Transcript and summary", 0, false));
-    column = column.child(llm_section(root, cx));
+    column = column.child(service_section(root, KeySlot::Llm, cx));
     let scope = kit::UndoScope::new("recording-settings");
     let mut pane = Pane::new("recording-settings")
         .flush()
@@ -104,16 +104,30 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
 
 /// A one-line setting: its caption, its field, the reason it blocks processing (directly below
 /// the field, as a warning), then its help.
-fn setting_field(
-    root: &SplatRoot,
-    setting: Setting,
-    (label, name): (&'static str, &'static str),
-    reason: &'static str,
-    help: Option<&'static str>,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let (label, name, reason, help) = match setting {
+        Setting::SpeechUrl => ("Address", "Speech address", "Enter the address.", None),
+        Setting::LlmUrl => (
+            "Address",
+            "Transcript and summary address",
+            "Enter the address.",
+            None,
+        ),
+        Setting::SpeechModel => (
+            "Model",
+            "Speech model",
+            "Enter the model’s name.",
+            Some("The name your service gives it. For OpenAI, gpt-transcribe."),
+        ),
+        Setting::LlmModel => (
+            "Model",
+            "Transcript and summary model",
+            "Enter the model’s name.",
+            Some("The name your service gives it."),
+        ),
+    };
     let value = root.app.processing.setting(setting).to_owned();
-    let blocks = value.trim().is_empty();
+    let blocks = root.app.processing.setting_is_blank(setting);
     let field = TextField::new(name, value)
         .name(name)
         .width(FORM_WIDTH)
@@ -132,81 +146,45 @@ fn setting_field(
         .into_any_element()
 }
 
-fn speech_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let (names, current) = root.app.processing.speech_services();
-    let custom = (current == names[names.len() - 1])
+fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let processing = &root.app.processing;
+    let (id, name, intro, (url, model), key_label) = match slot {
+        KeySlot::Speech => (
+            "speech_service",
+            "Speech service",
+            "Turns your recording into text. Choose a speech service and enter its API key.",
+            (Setting::SpeechUrl, Setting::SpeechModel),
+            "Speech API key",
+        ),
+        KeySlot::Llm => (
+            "llm_service",
+            "Transcript and summary service",
+            "Goes over the transcript twice: once to clean it and mark events, and once to check that work against the raw words.",
+            (Setting::LlmUrl, Setting::LlmModel),
+            "Transcript and summary API key",
+        ),
+    };
+    let (names, current) = processing.services(slot);
+    let custom = (slot == KeySlot::Speech && current == names[names.len() - 1])
         .then_some("The custom service must support the OpenAI audio/transcriptions API.");
     let at = names.iter().position(|name| *name == current);
     let choices = names.clone();
-    let service = Dropdown::new("speech_service", "Speech service", names, at)
+    let service = Dropdown::new(id, name, names, at)
         .width(FORM_WIDTH)
         .on_select(cx.listener(move |root, index: &usize, _, cx| {
             if let Some(name) = choices.get(*index) {
-                root.app.processing.choose_speech_service(name);
+                root.app.processing.choose_service(slot, name);
                 cx.notify();
             }
         }));
-    kit::v_flex()
-        .child(div().pb(L).child(kit::help(
-            "Turns your recording into text. Choose a speech service and enter its API key.",
-        )))
-        .child(kit::field("Service", custom.map(Into::into), None, service))
-        .child(setting_field(
-            root,
-            Setting::SpeechUrl,
-            ("Address", "Speech address"),
-            "Enter the address.",
-            None,
-            cx,
-        ))
-        .child(setting_field(
-            root,
-            Setting::SpeechModel,
-            ("Model", "Speech model"),
-            "Enter the model’s name.",
-            Some("The name your service gives it. For OpenAI, gpt-transcribe."),
-            cx,
-        ))
-        .child(key_row(root, KeySlot::Speech, "Speech API key", cx))
-        .into_any_element()
-}
-
-fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let (names, current) = root.app.processing.llm_services();
-    let at = names.iter().position(|name| *name == current);
-    let choices = names.clone();
-    let service = Dropdown::new("llm_service", "Transcript and summary service", names, at)
-        .width(FORM_WIDTH)
-        .on_select(cx.listener(move |root, index: &usize, _, cx| {
-            if let Some(name) = choices.get(*index) {
-                root.app.processing.choose_llm_service(name);
-                cx.notify();
-            }
-        }));
-    let codex = root.app.processing.uses_codex();
+    let codex = slot == KeySlot::Llm && processing.uses_codex();
     let mut column = kit::v_flex()
-        .child(div().pb(L).child(kit::help(
-            "Goes over the transcript twice: once to clean it and mark events, and once to check that work against the raw words.",
-        )))
-        .child(kit::field("Service", None, None, service));
+        .child(div().pb(L).child(kit::help(intro)))
+        .child(kit::field("Service", custom.map(Into::into), None, service));
     if !codex {
-        column = column.child(setting_field(
-            root,
-            Setting::LlmUrl,
-            ("Address", "Transcript and summary address"),
-            "Enter the address.",
-            None,
-            cx,
-        ));
+        column = column.child(setting_field(root, url, cx));
     }
-    column = column.child(setting_field(
-        root,
-        Setting::LlmModel,
-        ("Model", "Transcript and summary model"),
-        "Enter the model’s name.",
-        Some("The name your service gives it."),
-        cx,
-    ));
+    column = column.child(setting_field(root, model, cx));
     if codex {
         column = column.child(kit::help(if root.app.processing.codex_found() {
             "Uses your Codex sign-in. It cannot change your campaign files. No API key is needed here. Codex cannot take audio; the speech service turns it into text first."
@@ -214,13 +192,15 @@ fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
             "The codex command was not found on this computer."
         }));
     } else {
-        column = column.child(key_row(
-            root,
-            KeySlot::Llm,
-            "Transcript and summary API key",
-            cx,
-        ));
+        column = column.child(key_row(root, slot, key_label, cx));
     }
+    if slot == KeySlot::Llm {
+        column = column.child(prompts(root, cx));
+    }
+    column.into_any_element()
+}
+
+fn prompts(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
     let open = root.pages.settings.recording.prompts_open;
     let mut prompts =
         kit::QuietSection::new("recording-prompts", "Transcript and summary instructions")
@@ -279,7 +259,7 @@ fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
             prompts = prompts.child(kit::gap(S));
         }
     }
-    column.child(prompts).into_any_element()
+    prompts
 }
 
 /// An API key: its field and `Save key` on one line, the reason or the saved status under it,

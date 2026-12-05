@@ -297,9 +297,7 @@ fn repairs(
                     ),
                 )
                 .child(
-                    kit::flex_row()
-                        .flex_wrap()
-                        .items_center()
+                    kit::wrapping_row()
                         .gap(S)
                         .py(XS)
                         .child(kit::status(&word))
@@ -351,7 +349,7 @@ fn save_bar(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let mut row = kit::flex_row().flex_wrap().items_center().gap(S).py(XS);
+    let mut row = kit::wrapping_row().gap(S).py(XS);
     if bar.changed {
         row = row
             .child(kit::status(&kit::Status::new(
@@ -858,9 +856,7 @@ fn package_column(
         return div().into_any_element();
     };
     let module = view.id;
-    let mut head = kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    let mut head = kit::wrapping_row()
         .gap(S)
         .min_h(Density::Read.control())
         .child(kit::label(view.name.clone(), view.count))

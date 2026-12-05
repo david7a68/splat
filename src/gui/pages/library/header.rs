@@ -146,9 +146,7 @@ pub(super) fn render(
         .w_full()
         .flex_none()
         .child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .min_h(Density::Scan.control())
                 .gap(S)
                 .child(title)
@@ -158,9 +156,7 @@ pub(super) fn render(
         .child(kit::gap(L));
     if let Some((words, action)) = header.no_campaign {
         column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(S)
                 .child(kit::secondary_text(words))
                 .child(

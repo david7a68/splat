@@ -219,9 +219,7 @@ fn header(
     let (count, fixing, unreadable) = index
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
-    let mut line = kit::flex_row()
-        .flex_wrap()
-        .items_center()
+    let mut line = kit::wrapping_row()
         .gap(theme::S)
         .min_h(theme::Density::Scan.control())
         .child(

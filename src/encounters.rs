@@ -1519,15 +1519,7 @@ impl CreatureEditor {
         let text = fs::read_to_string(note_path(root, path)?)
             .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let entry = Entry::parse(path, &text)?;
-        let stat = |name: &str| {
-            entry
-                .fields
-                .get("splat_stats")
-                .and_then(|stats| stats.get(name))
-                .and_then(|stat| stat.get("value"))
-                .and_then(Value::as_i64)
-                .map_or_else(String::new, |n| n.to_string())
-        };
+        let stat = |name: &str| entry.stat(name).map_or_else(String::new, |n| n.to_string());
         let fields = CreatureFields {
             hp: stat("max_hp"),
             armor_class: stat("armor_class"),
@@ -1671,17 +1663,7 @@ const ADD_PARTICIPANTS_FIRST: &str = "Add participants first.";
 /// `changed` holds this creature's values when a slot or member changes them.
 /// The creature's hit points, after its changes. None is the `HP not set` fault.
 pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
-    changed.map_or_else(
-        || {
-            entry
-                .fields
-                .get("splat_stats")?
-                .get("max_hp")?
-                .get("value")?
-                .as_i64()
-        },
-        |changed| changed.max_hp,
-    )
+    changed.map_or_else(|| entry.stat("max_hp"), |changed| changed.max_hp)
 }
 
 fn creature_detail(
@@ -1689,14 +1671,6 @@ fn creature_detail(
     member: Option<&splat_party::members::Source>,
     changed: Option<&Resolved>,
 ) -> String {
-    let stat = |name: &str| {
-        entry
-            .fields
-            .get("splat_stats")?
-            .get(name)?
-            .get("value")?
-            .as_i64()
-    };
     let cr = crate::library::presentation::challenge_text(entry)
         .and_then(|text| text.split_whitespace().next());
     let mut parts = Vec::new();
@@ -1718,7 +1692,9 @@ fn creature_detail(
     } else {
         parts.push(format!("{} {HP_NOT_SET}", design::icons::WARN));
     }
-    if let Some(ac) = changed.map_or_else(|| stat("armor_class"), |changed| changed.armor_class) {
+    if let Some(ac) =
+        changed.map_or_else(|| entry.stat("armor_class"), |changed| changed.armor_class)
+    {
         parts.push(format!("AC {ac}"));
     }
     parts.join(" · ")
