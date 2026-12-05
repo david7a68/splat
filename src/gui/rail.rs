@@ -510,7 +510,8 @@ fn lower_group(
                 "nav-trackers",
                 icons::BELL,
                 "Trackers",
-                "Ctrl+T",
+                // The word fills the rail's natural width: the key is in its hint.
+                "",
                 app.lookup.on_trackers(),
             )
             .hint("The house rules’ trackers, beside this page (Ctrl+T)")
