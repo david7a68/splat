@@ -281,11 +281,18 @@ fn escape_in_the_field_closes() {
     // with the same results and room measure nothing again.
     shell.press("ctrl-a");
     shell.type_text("a");
+    let measured = |shell: &mut Shell| shell.read(|root| root.pages.lookup.measured);
+    let before = measured(&mut shell);
     shell.click("id:lookup-show-all");
     let rows = shell.read(|root| root.app.lookup.result_count());
     assert!(rows > 512, "Show all lists many rows: {rows}");
-    let measured = |shell: &mut Shell| shell.read(|root| root.pages.lookup.measured);
     let once = measured(&mut shell);
+    // A row is made, and its detail fitted, only when it comes into view.
+    assert!(
+        once - before < 200,
+        "Show all fits only the rows in view: {} measures for {rows} rows",
+        once - before
+    );
     // Only the rows in view are made: the last row is not, until the list scrolls to it.
     assert!(
         shell.bounds("id:lookup-result-5").is_some(),
