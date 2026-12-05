@@ -174,8 +174,12 @@ pub(super) fn save_key(root: &mut SplatRoot, active: &crate::persistence::Campai
         Some(path) => app
             .campaign_content
             .save_repair(ctx, &app.campaigns, active, &path),
-        None if app.campaign_content.repair_paths().is_empty()
-            && app.campaign_content.save_bar().is_some_and(|bar| bar.dirty) =>
+        // Ctrl+S saves the choices when Save selections would: not while a repair draft is
+        // changed (the key is its), and not while a note of unknown content blocks Save.
+        None if app
+            .campaign_content
+            .save_bar()
+            .is_some_and(|bar| bar.dirty && bar.repair.is_none() && !bar.reload_blocked) =>
         {
             app.campaign_content.save_now()
         }
