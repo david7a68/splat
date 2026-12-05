@@ -2482,7 +2482,7 @@ fn session_delete_and_undo() {
             )
         })
     };
-    open(&mut shell, mill);
+    open(&mut shell, gate);
     open(&mut shell, ford);
     shell.update(|root, _, _| root.app.sessions.flush());
     let ford_bytes = std::fs::read(&ford_path).expect("Ford's file");
@@ -2512,11 +2512,8 @@ fn session_delete_and_undo() {
         session(&mut shell, "Ford").is_none(),
         "the list has no row for it"
     );
-    let after_ford = selected(&mut shell);
-    assert!(
-        after_ford.is_some() && after_ford != Some(ford),
-        "another session opens"
-    );
+    // The row before it in the list opens: the list is newest first, and Ford is last.
+    assert_eq!(selected(&mut shell), Some(mill), "another session opens");
     assert!(
         shell.read(|root| root
             .app
@@ -2526,16 +2523,14 @@ fn session_delete_and_undo() {
             .any(|e| e.is_in(Some(ford)))),
         "its event stays"
     );
-    // The window's trail does not go back to it: Back from the session shown after the delete
-    // passes over Ford to Mill, shown before it.
-    if after_ford != Some(mill) {
-        shell.press("alt-left");
-        assert_eq!(
-            selected(&mut shell),
-            Some(mill),
-            "Back skips the deleted session"
-        );
-    }
+    // The window's trail does not go back to it: Back from Mill passes over Ford to Gate,
+    // shown before it.
+    shell.press("alt-left");
+    assert_eq!(
+        selected(&mut shell),
+        Some(gate),
+        "Back skips the deleted session"
+    );
     capture(&mut shell, "session-delete__02-deleted__1200x800");
     assert_eq!(
         looked(&mut shell),
