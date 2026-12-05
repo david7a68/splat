@@ -160,7 +160,8 @@ pub(super) const KEYS: &[KeyRow<RunKey>] = &[
     KeyRow {
         action: RunKey::Lookup,
         chords: &[Chord::Ctrl("k")],
-        words: "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it",
+        words: "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it. \
+                In a note with words selected, it links them",
     },
     KeyRow {
         action: RunKey::BackForward,
