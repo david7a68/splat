@@ -20,7 +20,7 @@ const SEARCH_HINT: &str = "Search entries to pin";
 
 enum Purpose {
     Pin,
-    Replace(Pending<TabKey, ()>),
+    Replace(Box<Pending<TabKey, ()>>),
 }
 
 #[derive(Default)]
@@ -236,7 +236,7 @@ fn open_replacement(root: &mut SplatRoot, key: &TabKey, cx: &mut Context<SplatRo
     };
     let tabs = tile.tabs().clone();
     root.pages.screen.tile(key.tile_key(), cx).tabs.search.0 =
-        Some((tabs, Search::new(Purpose::Replace(pending))));
+        Some((tabs, Search::new(Purpose::Replace(Box::new(pending)))));
 }
 
 pub(in crate::gui::pages::screen) fn picker(
