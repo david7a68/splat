@@ -2004,6 +2004,103 @@ fn world_card_table_links_open_the_note() {
     assert_eq!(showing(&mut shell).as_deref(), Some("Names"));
 }
 
+/// A table whose first column is a die range rolls with no marker (row 15); its result stays
+/// beside it with Copy and Add to Log (row 14); `Add to roll tables` writes its marker with a
+/// key no other table has, and its Undo puts back that note's bytes alone (A, an unrelated B,
+/// Undo of A).
+#[test]
+fn world_table_rolls_with_no_marker() {
+    let mut shell = world("world-roll-table", size(px(960.0), px(1080.0)));
+    let table = "\n## Gifts\n\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n";
+    let notes = [
+        ("Factions/Bell Keepers.md", "Bell Keepers"),
+        ("Factions/Mill Guild.md", "Mill Guild"),
+    ]
+    .map(|(path, name)| {
+        let id = entry(&mut shell, path, name, "faction", "");
+        let file = root(&mut shell).join(path);
+        let mut words = std::fs::read_to_string(&file).unwrap();
+        words.push_str(table);
+        std::fs::write(&file, words).unwrap();
+        (id, file)
+    });
+    let [(keepers, keepers_path), (guild, guild_path)] = notes;
+    reload(&mut shell, Some(guild));
+    shell.update(move |root, _, _| root.app.world_page.press_note(keepers));
+    shell.settle();
+    let result = crate::gui::kit::markdown::ROLL_RESULT;
+    assert!(shell.bounds(result).is_none(), "no roll before the press");
+    shell.click("Roll 1d6");
+    assert!(
+        shell.bounds(result).is_some(),
+        "a table with no marker rolls"
+    );
+    shell.capture("world-roll-table__01-rolled-with-no-marker__960x1080");
+    // Copy gives the result's words; Add to Log opens the note's Log line with them.
+    shell.click("Copy the roll on Gift");
+    let copied = shell
+        .update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        .unwrap_or_default();
+    assert!(
+        ["A copper bell", "A dried flower", "A clay token"]
+            .iter()
+            .any(|gift| copied.contains(gift)),
+        "Copy gives the roll's words: {copied:?}"
+    );
+    let unlogged = std::fs::read_to_string(&keepers_path).unwrap();
+    shell.click("Add the roll on Gift to the Log");
+    assert!(
+        shell.bounds(result).is_some(),
+        "the result stays while the Log line is open"
+    );
+    shell.press("enter");
+    let logged = std::fs::read_to_string(&keepers_path).unwrap();
+    assert!(
+        logged.contains(&format!("- {copied}")),
+        "Add to Log writes the roll's words: {logged}"
+    );
+    shell.click("Undo add Log line");
+    assert_eq!(std::fs::read_to_string(&keepers_path).unwrap(), unlogged);
+    // B, an unrelated note: its table's marker goes on the line above it.
+    shell.update(move |root, _, _| root.app.world_page.press_note(guild));
+    shell.settle();
+    shell.click("Add Gift to roll tables");
+    drive_load(&mut shell);
+    let guild_marked = std::fs::read_to_string(&guild_path).unwrap();
+    assert!(
+        guild_marked
+            .contains("## Gifts\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |"),
+        "the marker is written above the table: {guild_marked}"
+    );
+    assert!(
+        shell.bounds("Add Gift to roll tables").is_none() && shell.bounds("Roll 1d6").is_some(),
+        "a marked table rolls by its marker and offers no second one"
+    );
+    // A: a table with the same words takes the next free key.
+    shell.update(move |root, _, _| root.app.world_page.press_note(keepers));
+    shell.settle();
+    shell.click("Add Gift to roll tables");
+    drive_load(&mut shell);
+    let marked = std::fs::read_to_string(&keepers_path).unwrap();
+    assert!(
+        marked.contains("<!-- splat:rolls key=gift_2 dice=1d6 -->"),
+        "a second table takes a key of its own: {marked}"
+    );
+    shell.capture("world-roll-table__02-marked__960x1080");
+    // Undo of A puts back A's bytes; B's marker stays.
+    shell.click("Undo add roll table");
+    assert_eq!(
+        std::fs::read_to_string(&keepers_path).unwrap(),
+        unlogged,
+        "Undo puts back the note's exact bytes"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&guild_path).unwrap(),
+        guild_marked,
+        "the other note keeps its marker"
+    );
+}
+
 /// In Lookup, an open Log line keeps Escape while it has the keyboard; with the note's edit form
 /// open in Lookup, the clean form's Cancel closes it; and World's footer does not repeat the
 /// form's reason while Lookup's form is on screen, but says it once the form is not drawn.

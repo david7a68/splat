@@ -197,6 +197,26 @@ pub fn typed_not_a_number_in(ctx: &StateContext, reader: TableKey, key: &str) {
 /// The result line of a typed roll that is not a whole number.
 const TYPED_NOT_A_NUMBER: &str = "Type a whole number.";
 
+/// A press under a table that its reader's host acts on (`Markdown::on_table`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableAct {
+    /// `Add to roll tables` under a table that rolls with no marker: write its marker.
+    Mark(MarkTable),
+    /// `Add to Log` beside a roll's result: these words, for the note's Log.
+    Log(String),
+}
+
+/// A table to mark, as the reader drew it: its first column (its header first, as written),
+/// which of the unmarked tables with that first column it is, and the marker it reads as
+/// (`implied_marker`). The write finds it again in the file (`mark_table`) and refuses when the
+/// file no longer holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkTable {
+    pub first_column: Vec<String>,
+    pub nth: usize,
+    pub marker: Marker,
+}
+
 /// With no run open, a result only shows. It uses dice of its own.
 pub fn roll_alone(roll: &TableRoll) -> Result<String, String> {
     roll.resolve(&mut Random::seeded(
@@ -220,8 +240,40 @@ mod tests {
         assert!(table_rows("1d6", &gap).unwrap_err().contains("gap"));
         let short = [head.clone(), row("1-5", "a")];
         assert!(table_rows("1d6", &short).unwrap_err().contains("up to 6"));
-        let words = [head, row("2 to 5", "a")];
+        let words = [head.clone(), row("2 to 5", "a")];
         assert!(table_rows("1d6", &words).unwrap_err().contains("2 to 5"));
+        // With no marker, a table rolls when it reads safely as a die table: its header names
+        // the dice, or its first column covers 1 to a die's size. Anything else is plain.
+        let implied = |rows: &[Vec<String>]| implied_marker(rows).map(|m| (m.key, m.dice));
+        assert_eq!(
+            implied(&good),
+            Some(("result".to_owned(), "1d6".to_owned())),
+            "a d6 header"
+        );
+        let roll = |rows: &[(&str, &str)]| {
+            std::iter::once(row("Roll", "Gift on the road"))
+                .chain(rows.iter().map(|(a, b)| row(a, b)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            implied(&roll(&[("1–2", "a"), ("3", "b"), ("4–6", "c")])),
+            Some(("gift_on_the_road".to_owned(), "1d6".to_owned())),
+            "ranges that cover 1 to 6"
+        );
+        let two = [row("2d4", "Sum"), row("2-5", "a"), row("6-8", "b")];
+        assert_eq!(implied(&two).map(|(_, dice)| dice).as_deref(), Some("2d4"));
+        for (plain, why) in [
+            (roll(&[("1-2", "a"), ("4-6", "b")]), "a gap"),
+            (roll(&[("1-3", "a"), ("4-7", "b")]), "7 is no die"),
+            (roll(&[("1-6", "a")]), "one row"),
+            (roll(&[("1", "a"), ("Two", "b")]), "words"),
+            (
+                vec![head.clone(), row("1-3", "a"), row("4-5", "b")],
+                "short of the header's d6",
+            ),
+        ] {
+            assert_eq!(implied(&plain), None, "{why} is a plain table");
+        }
     }
 
     #[test]
@@ -359,6 +411,37 @@ mod tests {
         );
         let plain = &tables_in([("World/Other.md", note)])[0];
         assert_eq!((plain.heading.as_deref(), plain.name()), (None, "Other"));
+        // The one writer of a marker puts it on the line above the nth unmarked table with
+        // that first column, and the table is then the marker's.
+        let column = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let two = "Intro.\n| d2 | A |\n|---|---|\n| 1 | a |\n| 2 | b |\n\n| d2 | B |\n|---|---|\n| 1 | c |\n| 2 | d |\n";
+        let marker = Marker {
+            key: "bees".into(),
+            dice: "1d2".into(),
+            per: Per::Day,
+        };
+        let marked = mark_table(two, &column(&["d2", "1", "2"]), 1, &marker).unwrap();
+        assert_eq!(
+            marked,
+            "Intro.\n| d2 | A |\n|---|---|\n| 1 | a |\n| 2 | b |\n\n<!-- splat:rolls key=bees dice=1d2 -->\n\n| d2 | B |\n|---|---|\n| 1 | c |\n| 2 | d |\n"
+        );
+        let found = marked_tables(&marked);
+        assert_eq!((found.len(), found[0].1[1][1].as_str()), (1, "c"));
+        // The first table follows a line of words: a blank line keeps the words a paragraph.
+        assert!(
+            mark_table(two, &column(&["d2", "1", "2"]), 0, &marker)
+                .unwrap()
+                .starts_with("Intro.\n\n<!-- splat:rolls")
+        );
+        // Marked once, it is no longer an unmarked table: a second press finds none.
+        assert!(mark_table(&marked, &column(&["d2", "1", "2"]), 1, &marker).is_err());
+        assert!(mark_table(two, &column(&["d2", "1", "3"]), 0, &marker).is_err());
+        let quoted = "> | d2 | A |\n> |---|---|\n> | 1 | a |\n> | 2 | b |\n";
+        assert!(
+            mark_table(quoted, &column(&["d2", "1", "2"]), 0, &marker)
+                .unwrap_err()
+                .contains("inside a quote")
+        );
     }
 
     /// Two notes with one table (two notes from one template) in one reader keep their own

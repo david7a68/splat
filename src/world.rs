@@ -1724,6 +1724,8 @@ pub(crate) enum ChangeKind {
     Edit,
     /// One line that `Add to Log` added, in the DM's words.
     Log,
+    /// The marker `Add to roll tables` wrote above a table.
+    RollTable,
 }
 
 impl ChangeKind {
@@ -1752,6 +1754,7 @@ impl ChangeKind {
             Self::Identity(_) => UndoStep::of(Verb::Separate, file),
             Self::Edit => UndoStep::of(Verb::Change, note),
             Self::Log => UndoStep::of(Verb::Add, "Log line"),
+            Self::RollTable => UndoStep::of(Verb::Add, "roll table"),
         }
     }
 }
@@ -3214,6 +3217,46 @@ impl Reader {
             self.held.log_fields.remove(&(campaign.id, item.entry.id));
         }
         go
+    }
+
+    /// `Add to roll tables`: the marker the table reads as, written on the line above it, so
+    /// loot, journeys and the generator can roll it by its key. The key is made unique among
+    /// the campaign's tables. It reads the file now and writes only when the file still holds
+    /// what it read (`roll_table::mark_table` finds the table there by its first column).
+    fn table_marked(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        table: crate::roll_table::MarkTable,
+    ) -> Option<Go> {
+        let mut marker = table.marker;
+        let sources = index.loot_sources();
+        let taken = |key: &str| sources.tables.iter().any(|table| table.key == key);
+        if taken(&marker.key) {
+            let stem = std::mem::take(&mut marker.key);
+            marker.key = (2..)
+                .map(|n| format!("{stem}_{n}"))
+                .find(|key| !taken(key))
+                .unwrap_or(stem);
+        }
+        let result = (|| {
+            let written = self.held.texts.write(
+                campaign,
+                &item.entry.path,
+                Some(item.entry.id),
+                |before| {
+                    crate::roll_table::mark_table(before, &table.first_column, table.nth, &marker)
+                },
+            )?;
+            written.change(
+                campaign.id,
+                &item.entry.path,
+                format!("Added a roll table with the key {}.", marker.key),
+                ChangeKind::RollTable,
+            )
+        })();
+        self.written(result, item.entry.id)
     }
 
     /// A change to one World note, written or not: its result and Undo, or its error, in the

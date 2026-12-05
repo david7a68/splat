@@ -266,6 +266,9 @@ pub(crate) struct Table {
     /// An inventory table, shown by its item, quantity, equipment and attunement.
     pub compact: bool,
     pub rolls: Option<Result<crate::roll_table::Marker, String>>,
+    /// Its marker is read from its rows (`roll_table::implied_marker`), not written above it:
+    /// it rolls in the reader, and `Add to roll tables` can write its marker.
+    pub implied: bool,
     /// Its Roll button's control, when it has a roll marker: the table's first byte.
     pub control: Option<Control>,
 }
@@ -415,12 +418,14 @@ impl Block {
                     columns,
                     compact,
                     rolls,
+                    implied,
                     control: _,
                 } = &**a;
                 *rows == b.rows
                     && *columns == b.columns
                     && *compact == b.compact
                     && *rolls == b.rolls
+                    && *implied == b.implied
             }
             (Block::Fields(a), Block::Fields(b)) => a == b,
             (
@@ -1470,6 +1475,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             paragraph(&mut blocks, &mut words, &mut target, size);
             blocks.push_at(Block::Managed(name), Some(range.clone()));
             skip_to = range.end;
+            // A roll marker drawn as a managed line still belongs to the table after it.
+            rolls = crate::roll_table::rolls_marker(&parsed[range.clone()]);
             continue;
         }
         if let Some(title) = section.as_mut() {
@@ -1683,7 +1690,20 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     } else {
                         (0..rows.first().map_or(0, Vec::len)).collect()
                     };
+                    // A table with no marker that reads safely as a die table rolls as it stands.
+                    let implied = if rolls.is_none()
+                        && !compact
+                        && let Some(marker) = crate::roll_table::implied_marker(&rows)
+                    {
+                        rolls = Some(Ok(marker));
+                        true
+                    } else {
+                        false
+                    };
+                    // A marked table's empty first header shows its dice; an implied table's
+                    // header is as written, since its marker is read from it.
                     if let Some(Ok(crate::roll_table::Marker { dice, .. })) = &rolls
+                        && !implied
                         && let Some(header) = rows.first_mut().and_then(|row| row.first_mut())
                         && header.trim().is_empty()
                     {
@@ -1704,6 +1724,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                             compact,
                             control,
                             rolls: rolls.take(),
+                            implied,
                         })),
                         Some(range),
                         std::mem::take(&mut row_starts),

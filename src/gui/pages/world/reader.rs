@@ -424,7 +424,7 @@ pub(crate) fn render_reader(
                 item,
                 shown,
                 &facts,
-                compact,
+                (compact, writable),
                 (&scroll, &landing, &find),
                 cx,
             )
@@ -635,6 +635,7 @@ fn text_editor(
         }
         cx.notify();
     });
+    let on_table = table_acts(host, id, cx);
     // One note, one history: World's editor and Lookup's report the DM's edits and steps to
     // the note's one draft (`world::texts`), and each follows the draft's logged changes.
     let snapshot = move |root: &mut SplatRoot| host.reader(root).texts().snapshot(campaign_id, id);
@@ -652,6 +653,7 @@ fn text_editor(
     .lands(landing)
     .find(find)
     .on_note_link(follow)
+    .on_table(move |act, window, cx| on_table(&act, window, cx))
     .on_edit(move |edit, base, _, cx| {
         on_edit
             .update(cx, |root, cx| {
@@ -1746,7 +1748,7 @@ fn note_text(
     item: &Item,
     shown: (std::sync::Arc<ContentIndex>, usize),
     facts: &BodyFacts,
-    compact: bool,
+    (compact, writable): (bool, bool),
     (scroll, landing, find): (
         &gpui::ScrollHandle,
         &kit::markdown::Landing,
@@ -1777,6 +1779,9 @@ fn note_text(
         }
         cx.notify();
     });
+    // A table's `Add to roll tables` and `Add to Log`, where the note is the campaign's to
+    // change: the host's reader acts on this note (`world::Reader::press_table`).
+    let on_table = writable.then(|| table_acts(host, id, cx));
     // Each host's own id: a table's typed roll and result belong to the reader that asked
     // (`roll_table::roll_state`), so Lookup never shows World's.
     let name = match host {
@@ -1793,6 +1798,7 @@ fn note_text(
             Links {
                 on_note: std::rc::Rc::new(follow),
                 on_named: None,
+                on_table,
                 at_top: false,
                 landing: Some(landing.clone()),
                 find: Some(find.clone()),
@@ -1801,12 +1807,40 @@ fn note_text(
         .into_any_element()
 }
 
+/// The acts under a roll table in note `id`'s words, which the host's reader takes
+/// (`world::Reader::press_table`): `Add to roll tables` and `Add to Log`.
+fn table_acts(host: Host, id: Uuid, cx: &mut Context<SplatRoot>) -> OnTable {
+    std::rc::Rc::new(cx.listener(
+        move |root: &mut SplatRoot, act: &crate::roll_table::TableAct, _, cx| {
+            if let Some((campaign, index)) = super::world(root)
+                && let Some(position) = index.position(id)
+                && let Some(nav) = host.reader(root).press_table(
+                    act.clone(),
+                    &index.items[position],
+                    &index,
+                    Some(&campaign),
+                )
+            {
+                host.take_nav(root, nav, &index);
+            }
+            cx.notify();
+        },
+    ))
+}
+
+/// A handler of a press under a roll table.
+pub(crate) type OnTable =
+    std::rc::Rc<dyn Fn(&crate::roll_table::TableAct, &mut Window, &mut gpui::App)>;
+
 /// What a plain note's links do in one reader, and where its words start.
 pub(crate) struct Links {
     /// Follows a note link.
     pub on_note: crate::gui::pages::reader::entry::OnNote,
     /// Takes a bold name, when given (else it goes to Lookup).
     pub on_named: Option<crate::gui::pages::reader::entry::OnNote>,
+    /// Acts on a press under a roll table, when given (`Markdown::on_table`): with none, a
+    /// table offers neither `Add to roll tables` nor `Add to Log`.
+    pub on_table: Option<OnTable>,
     /// The pane's side of its typed jump to a heading, when the reader is a pane's that
     /// navigates (World's, Lookup's): only its own jump lands here.
     pub landing: Option<kit::markdown::Landing>,
@@ -1888,6 +1922,7 @@ impl RenderOnce for NoteSections {
                 Links {
                     on_note,
                     on_named,
+                    on_table,
                     landing,
                     find,
                     at_top,
@@ -1923,6 +1958,9 @@ impl RenderOnce for NoteSections {
         }
         if let Some(on_named) = on_named {
             markdown = markdown.on_named(move |words, window, cx| on_named(words, window, cx));
+        }
+        if let Some(on_table) = on_table {
+            markdown = markdown.on_table(move |act, window, cx| on_table(&act, window, cx));
         }
         markdown.into_any_element()
     }

@@ -45,8 +45,12 @@ order wins. Missing or invalid tables fall back to the built-in lists.
 
 ## Make a table rollable
 
-Put a roll marker above the table. Use numbers or ranges in the first column
-and cover every result the dice can roll.
+A table rolls in World and Lookup when its first column holds a die's ranges
+(`1-2`, `3`, `4-6`) that cover every result, or when its header names the dice
+(`d6`). Loot, journeys and the NPC generator need the table's key: select
+**Add to roll tables** under the table, and Splat writes a roll marker above
+it. You can also write the marker yourself. Use numbers or ranges in the first
+column and cover every result the dice can roll.
 
 ```markdown
 <!-- splat:rolls key=gifts dice=1d6 -->
@@ -57,8 +61,9 @@ and cover every result the dice can roll.
 | 4-6 | A potion |
 ```
 
-Select **Roll** or type a result from your own dice. During a fight, the result
-goes in the run log and can be undone. In Timeline, **Roll for encounters** on
+Select **Roll** or type a result from your own dice. The result stays under
+the table, with **Copy** and **Add to Log**, until the next roll or a change to
+the note. During a fight, the result goes in the run log and can be undone. In Timeline, **Roll for encounters** on
 a Travel row uses the campaign's marked encounter tables. Results stay with
 that journey. If a result links an encounter, you can add it to the plan.
 

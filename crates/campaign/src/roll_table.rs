@@ -394,6 +394,149 @@ fn fault_count_keeps_valid_tables_and_counts_each_invalid_table_once() {
     assert_eq!(fault_count(&fortnight.replace("1-4", "2-4")), 2);
 }
 
+/// The die sizes a table's first column alone can imply (`implied_marker`).
+const DIE_SIZES: [i64; 7] = [4, 6, 8, 10, 12, 20, 100];
+
+/// A table with no marker that rolls as it stands, and the marker it reads as: its first
+/// column's header names its dice (`d6`, `2d6`) and its rows cover them, or its first column is
+/// numbers and ranges that cover 1 to a die's size (4, 6, 8, 10, 12, 20 or 100) with no gap and
+/// no overlap. It needs two rows at least. Any other table is a plain table: Splat makes no
+/// guess. Its key comes from its second column's header (`implied_key`).
+pub fn implied_marker(rows: &[Vec<String>]) -> Option<Marker> {
+    if rows.len() < 3 {
+        return None;
+    }
+    let dice = match header_dice(rows.first()?.first()?) {
+        Some(dice) => dice,
+        None => {
+            let high = rows
+                .iter()
+                .skip(1)
+                .map(|row| Some(parse_range(row.first()?)?.1))
+                .collect::<Option<Vec<i64>>>()?
+                .into_iter()
+                .max()?;
+            if !DIE_SIZES.contains(&high) {
+                return None;
+            }
+            format!("1d{high}")
+        }
+    };
+    table_rows(&dice, rows).ok()?;
+    Some(Marker {
+        key: implied_key(rows),
+        dice,
+        per: Per::Day,
+    })
+}
+
+/// A header cell that names plain dice, `d6`, `1d6` or `2d6`, as the marker writes them.
+fn header_dice(cell: &str) -> Option<String> {
+    let cell = cell.trim().to_lowercase();
+    let (count, sides) = cell.split_once('d')?;
+    let count = if count.is_empty() {
+        1
+    } else {
+        count.parse::<u32>().ok()?
+    };
+    let sides = sides.parse::<u32>().ok()?;
+    (count > 0 && sides > 1).then(|| format!("{count}d{sides}"))
+}
+
+/// A table's key from its second column's header: its letters and digits in lower case, with
+/// `_` between words (`Gifts on the road` is `gifts_on_the_road`), or `table`.
+pub fn implied_key(rows: &[Vec<String>]) -> String {
+    let words = rows
+        .first()
+        .and_then(|row| row.get(1))
+        .map(|cell| {
+            cell.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+                .join("_")
+        })
+        .unwrap_or_default();
+    if words.is_empty() {
+        "table".to_owned()
+    } else {
+        words
+    }
+}
+
+/// The marker line that makes the table under it a roll table, as a note keeps it.
+pub fn marker_line(marker: &Marker) -> String {
+    format!("{ROLLS_MARKER}key={} dice={} -->", marker.key, marker.dice)
+}
+
+/// `body` with `marker` on the line above a table that has none: the `nth` such table whose
+/// first column (its header first) is `first_column`. The one writer of a marker. It refuses
+/// when the note holds no such table now, and when the table does not start its own line (in a
+/// quote or a list), where a marker line would change what is around it.
+pub fn mark_table(
+    body: &str,
+    first_column: &[String],
+    nth: usize,
+    marker: &Marker,
+) -> Result<String, String> {
+    let mut found = Vec::new();
+    let mut marked = false;
+    let mut table: Option<(usize, Vec<String>)> = None;
+    let mut cell: Option<String> = None;
+    let mut first_cell = false;
+    for (event, range) in Parser::new_ext(body, Options::ENABLE_TABLES).into_offset_iter() {
+        match event {
+            Event::Html(ref text) if table.is_none() => marked = rolls_marker(text).is_some(),
+            Event::Start(Tag::Table(_)) => table = Some((range.start, Vec::new())),
+            Event::Start(Tag::TableHead | Tag::TableRow) => first_cell = true,
+            Event::Start(Tag::TableCell) => {
+                cell = std::mem::take(&mut first_cell).then(String::new);
+            }
+            Event::Text(ref text) | Event::Code(ref text) => {
+                if let Some(cell) = &mut cell {
+                    cell.push_str(text);
+                }
+            }
+            Event::End(TagEnd::TableCell) => {
+                if let (Some(words), Some((_, column))) = (cell.take(), &mut table) {
+                    column.push(words.trim().to_owned());
+                }
+            }
+            Event::End(TagEnd::Table) => {
+                if let Some((start, column)) = table.take()
+                    && !std::mem::take(&mut marked)
+                    && column == first_column
+                {
+                    found.push(start);
+                }
+            }
+            Event::Start(_) if table.is_none() => marked = false,
+            _ => {}
+        }
+    }
+    let Some(&start) = found.get(nth) else {
+        return Err("The table is not in the note as Splat read it. Nothing was written.".into());
+    };
+    let line_start = body[..start].rfind('\n').map_or(0, |at| at + 1);
+    if line_start != start {
+        return Err(format!(
+            "Splat cannot mark a table inside a quote or a list. Put {} on the line above it.",
+            marker_line(marker)
+        ));
+    }
+    let gap = if start == 0 || body[..start].ends_with("\n\n") {
+        ""
+    } else {
+        "\n"
+    };
+    Ok(format!(
+        "{}{gap}{}\n\n{}",
+        &body[..start],
+        marker_line(marker),
+        &body[start..]
+    ))
+}
+
 fn parse_range(cell: &str) -> Option<(i64, i64)> {
     let cell = cell.trim();
     if let Ok(value) = cell.parse() {
