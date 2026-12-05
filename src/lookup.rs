@@ -280,6 +280,12 @@ fn text_read() {
     TEXTS_READ.with(|count| count.set(count.get() + 1));
 }
 
+/// Counts each World note a place-loop walk steps on (`find_place_loops`).
+fn place_walked() {
+    #[cfg(test)]
+    PLACES_WALKED.with(|count| count.set(count.get() + 1));
+}
+
 /// Counts each target that the mention scan visits for a text (`find_mentions`).
 fn target_visited() {
     #[cfg(test)]
@@ -290,6 +296,7 @@ fn target_visited() {
 thread_local! {
     static TEXTS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static TARGETS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PLACES_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A hash of a file's whole text, for comparing a file with the one the index read.
@@ -366,9 +373,12 @@ pub struct ContentIndex {
     inside: HashMap<Uuid, Vec<usize>>,
     /// The dated entries that concern each entry, oldest first.
     history: HashMap<Uuid, Vec<usize>>,
-    /// World entries whose `In` chain leads back to themselves. Each one's list row shows
-    /// `Place loop`; the reader shows the loop's warning from `errors`.
-    place_loop: HashSet<Uuid>,
+    /// World entries whose `In` chain leads back to themselves, each with its loop (in
+    /// `place_loops`) and its place in it. Each one's list row shows `Place loop`; its reader
+    /// shows the loop's warning (`place_loop_words`), made only when asked.
+    place_loop: HashMap<Uuid, (usize, usize)>,
+    /// Each place loop's notes, in `In` order.
+    place_loops: Vec<Vec<usize>>,
     /// What the campaign's files looked like just before this was read.
     files_seen: u64,
     pub errors: Vec<String>,
@@ -1117,11 +1127,16 @@ impl ContentIndex {
         index.session_names = session_names;
         index.mentions = index.find_mentions();
         // Relations and history are read once, so a reader does no search on each frame.
-        for at in index.world.clone() {
-            if let Some(place) = index.parent(at) {
+        // Each World note's place, read once: the places inside each note and the place
+        // loops are made from these.
+        let parents: Vec<Option<usize>> = index.world.iter().map(|&at| index.parent(at)).collect();
+        for (&at, place) in index.world.iter().zip(&parents) {
+            if let Some(place) = *place {
                 let id = index.items[place].entry.id;
                 index.inside.entry(id).or_default().push(at);
             }
+        }
+        for at in index.world.clone() {
             let groups = index.find_groups(&index.items[at].entry);
             for group in groups.iter().filter_map(|(_, group)| *group) {
                 if group != at {
@@ -1140,9 +1155,7 @@ impl ContentIndex {
                 index.history.insert(id, history);
             }
         }
-        let (in_loop, loops) = index.place_loops();
-        index.place_loop = in_loop;
-        index.errors.extend(loops);
+        index.find_place_loops(&parents);
         Ok(index)
     }
 
@@ -1658,44 +1671,70 @@ impl ContentIndex {
 
     /// Whether this world entry's `In` chain leads back to it.
     pub(crate) fn in_place_loop(&self, id: Uuid) -> bool {
-        self.place_loop.contains(&id)
+        self.place_loop.contains_key(&id)
     }
 
-    /// The entries in a place loop, and one warning for each.
-    fn place_loops(&self) -> (HashSet<Uuid>, Vec<String>) {
-        let starts: Vec<usize> = self
-            .world
-            .iter()
-            .copied()
-            .filter(|&start| {
-                std::iter::successors(self.parent(start), |&at| self.parent(at))
-                    .take(self.world.len())
-                    .any(|at| at == start)
-            })
+    /// The warning of the place loop this note is in, from this note round the loop:
+    /// `A is in B, and B is in A. Change one of them.` Made for the one note asked about.
+    pub(crate) fn place_loop_words(&self, id: Uuid) -> Option<String> {
+        let &(number, start) = self.place_loop.get(&id)?;
+        let notes = &self.place_loops[number];
+        let name = |turn: usize| {
+            self.items[notes[(start + turn) % notes.len()]]
+                .entry
+                .name
+                .as_str()
+        };
+        let parts: Vec<String> = (0..notes.len())
+            .map(|turn| format!("{} is in {}", name(turn), name(turn + 1)))
             .collect();
-        let in_loop = starts.iter().map(|&at| self.items[at].entry.id).collect();
-        let warnings = starts
-            .into_iter()
-            .map(|start| {
-                let mut at = start;
-                let mut parts = Vec::new();
-                for _ in 0..self.world.len() {
-                    let Some(parent) = self.parent(at) else {
-                        break;
-                    };
-                    parts.push(format!(
-                        "{} is in {}",
-                        self.items[at].entry.name, self.items[parent].entry.name
-                    ));
-                    if parent == start {
+        Some(format!("{}. Change one of them.", parts.join(", and ")))
+    }
+
+    /// The place loops among the World notes, from each note's place (`parents`, in `world`'s
+    /// order), in one pass: each note is walked once, as on the path of a walk or done. A walk
+    /// that comes back to a note on its own path has found a loop; one that reaches a done note
+    /// or a note with no place ends.
+    fn find_place_loops(&mut self, parents: &[Option<usize>]) {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Seen {
+            Not,
+            OnPath(usize),
+            Done,
+        }
+        // A place that is not a World note ends a walk.
+        let doc_of = |at: usize| self.world.binary_search(&at).ok();
+        let mut seen = vec![Seen::Not; self.world.len()];
+        let mut path: Vec<usize> = Vec::new();
+        for start in 0..self.world.len() {
+            path.clear();
+            let mut doc = Some(start);
+            while let Some(here) = doc {
+                place_walked();
+                match seen[here] {
+                    Seen::Done => break,
+                    Seen::OnPath(from) => {
+                        let notes: Vec<usize> =
+                            path[from..].iter().map(|&doc| self.world[doc]).collect();
+                        let number = self.place_loops.len();
+                        for (turn, &at) in notes.iter().enumerate() {
+                            self.place_loop
+                                .insert(self.items[at].entry.id, (number, turn));
+                        }
+                        self.place_loops.push(notes);
                         break;
                     }
-                    at = parent;
+                    Seen::Not => {
+                        seen[here] = Seen::OnPath(path.len());
+                        path.push(here);
+                        doc = parents[here].and_then(doc_of);
+                    }
                 }
-                format!("{}. Change one of them.", parts.join(", and "))
-            })
-            .collect();
-        (in_loop, warnings)
+            }
+            for &doc in &path {
+                seen[doc] = Seen::Done;
+            }
+        }
     }
 
     /// The items of the files that have `key`, one for each file.
@@ -4594,24 +4633,64 @@ mod tests {
 
     #[test]
     fn a_place_inside_itself_is_reported_and_still_listed() {
-        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        let note = |id, name, parent: Uuid| {
+        let note = |id: Uuid, name: &str, parent: Uuid| {
             entry_note(
                 id,
                 name,
                 &format!("  type: location\n  in: {{id: {parent}}}"),
             )
         };
-        let (first, second) = (note(a, "A", b), note(b, "B", a));
-        let (_dir, campaign) = campaign_with(&[
-            ("Locations/A.md", first.as_str()),
-            ("Locations/B.md", second.as_str()),
-        ]);
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        assert_eq!(index.errors.len(), 2, "{:?}", index.errors);
-        assert_eq!(
-            index.world_groups("")[&(1, "Locations".to_owned())].len(),
-            2
+        // A and B are each in the other; a chain of rooms leads into the loop, each in the one
+        // before. Each note is walked once, whatever the chain's length (#1100).
+        let mut walked = Vec::new();
+        for rooms in [10, 200] {
+            let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+            let ids: Vec<Uuid> = (0..rooms).map(|_| Uuid::new_v4()).collect();
+            let mut notes = vec![
+                ("Locations/A.md".to_owned(), note(a, "A", b)),
+                ("Locations/B.md".to_owned(), note(b, "B", a)),
+            ];
+            for (at, id) in ids.iter().enumerate() {
+                let parent = if at == 0 { a } else { ids[at - 1] };
+                notes.push((
+                    format!("Locations/Room {at}.md"),
+                    note(*id, &format!("Room {at}"), parent),
+                ));
+            }
+            let notes: Vec<(&str, &str)> = notes
+                .iter()
+                .map(|(path, text)| (path.as_str(), text.as_str()))
+                .collect();
+            let (_dir, campaign) = campaign_with(&notes);
+            let before = PLACES_WALKED.with(std::cell::Cell::get);
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            walked.push(PLACES_WALKED.with(std::cell::Cell::get) - before);
+            assert!(index.errors.is_empty(), "{:?}", index.errors);
+            assert_eq!(
+                index.place_loop_words(a).as_deref(),
+                Some("A is in B, and B is in A. Change one of them."),
+                "each note's warning starts at the note"
+            );
+            assert_eq!(
+                index.place_loop_words(b).as_deref(),
+                Some("B is in A, and A is in B. Change one of them.")
+            );
+            assert!(
+                ids.iter().all(|&id| !index.in_place_loop(id)),
+                "a room that leads into the loop is not in it"
+            );
+            assert_eq!(
+                index.world_groups("")[&(1, "Locations".to_owned())].len(),
+                rooms + 2
+            );
+        }
+        // Each note is stepped on once, and a walk that meets one again steps once more.
+        assert!(
+            walked
+                .iter()
+                .zip([10, 200])
+                .all(|(&walked, rooms)| walked <= 2 * (rooms + 2)),
+            "the place check walks each note a bounded number of times: {walked:?}"
         );
     }
 

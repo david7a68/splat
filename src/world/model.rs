@@ -389,11 +389,9 @@ impl Reader {
         let warnings = index
             .errors
             .iter()
-            .filter(|error| {
-                error.starts_with(&format!("{}:", item.entry.path))
-                    || error.starts_with(&format!("{} is in ", item.entry.name))
-            })
+            .filter(|error| error.starts_with(&format!("{}:", item.entry.path)))
             .cloned()
+            .chain(index.place_loop_words(item.entry.id))
             .collect();
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         let has_prose = self.has_prose(item, index);
