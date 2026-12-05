@@ -2517,8 +2517,9 @@ fn a_list_keeps_its_place_after_a_visit() {
         Some(place),
         "Timeline: the list without its search is where it was"
     );
-    // Sessions, half a row in (a real column's scroll): another campaign, then back. The row
-    // and the pixels into it come back.
+    // Sessions, half a row in (a real column's scroll): another campaign, then back, with two
+    // sessions written meanwhile (one sorts above the row, one below). The row and the pixels into
+    // it come back: from the new layout, not the rows' old bounds.
     shell.click("Session");
     shell.settle();
     let name = first(&mut shell, Page::Sessions);
@@ -2539,9 +2540,22 @@ fn a_list_keeps_its_place_after_a_visit() {
             cx.notify();
         });
         shell.settle();
+        if campaign == Some(other) {
+            for (number, date) in [(0_u32, "2025-12-31"), (21, "2026-01-21")] {
+                std::fs::write(
+                    sessions.join(format!("Session {number}.md")),
+                    format!(
+                        "---\nsession_id: {}\nsession_number: {number}\nsession_title: Road {number}\nsession_date: {date}\n---\n\nNotes.\n",
+                        uuid::Uuid::from_u128(0x5e55_0000 + u128::from(number))
+                    ),
+                )
+                .expect("a session note");
+            }
+        }
     }
+    shell.update(|root, _, _| root.app.sessions.refresh());
     wait_for(&mut shell, "the sessions are read again", |root| {
-        !root.app.sessions.gv_list_rows().is_empty()
+        root.app.sessions.gv_list_rows().len() == 22
     });
     shell.settle();
     assert_eq!(
