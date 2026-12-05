@@ -30,6 +30,8 @@ pub struct KeyList {
     active_id: Option<SharedString>,
     /// The object whose row menu this list opened (`Keys::rows`).
     menu: Option<SharedString>,
+    /// The list's element id, as it last drew: its rows' menus are named from it.
+    id: Option<ElementId>,
 }
 
 /// What a key did to the list.
@@ -453,7 +455,6 @@ impl<V: 'static> Keys<V> {
     fn command(
         &self,
         view: &mut V,
-        list_id: &ElementId,
         key: RowKey,
         row: Option<usize>,
         window: &mut Window,
@@ -474,8 +475,12 @@ impl<V: 'static> Keys<V> {
                 return false;
             };
             self.choose(view, row);
-            (self.owner)(view).menu = Some(id.clone());
-            super::menu::open_popup(menu_id(list_id, &id), window, cx);
+            let list = (self.owner)(view);
+            let Some(list_id) = list.id.clone() else {
+                return false;
+            };
+            list.menu = Some(id.clone());
+            super::menu::open_popup(menu_id(&list_id, &id), window, cx);
             return true;
         }
         let Some(at) = commands.iter().position(|command| command.key == Some(key)) else {
@@ -527,30 +532,27 @@ impl<V: 'static> Keys<V> {
         Some(menu.into_any_element())
     }
 
-    /// The handler of keys typed in the field (`from_field`) or in the list `list_id`.
+    /// The handler of keys typed in the field (`from_field`) or in the list.
     fn handler(
         &self,
         from_field: bool,
-        list_id: Option<ElementId>,
         cx: &mut Context<V>,
     ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
         let keys = self.clone();
         cx.listener(move |view, event: &KeyDownEvent, window, cx| {
             let keystroke = &event.keystroke;
-            // The row commands work from the list; in the field Delete, F2 and Ctrl+C are the
-            // field's.
-            if let Some(list_id) = &list_id {
-                let ctrl = keystroke.modifiers.secondary(cx);
-                let found =
-                    super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl);
-                if let Some(key) = found.filter(|key| !matches!(key, RowKey::Move | RowKey::Open))
-                {
-                    if keys.command(view, list_id, key, None, window, cx) {
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                    return;
+            // The row commands work from the list. In the search field only the menu does (on
+            // the active row): Delete, F2 and Ctrl+C are the field's.
+            let ctrl = keystroke.modifiers.secondary(cx);
+            let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
+                .filter(|key| !matches!(key, RowKey::Move | RowKey::Open))
+                .filter(|key| !from_field || *key == RowKey::Menu);
+            if let Some(key) = found {
+                if keys.command(view, key, None, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
                 }
+                return;
             }
             keys.follow(view);
             let moves = matches!(
@@ -585,7 +587,7 @@ impl<V: 'static> Keys<V> {
     /// `field` (the list's search) with the list's keys: Up, Down, Page Up, Page Down and Enter
     /// (`TextField::list_keys`: none while an input method composes).
     pub fn field(&self, field: super::TextField, cx: &mut Context<V>) -> Div {
-        div().child(field.list_keys(self.handler(true, None, cx)))
+        div().child(field.list_keys(self.handler(true, cx)))
     }
 
     /// Each row as the list draws it: the page's row, the ring of the active row while the list
@@ -636,11 +638,10 @@ impl<V: 'static> Keys<V> {
                         return frame.into_any_element();
                     }
                     let gesture = |key: RowKey| {
-                        let (keys, list_id, entity) =
-                            (keys.clone(), list_id.clone(), entity.clone());
+                        let (keys, entity) = (keys.clone(), entity.clone());
                         move |window: &mut Window, cx: &mut App| {
                             let _ = entity.update(cx, |view, cx| {
-                                if keys.command(view, &list_id, key, Some(at), window, cx) {
+                                if keys.command(view, key, Some(at), window, cx) {
                                     cx.notify();
                                 }
                             });
@@ -689,8 +690,9 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         self.follow(view);
+        (self.owner)(view).id = Some(id.clone());
         let rows = self.framed(&id, view, rows, cx);
-        let handler = self.handler(false, Some(id.clone()), cx);
+        let handler = self.handler(false, cx);
         (self.owner)(view).draw(id, name, row_height, (self.count, self.page), rows, handler)
     }
 
@@ -706,8 +708,9 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         self.follow(view);
+        (self.owner)(view).id = Some(id.clone());
         let rows = self.framed(&id, view, rows, cx);
-        let handler = self.handler(false, Some(id.clone()), cx);
+        let handler = self.handler(false, cx);
         (self.owner)(view).fill(id, name, self.count, rows, handler)
     }
 }
