@@ -949,11 +949,12 @@ the primary Save; the others keep their drafts with a secondary Save. Unsaved,
 Saved and errors keep that left slot. When one cause blocks several controls, state it once at the cause: the
 save row, run strip or recording row. Other controls use its hover text and accessible description. The rail
 never repeats the sentence. Its campaign switcher keeps its height and a lock; the popup starts with the
-reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter; in a
-narrow column its choices wrap. Its last item is the command `Add campaign` (the same words as the page's
-Add campaign button: both open the same form); with no campaign it is the one item. It stays on one line with `S` on
-each side: it uses `Small`, the type of the switcher's own words, because the menu's Strong type does not fit the
-column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
+reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter. It
+lists the DM's campaigns first, the open one checked, then after a rule `No campaign` and the command `Add
+campaign` (the same words as the page's Add campaign button: both open the same form); with no campaign the
+command is the one item. Every row keeps one line with `S` on each side, in `Small`, the type of the
+switcher's own words: a long name is cut at its end and is whole on hover and in its accessible name
+(`Dropdown::one_line`), so twelve campaigns stay twelve rows in the narrowest column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
 reason after Unsaved and Discard in the save row. While Save is blocked, Discard is the one way out, so the reason
 says `Discard to switch campaign.`; while Save is open it says `Save or discard to switch campaign.` Reserve its height so the first edit moves no content. Run
 settings keep their full save actions on a second line at the right edge, so neither action is cut short.

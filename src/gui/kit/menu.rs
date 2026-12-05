@@ -454,6 +454,10 @@ pub struct MenuItem {
     detail: Option<SharedString>,
     destructive: bool,
     rule_before: bool,
+    /// Its words keep one line, cut at the end, and are whole on hover (`one_line`).
+    one_line: bool,
+    /// Its words in `Small` (a small drop-down's list).
+    small: bool,
     key: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -479,6 +483,8 @@ impl MenuItem {
             detail: None,
             destructive: false,
             rule_before: false,
+            one_line: false,
+            small: false,
             key: None,
             on_click: None,
         }
@@ -524,6 +530,14 @@ impl MenuItem {
     /// Red words (Remove, Delete).
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
+        self
+    }
+
+    /// Its words keep one line in any room: a long name is cut at its end, and is whole on
+    /// hover and in its accessible name (the DM's names in a narrow menu, such as the rail's
+    /// campaign switcher).
+    pub fn one_line(mut self) -> Self {
+        self.one_line = true;
         self
     }
 
@@ -614,15 +628,23 @@ impl MenuItem {
                         }),
                 )
             })
-            // The words keep one line while the layer's room allows; a narrow room wraps them
-            //.
+            // The words keep one line while the layer's room allows; a narrow room wraps them,
+            // or cuts them at their end for a one-line item, whole on hover.
+            .when(self.one_line, |row| {
+                row.tooltip(tip(self.label.clone()))
+            })
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().ty(Type::Body).child(self.label.clone()))
+                    .child(
+                        div()
+                            .ty(if self.small { Type::Small } else { Type::Body })
+                            .when(self.one_line, |words| words.truncate())
+                            .child(self.label.clone()),
+                    )
                     .when_some(note, |words, note| {
                         words.child(super::text::text(Type::Small, c.muted, note))
                     }),
@@ -875,6 +897,7 @@ pub struct Dropdown {
     locked_look: bool,
     focus: bool,
     small: bool,
+    one_line: bool,
     on_select: Option<super::OnIndex>,
 }
 
@@ -924,14 +947,22 @@ impl Dropdown {
             locked_look: false,
             focus: false,
             small: false,
+            one_line: false,
             on_select: None,
         }
     }
 
-    /// Its words in `Small` (the rail's campaign switcher, two lines of a long name); by
-    /// default they are `Body`, as a text field's are.
+    /// Its words in `Small`, in the control and in its list (the rail's campaign switcher, two
+    /// lines of a long name); by default they are `Body`, as a text field's are.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// Each choice keeps one line, cut at its end and whole on hover (`MenuItem::one_line`): a
+    /// list of the DM's names in a narrow column.
+    pub fn one_line(mut self) -> Self {
+        self.one_line = true;
         self
     }
 
@@ -1105,6 +1136,8 @@ impl RenderOnce for Dropdown {
                 // The tests' name for the row; its identity stays its value.
                 item.element = Some(format!("choice-{index}").into());
                 item.rule_before = index > 0 && self.groups.contains(&index);
+                item.one_line = self.one_line;
+                item.small = self.small;
                 item.blocked = self
                     .locks
                     .iter()
@@ -1117,7 +1150,11 @@ impl RenderOnce for Dropdown {
                 })
             })
             .collect();
-        choices.extend(self.extra);
+        let small = self.small;
+        choices.extend(self.extra.into_iter().map(|mut item| {
+            item.small = small;
+            item
+        }));
         let column = div()
             .flex()
             .flex_col()

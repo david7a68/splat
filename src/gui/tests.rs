@@ -272,14 +272,68 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     assert!(!form_open(&mut shell), "Escape cancels the form");
 }
 
-/// The campaign switcher's menu opens from the rail and changes the campaign.
+/// The campaign switcher's menu opens from the rail and changes the campaign. At the smallest
+/// window, with 12 campaigns and a long name: the campaigns come first, one line each and
+/// inside the window, then `No campaign` and `Add campaign` after them.
 #[test]
 fn the_switcher_changes_the_campaign() {
-    let mut shell = Shell::new("gpui-switcher", Seed::Campaign);
+    let mut shell = Shell::with_size("gpui-switcher", Seed::Campaign, size(px(960.0), px(1080.0)));
     let before = shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(before.as_deref(), Some("The Emberfall Marches"));
+    const LONG: &str = "The Lanterns Under the Ninefold Bridges of the Ashen Reach";
+    let names: Vec<String> = std::iter::once(LONG.to_owned())
+        .chain((1..=8).map(|n| format!("Campaign {n:02}")))
+        .collect();
+    shell.update(|root, _, cx| {
+        let active = root.app.campaigns.active_campaign().expect("a campaign");
+        let parent = active.path.parent().expect("its parent folder").to_owned();
+        for (at, name) in names.iter().enumerate() {
+            let campaign = crate::persistence::Campaign {
+                id: uuid::Uuid::new_v4(),
+                name: name.clone(),
+                path: parent.join(format!("more-{at}")),
+                dndbeyond_campaign_id: None,
+                dndbeyond_campaign_name: None,
+            };
+            std::fs::create_dir_all(&campaign.path).expect("its folder");
+            crate::content_workspace::CampaignDocument::new(&campaign)
+                .expect("its manifest")
+                .save()
+                .expect("its Campaign.md");
+            root.app.campaigns.open_for_test(&campaign);
+        }
+        root.app.campaigns.choose(Some(active.id));
+        cx.notify();
+    });
+    assert_eq!(shell.read(|root| root.app.campaigns.all().len()), 12);
     shell.click("id:active-campaign");
-    shell.capture("gpui-switcher__01-menu__1200x800");
+    shell.capture("gpui-switcher__01-menu__960x1080");
+    let row = |shell: &mut Shell, name: &str| {
+        shell
+            .bounds(name)
+            .unwrap_or_else(|| panic!("the menu row {name}"))
+    };
+    let none = row(&mut shell, "No campaign");
+    let add = row(&mut shell, "Add campaign");
+    assert!(none.bottom() <= add.top(), "Add campaign is the last item");
+    let short = row(&mut shell, "Quiet Harbor");
+    assert_eq!(add.size.height, short.size.height, "Add campaign keeps one line");
+    for name in names
+        .iter()
+        .map(String::as_str)
+        .chain(["The Emberfall Marches", "Quiet Harbor"])
+    {
+        let campaign = row(&mut shell, name);
+        assert!(
+            campaign.bottom() <= none.top(),
+            "{name} comes before No campaign"
+        );
+        assert_eq!(campaign.size.height, short.size.height, "{name} keeps one line");
+        assert!(
+            campaign.right() <= px(960.0),
+            "{name} stays inside the window: {campaign:?}"
+        );
+    }
     shell.click("Quiet Harbor");
     let after = shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(after.as_deref(), Some("Quiet Harbor"));
