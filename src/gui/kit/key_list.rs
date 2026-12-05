@@ -332,6 +332,25 @@ impl<V: 'static> RowCommand<V> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The rows this thread's key lists asked about (an id, a position) or drew: a test counts
+    /// the work of a key press itself.
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one row of work (`VISITS`).
+fn visit() {
+    #[cfg(test)]
+    VISITS.with(|visits| visits.set(visits.get() + 1));
+}
+
+/// The rows visited since the last call, and start counting again.
+#[cfg(test)]
+pub fn take_visits() -> usize {
+    VISITS.with(|visits| visits.replace(0))
+}
+
 /// A page list's rows by their objects: each row's id, where an id's row is now, and what each
 /// row's object can do.
 struct Rows<V> {
@@ -404,8 +423,14 @@ impl<V: 'static> Keys<V> {
         commands: impl Fn(&mut V, usize) -> Vec<RowCommand<V>> + 'static,
     ) -> Self {
         self.rows = Some(Rc::new(Rows {
-            id: Box::new(id),
-            position: Box::new(position),
+            id: Box::new(move |view, row| {
+                visit();
+                id(view, row)
+            }),
+            position: Box::new(move |view, id| {
+                visit();
+                position(view, id)
+            }),
             commands: Box::new(commands),
         }));
         self
@@ -648,6 +673,7 @@ impl<V: 'static> Keys<V> {
             range
                 .zip(drawn)
                 .map(|(at, row)| {
+                    visit();
                     let c = colors();
                     let mut frame = div()
                         .id(ElementId::NamedChild(

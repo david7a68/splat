@@ -856,10 +856,19 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
 
 /// A Timeline of 60 events, `Stop 00` to `Stop 59`, in a `window` of its own, on its page.
 fn long_timeline(name: &str, window: gpui::Size<gpui::Pixels>) -> (Shell, Vec<String>) {
+    long_timeline_of(name, window, 60)
+}
+
+/// A Timeline of `count` events, `Stop 00` on.
+fn long_timeline_of(
+    name: &str,
+    window: gpui::Size<gpui::Pixels>,
+    count: usize,
+) -> (Shell, Vec<String>) {
     let mut shell = Shell::with_size(name, Seed::Campaign, window);
     let ids: Vec<String> = shell.update(|root, _, _| {
         let book = &mut root.app.timeline;
-        (0..60)
+        (0..count)
             .map(|at| {
                 let id = book.add(Kind::Event, None);
                 book.event_mut(&id).unwrap().title = format!("Stop {at:02}");
@@ -870,6 +879,27 @@ fn long_timeline(name: &str, window: gpui::Size<gpui::Pixels>) -> (Shell, Vec<St
     shell.click("Timeline");
     shell.settle();
     (shell, ids)
+}
+
+/// A key in the event list costs the rows on screen (`kit::Keys`), not the timeline's
+/// length: the same keys visit as many rows at 5,000 events as at 10,000.
+#[test]
+fn a_key_in_a_long_list_costs_the_rows_on_screen() {
+    let visits = |count: usize| {
+        let (mut shell, _) =
+            long_timeline_of(&format!("timeline-keys-{count}"), size(px(1200.0), px(800.0)), count);
+        shell.update(|root, window, cx| {
+            let list = root.pages.timeline.list.focus_handle(cx);
+            window.focus(&list, cx);
+        });
+        shell.press("down");
+        crate::gui::kit::key_list::take_visits();
+        shell.press("down pagedown end up home");
+        crate::gui::kit::key_list::take_visits()
+    };
+    let (small, large) = (visits(5_000), visits(10_000));
+    assert!(small > 0, "the keys drew rows");
+    assert_eq!(small, large, "a key costs the rows on screen");
 }
 
 /// Narrow (the open event takes the list's place). Review of #817 (`m-p0-back-keeps-list`): an
