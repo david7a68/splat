@@ -343,7 +343,14 @@ impl FindHandle {
     /// the host's text, so its bar opens.
     pub fn on_find(&self) -> impl Fn(&Find, &mut Window, &mut App) + 'static {
         let handle = self.clone();
-        move |_, window, cx| handle.open(window, cx)
+        move |_, window, cx| {
+            if layer_open(window, cx) {
+                // A dialog or a menu is over the text: the window's Ctrl+F finds in it only.
+                cx.propagate();
+            } else {
+                handle.open(window, cx);
+            }
+        }
     }
 
     fn set_words(&self, words: &str, window: &mut Window) {
@@ -576,6 +583,9 @@ pub(super) enum Target {
 struct Drawn {
     targets: Vec<(Target, Bounds<Pixels>)>,
     page: Option<Bounds<Pixels>>,
+    /// The top raised layer's first target (`layer_start`): a layer paints after the window
+    /// under it, so the targets from here on are the ones in it.
+    layer: Option<usize>,
 }
 
 /// Each window's targets (`Drawn`), by window: a window's own, never another's.
@@ -594,6 +604,7 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
     drawn(window, cx, |drawn| {
         drawn.targets.clear();
         drawn.page = None;
+        drawn.layer = None;
     });
 }
 
@@ -655,7 +666,8 @@ pub fn page_region() -> impl IntoElement {
 }
 
 /// The window's Ctrl+F when nothing on the keyboard's path took it, in the part of the window the
-/// keyboard is in (the side panel when `side` has it, else the page, `page`):
+/// keyboard is in: the top raised layer while one is drawn (`layer_start`), else the side panel
+/// when `side` has it, else the page, `page`:
 ///
 /// 1. In a search field: its words are selected.
 /// 2. With the keyboard at rest (on `page` or `side`, no control holding it) after the DM's last
@@ -663,7 +675,7 @@ pub fn page_region() -> impl IntoElement {
 /// 3. The first search field drawn takes the keyboard with its words selected.
 /// 4. The first text with a find opens its bar.
 ///
-/// True when one did.
+/// True when one did, and always while a layer is drawn: nothing under it takes the key.
 pub fn fallback(
     page: &FocusHandle,
     side: Option<&FocusHandle>,
@@ -672,9 +684,14 @@ pub fn fallback(
 ) -> bool {
     let in_side = side.is_some_and(|side| side.contains_focused(window, cx));
     let at_rest = page.is_focused(window) || side.is_some_and(|side| side.is_focused(window));
-    let (targets, region) = drawn(window, cx, |drawn| (drawn.targets.clone(), drawn.page));
-    let here =
-        |at: &Bounds<Pixels>| region.is_none_or(|page| page.contains(&at.center()) != in_side);
+    let (targets, region, layer) = drawn(window, cx, |drawn| {
+        let layer = drawn.layer;
+        let from = layer.unwrap_or(0).min(drawn.targets.len());
+        (drawn.targets[from..].to_vec(), drawn.page, layer)
+    });
+    let here = |at: &Bounds<Pixels>| {
+        layer.is_some() || region.is_none_or(|page| page.contains(&at.center()) != in_side)
+    };
     let typing = targets.iter().find_map(|(target, _)| match target {
         Target::Search(input) if focused(input, window, cx) => Some(input.clone()),
         _ => None,
@@ -707,7 +724,7 @@ pub fn fallback(
         (None, None) => match (search(), text()) {
             (Some(input), _) => select_search(&input, window, cx),
             (None, Some(handle)) => handle.open(window, cx),
-            (None, None) => return false,
+            (None, None) => return layer.is_some(),
         },
     }
     true

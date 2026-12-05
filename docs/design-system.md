@@ -850,10 +850,13 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. Matches are tinted
   behind their words (`found`), the current one stronger (`found_current`), only on the rows built; the
   current one comes into the column's view a third of the way down. Escape closes the bar and gives the
-  keyboard back where it was; the bar keeps its words for the next open. With the keyboard on no text,
+  keyboard back where it was at the last Ctrl+F from outside the bar; the bar keeps its words for the next
+  open. With the keyboard on no text,
   Ctrl+F opens the bar of the text the DM last pressed in (while no control holds the keyboard); else a kit
   search field (`TextField::search`) in the keyboard's part of the window (the page, or the side panel)
-  takes the keyboard with its words selected; else the first text's bar opens.
+  takes the keyboard with its words selected; else the first text's bar opens. While a raised layer is drawn
+  (a `Dialog`, a `kit::layer` menu, the full-size figure, the slash menu), Ctrl+F chooses only from the
+  targets in the top layer and does nothing under it: a new raised layer starts with `find::layer_start`.
 
 ### Known gaps
 

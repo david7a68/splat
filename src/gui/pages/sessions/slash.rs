@@ -709,6 +709,8 @@ pub(crate) fn render(
                 .attach(place, gpui::Anchor::BottomLeft)
                 .anchor(gpui::Anchor::TopLeft)
                 .offset(gpui::point(px(0.0), XS))
+                // Ctrl+F finds only in the open menu (`kit::find`).
+                .child(kit::find::layer_start())
                 .child(layer),
         )
         .with_priority(1)
