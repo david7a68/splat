@@ -309,11 +309,20 @@ pub(super) fn links_fight_or_group(
     names.iter().any(|name| {
         fights
             .iter()
-            .any(|fight| fight.name.eq_ignore_ascii_case(name))
+            .any(|fight| names_file(name, &fight.name, &fight.path))
             || groups
                 .iter()
-                .any(|group| group.name.eq_ignore_ascii_case(name))
+                .any(|group| names_file(name, &group.name, &group.path))
     })
+}
+
+/// A link's target names the fight or group `name` read from the file `path`: by its name, or by
+/// its path from the campaign's root, with or without `.md` (`[[Encounters/Bridge Ambush|…]]`,
+/// as the note editor's link picker writes a link that one name cannot make sure of).
+fn names_file(target: &str, name: &str, path: &str) -> bool {
+    let target = target.split('#').next().unwrap_or(target).trim();
+    let bare = |path: &str| path.strip_suffix(".md").unwrap_or(path).to_owned();
+    target.eq_ignore_ascii_case(name) || bare(target).eq_ignore_ascii_case(&bare(path))
 }
 
 /// Whether a plan line is a fight line, by the line's own form, never by a link inside its
@@ -1312,6 +1321,9 @@ pub(super) struct Scenes {
     /// act left it, also when a fight before it is played.
     pub(super) removed: Option<(usize, String, NoteUndo)>,
     pub(super) fault: Option<Fault>,
+    /// Why the Scene field's last link was not made; it ends at the field's next words, Cancel,
+    /// or a new field.
+    pub(super) link_error: Option<String>,
     fold: Fold,
     /// The Scene field had focus on the last frame.
     pub(super) typing: bool,
@@ -1326,6 +1338,7 @@ impl Scenes {
         let mut field = design::AddField::default();
         field.focus = true;
         self.field = Some(field);
+        self.link_error = None;
         self.focus_now = true;
     }
 }
@@ -5052,6 +5065,15 @@ mod tests {
                 "- [ ] Warn [[Hobb]] of the [[Shrine]]",
                 "- [ ] Scout the [[Shrine]] first"
             ]
+        );
+        // A fight linked by its path (as the link picker writes one that its name cannot make
+        // sure of) is the fight's line too, not a scene.
+        let by_path = "## Plan for tonight\n\n- [ ] [[Encounters/Bridge Ambush|the bridge]] Bring silver.\n- [ ] [[encounters/shrine.md]]\n";
+        assert!(
+            PlanModel::build(by_path, &fights, &[], None)
+                .scene_lines()
+                .is_empty(),
+            "a link by the fight's path is a fight line"
         );
         let names: Vec<String> = fights.iter().map(|fight| fight.name.clone()).collect();
         let offer = JourneyPlan::read(odd, &[], Some(session), &names, &[]);

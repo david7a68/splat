@@ -6,8 +6,8 @@ pub use splat_design::design::layout;
 pub use splat_design::{choice, create_reasons, frame_clock, lead, sentence, state_context, word};
 
 use splat_content_ui::{
-    auth, content_workspace, design, hermetic, library, lookup, note_editor, npc_generator,
-    persistence, roll_table, world,
+    auth, content_workspace, design, hermetic, library, lookup, note_editor, persistence,
+    roll_table, world,
 };
 use splat_session_records::{difficulty, encounter_run, encounters, saved_runs};
 
