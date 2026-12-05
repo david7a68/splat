@@ -957,6 +957,37 @@ fn world_text_is_written_where_it_is_read() {
         wren_file,
         "6: an unrelated note's words stay"
     );
+    // 13. Find's Escape gives the keyboard back to where the last Ctrl+F came from: Ctrl+F in
+    // the text opens the bar; with the bar still open, Ctrl+F in the Log field and Escape give
+    // the keyboard to the Log field, so the next words go there and not into the note.
+    shell.click("Text");
+    shell.press("ctrl-f");
+    assert!(
+        shell.bounds("Find").is_some(),
+        "13: Ctrl+F in the text opens its bar"
+    );
+    shell.click("Add to Log");
+    shell.press("ctrl-f");
+    shell.press("escape");
+    assert!(shell.bounds("Find").is_none(), "13: Escape closes the bar");
+    let before = std::fs::read_to_string(&path).unwrap();
+    shell.type_text("Fed the horses.");
+    assert!(
+        draft(&mut shell, iselle).is_some_and(|words| !words.contains("Fed the horses.")),
+        "13: the note's words stay"
+    );
+    shell.press("enter");
+    let logged = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        logged.contains("- Fed the horses.") && logged.starts_with(before.trim_end()),
+        "13: the words go to the Log, and the note's text bytes stay: {logged}"
+    );
+    shell.click("Undo add Log line");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        before,
+        "13: the Log line's Undo"
+    );
     // 11. The edit form edits the values only: no Text field of its own, and its Save leaves
     // the text's bytes.
     shell.click("Edit Iselle");

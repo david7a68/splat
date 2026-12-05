@@ -116,6 +116,9 @@ pub struct Colors {
     pub shadow: Hsla,
     /// Selected text behind the caret.
     pub selection: Hsla,
+    /// A find's match behind its words, and the current match's, stronger (`kit::find`).
+    pub found: Hsla,
+    pub found_current: Hsla,
     pub turn: Turn,
     pub hp: Hp,
     pub participant: Participant,
@@ -176,6 +179,14 @@ static DARK: LazyLock<Colors> = LazyLock::new(|| {
         selection: Hsla {
             a: 0.28,
             ..color(t.accent)
+        },
+        found: Hsla {
+            a: 0.22,
+            ..color(t.result.warning)
+        },
+        found_current: Hsla {
+            a: 0.5,
+            ..color(t.result.warning)
         },
         turn: Turn {
             current: color(t.turn.current),
