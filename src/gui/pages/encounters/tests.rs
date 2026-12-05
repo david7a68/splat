@@ -1573,30 +1573,25 @@ fn an_encounters_own_groups() {
     assert!(shell.bounds(search).is_some(), "Move to opens the picker");
     shell.capture("encounter-owned-groups__09-move-to-picker__960x1080");
     shell.press("escape");
-    // The card's `⋯` at its pane's foot, its Belongs to scrolled out below: Move to, by keys,
-    // opens the picker from the `⋯` button, in view.
-    shell.bounds(&more);
-    let (button, view) = crate::gui::kit::probe::find_in_view(&more).expect("the ⋯ button");
-    shell.scroll(
-        button.center(),
-        gpui::ScrollDelta::Pixels(gpui::point(
-            px(0.0),
-            view.bottom() - button.bottom() - px(8.0),
-        )),
-        gpui::Modifiers::default(),
+    // A window 40 px shorter: the card's `⋯` at the window's foot, its Belongs to below the
+    // window. Move to, by keys, opens the picker from the `⋯` button, in view.
+    let mut shell = Shell::with_size(
+        "encounter-owned-groups",
+        Seed::OwnedGroups,
+        size(px(960.0), px(1040.0)),
     );
-    let (button, view) = {
-        shell.bounds(&more);
-        crate::gui::kit::probe::find_in_view(&more).expect("the ⋯ button")
-    };
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let foot = px(1040.0) - crate::gui::theme::S;
+    let button = shell.bounds(&more).expect("the ⋯ button");
     let belongs = crate::gui::kit::probe::find_all("Belongs to")
         .into_iter()
         .filter(|at| at.top() > button.top())
         .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
         .expect("the card's Belongs to");
     assert!(
-        view.contains(&button.center()) && belongs.top() >= view.bottom(),
-        "the ⋯ button is in view and its Belongs to is not: {button:?}, {belongs:?} in {view:?}"
+        button.bottom() <= foot && belongs.top() >= foot,
+        "the ⋯ button is in the window and its Belongs to is below it: {button:?}, {belongs:?}"
     );
     shell.click(&more);
     shell.press("enter");
@@ -1607,7 +1602,7 @@ fn an_encounters_own_groups() {
         found.is_some_and(|(at, seen)| seen.contains(&at.center())),
         "Move to opens the picker in view while Belongs to is scrolled away: {found:?}"
     );
-    shell.capture("encounter-owned-groups__10-move-to-from-the-menu-button__960x1080");
+    shell.capture("encounter-owned-groups__10-move-to-from-the-menu-button__960x1040");
     shell.press("escape");
     assert!(shell.bounds(search).is_none(), "Escape closed it");
 }
