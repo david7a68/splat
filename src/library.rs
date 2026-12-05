@@ -410,6 +410,37 @@ fn file_at(notes: &[Note], (owner, path): (OwnerKey, &str)) -> Option<usize> {
         .position(|note| note.owner.key() == owner && note.path == path)
 }
 
+/// Delete's result: the entry went, and what still uses it, by kind (`Loaded::users_of`). A file
+/// Splat could not read may use it too: the words name it, so no clean answer is shown.
+fn deleted_words(name: &str, users: &EntryUsers) -> Sentence {
+    let mut words = crate::sentence!("{} deleted.", name);
+    if !users.requires.is_empty() {
+        words = words.then(crate::sentence!(
+            "{} now needs a missing entry.",
+            name_list(&users.requires)
+        ));
+    }
+    if !users.links.is_empty() {
+        words = words.then(crate::sentence!(
+            "Links to it in {} now lead nowhere.",
+            name_list(&users.links)
+        ));
+    }
+    if !users.copies.is_empty() {
+        words = words.then(crate::sentence!(
+            "Copies of it stay: {}.",
+            name_list(&users.copies)
+        ));
+    }
+    if !users.unread.is_empty() {
+        words = words.then(crate::sentence!(
+            "Splat could not read {}, so it may use this entry too.",
+            name_list(&users.unread)
+        ));
+    }
+    words
+}
+
 impl Library {
     /// The typed outcome of the Library's kept result `kind` (M-L0.4b), made from its data in
     /// the store: its words and its Undo, with the lock the open draft puts on it (`results`).
@@ -2451,17 +2482,8 @@ impl Library {
             self.error = Some(read_only.delete_reason().to_owned().into());
             return;
         }
-        let names = self.loaded.as_ref().unwrap().dependents(note);
         let name = note.name().to_owned();
-        let words = if names.is_empty() {
-            crate::sentence!("{} deleted.", name)
-        } else {
-            crate::sentence!(
-                "{} deleted. {} now needs a missing entry.",
-                name,
-                name_list(&names)
-            )
-        };
+        let words = deleted_words(&name, &self.loaded.as_ref().unwrap().users_of(i));
         let (campaign_path, campaign_id) = (campaign.path.clone(), campaign.id);
         let file: FileId = (note.owner.key(), note.path.clone());
         let outcome = remove_seen(&path, &Print::of(note.text.as_bytes()));
@@ -2593,6 +2615,79 @@ mod tests {
 
     impl Library {}
 
+    /// Delete's "what uses this entry": each kind of use is found in the index, a note that does
+    /// not parse is named, and an edit moves only that note's uses.
+    #[test]
+    fn users_of_names_each_kind_of_use_and_follows_an_edit() {
+        let target = Uuid::from_u128(7);
+        let note = |name: &str, fields: &str, body: &str| {
+            let path = format!("{name}.md");
+            let text = splat::content::formats::fixture(
+                &path,
+                &format!(
+                    "splat_id: {}\nsplat_kind: item\nsplat_name: {name}\nsplat_item: {{category: gear}}\n{fields}",
+                    if name == "Fireball" {
+                        target
+                    } else {
+                        Uuid::new_v4()
+                    }
+                ),
+                body,
+            )
+            .expect("a fixture note");
+            Note {
+                entry: Some(Entry::parse(&path, &text).expect("it parses")),
+                path,
+                text: crate::design::memo::Revised::new(text),
+                error: None,
+                fault: None,
+                manifest_gone: false,
+                owner: Owner::Builtin,
+            }
+        };
+        let mut loaded = Loaded::fixture(vec![
+            note("Fireball", "", "The spell.\n"),
+            note("Needs", &format!("splat_requires:\n  - id: {target}\n"), ""),
+            note("Links", "", "Cast [[Fireball]] here.\n"),
+            note("Copy", &format!("splat_origin: {{id: {target}}}\n"), ""),
+            note("Other", "", "Nothing here.\n"),
+            Note {
+                path: "Broken.md".into(),
+                text: crate::design::memo::Revised::default(),
+                entry: None,
+                error: Some("Invalid YAML".into()),
+                fault: None,
+                manifest_gone: false,
+                owner: Owner::Builtin,
+            },
+        ]);
+        let users = loaded.users_of(0);
+        assert_eq!(users.requires, ["Needs"], "a note that needs it is named");
+        assert_eq!(users.links, ["Links"], "a note that links to it is named");
+        assert_eq!(users.copies, ["Copy"], "a copy of it is named");
+        assert_eq!(
+            users.unread,
+            ["Broken.md"],
+            "a note that does not parse is named"
+        );
+        // An edit moves that note's uses: the link goes, and a new link joins.
+        let _ = loaded.apply(NoteChange::Edit(2, note("Links", "", "No link now.\n")));
+        let _ = loaded.apply(NoteChange::Edit(
+            4,
+            note("Other", "", "See [[fireball]].\n"),
+        ));
+        assert_eq!(
+            loaded.users_of(0).links,
+            ["Other"],
+            "the index follows an edit"
+        );
+        let _ = loaded.apply(NoteChange::Remove(5));
+        assert!(
+            loaded.users_of(0).unread.is_empty(),
+            "a removed note leaves the index"
+        );
+    }
+
     #[test]
     fn duplicate_checks_keep_id_key_matches_and_refresh_after_edits() {
         // Row 115 (FH10): a new rule or effect has no heading that repeats its kind line.
@@ -2607,7 +2702,11 @@ mod tests {
             );
             // The same with `\r\n` endings, a byte-order mark, and both.
             let crlf = text.replace('\n', "\r\n");
-            for other in [crlf.clone(), format!("\u{feff}{text}"), format!("\u{feff}{crlf}")] {
+            for other in [
+                crlf.clone(),
+                format!("\u{feff}{text}"),
+                format!("\u{feff}{crlf}"),
+            ] {
                 assert!(
                     other[model::body_start(&other)..].starts_with("Describe "),
                     "the caret starts at the entry's words: {other:?}"

@@ -525,6 +525,20 @@ fn library_scope() {
         .replace('\n', "\r\n")
         .into_bytes();
     splat_campaign::file_batch::outside::write(&file, &crlf).unwrap();
+    // A note that links to it and a note Splat cannot read: Delete's result names both.
+    let campaign_root = shell.read(|root| {
+        root.app
+            .campaigns
+            .active_campaign()
+            .expect("a campaign")
+            .path
+    });
+    let linking = campaign_root.join("Spell Notes.md");
+    let mut linking_text = crate::library::note_text("Spell Notes", "rule", None);
+    linking_text.push_str("\nThe mage casts [[Fireball]].\n");
+    splat_campaign::file_batch::outside::write(&linking, linking_text).unwrap();
+    let broken = campaign_root.join("Torn Page.md");
+    splat_campaign::file_batch::outside::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
     reload(&mut shell);
     assert_eq!(
         shell.read(|root| root.app.library.open_file()).as_ref(),
@@ -542,6 +556,16 @@ fn library_scope() {
         "{:?}",
         names_starting("Undo")
     );
+    assert!(
+        says(&mut shell, "Links to it in Spell Notes now lead nowhere."),
+        "Delete names a note that links to the entry"
+    );
+    assert!(
+        says(&mut shell, "Splat could not read Torn Page.md"),
+        "Delete names a note it could not read"
+    );
+    std::fs::remove_file(&linking).unwrap();
+    std::fs::remove_file(&broken).unwrap();
     // The list holds the keyboard after Delete: Up and Down move in it.
     let list_keys =
         |shell: &mut Shell| shell.update(|root, window, cx| super::list_keys(root, window, cx));
