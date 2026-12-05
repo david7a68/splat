@@ -188,7 +188,7 @@ fn editor(
             .size_full()
             .gap(S)
             .child(kit::help(
-                "Splat fills {{number}}, {{title}}, {{date}} and {{campaign}}. Obsidian’s core Templates plugin also fills {{date}} and {{title}}.",
+                "Splat fills {{number}}, {{title}}, {{date}}, {{date:YYYY-MM-DD}}, {{time}} and {{campaign}}. A template named for a World type, such as NPC, starts each new note of that type.",
             ))
             .child(line)
             .child(div().flex_1().min_h_0().child(words))

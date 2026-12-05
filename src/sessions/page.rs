@@ -8,6 +8,7 @@ use super::{
     without_empty_sections, without_own_heading,
 };
 use crate::design::Color;
+use crate::design::save_row::SaveWord;
 use crate::state_context::StateContext;
 use crate::{
     credentials::{self, KeySlot},
@@ -328,6 +329,26 @@ struct Form {
     date: String,
     template: String,
     error: Option<String>,
+    /// Its words as it opened (`words`): a close asks first when they changed.
+    opened: [String; 4],
+}
+
+impl Form {
+    /// What the DM types or chooses in it: number, title, date and template.
+    fn words(&self) -> [String; 4] {
+        [
+            self.number.clone(),
+            self.title.clone(),
+            self.date.clone(),
+            self.template.clone(),
+        ]
+    }
+
+    /// A form whose words are as it opened.
+    fn opened(mut self) -> Self {
+        self.opened = self.words();
+        self
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -2608,6 +2629,22 @@ impl Sessions {
         }
     }
 
+    /// Each listed note's id, file (from the session folder, so two notes of one name in two
+    /// folders differ) and label, in the list's order: what the Timeline's session pickers offer
+    /// (`timeline::choices::sessions`), read once for each `notes_revision`.
+    pub fn note_choices(&self) -> Vec<(Uuid, &std::path::Path, String)> {
+        let folder = self.folder.as_deref();
+        self.notes
+            .iter()
+            .map(|note| {
+                let file = folder
+                    .and_then(|folder| note.path.strip_prefix(folder).ok())
+                    .unwrap_or(note.path.as_path());
+                (note.id, file, note.label())
+            })
+            .collect()
+    }
+
     pub fn links(&self) -> Vec<SessionLink> {
         self.notes
             .iter()
@@ -3261,9 +3298,16 @@ impl Sessions {
     }
 
     /// Each draft that closing the app would lose, by name.
+    /// The open note when its work is not saved and waits for the DM (a conflict, a moved
+    /// file, a failed write): the one answer for its list row's mark, its title's state, the
+    /// rail and the leave question (`not_saved`). An autosave that has not run yet is not one.
+    pub fn unsaved_note(&self) -> Option<&Draft> {
+        self.draft.as_ref().filter(|draft| draft.needs_attention())
+    }
+
     pub fn not_saved(&self) -> Vec<String> {
         let mut items = Vec::new();
-        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.needs_attention()) {
+        if let Some(draft) = self.unsaved_note() {
             items.push(format!(
                 "Notes in “{}” are not saved.",
                 draft.path.file_stem().unwrap_or_default().to_string_lossy()
@@ -3280,6 +3324,25 @@ impl Sessions {
             ));
         }
         items
+    }
+
+    /// The session form, while its words changed since it opened: what a close would lose
+    /// (`Splat::unsaved_items`, and the close guard through `Splat::form_not_saved`).
+    pub fn form_not_saved(&self) -> Option<String> {
+        let form = self
+            .form
+            .as_ref()
+            .filter(|form| form.words() != form.opened)?;
+        Some(match form.editing {
+            None if !form.title.trim().is_empty() => {
+                format!(
+                    "The new session \u{201c}{}\u{201d} is not made yet.",
+                    form.title.trim()
+                )
+            }
+            None => "A new session is not made yet.".to_owned(),
+            Some(_) => "Changes to a session\u{2019}s details are not saved.".to_owned(),
+        })
     }
 
     pub fn notes_changed_on_disk(&self) -> bool {
@@ -3516,34 +3579,39 @@ impl Sessions {
         let c = colors();
         let (icon, word, color) = match state {
             // A saved note is the calm, usual state: muted, never green, in every view.
-            DraftState::Clean | DraftState::Saved => (icons::OK, "Notes saved", c.document.clean),
-            DraftState::Unsaved => (icons::BUSY, "Saving…", c.muted),
-            DraftState::Conflict => (icons::WARN, "Changed on disk", c.document.external),
+            DraftState::Clean | DraftState::Saved => (icons::OK, SaveWord::Saved, c.document.clean),
+            DraftState::Unsaved => return SaveWord::Saving.status(),
+            DraftState::Conflict => return SaveWord::ChangedOnDisk.status(),
             // A moved or gone note keeps the draft safe and offers a choice, so it is a warning
             // here, in the rail and in its banner alike. A failed write stays an error (FM5).
-            DraftState::Missing => (icons::WARN, "Notes not saved", c.document.external),
-            DraftState::Failed(_) => (icons::ERROR, "Notes not saved", c.document.invalid),
+            DraftState::Missing => (icons::WARN, SaveWord::NotSaved, c.document.external),
+            DraftState::Failed(_) => return SaveWord::NotSaved.status(),
         };
-        Status { icon, word, color }
+        Status {
+            icon,
+            word: word.words(),
+            color,
+        }
     }
 
     pub fn attention_status(&self) -> Option<Status<'static>> {
-        self.draft
-            .as_ref()
-            .filter(|draft| draft.needs_attention())
-            .map(Self::note_save_status)
+        self.unsaved_note().map(Self::note_save_status)
     }
 
     /// A template draft's state, for its title line (`TitleLine::state`).
     fn draft_status(state: &DraftState) -> Status<'static> {
         let c = colors();
         let (icon, word, color) = match state {
-            DraftState::Clean => (icons::OK, "Saved", c.document.clean),
-            DraftState::Saved => (icons::OK, "Saved", c.document.saved),
-            DraftState::Unsaved => (icons::DRAFT, "Unsaved", c.document.unsaved),
-            DraftState::Conflict => (icons::WARN, "Changed on disk", c.document.external),
+            DraftState::Clean => (icons::OK, SaveWord::Saved.words(), c.document.clean),
+            DraftState::Saved => (icons::OK, SaveWord::Saved.words(), c.document.saved),
+            DraftState::Unsaved => (icons::DRAFT, SaveWord::Unsaved.words(), c.document.unsaved),
+            DraftState::Conflict => (
+                icons::WARN,
+                SaveWord::ChangedOnDisk.words(),
+                c.document.external,
+            ),
             DraftState::Missing => (icons::WARN, "File gone", c.document.external),
-            DraftState::Failed(_) => (icons::ERROR, "Not saved", c.document.invalid),
+            DraftState::Failed(_) => (icons::ERROR, SaveWord::NotSaved.words(), c.document.invalid),
         };
         Status { icon, word, color }
     }
@@ -3651,14 +3719,18 @@ impl Sessions {
             })
             .or(self.templates.first())
             .map_or_else(String::new, |template| template.name.clone());
-        self.form = Some(Form {
-            editing: None,
-            number: number.to_string(),
-            title: String::new(),
-            date: crate::hermetic::today(),
-            template,
-            error: None,
-        });
+        self.form = Some(
+            Form {
+                editing: None,
+                number: number.to_string(),
+                title: String::new(),
+                date: crate::hermetic::today(),
+                template,
+                error: None,
+                opened: Default::default(),
+            }
+            .opened(),
+        );
     }
 
     /// The form's Create (or Save details): made when nothing blocks it, else the form stays
@@ -5524,13 +5596,13 @@ mod tests {
         let moved = Sessions::note_save_status(&draft);
         assert_eq!(
             (moved.icon, moved.word, moved.color),
-            (icons::WARN, "Notes not saved", colors().document.external)
+            (icons::WARN, "Not saved", colors().document.external)
         );
         draft.state = DraftState::Failed("This file is read only.".into());
         let failed = Sessions::note_save_status(&draft);
         assert_eq!(
             (failed.icon, failed.word, failed.color),
-            (icons::ERROR, "Notes not saved", colors().document.invalid)
+            (icons::ERROR, "Not saved", colors().document.invalid)
         );
     }
 

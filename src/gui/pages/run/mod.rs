@@ -85,6 +85,11 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     root.pages.run.conditions_focus = Some(cx.focus_handle());
 }
 
+/// The run's keys as the Keys panel shows them (`gui::keys`).
+pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
+    keys::sections()
+}
+
 /// Once per frame, before anything draws: the requests the last frame's acts left, the save,
 /// and the keyboard for the page when nothing else has it.
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
@@ -186,6 +191,7 @@ pub(crate) fn render(
         run.focus_outcome = false;
         run.focus_field = None;
         run.focus_other_effect = false;
+        run.focus_heal = false;
         run.ad_hoc.focus_hp = false;
         for field in run.effect_fields.values_mut() {
             field.focus = false;
@@ -333,7 +339,7 @@ fn status(status: &design::Status<'_>) -> kit::Status {
     kit::Status::of(status)
 }
 
-/// The save state beside Keys and at the end of each footer: `Saved`, `Not saved`, the copy's
+/// The save state at the end of each footer (`Saved`, `Unsaved`, `Not saved`), the copy's
 /// label, and the file's path on hover (`save_status`).
 fn save_status(run: &Run) -> impl IntoElement {
     let value = run.save_status_value();

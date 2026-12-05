@@ -43,7 +43,7 @@ impl Node {
         if arrays.contains(path) {
             let len = self.children.len();
             let mut children = self.children;
-            let mut result = Vec::new();
+            let mut result = Vec::with_capacity(len);
             for i in 0..len {
                 let key = i.to_string();
                 let node = children
@@ -53,7 +53,7 @@ impl Node {
             }
             Ok(Value::Sequence(result))
         } else {
-            let mut result = Mapping::new();
+            let mut result = Mapping::with_capacity(self.children.len());
             for (key, child) in self.children {
                 let subpath = if path.is_empty() {
                     key.clone()
@@ -120,17 +120,7 @@ fn marker(raw: &str) -> Result<Option<Marker>, String> {
     {
         return Err("Invalid Markdown data path".into());
     }
-    if [
-        "splat_schema",
-        "splat_id",
-        "splat_key",
-        "splat_kind",
-        "splat_name",
-        "splat_origin",
-        "splat_sources",
-    ]
-    .contains(&parts[0])
-    {
+    if super::IDENTITY_FIELDS.contains(&parts[0]) {
         return Err("Identity and provenance belong in frontmatter".into());
     }
     Ok(Some(Marker {

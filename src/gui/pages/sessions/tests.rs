@@ -5324,9 +5324,9 @@ fn the_note_editor_on_the_page() {
         shell
             .texts()
             .iter()
-            .any(|(drawn, _)| drawn.contains("Notes saved"))
+            .any(|(drawn, _)| drawn.as_str() == "Saved")
     };
-    assert!(saved(&mut shell), "Notes saved shows before the walk");
+    assert!(saved(&mut shell), "Saved shows before the walk");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
         note.set_caret(0, window, cx);
@@ -5339,7 +5339,7 @@ fn the_note_editor_on_the_page() {
         shell.press("up");
     }
     assert_eq!(note_words(&mut shell), words, "the walk changed no word");
-    assert!(saved(&mut shell), "Notes saved stays");
+    assert!(saved(&mut shell), "Saved stays");
     shell.wait(std::time::Duration::from_secs(3));
     assert_eq!(
         std::fs::read_to_string(&path).expect("the note's file"),
@@ -5751,7 +5751,9 @@ fn find_in_the_note() {
     let words = note_words(&mut shell);
     set_note(
         &mut shell,
-        &long_note(&words).replace("Lantern line 7 ", "LANTERN line 7 "),
+        &long_note(&words)
+            .replace("Lantern line 7 ", "LANTERN line 7 ")
+            .replace("Gulls circle the mast.", "Gulls **circle** the mast."),
     );
     shell.press("ctrl-s");
     if shell.bounds("Note text").is_none() {
@@ -5816,7 +5818,7 @@ fn find_in_the_note() {
     let line = shell
         .texts()
         .into_iter()
-        .find(|(text, _)| text == "Gulls circle the mast.")
+        .find(|(text, _)| text == "The ferryman waits by the reeds.")
         .map(|(_, at)| at.center())
         .expect("the Read view's words");
     shell.click_at(line);
@@ -5836,6 +5838,40 @@ fn find_in_the_note() {
         "the current match comes into Read's view"
     );
     capture(&mut shell, "session-find__02-read__960x1080");
+    // Read finds the words it shows: a phrase across a bold mark is found.
+    shell.press("ctrl-a");
+    shell.type_text("gulls circle the");
+    assert!(
+        painted(&mut shell, "1 of 1"),
+        "a phrase across a mark is found: {:?}",
+        shell.texts()
+    );
+    // Its mark is drawn over those words, in a frame after the typing: inside their
+    // paragraph, narrower than it.
+    crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    shell.settle();
+    let gulls = shell
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text == "Gulls circle the mast.")
+        .map(|(_, at)| at)
+        .expect("the bold line");
+    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
+    let current: Vec<_> = marks
+        .iter()
+        .filter(|(_, current)| *current)
+        .map(|(bounds, _)| *bounds)
+        .collect();
+    assert!(
+        !current.is_empty()
+            && current.iter().all(|mark| {
+                mark.left() >= gulls.left() - px(1.0)
+                    && mark.right() < gulls.right()
+                    && mark.top() >= gulls.top() - px(1.0)
+                    && mark.bottom() <= gulls.bottom() + px(1.0)
+            }),
+        "the mark is on the words: {current:?} in {gulls:?}"
+    );
     shell.type_text("nothing like it");
     assert!(painted(&mut shell, "No matches"), "{:?}", shell.texts());
     shell.press("escape");

@@ -5,7 +5,7 @@
 //! party member's attack only targets the row and the DM types what the player says. A save
 //! adds each clicked row as a target and rolls its save, shown where the row's AC is. A roll
 //! changes no participant by itself: it goes to the Log, and Undo keeps it.
-use super::{Command, Run};
+use super::{Command, Phase, Run};
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
 };
@@ -26,6 +26,8 @@ pub struct Armed {
     pub inspired: bool,
     /// A save's damage, once rolled: the total before any half.
     pub damage: Option<i64>,
+    /// That damage by type, for each target's defences (`Run::defence`).
+    kinds: Vec<(i64, Option<String>)>,
 }
 
 /// A save as it stood when its damage step applied: the armed save with its damage rolled,
@@ -59,6 +61,8 @@ enum BadgeSource<'a> {
 pub struct Badge {
     pub words: String,
     pub detail: Option<String>,
+    /// An attack's rolled damage by type, for the row's defences (`Run::defence`).
+    pub kinds: Vec<(i64, Option<String>)>,
 }
 
 impl From<String> for Badge {
@@ -66,8 +70,117 @@ impl From<String> for Badge {
         Self {
             words,
             detail: None,
+            kinds: Vec::new(),
         }
     }
+}
+
+/// What a target's defences make of typed damage: their words, `Resists fire`, and the
+/// damage after them. A defence with words that limit it (`from magic weapons`) may not hold,
+/// so the damage without it is `otherwise`: the row shows both, and the DM decides
+/// (`Run::defence`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Defended {
+    pub words: String,
+    pub damage: i64,
+    pub otherwise: Option<i64>,
+}
+
+impl Defended {
+    /// The damage the row shows: one number, or both when a limited defence may not hold.
+    pub fn amounts(&self) -> String {
+        match self.otherwise {
+            Some(otherwise) => format!("{} or {otherwise}", self.damage),
+            None => self.damage.to_string(),
+        }
+    }
+
+    /// The row menu's choices that put a number in Amount: one, or one for each case.
+    pub fn choices(&self) -> Vec<(String, RowChoice)> {
+        match self.otherwise {
+            Some(otherwise) => vec![
+                (
+                    format!("Use {} in Amount: it holds", self.damage),
+                    RowChoice::Defended(self.damage),
+                ),
+                (
+                    format!("Use {otherwise} in Amount: it does not"),
+                    RowChoice::Defended(otherwise),
+                ),
+            ],
+            None => vec![(
+                format!("Use {} in Amount", self.damage),
+                RowChoice::Defended(self.damage),
+            )],
+        }
+    }
+}
+
+/// What `entry`'s defences (`creature_filter::defences`, the one reader the filters use too)
+/// make of damage by type: immune gives 0, resistance halves, vulnerability doubles. None
+/// when no defence names a type of this damage.
+fn defended(entry: &Entry, kinds: &[(i64, Option<String>)]) -> Option<Defended> {
+    use splat::content::creature_filter::{Defence, Facet, defences};
+    let defences = defences(entry);
+    // The damage with the limited defences holding (`limited`) or not; the words name each
+    // defence that changed it.
+    let total = |limited: bool, words: &mut Vec<String>| -> i64 {
+        kinds
+            .iter()
+            .map(|(amount, kind)| {
+                let mut amount = (*amount).max(0);
+                let Some(kind) = kind else {
+                    return amount;
+                };
+                let find = |facet: Facet| {
+                    defences
+                        .iter()
+                        .filter(|defence| {
+                            defence.facet == facet
+                                && defence.damage()
+                                && defence.kind.eq_ignore_ascii_case(kind)
+                                && (limited || defence.limit.is_none())
+                        })
+                        .min_by_key(|defence| defence.limit.is_some())
+                };
+                let kind = kind.to_lowercase();
+                let mut say = |verb: &str, defence: &Defence| {
+                    let said = match &defence.limit {
+                        Some(limit) => format!("{verb} {kind} {limit}"),
+                        None => format!("{verb} {kind}"),
+                    };
+                    if !words.contains(&said) {
+                        words.push(said);
+                    }
+                };
+                if let Some(defence) = find(Facet::Immunities) {
+                    amount = 0;
+                    say("immune to", defence);
+                } else {
+                    if let Some(defence) = find(Facet::Resistances) {
+                        amount /= 2;
+                        say("resists", defence);
+                    }
+                    if let Some(defence) = find(Facet::Vulnerabilities) {
+                        amount *= 2;
+                        say("vulnerable to", defence);
+                    }
+                }
+                amount
+            })
+            .sum()
+    };
+    let mut words = Vec::new();
+    let damage = total(true, &mut words);
+    let otherwise = total(false, &mut Vec::new());
+    let words = words.join(", ");
+    let mut letters = words.chars();
+    let first = letters.next()?;
+    Some(Defended {
+        words: first.to_uppercase().chain(letters).collect(),
+        damage,
+        otherwise: (otherwise != damage).then_some(otherwise),
+    })
 }
 
 /// A target that waits for the DM to say which damage condition holds, as in `if the goat
@@ -109,6 +222,16 @@ pub enum RowChoice {
     Cancel,
     /// Record the row's pending concentration save: made, or failed.
     ConcSave(bool),
+    /// Roll the row's pending concentration save with its Constitution save bonus, and
+    /// record it (`Run::roll_conc_save`).
+    ConcRoll,
+    /// Put the damage after the row's defences in Amount (`Run::defence`).
+    Defended(i64),
+    /// A counter of the row, by its place in its conditions: the same commands as the
+    /// counter's own press on the row.
+    Spend(usize),
+    Recharge(usize),
+    Refill(usize),
 }
 
 /// An attack's damage held back from Amount because the total was short of the AC: the
@@ -233,14 +356,7 @@ const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
 
 /// A save bonus from a stat block: its Save value, or else its ability modifier.
 fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
-    let stat = |key: &str| {
-        entry
-            .fields
-            .get("splat_stats")?
-            .get(key)?
-            .get("value")?
-            .as_i64()
-    };
+    let stat = |key: &str| entry.fields.stat(key);
     let ability = ability.to_lowercase();
     stat(&format!("save_{ability}"))
         .or_else(|| stat(&ability).map(|score| (score - 10).div_euclid(2)))
@@ -344,6 +460,19 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) {
+        // A spell that needs concentration marks its caster concentrating, as a step of its
+        // own with Undo, before the action arms (a step ends the run's older results).
+        let concentrates = occurrence.is_some_and(|occurrence| {
+            self.chips(actor)
+                .iter()
+                .any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
+        });
+        if concentrates
+            && self.state.phase == Phase::Running
+            && !self.state.participants[actor].concentration
+        {
+            self.run_command(Command::Concentration(actor, true));
+        }
         self.badges.clear();
         self.state.roll_results.clear();
         self.saves.clear();
@@ -359,6 +488,7 @@ impl Run {
             mode,
             inspired,
             damage: None,
+            kinds: Vec::new(),
         });
     }
 
@@ -648,6 +778,25 @@ impl Run {
                 Ok(())
             }
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
+            RowChoice::Defended(damage) => {
+                self.edit_amount(damage.to_string());
+                self.focus_amount = true;
+                return;
+            }
+            RowChoice::ConcRoll => {
+                self.roll_conc_save(row);
+                self.follow_with_keyboard();
+                return;
+            }
+            RowChoice::Spend(at) | RowChoice::Recharge(at) | RowChoice::Refill(at) => {
+                self.run_command(match choice {
+                    RowChoice::Spend(_) => Command::Spend(row, at),
+                    RowChoice::Recharge(_) => Command::Recharge(row, at),
+                    _ => Command::Refill(row, at),
+                });
+                self.follow_with_keyboard();
+                return;
+            }
             RowChoice::ConcSave(made) => {
                 self.run_command(Command::ConcSave(row, made));
                 // The menu closes: the keyboard goes back for the next number.
@@ -739,18 +888,73 @@ impl Run {
                     .collect(),
             ));
         }
+        // Typed damage against the only target: its defences, and the damage after them.
+        if let Some(defended) = self
+            .defence(row)
+            .filter(|_| self.also.is_empty() && self.selected == row)
+        {
+            let choices = defended.choices();
+            sections.push((defended.words, choices));
+        }
         // A concentration save that is due: the DM records how it went.
         if let Some(dc) = self.conc_save_dc(row) {
+            let roll = self.conc_save_bonus(row).map(|bonus| {
+                (
+                    format!("Roll the save ({})", crate::design::signed(bonus)),
+                    RowChoice::ConcRoll,
+                )
+            });
             sections.push((
                 format!("Concentration save, DC {dc}"),
-                vec![
-                    ("Save made".to_owned(), RowChoice::ConcSave(true)),
-                    (
-                        "Save failed: concentration ends".to_owned(),
-                        RowChoice::ConcSave(false),
-                    ),
-                ],
+                roll.into_iter()
+                    .chain([
+                        ("Save made".to_owned(), RowChoice::ConcSave(true)),
+                        (
+                            "Save failed: concentration ends".to_owned(),
+                            RowChoice::ConcSave(false),
+                        ),
+                    ])
+                    .collect(),
             ));
+        }
+        // The row's counters, for the keyboard: each with the moves its state allows.
+        let counters: Vec<(String, RowChoice)> = self
+            .state
+            .participants
+            .get(row)
+            .into_iter()
+            .flat_map(|p| p.conditions.iter().enumerate())
+            .flat_map(|(at, condition)| {
+                let name = condition.name();
+                match condition.time() {
+                    Some(super::effect::Time::Uses { uses, left }) => [
+                        (left > 0).then(|| {
+                            (
+                                format!("Spend one use of {name} ({left} of {uses} left)"),
+                                RowChoice::Spend(at),
+                            )
+                        }),
+                        (left < uses).then(|| (format!("Refill {name}"), RowChoice::Refill(at))),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                    Some(super::effect::Time::Recharge { spent: false, .. }) => {
+                        vec![(format!("Mark {name} spent"), RowChoice::Recharge(at))]
+                    }
+                    Some(super::effect::Time::Recharge { spent: true, .. }) => vec![
+                        (
+                            format!("Roll the recharge of {name}"),
+                            RowChoice::Recharge(at),
+                        ),
+                        (format!("Mark {name} ready"), RowChoice::Refill(at)),
+                    ],
+                    _ => Vec::new(),
+                }
+            })
+            .collect();
+        if !counters.is_empty() {
+            sections.push(("Counters".to_owned(), counters));
         }
         sections
     }
@@ -999,6 +1203,11 @@ impl Run {
             Badge {
                 words,
                 detail: (!detail.is_empty()).then_some(detail),
+                kinds: outcome
+                    .damage
+                    .as_ref()
+                    .map(|damage| damage.by_kind.clone())
+                    .unwrap_or_default(),
             },
         );
     }
@@ -1111,6 +1320,38 @@ impl Run {
                 self.halved.remove(&row);
                 self.saves.insert(row, rolled.total);
                 self.refresh_save_damage();
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// The Constitution save bonus the run rolls a concentration save with: a creature's,
+    /// from its stat block. None for a player, who rolls their own, and for a creature whose
+    /// stat block gives none.
+    pub fn conc_save_bonus(&self, row: usize) -> Option<i64> {
+        let p = self.state.participants.get(row)?;
+        if self.player(row) {
+            return None;
+        }
+        save_bonus(&p.definition, "Constitution")
+    }
+
+    /// Roll this row's pending concentration save on the run's dice (the roll is in the Log,
+    /// as every roll), then record it made or failed by its DC: one step, with Undo, through
+    /// the path the row menu's `Save made` and `Save failed` take (`Command::ConcSave`).
+    pub fn roll_conc_save(&mut self, row: usize) {
+        let (Some(dc), Some(bonus)) = (self.conc_save_dc(row), self.conc_save_bonus(row)) else {
+            self.error = Some("No concentration save is due for this participant.".into());
+            return;
+        };
+        let save = RollLink::d20(D20::Save, bonus, "Constitution");
+        let name = self.state.participants[row].name.clone();
+        match self.record(
+            |random| rolls::roll(&name, &save, Mode::Normal, 0, random),
+            |rolled: &Rolled| vec![rolled.line()],
+        ) {
+            Ok(rolled) => {
+                self.run_command(Command::ConcSave(row, rolled.total >= i64::from(dc)));
             }
             Err(error) => self.error = Some(error),
         }
@@ -1268,6 +1509,7 @@ impl Run {
         }
         if let Some(armed) = self.armed.as_mut() {
             armed.damage = Some(rolled.total.max(0));
+            armed.kinds = rolled.by_kind.clone();
         }
         self.refresh_save_damage();
     }
@@ -1426,10 +1668,45 @@ impl Run {
     /// What a row shows while an action is armed or after it: the chance to hit, or the
     /// result against it.
     pub fn row_badge(&self, row: usize) -> Option<String> {
-        self.row_badge_source(row).map(|source| match source {
+        let words = self.row_badge_source(row).map(|source| match source {
             BadgeSource::Badge(badge) => badge.words.clone(),
             BadgeSource::Words(words) => words,
+        })?;
+        Some(match self.defence(row) {
+            Some(defended) => format!("{words} · {}: {}", defended.words, defended.amounts()),
+            None => words,
         })
+    }
+
+    /// What this row's defences make of the typed damage rolled against it now: an attack's
+    /// on its target, or an armed save's on each target, by that target's share (a half
+    /// for a save made). The row shows it; the DM decides (`RowChoice::Defended`). It is the
+    /// current result's: it ends with the badge or the armed save it reads.
+    pub fn defence(&self, row: usize) -> Option<Defended> {
+        let p = self.state.participants.get(row)?;
+        if let Some(armed) = self
+            .armed
+            .as_ref()
+            .filter(|armed| armed.damage.is_some() && self.save_targets().contains(&row))
+        {
+            // A target that made a save that halves, or that the DM marked ½, takes half.
+            let RollLink::SaveDc { dc, half, .. } = &armed.link else {
+                return None;
+            };
+            let half = *half
+                && (self.halved.contains(&row)
+                    || self.saves.get(&row).is_some_and(|save| save >= dc));
+            let kinds: Vec<(i64, Option<String>)> = armed
+                .kinds
+                .iter()
+                .map(|(amount, kind)| (if half { amount / 2 } else { *amount }, kind.clone()))
+                .collect();
+            return defended(&p.definition, &kinds);
+        }
+        if self.state.roll_results.contains_key(&row) {
+            return None;
+        }
+        defended(&p.definition, &self.badges.get(&row)?.kinds)
     }
 
     /// Where the row's roll words come from: a badge of the current action, or other words.
@@ -2312,6 +2589,64 @@ mod tests {
             format!("Natural 20 · 24 vs AC {armor} · 20 damage"),
             "iter-19-R-ST2: the comparison stays beside the damage"
         );
+        // Typed damage against a target that resists it: the row says so with the damage
+        // after it, and its menu puts that in Amount; the DM decides. Another row's own
+        // defence does not show here.
+        let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
+        let text = |words: &str| serde_yaml_ng::Value::String(words.into());
+        super::super::tests::with_field(
+            &mut run,
+            other,
+            "splat_creature",
+            "resistances_text",
+            text("Piercing"),
+        );
+        assert_eq!(run.defence(other), None, "no roll against it");
+        super::super::tests::with_field(
+            &mut run,
+            target,
+            "splat_creature",
+            "resistances_text",
+            text("Cold; Piercing"),
+        );
+        assert_eq!(
+            run.row_badge(target).unwrap(),
+            format!("Natural 20 · 24 vs AC {armor} · 20 damage · Resists piercing: 10")
+        );
+        assert!(run.row_menu_sections(target).contains(&(
+            "Resists piercing".to_owned(),
+            vec![("Use 10 in Amount".to_owned(), RowChoice::Defended(10))]
+        )));
+        // The same hit against a resistance with words that limit it: the row says them and
+        // both numbers, never one as fact.
+        super::super::tests::with_field(
+            &mut run,
+            target,
+            "splat_creature",
+            "resistances_text",
+            text("Cold; Piercing damage from magic weapons"),
+        );
+        let limited = "Resists piercing from magic weapons";
+        assert_eq!(
+            run.row_badge(target).unwrap(),
+            format!("Natural 20 · 24 vs AC {armor} · 20 damage · {limited}: 10 or 20")
+        );
+        assert!(run.row_menu_sections(target).contains(&(
+            limited.to_owned(),
+            vec![
+                (
+                    "Use 10 in Amount: it holds".to_owned(),
+                    RowChoice::Defended(10)
+                ),
+                (
+                    "Use 20 in Amount: it does not".to_owned(),
+                    RowChoice::Defended(20)
+                ),
+            ]
+        )));
+        run.row_choice(target, RowChoice::Defended(10));
+        assert_eq!(run.amount, "10");
+        run.amount = "20".into();
         assert!(
             run.armed.is_some(),
             "the action stays armed for the next attack"
@@ -2382,6 +2717,38 @@ mod tests {
             Some("Saved · 5 damage (half)")
         );
         assert_eq!(run.row_badge(failed).as_deref(), Some("Failed · 10 damage"));
+        // Each target's own defences against the save's typed damage, on its own share.
+        let text = |words: &str| serde_yaml_ng::Value::String(words.into());
+        for (row, field, words) in [
+            (saved, "resistances_text", "Fire"),
+            (failed, "immunities_text", "Poison, Fire; Charmed"),
+        ] {
+            super::super::tests::with_field(&mut run, row, "splat_creature", field, text(words));
+        }
+        assert_eq!(
+            run.row_badge(saved).as_deref(),
+            Some("Saved · 5 damage (half) · Resists fire: 2")
+        );
+        assert_eq!(
+            run.row_badge(failed).as_deref(),
+            Some("Failed · 10 damage · Immune to fire: 0")
+        );
+        for row in [saved, failed] {
+            super::super::tests::with_field(
+                &mut run,
+                row,
+                "splat_creature",
+                "immunities_text",
+                text(""),
+            );
+            super::super::tests::with_field(
+                &mut run,
+                row,
+                "splat_creature",
+                "resistances_text",
+                text(""),
+            );
+        }
         let pair = [saved, failed];
         // What damage takes: temporary HP first, then HP.
         let hp = |run: &Run| {
@@ -2522,6 +2889,19 @@ mod tests {
             (&second.link, second.occurrence),
             (&thunderwave, Some(last))
         );
+        // A spell that needs concentration marks its caster, as a step with its own Undo;
+        // Thunderwave needs none.
+        let concentrating = |run: &Run| run.state.participants[row].concentration;
+        assert!(!concentrating(&run), "Thunderwave needs no concentration");
+        run.arm_by_number(7);
+        assert!(concentrating(&run), "Moonbeam marks its caster");
+        let name = run.state.participants[row].name.clone();
+        assert_eq!(
+            run.undo_label(),
+            format!("Undo: start concentration for {name}")
+        );
+        run.undo();
+        assert!(!concentrating(&run));
     }
 
     fn fire_breath() -> RollLink {

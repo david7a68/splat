@@ -205,6 +205,14 @@ impl Reader {
         {
             self.end(Slot::Change);
         }
+        // A linking file that holds other bytes leaves the file rename's Undo for good.
+        // Every other result stays as it was.
+        self.held.results.disk_changed(|result| {
+            if let ReaderResult::FileRename(rename) = result {
+                rename.links_read_again();
+            }
+            true
+        });
         if self.kept.as_ref().is_some_and(|(path, text)| {
             campaign
                 .is_none_or(|campaign| read(campaign.path.join(path)).ok().as_deref() != Some(text))
@@ -434,8 +442,14 @@ impl Reader {
     }
 
     /// `Rename the note to <stem>`: the note takes its file's name, in one write with an Undo.
-    pub fn rename_note(&mut self, campaign: &Campaign, item: &Item, stem: &str) -> Option<Nav> {
-        let go = self.note_renamed(campaign, item, stem)?;
+    pub fn rename_note(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        stem: &str,
+    ) -> Option<Nav> {
+        let go = self.note_renamed(campaign, item, index, stem)?;
         self.settle(go)
     }
 
@@ -444,8 +458,11 @@ impl Reader {
         &mut self,
         campaign: &Campaign,
         item: &Item,
+        index: &ContentIndex,
         stem: &str,
     ) -> Option<Go> {
+        // Links by the old name are not changed: the result says so when other notes name it.
+        let named = !index.mentions_of(item.entry.id).is_empty();
         let result = (|| {
             let written = self.held.texts.write(
                 campaign,
@@ -466,7 +483,11 @@ impl Reader {
             written.change(
                 campaign.id,
                 &item.entry.path,
-                format!("Name changed to {stem}."),
+                if named {
+                    format!("Name changed to {stem}. Links that use the old name were not changed.")
+                } else {
+                    format!("Name changed to {stem}.")
+                },
                 ChangeKind::Name,
             )
         })();
@@ -484,8 +505,14 @@ impl Reader {
 
     /// `Rename the file to <name>.md`: the file takes the note's name, when the whole file is
     /// still the one the index read.
-    pub fn rename_file(&mut self, campaign: &Campaign, item: &Item, to: &str) -> Option<Nav> {
-        let go = self.file_renamed(campaign, item, to)?;
+    pub fn rename_file(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        to: &str,
+    ) -> Option<Nav> {
+        let go = self.file_renamed(campaign, item, index, to)?;
         self.settle(go)
     }
 
@@ -494,17 +521,28 @@ impl Reader {
         &mut self,
         campaign: &Campaign,
         item: &Item,
+        index: &ContentIndex,
         to: &str,
     ) -> Option<Go> {
         // Typed words go with the file: they are saved first, and then the file is the bytes
-        // the note's text draft holds.
+        // the note's text draft holds. So are the other notes' words, as their links may change.
         let texts = self.held.texts.clone();
         texts.save_now(campaign.id, item.entry.id);
+        texts.save_pending();
+        // The links are decided on the files as they are now: the saves above and any change
+        // from outside since the last load (a sync's new alias) are in this reading.
+        let fresh = match index.reloaded() {
+            Ok(fresh) => fresh,
+            Err(error) => {
+                self.error = Some(error);
+                return None;
+            }
+        };
         let result = file_fault::read_note(&campaign.path, &item.entry.path).and_then(|text| {
             if item.source_text() == Some(crate::lookup::text_hash(&text))
                 || texts.holds(campaign, item.entry.id, &text)
             {
-                FileRename::apply(&texts, campaign, &item.entry.path, to, &text)
+                FileRename::apply(&texts, campaign, (&item.entry.path, to), &text, &fresh)
             } else {
                 Err(format!(
                     "{} changed on disk. Nothing was renamed.",
@@ -688,6 +726,7 @@ impl Reader {
     pub fn press_change(&mut self, key: &'static str, item: &Item) {
         if key == "status" {
             status(&item.entry).clone_into(&mut self.status);
+            status(&item.entry).clone_into(&mut self.status_start);
             self.status_editing = true;
             self.status_select = true;
         } else {

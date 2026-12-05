@@ -4,7 +4,9 @@
 //! scroll bar's lane (`kit::Pane`), a side column (`kit::EdgeColumn`: the rail, Lookup, the notes
 //! panel), else the window one `S` inside its edges. A layer taller than its room scrolls; one
 //! wider than its room is as wide as the room. While the trigger is scrolled out of its room, the
-//! layer is not drawn, and it closes (`menu::begin_frame`).
+//! layer is not drawn, and it closes (`menu::begin_frame`), except a layer that a menu item
+//! opened: it opens from that menu's trigger in place of its own (`menu::stand_in`), so a picker
+//! that the `⋯` menu opens shows even while its own field is scrolled away.
 //!
 //! The room: each owner pushes its bounds as it lays out its children and pops them after
 //! (`room_start`, `room_end`), so a trigger finds the innermost owner's room. The layer is drawn
@@ -107,15 +109,22 @@ fn placed(
             .clone()
     });
     let record = anchor.clone();
+    let placed_id = id.clone();
     container
         .child(
             canvas(
-                move |trigger, window, _| {
+                move |trigger, window, cx| {
                     let room = ROOMS
                         .with(|rooms| rooms.borrow().last().copied())
                         .unwrap_or_else(|| window_room(window));
                     let room = room.intersect(&window_room(window));
-                    record.set(Some(Anchor { trigger, room }));
+                    let mut anchor = Anchor { trigger, room };
+                    if out_of_view(&anchor)
+                        && let Some((trigger, room)) = super::menu::stand_in(&placed_id, cx)
+                    {
+                        anchor = Anchor { trigger, room };
+                    }
+                    record.set(Some(anchor));
                 },
                 |_, _, _, _| {},
             )
@@ -167,6 +176,15 @@ fn limits(anchor: &Anchor, match_width: bool) -> (Pixels, Pixels, Pixels) {
         px(0.0)
     };
     (anchor.room.size.width, below.max(above), narrowest)
+}
+
+/// Where the trigger of layer `id` was in the last frame, and its room: a menu item that opens
+/// another layer gives that layer its menu's place (`menu::stand_in`).
+pub(super) fn trigger_of(id: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+    ANCHORS.with(|anchors| {
+        let anchor = anchors.borrow().get(id)?.get()?;
+        Some((anchor.trigger, anchor.room))
+    })
 }
 
 /// Whether the trigger is out of its room's view (scrolled away).

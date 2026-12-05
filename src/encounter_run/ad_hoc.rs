@@ -21,6 +21,7 @@ const MAX_AC: i64 = 1000;
 #[derive(Debug)]
 pub struct RunCreature {
     pub entry: Arc<Entry>,
+    pub source: Option<crate::content_workspace::RunSource>,
     pub lower: String,
     pub detail: String,
     /// The stat block has no hit points, so `detail` shows the `HP not set` fault.
@@ -45,8 +46,7 @@ pub struct AdHoc {
 
 /// What the form says now, when it can be added.
 pub struct Checked {
-    /// None for a creature made up here.
-    entry: Option<Arc<Entry>>,
+    definition: Definition,
     name: String,
     count: u64,
     hp: Option<i64>,
@@ -54,6 +54,12 @@ pub struct Checked {
     overrides: Overrides,
     /// What a roll adds. A creature made up here has no bonus to add.
     bonus: Option<i64>,
+}
+
+enum Definition {
+    Chosen(Arc<RunCreature>),
+    Entry(Arc<Entry>),
+    MadeUp,
 }
 
 fn number_in(
@@ -89,19 +95,19 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
     fields.insert("splat_schema".into(), 2.into());
     fields.insert("splat_creature".into(), Value::Mapping(Mapping::new()));
     fields.insert("splat_stats".into(), Value::Mapping(stats));
-    Entry {
+    Entry::from(splat::content::EntryData {
         path: "Made up in this fight".into(),
         id: crate::hermetic::new_uuid(),
         key: None,
         name: name.to_owned(),
         kind: "creature".into(),
         fields: fields.into(),
-        body: String::new(),
+        body: Default::default(),
         body_line: 1,
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
-    }
+    })
 }
 
 impl AdHoc {
@@ -143,7 +149,7 @@ impl AdHoc {
                 ..Overrides::default()
             };
             return Ok(Checked {
-                entry: Some(creature.entry.clone()),
+                definition: Definition::Chosen(Arc::clone(creature)),
                 name: base.name,
                 count,
                 hp,
@@ -160,7 +166,7 @@ impl AdHoc {
             return Err(NEEDS_HP.into());
         }
         Ok(Checked {
-            entry: None,
+            definition: Definition::MadeUp,
             name,
             count,
             hp,
@@ -172,13 +178,18 @@ impl AdHoc {
 
     /// The form as a group of one line, ready to add.
     pub fn group(&self, checked: Checked) -> Arc<RunGroup> {
-        let entry = checked.entry.unwrap_or_else(|| {
-            Arc::new(made_up_entry(
+        let entry = match checked.definition {
+            Definition::Chosen(creature) => match &creature.source {
+                Some(source) => Arc::new(source.snapshot(creature.entry.as_ref().clone())),
+                None => Arc::clone(&creature.entry),
+            },
+            Definition::Entry(entry) => entry,
+            Definition::MadeUp => Arc::new(made_up_entry(
                 &checked.name,
                 checked.hp.unwrap_or(1),
                 checked.ac,
-            ))
-        });
+            )),
+        };
         Arc::new(RunGroup {
             id: crate::hermetic::new_uuid(),
             path: String::new(),
@@ -285,7 +296,7 @@ impl Run {
             None => {
                 let base = Base::of(&stat_block, DEFAULT_SIDE);
                 let checked = Checked {
-                    entry: Some(stat_block),
+                    definition: Definition::Entry(stat_block),
                     name: base.name,
                     count: 1,
                     hp: None,
@@ -426,3 +437,97 @@ impl Run {
         (matches, shown)
     }
 }
+
+/// A party member who is not in the fight now (`members_to_join`): not in the run at all, or
+/// in it and absent, at this row.
+pub struct MemberToJoin {
+    pub member: Arc<RunCreature>,
+    pub absent: Option<usize>,
+}
+
+impl Run {
+    /// The campaign's party members who are not present in this fight, in the party's order:
+    /// each one Arrivals offers. One pass over the rows, then one over the party.
+    pub fn members_to_join(&self) -> Vec<MemberToJoin> {
+        let Some(party) = &self.party else {
+            return Vec::new();
+        };
+        let mut rows = std::collections::BTreeMap::new();
+        for (index, p) in self.state.participants.iter().enumerate() {
+            let row = rows.entry(p.definition.id).or_insert(index);
+            if p.present {
+                *row = index;
+            }
+        }
+        party
+            .iter()
+            .filter_map(|member| match rows.get(&member.entry.id) {
+                Some(&index) if self.state.participants[index].present => None,
+                row => Some(MemberToJoin {
+                    member: member.clone(),
+                    absent: row.copied(),
+                }),
+            })
+            .collect()
+    }
+
+    /// A party member joins the fight late, as a group does, from Arrivals: a member who is in
+    /// the run as absent is marked present; one who is not in it joins on the total typed
+    /// beside them, or by rolling, with the HP `carry` gives them (the session's last fight or
+    /// rest, by the one carry-over rule). Either way it is one step, Undo takes it back, and
+    /// the fight's one rule (`unfit_for_combat`) refuses an arrival with no valid HP.
+    pub fn member_joins(&mut self, id: uuid::Uuid, carry: Option<&super::Carry>) {
+        if !self.takes_arrivals() {
+            self.error = Some("This encounter has ended. Undo the ending to continue.".into());
+            return;
+        }
+        let Some(join) = self
+            .members_to_join()
+            .into_iter()
+            .find(|join| join.member.entry.id == id)
+        else {
+            return;
+        };
+        if let Some(index) = join.absent {
+            self.run_command(Command::Presence(index, true));
+            return;
+        }
+        let typed = self.member_totals.get(&id).map_or("", String::as_str);
+        let total = match super::view::arrival_total(typed) {
+            Ok(total) => total,
+            Err(reason) => {
+                self.error = Some(reason.into());
+                return;
+            }
+        };
+        let entry = join.member.entry.clone();
+        let group = Arc::new(RunGroup {
+            id: crate::hermetic::new_uuid(),
+            path: String::new(),
+            name: entry.name.clone(),
+            side: PARTY_SIDE.to_owned(),
+            members: vec![GroupMember {
+                entry,
+                count: 1,
+                overrides: Overrides::default(),
+            }],
+            notes: String::new(),
+            xp: 0,
+            xp_unknown: Vec::new(),
+            unavailable: 0,
+            unavailable_members: Vec::new(),
+            warnings: Vec::new(),
+            problem: None,
+            encounter: None,
+            encounter_name: None,
+        });
+        self.run_command(Command::MemberJoins(group, total, carry.cloned()));
+        if self.error.is_none() {
+            self.member_totals.remove(&id);
+            self.return_focus = self.lookup_open;
+        }
+    }
+}
+
+/// The side a party member joins on.
+const PARTY_SIDE: &str = "party";

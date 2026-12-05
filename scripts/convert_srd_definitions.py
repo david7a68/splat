@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 from convert_srd import SOURCE, MANUAL, NAMESPACE, ABILITIES, load_note, clean, slug
-from import_srd import positioned_lines, render, PDF_SHA256, ATTRIBUTION, SECTIONS
+from import_srd import positioned_lines, render, PDF_SHA256, SOURCE_PDF, ATTRIBUTION, SECTIONS
 from srd_contracts import read_research, merge_fields, contract_record, fingerprint
 from markdown_content import render_note
 from mapped_tables import plan as table_plan
@@ -222,9 +222,19 @@ an extraction inventory, not a claim that every table is semantically decoded.
             if 87<=page<=88 and line['role']=='entry':category='feat';parent=subheading
             if 93<=page<=100 and line['role']=='entry' and '(' in name:category='equipment';parent=subheading
             base=slug((parent+' ' if parent and parent!=name else '')+name)
+            # A numbered step (`1: Choose Abilities`) is named with its section, so the list
+            # shows `Creating a Background, Step 1: Choose Abilities` among the C entries, not a
+            # bare number first. Its key stays as it was.
+            step=re.match(r'(\d+): (.+)',name)
+            aliases=[]
+            if category=='rule' and step and parent and parent!=name:
+                # The printed name stays an alias, so a link by it still opens the step.
+                aliases=[name]
+                name=f'{parent}, Step {step[1]}: {step[2]}'
             seen[(category,base)]+=1
             key=base+(('_'+str(seen[(category,base)])) if seen[(category,base)]>1 else '')
             context={'category':category,'name':name,'slug':key,'parent_name':parent}
+            if aliases:context['aliases']=aliases
         current.append(line)
     if current:groups.append((context,current))
     # A black table caption is not an entry heading. Attach the inserted
@@ -248,7 +258,7 @@ an extraction inventory, not a claim that every table is semantically decoded.
         pages=sorted({l['page'] for l in span})
         yield {**context,'source':'dnd2024:reference/pages/'+f'{pages[0]:03}', 'pages':pages,
                'body':'# '+context['name']+'\n\n'+source_excerpt(context,span)+'\n',
-               'source_path':str(SOURCE/'source.pdf'),'source_sha256':PDF_SHA256,
+               'source_path':str(SOURCE_PDF),'source_sha256':PDF_SHA256,
                **address,
                'positioned_lines':span}
 
@@ -445,7 +455,9 @@ def generate(lines, require_complete=True):
                     'execution_profiles':[p['splat_key'] for p in proof.get(origin,[])] if category in ['creature','spell','magic_item'] else []}
         if key in researched:
             conversion['research_path'] = researched[key]['research_path']
-            conversion['specification_sha256'] = fingerprint({k:v for k,v in fields.items() if k != 'splat_contracts'})
+            # The loader (`contracts::specification`) hashes only `splat_` fields, so an alias does
+            # not change the fingerprint.
+            conversion['specification_sha256'] = fingerprint({k:v for k,v in fields.items() if k.startswith('splat_') and k != 'splat_contracts'})
         if source.get('parent_name'):conversion['parent_name']=source['parent_name']
         for field in ['line_span','line_spans']:
             if field in source:conversion[field]=source[field]
@@ -501,10 +513,10 @@ def generate(lines, require_complete=True):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--check',action='store_true');ap.add_argument('--allow-partial',action='store_true',help='Development only: permit missing research specifications');args=ap.parse_args()
-    if digest((SOURCE/'source.pdf').read_bytes())!=PDF_SHA256:raise ValueError('SRD PDF hash mismatch')
+    if digest(SOURCE_PDF.read_bytes())!=PDF_SHA256:raise ValueError('SRD PDF hash mismatch')
     with tempfile.TemporaryDirectory(prefix='splat-definitions-') as scratch:
         xml=Path(scratch)/'source.xml'
-        subprocess.run(['pdftohtml','-xml','-hidden','-i',str(SOURCE/'source.pdf'),str(xml)],check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['pdftohtml','-xml','-hidden','-i',str(SOURCE_PDF),str(xml)],check=True,stdout=subprocess.DEVNULL)
         outputs,report=generate(positioned_lines(xml.read_text()),require_complete=not args.allow_partial)
     actual={str(p.relative_to(OUTPUT)):p.read_text() for p in OUTPUT.rglob('*') if p.is_file()}
     if args.check:

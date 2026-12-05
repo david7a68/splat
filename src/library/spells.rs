@@ -282,8 +282,15 @@ fn tile(
         .and_then(|(level, cast)| spell_roll(name, &text, level, cast, &caster))
         .and_then(|link| Chip::new(link, text.clone()));
     let facts = facts(spell, cast, chip.as_ref(), &text);
+    let concentration = spell
+        .fields
+        .get("splat_spell")
+        .and_then(|fields| fields.get("concentration"))
+        .and_then(serde_yaml_ng::Value::as_bool)
+        == Some(true);
     let chip = chip.map(|chip| Chip {
         facts: Some(facts.clone()),
+        concentration,
         ..chip
     });
     SpellTile {
@@ -344,6 +351,7 @@ fn item_tile(
         spell.facts = without_concentration(&spell.facts);
         if let Some(chip) = &mut spell.chip {
             chip.facts = chip.facts.as_deref().map(without_concentration);
+            chip.concentration = false;
         }
     }
     Some(Ok(spell))
@@ -590,7 +598,7 @@ impl Default for SpellCache {
 /// What a resolved entry is known by.
 struct Kept {
     id: uuid::Uuid,
-    body: String,
+    body: splat::content::SharedText,
     fields: splat::content::Fields,
 }
 
@@ -929,7 +937,7 @@ mod tests {
         assert_eq!(first.rolls, second.rolls);
         // A changed text (a draft) resolves again, as does anything after a clear.
         let mut draft = druid.clone();
-        draft.body.push_str("\n\nA line the DM added.");
+        draft.body = format!("{}\n\nA line the DM added.", draft.body).into();
         resolve(&draft, &kept);
         assert_eq!(
             kept.lookups.get(),
@@ -1043,7 +1051,7 @@ mod tests {
             notes: vec![super::super::Note {
                 entry: Some(Entry::parse("Vellora.md", &source).unwrap()),
                 path: "Vellora.md".into(),
-                text: crate::design::memo::Revised::new(source.clone()),
+                text: crate::design::memo::Revised::new(source.clone().into()),
                 error: None,
                 fault: None,
                 manifest_gone: false,
@@ -1082,6 +1090,15 @@ mod tests {
         )
         .unwrap();
         assert!(!shapechange.tiles[0].facts.contains("Concentration"));
+        // A tile that rolls says whether its spell needs concentration, for the run.
+        let rolls = |text: &str| {
+            line(text, numbers, &[], &index).unwrap().tiles[0]
+                .chip
+                .as_ref()
+                .map(|chip| chip.concentration)
+        };
+        assert_eq!(rolls("1/Day: Moonbeam"), Some(true));
+        assert_eq!(rolls("1/Day: Thunderwave"), Some(false));
         let druidcraft = line("At Will: Druidcraft", numbers, &[], &index).unwrap();
         assert_eq!(druidcraft.tiles[0].facts, "Cantrip · Action · 30 feet");
         // A paragraph of its own may cast spells by name, with its own DC or Spellcasting's.

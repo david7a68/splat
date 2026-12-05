@@ -225,6 +225,40 @@ fn world_list_and_new_npc() {
     assert!(shell.read(|root| root.app.world_page.new_kind().is_none()));
     assert!(shell.read(|root| root.app.world_page.selected().is_some()));
     shell.capture("world__04-world-new-note-created__1200x800");
+    // A Status typed and not saved: the note's row and its title have the unsaved mark, also
+    // while another note is open; Save status clears both.
+    let marked = |shell: &mut Shell| {
+        let row = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Watchkeeper · "))
+            .expect("Watchkeeper's row");
+        let row = shell.bounds(&row).expect("the row");
+        crate::gui::kit::probe::find_all("Unsaved")
+            .iter()
+            .any(|mark| row.contains(&mark.center()))
+    };
+    let title = |shell: &mut Shell| shell.bounds("id:world-title-unsaved").is_some();
+    assert!(
+        !marked(&mut shell) && !title(&mut shell),
+        "a saved note has no mark"
+    );
+    shell.click("Change Status");
+    shell.type_text("missing");
+    shell.settle();
+    assert!(marked(&mut shell), "the row has the mark");
+    assert!(title(&mut shell), "the title has the mark");
+    click_starting(&mut shell, "Setting · ");
+    assert!(
+        marked(&mut shell),
+        "the kept Status words keep the row's mark"
+    );
+    assert!(!title(&mut shell), "another note's title has none");
+    click_starting(&mut shell, "Watchkeeper · ");
+    assert!(title(&mut shell), "the title has the mark again");
+    shell.click("Save status");
+    reload(&mut shell, None);
+    assert!(!marked(&mut shell), "Save clears the row's mark");
+    assert!(!title(&mut shell), "and the title's");
 }
 
 /// An NPC's place and stat block, a change with its Undo (scenario `world-places`).
@@ -1241,10 +1275,34 @@ fn world_note_renamed_takes_the_file_name() {
         root_path.join("NPCs/Rook Vale.md"),
     )
     .unwrap();
+    // A note that links to the renamed file by its new file name, as Obsidian writes a link
+    // after its own rename, and another note's link that names nothing of it.
+    let links = "See [[Rook Vale]], [[NPCs/Rook Vale#Past|the rook]] and ![[rook vale]].\n";
+    std::fs::write(root_path.join("Harbor.md"), format!("# Harbor\n\n{links}")).unwrap();
+    std::fs::write(root_path.join("Quay.md"), "# Quay\n\n[[Rook]] waits.\n").unwrap();
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     assert!(shell.bounds("Rename the file to Rook Ambry.md").is_some());
     shell.capture("world-note-renamed__01-renamed-npc-keeps-old-name-in-world__1200x800");
+    // `Rename the file` takes the links that named the file with it, and its Undo brings both
+    // back. The unrelated note keeps its bytes.
+    let harbor = || std::fs::read_to_string(root_path.join("Harbor.md")).unwrap();
+    shell.click("Rename the file to Rook Ambry.md");
+    assert_eq!(
+        harbor(),
+        "# Harbor\n\nSee [[Rook Ambry]], [[NPCs/Rook Ambry#Past|the rook]] and ![[Rook Ambry]].\n"
+    );
+    assert!(root_path.join("NPCs/Rook Ambry.md").exists());
+    shell.capture("world-note-renamed__02-file-renamed-with-its-links__1200x800");
+    shell.click("Undo rename file");
+    assert_eq!(harbor(), format!("# Harbor\n\n{links}"));
+    assert!(root_path.join("NPCs/Rook Vale.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(root_path.join("Quay.md")).unwrap(),
+        "# Quay\n\n[[Rook]] waits.\n"
+    );
+    reload(&mut shell, Some(rook));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.click("Rename the note to Rook Vale");
     let text = std::fs::read_to_string(root_path.join("NPCs/Rook Vale.md")).unwrap();
     assert!(text.contains("splat_name: Rook Vale"), "{text}");
@@ -1476,6 +1534,17 @@ fn links_to_a_heading(level: &str) {
         ),
     )
     .unwrap();
+    // Plain notes with properties Splat did not write: one it reads, one it cannot.
+    std::fs::write(
+        root(&mut shell).join("Harbor Log.md"),
+        "---\naliases: Lighthouse\ntags: [harbor, night]\n---\n# Harbor Log\n\nShips came in.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root(&mut shell).join("Tide Notes.md"),
+        "---\naliases: Lighthouse\ntags: harbor: north\n---\n# Tide Notes\n\nThe tide turned.\n",
+    )
+    .unwrap();
     reload(&mut shell, Some(warden));
     shell.update(|root, _, _| root.app.world_page.press_note(warden));
     shell.settle();
@@ -1601,7 +1670,41 @@ fn links_to_a_heading(level: &str) {
         "Alt+Left goes back from Timeline to Night Watch"
     );
     assert_eq!(lookup_shows(&mut shell).as_deref(), Some("Night Watch"));
+    if level == "##" {
+        plain_note_properties(&mut shell);
+    }
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
+}
+
+/// A plain note's properties wait closed above its text and open to their values; a note whose
+/// properties do not parse still shows its text, under a warning that names the line.
+fn plain_note_properties(shell: &mut Shell) {
+    let drawn =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    shell.click("World");
+    let harbor = crate::world::note_id("Harbor Log.md");
+    shell.update(|root, _, _| root.app.world_page.press_note(harbor));
+    shell.settle();
+    assert!(drawn(shell, "Ships came in."), "Harbor Log is open");
+    assert!(
+        !drawn(shell, "aliases: Lighthouse"),
+        "the properties start closed"
+    );
+    shell.click("Properties");
+    shell.settle();
+    assert!(
+        drawn(shell, "aliases: Lighthouse") && drawn(shell, "tags: harbor"),
+        "the open properties show each value"
+    );
+    shell.capture("world-entry-links__03-plain-note-properties__1200x800");
+    let tide = crate::world::note_id("Tide Notes.md");
+    shell.update(|root, _, _| root.app.world_page.press_note(tide));
+    shell.settle();
+    assert!(
+        drawn(shell, "The tide turned.") && drawn(shell, "cannot be read (line 3)."),
+        "the note opens under its warning"
+    );
+    shell.capture("world-entry-links__04-plain-note-properties-unread__1200x800");
 }
 
 /// One placement for all of a plain note's sections (issue 1003): World and Lookup draw the

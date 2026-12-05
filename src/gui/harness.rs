@@ -856,6 +856,65 @@ impl Shell {
         self.settle();
     }
 
+    /// Whether a press on the target `name` and a move with the button held start a drag. The
+    /// button comes up where it went down, so nothing is dropped anywhere, then settle.
+    pub(crate) fn drag_starts(&mut self, name: &str) -> bool {
+        let from = self
+            .bounds(name)
+            .unwrap_or_else(|| panic!("No target named {name:?}"))
+            .center();
+        let moved = point(from.x + px(40.0), from.y + px(40.0));
+        let mut started = false;
+        for (input, check) in [
+            (
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: from,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                false,
+            ),
+            (
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: moved,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }),
+                true,
+            ),
+            (
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: from,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }),
+                false,
+            ),
+            (
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: from,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }),
+                false,
+            ),
+        ] {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(input, cx);
+                })
+                .expect("the window");
+            self.settle();
+            if check {
+                started = self.cx.update(|cx| cx.has_active_drag());
+            }
+        }
+        started
+    }
+
     /// Drag the target `from` to the middle of the target `to` with the left button (a row or a
     /// group dropped on a list), then settle.
     pub(crate) fn drag_target(&mut self, from: &str, to: &str) {

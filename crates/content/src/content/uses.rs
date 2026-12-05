@@ -1,0 +1,166 @@
+//! What a note uses: the entries that its visible links and embeds can open, and the entries
+//! its reference fields name. A folder reading keeps each file's uses and an index of them by
+//! target (`Folder::users`), so "which notes use this entry" reads the index, never the notes.
+use super::{Entry, Reference, required_references};
+use uuid::Uuid;
+
+/// What a link or a field can name: an entry's id, its key as written, or a name in lower
+/// case (an entry's name, file name, path or alias).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum UseTarget {
+    Id(Uuid),
+    Key(String),
+    Name(String),
+}
+
+impl UseTarget {
+    pub fn of_reference(reference: &Reference) -> Self {
+        match reference {
+            Reference::Id(id) => Self::Id(*id),
+            Reference::Key(key) => Self::Key(key.clone()),
+        }
+    }
+
+    /// What a link's target can open, as the readers follow it (`LookupIndex::resolve_link`):
+    /// an id; else a key as written, then a name, file name or path in any case. A link to a
+    /// heading of its own note (`[[#Ford]]`) names no other entry.
+    pub fn of_link(target: &str) -> Vec<Self> {
+        let target = target.split('|').next().unwrap_or(target);
+        let name = target
+            .split_once('#')
+            .map_or(target, |(name, _)| name)
+            .trim();
+        if name.is_empty() {
+            return Vec::new();
+        }
+        if let Ok(id) = Uuid::parse_str(name) {
+            return vec![Self::Id(id)];
+        }
+        vec![
+            Self::Key(name.to_owned()),
+            Self::Name(name.trim_end_matches(".md").to_lowercase()),
+        ]
+    }
+
+    /// Every target that opens `entry`: its id, its key, and its name, file name, path and
+    /// aliases in lower case.
+    pub fn of_entry(entry: &Entry) -> Vec<Self> {
+        let path = entry.path.trim_end_matches(".md").to_lowercase();
+        let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        let mut targets = vec![Self::Id(entry.id)];
+        targets.extend(entry.key.clone().map(Self::Key));
+        targets.extend(
+            [entry.name.trim().to_lowercase(), stem, path]
+                .into_iter()
+                .chain(
+                    super::formats::aliases(entry)
+                        .iter()
+                        .map(|a| a.to_lowercase()),
+                )
+                .map(Self::Name),
+        );
+        targets
+    }
+}
+
+/// The targets of a file's text: its visible links and embeds (outside code and outside
+/// `%%` and `<!-- -->` comments, which the reader hides), and, for a note, its reference
+/// fields as written.
+pub fn of_file(text: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
+    let mut targets: Vec<UseTarget> = visible_links(text)
+        .iter()
+        .flat_map(|target| UseTarget::of_link(target))
+        .collect();
+    if let Some(references) = entry.and_then(|entry| required_references(entry).ok()) {
+        targets.extend(references.iter().map(UseTarget::of_reference));
+    }
+    targets.sort_unstable();
+    targets.dedup();
+    targets
+}
+
+/// The targets of the `[[links]]` and `![[embeds]]` a reader shows: outside fenced and inline
+/// code, and outside comments.
+pub fn visible_links(text: &str) -> Vec<String> {
+    let text = without(&without(text, "%%", "%%"), "<!--", "-->");
+    let mut found = Vec::new();
+    let mut fence = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        for part in line.split('`').step_by(2) {
+            let mut rest = part;
+            while let Some(start) = rest.find("[[") {
+                let inner = &rest[start + 2..];
+                let Some(end) = inner.find("]]") else {
+                    break;
+                };
+                let target = inner[..end].split('|').next().unwrap_or("");
+                let target = target.trim_end_matches('\\').trim();
+                if !target.is_empty() {
+                    found.push(target.to_owned());
+                }
+                rest = &inner[end + 2..];
+            }
+        }
+    }
+    found
+}
+
+/// `text` without each span from `open` to `close`. An open span runs to the end.
+fn without(text: &str, open: &str, close: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(open) {
+        output.push_str(&rest[..start]);
+        match rest[start + open.len()..].find(close) {
+            Some(end) => rest = &rest[start + open.len() + end + close.len()..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    output.push_str(rest);
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reader_hidden_link_is_no_use() {
+        let id = Uuid::from_u128(7);
+        let text = format!(
+            "See [[Cinder Wolf]] and ![[wolf den#Map]].\n\
+             %% [[Hidden Wolf]] %%\n<!-- [[Old Wolf]] -->\n\
+             `[[Code Wolf]]`\n```\n[[Fenced Wolf]]\n```\n\
+             [[{id}|by id]] [[srd:creatures/ash_wraith|by key]] [[#Own heading]]\n"
+        );
+        let names = visible_links(&text);
+        assert_eq!(
+            names,
+            [
+                "Cinder Wolf",
+                "wolf den#Map",
+                id.to_string().as_str(),
+                "srd:creatures/ash_wraith",
+                "#Own heading"
+            ]
+        );
+        let targets = of_file(&text, None);
+        assert!(targets.contains(&UseTarget::Id(id)));
+        assert!(targets.contains(&UseTarget::Key("srd:creatures/ash_wraith".into())));
+        assert!(targets.contains(&UseTarget::Name("cinder wolf".into())));
+        assert!(targets.contains(&UseTarget::Name("wolf den".into())));
+        assert!(!targets.contains(&UseTarget::Name("hidden wolf".into())));
+        assert_eq!(targets.len(), 7, "{targets:?}");
+    }
+}

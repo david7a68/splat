@@ -434,8 +434,8 @@ fn same_view(view: u64, window: &Window, cx: &mut App) -> bool {
     })
 }
 
-/// Ctrl+Z (no Shift, no Alt) that nothing on the keyboard's path took, in the view `view` (the
-/// root's page and modal state now). `None`: not this part's key. `Some(press)`: the part took
+/// The app table's Undo key (`gui::keys::AppKey::Undo`, Ctrl+Z: the caller asks the table) that
+/// nothing on the keyboard's path took, in the view `view` (the root's page and modal state now). `None`: not this part's key. `Some(press)`: the part took
 /// the key; `press` is the Undo's press to run (`None`: nothing to press, a held key, or an Undo
 /// that waits, as its button does).
 pub fn key_down(
@@ -445,10 +445,6 @@ pub fn key_down(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Option<Press>> {
-    let keys = &event.keystroke;
-    if keys.key != "z" || !keys.modifiers.control || keys.modifiers.shift || keys.modifiers.alt {
-        return None;
-    }
     // A held key acts once, until it comes up (`key_up`).
     if event.is_held || drawn(window, cx, |drawn| std::mem::replace(&mut drawn.held, true)) {
         return Some(None);

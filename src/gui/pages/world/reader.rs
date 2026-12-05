@@ -435,6 +435,7 @@ pub(crate) fn render_reader(
         .filter(|shared| shared.generation() == index.generation())
         .map(|shared| (shared, at));
     if facts.plain_note {
+        column = column.children(properties(host, item));
         column = column.children(shared.map(|shown| {
             note_text(
                 host,
@@ -805,10 +806,15 @@ fn title_line(
     campaign: &Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let id = item.entry.id;
+    let unsaved = root.app.world_note_unsaved(id);
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
-    let id = item.entry.id;
     let mut actions = Vec::new();
+    // The note's unsaved edits, marked as its list row is (`Splat::world_note_unsaved`).
+    if unsaved {
+        actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
+    }
     let action = |cx: &mut Context<SplatRoot>, act: TitleAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
             page.reader.press_title(act, item, index, Some(campaign));
@@ -1045,8 +1051,8 @@ fn faults(
                 format!("Rename the note to {stem}"),
             )
             .density(theme::Density::Read)
-            .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                page.reader.rename_note(campaign, item, &to_note)
+            .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
+                page.reader.rename_note(campaign, item, index, &to_note)
             })),
         );
         if let Some(to) = file {
@@ -1058,9 +1064,14 @@ fn faults(
                     format!("Rename the file to {name}"),
                 )
                 .density(theme::Density::Read)
-                .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                    page.reader.rename_file(campaign, item, &to)
-                })),
+                .on_click(on_item(
+                    cx,
+                    host,
+                    id,
+                    move |page, item, index, campaign| {
+                        page.reader.rename_file(campaign, item, index, &to)
+                    },
+                )),
             );
         }
         column = column.child(message);
@@ -1566,17 +1577,14 @@ fn status_field(
         .max_w(theme::FORM_WIDTH)
         .child(kit::field("Status", None, None, field));
     if unsaved {
-        let c = theme::colors();
         block = block.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(theme::S)
-                .child(kit::status(&kit::Status::new(
-                    icons::DRAFT,
-                    "Unsaved",
-                    c.document.unsaved,
+                .child(kit::status(&kit::Status::of(
+                    &crate::design::save_row::SaveWord::Unsaved.status(),
                 )))
                 .child(
                     kit::Button::secondary(host.id("world-save-status"), "Save status")
@@ -1962,6 +1970,29 @@ impl RenderOnce for NoteSections {
 }
 
 /// What is here, its members, its history, and the lines other notes hold about it.
+/// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
+/// section, each property a fact line. Its open state is the note's (its id is in the section's).
+fn properties(host: Host, item: &Item) -> Option<AnyElement> {
+    let shown = crate::world::properties::shown(&item.entry.fields);
+    (item.is_world_note() && !shown.is_empty()).then(|| {
+        div()
+            .pb(theme::S)
+            .max_w(theme::READER_MEASURE)
+            .child(
+                kit::QuietSection::new(
+                    host.id(format!("world-properties-{}", item.entry.id)),
+                    "Properties",
+                )
+                .children(
+                    shown
+                        .iter()
+                        .map(|(name, values)| kit::fact::fact_line(name, values)),
+                ),
+            )
+            .into_any_element()
+    })
+}
+
 fn related(
     host: Host,
     item: &Item,

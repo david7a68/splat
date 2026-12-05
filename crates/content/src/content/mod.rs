@@ -8,6 +8,21 @@ use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// The properties that say which note a file is and where it came from: its identity, kind,
+/// name and provenance. Only Splat writes them, for the note it makes; a copy of them in
+/// another file (a template made from a note) would make a second note with the same
+/// identity. Markdown data markers may not set them, and a template may not hold them
+/// (`note_template::note_from`).
+pub const IDENTITY_FIELDS: [&str; 7] = [
+    "splat_schema",
+    "splat_id",
+    "splat_key",
+    "splat_kind",
+    "splat_name",
+    "splat_origin",
+    "splat_sources",
+];
+
 /// A note's line that makes the table below it rollable. It holds no entry data.
 pub const ROLLS_MARKER: &str = "<!-- splat:rolls ";
 
@@ -25,6 +40,7 @@ pub mod contracts;
 pub mod creature_filter;
 pub mod definitions;
 pub mod dice_text;
+pub mod dm_words;
 pub mod encounter_group;
 pub mod inspiration;
 pub mod overrides;
@@ -32,6 +48,8 @@ mod reading;
 #[cfg(any(test, feature = "test-support"))]
 pub mod work;
 pub use reading::Reading;
+mod fields;
+pub use fields::{ConversionHeading, Fields};
 pub mod formats;
 pub mod layout;
 pub mod list_formats;
@@ -39,8 +57,11 @@ pub mod loot;
 mod markdown;
 mod model;
 pub mod spell_rolls;
+pub mod uses;
 pub use markdown::{body_text, inline_text};
 mod shared;
+mod shared_text;
+pub use shared_text::SharedText;
 pub mod stat_blocks;
 pub use shared::validate_with_builtin;
 mod table_mapping;
@@ -54,14 +75,18 @@ mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "EntryWire")]
-pub struct Entry {
+pub struct Entry(Arc<EntryData>);
+
+/// All views of a parsed note share one record. Editing a view gives it a private copy.
+#[derive(Debug, Clone, Serialize)]
+pub struct EntryData {
     pub path: String,
     pub id: Uuid,
     pub key: Option<String>,
     pub name: String,
     pub kind: String,
     pub fields: Fields,
-    pub body: String,
+    pub body: SharedText,
     /// Physical source line of the body, for flags resolved after all notes load.
     #[serde(skip)]
     pub body_line: usize,
@@ -69,6 +94,26 @@ pub struct Entry {
     pub inventory_containers: Vec<String>,
     #[serde(default)]
     pub flags: Vec<layout::Flag>,
+}
+
+impl From<EntryData> for Entry {
+    fn from(data: EntryData) -> Self {
+        Self(Arc::new(data))
+    }
+}
+
+impl std::ops::Deref for Entry {
+    type Target = EntryData;
+
+    fn deref(&self) -> &EntryData {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Entry {
+    fn deref_mut(&mut self) -> &mut EntryData {
+        Arc::make_mut(&mut self.0)
+    }
 }
 
 // Saved runs contain parsed entry copies. They obey the same schema boundary as notes.
@@ -80,7 +125,7 @@ struct EntryWire {
     name: String,
     kind: String,
     fields: Fields,
-    body: String,
+    body: SharedText,
     inventory: Vec<InventoryRow>,
     inventory_containers: Vec<String>,
     #[serde(default)]
@@ -93,7 +138,7 @@ impl TryFrom<EntryWire> for Entry {
             Some(2) => {}
             _ => return Err("Unsupported content schema; expected 2".into()),
         }
-        let entry = Self {
+        let entry = Self::from(EntryData {
             path: wire.path,
             id: wire.id,
             key: wire.key,
@@ -105,35 +150,9 @@ impl TryFrom<EntryWire> for Entry {
             inventory: wire.inventory,
             inventory_containers: wire.inventory_containers,
             flags: wire.flags,
-        };
+        });
         entry.validate_shape()?;
         Ok(entry)
-    }
-}
-
-/// Parsed fields are read repeatedly by independent catalogues and app views.
-/// Share their nested YAML values until a caller edits its own entry.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Fields(Arc<Mapping>);
-
-impl From<Mapping> for Fields {
-    fn from(fields: Mapping) -> Self {
-        Self(Arc::new(fields))
-    }
-}
-
-impl std::ops::Deref for Fields {
-    type Target = Mapping;
-
-    fn deref(&self) -> &Mapping {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Fields {
-    fn deref_mut(&mut self) -> &mut Mapping {
-        Arc::make_mut(&mut self.0)
     }
 }
 
@@ -268,17 +287,20 @@ fn identity(fields: &Mapping) -> Result<Identity, String> {
 }
 
 /// A note's text with one line ending, its properties, and where they end after the first line.
-struct Front {
-    text: String,
+struct Front<'a> {
+    text: std::borrow::Cow<'a, str>,
     fields: Mapping,
     end: usize,
 }
 
-fn front(text: &str) -> Result<Front, String> {
-    let text = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .replace("\r\n", "\n");
+fn front(text: &str) -> Result<Front<'_>, String> {
+    use std::borrow::Cow;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = if text.as_bytes().contains(&b'\r') {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(text)
+    };
     let rest = text
         .strip_prefix("---\n")
         .ok_or("Missing YAML frontmatter")?;
@@ -327,6 +349,15 @@ impl Entry {
 
     /// [`Entry::parse`] that keeps what it could read of a note that fails a check.
     pub fn read(path: &str, text: &str) -> Result<Self, Failed> {
+        Self::read_text(path, text, None)
+    }
+
+    fn parse_embedded(path: &str, text: &'static str) -> Result<Self, String> {
+        let source = SharedText::embedded(text);
+        Self::read_text(path, text, Some(&source)).map_err(|failed| failed.message)
+    }
+
+    fn read_text(path: &str, text: &str, source: Option<&SharedText>) -> Result<Self, Failed> {
         #[cfg(any(test, feature = "test-support"))]
         work::entry_work(work::EntryWork::Parse);
         let Front {
@@ -349,26 +380,23 @@ impl Entry {
             kind,
             key,
         } = identity(&fields).map_err(Failed::unknown)?;
-        let body = rest.get(end + 5..).unwrap_or("").to_owned();
+        let body = rest.get(end + 5..).unwrap_or("");
         let tables = stat_blocks::owns(
             &kind,
             fields.contains_key("splat_character") || body.contains("path=splat_payload"),
         );
         if tables {
-            markdown::read(
-                &stat_blocks::without_marked_stats(&body, &kind),
-                &mut fields,
-            )
-            .map_err(Failed::unknown)?;
+            markdown::read(&stat_blocks::without_marked_stats(body, &kind), &mut fields)
+                .map_err(Failed::unknown)?;
         } else {
-            markdown::read(&body, &mut fields).map_err(Failed::unknown)?;
+            markdown::read(body, &mut fields).map_err(Failed::unknown)?;
         }
         let flags = formats::read(&text, &mut fields);
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
-        let (inventory, inventory_containers) = inventory(&body).map_err(Failed::unknown)?;
-        let entry = Self {
+        let (inventory, inventory_containers) = inventory(body).map_err(Failed::unknown)?;
+        let entry = Self::from(EntryData {
             path: path.into(),
             id,
             key,
@@ -380,11 +408,16 @@ impl Entry {
                 .filter(|b| *b == b'\n')
                 .count()
                 + 1,
-            body,
+            body: match source {
+                Some(source) if matches!(&text, std::borrow::Cow::Borrowed(_)) => {
+                    source.suffix(body.len())
+                }
+                _ => body.into(),
+            },
             inventory,
             inventory_containers,
             flags,
-        };
+        });
         // Every field is read: a fault from here on leaves the note's facts known.
         let checked = entry
             .validate_shape()
@@ -414,7 +447,9 @@ impl Entry {
             })
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
-        field(&self.fields, "splat_reference").and_then(Value::as_mapping)
+        self.fields
+            .get("splat_reference")
+            .and_then(Value::as_mapping)
     }
     pub fn category(&self) -> &str {
         self.reference_metadata()
@@ -743,8 +778,13 @@ fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
 /// Required content references, excluding provenance and optional selections.
 /// Engine contract names are not content entry references.
 pub fn required_references(entry: &Entry) -> Result<Vec<Reference>, String> {
-    if let Some(raw) = entry
-        .fields
+    let mut result = entry.fields.references()?;
+    result.extend(entry.inventory.iter().map(|row| row.item.clone()));
+    Ok(result)
+}
+
+fn field_references(fields: &Mapping) -> Result<Vec<Reference>, String> {
+    if let Some(raw) = fields
         .get("splat_requires")
         .and_then(Value::as_sequence)
         .and_then(|values| values.iter().find_map(Value::as_str))
@@ -752,7 +792,7 @@ pub fn required_references(entry: &Entry) -> Result<Vec<Reference>, String> {
         return Err(format!("Requirement {raw} needs a catalogue match"));
     }
     let mut result = Vec::new();
-    for (_, value) in entry.fields.iter().filter(|(key, _)| {
+    for (_, value) in fields.iter().filter(|(key, _)| {
         key.as_str().is_some_and(|key| {
             key.starts_with("splat_")
                 && ![
@@ -770,7 +810,6 @@ pub fn required_references(entry: &Entry) -> Result<Vec<Reference>, String> {
         // The fields are named splat_*, so the top level is never a reference itself.
         references(value, &mut result)?;
     }
-    result.extend(entry.inventory.iter().map(|r| r.item.clone()));
     Ok(result)
 }
 
@@ -804,7 +843,12 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             error(&e.path, format!("Duplicate key {key}"))
         }
         if ["package", "campaign"].contains(&e.kind.as_str()) {
-            match string(&e.fields, "splat_namespace") {
+            match e
+                .fields
+                .get("splat_namespace")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "splat_namespace must be a string".to_owned())
+            {
                 Ok(ns) => {
                     if !namespaces.insert(ns) {
                         error(&e.path, format!("Duplicate namespace {ns}"))
@@ -820,38 +864,39 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
     };
     for &e in entries {
         let mut refs = Vec::new();
-        let mut required_fields: Vec<_> = e
-            .fields
-            .iter()
-            .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
-            .collect();
-        // Provenance is optional: deleting the original must not invalidate a copy.
-        // These removals keep Mapping::remove's order: the last field takes the gap.
-        for name in ["splat_optional", "splat_reading", "splat_origin"] {
-            if let Some(at) = required_fields
+        e.fields.inspect(|fields| {
+            let mut required_fields: Vec<_> = fields
                 .iter()
-                .position(|(key, _)| key.as_str() == Some(name))
-            {
-                required_fields.swap_remove(at);
+                .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
+                .collect();
+            // Provenance is optional: deleting the original must not invalidate a copy.
+            // These removals keep Mapping::remove's order: the last field takes the gap.
+            for name in ["splat_optional", "splat_reading", "splat_origin"] {
+                if let Some(at) = required_fields
+                    .iter()
+                    .position(|(key, _)| key.as_str() == Some(name))
+                {
+                    required_fields.swap_remove(at);
+                }
             }
-        }
-        if let Some(origin) = field(&e.fields, "splat_origin")
-            && let Err(msg) = references(origin, &mut Vec::new())
-        {
-            error(&e.path, msg);
-        }
-        if let Some(optional) = field(&e.fields, "splat_optional")
-            && let Err(msg) = references(optional, &mut Vec::new())
-        {
-            error(&e.path, msg);
-        }
-        // The fields are named splat_*, so the top level is never a reference itself.
-        if let Err(msg) = required_fields
-            .into_iter()
-            .try_for_each(|(_, value)| references(value, &mut refs))
-        {
-            error(&e.path, msg)
-        }
+            if let Some(origin) = field(fields, "splat_origin")
+                && let Err(msg) = references(origin, &mut Vec::new())
+            {
+                error(&e.path, msg);
+            }
+            if let Some(optional) = field(fields, "splat_optional")
+                && let Err(msg) = references(optional, &mut Vec::new())
+            {
+                error(&e.path, msg);
+            }
+            // The fields are named splat_*, so the top level is never a reference itself.
+            if let Err(msg) = required_fields
+                .into_iter()
+                .try_for_each(|(_, value)| references(value, &mut refs))
+            {
+                error(&e.path, msg)
+            }
+        });
         refs.extend(e.inventory.iter().map(|r| r.item.clone()));
         for r in refs {
             if resolve(&r).is_none() {
@@ -878,7 +923,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                 );
             }
         }
-        if let Some(character) = field(&e.fields, "splat_character") {
+        if let Some(character) = e.fields.get("splat_character") {
             match serde_yaml_ng::from_value::<character::Sheet>(character.clone()) {
                 Ok(sheet) => {
                     for spell in sheet.spells.values() {
@@ -919,7 +964,9 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                             "Referenced setup and local contents cannot merge".into(),
                         )
                     }
-                    if field(&item.fields, "splat_item")
+                    if item
+                        .fields
+                        .get("splat_item")
                         .and_then(Value::as_mapping)
                         .and_then(|m| field(m, "containment"))
                         .is_none()
@@ -929,7 +976,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                 }
             }
         }
-        if let Some(details) = field(&e.fields, "splat_inventory_details") {
+        if let Some(details) = e.fields.get("splat_inventory_details") {
             if let Some(details) = details.as_mapping() {
                 for (key, detail) in details {
                     let Some(row) = key
@@ -964,7 +1011,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                     };
                     if item.kind == "container" {
                         let mut underlying = Vec::new();
-                        if let Some(value) = field(&item.fields, "splat_item") {
+                        if let Some(value) = item.fields.get("splat_item") {
                             let _ = references(value, &mut underlying);
                         }
                         let Some(definition) = underlying.first().and_then(&resolve) else {
@@ -972,7 +1019,10 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
                         };
                         item = definition;
                     }
-                    let pools = field(&item.fields, "splat_resources").and_then(Value::as_mapping);
+                    let pools = item
+                        .fields
+                        .get("splat_resources")
+                        .and_then(Value::as_mapping);
                     for (pool, amount) in resources {
                         let definition =
                             pools.and_then(|m| m.get(pool)).and_then(Value::as_mapping);
@@ -1031,7 +1081,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             error(&entry.path, "Container setup reference cycle".into());
         }
         let mut underlying = Vec::new();
-        if let Some(value) = field(&entry.fields, "splat_item")
+        if let Some(value) = entry.fields.get("splat_item")
             && let Err(message) = references(value, &mut underlying)
         {
             error(&entry.path, message);
@@ -1039,7 +1089,8 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
         if underlying.len() != 1
             || underlying.first().and_then(&resolve).is_none_or(|e| {
                 e.kind != "item"
-                    || field(&e.fields, "splat_item")
+                    || e.fields
+                        .get("splat_item")
                         .and_then(Value::as_mapping)
                         .and_then(|m| field(m, "containment"))
                         .is_none()
@@ -1343,13 +1394,22 @@ pub struct Folder {
     /// reading is reused because no text changed. A cache built from readings compares these,
     /// never addresses, which a freed reading can hand to the next one.
     generation: u64,
+    /// What each file in `texts` uses (`uses::of_file`), in the same order. A file whose text
+    /// is the same as in the folder's last reading keeps that reading's list unread.
+    uses: Vec<Arc<[uses::UseTarget]>>,
+    /// The files in `texts` that use each target: the index `users` reads.
+    users: std::collections::HashMap<uses::UseTarget, Vec<usize>>,
+    /// How many files this reading read for their uses: the files that changed since the last.
+    uses_read: usize,
+    /// Each entry's place in `entries`, by path (`note`).
+    entry_at: std::collections::HashMap<String, usize>,
 }
 
 /// A file's text, or for an ordinary note only enough to see that it changed.
 /// A vault can hold thousands of ordinary notes that Splat never shows.
 #[derive(Debug, PartialEq)]
 enum Text {
-    Kept(String),
+    Kept(Arc<str>),
     Digest(u64, usize),
 }
 
@@ -1393,21 +1453,52 @@ impl Folder {
             .filter(|error| !self.broken.contains_key(&error.path))
     }
 
+    /// The paths of the files that use `target` (`uses::of_file`): a note or a plain file.
+    pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
+        self.users
+            .get(target)
+            .into_iter()
+            .flatten()
+            .map(|&at| self.texts[at].0.as_str())
+    }
+
+    /// The note at this path: a valid entry, or a broken note whose facts are known.
+    pub fn note(&self, path: &str) -> Option<&Entry> {
+        self.entry_at
+            .get(path)
+            .map(|&at| &self.entries[at])
+            .or_else(|| self.broken.get(path))
+    }
+
+    /// How many files this reading read for their uses (tests): one after one file changed.
+    pub fn uses_read(&self) -> usize {
+        self.uses_read
+    }
+
     /// The text of a note, or of a file with a problem, as this reading saw it.
     pub fn text(&self, path: &str) -> Option<&str> {
-        self.by_path
-            .get(path)
-            .and_then(|at| self.texts[*at].1.as_str())
+        self.texts[*self.by_path.get(path)?].1.as_str()
+    }
+
+    /// Share the original bytes with a reader that keeps this note after the folder load.
+    pub fn shared_text(&self, path: &str) -> Option<Arc<str>> {
+        match &self.texts[*self.by_path.get(path)?].1 {
+            Text::Kept(text) => Some(Arc::clone(text)),
+            Text::Digest(..) => None,
+        }
     }
 }
 
 /// [`read_directory`], shared: later reads of unchanged notes return the same `Folder`.
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
+    /// Each file's links as it was walked: `None` when the last reading had the same text.
+    type Links = Vec<Option<Vec<uses::UseTarget>>>;
     fn walk(
         root: &Path,
         current: &Path,
         files: &mut Vec<(String, Text, bool)>,
         errors: &mut Vec<Diagnostic>,
+        (previous, links): (Option<&Folder>, &mut Links),
     ) -> Result<(), String> {
         let mut report = |path: &Path, message: String| {
             errors.push(Diagnostic {
@@ -1461,7 +1552,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                 continue;
             }
             if meta.is_dir() {
-                walk(root, &path, files, errors)?
+                walk(root, &path, files, errors, (previous, &mut *links))?
             } else if path.extension().is_some_and(|x| x == "md") {
                 let text = match unless_vanished(std::fs::read_to_string(&path)) {
                     Ok(Some(text)) => text,
@@ -1516,12 +1607,21 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                     }
                 };
                 // A problem names this file, and a repair needs its text.
-                let text = if note || errors.len() != problems {
-                    Text::Kept(text)
+                let (kept, plain) = if note || errors.len() != problems {
+                    (Text::Kept(text.into()), None)
                 } else {
-                    Text::digest(&text)
+                    (Text::digest(&text), Some(text))
                 };
-                files.push((name, text, note));
+                let text = plain.as_deref().or(kept.as_str()).unwrap_or_default();
+                // Its links, unless the last reading read the same text.
+                let same = previous.is_some_and(|previous| {
+                    previous
+                        .by_path
+                        .get(&name)
+                        .is_some_and(|&at| previous.texts[at].1 == kept)
+                });
+                links.push((!same).then(|| uses::of_file(text, None)));
+                files.push((name, kept, note));
             }
         }
         Ok(())
@@ -1535,25 +1635,42 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut texts = Vec::new();
     let mut walked = Vec::new();
-    walk(root, root, &mut texts, &mut walked)?;
+    let previous = read_cache::last(&key);
+    let mut links = Vec::new();
+    walk(
+        root,
+        root,
+        &mut texts,
+        &mut walked,
+        (previous.as_deref(), &mut links),
+    )?;
     if let Some(found) = read_cache::find(&key, &texts, &walked) {
         return Ok(found);
     }
-    let files: Vec<_> = texts.iter().filter(|(_, _, note)| *note).collect();
+    let files: Vec<_> = texts
+        .iter()
+        .filter_map(|(path, text, note)| match (text, note) {
+            (Text::Kept(text), true) => Some((path, text)),
+            _ => None,
+        })
+        .collect();
     // Parallel parsing preserves traversal order for entries and diagnostics.
     let parsed: Vec<_> = files
         .par_iter()
-        .map(|(path, text, _)| Entry::read(path, text.as_str().unwrap_or_default()))
+        .map(|(path, text)| {
+            let source = SharedText::from(Arc::clone(text));
+            Entry::read_text(path, text, Some(&source))
+        })
         .collect();
     let mut entries = Vec::new();
     let mut errors = walked.clone();
     let mut known = Vec::new();
-    for (result, (path, _, _)) in parsed.into_iter().zip(&files) {
+    for (result, (path, _)) in parsed.into_iter().zip(&files) {
         match result {
             Ok(entry) => entries.push(entry),
             Err(failed) => {
                 errors.push(Diagnostic {
-                    path: path.clone(),
+                    path: (*path).clone(),
                     message: failed.message,
                 });
                 known.extend(failed.known.map(|entry| *entry));
@@ -1572,10 +1689,57 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
         list_formats::resolve(entry, &catalogue, source);
     }
-    let broken = known
+    drop(catalogue);
+    let broken: std::collections::BTreeMap<String, Entry> = known
         .into_iter()
         .map(|entry| (entry.path.clone(), entry))
         .collect();
+    // Each file's uses: a changed note adds its reference fields to its links; an unchanged
+    // file keeps the last reading's list. Then the index by target.
+    let notes: std::collections::HashMap<&str, &Entry> = entries
+        .iter()
+        .chain(broken.values())
+        .map(|entry| (entry.path.as_str(), entry))
+        .collect();
+    let mut uses_read = 0;
+    let file_uses: Vec<Arc<[uses::UseTarget]>> = texts
+        .iter()
+        .zip(links)
+        .map(|((path, _, _), links)| match links {
+            Some(mut links) => {
+                uses_read += 1;
+                if let Some(entry) = notes.get(path.as_str()) {
+                    let fields = uses::of_file("", Some(entry));
+                    links.extend(fields);
+                    links.sort_unstable();
+                    links.dedup();
+                }
+                Arc::from(links)
+            }
+            None => {
+                let previous = previous.as_deref().expect("a kept list has a last reading");
+                previous.uses[previous.by_path[path]].clone()
+            }
+        })
+        .collect();
+    drop(notes);
+    // Pack last: the uses above read the fields whole.
+    let fields = fields::FieldPool::default();
+    for entry in &mut entries {
+        entry.fields.pack(&fields, false);
+    }
+    let entry_at = entries
+        .iter()
+        .enumerate()
+        .map(|(at, entry)| (entry.path.clone(), at))
+        .collect();
+    let mut users: std::collections::HashMap<uses::UseTarget, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (at, targets) in file_uses.iter().enumerate() {
+        for target in targets.iter() {
+            users.entry(target.clone()).or_default().push(at);
+        }
+    }
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let folder = Arc::new(Folder {
         texts,
@@ -1585,6 +1749,10 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         errors,
         broken,
         generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        uses: file_uses,
+        users,
+        uses_read,
+        entry_at,
     });
     read_cache::keep(key, folder.clone());
     Ok(folder)
@@ -1617,6 +1785,11 @@ mod read_cache {
             locks.retain(|_, lock| Arc::strong_count(lock) > 1);
         }
         locks.entry(key.clone()).or_default().clone()
+    }
+
+    /// The folder's last reading, whatever its texts.
+    pub(super) fn last(key: &Key) -> Option<Arc<Folder>> {
+        CACHE.lock().ok()?.as_ref()?.get(key).cloned()
     }
 
     pub(super) fn find(

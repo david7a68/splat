@@ -382,11 +382,11 @@ mod tests {
     fn active_schema_rejects_missing_selections_and_checks_rule_references() {
         let record = sample(2331889, Some(5807896));
         let entry = record.entry().unwrap();
-        let mut fields = serde_json::to_value(entry.fields).unwrap();
+        let mut fields = serde_json::to_value(&entry.fields).unwrap();
         fields["splat_character"]["campaign_options"]["runestones"]["selections"] = json!([]);
         put_coverage(
             &mut fields,
-            coverage(&serde_json::to_value(record.entry().unwrap().fields).unwrap()).unwrap(),
+            coverage(&serde_json::to_value(&record.entry().unwrap().fields).unwrap()).unwrap(),
         )
         .unwrap();
         assert!(
