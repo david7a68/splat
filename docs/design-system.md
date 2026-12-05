@@ -934,9 +934,16 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 
 ### Other parts
 
-- A drag source is a grip that carries a payload while dragged (none when the item cannot move), with the
-  grabbing cursor and a ghost by the pointer: the icon and words in the accent colour on a raised plate,
-  `M` right of the pointer, kept inside the window.
+- Drag (`kit::drag`) is the one way a page moves a row or brings a thing to a place with the mouse, and
+  always a second way: every drop calls the same function as a key path or a menu item. `drag::source`
+  gives an element the grab cursor and a payload; a thing that cannot go now gets `None`, so it shows no
+  grab cursor and starts no drag, and its hover or name says why. While it is dragged, a `drag::Ghost`
+  follows the pointer: its icon and name in `text` on a `raised` plate with a `rule` hairline.
+  `drag::target` takes one kind of payload: `accepts` says whether this drag lands there, and while one
+  that lands is held over it, its `Mark` shows where: `Into` outlines the target in accent, `Before` and
+  `After` draw an accent line at its top or bottom edge. A mark takes no room, so no row moves while a drag
+  passes. A drag that does not land shows no mark, and its release does nothing. Escape during a drag
+  ends it, and nothing is dropped (`drag::escape`, the first step of the window's Escape order).
 - An image viewer shows an image in a modal over a rail-coloured backdrop, with Close (Esc) and its name.
   A click on the image closes it. A known size (from the file's header) sizes the modal before the image
   loads, fitted to the window and never grown.
@@ -3865,6 +3872,20 @@ from (its place and its whole text): a refused act is a bounded `Refusal` (`The 
 <session>.`, its cause and its next step; ruling M7), drawn where the DM acted (`row_fault`) or in the footer,
 until the note's words change; a save that failed is the error `Notes not saved.` until the note saves. An act
 whose save failed keeps its Undo.
+
+A plan row changes its place in the plan (`sessions::plan_order`): Alt+Up and Alt+Down on the row (its menu
+button has the keyboard), `Move up` and `Move down` in its row menu (`icons::UP`, `icons::DOWN`, before the
+last item), or a drag of the row (`kit::drag`), all through one function (`move_plan_row`). An event moves
+among the session's events, in story order (`Book::place_after`); a scene or a planned fight's line moves
+among the plan's lines, through `Draft::apply` with `Apply::Now` on the line its row was read from. A group
+has no line of its own, so it does not move. A row moves only within its own part: a drag shows no mark over
+a row of the other part, and the first and last rows of a part have no `Move up` or `Move down`. Held over a
+row, a drag from above marks that row's bottom edge and a drag from below its top edge; the drop puts the row
+there. The keyboard stays on the moved row. A move says `Moved “<name>” up.` (or `down`) in the plan's
+message footer, with `Undo move <name>`: one per row, for its last move, until that row moves again (it
+shows while its session is open). Undo puts the row back beside the neighbour it left, so a later move of another
+row stays; when that place changed outside Splat, it refuses with `The scene “<words>” was not moved in
+<session>.`, its cause and its next step, and keeps its Undo.
 
 Remove from tonight removes one fight or group link (a fight's row removes its own link, at the place the
 row was read from; when that line changed since, nothing is removed and the page says `<name> was not removed:
