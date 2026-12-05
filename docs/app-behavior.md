@@ -29,8 +29,15 @@ This reference describes how Splat behaves across pages. The
   note, a session, an encounter or a Library entry. Unsaved work stays.
 - While a fight is open, other pages show the turn, **Next turn**, **Undo**
   and **Back to run**.
-- Drag a pane divider to resize it. With its divider focused, use Left or Right
-  to resize it in 16 px steps or Home to reset it. Splat remembers your widths.
+- Ctrl+Z, with no text field in use, presses the newest **Undo …** of the
+  pane, panel, tile or form you are working in, and that Undo shows
+  **Ctrl+Z**. After a click on empty room, the place you clicked counts. It
+  never presses an Undo of another pane. In a text field Ctrl+Z undoes your
+  typing. An open menu or dialog takes no Undo. During a fight the Run page
+  keeps Ctrl+Z for the run's own Undo.
+- Drag a pane divider to resize it. Double-click it to reset it. With its divider
+  focused, use Left or Right to resize it in 16 px steps or Home to reset it.
+  Splat remembers your widths.
 - At narrow widths, the Session plan and note have separate tabs. The same
   **More** menu holds overflow actions on Session and Timeline. Party tabs and
   Library reader actions also move into **More** when space runs out.

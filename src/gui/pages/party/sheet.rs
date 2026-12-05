@@ -65,7 +65,10 @@ pub(super) fn view(
                 "No local copy is available for this character.",
             ));
         }
-        let mut pane = kit::Pane::new("party-sheet").flush().child(body);
+        let mut pane = kit::Pane::new("party-sheet")
+            .flush()
+            .scope(&scope())
+            .child(body);
         for line in lines {
             pane = pane.footer(line);
         }
@@ -159,6 +162,7 @@ pub(super) fn view(
     }
     let mut pane = kit::Pane::new(("party-sheet-page", page))
         .flush()
+        .scope(&scope())
         .child(body);
     for line in lines {
         pane = pane.footer(line);
@@ -169,6 +173,11 @@ pub(super) fn view(
 }
 
 /// The sheet pane's footer: the sync panel's result (`CombatSync::footer_messages`).
+/// The Undo scope of the sheet pane, whichever view it shows.
+fn scope() -> kit::UndoScope {
+    kit::UndoScope::new("party-sheet")
+}
+
 fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     if !connected {
         return Vec::new();
@@ -178,6 +187,7 @@ fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -
     root.app.party.combat.footer_messages(&frame, &mut messages);
     kit::messages::lines(
         "party-sheet-footer",
+        &scope(),
         messages.into_plain(),
         crate::gui::pages::settings::on_press(cx, |root, press, cx| {
             root.app.party.combat.footer_press(Some(press));

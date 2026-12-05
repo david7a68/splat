@@ -316,6 +316,11 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     if place.typing {
         return Took::No;
     }
+    // Ctrl+Z is the run's only on its page, which claims it while the run runs (`page_keys`).
+    // Beside it (Lookup), the key is the Undo of the scope the keyboard is in (`kit::undo_key`).
+    if place.beside && action == RunKey::Undo && key == "z" {
+        return Took::No;
+    }
     // Outside the page area only letters and Ctrl keys: arrows, Enter, Space, Escape and digits
     // are the panel's own there.
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
