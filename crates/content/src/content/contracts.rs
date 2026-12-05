@@ -1,5 +1,5 @@
 //! Data-only contracts for unavailable SRD adapters. Declarations cannot execute.
-use super::{Entry, field, resource_key};
+use super::{Entry, resource_key};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
@@ -164,12 +164,7 @@ impl RegisteredContract {
         if entry.key.as_deref() != Some(&self.definition) || self.citations.is_empty() {
             return Err("Contract definition or citations are invalid".into());
         }
-        let rule = field(&entry.fields, "splat_rule").and_then(serde_yaml_ng::Value::as_mapping);
-        if rule
-            .and_then(|rule| field(rule, "implementation"))
-            .and_then(serde_yaml_ng::Value::as_str)
-            != Some(self.id.as_str())
-        {
+        if entry.fields.rule_implementation() != Some(self.id.as_str()) {
             return Err(format!(
                 "Rule implementation differs from its contract: {}",
                 self.definition
@@ -192,7 +187,7 @@ impl RegisteredContract {
 }
 
 pub fn declarations(entry: &Entry) -> Result<Vec<Interface>, String> {
-    let Some(value) = field(&entry.fields, "splat_contracts") else {
+    let Some(value) = entry.fields.get("splat_contracts") else {
         return Ok(vec![]);
     };
     let interfaces: Vec<Interface> =

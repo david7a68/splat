@@ -107,14 +107,7 @@ fn leading_number(text: &str) -> Option<i64> {
 }
 impl Base {
     pub fn of(entry: &Entry, side: &str) -> Self {
-        let stat = |name: &str| {
-            entry
-                .fields
-                .get("splat_stats")?
-                .get(name)?
-                .get("value")?
-                .as_i64()
-        };
+        let stat = |name: &str| entry.fields.stat(name);
         Self {
             name: entry.name.clone(),
             side: side.to_owned(),
