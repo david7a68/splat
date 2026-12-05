@@ -1421,6 +1421,21 @@ fn an_encounters_own_groups() {
         Seed::OwnedGroups,
         size(px(1200.0), px(1800.0)),
     );
+    // Two encounters of one name in two folders, for Move to.
+    let (north, south) = shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let write = |folder: &str| {
+            let id = crate::hermetic::new_uuid();
+            let path = format!("Encounters/{folder}/Watch Post.md");
+            let fields = format!(
+                "splat_id: {id}\nsplat_kind: encounter\nsplat_name: Watch Post\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"
+            );
+            let text = splat::content::formats::fixture(&path, &fields, "").unwrap();
+            crate::test_support::write_note_fixture(&campaign.path, &path, None, &text).unwrap();
+            id
+        };
+        (write("North"), write("South"))
+    });
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
     wait_for_sheets(&mut shell);
@@ -1481,6 +1496,61 @@ fn an_encounters_own_groups() {
     let undo = first_target(&mut shell, "Undo ");
     shell.click(&undo);
     assert_eq!(count(&mut shell), before + 1, "Undo brings it back");
+    // Move to another encounter…: the card's own Belongs to picker, which searches the
+    // campaign's encounters by their index. Escape gives the keyboard back to the menu's button.
+    let search = "Find an encounter";
+    shell.click("More actions for Ash Hounds");
+    shell.click("Move to another encounter…");
+    assert!(shell.bounds(search).is_some(), "Move to opens the picker");
+    shell.press("escape");
+    assert!(shell.bounds(search).is_none(), "Escape closed it");
+    shell.press("enter");
+    assert!(
+        shell.bounds("Move to another encounter…").is_some(),
+        "the keyboard went back to the menu's button: Enter opens the menu"
+    );
+    shell.press("escape");
+    // Two encounters of one name are two rows, told apart by their folders; Down, then Enter,
+    // picks the second by its id.
+    shell.click("More actions for Ash Hounds");
+    shell.click("Move to another encounter…");
+    shell.type_text("watch post");
+    let rows = [
+        ("Watch Post · Encounters/North", north),
+        ("Watch Post · Encounters/South", south),
+    ]
+    .map(|(name, id)| (shell.bounds(name).map(|at| at.origin.y), id));
+    assert!(
+        rows.iter().all(|(at, _)| at.is_some()),
+        "two encounters of one name are two rows: {rows:?}"
+    );
+    let second = rows
+        .iter()
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+        .map(|(_, id)| *id)
+        .unwrap();
+    shell.press("down");
+    shell.press("enter");
+    assert_eq!(
+        count(&mut shell),
+        before,
+        "the group moved out of this encounter"
+    );
+    shell.click("Save encounter");
+    let saved = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        std::fs::read_dir(campaign.path.join("Encounter Groups"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+            .find(|text| text.contains("splat_name: Ash Hounds"))
+            .unwrap_or_default()
+    });
+    assert!(
+        saved.contains(&second.to_string()),
+        "the group belongs to the second Watch Post by its id: {saved}"
+    );
 }
 
 /// The encounter's loot: Enter adds typed words; `roll` offers the campaign's tables, and a
