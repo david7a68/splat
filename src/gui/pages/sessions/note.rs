@@ -230,6 +230,17 @@ pub(super) fn handle(root: &SplatRoot, view: &NoteView) -> Option<kit::NoteHandl
     }
 }
 
+/// The page's editor of the open note, if it was drawn (the outline's caret, Ctrl+E).
+pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
+    let session = root.app.sessions.gv_selected();
+    root.pages
+        .sessions
+        .note
+        .editors
+        .get(&(session, NoteView::Page))
+        .cloned()
+}
+
 /// The plan column's focus handle, made once (`session::render` tracks it on the plan).
 pub(super) fn plan_focus(root: &mut SplatRoot, cx: &mut App) -> gpui::FocusHandle {
     root.pages
@@ -589,7 +600,7 @@ pub(crate) fn toggle_reading(root: &mut SplatRoot, cx: &mut App) {
         sessions.gv_read(index.as_deref(), plan, beside, book)
     })
     .flatten();
-    let caret = handle(root, &NoteView::Page)
+    let caret = page_editor(root)
         .and_then(|handle| handle.read(cx).whole_caret())
         .map(|(_, caret)| caret);
     if root.app.sessions.gv_reading_note() {

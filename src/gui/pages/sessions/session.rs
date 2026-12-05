@@ -305,8 +305,7 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     // The note's outline: how many words it shows (read once per revision of its words), and
     // its headings, a choice putting the caret on one in Write. One icon wide, so the tab row
     // keeps its room.
-    let editor = super::note::handle(root, &crate::sessions::NoteView::Page)
-        .filter(|_| !root.app.sessions.gv_reading_note());
+    let editor = super::note::page_editor(root).filter(|_| !root.app.sessions.gv_reading_note());
     let menu =
         root.app
             .sessions
