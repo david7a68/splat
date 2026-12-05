@@ -674,18 +674,24 @@ pub(crate) fn toggle_reading(root: &mut SplatRoot, cx: &mut App) {
         sessions.gv_read(index.as_deref(), plan, beside, book)
     })
     .flatten();
+    let caret = handle(root, &NoteView::Page)
+        .and_then(|handle| handle.read(cx).whole_caret())
+        .map(|(_, caret)| caret);
     if root.app.sessions.gv_reading_note() {
-        let top = view.and_then(|view| read_top(&root.pages.sessions.note, &view));
+        // The caret stays while Read shows its line: the DM read where they wrote.
+        let state = &root.pages.sessions.note;
+        let top = view
+            .filter(|view| caret.is_none_or(|caret| !read_shows(state, view, caret)))
+            .and_then(|view| read_top(state, &view));
         root.app.sessions.gv_toggle_reading();
         if let Some(byte) = top {
             root.app.sessions.gv_show_in_write(byte);
         }
     } else {
-        let caret = handle(root, &NoteView::Page).and_then(|handle| handle.read(cx).whole_caret());
         root.app.sessions.gv_toggle_reading();
         let place = view
             .zip(caret)
-            .and_then(|(view, (_, caret))| view.read_place(caret));
+            .and_then(|(view, caret)| view.read_place(caret));
         let note = &mut root.pages.sessions.note;
         match (place, root.app.sessions.gv_selected()) {
             (Some(ReadPlace { part, at }), Some(session)) => {
@@ -699,6 +705,18 @@ pub(crate) fn toggle_reading(root: &mut SplatRoot, cx: &mut App) {
                 .set_offset(gpui::point(gpui::px(0.), gpui::px(0.))),
         }
     }
+}
+
+/// Whether Read's column shows Read's line of the note's byte `at`, from its parts' last layout.
+fn read_shows(
+    state: &State,
+    view: &crate::sessions::page::gpui_facade::ReadView,
+    at: usize,
+) -> bool {
+    let column = state.read_scroll.bounds();
+    view.read_place(at)
+        .and_then(|place| state.read_probes.get(place.part)?.point(place.at))
+        .is_some_and(|point| column.top() <= point.y && point.y < column.bottom())
 }
 
 /// The note's byte at the top of Read's column, from its parts' last layout: the line of the
