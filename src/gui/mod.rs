@@ -23,13 +23,13 @@ pub(crate) mod harness;
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod icons;
+pub(crate) mod keys;
 #[allow(
     dead_code,
     unused_imports,
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod kit;
-pub(crate) mod keys;
 pub mod pages;
 mod places;
 mod rail;
@@ -46,8 +46,8 @@ use crate::state_context::StateContext;
 use crate::{CampaignTab, Page, SettingsTab, Splat};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Task, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, actions, div, prelude::*, px, size,
+    ParentElement, Render, Styled, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    actions, div, prelude::*, px, size,
 };
 use std::time::Duration;
 use theme::{M, S, colors};

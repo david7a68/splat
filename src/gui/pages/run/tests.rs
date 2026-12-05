@@ -470,7 +470,10 @@ fn encounter_run_small() {
     shell.capture("encounter-run__09b-keys-panel__960x640");
     shell.press("escape");
     assert!(
-        shell.texts().iter().all(|(text, _)| text != "Shift+F10 or Menu"),
+        shell
+            .texts()
+            .iter()
+            .all(|(text, _)| text != "Shift+F10 or Menu"),
         "Escape closes the Keys panel"
     );
 }

@@ -34,10 +34,7 @@ pub const KEYS: &[super::KeyRow<TabKey>] = &[
     },
     super::KeyRow {
         action: TabKey::Previous,
-        chords: &[
-            super::Chord::Plain("left"),
-            super::Chord::CtrlShift("tab"),
-        ],
+        chords: &[super::Chord::Plain("left"), super::Chord::CtrlShift("tab")],
         words: "The tab before",
     },
 ];

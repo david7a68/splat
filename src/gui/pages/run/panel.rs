@@ -24,10 +24,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let fight = matches!(
-        run.panel,
-        Panel::Log | Panel::Encounter | Panel::Groups
-    );
+    let fight = matches!(run.panel, Panel::Log | Panel::Encounter | Panel::Groups);
     let index = if run.panel == Panel::Reference {
         run.panel_row()
     } else {

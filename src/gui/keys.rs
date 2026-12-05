@@ -14,8 +14,8 @@ use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, pages, places};
 use crate::{Page, Splat};
 use gpui::{
-    Action, App, AnyElement, ClipboardItem, Context, ElementId, IntoElement, ParentElement,
-    Styled, Window, actions, div, px,
+    Action, AnyElement, App, ClipboardItem, Context, ElementId, IntoElement, ParentElement, Styled,
+    Window, actions, div, px,
 };
 
 actions!(
@@ -59,7 +59,11 @@ const fn row(action: AppKey, chords: &'static [Chord], words: &'static str) -> K
 
 /// The keys that work on every page, in the order the Keys panel lists them.
 pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
-    row(AppKey::Keys, &[Chord::Plain("f1")], "Show or hide these keys"),
+    row(
+        AppKey::Keys,
+        &[Chord::Plain("f1")],
+        "Show or hide these keys",
+    ),
     row(
         AppKey::Lookup,
         &[Chord::Ctrl("k")],
@@ -252,7 +256,11 @@ pub(crate) fn full_screen(
 
 /// The Keys panel's layer while it is open: drawn by the root at the rail's bottom edge, beside
 /// `Keys`, so its room is the window and not the rail's narrow column. It opens upward from there.
-pub(crate) fn layer(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(crate) fn layer(
+    root: &SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     if !open(cx) {
         return None;
     }
@@ -298,10 +306,7 @@ fn panel(app: &Splat, cx: &mut Context<SplatRoot>) -> AnyElement {
 
 /// `Report a problem`: the project's issue page in the browser, and the version and system on
 /// the clipboard for the DM to paste. Splat sends nothing itself.
-pub(crate) fn report_button(
-    id: &'static str,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Button {
+pub(crate) fn report_button(id: &'static str, cx: &mut Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet(id, "Report a problem")
         .density(Density::Read)
         .hint(REPORT_HINT)

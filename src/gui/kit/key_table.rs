@@ -380,12 +380,11 @@ pub fn panel(sections: &[Section]) -> gpui::Div {
                             c.text,
                             keys.to_owned(),
                         )))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(super::text(Type::Body, c.text, words)),
-                        )
+                        .child(div().flex_1().min_w_0().child(super::text(
+                            Type::Body,
+                            c.text,
+                            words,
+                        )))
                 }))
                 .children(
                     section

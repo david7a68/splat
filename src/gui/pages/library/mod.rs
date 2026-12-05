@@ -19,7 +19,8 @@ mod tests;
 use crate::Page;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, Window, actions, div, px,
+    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled,
+    Window, actions, div, px,
 };
 use std::sync::Arc;
 

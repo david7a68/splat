@@ -69,9 +69,21 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
         &[Chord::Part("Ctrl+Tab")],
         "Next tab; with Shift, the previous tab",
     ),
-    row(Act::InTile, &[Chord::Part("Alt+N")], "Pin an entry as a tab"),
-    row(Act::InTile, &[Chord::Part("1 to 9")], "Press quick action N"),
-    row(Act::InTile, &[Chord::Part("Delete")], "Dismiss a Due notice"),
+    row(
+        Act::InTile,
+        &[Chord::Part("Alt+N")],
+        "Pin an entry as a tab",
+    ),
+    row(
+        Act::InTile,
+        &[Chord::Part("1 to 9")],
+        "Press quick action N",
+    ),
+    row(
+        Act::InTile,
+        &[Chord::Part("Delete")],
+        "Dismiss a Due notice",
+    ),
 ];
 
 /// The keys of Arrange, for the tile that holds the keyboard (`arrange::key`).
@@ -111,8 +123,11 @@ fn act_for(key: &str, m: gpui::Modifiers, arranging: bool) -> Option<Act> {
     if m.function {
         return None;
     }
-    kit::key_table::find(KEYS, key, m, ctrl)
-        .or_else(|| arranging.then(|| kit::key_table::find(ARRANGE_KEYS, key, m, ctrl)).flatten())
+    kit::key_table::find(KEYS, key, m, ctrl).or_else(|| {
+        arranging
+            .then(|| kit::key_table::find(ARRANGE_KEYS, key, m, ctrl))
+            .flatten()
+    })
 }
 
 /// The page's keys, while it is shown.
