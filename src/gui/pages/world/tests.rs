@@ -481,6 +481,38 @@ fn world_held_npc_row_discard_and_undo() {
         Some(name),
         "Undo brings the same NPC back"
     );
+    // The DM names the NPC before Save. A name another note has keeps the card, and says what
+    // to change; another name saves.
+    if shell.bounds("Save NPC").is_none() {
+        shell.click("Show");
+    }
+    shell.click("NPC name");
+    shell.press("ctrl-a");
+    shell.type_text("Wren");
+    shell.click("Save NPC");
+    assert_eq!(
+        shell.read(|root| root.app.world_page.held_npc().map(str::to_owned)),
+        Some("Wren".to_owned()),
+        "a name clash keeps the NPC"
+    );
+    assert!(
+        shell.read(|root| root
+            .app
+            .world_page
+            .error_words()
+            .is_some_and(|(words, _)| words.contains("Change the name"))),
+        "the clash says what to change"
+    );
+    assert!(shell.bounds("Save NPC").is_some(), "the card stays");
+    shell.capture("world-held-npc__05-name-clash__1200x800");
+    shell.click("NPC name");
+    shell.press("ctrl-a");
+    shell.type_text("Wren Hallow");
+    shell.click("Save NPC");
+    assert!(
+        root(&mut shell).join("People/Wren Hallow.md").exists(),
+        "Save NPC writes the DM's name"
+    );
 }
 
 /// A round trip: a note re-read after a disk edit, a new faction note, an edit with a typed status
@@ -535,6 +567,15 @@ fn world_edit_round_trip() {
         Some(faction)
     );
     shell.capture("world-edit-round-trip__03-new-faction-note__1200x800");
+    // The new note is empty: `Write` puts the keyboard in its text, and then goes.
+    assert!(shell.bounds("Write").is_some(), "an empty note offers Write");
+    shell.click("Write");
+    assert!(
+        shell.update(|_, window, _| crate::gui::kit::field::typing(window)),
+        "Write gives the text the keyboard"
+    );
+    assert!(shell.bounds("Write").is_none());
+    shell.press("escape");
     shell.click("Edit Ashfall Faction");
     let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
     let editing = |shell: &mut Shell| {
@@ -2508,7 +2549,7 @@ fn world_note_deleted() {
         "the result row names its problems: {names:?}"
     );
     shell.capture("world-note-deleted__05-npc-stat-block-deleted-in-lookup__1200x800");
-    // Clear empties World's search and goes.
+    // Clear empties World's search and goes; so does Escape in the field.
     shell.update(|root, _, _| root.app.lookup.close());
     shell.settle();
     shell.click("Clear");
@@ -2517,6 +2558,14 @@ fn world_note_deleted() {
         ""
     );
     assert!(shell.bounds("Clear").is_none());
+    shell.click("Search the world");
+    shell.type_text("Watch");
+    shell.press("escape");
+    assert_eq!(
+        shell.read(|root| root.app.world_page.search().to_owned()),
+        "",
+        "Escape in the field clears its words"
+    );
     // 9, 10. A text's file that moves, goes, or becomes unreadable under unsaved words: a move
     // keeps the words with the note; a file that went or cannot be read leaves them waiting in
     // the footer, with `Copy draft text` and `Discard draft`, whose Undo gives them back.
