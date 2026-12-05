@@ -5160,7 +5160,7 @@ mod tests {
         let read = TEXTS_READ.with(std::cell::Cell::get);
         assert!(found.len() > count / 2, "the notes mention each other");
         assert!(
-            read <= count + lines,
+            count <= read && read <= count + lines,
             "the scan reads each text once: {read} reads for {count} bodies and {lines} lines"
         );
     }
