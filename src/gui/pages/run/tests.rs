@@ -521,11 +521,56 @@ fn encounter_run_setup() {
             "{name} is {place}"
         );
     }
+    // A player who is not here, with no HP yet: Begin allows it, and the fight saves and reads
+    // again (one rule, `State::unfit_for_combat`).
+    let late = players[1].clone();
+    let path = shell.update(|root, _, _| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let at = run.state.participants.iter().position(|p| p.name == late).unwrap();
+        run.run_command(Command::Health(at, None, None));
+        run.run_command(Command::Presence(at, false));
+        run.path().unwrap().to_path_buf()
+    });
     shell.click("Begin combat");
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),
         Phase::Running
     );
+    let reopen = |shell: &mut Shell| {
+        shell.click("Close run");
+        assert!(!shell.read(|root| root.app.encounters.has_run()));
+        shell.update(|root, _, cx| {
+            let campaign = root.app.campaigns.active_campaign().unwrap();
+            root.app.encounters.open_saved_run(&path, &campaign);
+            root.show_page(Page::Run, cx);
+        });
+        assert!(
+            shell.read(|root| root.app.encounters.has_run()),
+            "the run reads again"
+        );
+    };
+    reopen(&mut shell);
+    // On arrival, Correct's two fields take the values one at a time, then Shift+A.
+    shell.click(&late);
+    shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().panel = Panel::Record);
+    shell.settle();
+    shell.click("Enter Current HP");
+    shell.click("Current HP");
+    shell.press("ctrl-a backspace");
+    shell.type_text("9");
+    shell.press("enter");
+    shell.click("Enter Maximum HP");
+    shell.click("Maximum HP");
+    shell.press("ctrl-a backspace");
+    shell.type_text("20");
+    shell.press("enter");
+    shell.click(&late);
+    shell.press("shift-a");
+    let arrived = participant(&mut shell, &late);
+    assert_eq!((arrived.hp, arrived.max_hp, arrived.present), (Some(9), Some(20), true));
+    reopen(&mut shell);
+    let arrived = participant(&mut shell, &late);
+    assert_eq!((arrived.hp, arrived.max_hp, arrived.present), (Some(9), Some(20), true));
 }
 
 /// End encounter, its outcome, the ended view, its Undo; then Close run.

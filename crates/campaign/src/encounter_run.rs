@@ -325,16 +325,12 @@ impl Participant {
         matches!((self.hp, self.max_hp), (Some(hp), Some(max)) if max > 0 && hp >= 0 && hp <= max)
     }
 
-    pub fn set_health(
-        &mut self,
-        hp: Option<i64>,
-        max: Option<i64>,
-        running: bool,
-    ) -> Result<(), &'static str> {
+    /// Set current and maximum HP. Either may stay unknown here; whether the fight permits
+    /// that is the state's rule (`State::unfit_for_combat`), checked once for every step.
+    pub fn set_health(&mut self, hp: Option<i64>, max: Option<i64>) -> Result<(), &'static str> {
         if hp.is_some_and(|n| n < 0)
             || max.is_some_and(|n| n <= 0)
             || matches!((hp, max), (Some(h), Some(m)) if h > m)
-            || (running && (hp.is_none() || max.is_none()))
         {
             return Err("HP must be between zero and a positive maximum.");
         }
@@ -386,10 +382,15 @@ impl Participant {
         Ok(remaining)
     }
 
-    /// Ready to begin. Someone who is not here needs neither HP nor a roll: they get both
-    /// when they arrive.
+    /// What a fight needs of one row: someone here has valid HP. Someone absent needs
+    /// nothing until they arrive, and arrives only with valid HP.
+    pub fn fit_for_combat(&self) -> bool {
+        !self.present || self.health_known()
+    }
+
+    /// Ready to begin: fit for combat, and someone here has a roll.
     pub fn ready(&self) -> bool {
-        !self.present || (self.health_known() && self.initiative.is_some())
+        self.fit_for_combat() && (!self.present || self.initiative.is_some())
     }
 }
 
@@ -407,6 +408,16 @@ pub fn some_names(names: &[&str]) -> String {
         ),
         [before @ .., last] => format!("{} and {last}", before.join(", ")),
     }
+}
+
+/// `A needs …` or `A and B need …`, or nothing for no names.
+fn names_need(names: &[&str], one: &str, many: &str) -> Option<String> {
+    let verb = match names.len() {
+        0 => return None,
+        1 => one,
+        _ => many,
+    };
+    Some(format!("{} {verb}.", some_names(names)))
 }
 
 /// What one roll found.
@@ -497,27 +508,33 @@ impl<C> State<C> {
         }
     }
 
-    /// What Begin combat waits for, by name: HP first, then initiative. Absent rows wait for
-    /// nothing. `Mara, Tobin, Goblin 1 and 2 more need initiative.`
+    /// The one rule for a state in a fight: each row is fit for combat
+    /// (`Participant::fit_for_combat`). Begin, every step of a fight, the loader and each
+    /// saved Undo state read it, so what a fight allows can always be saved and read again.
+    /// Its reason names who is not fit: `Mara and Tobin need valid HP.`
+    pub fn unfit_for_combat(&self) -> Option<String> {
+        let names: Vec<&str> = self
+            .participants
+            .iter()
+            .filter(|p| !p.fit_for_combat())
+            .map(|p| p.name.as_str())
+            .collect();
+        names_need(&names, "needs valid HP", "need valid HP")
+    }
+
+    /// What Begin combat waits for, by name: valid HP first (`unfit_for_combat`), then
+    /// initiative. Absent rows wait for nothing. `Mara, Tobin, Goblin 1 and 2 more need
+    /// initiative.`
     pub fn not_ready(&self) -> Option<String> {
-        let present = || self.participants.iter().filter(|p| p.present);
-        let no_hp: Vec<&str> = present()
-            .filter(|p| !p.health_known())
-            .map(|p| p.name.as_str())
-            .collect();
-        let no_initiative: Vec<&str> = present()
-            .filter(|p| p.initiative.is_none())
-            .map(|p| p.name.as_str())
-            .collect();
-        let (names, one, many) = if !no_hp.is_empty() {
-            (no_hp, "needs valid HP", "need valid HP")
-        } else if !no_initiative.is_empty() {
-            (no_initiative, "needs initiative", "need initiative")
-        } else {
-            return None;
-        };
-        let verb = if names.len() == 1 { one } else { many };
-        Some(format!("{} {verb}.", some_names(&names)))
+        self.unfit_for_combat().or_else(|| {
+            let names: Vec<&str> = self
+                .participants
+                .iter()
+                .filter(|p| p.present && p.initiative.is_none())
+                .map(|p| p.name.as_str())
+                .collect();
+            names_need(&names, "needs initiative", "need initiative")
+        })
     }
 
     pub fn begin(&mut self, roster_ties: bool) -> Result<String, String> {
@@ -821,7 +838,7 @@ fn valid_state<C>(state: &State<C>) -> bool {
                 && (-1..=1).contains(&p.initiative_mode)
         })
         && (state.phase == Phase::Setup
-            || (state.participants.iter().all(Participant::health_known) && state.round > 0))
+            || (state.unfit_for_combat().is_none() && state.round > 0))
 }
 
 /// Where the party stands between fights in one session.

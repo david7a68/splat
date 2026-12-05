@@ -44,7 +44,9 @@ An encounter group is a set of creatures you can add together during a fight.
 2. Enter or roll initiative. Use **Tie** and the arrows to order tied
    participants. A shared roll needs no tie ruling.
 3. Use **Correct…** in the row menu to fill in missing HP. An absent
-   participant needs neither HP nor initiative. Set them when they arrive.
+   participant needs neither HP nor initiative to begin. Before they arrive,
+   set their current and maximum HP in **Correct**; Splat refuses to mark them
+   present without it. A missing initiative puts them last until you set it.
 4. Select **Begin combat**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.

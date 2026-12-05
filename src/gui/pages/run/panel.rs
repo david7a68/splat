@@ -1148,7 +1148,9 @@ fn record(
             "Current HP",
             ElementId::Name(format!("run-correct-hp-{}", p.key).into()),
             p.hp,
-            (0..=1_000_000, false),
+            // Each HP field's range follows the other value, so neither Enter nor a step makes
+            // a pair that cannot be (current above maximum).
+            (0..=p.max_hp.unwrap_or(1_000_000), false),
             false,
             well,
             cx,
@@ -1161,7 +1163,7 @@ fn record(
             "Maximum HP",
             ElementId::Name(format!("run-correct-max-{}", p.key).into()),
             p.max_hp,
-            (1..=1_000_000, false),
+            (p.hp.unwrap_or(1).max(1)..=1_000_000, false),
             sheet_decides,
             well,
             cx,

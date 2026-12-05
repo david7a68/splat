@@ -567,6 +567,8 @@ const DISK_CONFLICT: &str = "This run changed on disk, perhaps from another copy
 pub const MAX_FROM_SHEET: &str =
     "Maximum HP comes from the D&D Beyond sheet while sync is on. Stop sync to change it here.";
 /// What `Last:` says after a long rest fills a saved Setup's HP. It is no Undo step.
+/// After the names a fight's rule refused: where the DM gives the values.
+const SET_HP_FIRST: &str = "Set current and maximum HP in Correct first.";
 const REST_STEP: &str = "full HP after long rest";
 /// The log's words for full HP after a restoring rest, wherever the run learns of it.
 const REST_LOG: &str = "Party HP is full after the long rest.";
@@ -2134,6 +2136,14 @@ impl Run {
             }
             other => Self::participant_command(&mut next, other, roster_ties)?,
         };
+        // The one rule for a fight's state (`State::unfit_for_combat`): a step that would leave
+        // someone here without valid HP is refused, so the loader can always read what the fight
+        // allowed.
+        if next.phase != Phase::Setup
+            && let Some(reason) = next.unfit_for_combat()
+        {
+            return Err(format!("{reason} {SET_HP_FIRST}"));
+        }
         next.log.push(label);
         // A new turn ends the results of the last one; a save's damage step records its own.
         if follow_turn {
@@ -2272,7 +2282,7 @@ impl Run {
                 format!("Initiative mode: {}.", mode_label(value))
             }
             Command::Health(_, hp, max) => {
-                p.set_health(hp, max, state.phase == Phase::Running)?;
+                p.set_health(hp, max)?;
                 format!("HP set to {}, maximum {}.", display(hp), display(max))
             }
             Command::TempHp(_, amount) => {
@@ -2335,15 +2345,11 @@ impl Run {
             }
             Command::Presence(_, present) => {
                 p.present = present;
-                // An absent row may have begun with neither: both wait for the DM's values.
+                // An absent row may have begun with neither. Its HP comes first, in Correct
+                // (the fight's rule refuses an arrival without it); a missing roll waits.
                 let running = state.phase != Phase::Setup;
-                if present && running && p.initiative.is_none() && !p.health_known() {
-                    "Marked present with no initiative or HP: last in the order until you set them."
-                        .into()
-                } else if present && running && p.initiative.is_none() {
+                if present && running && p.initiative.is_none() {
                     "Marked present with no initiative: last in the order until you set it.".into()
-                } else if present && running && !p.health_known() {
-                    "Marked present with no HP: set it before damage or healing.".into()
                 } else if present {
                     "Marked present; retains initiative and state.".into()
                 } else {
@@ -5760,11 +5766,32 @@ mod tests {
         }
         absent.apply(Command::Presence(0, false)).unwrap();
         assert_eq!(absent.setup_blocked(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut absent, dir.path());
         absent.apply(Command::Begin).unwrap();
-        absent.apply(Command::Presence(0, true)).unwrap();
-        assert!(absent.apply(Command::Damage(0, 1)).is_err());
+        // What Begin allowed saves and reads again (one rule: `State::unfit_for_combat`).
+        let mut absent = close_and_reopen(&mut absent, campaign);
+        let absent_name = absent.state.participants[0].name.clone();
+        assert_eq!(
+            absent.apply(Command::Presence(0, true)).unwrap_err(),
+            format!("{absent_name} needs valid HP. {SET_HP_FIRST}"),
+            "someone arrives with valid HP"
+        );
+        // Correct's two controls each send one value, with the other as it stands.
+        absent.apply(Command::Health(0, Some(9), None)).unwrap();
         absent.apply(Command::Health(0, Some(9), Some(20))).unwrap();
+        absent.apply(Command::Presence(0, true)).unwrap();
+        absent.state.participants[0].temporary_hp = 0;
         absent.apply(Command::Damage(0, 1)).unwrap();
+        // Every saved Undo state reads again, back to the arrival without HP.
+        let mut absent = close_and_reopen(&mut absent, campaign);
+        assert_eq!(absent.state.participants[0].hp, Some(8));
+        for _ in 0..4 {
+            absent.undo();
+        }
+        assert_eq!(absent.state.participants[0].hp, None);
+        assert!(!absent.state.participants[0].present);
+        assert_eq!(absent.state.phase, Phase::Running);
         run.apply(Command::Health(0, Some(17), Some(20))).unwrap();
         run.apply(Command::Begin).unwrap();
         assert!(run.apply(Command::Health(0, None, Some(20))).is_err());
