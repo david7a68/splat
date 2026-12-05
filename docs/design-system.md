@@ -1195,7 +1195,9 @@ views. Pressed links, rolls and roll tables go through the app's state context (
 mark in its own column, nested levels, #949), task boxes, tables, roll tables (`<!-- splat:rolls … -->`, or
 a table with no marker whose first column reads as a die's ranges, `roll_table::implied_marker`: **Roll** and a
 typed roll under the table, the rolled row marked; under the Roll row, one `Read` control high, the result
-with `Copy`, and `Add to Log` where the host gives `on_table`; a table with no marker also offers `Add to roll
+with `Copy`, and `Add to Log` where the host gives `on_table`. The result is its table's: it ends at the
+table's next roll or a change of that table (its words, marker or rows), and stays through any other change of
+the note (typing elsewhere, a Log line, a save); a table with no marker also offers `Add to roll
 tables`, which writes its marker through `roll_table::mark_table`, and the host's guarded note write), inventory and `Field`/`Value` tables,
 figures (local art in place; a press, or Enter with the keyboard on it, opens one full size over a
 rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
@@ -1222,7 +1224,8 @@ What a control keeps (its element ids, its keyboard focus, a roll table's typed 
 follows the control, never a count: one function (`controls::Controls::carry`) carries it through each new
 preparation. A control is the same one only when both hold: its place is certain (the change did not touch
 its own words, no equal text around the change could put the change on its other side, and no other old
-control comes to the same place), and it acts on the same thing (a link's resolved target, a figure's file, a
+control comes to the same place; a table's own words end at its last row, without the line break after it),
+and it acts on the same thing (a link's resolved target, a figure's file, a
 task box's line without its mark, a roll table's marker and rows). A task box's own words are its `[`, so its
 own tick keeps its keyboard. Any other control starts again with nothing: no control keeps the keyboard, and
 its result and pending roll go. A new index or new art keeps the words, so a control keeps its state while

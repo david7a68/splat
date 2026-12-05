@@ -1664,10 +1664,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                             .unwrap_or(dice)
                             .to_owned();
                     }
-                    let control = rolls
-                        .is_some()
-                        .then(|| blocks.control(range.clone()))
-                        .flatten();
+                    // The table's own words end at its last row: the line break after it is
+                    // the next block's edge, so words added after the table (a Log line) leave
+                    // its place certain and its roll state with it (`Controls::carry`).
+                    let own = range.start..range.start + parsed[range.clone()].trim_end().len();
+                    let control = rolls.is_some().then(|| blocks.control(own)).flatten();
                     let rolls = rolls.take().map(|marker| Rolls::of(marker, &rows));
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {

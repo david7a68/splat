@@ -2191,6 +2191,12 @@ fn world_table_rolls_with_no_marker() {
         logged.contains(&format!("- {copied}")),
         "Add to Log writes the roll's words: {logged}"
     );
+    // The result is the table's: a change elsewhere in the note (its Log line) keeps it.
+    shell.settle();
+    assert!(
+        shell.bounds(result).is_some(),
+        "the result stays after a change elsewhere in the note"
+    );
     shell.click("Undo add Log line");
     assert_eq!(std::fs::read_to_string(&keepers_path).unwrap(), unlogged);
     // A: the table's marker goes on the line above the drawn table, not on a hidden copy.
