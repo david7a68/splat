@@ -363,7 +363,11 @@ mod tests {
         let mut templates = Templates::new(vec![template("Bridge"), template("Mill")]);
         let runs = [run(&templates[0], Standing::Ended)];
         let page = arrange(&templates, &runs, None, &no_story());
-        assert_eq!(ready_names(&page), ["Mill"]);
+        assert_eq!(
+            ready_names(&page),
+            ["Mill"],
+            "a played encounter is retired"
+        );
         assert_eq!(page.ended_count(), 1);
         assert!(
             page.history[0].runs[0].template.is_some(),
@@ -374,7 +378,11 @@ mod tests {
         kept.repeatable = true;
         templates.put(kept);
         let page = arrange(&templates, &runs, None, &no_story());
-        assert_eq!(ready_names(&page), ["Bridge", "Mill"]);
+        assert_eq!(
+            ready_names(&page),
+            ["Bridge", "Mill"],
+            "Keep in Ready brings it back"
+        );
     }
 
     #[test]

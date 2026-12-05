@@ -9649,14 +9649,19 @@ mod tests {
         // The ended view's XP line is the note's, with nothing to enter there.
         assert_eq!(
             rewards.xp_words(),
-            format!("XP 0. XP not known for {}.", run.state.participants[1].name)
+            format!("XP 0. XP not known for {}.", run.state.participants[1].name),
+            "the ended view names the XP not known, with no award to enter"
         );
         // R19: a side the DM named, as bystanders, counts for no XP: what still stood is the
         // other foe alone.
         let mut bystander = run.state.clone();
         bystander.participants[2].side = "bystanders".into();
         let known = loot::Rewards::of("Ambush", "", &bystander);
-        assert_eq!(known.standing.len(), 1, "{known:?}");
+        assert_eq!(
+            known.standing.len(),
+            1,
+            "a bystander still standing is not a foe: {known:?}"
+        );
         assert_eq!(run.state.loot[&loot::place("encounter", 1)].len(), 2);
         // The other line on the same table has no result of its own yet.
         assert!(!run.state.loot.contains_key(&loot::place("encounter", 2)));

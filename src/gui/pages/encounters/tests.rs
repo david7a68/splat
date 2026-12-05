@@ -304,6 +304,43 @@ fn a_new_encounter_is_built_saved_and_removed() {
         next,
         "Undo remove encounter leaves the turn taken between"
     );
+    // A Ready row's name opens the encounter, as Edit does.
+    shell.click("Open Shrine of Cinders");
+    assert!(
+        shell.read(|root| root.app.encounters.editor_open()),
+        "the name opens the encounter"
+    );
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    // The editor of the encounter whose run is open says what is true, and offers the next
+    // step: Go to the run, not `Close the open run first.`.
+    let edit = first_target(&mut shell, "id:edit:");
+    shell.click(&edit);
+    assert!(shell.read(|root| root.app.encounters.editor_open()));
+    assert!(
+        !shown(&mut shell, "Close the open run first."),
+        "the editor of the open run's encounter offers Go to the run"
+    );
+    // Keep in Ready brings it to Ready during its run.
+    shell.click("Keep in Ready when played");
+    shell.click("Go to the run");
+    shell.settle();
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Run);
+    // T6: Remove stays in the menu of an encounter that a saved run keeps, blocked: a press
+    // removes nothing.
+    ready(&mut shell);
+    // The editor stays open behind the run, saved.
+    assert!(!shell.read(|root| root.app.encounters.encounter_dirty()));
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    let menu = first_target(&mut shell, "id:menu:Encounters/Bridge Ambush");
+    shell.click(&menu);
+    shell.click("Remove");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.saved_names()),
+        saved,
+        "a blocked Remove removes nothing"
+    );
 }
 
 /// A roster row's menu moves, duplicates and removes it; Ctrl+S saves; Discard brings the
@@ -399,7 +436,10 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert_eq!(roster_len(&mut shell), names.len());
     // T5: the removed row has its Undo, as a group member's removal has: the row comes back at
     // its place.
-    assert!(shown(&mut shell, &format!("Removed {}.", duplicated[0])));
+    assert!(
+        shown(&mut shell, &format!("Removed {}.", duplicated[0])),
+        "a removed roster row has its result"
+    );
     shell.click(&format!("Undo remove {}", duplicated[0]));
     assert_eq!(
         shell.read(|root| root.app.encounters.roster_names().unwrap_or_default()),
