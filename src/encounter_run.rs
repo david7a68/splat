@@ -6363,6 +6363,12 @@ mod tests {
         assert_eq!(run.state.participants[2].conc_saves, [10, 15, 30]);
         assert_eq!(run.conc_save_dc(2), Some(10), "the oldest save first");
         assert_eq!(run.state.conc_saves_after(2), 2);
+        assert!(
+            run.row_menu_sections(2)
+                .iter()
+                .any(|(heading, _)| heading == "Concentration save, DC 10, 2 more due after it"),
+            "the menu says how many more are due"
+        );
         run.undo();
         assert_eq!(
             run.state.participants[2].conc_saves,
@@ -6468,6 +6474,10 @@ mod tests {
         assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (Some(20), None));
         run.apply(Command::Concentration(1, false)).unwrap();
         assert_eq!(run.conc_save_dc(1), None);
+        assert!(
+            run.state.participants[1].conc_saves.is_empty(),
+            "the end of concentration ends the saves owed"
+        );
         run.state.participants[0].name = "Guard damage bearer".into();
         run.apply(Command::Concentration(0, true)).unwrap();
         let max = run.state.participants[0].max_hp;
