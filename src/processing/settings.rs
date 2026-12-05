@@ -6,7 +6,7 @@ use super::{
 use crate::state_context::StateContext;
 use crate::{
     credentials::{self, KeySlot},
-    design::outcome::{Fault, FaultMessage, Messages, NoPress, Notice, Sentence, Severity},
+    design::outcome::{Fault, FaultMessage, Messages, Notice, Sentence, Severity},
     recording::{self, Probe},
 };
 use std::{
@@ -225,6 +225,10 @@ pub struct ProcessingSettings {
     /// A failed save to the keyring keeps the key for this run of the app only.
     held_speech_key: Option<Zeroizing<String>>,
     held_llm_key: Option<Zeroizing<String>>,
+    /// `Reset` of an instruction: the DM's words it replaced, with Undo
+    /// (`view::PromptReset`). It ends with the DM's next edit of that instruction, its next
+    /// Reset, and its Undo.
+    prompt_resets: crate::design::Results<view::Prompt, view::PromptReset>,
 }
 
 impl Default for ProcessingSettings {
@@ -247,6 +251,7 @@ impl Default for ProcessingSettings {
             replies: None,
             held_speech_key: None,
             held_llm_key: None,
+            prompt_resets: Default::default(),
         }
     }
 }
@@ -426,8 +431,16 @@ impl ProcessingSettings {
     /// Round 27 FI7: the Recording tab's notices sit in its message footer, so the form never
     /// moves when one comes or goes (the DM fills the last missing value, a save fails). Round
     /// 28 FM11: so does the notice that a new input waits for the next recording.
-    fn messages(&self) -> Messages<'static, NoPress> {
+    fn messages<'f>(
+        &self,
+        frame: &'f crate::design::outcome::PaneFrame,
+    ) -> Messages<'f, view::Prompt> {
         let mut messages = Messages::new();
+        for prompt in [view::Prompt::Clean, view::Prompt::Review] {
+            if let Some(shown) = self.prompt_resets.get(&prompt) {
+                messages.kept(shown.outcome(frame, |reset| reset.outcome()));
+            }
+        }
         if let Some(error) = &self.load_error {
             messages.outcome(FaultMessage::new(&SettingsFault::Unreadable(error)));
         }

@@ -260,6 +260,36 @@ fn recording_tab() {
     assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Recording));
     assert!(shell.bounds("Speech API key").is_some());
     shell.capture("settings-recording__01-tab__1200x800");
+    // Reset puts Splat's own instructions back, and the DM's words wait in a result with Undo.
+    // A: the first pass; an unrelated B: the second pass. Undo of A brings A's words back on
+    // screen and in the settings, and B's reset stays.
+    use crate::processing::settings::view::Prompt;
+    let prompt = |shell: &mut Shell, which: Prompt| {
+        shell.read(move |root| root.app.processing.prompt(which).to_owned())
+    };
+    let defaults = (prompt(&mut shell, Prompt::Clean), prompt(&mut shell, Prompt::Review));
+    shell.click("Transcript and summary instructions");
+    shell.click("First pass: clean and mark");
+    shell.type_text(" Keep the bard’s rhymes.");
+    shell.click("Second pass: check and summarize");
+    shell.type_text(" Short.");
+    let mine = prompt(&mut shell, Prompt::Clean);
+    assert!(mine.ends_with("Keep the bard’s rhymes."), "{mine}");
+    shell.click("Reset: First pass: clean and mark");
+    shell.click("Reset: Second pass: check and summarize");
+    assert_eq!(prompt(&mut shell, Prompt::Clean), defaults.0);
+    assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1);
+    shell.capture("settings-recording__02-instructions-reset__1200x800");
+    shell.click("Undo change to first pass instructions");
+    assert_eq!(prompt(&mut shell, Prompt::Clean), mine);
+    assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1, "B stays");
+    // The editor follows the setting (`kit::field`'s `follow`): A's words are back on screen.
+    shell.capture("settings-recording__03-reset-undone__1200x800");
+    assert!(shell.bounds("Undo change to first pass instructions").is_none());
+    // An edit of the second pass ends its Reset's Undo: the Undo would write over the edit.
+    shell.click("Second pass: check and summarize");
+    shell.type_text("!");
+    assert!(shell.bounds("Undo change to second pass instructions").is_none());
     // `Choose input` on a session's recording opens this tab with the keyboard on the input
     // drop-down: a key opens its list.
     shell.click("Account and campaigns");
