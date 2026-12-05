@@ -2,6 +2,7 @@
 //! session's note in one act with its exact Undo; and an embed of a session note's heading,
 //! which Read draws by its target.
 use super::{Plan, Sessions, written_prose};
+use crate::note_editor::comments::Commented;
 use crate::{
     content_workspace::patch_fields,
     design::{self},
@@ -23,7 +24,21 @@ use uuid::Uuid;
 const DRAFT_LINE: &str = "> This draft was written automatically. Check it against your memory.";
 const RECAP: &str = "Recap of last time";
 const PLAN: &str = "Plan for tonight";
-const THREADS: &str = "Open threads";
+
+/// The note's threads heading: the first of `THREAD_HEADINGS` that it holds outside a comment,
+/// else the first.
+fn threads_heading(body: &str, found: &Headings) -> &'static str {
+    let headings = crate::sessions::THREAD_HEADINGS;
+    let comments = Commented::of(body);
+    headings
+        .into_iter()
+        .find(|heading| {
+            found
+                .section(body, heading)
+                .is_some_and(|section| !comments.holds(section.heading.start))
+        })
+        .unwrap_or(headings[0])
+}
 const WHAT_HAPPENED: &str = "What happened";
 
 /// One part that a note carried, as `carried_parts` names it.
@@ -75,28 +90,34 @@ fn units<'a>(
     found: &'a Headings,
     range: std::ops::Range<usize>,
 ) -> impl Iterator<Item = Unit<'a>> + 'a {
-    found.blocks(body, range).flat_map(move |block| {
-        let lines: Vec<Unit<'a>> = match block.kind {
-            Kind::Words(line) => vec![Unit::Line(line.into())],
-            Kind::Heading => body[block.lines]
-                .lines()
-                .map(|line| Unit::Line(line.into()))
-                .collect(),
-            Kind::Code { .. } => {
-                let text = &body[block.lines];
-                let text = text.strip_suffix('\n').unwrap_or(text);
-                let text = text.strip_suffix('\r').unwrap_or(text);
-                vec![Unit::Code(if text.contains('\r') {
-                    text.replace("\r\n", "\n").into()
-                } else {
-                    text.into()
-                })]
-            }
-        };
-        lines
-            .into_iter()
-            .filter(|unit| !unit.text().trim().is_empty())
-    })
+    // A line inside a comment is hidden in Read, so no section carries it or counts it as
+    // held, as the plan's lines leave it out (`plan_entries_in`).
+    let comments = Commented::of(body);
+    found
+        .blocks(body, range)
+        .filter(move |block| !comments.holds(block.lines.start))
+        .flat_map(move |block| {
+            let lines: Vec<Unit<'a>> = match block.kind {
+                Kind::Words(line) => vec![Unit::Line(line.into())],
+                Kind::Heading => body[block.lines]
+                    .lines()
+                    .map(|line| Unit::Line(line.into()))
+                    .collect(),
+                Kind::Code { .. } => {
+                    let text = &body[block.lines];
+                    let text = text.strip_suffix('\n').unwrap_or(text);
+                    let text = text.strip_suffix('\r').unwrap_or(text);
+                    vec![Unit::Code(if text.contains('\r') {
+                        text.replace("\r\n", "\n").into()
+                    } else {
+                        text.into()
+                    })]
+                }
+            };
+            lines
+                .into_iter()
+                .filter(|unit| !unit.text().trim().is_empty())
+        })
 }
 
 /// One unit of a section that Carry over copies (`units`).
@@ -187,7 +208,7 @@ impl Source {
             written: written_prose(body, &found).is_some(),
             plan: to_come(body, &found, plan.fights, plan.groups, played),
             // A code block is one thread, copied whole; a ticked line stays behind.
-            threads: section_units(body, &found, THREADS)
+            threads: section_units(body, &found, threads_heading(body, &found))
                 .filter(|unit| match unit {
                     Unit::Line(line) => !task_parts(line).is_some_and(|(done, _)| done),
                     Unit::Code(_) => true,
@@ -237,7 +258,7 @@ fn to_come(
             },
         };
         let names: Vec<String> = entry.links.iter().map(|link| link.name.clone()).collect();
-        let keep = if super::plan::links_fight_or_group(&names, fights, groups) {
+        let keep = if super::plan::is_fight_line(&entry.line, fights, groups) {
             let mut waiting = false;
             for name in &names {
                 if let Some(fight) = fights
@@ -633,8 +654,9 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
         placed_after(&mut placed, PLAN, put);
     }
     if !offer.threads.is_empty() {
-        let put = add_below(&mut body, THREADS, &offer.threads.join("\n"));
-        placed_after(&mut placed, THREADS, put);
+        let threads = threads_heading(&body, &headings(&body));
+        let put = add_below(&mut body, threads, &offer.threads.join("\n"));
+        placed_after(&mut placed, threads, put);
     }
     // Read back: each carried block's span stands in its section (`inserted_in`).
     for (section, range) in placed {
@@ -760,11 +782,17 @@ pub(super) struct Carries {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) read_counts: crate::test_support::Counts,
     /// `preparing`'s answer, for the session, the current session, the open run's and the live
-    /// recording's sessions, and the number of the Timeline's events it was worked out for.
+    /// recording's sessions, and the Timeline's revision it was worked out for.
     preparing: Option<(PreparingKey, bool)>,
 }
 
-type PreparingKey = (Uuid, Option<Uuid>, Option<Uuid>, Option<Uuid>, usize);
+type PreparingKey = (
+    Uuid,
+    Option<Uuid>,
+    Option<Uuid>,
+    Option<Uuid>,
+    crate::design::memo::Revision,
+);
 
 impl Carries {
     /// The act on `session` made `outcome`: it replaces that session's earlier result, and the
@@ -828,16 +856,18 @@ impl Carries {
 
 impl Sessions {
     /// Whether this session is being prepared: it is the session that new events go to, and it
-    /// has no event, no run and no live recording. Carry-over is a prep act.
-    /// The events are looked through only when their number changes, at a folder scan, or when
-    /// another of these inputs changes; not on a quiet frame.
+    /// has no played fight, no open run and no live recording. Carry-over is a prep act, and so
+    /// is a Day, Travel or rest that the DM plans: those do not end it.
+    /// The events are looked through only when the Timeline changes (its revision: an edit, a
+    /// read of the file, a fight moved into this session), or when another of these inputs
+    /// changes; not on a quiet frame.
     pub(super) fn preparing(&mut self, session: Uuid, book: &Book) -> bool {
         let key = (
             session,
             self.current(),
             self.open_run.as_ref().map(|(_, run)| *run),
             self.live.as_ref().map(|live| live.session),
-            book.events().len(),
+            book.revision(),
         );
         if let Some((seen, answer)) = self.carries.preparing
             && seen == key
@@ -847,7 +877,10 @@ impl Sessions {
         let answer = key.1 == Some(session)
             && key.2 != Some(session)
             && key.3 != Some(session)
-            && !book.events().iter().any(|event| event.is_in(Some(session)));
+            && !book
+                .events()
+                .iter()
+                .any(|event| event.run.is_some() && event.is_in(Some(session)));
         self.carries.preparing = Some((key, answer));
         answer
     }
@@ -906,6 +939,11 @@ impl Sessions {
         plan: &Plan<'_>,
         book: &Book,
     ) {
+        // The line can be a frame old: a fight that came into this session since ends prep, and
+        // the press writes nothing (the line no longer offers it).
+        if !self.preparing(session, book) {
+            return;
+        }
         let Some(previous) = self.notes.iter().find(|note| note.id == previous) else {
             return;
         };
@@ -2059,17 +2097,19 @@ mod tests {
         // delimiter hides none of it. A task line in a code block in the plan is no plan line,
         // and a line in tonight's code block is not a line tonight's note already has.
         // Carry over changes only tonight's note, and only by the carried part. A task between
-        // comment lines is hidden in Read, so it is not carried either.
+        // comment lines is hidden in Read, so it is not carried either, in the plan or in Open
+        // threads.
         let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
         let lake = note(
             dir.path(),
             9,
             "Lake",
-            &format!("{template}- [x] Ferry found\n\n{example}\n").replace(
-                "## Plan for tonight\n",
-                "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n\
+            &format!("{template}- [x] Ferry found\n\n{example}\n\n%%\n- [ ] Pay the spy\n%%\n")
+                .replace(
+                    "## Plan for tonight\n",
+                    "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n\
                  %%\n- [ ] Bribe the guard\n%%\n",
-            ),
+                ),
         );
         let lake_bytes = fs::read(&lake.path).unwrap();
         let shore = note(dir.path(), 10, "Shore", template);
@@ -2083,7 +2123,7 @@ mod tests {
         let (written, _) = carry(&shore_text, &from_lake).expect("the fenced thread carries");
         let found = headings(body_of(&written));
         assert_eq!(
-            section_units(body_of(&written), &found, THREADS).collect::<Vec<_>>(),
+            section_units(body_of(&written), &found, "Open threads").collect::<Vec<_>>(),
             [Unit::Code(example.into())],
             "the carried block's bytes are the source block's"
         );
@@ -2271,6 +2311,34 @@ mod tests {
             offer.hover(),
             "Add the last session’s 2 plan lines and 2 open threads to this note."
         );
+
+        // Every built-in template has a heading that Carry over reads, and its threads carry
+        // from there into the same heading of the next note.
+        for (number, (name, template)) in (3..).zip(crate::sessions::BUILT_IN_TEMPLATES) {
+            let from = note(dir.path(), number, name, template);
+            let text = fs::read_to_string(&from.path).unwrap();
+            let found = headings(body_of(&text));
+            let heading = crate::sessions::THREAD_HEADINGS
+                .into_iter()
+                .find(|heading| found.section(body_of(&text), heading).is_some())
+                .unwrap_or_else(|| panic!("{name} has no heading that Carry over reads"));
+            let mark = format!("## {heading}\n");
+            fs::write(
+                &from.path,
+                text.replace(&mark, &format!("{mark}\n- [ ] Who burned the ropes?\n")),
+            )
+            .unwrap();
+            let source = with_plan(&[], |plan| {
+                Source::read(&from, dir.path(), plan, &Book::default()).unwrap()
+            });
+            let into = note(dir.path(), number + 10, name, template);
+            let into = fs::read_to_string(&into.path).unwrap();
+            let (written, _) = carry(&into, &source).expect("the thread carries");
+            assert!(
+                written.contains(&format!("{mark}\n- [ ] Who burned the ropes?\n")),
+                "{name}: {written}"
+            );
+        }
     }
 
     /// A processed recording's recap is the second source: copied under its warning line. Once
@@ -2423,11 +2491,45 @@ mod tests {
         // During play the line is as today: no action.
         let mut playing = open_page(tonight.id);
         let mut book = played(last.id);
-        book.add(Kind::Day, Some(tonight.id));
+        book.add(Kind::Encounter, Some(tonight.id));
+        book.events_mut().last_mut().unwrap().run = Some(Uuid::new_v4());
         let (view, _) = carry_frame(&mut playing, &book, &fights);
         let view = view.expect("the Last time line shows");
         assert_eq!(view.label, "Session 1: The Road");
         assert!(view.carry.is_none(), "no Carry over during play");
+
+        // A Day, Travel or rest planned in prep is not play: Carry over stays.
+        let mut prepared = open_page(tonight.id);
+        prepared.refresh();
+        let mut book = played(last.id);
+        for kind in [Kind::Day, Kind::Travel, Kind::LongRest] {
+            book.add(kind, Some(tonight.id));
+        }
+        // A fight played with no session, which a sync later moves into tonight.
+        let elsewhere = book.add(Kind::Encounter, None);
+        book.event_mut(&elsewhere).unwrap().run = Some(Uuid::new_v4());
+        let (view, _) = carry_frame(&mut prepared, &book, &fights);
+        assert!(
+            view.unwrap().carry.is_some(),
+            "a planned Travel or rest keeps Carry over"
+        );
+        // A sync moves that played fight into tonight: as many events as before, and the last
+        // session's words as they were. The press, from a line one frame old, writes nothing;
+        // the next frame offers none.
+        let count = book.events().len();
+        book.event_mut(&elsewhere)
+            .unwrap()
+            .set_own_session(Some(tonight.id));
+        book.touch();
+        assert_eq!(book.events().len(), count, "no event was added");
+        let before_move = read();
+        carry_over(&mut prepared, &book);
+        assert_eq!(read(), before_move, "a press after the move writes nothing");
+        let (view, _) = carry_frame(&mut prepared, &book, &fights);
+        assert!(
+            view.unwrap().carry.is_none(),
+            "a fight moved into tonight ends Carry over"
+        );
 
         let book = played(last.id);
         let mut page = open_page(tonight.id);
