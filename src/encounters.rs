@@ -1751,9 +1751,12 @@ impl CreatureEditor {
             copy: None,
         })
     }
+    /// Whether the form holds work no file has: a changed field, or a copy not written yet (its
+    /// Save makes the copy even with no field changed).
     fn dirty(&self) -> bool {
         let (saved, now) = (&self.saved, &self.fields);
-        saved.name != now.name
+        self.copy.is_some()
+            || saved.name != now.name
             || saved.hp != now.hp
             || saved.armor_class != now.armor_class
             || saved.initiative != now.initiative

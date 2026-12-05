@@ -2064,6 +2064,15 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     );
     assert!(shell.bounds("Save creature").is_some());
     shell.capture("encounter-build__15-make-it-yours__1200x800");
+    assert_eq!(
+        shell.update(|root, _, _| root
+            .app
+            .encounters
+            .creature_view()
+            .map(|view| view.save_blocked)),
+        Some(None),
+        "an unchanged copy can be saved: Save makes the copy"
+    );
     // Hit points take the keyboard as the pane opens.
     shell.type_text("77");
     let dirty = shell.update(|root, _, _| {
@@ -2262,8 +2271,11 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     );
     assert!(shown(&mut shell, "Copy of Cinder Wolf"));
     assert_eq!(walk_md(&campaign).len(), notes, "Set CR writes nothing");
-    shell.click("Done with this creature");
+    // The copy is work no file has yet: Save makes it as it is, and Discard keeps its Undo.
+    assert!(shell.bounds("Done with this creature").is_none());
+    shell.click("Discard creature changes");
     assert_eq!(walk_md(&campaign).len(), notes, "closing leaves no copy");
+    assert!(shell.bounds("Undo discard of Cinder Wolf copy").is_some());
     assert_eq!(
         shell.read(|root| root.app.encounters.roster_names().unwrap_or_default()),
         roster,

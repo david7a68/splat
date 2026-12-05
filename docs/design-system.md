@@ -2507,7 +2507,7 @@ A roster row whose creature has no XP says `XP not known` in the warning tone on
 link `Set CR`: it opens the creature pane with its CR taking the keyboard (the link's hover names the file whose CR does
 not read). `Make it yours` and `Set CR` open a package creature the same way: as a draft of a campaign copy, headed
 `Copy of <creature>`, that writes nothing until `Save creature`, which makes the copy and puts it in that row; closing
-it leaves no copy and the row as it was. The focus is part of the open: a refused open (another creature has changes)
+it leaves no copy and the row as it was. The copy is work no file has yet, so its form says `Unsaved` from the start: Save makes it with no field changed, and `Discard creature changes` keeps its Undo. The focus is part of the open: a refused open (another creature has changes)
 changes no form, no focus and no text. On a creature that has a note, Save checks and writes only the fields the DM
 changed, so a value the reader accepts and the form does not show (`None`) stays. The pane's CR is saved with its XP
 and proficiency bonus (`1/2 (XP 100; PB +2)`), and keeps the challenge words the field does not show
