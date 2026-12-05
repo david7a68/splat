@@ -384,7 +384,10 @@ pub const KEYS: [(&str, &str); 13] = [
 ];
 
 impl Run {
-    pub(crate) fn undo_refusal_message<A>(&self) -> Option<FaultMessage<A>> {
+    /// The last refused Undo as a message for the footer that shows the run's result.
+    pub fn undo_refusal_message<A>(&self) -> Option<crate::design::outcome::FaultMessage<A>> {
+        use crate::design::outcome::FaultMessage;
+
         let refusal = self.undo_refused.as_ref()?;
         Some(FaultMessage::new(&RunFault::Refused(refusal.clone())))
     }
