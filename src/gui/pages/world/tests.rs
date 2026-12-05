@@ -1734,7 +1734,11 @@ fn headings_the_reader_draws_anywhere() {
         // A block id is a landing too (`[[Block Note#^ford-1]]`).
         ("Block Note", "The ford is deep. ^ford-1", "^ford-1"),
         // A relative Markdown link to a note and its heading opens it there.
-        ("Path Note", "## Over the hill\n\nThe road.", "Over the hill"),
+        (
+            "Path Note",
+            "## Over the hill\n\nThe road.",
+            "Over the hill",
+        ),
     ];
     let mut links = String::from("\n# Linker\n\n");
     for (name, heading, words) in cases {
