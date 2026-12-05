@@ -22,7 +22,8 @@ entry belongs to a package.
 **Campaign copy**:
 An independently editable copy of a shared entry owned by one campaign. It
 retains shared dependencies and may remember its origin; it does not require
-the original entry to remain available.
+the original entry to remain available. A link by a name that the copy and its
+origin share opens the copy.
 
 **Package**:
 A collection of reusable game content and rules that a campaign can enable in
