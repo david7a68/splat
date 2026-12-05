@@ -1754,14 +1754,19 @@ impl ContentIndex {
     /// The wiki link that a note can use for a search result. A bare name is best, as
     /// Obsidian also reads it, when it names the file and nothing else. Otherwise the link
     /// names the item exactly and shows its name: the DM's own by path, a book's by key.
-    /// A heading that a link cannot name, such as `Room #3`, links to its note. Of two
+    /// A heading is named by its link words (`headings::link_words`: `Room #3` is `Room 3`),
+    /// which the Reader reads back to it; one with no such words links to its note. Of two
     /// headings with the same words, a link finds the first, in Obsidian too.
     pub fn link_to(&self, position: usize) -> String {
         let (at, heading) = self.target_of(position);
-        let heading = heading.filter(|heading| !heading.contains(['#', '|', '[', ']', '^']));
+        let linked = heading
+            .as_deref()
+            .map(crate::note_draft::headings::link_words)
+            .filter(|words| !words.is_empty());
+        let heading = heading.filter(|_| linked.is_some());
         let item = &self.items[at];
         let finds = |target: &str| matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at);
-        let section = heading
+        let section = linked
             .as_deref()
             .map_or_else(String::new, |heading| format!("#{heading}"));
         let name = item.entry.name.trim();
@@ -1779,12 +1784,13 @@ impl ContentIndex {
             key.or(path)
         }
         .map_or_else(|| item.entry.id.to_string(), str::to_owned);
-        let shown: String = heading
+        let shown = heading
             .as_deref()
             .unwrap_or(name)
-            .chars()
-            .filter(|c| !matches!(c, '|' | '[' | ']'))
-            .collect();
+            .split(|c: char| c.is_whitespace() || matches!(c, '|' | '[' | ']'))
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         format!("[[{target}{section}|{shown}]]")
     }
 
@@ -5634,7 +5640,7 @@ mod tests {
         let (_dir, campaign) = campaign_with(&[
             (
                 "Powers/Verori.md",
-                "# Verori\n\n## Culture\n\n## Fire | Ice\n",
+                "# Verori\n\n## Culture\n\n## Fire | Ice\n\n## Room #3\n\n## [Secret] door\n\n## Bell ^ref\n\n## Rest:  Day\u{a0}2\n\n## Straße #1|b\n\n## #\n",
             ),
             ("A/Twin.md", "One\n"),
             ("B/Twin.md", "Two\n"),
@@ -5643,12 +5649,54 @@ mod tests {
         let link = |query: &str| index.link_to(index.search(query)[0]);
         assert_eq!(link("verori"), "[[Verori]]");
         assert_eq!(link("culture"), "[[Verori#Culture]]");
-        // A link cannot name this heading, so it names the note.
+        // A heading a link cannot hold as it is is named by its link words, and reads back.
         assert_eq!(
             index.items[index.search("fire | ice")[0]].entry.name,
             "Fire | Ice"
         );
-        assert_eq!(link("fire | ice"), "[[Verori]]");
+        assert_eq!(link("fire | ice"), "[[Verori#Fire Ice]]");
+        // Round trip, by the Reader's rule: every heading's link leads to its note, and its
+        // heading's key is the heading's own (`HeadingKey`, what the Reader's jump compares).
+        // A heading of link breaks only (`#`) links to its note.
+        use crate::note_draft::headings::HeadingKey;
+        let verori = index.position(world::note_id("Powers/Verori.md")).unwrap();
+        let mut checked = 0;
+        for heading in [
+            "Culture",
+            "Fire | Ice",
+            "Room #3",
+            "[Secret] door",
+            "Bell ^ref",
+            "Rest:  Day\u{a0}2",
+            "Straße #1|b",
+            "#",
+        ] {
+            let Some(at) = (0..index.items.len()).find(|&at| {
+                matches!(&index.items[at].source, Source::Heading(_, words) if words == heading)
+            }) else {
+                continue;
+            };
+            checked += 1;
+            let link = index.link_to(at);
+            let (target, _) = link
+                .trim_start_matches("[[")
+                .trim_end_matches("]]")
+                .split_once('|')
+                .unwrap_or((link.trim_start_matches("[[").trim_end_matches("]]"), ""));
+            match index.resolve_link(target, None) {
+                Go::Item(found, None) if heading == "#" => assert_eq!(found, verori, "{link}"),
+                Go::Item(found, Some(words)) => {
+                    assert_eq!(found, verori, "{link}");
+                    assert_eq!(
+                        HeadingKey::of(&words),
+                        HeadingKey::of(heading),
+                        "{link} reads back to the heading {heading:?}"
+                    );
+                }
+                _ => panic!("{link} does not lead to {heading:?}"),
+            }
+        }
+        assert!(checked >= 7, "the headings were found as items: {checked}");
         let twin = index.position(world::note_id("A/Twin.md")).unwrap();
         assert_eq!(index.link_to(twin), "[[A/Twin|Twin]]");
         // Every result's link leads back to it, a book's too.
@@ -5658,11 +5706,12 @@ mod tests {
             for position in index.search(query).into_iter().take(5) {
                 let link = index.link_to(position);
                 let target = link.trim_start_matches("[[").trim_end_matches("]]");
+                let target = target.split('|').next().unwrap_or(target);
                 let (want, heading) = index.target_of(position);
-                let heading = heading.filter(|heading| !heading.contains('|'));
+                let key = |heading: Option<String>| heading.map(|words| HeadingKey::of(&words));
                 match index.resolve_link(target, None) {
                     Go::Item(at, found) => {
-                        assert_eq!((at, found), (want, heading), "{link}");
+                        assert_eq!((at, key(found)), (want, key(heading)), "{link}");
                     }
                     _ => panic!("{link} does not lead to its result"),
                 }

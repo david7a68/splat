@@ -46,25 +46,36 @@ pub struct Heading {
     pub key: HeadingKey,
 }
 
-/// The name a section is found by: words with each run of blanks (a no-break space too) one
-/// space, in lower case, as Obsidian resolves a heading link. Made only from words that are
-/// already words (`HeadingKey::of`): a heading's shown words (`Heading::words`), a fixed
-/// section name, or a name the DM typed or chose. Nothing reads a name as Markdown, so `*Traps*`
-/// is never `Traps`.
+/// The name a section is found by: its words as a link names them (`link_words`), in lower case,
+/// as Obsidian resolves a heading link. Made only from words that are already words
+/// (`HeadingKey::of`): a heading's shown words (`Heading::words`), a fixed section name, a name
+/// the DM typed or chose, or a link's heading. Nothing reads a name as Markdown, so `*Traps*` is
+/// never `Traps`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HeadingKey(String);
 
 impl HeadingKey {
     /// The key of `words`.
     pub fn of(words: &str) -> Self {
-        Self(
-            words
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase(),
-        )
+        Self(link_words(words).to_lowercase())
     }
+}
+
+/// The characters a wiki link cannot hold in its heading part: `#` starts a deeper heading, `|`
+/// starts the shown words, `[` and `]` end the link, `^` starts a block id.
+const LINK_BREAKS: [char; 5] = ['#', '|', '[', ']', '^'];
+
+/// A heading's words as a link names them: each character a link cannot hold (`LINK_BREAKS`) is
+/// a blank, and each run of blanks (a no-break space too) is one space (`Room #3` is `Room 3`).
+/// The one rule for both directions: the link writer writes these words, and `HeadingKey::of`
+/// reads every heading and every link's heading through them, so a written link finds the
+/// heading it was written for.
+pub fn link_words(words: &str) -> String {
+    words
+        .split(|c: char| c.is_whitespace() || LINK_BREAKS.contains(&c))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// One block of a note's words, as the Reader's parse reads them (`Headings::blocks`): the one
