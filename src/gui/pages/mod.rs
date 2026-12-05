@@ -177,11 +177,12 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         Page::World => world::save_key(root, cx),
         Page::Library => library::save_key(root, cx),
         Page::Campaign => campaigns::save_key(root, cx),
+        Page::Party => party::save_key(root, cx),
         // The campaign details form, while it is open.
         Page::Settings => {
             settings::campaign_list::save_details_key(root);
         }
         // No draft that Ctrl+S saves.
-        Page::Screen | Page::Run | Page::Party => {}
+        Page::Screen | Page::Run => {}
     }
 }

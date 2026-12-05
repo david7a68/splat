@@ -1006,8 +1006,8 @@ pub(super) fn shown_name(block: &Mapping, name: String) -> String {
 
 /// A group's own reason when it has no member fault to show.
 const NONE_CAN_JOIN: &str = "No members can join.";
-/// Why a member with a D&D Beyond sheet cannot join from a group.
-const LINKED_CAUSE: &str = "it has a D&D Beyond sheet, so it joins from the roster";
+/// Why a party member or a D&D Beyond sheet cannot join from a group.
+const LINKED_CAUSE: &str = "it is a character, so it joins from the roster";
 /// Why a member with no maximum HP cannot join. Its Edit button sets one.
 pub const NO_MAX_HP_CAUSE: &str = "it has no maximum HP. Set it with this member’s Edit button";
 
@@ -1402,6 +1402,8 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
 /// never against a read made at the click.
 pub(super) struct Shown {
     path: String,
+    /// The note's id: a removal's result belongs to the note, its id and its path.
+    id: Uuid,
     kind: &'static str,
     name: String,
     print: splat_campaign::file_batch::Print,
@@ -1417,6 +1419,7 @@ impl Shown {
         {
             return Some(Self {
                 path: path.to_owned(),
+                id: template.id,
                 kind: "encounter",
                 name: template.name.clone(),
                 print: template.seen?,
@@ -1426,6 +1429,7 @@ impl Shown {
         let text = snapshot.catalogue.text_of(group.id)?;
         Some(Self {
             path: path.to_owned(),
+            id: group.id,
             kind: "encounter_group",
             name: group.name.clone(),
             print: splat_campaign::file_batch::Print::of(text.as_bytes()),
@@ -1433,10 +1437,17 @@ impl Shown {
     }
 }
 
-/// A removed note stays in memory until the DM leaves this campaign or removes another. A saved
-/// group and an encounter are removed alike.
+/// A removed note stays in memory until its Undo, a reload of the campaign, or until its id or
+/// its path is in the campaign again (`Encounters::end_reused_removals`). A saved group and an
+/// encounter are removed alike.
 pub(super) struct RemovedNote {
     path: std::path::PathBuf,
+    /// The note's id and its path in the campaign, as the list showed them: what owns the
+    /// result, and what ends it when it is used again.
+    pub(super) id: Uuid,
+    pub(super) shown_path: String,
+    /// A group (`encounter_group`) or an encounter, for its result's words.
+    group: bool,
     /// The exact bytes removed, for Undo.
     bytes: Vec<u8>,
     pub(super) name: String,
@@ -1469,10 +1480,21 @@ impl RemovedNote {
         };
         Ok(Self {
             path,
+            id: shown.id,
+            shown_path: shown.path.clone(),
+            group: kind == "encounter_group",
             bytes,
             name: shown.name.clone(),
             unsynced,
         })
+    }
+    /// `group` or `encounter`, as the result and its Undo name it.
+    pub(super) fn noun(&self) -> &'static str {
+        if self.group { "group" } else { "encounter" }
+    }
+    /// Whether a file has the note's path now.
+    pub(super) fn path_taken(&self) -> bool {
+        self.path.exists()
     }
     /// Write the note back, only where no file has its path now.
     pub(super) fn restore(&self) -> Result<(), String> {
@@ -1549,7 +1571,7 @@ pub(super) fn shown_detail(
 ) -> String {
     shown_changes(block, entry, side).map_or_else(
         || creature.detail.clone(),
-        |resolved| super::creature_detail(entry, creature.party, Some(&resolved)),
+        |resolved| super::creature_detail(entry, creature.member.as_ref(), Some(&resolved)),
     )
 }
 
@@ -2286,6 +2308,7 @@ mod tests {
             root: active.path.clone(),
             draft: draft.results_key.id(),
             kind: DraftResult::Replacement,
+            slot: None,
         };
         page.record_editor_results();
         assert!(

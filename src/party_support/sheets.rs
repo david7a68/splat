@@ -29,6 +29,8 @@ pub struct Party {
     pub sync_stopped: bool,
     /// Open the combat sync control when the rail links here.
     pub wants_combat_sync: bool,
+    /// The members the DM made on the Party page (`members::ByHand`).
+    pub by_hand: crate::members::ByHand,
 }
 impl Party {
     /// A read of the party is running. The rail shows a spinner beside Connected.
@@ -178,18 +180,20 @@ impl Party {
             })
     }
 
-    /// The members' identities in a run, in the party bar's order.
+    /// The members' identities in a run, in the party bar's order: the linked members, then
+    /// those made by hand.
     pub fn order(&self) -> Vec<uuid::Uuid> {
         self.reader
             .members
             .iter()
             .filter_map(|member| self.reader.sheets.get(&member.id))
             .map(|record| record.definition.splat_id)
+            .chain(self.by_hand.members().iter().map(|member| member.id))
             .collect()
     }
-    /// The party has members to show.
+    /// The party has members to show, of either source.
     pub fn has_members(&self) -> bool {
-        !self.reader.members.is_empty()
+        !self.reader.members.is_empty() || !self.by_hand.members().is_empty()
     }
 
     /// What the glances are worked out from, by revision: the members and their sheets, and
@@ -197,8 +201,16 @@ impl Party {
     /// glances (the DM screen's party tile) is kept while these stand.
     pub fn glance_revisions(
         &self,
-    ) -> (crate::design::memo::Revision, crate::design::memo::Revision) {
-        (self.reader.revision.revision(), self.tonight.revision())
+    ) -> (
+        crate::design::memo::Revision,
+        crate::design::memo::Revision,
+        crate::design::memo::Revision,
+    ) {
+        (
+            self.reader.revision.revision(),
+            self.tonight.revision(),
+            self.by_hand.revision(),
+        )
     }
 
     /// Each member at a glance. An open fight's values come first, then tonight's fights,
@@ -249,6 +261,40 @@ impl Party {
                     hp_from,
                 }
             })
+            .chain(self.by_hand.members().iter().map(|member| {
+                let facts = &member.facts;
+                let in_run = run.get(&member.id);
+                // A fight's values, then tonight's fights, then full HP: a member made by
+                // hand has no sheet that keeps its HP between fights.
+                // The note is a hand-made member's sheet: full HP comes from it.
+                use crate::party_bar::HpFrom;
+                let (hp, temp, hp_from) = in_run.map_or_else(
+                    || {
+                        self.tonight
+                            .as_ref()
+                            .and_then(|carry| carry.values.get(&member.id).copied())
+                            .map_or((facts.max_hp, 0, HpFrom::Sheet), |(hp, temp)| {
+                                (Some(hp), temp, HpFrom::Tonight)
+                            })
+                    },
+                    |row| (row.hp, row.temporary_hp, HpFrom::Fight),
+                );
+                crate::party_bar::Glance {
+                    id: member.id.to_string(),
+                    name: facts.name.clone(),
+                    portrait: None,
+                    hp,
+                    max_hp: in_run.and_then(|row| row.max_hp).or(facts.max_hp),
+                    temp,
+                    ac: facts.armor_class,
+                    perception: facts.perception,
+                    insight: facts.insight,
+                    investigation: facts.investigation,
+                    spell_dc: None,
+                    conditions: in_run.map_or_else(Vec::new, |row| row.conditions.clone()),
+                    hp_from,
+                }
+            }))
             .collect()
     }
 
@@ -316,6 +362,12 @@ impl Party {
                     color: fresh.color,
                 }
             }
+            None if !self.by_hand.members().is_empty() => crate::party_bar::Source {
+                icon: icons::PARTY,
+                word: "From the Party page".to_owned(),
+                short: "Party page",
+                color: c.muted,
+            },
             None => crate::party_bar::Source {
                 icon: icons::WARN,
                 word: "No sheets yet".to_owned(),
@@ -325,9 +377,25 @@ impl Party {
         }
     }
 
-    /// Open this member's sheet the next time the page shows.
+    /// Open this member the next time the page shows: a member made by hand by its id, a
+    /// linked member's sheet by its D&D Beyond id.
     pub fn choose(&mut self, id: String) {
-        self.reader.select(id);
+        // Unsaved values in the form of a member made by hand stay until Save or Discard.
+        if !self.by_hand.may_leave() {
+            return;
+        }
+        match id
+            .parse::<uuid::Uuid>()
+            .ok()
+            .filter(|id| self.by_hand.member(*id).is_some())
+        {
+            Some(id) => self.by_hand.select(id),
+            None => {
+                self.by_hand.selected = None;
+                self.by_hand.form = None;
+                self.reader.select(id);
+            }
+        }
     }
 }
 

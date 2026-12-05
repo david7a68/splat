@@ -88,6 +88,7 @@ use splat_sessions_ui::processing;
 #[cfg(test)]
 use splat_sessions_ui::recording;
 use splat_sessions_ui::sessions;
+mod places;
 mod screen;
 mod settings;
 #[cfg(test)]
@@ -318,7 +319,7 @@ impl Page {
                 "Keep what happened in the story in order: days, fights, rests and travel."
             }
             Self::World => "Keep notes on the people, places and things of your world.",
-            Self::Party => "See your players’ characters as D&D Beyond has them.",
+            Self::Party => "See your players’ characters, from D&D Beyond or made by hand.",
             Self::Library => {
                 "Read and edit the rules, creatures, spells and items your campaigns use."
             }
@@ -572,6 +573,7 @@ impl Splat {
             || self.campaign_content.dirty()
             || self.encounters.dirty()
             || self.library.campaign_draft()
+            || self.party.by_hand.dirty()
         {
             Some("Save or discard your changes to change campaigns.")
         } else {
@@ -665,6 +667,12 @@ impl Splat {
                     if self.encounters.run().is_some_and(|run| !run.unsent_only_here_names().is_empty()) { " Unsent spell slots and limited uses are lost." } else { "" }
                 ),
                 Page::Run,
+            ));
+        }
+        if self.party.by_hand.dirty() {
+            items.push((
+                "A character on the Party page has unsaved changes.".to_owned(),
+                Page::Party,
             ));
         }
         if self.party.unconfirmed() {
@@ -777,6 +785,8 @@ impl Splat {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         let played = self.sessions.current_link();
+        self.sessions
+            .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
         let day = timeline::day_now(self.timeline.events());
         let start_blocked = self.encounters.plan_blocked();
         // A Log line whose entry is gone waits for no one; the footer says its words.
@@ -1398,10 +1408,15 @@ impl Splat {
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);
             }
-            if let Some((id, name, words)) = self.sessions.wants_log.take() {
+            if let Some(log) = self.sessions.wants_log.take() {
                 self.notes_give_way();
-                self.lookup.open_id(id);
-                self.lookup.reader.open_log(campaign.id, id, &name, &words);
+                self.lookup.open_id(log.entry);
+                self.lookup.reader.open_scene_log(
+                    (campaign.id, log.entry),
+                    &log.name,
+                    &log.words,
+                    log.session,
+                );
             }
             // Encounters shows why, and a button that seems dead tells the table nothing; a
             // DM screen tile that asked says why itself, and the DM stays at the table.
@@ -1584,6 +1599,7 @@ impl Splat {
     pub fn check_files(&mut self) {
         self.lookup.check_files();
         self.sessions.check_files();
+        self.party.by_hand.reload();
     }
 
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
@@ -1686,7 +1702,7 @@ impl Splat {
                 .events()
                 .iter()
                 .find(|e| e.run == Some(fact.id))?;
-            Some((fact.name.clone(), event.session?))
+            Some((fact.name.clone(), event.own_session()?))
         });
         (epoch, session)
     }
@@ -1694,6 +1710,9 @@ impl Splat {
     /// Party sync and the run's D&D Beyond sync, for the account's session.
     fn sync_party(&mut self, ctx: &StateContext, epoch: u64, session: Option<auth::Session>) {
         let active = self.campaigns.active_campaign();
+        self.party
+            .by_hand
+            .sync(active.as_ref().map(|c| (c.id, c.path.clone())));
         self.party.sync(
             ctx,
             epoch,

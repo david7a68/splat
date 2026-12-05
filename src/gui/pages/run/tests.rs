@@ -366,6 +366,13 @@ fn run_end_undo_and_close() {
         Phase::Ended { outcome } if outcome == "Fled"
     ));
     shell.capture("run-continue__02-ended-undo-is-the-way-on__1200x800");
+    // The ended view says the fight's XP line, as Add rewards counts it, with nothing to enter.
+    let xp = shell.read(|root| root.app.encounters.run().unwrap().rewards().xp_words());
+    assert!(xp.starts_with("XP "), "{xp}");
+    assert!(
+        shown(&mut shell, &xp),
+        "the ended view shows its XP line: {xp}"
+    );
     shell.click("Undo: end encounter");
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),

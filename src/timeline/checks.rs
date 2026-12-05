@@ -167,7 +167,7 @@ impl RoadMark {
             .iter()
             .find(|event| event.id == self.journey && event.kind == Kind::Travel)
             .ok_or(OffRoad::Changed)?;
-        if journey.session != session {
+        if !journey.is_in(session) {
             return Err(OffRoad::OtherSession);
         }
         let same = journey
@@ -779,7 +779,7 @@ mod tests {
     fn w5_d1_a_road_mark_places_the_fight_only_at_the_check_it_read() {
         let session = Some(uuid::Uuid::from_u128(1));
         let mut road = journey("t-road", Some("road"));
-        road.session = session;
+        road.set_own_session(session);
         road.duration = "2 days".into();
         road.checks = vec![Check::new(
             24,
@@ -847,7 +847,7 @@ mod tests {
         assert!(zero_mark.place(&events(&unknown), session).is_ok());
         // Another session's journey: a fight carried over is played tonight.
         let mut other = road.clone();
-        other.session = Some(uuid::Uuid::from_u128(2));
+        other.set_own_session(Some(uuid::Uuid::from_u128(2)));
         for (case, mark, road, why) in [
             ("rolled again", &mark, changed, OffRoad::Changed),
             ("cleared", &mark, cleared, OffRoad::Changed),
@@ -870,10 +870,9 @@ mod tests {
     }
 
     fn event_with(kind: Kind) -> Event {
-        Event {
-            kind,
-            ..journey("t-day", None)
-        }
+        let mut event = journey("t-day", None);
+        event.kind = kind;
+        event
     }
 
     fn table(key: &str, heading: &str, per: Per) -> Table {
@@ -904,25 +903,9 @@ mod tests {
     }
 
     fn journey(id: &str, key: Option<&str>) -> Event {
-        Event {
-            id: id.into(),
-            kind: Kind::Travel,
-            title: String::new(),
-            duration: String::new(),
-            place: String::new(),
-            notes: String::new(),
-            result: String::new(),
-            session: None,
-            run: None,
-            marker: String::new(),
-            restores: false,
-            continued_in: None,
-            played_order: 0,
-            checks_table: key.map(str::to_owned),
-            checks: Vec::new(),
-            within: None,
-            extra: Default::default(),
-        }
+        let mut event = Event::new(id.into(), Kind::Travel, None);
+        event.checks_table = key.map(str::to_owned);
+        event
     }
 
     #[test]

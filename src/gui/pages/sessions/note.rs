@@ -579,9 +579,13 @@ fn drawn_editor(
     let now = snapshot(root).unwrap_or(now);
     let (on_edit, on_step, on_move) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
     let edits = view.clone();
+    // The Notes panel takes the words typed while the page area has the keyboard
+    // (`NoteText`): its ring shows then, so the DM sees where they go.
+    let typed_here = matches!(frame, Frame::Panel) && root.focus.is_focused(window);
     let editor = kit::NoteEditor::new(id, now)
         .handle(&handle)
         .name("Note text")
+        .typed_here(typed_here)
         .fill()
         .on_note_link(follow_link(cx))
         .on_edit(move |edit, base, _, cx| {
@@ -714,7 +718,7 @@ fn parts(
     (scroll, find): (&gpui::ScrollHandle, &kit::FindHandle),
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    use crate::sessions::page::gpui_facade::ReadPart;
+    use crate::sessions::page::gpui_facade::{EmbedFrom, ReadPart};
     let c = colors();
     parts
         .into_iter()
@@ -748,7 +752,14 @@ fn parts(
                                     .small()
                                     .wrap()
                                     .on_click(cx.listener(move |root, _, _, cx| {
-                                        root.app.sessions.gv_open_session(from);
+                                        match &from {
+                                            EmbedFrom::Session(session) => {
+                                                root.app.sessions.gv_open_session(*session);
+                                            }
+                                            EmbedFrom::Note(note) => {
+                                                root.app.sessions.gv_open_entry(*note);
+                                            }
+                                        }
                                         cx.notify();
                                     })),
                             ),
