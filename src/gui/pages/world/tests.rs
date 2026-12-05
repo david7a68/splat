@@ -1574,7 +1574,6 @@ fn links_to_a_heading(level: &str) {
         loud.extend(
             crate::gui::pages::reader::entry::quiet_frame(&mut shell, "Lookup, a plain note").err(),
         );
-        plain_note_properties(&mut shell);
     }
     // With Lookup open and the keyboard on the Timeline page, Alt+Left steps the window, and
     // Lookup keeps its entry.
@@ -1586,6 +1585,9 @@ fn links_to_a_heading(level: &str) {
         "Alt+Left goes back from Timeline to Night Watch"
     );
     assert_eq!(lookup_shows(&mut shell).as_deref(), Some("Night Watch"));
+    if level == "##" {
+        plain_note_properties(&mut shell);
+    }
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 }
 
