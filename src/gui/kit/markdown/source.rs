@@ -363,10 +363,11 @@ impl Recorder {
         self.push(bounds, range, HitKind::Block);
     }
 
-    /// A list item's mark, drawn at `bounds`: its line's start is a stop of the item's first
-    /// row (rule V).
-    pub fn mark(&self, bounds: Bounds<Pixels>, range: SourceRange, start: SourceByte) {
-        self.push(bounds, range, HitKind::Mark(start));
+    /// A list item's mark, drawn at `bounds`. With `stop`, its line's start is a stop of the
+    /// item's first row (rule V); without, the item's words' start is its first stop (the mark
+    /// stays drawn while the item is open).
+    pub fn mark(&self, bounds: Bounds<Pixels>, range: SourceRange, stop: bool) {
+        self.push(bounds, range, HitKind::Mark { stop });
     }
 
     /// One drawn row of block `range`: its own source bytes `line` (a source line, a table
@@ -393,9 +394,11 @@ enum HitKind {
     Block,
     /// One drawn row and its own source bytes (a source line, a table row, a figure).
     Row(SourceRange, Look),
-    /// A list item's mark: a stop of the item's first row for Up and Down (rule V), its line's
-    /// start; no press target.
-    Mark(SourceByte),
+    /// A list item's mark: with `stop`, its line's start is a stop of the item's first row for
+    /// Up and Down (rule V); no press target. Selected when its line's start is.
+    Mark {
+        stop: bool,
+    },
     Words(TextLayout, SharedString, Rc<Map>),
 }
 
@@ -436,7 +439,8 @@ impl Hit {
         match &self.kind {
             HitKind::Block => one(self.range.start),
             HitKind::Row(line, _) => one(line.start),
-            HitKind::Mark(start) => one(*start),
+            HitKind::Mark { stop: true } => one(self.range.start),
+            HitKind::Mark { stop: false } => Vec::new(),
             HitKind::Words(layout, text, map) => word_rows(layout, text, map, &self.range),
         }
     }
@@ -553,6 +557,17 @@ impl Presses {
     /// The frame placed these slots: the questions below answer for them only.
     pub fn place(&self, placement: Placement) {
         *self.placement.borrow_mut() = Some(placement);
+    }
+
+    /// Every list item's drawn mark in the last layout, with its line's start, for tests.
+    #[cfg(test)]
+    pub fn marks(&self) -> Vec<(Bounds<Pixels>, SourceByte)> {
+        self.hits
+            .borrow()
+            .iter()
+            .filter(|hit| matches!(hit.kind, HitKind::Mark { .. }))
+            .map(|hit| (hit.bounds, hit.range.start))
+            .collect()
     }
 
     /// Every row of the drawn document in the last layout, top to bottom (rule V).
@@ -706,7 +721,7 @@ impl Presses {
                     }
                     HitKind::Row(line, _) => return Some(line.start),
                     // A press on an item's mark goes to its words.
-                    HitKind::Mark(_) => {}
+                    HitKind::Mark { .. } => {}
                     HitKind::Block => above = Some((hit.bounds.bottom(), hit.range.start)),
                 }
             } else if above.is_none_or(|(bottom, _)| bottom <= hit.bounds.bottom()) {
@@ -837,8 +852,8 @@ fn tint(
                     }
                 }
             },
-            HitKind::Mark(start) => {
-                if holds(*start) {
+            HitKind::Mark { .. } => {
+                if holds(hit.range.start) {
                     boxes.push(hit.bounds);
                 }
             }

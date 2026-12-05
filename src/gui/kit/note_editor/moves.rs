@@ -2078,7 +2078,11 @@ impl NoteState {
                                     .max(beside.text.start)
                             }
                             (_, true) => beside.text.end,
-                            (_, false) => beside.text.start,
+                            // A list item's mark stays drawn: its stop is its words' start.
+                            (_, false) => beside
+                                .mark
+                                .as_ref()
+                                .map_or(beside.text.start, |mark| mark.end),
                         });
                         (model.byte(at), None)
                     }
@@ -3135,6 +3139,12 @@ impl NoteHandle {
     #[cfg(test)]
     pub(crate) fn drawn_rows(&self, cx: &App) -> Vec<DrawnRow> {
         self.0.read(cx).probe.rows()
+    }
+
+    /// The list items' drawn marks in the last layout, each with its line's start, for tests.
+    #[cfg(test)]
+    pub(crate) fn drawn_marks(&self, cx: &App) -> Vec<(gpui::Bounds<Pixels>, usize)> {
+        self.0.read(cx).probe.marks()
     }
 
     /// The boxes the Reader paints to show `range` of `words` selected, from the last layout

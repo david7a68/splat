@@ -737,7 +737,11 @@ fn widen_then_settle() {
         "Feed",
         "an item opens at its words"
     );
-    assert_eq!(model.seat_kind(), Some(BlockKind::Item));
+    assert_eq!(
+        model.seat_kind(),
+        Some(BlockKind::Item),
+        "a seat at an item's words is that item"
+    );
     model.set_selection(Selection::of(feed - 2..feed, false));
     assert_eq!(model.view().unwrap().text, "- [ ] Feed");
     model.set_selection(Selection::caret(feed));

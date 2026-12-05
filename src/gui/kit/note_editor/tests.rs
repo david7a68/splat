@@ -648,6 +648,10 @@ fn the_block_with_the_caret_shows_its_source() {
             "{block:?} at {start}"
         );
         let mut line = start;
+        // An item's words, where its seat starts once the caret is past its mark.
+        let item_words = ["- Rope", "- Tar", "- Oars"]
+            .iter()
+            .find_map(|item| block.find(item).map(|at| start + at + 2));
         for words in block.split('\n') {
             for at in [line, line + words.len()] {
                 pair.reset(&mut shell, Which::Note, QUOTE_NOTE, at..at, false);
@@ -660,9 +664,13 @@ fn the_block_with_the_caret_shows_its_source() {
                         )
                     })
                 });
+                let from = item_words.filter(|words| at >= *words).unwrap_or(start);
                 assert_eq!(
                     (text.as_str(), seat),
-                    (block, start..start + block.len()),
+                    (
+                        &QUOTE_NOTE[from..start + block.len()],
+                        from..start + block.len()
+                    ),
                     "the caret at {at} ({words:?}) opens its block"
                 );
                 pair.consistent(&mut shell, "the caret in a quote");
@@ -4468,8 +4476,9 @@ fn walk_drag(
     let in_view = |frame: gpui::Bounds<gpui::Pixels>, at: gpui::Point<gpui::Pixels>| {
         at.y > frame.top() && at.y < frame.bottom() && at.x < frame.right() - px(4.0)
     };
-    // A list item's mark is drawn as a stop at its line's start, and a point on it gives the
-    // item's words (a press on a mark goes to its words): no target of the oracle.
+    // An item with no words after its mark (`-` alone, `- # heading`) has its mark's stop at
+    // its line's start, and a point on it gives the item's words (a press on a mark goes to its
+    // words): no target of the oracle. An item with words has no stop on its mark.
     let marked = |words: &str, at: usize| {
         let line = words[at.min(words.len())..].trim_start_matches(' ');
         (at == 0 || words[..at].ends_with('\n'))
@@ -6791,7 +6800,8 @@ fn walking_the_note_changes_no_byte() {
     }
     // V6 from a byte that is no stop once its block is drawn again (walk seeds 8 and 14): a
     // list item's mark and a heading's mark. Down then Up returns to the stop of the starting
-    // row nearest the run's x: the item's line start, the heading's first letter.
+    // row nearest the run's x: the item's words' start (its mark stays drawn), the heading's
+    // first letter.
     // The heading's case selects over the line end first (Shift+Right), so the heading closes
     // when Shift+Up leaves it.
     // V6 over V3 on a row drawn anew (drag walk seed 8): a selection over a quote's two blocks
@@ -6803,7 +6813,7 @@ fn walking_the_note_changes_no_byte() {
         (
             "- [ ] Pay the ferryman\n- [x] Feed the horses",
             1..1,
-            0,
+            6,
             &["down", "up"][..],
         ),
         (
@@ -7856,7 +7866,11 @@ fn the_keyboard_stays_through_a_crossing() {
         )
     });
     assert!(focused, "the note kept the keyboard");
-    assert_eq!(open_start, next, "the next block is open");
+    assert_eq!(
+        open_start,
+        NOTE.find("Feed").unwrap(),
+        "the next block is open, at its words: the caret left the mark"
+    );
     let caret_at = pair.state(&mut shell, Which::Note).1.end;
     let caret = caret.expect("K10: bounds_at gives the caret's place");
     let frame = shell.bounds("Note editor").expect("the frame");
@@ -8509,6 +8523,7 @@ fn tint_oracle(
             bool,
         )],
     ),
+    marks: &[(gpui::Bounds<gpui::Pixels>, usize)],
     range: &Range<usize>,
 ) -> Vec<(f32, f32, Option<f32>, f32, bool)> {
     let mut boxes = Vec::new();
@@ -8520,9 +8535,6 @@ fn tint_oracle(
         let line = line_around(words, first);
         let text = &words[line.clone()];
         let lone = row.stops.len() == 1;
-        let list_item = ["- [ ] ", "- [x] ", "  - "]
-            .iter()
-            .any(|lead| text.starts_with(lead));
         let x = f32::from(row.stops[0].1);
         let whole = |bytes: Range<usize>, boxes: &mut Vec<_>| {
             if meets(bytes) {
@@ -8533,11 +8545,6 @@ fn tint_oracle(
             () if lone && (text.trim().is_empty() || text.starts_with("<!--")) => {
                 if line.end < words.len() && holds(line.end) {
                     boxes.push((top, x, Some(x), height, true));
-                }
-            }
-            () if lone && list_item && first == line.start => {
-                if holds(first) {
-                    boxes.push((top, x, None, height, false));
                 }
             }
             () if lone && text.starts_with('|') => {
@@ -8555,6 +8562,26 @@ fn tint_oracle(
             }
             // Words: from the caret places below.
             () => {}
+        }
+    }
+    // A list item's mark (no stop of its own: its row's first stop is its words' start) is
+    // tinted whole when the range holds its line's start.
+    for (bounds, start) in marks {
+        let text = &words[line_around(words, *start)];
+        assert!(
+            ["- [ ] ", "- [x] ", "  - "]
+                .iter()
+                .any(|lead| text.starts_with(lead)),
+            "a mark is drawn at a list item's line start: {start}"
+        );
+        if holds(*start) {
+            boxes.push((
+                f32::from(bounds.top()),
+                f32::from(bounds.left()),
+                None,
+                f32::from(bounds.size.height),
+                false,
+            ));
         }
     }
     // Words: each drawn character between two caret places is tinted when the range holds its
@@ -8601,8 +8628,9 @@ fn tint_oracle(
 /// Issue 983, part 1: the Reader paints a source range on its drawn rows. For each kind of
 /// block of a mixed note (and ranges whose ends lie in hidden markup), and for seeded random
 /// ranges, the boxes the paint's function gives (`NoteHandle::tint`) are the oracle's, worked
-/// out from the drawn rows' caret stops (`tint_oracle`), row by row: the same tops, lefts,
-/// rights and heights; a line break's cell is one space wide, the same on every prose row.
+/// out from the drawn rows' caret stops and the items' marks (`tint_oracle`), row by row: the
+/// same tops, lefts, rights and heights; a line break's cell is one space wide, the same on
+/// every prose row.
 #[test]
 fn a_selection_is_tinted_on_the_drawn_rows() {
     let mut shell = Shell::new("gpui-note-editor-tint", Seed::Campaign);
@@ -8643,9 +8671,15 @@ fn a_selection_is_tinted_on_the_drawn_rows() {
     // asked about.
     // The drawn rows and the words' caret places: the layout stays while the ranges are asked
     // about.
-    let (rows, carets) = {
+    let (rows, carets, marks) = {
         let note = note.clone();
-        shell.update(move |_, _, cx| (note.drawn_rows(cx), note.drawn_carets(cx)))
+        shell.update(move |_, _, cx| {
+            (
+                note.drawn_rows(cx),
+                note.drawn_carets(cx),
+                note.drawn_marks(cx),
+            )
+        })
     };
     assert!(
         rows.len() > 30,
@@ -8659,7 +8693,7 @@ fn a_selection_is_tinted_on_the_drawn_rows() {
             let (note, words, range) = (note.clone(), words.clone(), range.clone());
             shell.update(move |_, window, cx| note.tint(&words, range, window, cx))
         };
-        let want = tint_oracle(&words, (&rows, &carets), &range);
+        let want = tint_oracle(&words, (&rows, &carets), &marks, &range);
         let mut got: Vec<_> = tint.iter().collect();
         got.sort_by(|a, b| {
             f32::from(a.top())

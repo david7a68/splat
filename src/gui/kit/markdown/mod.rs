@@ -251,6 +251,18 @@ impl SourceProbe {
             .map_or_else(Vec::new, |presses| presses.carets())
     }
 
+    /// Every list item's drawn mark in the last layout, with its line's start, for tests.
+    #[cfg(test)]
+    pub(crate) fn marks(&self) -> Vec<(gpui::Bounds<Pixels>, usize)> {
+        self.0.borrow().as_ref().map_or_else(Vec::new, |presses| {
+            presses
+                .marks()
+                .into_iter()
+                .map(|(bounds, at)| (bounds, at.0))
+                .collect()
+        })
+    }
+
     /// Every row of the drawn document in the last layout, top to bottom.
     pub fn rows(&self) -> Vec<DrawnRow> {
         let Some(presses) = self.0.borrow().clone() else {
@@ -2091,7 +2103,9 @@ impl Draw {
         let row = matches!(self.mode, Mode::Row { .. });
         let room = XL * paragraph.depth as f32;
         // Rule V: the mark is drawn, so its line's start is a stop of the item's first row, at
-        // the mark's left edge. The open block's rows are the text area's.
+        // the mark's left edge, unless the item's mark stays drawn while its words are open
+        // (`Paragraph::words_at`): then the words' start is the row's first stop, and a step onto
+        // it keeps the mark drawn. The open block's rows are the text area's.
         let (hidden, recorded) = match marked {
             Marked::Row { hidden } => (hidden, true),
             Marked::Open => (false, false),
@@ -2102,9 +2116,7 @@ impl Draw {
                     .zip(self.source_of(at).map(|block| block.range.clone()))
             })
             .flatten();
-        // The stop is the words' start where the item's mark is drawn while its words are open
-        // (`Paragraph::words_at`), so a step onto it keeps the mark drawn; else the line's start.
-        let stop = paragraph.words_at.map(source::SourceByte);
+        let stop = paragraph.words_at.is_none();
         let mark = paragraph.lead.as_ref().map(|lead| {
             let line = lead.line;
             div()
@@ -2117,7 +2129,7 @@ impl Draw {
                     mark.relative().child(source::position(move |bounds| {
                         let row =
                             gpui::Bounds::new(bounds.origin, gpui::size(bounds.size.width, line));
-                        presses.mark(row, range.clone(), stop.unwrap_or(range.start));
+                        presses.mark(row, range.clone(), stop);
                     }))
                 })
                 .when_some(
