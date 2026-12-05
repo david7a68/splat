@@ -399,7 +399,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         RunKey::TempHp => run.use_amount(Press::TempHp),
         RunKey::Concentration => {
             let row = run.selected;
-            let on = run.state.participants[row].concentration;
+            let on = run.state.participants[row].concentrates();
             run.run_command(crate::encounter_run::Command::Concentration(row, !on));
         }
         RunKey::Absent => {

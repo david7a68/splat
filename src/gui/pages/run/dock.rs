@@ -301,7 +301,7 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
         .name("Conditions for this participant")
         .key(conditions_key)
         .on_click(on_run(cx, |run| run.open_conditions_tab()));
-    let concentration = p.concentration;
+    let concentration = p.concentrates();
     let conc = toggle(
         "run-dock-conc",
         "Conc",

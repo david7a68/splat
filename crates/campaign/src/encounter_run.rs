@@ -111,18 +111,21 @@ pub struct Participant {
     pub shared_roll: Option<String>,
     pub present: bool,
     pub conditions: Vec<Condition>,
-    pub concentration: bool,
+    /// Concentration, its spell and its owed saves change only by `Participant::concentrate`
+    /// (and a hit adds a save, `State::take_damage`), so they never disagree in memory or in a
+    /// file Splat writes. Read them by `concentrates`, `conc_spell` and `conc_saves`.
+    concentration: bool,
     /// The concentration saves this participant still owes, oldest first, each by its DC: one
     /// for each hit while it concentrates (`State::take_damage`). They are made in order. A
     /// failed save or the end of concentration clears them. Saved with the run: a file
     /// without it has none pending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conc_saves: Vec<u32>,
+    conc_saves: Vec<u32>,
     /// The spell this participant concentrates on, when a spell tile named it
     /// (`Run::concentrate_on`): a second spell ends the first. None for concentration marked
     /// by hand. Saved with the run: a file without it names no spell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conc_spell: Option<String>,
+    conc_spell: Option<String>,
     pub successes: u8,
     pub failures: u8,
     pub notes: String,
@@ -188,7 +191,63 @@ impl SheetShadow {
     }
 }
 
+/// A move of a participant's concentration (`Participant::concentrate`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConcMove<'a> {
+    /// Marked by hand (Conc, Shift+C): the spell it names, if any, stays.
+    Mark,
+    /// A spell tile cast this spell: a different spell it concentrated on ends, with the saves
+    /// owed for it.
+    Cast(&'a str),
+    /// Concentration ends (by hand, or a failed save): its spell and every save owed go.
+    End,
+}
+
 impl Participant {
+    /// Whether this participant concentrates.
+    pub fn concentrates(&self) -> bool {
+        self.concentration
+    }
+
+    /// The spell it concentrates on, when a spell tile named it.
+    pub fn conc_spell(&self) -> Option<&str> {
+        self.conc_spell.as_deref()
+    }
+
+    /// The concentration saves it owes, oldest first, by DC.
+    pub fn conc_saves(&self) -> &[u32] {
+        &self.conc_saves
+    }
+
+    /// The one move of concentration: the mark, its spell and the saves owed change together
+    /// here and nowhere else. It gives the spell that ended, if a cast ended one.
+    pub fn concentrate(&mut self, to: ConcMove<'_>) -> Option<String> {
+        match to {
+            ConcMove::Mark => {
+                self.concentration = true;
+                None
+            }
+            ConcMove::Cast(spell) => {
+                let ended = self
+                    .conc_spell
+                    .take()
+                    .filter(|old| self.concentration && old != spell);
+                if ended.is_some() {
+                    self.conc_saves.clear();
+                }
+                self.concentration = true;
+                self.conc_spell = Some(spell.to_owned());
+                ended
+            }
+            ConcMove::End => {
+                self.concentration = false;
+                self.conc_spell = None;
+                self.conc_saves.clear();
+                None
+            }
+        }
+    }
+
     /// The participant's name as the run shows it wherever the DM reads or picks a row: the
     /// roster, the dock, the Log, the DM screen. With its tag after it, when it has one
     /// (`Guard 2 · red base`).
@@ -533,21 +592,14 @@ pub struct State<C = ()> {
 impl<C> State<C> {
     /// A step dealt this damage to these rows, before temporary HP or 0 HP took any of it. A
     /// concentrating row owes one more save for each hit, at 10 or half the damage if that is
-    /// more, and at most 30, after the saves it owes already (`Participant::conc_saves`). A
-    /// row no longer concentrating owes none and names no spell: every step passes here, so
-    /// this is the one rule that ends them (a failed save, Concentration cleared).
+    /// more, and at most 30, after the saves it owes already (`Participant::conc_saves`). The
+    /// end of concentration clears them (`Participant::concentrate`).
     pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
         for (row, damage) in dealt {
             if let Some(p) = self.participants.get_mut(row).filter(|p| p.concentration)
                 && damage > 0
             {
                 p.conc_saves.push((damage / 2).clamp(10, 30) as u32);
-            }
-        }
-        for p in &mut self.participants {
-            if !p.concentration {
-                p.conc_saves.clear();
-                p.conc_spell = None;
             }
         }
     }
@@ -581,7 +633,7 @@ impl<C> State<C> {
                 p.shown_name()
             ))
         } else {
-            p.concentration = false;
+            p.concentrate(ConcMove::End);
             Ok(format!(
                 "{}: concentration save failed (DC {dc}). Concentration ends.",
                 p.shown_name()

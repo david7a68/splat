@@ -248,7 +248,7 @@ fn encounter_run_live() {
     );
     // Shift+C marks concentration; damage makes its save due, and Shift+F10 opens the row's
     // menu, where the DM records it. +2 heals the damage back.
-    let conc = |shell: &mut Shell| participant(shell, "Ember Cultist").concentration;
+    let conc = |shell: &mut Shell| participant(shell, "Ember Cultist").concentrates();
     shell.press("shift-c");
     assert!(conc(&mut shell), "Shift+C marks concentration");
     shell.type_text("2");
@@ -2176,7 +2176,7 @@ fn run_effects_on_rows() {
     shell.settle();
     let on = |shell: &mut Shell| {
         let p = participant(shell, "Ember Cultist");
-        (p.concentration, p.conc_spell)
+        (p.concentrates(), p.conc_spell().map(str::to_owned))
     };
     assert_eq!(on(&mut shell), (false, None));
     shell.click("Cast Ashfall");

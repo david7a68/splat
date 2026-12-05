@@ -459,7 +459,7 @@ impl Run {
         let Some(p) = self.state.participants.get(caster) else {
             return;
         };
-        let already = p.concentration && p.conc_spell.as_deref() == Some(spell);
+        let already = p.concentrates() && p.conc_spell().as_deref() == Some(spell);
         if self.state.phase == Phase::Running && !already {
             self.run_command(Command::Concentrate(caster, spell.to_owned()));
         }
@@ -1603,6 +1603,23 @@ impl Run {
             .collect()
     }
 
+    /// The armed action a new concentration ends: a step that has the caster concentrate on
+    /// `spell` (`Command::Concentrate`) while another concentration spell of theirs is armed.
+    /// The step keeps it as it stood (its targets and Amount too) and retires it
+    /// (`end_cast`); Undo arms it again (`resume_cast`).
+    pub fn retired_cast(&self, command: &Command) -> Option<Cast> {
+        let Command::Concentrate(caster, spell) = command else {
+            return None;
+        };
+        let armed = self.armed.clone().filter(|armed| armed.actor == *caster)?;
+        let occurrence = armed.occurrence?;
+        let ended = self
+            .chips(*caster)
+            .into_iter()
+            .find(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)?;
+        (rolls::link_label(&ended.link) != spell).then(|| self.cast_of(armed))
+    }
+
     /// The save as it stands, when `results` are its damage step's results. `None` for any
     /// other step.
     pub fn finished_cast(&self, results: &[(usize, String)]) -> Option<Cast> {
@@ -1613,7 +1630,12 @@ impl Run {
             .armed
             .clone()
             .filter(|armed| matches!(armed.link, RollLink::SaveDc { .. }))?;
-        Some(Cast {
+        Some(self.cast_of(armed))
+    }
+
+    /// The armed action as it stands now, for a step to keep.
+    fn cast_of(&self, armed: Armed) -> Cast {
+        Cast {
             armed,
             saves: self.saves.clone(),
             selected: self.selected,
@@ -1622,7 +1644,7 @@ impl Run {
             amount: self.amount.clone(),
             amount_typed: self.amount_typed,
             badges: self.badges.clone(),
-        })
+        }
     }
 
     /// A save's damage is applied, so the save is finished. Its tile disarms, each row shows
@@ -2915,12 +2937,12 @@ mod tests {
         );
         // A spell that needs concentration marks its caster, as a step with its own Undo;
         // Thunderwave needs none.
-        let concentrating = |run: &Run| run.state.participants[row].concentration;
+        let concentrating = |run: &Run| run.state.participants[row].concentrates();
         assert!(!concentrating(&run), "Thunderwave needs no concentration");
         run.arm_by_number(7);
         assert!(concentrating(&run), "Moonbeam marks its caster");
         let name = run.state.participants[row].name.clone();
-        let on = |run: &Run| run.state.participants[row].conc_spell.clone();
+        let on = |run: &Run| run.state.participants[row].conc_spell().map(str::to_owned);
         assert_eq!(on(&run).as_deref(), Some("Moonbeam"));
         assert_eq!(
             run.undo_label(),
@@ -2946,12 +2968,15 @@ mod tests {
             .find(|r| *r != row)
             .unwrap();
         run.apply(Command::Damage(row, 30)).unwrap();
-        assert_eq!(run.state.participants[row].conc_saves, [15]);
-        run.disarm();
+        assert_eq!(run.state.participants[row].conc_saves(), [15]);
+        // Moonbeam is still armed: the Cast that ends it retires it in the same step.
+        let moonbeam = run.armed.as_ref().map(|armed| armed.occurrence);
+        assert!(moonbeam.is_some(), "Moonbeam is armed");
         run.concentrate_on(row, "Hold Person");
+        assert!(run.armed.is_none(), "the spell that ended is no longer armed");
         assert_eq!(on(&run).as_deref(), Some("Hold Person"));
         assert!(
-            run.state.participants[row].conc_saves.is_empty(),
+            run.state.participants[row].conc_saves().is_empty(),
             "the first spell's save ends with it"
         );
         assert!(
@@ -2972,7 +2997,12 @@ mod tests {
             Some("Moonbeam"),
             "Undo puts back Moonbeam"
         );
-        assert_eq!(run.state.participants[row].conc_saves, [15]);
+        assert_eq!(
+            run.armed.as_ref().map(|armed| armed.occurrence),
+            moonbeam,
+            "Undo arms Moonbeam again"
+        );
+        assert_eq!(run.state.participants[row].conc_saves(), [15]);
         run.apply(Command::Concentration(row, false)).unwrap();
         assert_eq!(on(&run), None, "the end of concentration ends its spell");
         run.undo();

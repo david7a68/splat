@@ -25,7 +25,7 @@ pub use splat_campaign::encounter_run::{
     AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, NOBODY_PRESENT, Participant, Phase,
 };
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
-use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes, roll_initiative};
+use splat_campaign::encounter_run::{ConcMove, Recovery, SheetShadow, read_saved_bytes, roll_initiative};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 
 const UNDO_FILE_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
@@ -2067,7 +2067,10 @@ impl Run {
         // A save's damage names each target's own result once it is applied.
         let roll_results = self.save_results(&command);
         let damage: BTreeMap<usize, i64> = rolling::damage_shares(&command).into_iter().collect();
-        let cast = self.finished_cast(&roll_results);
+        // The armed action the step finishes or retires, kept with it so Undo arms it again.
+        let cast = self
+            .finished_cast(&roll_results)
+            .or_else(|| self.retired_cast(&command));
         // Work on a copy so failed commands cannot partly change the run or dice stream.
         let began = matches!(command, Command::Begin);
         let arrival = match &command {
@@ -2670,30 +2673,17 @@ impl Run {
                 format!("{} removed: {}.", kind(&removed), removed.words())
             }
             Command::Concentration(_, value) => {
-                p.concentration = value;
+                p.concentrate(if value { ConcMove::Mark } else { ConcMove::End });
                 format!(
                     "Concentration {}.",
                     if value { "marked" } else { "cleared" }
                 )
             }
-            Command::Concentrate(_, spell) => {
-                // A new spell ends the one before, and the saves owed for it.
-                let ended = p
-                    .conc_spell
-                    .take()
-                    .filter(|old| p.concentration && *old != spell);
-                if ended.is_some() {
-                    p.conc_saves.clear();
-                }
-                p.concentration = true;
-                p.conc_spell = Some(spell.clone());
-                match ended {
-                    Some(old) => {
-                        format!("Concentration on {old} ends. Concentrating on {spell}.")
-                    }
-                    None => format!("Concentrating on {spell}."),
-                }
-            }
+            // A new spell ends the one before, and the saves owed for it.
+            Command::Concentrate(_, spell) => match p.concentrate(ConcMove::Cast(&spell)) {
+                Some(old) => format!("Concentration on {old} ends. Concentrating on {spell}."),
+                None => format!("Concentrating on {spell}."),
+            },
             Command::DeathSaves(_, successes, failures) => {
                 if successes > 3 || failures > 3 {
                     return Err("Death save counts must be from zero to three.".into());
@@ -6295,7 +6285,7 @@ mod tests {
         run.apply(Command::Note(0, "Used a spell slot".into()))
             .unwrap();
         run.apply(Command::DeathSaves(0, 2, 1)).unwrap();
-        assert!(run.state.participants[0].concentration);
+        assert!(run.state.participants[0].concentrates());
         assert!(run.state.participants[0].notes.contains("spell slot"));
         run.apply(Command::RemoveCondition(0, 1)).unwrap();
         assert_eq!(run.state.participants[0].conditions, vec!["Poisoned"]);
@@ -6485,13 +6475,13 @@ mod tests {
         for (damage, dc) in [(5, 10), (30, 15), (80, 30)] {
             run.apply(Command::Damage(2, damage)).unwrap();
             assert_eq!(
-                run.state.participants[2].conc_saves.last(),
+                run.state.participants[2].conc_saves().last(),
                 Some(&dc),
                 "{damage}"
             );
             assert_eq!(run.conc_save_dc(1), None, "only the row that took it");
         }
-        assert_eq!(run.state.participants[2].conc_saves, [10, 15, 30]);
+        assert_eq!(run.state.participants[2].conc_saves(), [10, 15, 30]);
         assert_eq!(run.conc_save_dc(2), Some(10), "the oldest save first");
         assert_eq!(run.state.conc_saves_after(2), 2);
         assert!(
@@ -6502,7 +6492,7 @@ mod tests {
         );
         run.undo();
         assert_eq!(
-            run.state.participants[2].conc_saves,
+            run.state.participants[2].conc_saves(),
             [10, 15],
             "Undo of a hit"
         );
@@ -6561,7 +6551,7 @@ mod tests {
         run.state.random = Random::controlled([16]);
         run.row_choice(1, rolling::RowChoice::ConcRoll);
         assert!(
-            !run.state.participants[1].concentration,
+            !run.state.participants[1].concentrates(),
             "19 is short of DC 20, so concentration ends: {:?}",
             &run.state.log[log..]
         );
@@ -6597,16 +6587,16 @@ mod tests {
             "new damage, a new save after the one owed"
         );
         run.apply(Command::ConcSave(2, false)).unwrap();
-        assert!(!run.state.participants[2].concentration);
+        assert!(!run.state.participants[2].concentrates());
         assert!(
-            run.state.participants[2].conc_saves.is_empty(),
+            run.state.participants[2].conc_saves().is_empty(),
             "a failed save ends the saves owed"
         );
         assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (Some(20), None));
         run.apply(Command::Concentration(1, false)).unwrap();
         assert_eq!(run.conc_save_dc(1), None);
         assert!(
-            run.state.participants[1].conc_saves.is_empty(),
+            run.state.participants[1].conc_saves().is_empty(),
             "the end of concentration ends the saves owed"
         );
         run.state.participants[0].name = "Guard damage bearer".into();
@@ -6774,9 +6764,9 @@ mod tests {
             format!("Undo: stop concentration for {name}")
         );
         run.undo();
-        assert!(run.state.participants[0].concentration);
+        assert!(run.state.participants[0].concentrates());
         run.undo();
-        assert!(!run.state.participants[0].concentration);
+        assert!(!run.state.participants[0].concentrates());
     }
     #[test]
     fn saved_run_roundtrip_keeps_combat_state_and_rejects_external_edits() {
@@ -7522,7 +7512,7 @@ mod tests {
         run.apply(Command::Damage(1, 4)).unwrap();
         run.save().unwrap();
         let reopened = Run::open(&path, campaign).unwrap();
-        assert_eq!(reopened.state.participants[1].conc_saves, [20, 10]);
+        assert_eq!(reopened.state.participants[1].conc_saves(), [20, 10]);
         assert_eq!(
             reopened.conc_save_dc(1),
             Some(20),

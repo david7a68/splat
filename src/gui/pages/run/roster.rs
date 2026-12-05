@@ -333,7 +333,7 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
         p.side.hash(&mut hash);
         p.present.hash(&mut hash);
         p.initiative.is_some().hash(&mut hash);
-        p.concentration.hash(&mut hash);
+        p.concentrates().hash(&mut hash);
         (p.hp(), p.max_hp).hash(&mut hash);
         p.conditions.hash(&mut hash);
         p.npc_identity().hash(&mut hash);
@@ -600,7 +600,7 @@ fn parts(
             ..part("No initiative".into(), c.accent, Act::Initiative)
         });
     }
-    let conc = p.concentration.then(|| {
+    let conc = p.concentrates().then(|| {
         part(
             format!("{} Conc", icons::CONCENTRATING),
             c.participant.concentrating,
@@ -1214,7 +1214,7 @@ fn row_name(p: &Participant, turn: TurnMark, sync: Option<SyncState>) -> String 
     if let Some((_, word, _)) = hp_word(p.hp(), p.max_hp) {
         parts.push(word.into());
     }
-    if p.concentration {
+    if p.concentrates() {
         parts.push("Concentrating".into());
     }
     parts.extend(
