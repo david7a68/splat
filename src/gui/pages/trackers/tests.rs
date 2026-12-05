@@ -172,6 +172,27 @@ fn value(shell: &mut Shell, key: &str, instance: Option<&str>) -> i64 {
 fn no_note_in_play_routes_to_the_rules() {
     let mut shell = Shell::new("trackers-empty", Seed::Campaign);
     crate::gui::pages::encounters::tests::ready(&mut shell);
+    // The rail's Trackers shows it, and hides it again, as Ctrl+T does.
+    shell.click("id:nav-trackers");
+    assert!(
+        shell.read(|root| root.app.lookup.on_trackers()),
+        "the rail shows Trackers"
+    );
+    shell.click("id:nav-trackers");
+    assert!(!shell.read(|root| root.app.lookup.on_trackers()));
+    // With Trackers in the panel and the keyboard outside it, Ctrl+K moves the keyboard into
+    // the panel; from inside, Ctrl+K closes it, as with Lookup's own view.
+    shell.press("ctrl-t");
+    shell.press("ctrl-k");
+    assert!(
+        shell.read(|root| root.app.lookup.open && root.app.lookup.on_trackers()),
+        "Ctrl+K first moves into the panel over Trackers"
+    );
+    shell.press("ctrl-k");
+    assert!(
+        !shell.read(|root| root.app.lookup.open),
+        "Ctrl+K inside Trackers closes the panel"
+    );
     shell.press("ctrl-t");
     assert!(shell.read(|root| root.app.lookup.on_trackers()));
     assert!(
@@ -182,7 +203,7 @@ fn no_note_in_play_routes_to_the_rules() {
     shell.click(crate::trackers::view::RULES_ROUTE);
     shell.settle();
     assert_eq!(shell.read(|root| root.app.page), crate::Page::Campaign);
-    assert!(shell.read(|root| root.app.campaign_tab == crate::CampaignTab::RunSettings));
+    assert!(shell.read(|root| root.app.campaign_tab() == crate::CampaignTab::RunSettings));
 }
 
 /// T19.2: a quick action is one press and its result has `Undo: <label>`; a press that passes a
@@ -212,9 +233,10 @@ fn quick_actions_notices_and_amounts() {
         shell.bounds("Undo: Enter room").is_some(),
         "the result has its Undo"
     );
-    shell.click("Undo: Enter room");
-    shell.settle();
-    assert_eq!(value(&mut shell, "race_clock", None), 0);
+    // Trackers is in Lookup's side panel, one scope: Ctrl+Z with the keyboard on the action
+    // presses its result's Undo.
+    shell.press("ctrl-z");
+    assert_eq!(value(&mut shell, "race_clock", None), 0, "Ctrl+Z: its Undo");
 
     // A press that passes a mark raises its Due row (the race's Bell); Done ends it. The Due row
     // comes above the action, and the action stays under the still pointer.

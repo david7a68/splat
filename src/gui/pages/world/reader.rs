@@ -94,6 +94,7 @@ pub(super) fn render(
     let find = root.pages.world.jump.find.clone();
     let mut pane = kit::Pane::new(("world-reader", item.entry.id.as_u128() as u64))
         .flush()
+        .scope(&super::detail_scope())
         .scroll(&scroll)
         .find(&find, "Find in note");
     for line in footer {
@@ -418,6 +419,7 @@ pub(crate) fn render_reader(
         .filter(|shared| shared.generation() == index.generation())
         .map(|shared| (shared, at));
     if facts.plain_note {
+        column = column.children(properties(host, item));
         column = column.children(shared.map(|shown| {
             note_text(
                 host,
@@ -608,6 +610,14 @@ fn text_editor(
         texts.writing(campaign_id, id);
     }
     let focus = host.jump(root).field(Field::Text, cx);
+    // An empty note at rest offers one clear way in: `Write` puts the keyboard in its text.
+    let write = (view.snapshot.words.trim().is_empty() && !handle.focused(window, cx)).then(|| {
+        let handle = handle.clone();
+        kit::Button::quiet(host.id(("world-write", id.as_u128() as u64)), "Write")
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(move |_, window, cx| handle.focus(window, cx))
+    });
     let (failed, missing) = match view.state {
         TextState::Conflict { draft, disk } => {
             return text_conflict(host, item, (draft, disk), cx);
@@ -690,6 +700,7 @@ fn text_editor(
         .gap(theme::S)
         .w_full()
         .children(warning)
+        .children(write)
         .child(
             div()
                 .w_full()
@@ -1019,8 +1030,8 @@ fn faults(
                 format!("Rename the note to {stem}"),
             )
             .density(theme::Density::Read)
-            .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                page.reader.rename_note(campaign, item, &to_note)
+            .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
+                page.reader.rename_note(campaign, item, index, &to_note)
             })),
         );
         if let Some(to) = file {
@@ -1032,9 +1043,14 @@ fn faults(
                     format!("Rename the file to {name}"),
                 )
                 .density(theme::Density::Read)
-                .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                    page.reader.rename_file(campaign, item, &to)
-                })),
+                .on_click(on_item(
+                    cx,
+                    host,
+                    id,
+                    move |page, item, index, campaign| {
+                        page.reader.rename_file(campaign, item, index, &to)
+                    },
+                )),
             );
         }
         column = column.child(message);
@@ -1920,6 +1936,29 @@ impl RenderOnce for NoteSections {
 }
 
 /// What is here, its members, its history, and the lines other notes hold about it.
+/// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
+/// section, each property a fact line. Its open state is the note's (its id is in the section's).
+fn properties(host: Host, item: &Item) -> Option<AnyElement> {
+    let shown = crate::world::properties::shown(&item.entry.fields);
+    (item.is_world_note() && !shown.is_empty()).then(|| {
+        div()
+            .pb(theme::S)
+            .max_w(theme::READER_MEASURE)
+            .child(
+                kit::QuietSection::new(
+                    host.id(format!("world-properties-{}", item.entry.id)),
+                    "Properties",
+                )
+                .children(
+                    shown
+                        .iter()
+                        .map(|(name, values)| kit::fact::fact_line(name, values)),
+                ),
+            )
+            .into_any_element()
+    })
+}
+
 fn related(
     host: Host,
     item: &Item,
@@ -2070,8 +2109,8 @@ fn make_type(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    let other = host.reader(root).other_type().trim().to_lowercase();
-    let make = move |cx: &mut Context<SplatRoot>, kind: String| {
+    let other = crate::world::WorldType::from_words(host.reader(root).other_type());
+    let make = move |cx: &mut Context<SplatRoot>, kind: crate::world::WorldType| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, _, campaign| {
             page.reader.make_type(campaign, item, &kind)
         })
@@ -2084,10 +2123,10 @@ fn make_type(
     .child(kit::button::line([
         kit::Button::quiet(host.id("world-make-npc"), "Make NPC")
             .density(theme::Density::Read)
-            .on_click(make(cx, "npc".to_owned())),
+            .on_click(make(cx, crate::world::WorldType::NPC)),
         kit::Button::quiet(host.id("world-make-location"), "Make location")
             .density(theme::Density::Read)
-            .on_click(make(cx, "location".to_owned())),
+            .on_click(make(cx, crate::world::WorldType::LOCATION)),
     ]))
     .child(
         div().max_w(theme::FORM_WIDTH).child(kit::field(
@@ -2104,12 +2143,15 @@ fn make_type(
             })),
         )),
     );
-    if !other.is_empty() {
+    if !other.as_str().is_empty() {
         section = section.child(
-            kit::Button::quiet(host.id("world-make-other"), format!("Make {other}"))
-                .density(theme::Density::Read)
-                .line_start()
-                .on_click(make(cx, other.clone())),
+            kit::Button::quiet(
+                host.id("world-make-other"),
+                format!("Make {}", other.as_str()),
+            )
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(make(cx, other.clone())),
         );
     }
     section = section.child(

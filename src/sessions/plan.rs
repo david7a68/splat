@@ -270,7 +270,7 @@ pub(super) struct SceneEntry {
 /// A World entry's kind, status and place, as a scene's second line and a suggestion say it.
 fn world_detail(index: &ContentIndex, at: usize) -> String {
     let item = &index.items[at];
-    let kind = if crate::world::world_type(&item.entry) == "npc" {
+    let kind = if crate::world::world_type(&item.entry) == crate::world::WorldType::NPC {
         "NPC".to_owned()
     } else {
         item.subtitle.clone()

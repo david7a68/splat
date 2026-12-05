@@ -247,8 +247,16 @@ pub(super) fn render(
         })
         .unwrap_or_default()
     };
-    let footer = footer::lines("session-footer", footer_lines, on_session_press(), cx);
-    div()
+    let scope = kit::UndoScope::new("session");
+    let footer = footer::lines(
+        "session-footer",
+        &scope,
+        footer_lines,
+        on_session_press(),
+        cx,
+    );
+    scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()
@@ -518,13 +526,16 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     } else {
         Vec::new()
     };
+    let scope = kit::UndoScope::new("session-gone");
     let footer = footer::lines(
         "session-gone-footer",
+        &scope,
         lines,
         Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, false)),
         cx,
     );
-    div()
+    scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()

@@ -759,17 +759,30 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
                     .with_tooltip_words(full),
                 format!("Nothing to undo: {words}"),
             ))
-            .child(super::undo_button(
-                run,
-                "run-undo",
-                "Undo".into(),
-                Density::Read,
-            ));
+            .child(
+                super::undo_button(
+                    run,
+                    &super::page_scope(),
+                    ("run-undo", "Undo".into()),
+                    Density::Read,
+                    super::on_run_plain(cx, |_| {}),
+                )
+                .fixed_width(),
+            );
     }
+    // Measured (`undo_words`): it never shows `Ctrl+Z`; its key is `U`, and Ctrl+Z.
     let (words, key) = undo_words(run, room, window);
-    let button = super::undo_button_keyed(run, "run-undo", words, Density::Read, key);
-    row.child(button.on_click(on_run(cx, |run| {
-        run.undo();
-        run.follow_with_keyboard();
-    })))
+    row.child(
+        super::undo_button_keyed(
+            run,
+            &super::page_scope(),
+            ("run-undo", words),
+            (Density::Read, key),
+            super::on_run_plain(cx, |run| {
+                run.undo();
+                run.follow_with_keyboard();
+            }),
+        )
+        .fixed_width(),
+    )
 }

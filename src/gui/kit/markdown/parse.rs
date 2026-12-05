@@ -1050,96 +1050,20 @@ fn relative_note(
     index: &crate::lookup::ContentIndex,
     from: Option<uuid::Uuid>,
 ) -> Option<String> {
-    let destination = destination.trim();
-    if destination.is_empty() || destination.starts_with(['#', '/']) {
-        return None;
-    }
-    if let Some(colon) = destination.find(':')
-        && !destination[..colon].contains(['/', '#'])
-    {
-        return None;
-    }
-    let decoded = percent_decoded(destination)?;
-    let (path, heading) = match decoded.split_once('#') {
-        Some((path, heading)) => (path, Some(heading)),
-        None => (decoded.as_str(), None),
-    };
-    let file = path.rsplit('/').next().unwrap_or(path);
-    let path = match file.rsplit_once('.') {
-        Some((_, extension)) if extension.eq_ignore_ascii_case("md") => {
-            &path[..path.len() - extension.len() - 1]
+    use crate::lookup::RelativeLink;
+    Some(match index.relative_link(destination, from)? {
+        RelativeLink::Note(at, section) => {
+            let found = index.items[at].entry.path.as_str();
+            let found = found.strip_suffix(".md").unwrap_or(found);
+            format!("{}{found}{section}", crate::markdown_view::NOTE_LINK)
         }
-        Some(_) => return None,
-        None => path,
-    };
-    if file.is_empty() || path.is_empty() {
-        return None;
-    }
-    let section = heading.map_or_else(String::new, |heading| format!("#{heading}"));
-    let note = |at: usize| {
-        let found = index.items[at].entry.path.as_str();
-        let found = found.strip_suffix(".md").unwrap_or(found);
-        format!("{}{found}{section}", crate::markdown_view::NOTE_LINK)
-    };
-    // The folder of the note the link is in, from the campaign's root.
-    let folder = from
-        .and_then(|id| index.position(id))
-        .map(|at| index.items[at].entry.path.as_str())
-        .and_then(|path| path.rsplit_once('/'))
-        .map_or("", |(folder, _)| folder);
-    let placed = in_folder(folder, path);
-    if let Some(at) = placed.as_deref().and_then(|placed| index.at_path(placed)) {
-        return Some(note(at));
-    }
-    if path.starts_with("./") || path.starts_with("../") {
-        let shown = placed.as_deref().unwrap_or(path);
-        return Some(format!("{}{shown}{section}", crate::lookup::MISSING_LINK));
-    }
-    Some(match index.at_path(path) {
-        Some(at) => note(at),
-        None => format!("{}{path}{section}", crate::markdown_view::NOTE_LINK),
+        RelativeLink::Missing(shown, section) => {
+            format!("{}{shown}{section}", crate::lookup::MISSING_LINK)
+        }
+        RelativeLink::Name(path, section) => {
+            format!("{}{path}{section}", crate::markdown_view::NOTE_LINK)
+        }
     })
-}
-
-/// `path` read from `folder` (both from the campaign's root), each `.` and `..` taken away:
-/// none when it leaves the campaign's folder.
-fn in_folder(folder: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-/// `text` with each `%XX` escape read as its byte; none when the bytes are not UTF-8.
-fn percent_decoded(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let byte = bytes[at];
-        let escaped = (byte == b'%')
-            .then(|| text.get(at + 1..at + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(value) => {
-                out.push(value);
-                at += 3;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 /// Where an Obsidian block id (` ^id` at the end of a paragraph or a list item) starts in drawn
@@ -2942,7 +2866,7 @@ mod tests {
         let row = "| Place | Cost |\n|---|---|\n| [[Fireball|Bridge]] | 2 gp |\n";
         let row_escaped = row.replacen("Fireball|", "Fireball\\|", 1);
         for source in [row, row_escaped.as_str(), example, escaped.as_str()] {
-            let written = crate::world::with_links(source, &std::collections::HashMap::new());
+            let written = crate::world::with_links(source, &crate::world::Images::default());
             let (view, editor) = (indexed(&written), indexed(source));
             assert_eq!(
                 shape(&view),

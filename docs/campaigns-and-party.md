@@ -9,8 +9,12 @@
   and select **Add…** beside the campaign. Splat fills in its name. Check the
   folder and select **Add campaign**. Each D&D Beyond campaign can link to
   one local campaign.
-- **Switch or remove.** Use the sidebar switcher to change campaigns. To remove
+- **Switch or remove.** Use the sidebar switcher to change campaigns. It lists
+  your campaigns first, then **No campaign** and **Add campaign**. To remove
   a registration, open **More actions** on its row. The campaign files stay.
+- **Campaign page.** It opens on **Packages**, where a campaign gets its
+  content: **Add package…** opens **Manage packages** in the Library. During a
+  session, each campaign keeps the tab you chose last.
 - **Change a link.** Open **Campaign → Link and folder**. In **D&D Beyond
   campaign link**, choose another campaign or select **Not linked**.
 

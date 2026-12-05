@@ -79,13 +79,16 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
     } else {
         Vec::new()
     };
+    let scope = kit::UndoScope::new("template-list");
     let footer = footer::lines(
         "template-list-footer",
+        &scope,
         lines,
         Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, true)),
         cx,
     );
-    div()
+    scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()
@@ -185,7 +188,7 @@ fn editor(
             .size_full()
             .gap(S)
             .child(kit::help(
-                "Splat fills {{number}}, {{title}}, {{date}} and {{campaign}}. Obsidian’s core Templates plugin also fills {{date}} and {{title}}.",
+                "Splat fills {{number}}, {{title}}, {{date}}, {{date:YYYY-MM-DD}}, {{time}} and {{campaign}}. A template named for a World type, such as NPC, starts each new note of that type.",
             ))
             .child(line)
             .child(div().flex_1().min_h_0().child(words))
@@ -194,13 +197,16 @@ fn editor(
         div().into_any_element()
     };
     let lines = root.app.sessions.gv_draft_footer(true);
+    let scope = kit::UndoScope::new("template");
     let footer = footer::lines(
         "template-footer",
+        &scope,
         lines,
         Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, true)),
         cx,
     );
-    div()
+    scope
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()

@@ -32,13 +32,21 @@ fn encode(path: &Path) -> String {
         .collect()
 }
 
+/// The Undo scope of the page's right side (the open entry, a form, the empty reader): its
+/// results and its controls share it, whichever view it shows (`kit::undo_key`).
+pub(super) fn reader_scope() -> kit::UndoScope {
+    kit::UndoScope::new("library-reader")
+}
+
 /// The footer's lines as kit messages. Empty with no line.
 pub(super) fn render(
+    scope: &kit::UndoScope,
     lines: Vec<FooterLine<LibraryPress>>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::messages::lines(
         "library-footer",
+        scope,
         lines,
         cx.listener(
             |root: &mut SplatRoot, pressed: &kit::messages::Pressed<LibraryPress>, _, cx| {
