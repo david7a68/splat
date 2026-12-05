@@ -423,6 +423,11 @@ mod tests {
                 "On the Session page",
                 "Show or hide the session list",
             ),
+            (
+                Page::Sessions,
+                "On a row of the plan",
+                "Move the row up in the plan",
+            ),
         ];
         for (page, heading, action) in REQUIRED {
             let all = sections(*page);
