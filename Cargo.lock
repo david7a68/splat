@@ -6729,6 +6729,7 @@ dependencies = [
 name = "splat-content-ui"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "base64",
  "directories",
  "image",
