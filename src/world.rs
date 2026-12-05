@@ -300,7 +300,14 @@ pub fn fingerprint(root: &Path) -> u64 {
     walk(root, &mut files);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for path in files {
-        if path.extension().is_some_and(|e| e == "md" || e == "json")
+        // Images count too: an image that sync adds, moves or removes changes what a short
+        // embed finds (`Images`).
+        let counted = path.extension().is_some_and(|e| {
+            e == "md"
+                || e == "json"
+                || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
+        });
+        if counted
             && let Ok(meta) = fs::metadata(&path)
         {
             path.hash(&mut hasher);
