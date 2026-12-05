@@ -674,6 +674,43 @@ fn library_scope() {
         Page::Encounters,
         "Open in Encounters opens the encounter there"
     );
+
+    // Compare in Lookup (row 18): a creature stays in Lookup beside the Library while the DM
+    // opens another one here. A creature this campaign cannot use (the package's Ash Wraith,
+    // not chosen) waits, and says why.
+    let in_lookup = |shell: &mut Shell| {
+        shell.read(|root| match root.app.lookup.showing() {
+            crate::lookup::panel_view::Showing::Entry(at) => root
+                .app
+                .lookup
+                .index()
+                .map(|index| index.items[at].entry.name.clone()),
+            _ => None,
+        })
+    };
+    library(&mut shell);
+    search(&mut shell, "Ash Wraith");
+    open_row(&mut shell, "Ash Wraith · ");
+    shell.click("Compare in Lookup");
+    assert!(
+        says(&mut shell, crate::library::model::COMPARE_NEEDS_USE)
+            && in_lookup(&mut shell).is_none(),
+        "a creature Lookup cannot show waits, and says why"
+    );
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
+    shell.click("Compare in Lookup");
+    shell.wait_for_index();
+    assert_eq!(in_lookup(&mut shell).as_deref(), Some("Cinder Wolf"));
+    search(&mut shell, "Ember Cultist");
+    open_row(&mut shell, "Ember Cultist · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ember Cultist"));
+    assert_eq!(
+        in_lookup(&mut shell).as_deref(),
+        Some("Cinder Wolf"),
+        "the two creatures read side by side"
+    );
+    shell.capture("library-scope__05-compare-in-lookup__1200x800");
 }
 
 #[test]

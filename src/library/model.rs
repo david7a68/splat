@@ -264,6 +264,10 @@ const MAKE_NEEDS_COPY: &str =
 const MAKE_NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
 
 /// Why Open in World or Open in Encounters waits: another file has the entry's id.
+/// Why `Compare in Lookup` waits: Lookup shows only what the active campaign can use.
+pub const COMPARE_NEEDS_USE: &str =
+    "Lookup shows only what this campaign can use. Choose this entry for the campaign first.";
+
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
 
@@ -289,6 +293,9 @@ pub enum ReaderAct {
     OpenEncounter,
     /// An entry the campaign owns goes, with Undo (`delete_entry`).
     Delete,
+    /// A creature opens in Lookup beside the Library, so the DM can open another one here and
+    /// read the two side by side (`peek`).
+    Compare,
 }
 
 /// A Library entry that the app opens on its own page, by its id (`Library::open_elsewhere`).
@@ -1727,6 +1734,23 @@ impl Library {
         if let Some(label) = choose {
             actions.push((label, ReaderAct::Choose, draft_reason.map(str::to_owned)));
         }
+        // Compare in Lookup: the creature stays in Lookup while the DM opens another one here.
+        if note
+            .entry
+            .as_ref()
+            .is_some_and(|entry| entry.kind == "creature")
+        {
+            let usable = campaigns.active_id().is_none()
+                || self.loaded.as_ref().unwrap().in_scope(note, Scope::Uses);
+            if !usable {
+                reasons.push(COMPARE_NEEDS_USE.to_owned());
+            }
+            actions.push((
+                "Compare in Lookup",
+                ReaderAct::Compare,
+                (!usable).then(|| COMPARE_NEEDS_USE.to_owned()),
+            ));
+        }
         // Delete entry, last: an entry the campaign owns. Its result has Undo.
         if matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some() && editable {
             actions.push((
@@ -2322,6 +2346,7 @@ impl Library {
                 }
             }
             ReaderAct::Delete => self.delete_entry(),
+            ReaderAct::Compare => self.peek = note.entry.as_ref().map(|entry| entry.id),
             ReaderAct::Choose => {
                 if let Owner::Package(module) = &note.owner {
                     if note.entry.as_ref().is_some_and(|e| e.kind == "package") {

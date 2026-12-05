@@ -59,7 +59,9 @@ This reference describes how Splat behaves across pages. The
   changed since. In the search field, Down moves into the list; the list takes
   Home, End, Page Up and Page Down, and Escape clears the search's words. Back
   shows the list where you left it. A World note or an encounter of the open
-  campaign has **Open in World** or **Open in Encounters**.
+  campaign has **Open in World** or **Open in Encounters**. A creature has
+  **Compare in Lookup**: it stays in Lookup while you open another creature in
+  the Library, so you read the two side by side.
 - Filters are available in the Library's Creatures, Spells and Items, in Library
   search and in encounter search. Filter creatures by habitat, type, size,
   alignment, challenge, movement, senses, languages, resistances, immunities or
