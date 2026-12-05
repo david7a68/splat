@@ -535,7 +535,7 @@ fn row(
             menu = menu.item(
                 kit::MenuItem::new(words)
                     .checked(p.hp_by == by)
-                    .blocked(start::creature_hp_refusal(&run.state, index, by))
+                    .blocked(run.hp_choice_refusal(index, by))
                     .on_click(on_command(cx, Command::HpBy(index, by))),
             );
         }

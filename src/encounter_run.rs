@@ -1991,16 +1991,6 @@ impl Run {
         {
             return Err("This encounter has ended. Continue the fight to change it.".into());
         }
-        // The sheet decides the maximum while sync reads it, and sync cannot write one. A value
-        // that could not stay is refused here, with the reason, not replaced at the next tick.
-        if let Command::Health(index, _, max) = &command
-            && self
-                .syncs
-                .get(index)
-                .is_some_and(|sync| sync.ready() && sync.max_hp() != *max)
-        {
-            return Err(MAX_FROM_SHEET.into());
-        }
         // Merge typed digits of one initiative into one undo step.
         let initiative_edit = match &command {
             // Typed digits merge only in setup. In combat a total is set once, as one step.
@@ -2118,7 +2108,12 @@ impl Run {
                 State::sort_initiative(&mut next);
                 line
             }
-            Command::HpBy(index, by) => start::hp_by(&mut next, index, by)?,
+            Command::HpBy(index, by) => {
+                if let Some(reason) = self.hp_choice_refusal(index, by) {
+                    return Err(reason);
+                }
+                start::hp_by(&mut next, index, by)?
+            }
             Command::Begin => next.begin(roster_ties)?,
             Command::Next => next.next_turn(roster_ties)?,
             Command::MoveArrivalBefore(first, before) => {
@@ -2272,6 +2267,12 @@ impl Run {
             }
             other => Self::participant_command(&mut next, other, roster_ties)?,
         };
+        // The sheet decides the maximum while sync reads it, and sync cannot write one. A step
+        // of any kind whose maximum could not stay is refused here, with the reason, not
+        // replaced at the next tick (`sheet_max_refusal`).
+        if let Some(reason) = self.sheet_max_refusal(&next) {
+            return Err(reason);
+        }
         // The one rule for a fight's state (`State::unfit_for_combat`): a step that would leave
         // someone here without valid HP is refused, so the loader can always read what the fight
         // allowed.
@@ -2373,6 +2374,38 @@ impl Run {
         }
         self.dirty = true;
         self.error = None;
+    }
+    /// Why this step's state cannot stand: a row whose linked sheet decides its maximum HP
+    /// (sync reads it) would get another maximum. The one check for every command that
+    /// changes a maximum.
+    fn sheet_max_refusal(&self, next: &State) -> Option<String> {
+        self.syncs
+            .iter()
+            .filter(|(_, sync)| sync.ready())
+            .any(|(index, sync)| {
+                let now = self.state.participants.get(*index).and_then(|p| p.max_hp);
+                let then = next.participants.get(*index).and_then(|p| p.max_hp);
+                then != now && then != sync.max_hp()
+            })
+            .then(|| MAX_FROM_SHEET.to_owned())
+    }
+    /// Why the rows of the creature of the row at `index` cannot take their HP this way: a
+    /// row's own reason (`start::creature_hp_refusal`), or a linked sheet that decides a row's
+    /// maximum and would not keep the new one. The menu shows it, and the step refuses with it
+    /// before it changes any row.
+    pub fn hp_choice_refusal(&self, index: usize, by: start::HpBy) -> Option<String> {
+        start::creature_hp_refusal(&self.state, index, by).or_else(|| {
+            start::creature_rows(&self.state, index)
+                .into_iter()
+                .any(|i| {
+                    self.syncs.get(&i).is_some_and(|sync| {
+                        sync.ready()
+                            && (by == start::HpBy::Rolled
+                                || sync.max_hp() != start::average_hp(&self.state.participants[i]))
+                    })
+                })
+                .then(|| MAX_FROM_SHEET.to_owned())
+        })
     }
     pub fn participant_command(
         state: &mut State,
@@ -8633,6 +8666,36 @@ mod tests {
         connected_tick(&mut run);
         assert_eq!(run.state.participants[0].hp(), Some(max - 7));
         assert_eq!(run.syncs[&0].values()["hp"]["removedHitPoints"], 7);
+        // In Setup, a creature's HP choice reaches a row whose sheet decides its maximum: the
+        // menu's reason and the step's refusal are the same, and no row changes.
+        let mut run = super::tests::run();
+        linked(&mut run, 0, "11");
+        run.state.participants[0].npc = true;
+        run.syncs.entry(0).or_default().start();
+        connected_tick(&mut run);
+        read_sheet(&mut run, 30, 0);
+        let rows = |run: &Run| {
+            run.state
+                .participants
+                .iter()
+                .map(|p| (p.hp(), p.max_hp, p.hp_by))
+                .collect::<Vec<_>>()
+        };
+        let before = rows(&run);
+        assert_eq!(before[0].1, Some(30), "the sheet's maximum");
+        for by in [start::HpBy::Average, start::HpBy::Rolled] {
+            assert_eq!(
+                run.hp_choice_refusal(1, by).as_deref(),
+                Some(MAX_FROM_SHEET),
+                "the menu says why"
+            );
+            assert_eq!(
+                run.apply(Command::HpBy(1, by)).unwrap_err(),
+                MAX_FROM_SHEET,
+                "the step refuses"
+            );
+            assert_eq!(rows(&run), before, "and no row changes");
+        }
     }
     #[test]
     fn a_maximum_set_while_sync_was_off_is_replaced_only_with_a_message() {
