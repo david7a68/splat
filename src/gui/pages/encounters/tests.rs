@@ -1372,18 +1372,25 @@ fn a_rows_changes_are_edited_in_its_form() {
     let ac = after.iter().find(|(label, ..)| *label == "AC").unwrap();
     assert_eq!(ac.2, 2, "+ adds one to the amount");
     assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
-    // The display name is a change of its own.
-    shell.click("Display name");
-    shell.press("ctrl-a");
-    shell.type_text("Captain Rook");
-    let (title, name, _) = form(&mut shell).unwrap();
-    assert_eq!(name, "Captain Rook");
-    assert_eq!(title, "Changes for Captain Rook");
     shell.click("Done with changes");
     assert!(form(&mut shell).is_some(), "the block stays");
     assert!(
         shell.bounds("Done with changes").is_none(),
         "Done closes the form"
+    );
+    // The press that opens the form puts the keyboard in the display name, its words selected:
+    // the DM types at once, and the name is a change of its own.
+    shell.click(&change);
+    shell.type_text("Captain Rook");
+    let (title, name, _) = form(&mut shell).unwrap();
+    assert_eq!(name, "Captain Rook");
+    assert_eq!(title, "Changes for Captain Rook");
+    // Escape in its field closes the form, as Done does.
+    assert!(shell.bounds("Done with changes").is_some());
+    shell.press("escape");
+    assert!(
+        shell.bounds("Done with changes").is_none(),
+        "Escape closes the form"
     );
     let rows = roster_lines(&mut shell);
     assert!(

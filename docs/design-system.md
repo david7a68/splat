@@ -2507,7 +2507,9 @@ row's end while there is room beside the widest state word and Discard, else a l
 are reserved whether or not their reason shows, so the first edit or the first member moves no field.
 
 A change form (group member or roster slot) has one right edge: Display name, Note, the Other effect field with its
-Add, and the Loot field end at one x. `Roll on a table` follows the Loot field.
+Add, and the Loot field end at one x. `Roll on a table` follows the Loot field. The press that opens the form puts the keyboard in Display
+name with its words selected, so the DM types at once. Escape in Display name, Note or Other effect closes the form,
+as Done does.
 
 Groups has one level of headings: For any encounter, each encounter, then Encounter deleted. A heading after a
 group has `M` more room above it than below it, so it reads as the start of its groups. Rows keep Edit
