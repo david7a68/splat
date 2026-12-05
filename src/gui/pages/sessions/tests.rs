@@ -2035,6 +2035,22 @@ fn plan_scene_add_and_tick() {
     shell.type_text("Meet the ferryman");
     shell.press("enter");
     assert!(note_words(&mut shell).contains("- [ ] Meet the ferryman"));
+    // The Scene field links a person or a place with the note editor's picker: a pick puts the
+    // link after the words, and the scene's row links the note.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    shell.click("Add a scene");
+    shell.type_text("Hunt the");
+    shell.click("Link a person or a place");
+    shell.type_text("cinder wolf");
+    shell.press("enter");
+    shell.click("Plan a scene: words, a person or a place");
+    shell.press("enter");
+    let words = note_words(&mut shell);
+    assert!(
+        words.contains("- [ ] Hunt the [[Cinder Wolf]]"),
+        "the scene links the note: {words:?}"
+    );
     let path = shell
         .read(|root| {
             root.app
