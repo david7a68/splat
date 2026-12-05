@@ -88,7 +88,7 @@ pub fn initiative_by(state: &mut State, index: usize, by: InitiativeBy) -> Resul
     setup_only(state)?;
     let rows = group_rows(state, index);
     if rows.is_empty() {
-        return Err("Only an NPC's initiative can be chosen here.".into());
+        return Err("Choose the initiative of an NPC only.".into());
     }
     let line = match by {
         InitiativeBy::Score => take_scores(state, &rows)?,
@@ -126,7 +126,7 @@ pub fn hp_by(state: &mut State, index: usize, by: HpBy) -> Result<String, String
     setup_only(state)?;
     let rows = group_rows(state, index);
     let Some(&first) = rows.first() else {
-        return Err("Only an NPC's HP can be chosen here.".into());
+        return Err("Choose the HP of an NPC only.".into());
     };
     let leader = &state.participants[first];
     if let Some(reason) = hp_refusal(leader, by) {
