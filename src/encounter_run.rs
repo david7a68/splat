@@ -6638,7 +6638,12 @@ mod tests {
         let broken = serde_json::to_vec(&broken).unwrap();
         fs::write(&path, &broken).unwrap();
         let why = "Saved run state is invalid; its file has not been changed.";
-        assert_eq!(Run::open(&path, campaign).err().as_deref(), Some(why));
+        let file = path.file_name().unwrap().to_string_lossy();
+        assert_eq!(
+            Run::open(&path, campaign).err(),
+            Some(format!("{file}: {why}")),
+            "the reason names the file"
+        );
         let (problems, count) = splat_campaign::folder_check::check(dir.path()).unwrap();
         assert_eq!(count, 0);
         assert_eq!(problems.len(), 1, "{problems:?}");
